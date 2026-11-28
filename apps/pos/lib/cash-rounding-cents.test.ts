@@ -11,12 +11,7 @@ import { catalogueConnector } from './catalogue';
 import type { Session } from './session';
 import { parseTenderMethods } from './tender-methods';
 
-const { original } = vi.hoisted(() => ({ original: vi.fn<(context: SyncContext) => Promise<ServerCapabilities | undefined>>() }));
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
-vi.mock('@tallyui/connector-vendure', async (importActual) => {
-  const actual = await importActual<typeof import('@tallyui/connector-vendure')>();
-  return { ...actual, createVendureConnector: (options: Parameters<typeof actual.createVendureConnector>[0]) => ({ ...actual.createVendureConnector(options), capabilities: original }) };
-});
 
 const session: Session = {
   url: 'https://shop.example.com', email: 'till@example.com', token: 'session-token', channelToken: 'channel-token',
@@ -37,7 +32,6 @@ let root: { render(node: unknown): void; unmount(): void };
 beforeEach(() => {
   root = createRoot(document.createElement('div'));
   fetchMock.mockReset();
-  original.mockReset();
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
