@@ -79,7 +79,7 @@ describe('cash rounding across channel tax modes and currencies', () => {
     return rounded(command, 'cash-10', minor);
   }
 
-  async function expectApplied(command: ReturnType<typeof rounded>, total: number, cashMinor: number) {
+  async function expectApplied(command: ReturnType<typeof rounded>, total: number, cashMinor: number, bridgeMinor?: number) {
     const result = await run(command as ReturnType<typeof orderCommand>);
     expect(result.status, JSON.stringify(result.error)).toBe('applied');
     const { order } = await adminClient.query<{ order: AdminOrder }>(parse(`query Order($id: ID!) { order(id: $id) {
@@ -92,7 +92,12 @@ describe('cash rounding across channel tax modes and currencies', () => {
     expect(order.payments.reduce((sum, payment) => sum + payment.amount, 0)).toBe(command.payload.totalMinor);
     expect(order.surcharges.filter(surcharge => surcharge.sku === 'TALLY-CASH-ROUNDING'))
       .toEqual([{ sku: 'TALLY-CASH-ROUNDING', price: cashMinor, priceWithTax: cashMinor, taxLines: [] }]);
-    expect(order.surcharges.filter(surcharge => surcharge.sku === 'TALLY-ROUNDING')).toEqual([]);
+    const bridges = order.surcharges.filter(surcharge => surcharge.sku === 'TALLY-ROUNDING');
+    if (bridgeMinor === undefined) {
+      expect(bridges).toEqual([]);
+    } else {
+      expect(bridges.map(surcharge => surcharge.priceWithTax)).toEqual([bridgeMinor]);
+    }
     return order;
   }
 
@@ -111,11 +116,17 @@ describe('cash rounding across channel tax modes and currencies', () => {
     await expectApplied(await yenSale(-4), 1230, -4);
   });
 
-  it('J2: refuses an entry one yen off without storing a command or order', async () => {
-    const command = await yenSale(-5);
+  it('J2: applies a +1 yen bridge alongside the -5 yen cash rounding', async () => {
+    // Payload goods are 1235, one yen off 1234 and inside the bound of 2 (bridge-bound.ts), so order.create writes a +1 bridge.
+    await expectApplied(await yenSale(-5), 1230, -5, 1);
+  });
+
+  it('J3: three yen off is past the bridge bound of 2', async () => {
+    const command = await yenSale(-7);
     const result = await run(command as ReturnType<typeof orderCommand>);
-    // invalid_payload: removing the declared rounding from 1230 gives 1235, not the goods total of 1234.
-    expect(result).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload' } });
+    expect(result).toMatchObject({ status: 'rejected', error: {
+      code: 'total_mismatch', data: { expectedMinor: 1237, serverMinor: 1234, bridgeMinor: 2 },
+    } });
     expect(await connection.rawConnection.getRepository(TallyCommand).countBy({ id: command.id })).toBe(0);
     expect(await connection.rawConnection.getRepository(Order).count({ where: {
       customFields: { tallyClientOrderId: command.payload.clientOrderId },
