@@ -121,11 +121,11 @@ describe('cash rounding across channel tax modes and currencies', () => {
     await expectApplied(await yenSale(-5), 1230, -5, 1);
   });
 
-  it('J3: three yen off is past the bridge bound of 2', async () => {
+  it('J3: three yen off is refused total_mismatch, past the bound of 2', async () => {
     const command = await yenSale(-7);
     const result = await run(command as ReturnType<typeof orderCommand>);
     expect(result).toMatchObject({ status: 'rejected', error: {
-      code: 'total_mismatch', data: { expectedMinor: 1237, serverMinor: 1234, bridgeMinor: 2 },
+      code: 'total_mismatch', data: { expectedMinor: 1237, serverMinor: 1234, bridgeMinor: 3 },
     } });
     expect(await connection.rawConnection.getRepository(TallyCommand).countBy({ id: command.id })).toBe(0);
     expect(await connection.rawConnection.getRepository(Order).count({ where: {
