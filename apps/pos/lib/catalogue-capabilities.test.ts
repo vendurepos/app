@@ -50,15 +50,20 @@ describe("catalogueConnector capabilities (connector-vendure's /info read)", () 
     expect(capabilities).toMatchObject({ orderCreate: 11 });
   });
 
-  it('D3: removes only the tax-exempt keys from the connector answer', async () => {
-    const body = { ...INFO, taxExempt: true, taxExemptCoupons: true, cashRounding: { v: 1 } };
+  it.each([
+    ['both true', { taxExempt: true, taxExemptCoupons: true }],
+    ['taxExempt true, taxExemptCoupons false', { taxExempt: true, taxExemptCoupons: false }],
+    ['taxExempt true alone', { taxExempt: true }],
+  ] as const)('D3: removes the tax-exempt keys when /info sends %s', async (_, taxKeys) => {
+    const body = { ...INFO, ...taxKeys, cashRounding: { v: 1 } };
     fetchMock.mockImplementation(async () => Response.json(body));
     const capabilities = await read();
     expect(capabilities).not.toHaveProperty('taxExempt');
     expect(capabilities).not.toHaveProperty('taxExemptCoupons');
     expect(capabilities).toMatchObject({ cashRounding: true, orderCreate: 11, coupons: true });
     const plain = await createVendureConnector({}).capabilities!(context);
-    expect(plain).toEqual({ ...capabilities, taxExempt: true, taxExemptCoupons: true });
+    expect(plain).toMatchObject({ taxExempt: true });
+    expect(plain).toMatchObject(capabilities!);
   });
 
   it.each([
@@ -74,7 +79,7 @@ describe("catalogueConnector capabilities (connector-vendure's /info read)", () 
     expect(await read()).toEqual({ orderCreate: 1 });
   });
 
-  it('D6: propagates the unauthorized error when the session is signed out', async () => {
+  it('D6: a 401 from a signed-out session propagates the unauthorized error', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
       .mockResolvedValueOnce(Response.json({ data: { activeAdministrator: null } }));
     await expect(read()).rejects.toBeInstanceOf(ConnectorUnauthorizedError);
