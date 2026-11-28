@@ -1,5 +1,5 @@
 import { createVendureConnector } from '@tallyui/connector-vendure';
-import { parseInfoCapabilities, type ServerCapabilities, type SyncContext, type TallyConnector } from '@tallyui/core';
+import type { ServerCapabilities, TallyConnector } from '@tallyui/core';
 import type { TallyDatabase, TallyReplicationState, STOCK_LEVELS_COLLECTION, getStorageHealth } from '@tallyui/database';
 import { sessionContext, storeKeyHash, type Session } from './session';
 import { appStorage } from './app-storage';
@@ -25,48 +25,11 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
-// The plugin's /info route, as connector-vendure reads it (CAPABILITIES_PATH).
-const INFO_PATH = '/tally/v1/info';
-const warnInfo = (reason: string) => console.warn(`@tallyui/connector-vendure: ${reason}`);
-
-/** parseInfoCapabilities' answer, plus `cashRounding: true` when /info advertises it at a version (ADR-094, plugin ADR 0009). */
-export function withCashRounding(body: unknown, parsed: ServerCapabilities | undefined): ServerCapabilities | undefined {
-  const advertised = (body as { cashRounding?: unknown } | null | undefined)?.cashRounding;
-  const v = typeof advertised === 'object' && advertised !== null ? (advertised as { v?: unknown }).v : undefined;
-  return parsed && typeof v === 'number' && Number.isSafeInteger(v) && v >= 1 ? { ...parsed, cashRounding: true } : parsed;
-}
-
-/** `parsed` plus `chargeTaxMode: true` when /info advertises it at a version (vendurepos 2.10b, app#523): the till then sends a charge's own tax mode. */
-export function withChargeTaxMode(body: unknown, parsed: ServerCapabilities | undefined): ServerCapabilities | undefined {
-  const advertised = (body as { chargeTaxMode?: unknown } | null | undefined)?.chargeTaxMode;
-  const v = typeof advertised === 'object' && advertised !== null ? (advertised as { v?: unknown }).v : undefined;
-  return parsed && typeof v === 'number' && Number.isSafeInteger(v) && v >= 1 ? { ...parsed, chargeTaxMode: true } : parsed;
-}
-
-// One /info read per call, answered as readVendureCapabilities would: a second read could succeed where this one failed and drop cashRounding (#517).
-// 404 is the connector's { orderCreate: 1 }. 401/403 call it only for its signed-out check (signedOut is not exported), which throws or answers
-// undefined; any other answer came from a second read, so this read is inconclusive. A throw, non-ok status or non-JSON body is undefined.
-async function readInfo(context: SyncContext, original: NonNullable<TallyConnector['capabilities']>): Promise<ServerCapabilities | undefined> {
-  let response: Response;
-  try {
-    response = await fetch(`${context.baseUrl}${INFO_PATH}`, { method: 'GET', headers: context.headers, signal: context.signal });
-  } catch {
-    return undefined;
-  }
-  // readVendureCapabilities' own answer to a 404 (connector-vendure 5.3.0): an old plugin without /info takes order.create 1.
-  if (response.status === 404) return { orderCreate: 1 };
-  if (response.status === 401 || response.status === 403) {
-    await original(context);
-    return undefined;
-  }
-  if (!response.ok) return undefined;
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    return undefined;
-  }
-  return withChargeTaxMode(body, withCashRounding(body, parseInfoCapabilities(body, warnInfo)));
+// No till offers a tax-exempt sale until the exempt reason (order.create 13) lands (front desk, #542), so the till never sees the connector's taxExempt keys.
+function withoutTaxExempt(capabilities: ServerCapabilities | undefined): ServerCapabilities | undefined {
+  if (!capabilities) return capabilities;
+  const { taxExempt: _taxExempt, taxExemptCoupons: _taxExemptCoupons, ...rest } = capabilities;
+  return rest;
 }
 
 export function catalogueConnector(session: Session): TallyConnector {
@@ -78,11 +41,11 @@ export function catalogueConnector(session: Session): TallyConnector {
   });
   const original = connector.capabilities;
   if (!original) return connector;
-  // This read replaces connector-vendure 5.3.0's, which drops /info's cashRounding, so the app maps cashRounding and chargeTaxMode itself; this goes when the connector maps both.
+  // This wrapper only keeps taxExempt off; remove it when the tax-exempt reason lands.
   // The connector is a plain object of closures (none reads `this`), so a spread keeps every other method as it is.
   return {
     ...connector,
-    capabilities: (context) => readInfo(context, original),
+    capabilities: async (context) => withoutTaxExempt(await original(context)),
   };
 }
 
