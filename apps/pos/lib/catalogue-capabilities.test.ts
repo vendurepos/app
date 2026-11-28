@@ -63,7 +63,8 @@ describe("catalogueConnector capabilities (connector-vendure's /info read)", () 
     expect(capabilities).toMatchObject({ cashRounding: true, orderCreate: 11, coupons: true });
     const plain = await createVendureConnector({}).capabilities!(context);
     expect(plain).toMatchObject({ taxExempt: true });
-    expect(plain).toMatchObject(capabilities!);
+    const { taxExempt: _taxExempt, taxExemptCoupons: _taxExemptCoupons, ...rest } = plain!;
+    expect(capabilities).toEqual(rest);
   });
 
   it.each([
