@@ -15,7 +15,7 @@ export class MovedOrderAddresses implements EntitySubscriberInterface<Order> {
     const oldId = before.customerId ?? null;
     if ((newId === null && oldId === null) || idsAreEqual(newId, oldId)) return;
     if (!(order.orderPlacedAt ?? before.orderPlacedAt) || !isPosOrder((order.customFields ?? before.customFields) as Parameters<typeof isPosOrder>[0])) return;
-    if (Object.keys(order.billingAddress ?? {}).length || Object.keys(order.shippingAddress ?? {}).length) {
+    if (Object.keys(order.billingAddress ?? before.billingAddress ?? {}).length || Object.keys(order.shippingAddress ?? before.shippingAddress ?? {}).length) {
       // Not OrderService.unset*Address: those reprice the paid sale via applyPriceAdjustments.
       // The clear rides the caller's UPDATE, so it commits or rolls back with the move.
       order.billingAddress = {};

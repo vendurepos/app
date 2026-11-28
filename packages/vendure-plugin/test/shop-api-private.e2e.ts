@@ -615,11 +615,28 @@ describe('POS order custom field visibility', () => {
     expect(before.customer.id).not.toBe(till.customerId);
     const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
     const tillCustomer = await server.app.get(CustomerService).findOne(ctx, environment.decode(till.customerId));
-    await expect(server.app.get(TransactionalConnection).withTransaction(ctx, async tx => {
+    const connection = server.app.get(TransactionalConnection);
+    await expect(connection.withTransaction(ctx, async tx => {
       await server.app.get(OrderService).addCustomerToOrder(tx, environment.decode(id), tillCustomer!);
+      const order = await connection.getRepository(tx, Order).findOneOrFail({ where: { id: environment.decode(id) } });
+      expect(order.billingAddress).toEqual({});
+      expect(order.shippingAddress).toEqual({});
       throw new Error('p17 rollback');
     })).rejects.toThrow('p17 rollback');
     expect((await adminClient.query(adminOrder, { id })).order).toEqual(stored);
     expect((await adminClient.query(owner, { id })).order.customer.id).toBe(before.customer.id);
+  });
+
+  it('P18: a partial save that moves a placed POS sale clears the stored addresses', async () => {
+    const { id } = await posSaleWithAddresses(`p18-${randomUUID()}@example.com`);
+    const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const connection = server.app.get(TransactionalConnection);
+    await connection.withTransaction(ctx, async tx => {
+      const stored = await connection.getRepository(tx, Order).findOneOrFail({ where: { id: environment.decode(id) } });
+      const tillCustomer = await server.app.get(CustomerService).findOne(tx, environment.decode(till.customerId));
+      assert.isDefined(tillCustomer);
+      await connection.getRepository(tx, Order).save({ id: stored.id, customer: { id: tillCustomer.id } } as unknown as Order, { reload: false });
+    });
+    expect((await adminClient.query(adminOrder, { id })).order).toEqual(cleared);
   });
 });
