@@ -145,13 +145,17 @@ describe('storedReceiptData', () => {
   });
 
   it("a stored exempt order's reprint shows Tax exempt: the plugin snapshot's taxExempt marker with no tax charged (#540)", () => {
-    const sale = order({ line: EXEMPT, total: 1600, totalWithTax: 1600 });
+    const sale = order({
+      line: EXEMPT, total: 1600, totalWithTax: 1600,
+      tallyPayments: JSON.stringify([{ method: 'cash', amountMinor: 1600 }]),
+    });
     const receipt = storedReceiptData({
       ...sale, customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 1600, taxExempt: true }) },
     }, { storeName: 'Store', pricesIncludeTax: false });
     expect(receipt.totals.taxExempt).toBe(true);
     expect(receipt.totals.taxMinor).toBe(0);
     expect(receipt.totals.totalMinor).toBe(1600);
+    expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 1600 }]);
   });
 
   it('a zero-tax order without the snapshot marker is not shown as exempt', () => {
