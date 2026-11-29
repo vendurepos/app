@@ -1,6 +1,6 @@
-import { ConfigService, Order, RequestContextService, TransactionalConnection, User } from '@vendure/core';
+import { ConfigService, Logger, Order, RequestContextService, TransactionalConnection, User } from '@vendure/core';
 import { parse } from 'graphql';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { markTallyRoute } from '../src/config/strategies';
 import { TallyCommand } from '../src/entities/tally-command.entity';
 import { TAX_EXEMPT_SUPPORT, TALLY_NO_TAX_CATEGORY } from '../src/service/constants';
@@ -28,11 +28,16 @@ describe('order.create per-sale tax exemption', () => {
     return server.app.get(OrderCreateService).create(ctx, command);
   }
 
+  function exemptSale(command: ReturnType<typeof orderCommand>) {
+    Object.assign(command, { version: 13 });
+    Object.assign(command.payload, { taxExempt: true, taxExemptReason: { text: 'Registered charity 12345', certificateId: 'CERT-0001' } });
+    return command;
+  }
+
   function mug(version?: 2 | 3) {
     const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800, ratePpm: 0 }],
       undefined, undefined, { version });
-    Object.assign(command.payload, { taxExempt: true });
-    return command;
+    return exemptSale(command);
   }
 
   function cart(exempt: boolean) {
@@ -42,7 +47,6 @@ describe('order.create per-sale tax exemption', () => {
       { custom: { name: 'Gift wrap', taxStatus: 'taxable', taxClass: 'Standard' }, quantity: 1, unitPriceMinor: 500, ratePpm },
     ]);
     const { payload } = command;
-    if (exempt) Object.assign(payload, { taxExempt: true });
     const charge = { taxStatus: 'taxable' as const, taxClass: 'Standard' };
     payload.fees = [{ ...charge, clientFeeId: 'fee-1', name: 'Handling', amountMinor: 300, taxMinor: exempt ? 0 : 75 }];
     payload.shipping = [{ ...charge, clientShippingId: 'shipping-1', name: 'Delivery', amountMinor: 452, taxMinor: exempt ? 0 : 113 }];
@@ -60,7 +64,7 @@ describe('order.create per-sale tax exemption', () => {
     display.taxMinor = payload.taxMinor;
     display.totalMinor = payload.totalMinor;
     payload.payments[0].amountMinor = payload.totalMinor;
-    return { ...command, version: 11 } as unknown as ReturnType<typeof orderCommand>;
+    return exempt ? exemptSale(command) : { ...command, version: 11 } as unknown as ReturnType<typeof orderCommand>;
   }
 
   const readOrder = (id: string) => connection.rawConnection.getRepository(Order).findOneOrFail({
@@ -93,15 +97,19 @@ describe('order.create per-sale tax exemption', () => {
     expect(order.totalWithTax).toBe(3440);
   });
 
-  it('E3: exempt at versions 2 and 3 is applied untaxed', async () => {
-    for (const command of [mug(2), mug()]) {
+  it('E3: an exempt sale below order.create 13 is refused invalid_payload, unstored, naming the missing reason', async () => {
+    const orders = connection.rawConnection.getRepository(Order);
+    const before = await orders.count();
+    for (const version of [2, 3, 11, 12]) {
+      const command = mug(version === 2 ? 2 : 3);
+      Object.assign(command, { version });
+      Reflect.deleteProperty(command.payload, 'taxExemptReason');
       const result = await run(command);
-      expect(result).toMatchObject({ status: 'applied', serverRefs: { totalMinor: 800 } });
-      expect(result.warnings ?? []).toEqual([]);
-      const order = await readOrder(result.serverRefs!.orderId);
-      expect(JSON.parse(order.customFields.tallySnapshot!).taxExempt).toBe(true);
-      expect(order.totalWithTax).toBe(order.total);
+      expect(result).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
+        message: expect.stringContaining('taxExemptReason: required on a tax-exempt sale by this server (order.create 13)') } });
+      expect(await connection.rawConnection.getRepository(TallyCommand).countBy({ id: command.id })).toBe(0);
     }
+    expect(await orders.count()).toBe(before);
   });
 
   it('E4: an exempt sale in prices-include-tax mode is refused unstored', async () => {
@@ -137,6 +145,7 @@ describe('order.create per-sale tax exemption', () => {
   it('E7: taxExempt other than true is refused', async () => {
     const command = mug();
     Object.assign(command.payload, { taxExempt: false });
+    Reflect.deleteProperty(command.payload, 'taxExemptReason');
     expect(await run(command)).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
       message: 'taxExempt: expected true when present' } });
   });
@@ -158,10 +167,19 @@ describe('order.create per-sale tax exemption', () => {
     }`), { input: { name: 'Tax on POS no tax', enabled: true, value: 10, categoryId: taxCategories.items.find(row => row.name === TALLY_NO_TAX_CATEGORY)!.id,
       zoneId: zones.items.find(row => row.name === 'Denmark')!.id } });
     const command = mug();
+    const reason = { text: 'REASON-MARKER-7f3a', certificateId: 'CERT-MARKER-7f3a' };
+    Object.assign(command.payload, { taxExemptReason: reason });
+    const spies = (['warn', 'error', 'info', 'verbose', 'debug'] as const).map(level => vi.spyOn(Logger, level));
     try {
-      expect(await run(command)).toMatchObject({ status: 'rejected', error: { code: 'store_configuration',
+      const result = await run(command);
+      expect(result).toMatchObject({ status: 'rejected', error: { code: 'store_configuration',
         message: `Tax-exempt order ${command.payload.clientOrderId} would carry tax 80: the "${TALLY_NO_TAX_CATEGORY}" tax category has a rate in this zone` } });
+      const rows = await connection.rawConnection.getRepository(TallyCommand).findBy({ id: command.id });
+      for (const marker of Object.values(reason)) {
+        for (const item of [result, rows, ...spies.map(spy => spy.mock.calls)]) expect(JSON.stringify(item)).not.toContain(marker);
+      }
     } finally {
+      for (const spy of spies) spy.mockRestore();
       const updated = await adminClient.query(parse(`mutation Disable($id: ID!) {
         updateTaxRate(input: { id: $id, enabled: false }) { id enabled }
       }`), { id: createTaxRate.id });
@@ -185,12 +203,14 @@ describe('order.create per-sale tax exemption', () => {
       expect(response.status).toBe(200);
       return response.json();
     };
-    expect(TAX_EXEMPT_SUPPORT).toEqual({ taxExempt: true, taxExemptCoupons: false });
+    expect(TAX_EXEMPT_SUPPORT).toEqual({ taxExempt: true, taxExemptCoupons: false, taxExemptReason: 'required' });
     expect(await info()).toMatchObject(TAX_EXEMPT_SUPPORT);
     const declared = { ...TAX_EXEMPT_SUPPORT };
     try {
       Object.assign(TAX_EXEMPT_SUPPORT, { taxExempt: false });
-      expect(await info()).toMatchObject(TAX_EXEMPT_SUPPORT);
+      const body = await info();
+      expect(body).toMatchObject({ taxExempt: false, taxExemptCoupons: false });
+      expect(Object.hasOwn(body, 'taxExemptReason')).toBe(false);
       expect(await run(mug())).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
         message: expect.stringContaining('taxExempt: not supported by this server') } });
     } finally {
@@ -210,10 +230,10 @@ describe('order.create per-sale tax exemption', () => {
       [{ method: 'cash', amountMinor: 805 }]);
     const { payload } = command;
     Object.assign(payload.payments[0], { methodId: 'cash-5' });
-    Object.assign(payload, { taxExempt: true, cashRoundings: [{ paymentId: payload.payments[0].clientPaymentId, minor: 2 }] });
+    Object.assign(payload, { cashRoundings: [{ paymentId: payload.payments[0].clientPaymentId, minor: 2 }] });
     payload.totalMinor = 805;
     payload.display!.totalMinor = 805;
-    const result = await run({ ...command, version: 10 } as unknown as typeof command);
+    const result = await run(exemptSale(command));
     expect(result.status, JSON.stringify(result.error)).toBe('applied');
     expect(result.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'cash_rounding_unexplained' }));
     const order = await readOrder(result.serverRefs!.orderId);
@@ -261,11 +281,13 @@ describe('order.create per-sale tax exemption', () => {
     };
     try {
       await setMode(true);
-      expect(await info()).toMatchObject({ taxExempt: false, taxExemptCoupons: false });
+      const body = await info();
+      expect(body).toMatchObject({ taxExempt: false, taxExemptCoupons: false });
+      expect(Object.hasOwn(body, 'taxExemptReason')).toBe(false);
     } finally {
       await setMode(false);
     }
-    expect(await info()).toMatchObject({ taxExempt: true });
+    expect(await info()).toMatchObject({ taxExempt: true, taxExemptReason: 'required' });
   });
 
   it('E16: an exempt sale from a context without TallyPosTaxExempt is refused forbidden, unstored', async () => {
@@ -305,8 +327,12 @@ describe('order.create per-sale tax exemption', () => {
   });
 
   it('C1: the order.create gate reads the supported argument, not its own constant', () => {
-    const command = { ...cart(true) };
-    expect(strictShapeErrors(command, 11, { taxExempt: false, taxExemptCoupons: false })).toContain('taxExempt: not supported by this server');
-    expect(strictShapeErrors(command, 11, TAX_EXEMPT_SUPPORT)).toEqual([]);
+    const withReason = { ...cart(true) };
+    const withoutReason = { ...withReason, payload: { ...withReason.payload } };
+    Reflect.deleteProperty(withoutReason.payload, 'taxExemptReason');
+    expect(strictShapeErrors(withoutReason, 13, { taxExempt: false, taxExemptCoupons: false })).toContain('taxExempt: not supported by this server');
+    expect(strictShapeErrors(withoutReason, 13, { taxExempt: true, taxExemptCoupons: false })).toEqual([]);
+    expect(strictShapeErrors(withoutReason, 13, TAX_EXEMPT_SUPPORT)).toContain('taxExemptReason: required on a tax-exempt sale by this server (order.create 13)');
+    expect(strictShapeErrors(withReason, 13, TAX_EXEMPT_SUPPORT)).toEqual([]);
   });
 });

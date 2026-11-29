@@ -38,7 +38,7 @@ import type { MethodFallback } from './payment-methods.service';
 import { StoreSetupService } from './store-setup.service';
 import { strictShapeErrors } from './strict-shape';
 import { resolveTaxCategory } from './tax-class';
-import { taxExemptPayloadErrors } from './tax-exempt';
+import { taxExemptPayloadErrors, taxExemptReasonErrors } from './tax-exempt';
 import { taxRoundingFor, type TaxRounding } from './tax-rounding';
 import { MAX_INT4, maxMoneyMinor, valueRangeErrors } from './value-ranges';
 
@@ -414,6 +414,7 @@ export class OrderCreateService {
     // TallyUI ADR-094: the vendored fiscal check predates cashRoundings, so it checks the goods figures.
     errors.push(...cashRoundingPayloadErrors(command.payload));
     errors.push(...taxExemptPayloadErrors(command.payload));
+    errors.push(...taxExemptReasonErrors(command.payload));
     if (!errors.length && command.version >= 3) errors.push(...fiscalFiguresErrors(withoutCashRounding(command.payload)));
     return errors.length ? refuse(command.id, 'invalid_payload', errors.join('; ')) : undefined;
   }
@@ -666,6 +667,7 @@ export class OrderCreateService {
     let order = await this.orders.createDraft(ctx);
     progress.order = order;
     order.customer = customer;
+    const reason = (payload as { taxExemptReason?: { text: string; certificateId?: string } }).taxExemptReason;
     order.customFields = {
       ...order.customFields,
       tallyClientOrderId: payload.clientOrderId,
@@ -673,6 +675,7 @@ export class OrderCreateService {
       tallyRegisterId: payload.registerId,
       tallySessionId: command.version >= 3 ? payload.sessionId : undefined,
       tallyCashierRef: payload.cashierRef,
+      ...(command.version >= 13 && reason ? { tallyTaxExemptReason: reason.text, tallyTaxExemptCertificateId: reason.certificateId ?? null } : {}),
     };
     // The collision guard's in-progress case: another transaction still recording this sale holds
     // the unique tallyClientOrderId key. Wait on it as long as a claim waits, then answer 409.

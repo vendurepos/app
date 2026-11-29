@@ -19,8 +19,8 @@ export const TALLY_NO_TAX_CATEGORY = 'POS no tax';
 /** #540, TallyUI#1447: the plugin's tax-exempt support, read by /info and by order.create's gate (strictShapeErrors), so the
  * till is never offered what the gate refuses. Wire rule (Front desk, 2026-11-27): `taxExempt: true` means, for good, "an
  * accepted exempt order carries zero tax"; a new meaning gets a new field name. taxExemptCoupons is typed false: order.create refuses coupons on every sale, so declaring it would offer what the gate refuses. */
-export type TaxExemptSupport = { taxExempt: boolean; taxExemptCoupons: false };
-export const TAX_EXEMPT_SUPPORT: TaxExemptSupport = { taxExempt: true, taxExemptCoupons: false };
+export type TaxExemptSupport = { taxExempt: boolean; taxExemptCoupons: false; taxExemptReason?: 'required' };
+export const TAX_EXEMPT_SUPPORT: TaxExemptSupport = { taxExempt: true, taxExemptCoupons: false, taxExemptReason: 'required' };
 
 // The order.create versions the server accepts (the plugin's own list; nothing is vendored for it). 6 (ADR-077) is
 // accepted with coupons and Any picks refused and regular prices and line attributes display only; 7 (ADR-083) adds
@@ -28,7 +28,9 @@ export const TAX_EXEMPT_SUPPORT: TaxExemptSupport = { taxExempt: true, taxExempt
 // their new fields (v8 taxAddress and customer addresses, v9 coupon lines, v10 payments[].methodId) are refused as not
 // supported (strict-shape.ts), so a sale that does not send them is taken as a version 7 sale. 11 (ADR-086 d2 amended)
 // adds the customer's addresses as informational fields, stored on the order and refused when they would change its tax zone.
-export const ORDER_CREATE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+// 12 is shape-only: customer.taxIds, lines[].sku and meta are refused as not supported. 13 adds the staff-only
+// taxExemptReason (vendurepos/app#542); under 'required', an exempt sale without one is refused at every version.
+export const ORDER_CREATE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 // Fees, shipping and custom lines are honoured (ADR 0005), so /tally/v1/info advertises every accepted version.
 export const ADVERTISED_ORDER_CREATE_VERSIONS: readonly number[] = ORDER_CREATE_VERSIONS;
 

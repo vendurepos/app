@@ -11,6 +11,10 @@ export const CUSTOMER_ID_MAX = 64;
 export const SESSION_ID_MAX = 36; // a UUID's length, the contract's sessionId bound
 // TallyUI core's ORDER_NOTE_MAX (ADR-083): order.create 7's note, in UTF-16 code units.
 export const ORDER_NOTE_MAX = 1000;
+// TallyUI core's ORDER_TAX_EXEMPT_REASON_MAX, in UTF-16 code units.
+export const ORDER_TAX_EXEMPT_REASON_MAX = 200;
+// TallyUI core's ORDER_TAX_EXEMPT_CERTIFICATE_MAX, in UTF-16 code units.
+export const ORDER_TAX_EXEMPT_CERTIFICATE_MAX = 64;
 // order.create 11's address fields (5.2a): Vendure's Address columns are varchar(255), and the field is stored on the
 // order and may later prefill a customer address.
 export const ORDER_ADDRESS_FIELD_MAX = 255;
