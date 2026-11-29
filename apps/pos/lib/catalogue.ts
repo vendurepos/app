@@ -25,12 +25,10 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
-const TAX_EXEMPT_REASON_ORDER_CREATE = 13; // order.create 13 carries the exempt sale's reason (plugin 0.8.0)
-
-// #542 (front desk): a till offers tax exemption only when the store requires a reason the order carries (order.create 13); plugin 0.7.0 answered taxExempt without one.
+// #542 (front desk): a till offers tax exemption only when the store requires a reason; plugin 0.7.0 answered taxExempt without one. connector-vendure already drops taxExempt when a required reason meets order.create below 13.
 function withReasonedTaxExempt(capabilities: ServerCapabilities | undefined): ServerCapabilities | undefined {
   if (!capabilities) return capabilities;
-  if (capabilities.taxExempt === true && capabilities.taxExemptReason === 'required' && capabilities.orderCreate >= TAX_EXEMPT_REASON_ORDER_CREATE) return capabilities;
+  if (capabilities.taxExempt === true && capabilities.taxExemptReason === 'required') return capabilities;
   const { taxExempt: _taxExempt, taxExemptCoupons: _taxExemptCoupons, taxExemptReason: _taxExemptReason, ...rest } = capabilities;
   return rest;
 }
