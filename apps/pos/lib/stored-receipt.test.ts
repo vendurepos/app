@@ -29,6 +29,9 @@ function order({ line, total, totalWithTax, discounts = [], tallyPayments = null
 // Two mugs at EUR 8.00 net, EUR 9.52 with 19 % tax.
 const EXCLUSIVE: Line = { quantity: 2, linePrice: 1600, linePriceWithTax: 1904, proratedLinePrice: 1600, proratedLinePriceWithTax: 1904 };
 
+// Two mugs at EUR 8.00, sold tax exempt: no tax on the line.
+const EXEMPT: Line = { quantity: 2, linePrice: 1600, linePriceWithTax: 1600, proratedLinePrice: 1600, proratedLinePriceWithTax: 1600 };
+
 describe('storedReceiptData', () => {
   it("never carries the order's notes, even when the order object holds its history (Front desk ruling, 2026-11-21)", () => {
     const withHistory = {
@@ -138,6 +141,48 @@ describe('storedReceiptData', () => {
       const receipt = storedReceiptData(unreadable, { storeName: 'Store', pricesIncludeTax: false });
       expect(receipt.payments).toEqual([{ method: 'tally-pos', amountMinor: 1904 }]);
       expect(receipt.changeDueMinor).toBe(0);
+    }
+  });
+
+  it("a stored exempt order's reprint shows Tax exempt: the plugin snapshot's taxExempt marker with no tax charged (#540)", () => {
+    const sale = order({
+      line: EXEMPT, total: 1600, totalWithTax: 1600,
+      tallyPayments: JSON.stringify([{ method: 'cash', amountMinor: 1600 }]),
+    });
+    const receipt = storedReceiptData({
+      ...sale, customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 1600, taxExempt: true }) },
+    }, { storeName: 'Store', pricesIncludeTax: false });
+    expect(receipt.totals.taxExempt).toBe(true);
+    expect(receipt.totals.taxMinor).toBe(0);
+    expect(receipt.totals.totalMinor).toBe(1600);
+    expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 1600 }]);
+  });
+
+  it('a zero-tax order without the snapshot marker is not shown as exempt', () => {
+    const sale = order({ line: EXEMPT, total: 1600, totalWithTax: 1600 });
+    const receipt = storedReceiptData({
+      ...sale, customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 1600 }) },
+    }, { storeName: 'Store', pricesIncludeTax: false });
+    expect(receipt.totals).not.toHaveProperty('taxExempt');
+  });
+
+  it('the marker never hides tax the store charged: an order with tax keeps its tax rows', () => {
+    const sale = order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904 });
+    const receipt = storedReceiptData({
+      ...sale, customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 1904, taxExempt: true }) },
+    }, { storeName: 'Store', pricesIncludeTax: false });
+    expect(receipt.totals).not.toHaveProperty('taxExempt');
+    expect(receipt.totals.taxMinor).toBe(304);
+    expect(receipt.totals.taxLines.length).toBeGreaterThan(0);
+  });
+
+  it('an unreadable snapshot or a marker that is not the boolean true is not exempt', () => {
+    for (const tallySnapshot of ['{', JSON.stringify({ totalMinor: 1600, taxExempt: 'true' }), JSON.stringify([{ taxExempt: true }])]) {
+      const sale = order({ line: EXEMPT, total: 1600, totalWithTax: 1600 });
+      const receipt = storedReceiptData({
+        ...sale, customFields: { ...sale.customFields!, tallySnapshot },
+      }, { storeName: 'Store', pricesIncludeTax: false });
+      expect(receipt.totals).not.toHaveProperty('taxExempt');
     }
   });
 });
