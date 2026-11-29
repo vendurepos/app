@@ -2302,7 +2302,10 @@ test('a tax exempt sale needs its reason before payment, reaches the store with 
   await toggle.click();
   await expect(reason).toBeVisible();
   await expect(reason).toHaveValue('');
+  // A reason saved and then emptied beside a certificate is refused, and the saved one must not survive to Checkout.
+  await reason.fill('Wrong');
   await certificate.fill('DE-VAT-42');
+  await reason.fill('');
   await expect(error).toHaveText('Add the reason for the exemption, not only the certificate number.');
   await details.getByTestId('order-details-close').click();
   await cart.getByTestId('checkout').click();
