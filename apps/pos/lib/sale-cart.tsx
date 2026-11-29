@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import {
   Button, CartColumnHeads, CartLine, CartPanel, ChargeForm, DiscountChips, DiscountForm, HStack, LinePopover, PickStepper, PriceForm, Text, VStack,
   type TenderPicker,
 } from '@tallyui/components';
-import { capturedMinor, useCurrencyFormatter, type useSale } from '@tallyui/pos';
+import { capturedMinor, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, TAX_EXEMPT_REASON_NOT_EXEMPT,
+  TAX_EXEMPT_REASON_UNAVAILABLE, useCurrencyFormatter, type useSale } from '@tallyui/pos';
 import { lineActionIds } from './cart-line-actions';
 import { cartShowsPrice } from './cart-price-column';
 import { cartTotals } from './cart-totals';
@@ -80,6 +81,23 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
   const noteOffered = (sale.capabilities?.orderCreate ?? 0) >= MIN_ORDER_CREATE_NOTE;
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [taxExemptRefused, setTaxExemptRefused] = useState(false);
+  const [reasonDraft, setReasonDraft] = useState({ text: '', certificateId: '' });
+  const [taxExemptReasonRefused, setTaxExemptReasonRefused] = useState(false);
+  const [reasonAlert, setReasonAlert] = useState(false);
+  useEffect(() => {
+    if (!sale.taxExempt) {
+      setReasonDraft({ text: '', certificateId: '' });
+      setTaxExemptReasonRefused(false);
+    }
+  }, [sale.taxExempt]);
+  useEffect(() => { if (!sale.taxExemptReasonMissing) setReasonAlert(false); }, [sale.taxExemptReasonMissing]);
+  const openDetails = (open: boolean) => {
+    if (open) setReasonDraft({ text: sale.taxExemptReason?.text ?? '', certificateId: sale.taxExemptReason?.certificateId ?? '' });
+    setTaxExemptReasonRefused(false);
+    setTaxExemptRefused(false);
+    setDetailsOpen(open);
+  };
   const display = (lineId: string) => order.display.lines.find((line) => line.lineId === lineId)!;
   // TallyUI's own Cart rules for its picker: whole, unpaid units of a line that is not a refund.
   const picker = locked ? pickerProp : undefined;
@@ -190,6 +208,10 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
       footer={
         <VStack space="none" className="gap-1.5 py-1">
           {removeError || sale.error || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{removeError || sale.error || payError}</Text> : null}
+          {reasonAlert && sale.taxExemptReasonMissing ? <>
+            <Text accessibilityRole="alert" testID="cart-tax-exempt-reason-alert" className="text-sm text-destructive">Add the exemption reason in Order details before payment.</Text>
+            <Button testID="cart-tax-exempt-reason-open" variant="outline" size="sm" className="self-start" onPress={() => openDetails(true)}><Text>Order details</Text></Button>
+          </> : null}
           {row('Subtotal', totals.subtotalMinor, 'cart-subtotal')}
           {/* TallyUI's display figures (ADR-063), exclusive: subtotal − discount + tax = total. */}
           {order.display.discountMinor > 0
@@ -203,11 +225,11 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
           {locked && row('Remaining', Math.max(0, totals.totalMinor - capturedMinor(order.payments)), 'cart-remaining', true)}
           {!locked && (
             <HStack space="sm" className="mt-2 items-center">
-              <Button testID="order-details-open" variant="outline" accessibilityLabel="Order details" onPress={() => setDetailsOpen(true)}>
+              <Button testID="order-details-open" variant="outline" accessibilityLabel="Order details" onPress={() => openDetails(true)}>
                 <Text>⋮</Text>
               </Button>
               <View className="flex-1">{payGate ?? (
-                <Button testID="checkout" disabled={empty} onPress={onCheckout}>
+                <Button testID="checkout" disabled={empty} onPress={() => { if (sale.taxExemptReasonMissing) setReasonAlert(true); else onCheckout(); }}>
                   <Text>{`Checkout ${money(totals.totalMinor)}`}</Text>
                 </Button>
               )}</View>
@@ -216,7 +238,21 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
         </VStack>
       }
     />
-    <OrderDetailsSheet open={detailsOpen} onOpenChange={setDetailsOpen} onVoid={() => sale.closeSale()}
+    <OrderDetailsSheet open={detailsOpen} onOpenChange={openDetails} onVoid={() => sale.closeSale()}
+      taxExempt={sale.taxExemptAvailable || sale.taxExempt ? {
+        checked: sale.taxExempt, onCheckedChange: (on) => setTaxExemptRefused(sale.setTaxExempt(on) === false),
+        error: taxExemptRefused && sale.error ? sale.error : null,
+      } : undefined} taxExemptReason={sale.taxExemptReasonMode !== null ? {
+        ...reasonDraft,
+        error: taxExemptReasonRefused && sale.error && [TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT,
+          TAX_EXEMPT_REASON_NOT_EXEMPT, TAX_EXEMPT_REASON_UNAVAILABLE].includes(sale.error) ? sale.error : null,
+        onChange: (next) => {
+          setReasonDraft(next);
+          sale.setTaxExemptReason(null);
+          const ok = sale.setTaxExemptReason(next);
+          setTaxExemptReasonRefused(ok === false);
+        },
+      } : undefined}
       bill={store ? <SaleBill order={sale.order} store={store} /> : undefined}
       note={order.note} onNote={noteOffered ? (note) => sale.setNote(note) : undefined} />
     </View>

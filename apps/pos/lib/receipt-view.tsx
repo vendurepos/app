@@ -45,10 +45,11 @@ export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscount
       {/* The subtotal excludes charges (TallyUI ADR-075), so they sit between it and the tax. */}
       {receipt.fees.map((charge, index) => <MoneyRow key={`fee-${index}`} label={charge.name} amount={money(charge.amountMinor)} testID={`${testID}-fee-${index}`} />)}
       {receipt.shipping.map((charge, index) => <MoneyRow key={`shipping-${index}`} label={charge.name} amount={money(charge.amountMinor)} testID={`${testID}-shipping-${index}`} />)}
+      {totals.taxExempt ? <MoneyRow label="Tax exempt" amount={money(totals.taxMinor)} testID={`${testID}-tax`} /> :
       <TaxRows label={taxLabel} amount={money(totals.taxMinor)} testID={`${testID}-tax`} rates={totals.taxLines.map((tax) => ({
         key: taxRowLabel(totals.taxInclusive, tax.code, tax.ratePpm), name: taxRowLabel(false, tax.code, tax.ratePpm),
         amount: money(tax.amountMinor),
-      }))} />
+      }))} />}
       <MoneyRow label="Total" amount={money(totals.totalMinor)} testID={`${testID}-total`} strong />
       {!bill && <>
       {receipt.payments.map((payment, index) => (

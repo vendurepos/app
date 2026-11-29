@@ -11,6 +11,8 @@ export function taxRowLabel(taxInclusive: boolean, code: string | undefined, rat
  */
 export function cartTotals(order: Order) {
   const { subtotalMinor, taxMinor, totalMinor, taxInclusive } = order.display;
+  // TallyUI's Cart shows a single "Tax exempt" row instead of the rate breakdown.
+  if (order.taxExempt === true) return { subtotalMinor, taxMinor, totalMinor, taxLabel: 'Tax exempt', taxRows: [] };
   // Each line and charge in the mode its tax was rounded in (a charge in its own, else the order's): TallyUI's rule (ADR-065).
   const taxedLines = taxedLinesFor(order.lineItems, [...(order.fees ?? []), ...(order.shipping ?? [])], order.pricesIncludeTax, order.taxRounding);
   const taxRows = taxLinesByRate(taxedLines, order.taxMinor, undefined, order.taxRounding).map(({ code, ratePpm, amountMinor }) => ({
