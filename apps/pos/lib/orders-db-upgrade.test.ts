@@ -59,7 +59,7 @@ async function reopenFixture(channelToken: string) {
 it('keeps every 5.3.0 sale exactly as stored, queued and synced', async () => {
   const { fixture, store } = await reopenFixture('upgrade-5.3.0');
   try {
-    expect(store.orders.schema.version).toBe(24);
+    expect(store.orders.schema.version).toBe(25);
     expect(await store.orders.count().exec()).toBe(3);
     const neverSent = fixture.posOrders.find((row) => row.note === 'Queued on 5.3.0, never sent')!;
     const sentOnce = fixture.posOrders.find((row) => row.note === 'Queued on 5.3.0, sent once')!;
