@@ -25,10 +25,13 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
-// No till offers a tax-exempt sale until the exempt reason (order.create 13) lands (front desk, #542), so the till never sees the connector's taxExempt keys.
-function withoutTaxExempt(capabilities: ServerCapabilities | undefined): ServerCapabilities | undefined {
+const TAX_EXEMPT_REASON_ORDER_CREATE = 13; // order.create 13 carries the exempt sale's reason (plugin 0.8.0)
+
+// #542 (front desk): a till offers tax exemption only when the store requires a reason the order carries (order.create 13); plugin 0.7.0 answered taxExempt without one.
+function withReasonedTaxExempt(capabilities: ServerCapabilities | undefined): ServerCapabilities | undefined {
   if (!capabilities) return capabilities;
-  const { taxExempt: _taxExempt, taxExemptCoupons: _taxExemptCoupons, ...rest } = capabilities;
+  if (capabilities.taxExempt === true && capabilities.taxExemptReason === 'required' && capabilities.orderCreate >= TAX_EXEMPT_REASON_ORDER_CREATE) return capabilities;
+  const { taxExempt: _taxExempt, taxExemptCoupons: _taxExemptCoupons, taxExemptReason: _taxExemptReason, ...rest } = capabilities;
   return rest;
 }
 
@@ -41,11 +44,11 @@ export function catalogueConnector(session: Session): TallyConnector {
   });
   const original = connector.capabilities;
   if (!original) return connector;
-  // This wrapper only keeps taxExempt off; remove it when the tax-exempt reason lands.
+  // This wrapper limits exemption to stores that require the reason.
   // The connector is a plain object of closures (none reads `this`), so a spread keeps every other method as it is.
   return {
     ...connector,
-    capabilities: async (context) => withoutTaxExempt(await original(context)),
+    capabilities: async (context) => withReasonedTaxExempt(await original(context)),
   };
 }
 

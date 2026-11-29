@@ -51,20 +51,22 @@ describe("catalogueConnector capabilities (connector-vendure's /info read)", () 
   });
 
   it.each([
-    ['both true', { taxExempt: true, taxExemptCoupons: true }],
-    ['taxExempt true, taxExemptCoupons false', { taxExempt: true, taxExemptCoupons: false }],
-    ['taxExempt true alone', { taxExempt: true }],
-  ] as const)('D3: removes the tax-exempt keys when /info sends %s', async (_, taxKeys) => {
-    const body = { ...INFO, ...taxKeys, cashRounding: { v: 1 } };
+    ['required reason with exempt coupons', { taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: true }, [1, 10, 11, 13], { taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: true }],
+    ['required reason without exempt coupons', { taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false }, [1, 10, 11, 13], { taxExempt: true, taxExemptReason: 'required' }],
+    ['plugin 0.7.0 without a reason', { taxExempt: true, taxExemptCoupons: true }, [1, 10, 11, 12], {}],
+    ['missing reason on order.create 13', { taxExempt: true, taxExemptCoupons: true }, [1, 10, 11, 13], {}],
+    ['optional reason on order.create 13', { taxExempt: true, taxExemptReason: 'optional', taxExemptCoupons: true }, [1, 10, 11, 13], {}],
+    ['required reason on order.create 12', { taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: true }, [1, 10, 11, 12], {}],
+    ['session without permission', { taxExempt: false, taxExemptCoupons: false }, [1, 10, 11, 13], {}],
+    ['older plugin without exemption', {}, [1, 10, 11], {}],
+  ] as const)('D3: %s', async (_, taxKeys, versions, expectedTaxKeys) => {
+    const body = { ...INFO, ...taxKeys, contracts: { ...INFO.contracts, 'order.create': versions }, cashRounding: { v: 1 } };
     fetchMock.mockImplementation(async () => Response.json(body));
     const capabilities = await read();
-    expect(capabilities).not.toHaveProperty('taxExempt');
-    expect(capabilities).not.toHaveProperty('taxExemptCoupons');
-    expect(capabilities).toMatchObject({ cashRounding: true, orderCreate: 11, coupons: true });
     const plain = await createVendureConnector({}).capabilities!(context);
-    expect(plain).toMatchObject({ taxExempt: true });
-    const { taxExempt: _taxExempt, taxExemptCoupons: _taxExemptCoupons, ...rest } = plain!;
-    expect(capabilities).toEqual(rest);
+    const { taxExempt: _taxExempt, taxExemptCoupons: _taxExemptCoupons, taxExemptReason: _taxExemptReason, ...rest } = plain!;
+    expect(capabilities).toStrictEqual({ ...rest, ...expectedTaxKeys });
+    if ('taxExempt' in expectedTaxKeys) expect(capabilities).toStrictEqual(plain);
   });
 
   it.each([
