@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.8.0 (2026-11-29)
+
+**An exempt sale now needs a reason.** `order.create` 13 carries a staff-only `taxExemptReason`, and the plugin refuses an exempt sale without one at every version. One new migration.
+
+### Upgrading
+
+- **From 0.7.0:** run the new migration `TallyPosTaxExemptReason1791600000000` before starting 0.8.0. It adds two nullable order columns. A rollback can leave them in place; the old version ignores them.
+- **Its `down` deletes tax records.** It drops both columns and every recorded reason and certificate id, so export them first.
+- **Settle parked exempt sales before upgrading.** An exempt sale that 0.7.0 refused as `forbidden` and parked in Needs attention carries no reason, so it is refused again (`invalid_payload`) when resent after the upgrade. The till already took payment for it.
+- **Integrators:** an exempt `order.create` without `taxExemptReason` is now refused at every version, including an exempt sale below version 13 that 0.7.0 accepted. Send exempt sales at version 13 with a reason.
+- No new options and no new permissions.
+
+### Added
+
+- `order.create` version 13 (#542, TallyUI 5.13.0). An exempt sale carries `taxExemptReason: { text, certificateId? }`.
+  - `text` is trimmed and 1–200 UTF-16 code units; whitespace only counts as no reason. `certificateId`, if supplied, is trimmed and 1–64.
+  - A sale that is not exempt and carries a reason, or a reason below version 13, is refused, unstored, as `invalid_payload`.
+- Two new order custom fields hold the reason: `tallyTaxExemptReason` and `tallyTaxExemptCertificateId`, read-only and `public: false`. Any administrator whose role has `ReadOrder` in the channel can read them, and the Admin UI order page shows them.
+- `/tally/v1/info` answers `taxExemptReason: 'required'` beside every `taxExempt: true`.
+- `order.create` version 12 is accepted for its shape only: `customer.taxIds`, `lines[].sku` and `meta` are refused as not supported (#563).
+
+### Security
+
+- Neither reason string reaches the Shop API, a receipt or order-confirmation email, the order history, a refund result or an error message.
+- The plugin's receipt and order-confirmation email handlers pass the store's template an order without the two fields. An email handler or template of your own that loads the order itself reads the stored fields.
+
 ## 0.7.0 (2026-11-28)
 
 **Breaking for storefronts** that read till data on the Shop API: a `tally…` custom field, `Refund.metadata` beyond its `public` key, POS refund and cancel reasons, or customer-change details. The Admin API, which the VendurePOS app and connector-vendure read, is unchanged.
