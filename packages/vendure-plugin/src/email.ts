@@ -28,10 +28,10 @@ export const tallyOrderConfirmationHandler = new EmailEventListener('order-confi
   .setRecipient(event => event.order.customer!.emailAddress)
   .setFrom('{{ fromAddress }}')
   .setSubject('Order confirmation for #{{ order.code }}')
-  .setTemplateVars(event => ({ order: event.order, shippingLines: event.data.shippingLines }))
+  .setTemplateVars(event => ({ order: receiptOrder(event.order), shippingLines: event.data.shippingLines }))
   .setMockEvent(orderConfirmationHandler.mockEvent!);
 
-// The staff-only tax-exempt reason never reaches a receipt.
+// The staff-only tax-exempt reason never reaches a store email.
 function receiptOrder(order: Order): Order {
   const { tallyTaxExemptReason, tallyTaxExemptCertificateId, ...rest } = order.customFields;
   return Object.create(Object.getPrototypeOf(order), {
