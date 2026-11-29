@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ConfigService, Logger, Order, RequestContextService, TransactionalConnection, User } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -6,7 +7,7 @@ import { TallyCommand } from '../src/entities/tally-command.entity';
 import { TAX_EXEMPT_SUPPORT, TALLY_NO_TAX_CATEGORY } from '../src/service/constants';
 import { OrderCreateService } from '../src/service/order-create.service';
 import { strictShapeErrors } from '../src/service/strict-shape';
-import type { CommandEnvelope, OrderCreatePayload } from '../src/vendored/commands';
+import type { CommandEnvelope, CommandResult, OrderCreatePayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
@@ -262,6 +263,7 @@ describe('order.create per-sale tax exemption', () => {
     expect(result).toMatchObject({ status: 'applied', serverRefs: { totalMinor: 1200 } });
     const order = await readOrder(result.serverRefs!.orderId);
     expect(order.totalWithTax).toBe(order.total);
+    expect(order.total).toBe(1200);
     expect(JSON.parse(order.customFields.tallySnapshot!)).not.toHaveProperty('taxExempt');
   });
 
@@ -324,6 +326,88 @@ describe('order.create per-sale tax exemption', () => {
     } finally {
       await setMode(false);
     }
+  });
+
+  it('E19: a zero-tax sale at version 2 takes the legacy snapshot and stores no taxExempt marker', async () => {
+    const id = variantIds.mug[0];
+    const { productVariant, taxCategories } = await adminClient.query<{
+      productVariant: { taxCategory: { id: string } }; taxCategories: { items: Array<{ id: string; name: string }> };
+    }>(parse(`query Categories($id: ID!) { productVariant(id: $id) { taxCategory { id } } taxCategories { items { id name } } }`), { id });
+    const updateCategory = (taxCategoryId: string) => adminClient.query<{ updateProductVariants: Array<{ id: string; taxCategory: { id: string } }> }>(
+      parse(`mutation Category($id: ID!, $taxCategoryId: ID!) {
+        updateProductVariants(input: [{ id: $id, taxCategoryId: $taxCategoryId }]) { id taxCategory { id } }
+      }`), { id, taxCategoryId });
+    try {
+      await updateCategory(taxCategories.items.find(row => row.name === TALLY_NO_TAX_CATEGORY)!.id);
+      const command = orderCommand([{ variantId: id, quantity: 1, unitPriceMinor: 800, ratePpm: 0 }], undefined, undefined, { version: 2 });
+      const result = await run(command);
+      expect(result).toMatchObject({ status: 'applied', serverRefs: { totalMinor: 800 } });
+      const order = await readOrder(result.serverRefs!.orderId);
+      expect(order.total).toBe(800);
+      expect(order.totalWithTax).toBe(800);
+      const snapshot = JSON.parse(order.customFields.tallySnapshot!);
+      expect(snapshot).not.toHaveProperty('display');
+      expect(snapshot.totalMinor).toBe(800);
+      expect(snapshot).not.toHaveProperty('taxExempt');
+    } finally {
+      expect(await updateCategory(productVariant.taxCategory.id)).toMatchObject({ updateProductVariants: [{ id, taxCategory: productVariant.taxCategory }] });
+    }
+  });
+
+  it('E20: on a prices-include-tax channel a sale without taxExempt still applies, taxed, with no marker', async () => {
+    try {
+      await setMode(true);
+      const result = await run(cart(false));
+      expect(result).toMatchObject({ status: 'applied' });
+      const order = await readOrder(result.serverRefs!.orderId);
+      expect(order.totalWithTax - order.total).toBe(688);
+      expect(order.totalWithTax).toBe(3440);
+      expect(JSON.parse(order.customFields.tallySnapshot!)).not.toHaveProperty('taxExempt');
+    } finally {
+      await setMode(false);
+    }
+  });
+
+  async function post(command: unknown): Promise<CommandResult> {
+    const response = await fetch(`${await server.app.getUrl()}/tally/v1/commands`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Tally-Protocol': '1', Authorization: `Bearer ${adminClient.getAuthToken()}` },
+      body: JSON.stringify({ commands: [command] }),
+    });
+    expect(response.status).toBe(200);
+    return (await response.json()).results[0];
+  }
+  const envelope = (type: string, payload: Record<string, unknown>) => ({
+    id: randomUUID(), type, version: 1, createdAt: new Date().toISOString(), deviceId: 'refund-till', attempt: 1, payload,
+  });
+
+  it('E21: an exempt sale refunds line by line at the untaxed price paid, and the taxed price is refused', async () => {
+    const session = { registerId: randomUUID(), sessionId: randomUUID() };
+    expect(await post(envelope('register.session.open', { ...session, openedAt: new Date().toISOString(), countedFloatMinor: 0 })))
+      .toMatchObject({ status: 'applied' });
+    const result = await post(exemptSale(orderCommand([{ variantId: variantIds.mug[0], quantity: 2, unitPriceMinor: 800, ratePpm: 0 }])));
+    expect(result).toMatchObject({ status: 'applied', serverRefs: { totalMinor: 1600 } });
+    const readSale = () => adminClient.query<{ order: {
+      id: string; totalWithTax: number; lines: Array<{ id: string; quantity: number; proratedUnitPriceWithTax: number; proratedLinePriceWithTax: number }>;
+      payments: Array<{ id: string; refunds: Array<{ total: number; state: string }> }>;
+    } }>(parse(`query Order($id: ID!) { order(id: $id) {
+      id totalWithTax lines { id quantity proratedUnitPriceWithTax proratedLinePriceWithTax } payments { id refunds { total state } }
+    } }`), { id: result.serverRefs!.orderId });
+    const { order } = await readSale();
+    expect(order.totalWithTax).toBe(1600);
+    expect(order.lines).toMatchObject([{ quantity: 2, proratedUnitPriceWithTax: 800, proratedLinePriceWithTax: 1600 }]);
+    const line = order.lines[0];
+    const refund = (totalMinor: number) => envelope('order.refund', {
+      clientRefundId: randomUUID(), orderId: order.id, ...session, cashierRef: 'refund-cashier', createdAt: new Date().toISOString(),
+      lines: [{ orderLineId: line.id, quantity: 1, restock: true }], shippingMinor: 0, adjustmentMinor: 0,
+      destination: 'original_method', reason: 'Returned at till', totalMinor,
+    });
+    expect(await post(refund(1000))).toMatchObject({ status: 'rejected', error: { code: 'amount_mismatch', message: "Refund total 1000 does not match the server's 800" } });
+    const applied = { status: 'applied', refund: { totalMinor: 800, byMethod: { cash: 800 } } };
+    expect(await post(refund(800))).toMatchObject(applied);
+    expect(await post(refund(800))).toMatchObject(applied);
+    expect(await post(refund(800))).toMatchObject({ status: 'rejected' });
+    const after = await readSale();
+    expect(after.order.payments[0].refunds.map(({ total, state }) => ({ total, state }))).toEqual([{ total: 800, state: 'Settled' }, { total: 800, state: 'Settled' }]);
   });
 
   it('C1: the order.create gate reads the supported argument, not its own constant', () => {
