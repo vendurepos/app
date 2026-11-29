@@ -134,6 +134,13 @@ describe('the cart under the store tax settings', () => {
     });
   });
 
+  it('shows a single Tax exempt row and no tax on an exempt mug', () => {
+    const builder = createOrderBuilder({ currency: 'EUR', taxContext: saleTaxContext() });
+    addEntryToCart(builder, entry('TALLY-MUG'), traits, 'EUR');
+    builder.setTaxExempt(true);
+    expect(cartTotals(builder.getSnapshot())).toMatchObject({ taxLabel: 'Tax exempt', taxRows: [], taxMinor: 0, subtotalMinor: 800, totalMinor: 800 });
+  });
+
   it("gives each line's tax the store's rate name, which per_rate_group_items groups by", () => {
     const builder = createOrderBuilder({ currency: 'EUR', taxContext: saleTaxContext() });
     addEntryToCart(builder, entry('TALLY-MUG'), traits, 'EUR');

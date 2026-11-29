@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react';
 import { Platform, View } from 'react-native';
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, HStack, Label, Text, Textarea } from '@tallyui/components';
+import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, HStack, Input, InputField, Label, Switch, Text, Textarea } from '@tallyui/components';
 import { ORDER_NOTE_MAX } from '@tallyui/core';
 import { injectPrintOnlyStyle } from './print-only-style';
 
@@ -8,10 +8,13 @@ import { injectPrintOnlyStyle } from './print-only-style';
  * v2's Order details dialog (CHECKLIST 2.11), opened by the ⋮ beside Checkout: a side sheet from the left with Void and Close.
  * Void is `useSale().closeSale()`, which refuses a sale that is saving, partly paid or in tender; the refusal shows in the sheet.
  * The Customer note (v2's, CHECKLIST 2.11) is useSale().setNote, offered only when the store accepts order.create 7 (onNote set).
+ * When the store offers tax exemption, switching it on reveals the required reason and optional certificate.
  * Print (web) prints the open sale as an unpaid bill: only the bill reaches the page, and nothing in the sale changes.
  */
-export function OrderDetailsSheet({ open, onOpenChange, onVoid, note, onNote, bill }: {
+export function OrderDetailsSheet({ open, onOpenChange, onVoid, note, onNote, bill, taxExempt, taxExemptReason }: {
   open: boolean; onOpenChange(open: boolean): void; onVoid(): string | null; note: string; onNote?(note: string): void; bill?: ReactNode;
+  taxExempt?: { checked: boolean; onCheckedChange(on: boolean): void; error?: string | null };
+  taxExemptReason?: { text: string; certificateId: string; onChange(next: { text: string; certificateId: string }): void; error?: string | null };
 }): JSX.Element {
   useEffect(injectPrintOnlyStyle, []);
   const [error, setError] = useState<string | null>(null);
@@ -29,6 +32,26 @@ export function OrderDetailsSheet({ open, onOpenChange, onVoid, note, onNote, bi
             <Textarea testID="order-details-note" className="flex-1" value={note} onChangeText={onNote} maxLength={ORDER_NOTE_MAX}
               placeholder="Add customer note" accessibilityLabel="Customer note" accessibilityLabelledBy="order-details-note-label" />
           </HStack>}
+          {taxExempt ? <View className="gap-1">
+            <View className="flex-row items-center justify-between">
+              <Label nativeID="order-tax-exempt-label">Tax exempt</Label>
+              <Switch testID="order-tax-exempt-switch" accessibilityLabel="Tax exempt" accessibilityLabelledBy="order-tax-exempt-label"
+                checked={taxExempt.checked} onCheckedChange={taxExempt.onCheckedChange} />
+            </View>
+            <Text className="text-sm text-muted-foreground">Removes all tax from this order, including fees and shipping.</Text>
+            {taxExempt.checked && taxExemptReason ? <>
+              <Label nativeID="order-tax-exempt-reason-label">Exemption reason (required)</Label>
+              <Textarea testID="order-tax-exempt-reason-input" maxLength={200} value={taxExemptReason.text}
+                accessibilityLabel="Exemption reason (required)" accessibilityLabelledBy="order-tax-exempt-reason-label"
+                onChangeText={(text) => taxExemptReason.onChange({ text, certificateId: taxExemptReason.certificateId })} />
+              <Label nativeID="order-tax-exempt-certificate-label">Certificate number (optional)</Label>
+              <Input><InputField testID="order-tax-exempt-certificate-input" maxLength={64} value={taxExemptReason.certificateId}
+                accessibilityLabel="Certificate number (optional)" accessibilityLabelledBy="order-tax-exempt-certificate-label"
+                onChangeText={(certificateId) => taxExemptReason.onChange({ text: taxExemptReason.text, certificateId })} /></Input>
+              {taxExemptReason.error ? <Text accessibilityRole="alert" testID="order-tax-exempt-reason-error" className="text-sm text-destructive">{taxExemptReason.error}</Text> : null}
+            </> : null}
+            {taxExempt.error ? <Text accessibilityRole="alert" testID="order-tax-exempt-error" className="text-sm text-destructive">{taxExempt.error}</Text> : null}
+          </View> : null}
           {error ? <Text testID="order-details-error" accessibilityRole="alert" className="text-sm text-destructive">{error}</Text> : null}
           <HStack space="sm" className="mt-auto justify-between">
             <Button testID="order-details-void" variant="outline" className="border-destructive" onPress={() => {

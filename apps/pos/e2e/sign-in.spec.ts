@@ -2272,6 +2272,126 @@ test('a percent fee and a tax-exclusive fee reach the store in its own mode, and
   await expect.poll(onStore, { timeout: 30_000 }).toEqual([{ total: 1080, totalWithTax: 1261, surcharges: [{ sku: 'TALLY-FEE' }, { sku: 'TALLY-FEE' }] }]);
 });
 
+test('a tax exempt sale needs its reason before payment, reaches the store with no tax and carries the reason', async ({ page }) => {
+  const sent: { payload: { clientOrderId: string; taxExempt?: boolean; taxExemptReason?: { text: string; certificateId?: string } } }[] = [];
+  await page.route('**/tally/v1/commands', (route) => {
+    if (route.request().method() === 'POST') {
+      sent.push(...route.request().postDataJSON().commands.filter(({ type }: { type: string }) => type === 'order.create'));
+    }
+    return route.continue();
+  });
+  await signIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  const cart = page.getByTestId('cart');
+  await cart.getByTestId('order-details-open').click();
+  const details = page.getByTestId('order-details');
+  const toggle = details.getByRole('switch', { name: 'Tax exempt' });
+  const reason = details.getByTestId('order-tax-exempt-reason-input');
+  const certificate = details.getByTestId('order-tax-exempt-certificate-input');
+  const error = details.getByTestId('order-tax-exempt-reason-error');
+  await toggle.click();
+  await expect(cart.getByTestId('cart-tax')).toHaveText('€0.00');
+  await expect(cart.getByText('Tax exempt', { exact: true })).toBeVisible();
+  await expect(cart.getByTestId('cart-total')).toHaveText('€8.00');
+  await reason.fill('Wrong');
+  await toggle.click();
+  await expect(cart.getByTestId('cart-tax')).toHaveText('€1.52');
+  await expect(cart.getByTestId('cart-total')).toHaveText('€9.52');
+  await expect(reason).toHaveCount(0);
+  await toggle.click();
+  await expect(reason).toBeVisible();
+  await expect(reason).toHaveValue('');
+  await certificate.fill('DE-VAT-42');
+  await expect(error).toHaveText('Add the reason for the exemption, not only the certificate number.');
+  await details.getByTestId('order-details-close').click();
+  await cart.getByTestId('checkout').click();
+  const alert = cart.getByTestId('cart-tax-exempt-reason-alert');
+  await expect(alert).toHaveText('Add the exemption reason in Order details before payment.');
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  expect(sent).toHaveLength(0);
+  await cart.getByTestId('cart-tax-exempt-reason-open').click();
+  await expect(certificate).toHaveValue('');
+  await reason.fill('Diplomatic mission');
+  await certificate.fill('DE-VAT-42');
+  await expect(error).toHaveCount(0);
+  await details.getByTestId('order-details-close').click();
+  await expect(alert).toHaveCount(0);
+  await checkout(page);
+  await page.getByTestId('tender-method-external').click();
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt.getByTestId('receipt-total')).toHaveText('€8.00');
+  await expect(receipt.getByTestId('receipt-tax')).toHaveText('€0.00');
+  await expect(receipt.getByText('Tax exempt', { exact: true })).toBeVisible();
+  await expect.poll(() => sent.length).toBeGreaterThan(0);
+  for (const command of sent) {
+    expect(command.payload.taxExempt).toBe(true);
+    expect(command.payload.taxExemptReason).toEqual({ text: 'Diplomatic mission', certificateId: 'DE-VAT-42' });
+  }
+  const token = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!).token;
+  const onStore = async () => (await (await page.request.post(`${STORE_URL}/admin-api`, {
+    headers: { Authorization: `Bearer ${token}`, 'vendure-token': CHANNEL_TOKEN },
+    data: {
+      query: 'query ($id: String!) { orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items { total totalWithTax customFields { tallyTaxExemptReason tallyTaxExemptCertificateId } } } }',
+      variables: { id: sent[0].payload.clientOrderId },
+    },
+  })).json()).data.orders.items;
+  await expect.poll(onStore, { timeout: 30_000 }).toEqual([{ total: 800, totalWithTax: 800,
+    customFields: { tallyTaxExemptReason: 'Diplomatic mission', tallyTaxExemptCertificateId: 'DE-VAT-42' } }]);
+  expect(cspConsole).toEqual([]);
+});
+
+test('a till session without the TallyPosTaxExempt permission is offered no tax exemption', async ({ page }) => {
+  const login = await page.request.post(`${STORE_URL}/admin-api`, {
+    data: {
+      query: 'mutation ($username: String!, $password: String!) { login(username: $username, password: $password) { __typename } }',
+      variables: { username: USERNAME, password: PASSWORD },
+    },
+  });
+  expect(login.ok()).toBe(true);
+  const token = login.headers()['vendure-auth-token'];
+  expect(token).toBeTruthy();
+  const admin = async (query: string, variables: Record<string, unknown> = {}) => {
+    const response = await page.request.post(`${STORE_URL}/admin-api`, {
+      headers: { Authorization: `Bearer ${token}`, 'vendure-token': CHANNEL_TOKEN }, data: { query, variables },
+    });
+    expect(response.ok()).toBe(true);
+    const result = await response.json();
+    expect(result.errors).toBeUndefined();
+    return result.data;
+  };
+  const { activeChannel } = await admin('query { activeChannel { id } }');
+  const suffix = Date.now();
+  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: {
+      code: `e2e-no-exempt-${suffix}`, description: 'E2E without tax exemption',
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
+    },
+  });
+  const email = `no-exempt-${suffix}@e2e.example`;
+  const password = 'no-exempt-password';
+  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
+    input: { firstName: 'No', lastName: 'Exemption', emailAddress: email, password, roleIds: [role.id] },
+  });
+  await page.goto('/');
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(email);
+  await page.getByTestId('sign-in-password').fill(password);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await page.getByTestId('order-details-open').click();
+  const details = page.getByTestId('order-details');
+  await expect(details).toBeVisible();
+  await expect(details.getByTestId('order-details-note')).toBeVisible();
+  await expect(details.getByTestId('order-tax-exempt-switch')).toHaveCount(0);
+  expect(cspConsole).toEqual([]);
+});
+
 for (const withCapability of [false, true]) { test(withCapability
   ? 'with chargeTaxMode, in a tax-inclusive channel, a fee and shipping entered without tax reach the store as entered, a cent-exact'
   : 'in a tax-inclusive channel, a fee and shipping entered without tax reach the store a cent-exact', async ({ browser, page }) => {
