@@ -34,6 +34,7 @@ describe('plugin harness, custom fields and GET /tally/v1/info', () => {
         tallyClientOrderId: 'string', tallySaleAt: 'datetime', tallyRegisterId: 'string',
         tallySessionId: 'string', tallyCashierRef: 'string', tallyPayments: 'text', tallySnapshot: 'text',
         tallyRejectedClientOrderId: 'string', tallyRejected: 'boolean', tallyShipping: 'text',
+        tallyTaxExemptReason: 'string', tallyTaxExemptCertificateId: 'string',
       },
       OrderLine: { tallyUnitPrice: 'int', tallyClientLineId: 'string', tallyPriceIncludesTax: 'boolean',
         tallyCustomName: 'string', tallyCustomSku: 'string' },
