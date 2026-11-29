@@ -1,10 +1,11 @@
 import { join } from 'node:path';
-import { ConfigService, EventBus, Order, OrderStateTransitionEvent, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
+import { ConfigService, EventBus, Injector, Order, OrderService, OrderStateTransitionEvent, RequestContextService, TransactionalConnection, User, dummyPaymentHandler } from '@vendure/core';
 import { EmailPlugin, FileBasedTemplateLoader } from '@vendure/email-plugin';
 import type { EmailDetails } from '@vendure/email-plugin';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { OrderCreateService, TallyPosPlugin } from '../src';
+import { markTallyRoute } from '../src/config/strategies';
 import { tallyOrderConfirmationHandler } from '../src/email';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -65,6 +66,29 @@ describe('proof 3: the exported tallyOrderConfirmationHandler skips POS orders a
     expect(settled).toContain(pos.serverRefs!.displayId);
     expect(sent.filter(email => email.recipient === posEmail)).toHaveLength(0);
     expect(sent.filter(email => email.recipient === controlEmail)).toHaveLength(1);
+  });
+
+  it('the confirmation email of an order carrying a tax-exempt reason holds neither string', async () => {
+    const { identifier } = server.app.get(ConfigService).authOptions.superadminCredentials;
+    const user = await server.app.get(TransactionalConnection).rawConnection.getRepository(User).findOneOrFail({ where: { identifier }, relations: ['roles', 'roles.channels'] });
+    const ctx = markTallyRoute(await server.app.get(RequestContextService).create({ apiType: 'custom', user }));
+    const reason = { text: 'REASON-MARKER-c4e8', certificateId: 'CERT-MARKER-c4e8' };
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800, ratePpm: 0 }], undefined, { email: 'vp-exempt-buyer@example.com' });
+    Object.assign(command, { version: 13 });
+    Object.assign(command.payload, { taxExempt: true, taxExemptReason: reason });
+    const applied = await server.app.get(OrderCreateService).create(ctx, command);
+    expect(applied.status).toBe('applied');
+
+    const order = (await server.app.get(OrderService).findOne(ctx, environment.decode(applied.serverRefs!.orderId), ['customer', 'lines', 'shippingLines', 'surcharges']))!;
+    expect(order.customFields.tallyTaxExemptReason === reason.text).toBe(true);
+    expect(order.customFields.tallyTaxExemptCertificateId === reason.certificateId).toBe(true);
+    order.customFields.tallyClientOrderId = null;
+    const event = new OrderStateTransitionEvent('ArrangingPayment', 'PaymentSettled', ctx, order) as Parameters<typeof tallyOrderConfirmationHandler.handle>[0];
+    const result = await tallyOrderConfirmationHandler.handle(event, {}, new Injector(server.app as any));
+    expect(result).toBeDefined();
+    const serialized = JSON.stringify(result!.templateVars);
+    for (const marker of Object.values(reason)) expect(serialized.includes(marker)).toBe(false);
+    expect(result!.templateVars.order.code).toBe(order.code);
   });
 
   it('re-ruling 3: a race after the first event rolls everything back, so its PaymentSettled event is never delivered and nothing is emailed', async () => {

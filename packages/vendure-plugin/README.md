@@ -1,10 +1,11 @@
 # @vendurepos/plugin
 
 The VendurePOS server plugin for [Vendure](https://vendure.io). It records TallyUI's
-`order.create` command (versions 1–7) as a Vendure order, in one database transaction per
+`order.create` command (versions 1–13) as a Vendure order, in one database transaction per
 command, with an idempotency ledger. The design is ADR 0002
 (`docs/adr/0002-order-path-vendure-plugin.md`), proven by spike S1
 (`docs/spikes/s1-order-recipe.md`).
+`order.create` 12's `customer.taxIds`, `lines[].sku` and `meta` are refused as not supported by this server.
 
 The plugin serves `POST /tally/v1/commands` (`X-Tally-Protocol: 1`, 1–50
 commands, a 1 MiB (1,048,576-byte) body (`COMMANDS_BODY_MAX_BYTES`)) and `GET /tally/v1/info`, both behind the plugin's `TallyPosSell` permission or `Permission.CreateOrder` (either is enough). `GET /tally/v1/info` holds `permissions`: the caller's own permissions on the active channel only, the same session list Vendure enforces, `[]` when the caller has none there. A device-key till reads its role there, since Vendure's Admin `me` refuses an API key (#487). The plugin also declares `ApproveTallyPosVariance` for managers who approve a close over the variance threshold. It opens neither route, and nothing checks it until the approval route lands. It also declares `TallyPosRefund`, which the coming `order.refund` command will check. It opens neither route either, and the till role preset leaves it out: a store grants refunds to the roles it chooses. `TallyPosTaxExempt` lets a session exempt a sale from tax. Without it, `order.create` refuses a new exempt sale and `/info` answers `taxExempt: false`. It opens neither route. The till role preset leaves it out, and SuperAdmin holds it. `TallyPosResetDisplayDevice` lists a channel's customer-display devices and resets one through the Admin API; SuperAdmin holds it, and the till role preset leaves it out. medusapos ADR 0023's `UseTallyPos` is `TallyPosSell` (or `CreateOrder`) here. These permission names are public API once a role stores them, so they are never renamed.
@@ -67,7 +68,7 @@ auth, CORS, tax strategy and a first sale. Install it with
 `npm install @vendurepos/plugin@0.3.0`.
 
 1. Add the plugin to your Vendure config. If using the bundled migrations instead
-   of generating a migration for your store, register all ten below; do not run
+   of generating a migration for your store, register all eleven below; do not run
    both approaches for the same schema changes:
 
    ```ts
@@ -75,7 +76,7 @@ auth, CORS, tax strategy and a first sale. Install it with
      TallyPosPlugin, TallyPos1790648006022, TallyPosVp2a1790720000000, TallyPosRegister1790800000000,
      TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
      TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000,
-     TallyPosDisplayDevice1791500000000,
+     TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000,
    } from '@vendurepos/plugin';
 
    export const config: VendureConfig = {
@@ -87,7 +88,7 @@ auth, CORS, tax strategy and a first sale. Install it with
          TallyPos1790648006022, TallyPosVp2a1790720000000, TallyPosRegister1790800000000,
          TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
          TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000,
-         TallyPosDisplayDevice1791500000000,
+         TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000,
          /* your own migrations */
        ],
        // …
@@ -104,6 +105,10 @@ auth, CORS, tax strategy and a first sale. Install it with
    Upgrading to `TallyPosDisplayDevice1791500000000`: run the migration before starting the new version, and update the
    POS app with it. Every till-side customer-display route now needs the `X-Tally-Device-Key` that
    `POST /tally/v1/displays/device` issues, so a till on an older app is refused (`403 device_refused`) until it updates.
+   Upgrading to `TallyPosTaxExemptReason1791600000000`: run the migration before starting the new version. A rollback can leave the two nullable columns in place; the old version ignores them.
+   Running this migration's `down` drops both columns and deletes every recorded reason and certificate id. These are tax records, so export them first.
+   From this version, an exempt sale without `taxExemptReason` is refused at every version, including an integrator's exempt sale below `order.create` 13 that 0.7.0 accepted.
+   An exempt sale that 0.7.0 refused as `forbidden` and parked in Needs attention is refused again (`invalid_payload`) when resent after the upgrade because it carries no reason. Payment was already taken, so settle such sales before upgrading.
 
 2. POS orders send no order-confirmation email. If you use `@vendure/email-plugin` (an
    optional peer dependency), install `tallyOrderConfirmationHandler` from the
@@ -212,13 +217,16 @@ The refund that takes everything left on the order's lines returns the rounding;
 ### Tax-exempt sales
 
 `/tally/v1/info` answers `taxExempt: true` only when `TAX_EXEMPT_SUPPORT` allows it, the channel's prices exclude tax,
-and the session holds `TallyPosTaxExempt` on that channel. No VendurePOS till offers the switch yet: the app keeps it
-off until a sale carries its exemption reason (order.create 13). An integrator reads a `taxExempt: false` answer
+and the session holds `TallyPosTaxExempt` on that channel. `/info` also answers `taxExemptReason: 'required'` beside
+every `taxExempt: true`. An integrator reads a `taxExempt: false` answer
 together with `permissions` in the same answer. Without `TallyPosTaxExempt` there, the session may not exempt. With it,
 the channel's prices include tax, or this server does not support exemption. No `taxExempt` key at all means a plugin
 0.6.0 or older. `taxExemptCoupons` stays false. An accepted exempt order carries zero tax.
 
-An exempt `order.create` carries `taxExempt: true` at its usual content version. The plugin charges the till's amounts
+An exempt sale is sent at `order.create` 13 with `taxExempt: true` and `taxExemptReason: { text, certificateId? }`.
+Both strings must be trimmed: `text` is 1–200 UTF-16 code units and `certificateId`, if supplied, is 1–64. The plugin stores
+them in the `tallyTaxExemptReason` and `tallyTaxExemptCertificateId` order custom fields. Any administrator whose role has `ReadOrder` in the channel, including the till's role, can read them. The Admin UI order page shows them. Neither reaches the
+Shop API, a receipt, the order history or an error message. The plugin charges the till's amounts
 as sent and never works out a net. It moves every line onto the plugin's `POS no tax` tax category. It charges fees and
 shipping with no tax, whatever their `taxStatus`. The stored order's total is the untaxed subtotal.
 
@@ -229,12 +237,15 @@ answered by that clientOrderId's recorded sale. Like a refund, an exempt sale ru
 cashier has since lost the permission. The till has already taken payment by then. The sale waits in Needs attention,
 and once the cashier's role holds `TallyPosTaxExempt` again, sending it again applies it under the same command id.
 
-The plugin refuses an exempt sale, unstored, as `invalid_payload` when:
+The plugin refuses a sale, unstored, as `invalid_payload` when:
 
 - `taxExempt` is anything but `true`;
-- the sale has `pricesIncludeTax`;
-- a line has `taxInclusive`, or a fee or shipping charge has `amountIncludesTax`;
-- any tax figure is not 0;
+- an exempt sale at any version has no `taxExemptReason`, or a sale that is not exempt carries one;
+- a `taxExemptReason` below `order.create` 13;
+- the reason is not an object with a non-empty trimmed `text` of at most 200 characters and, if present, a non-empty trimmed `certificateId` of at most 64;
+- an exempt sale has `pricesIncludeTax`;
+- an exempt line has `taxInclusive`, or an exempt fee or shipping charge has `amountIncludesTax`;
+- any tax figure on an exempt sale is not 0;
 - the sale carries coupons. Coupons are refused on every sale, so `taxExemptCoupons` stays false.
 
 If the `POS no tax` category has a tax rate in the order's zone, the sale would still carry tax. The plugin refuses it
@@ -246,8 +257,7 @@ An exempt order records the exemption in its `tallySnapshot` custom field as `"t
 the till's order read or an accountant can see that the sale was exempt. Orders sold with plugin 0.6.0 or earlier
 were never exempt, since those versions refuse the field.
 
-Exempt sales below order.create 13 are provisional. Once 13 lands, an exempt sale without a reason is refused at every
-version.
+An exempt sale without a reason is refused at every version. Orders exempted before this version have no reason stored.
 
 ### Merchant code inside the recipe
 

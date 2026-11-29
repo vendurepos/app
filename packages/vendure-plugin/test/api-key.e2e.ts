@@ -279,12 +279,16 @@ describe('POS till API keys', () => {
       input: { roleIds: [createRole.id], translations: [{ languageCode: 'en', name: 'POS till B' }] },
     });
     const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800, ratePpm: 0 }]);
-    Object.assign(command.payload, { taxExempt: true });
+    Object.assign(command, { version: 13 });
+    Object.assign(command.payload, { taxExempt: true, taxExemptReason: { text: 'Registered charity' } });
     for (const [device, taxExempt] of [[keyA, false], [keyB, true]] as const) {
       const headers = keyHeaders(device.apiKey);
       const info = await fetch(`${base}/tally/v1/info`, { headers });
       expect(info.status).toBe(200);
-      expect(await info.json()).toMatchObject({ taxExempt });
+      const body = await info.json();
+      expect(body).toMatchObject({ taxExempt });
+      if (taxExempt) expect(body.taxExemptReason).toBe('required');
+      else expect(Object.hasOwn(body, 'taxExemptReason')).toBe(false);
       const response = await fetch(`${base}/tally/v1/commands`, {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', 'X-Tally-Protocol': '1' },
         body: JSON.stringify({ commands: [command] }),

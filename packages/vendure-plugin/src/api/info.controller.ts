@@ -26,7 +26,7 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   /** TallyUI ADR-094: order.create accepts `cashRoundings` at every content version (docs/adr 0009). */
   cashRounding: { v: 1 };
   /** TallyUI 2.10b: fees[] and shipping[] may carry amountIncludesTax. */
-  chargeTaxMode: { v: 1 }; taxExempt: boolean; taxExemptCoupons: boolean; receiptEmail?: { v: 1 };
+  chargeTaxMode: { v: 1 }; taxExempt: boolean; taxExemptReason?: 'required'; taxExemptCoupons: boolean; receiptEmail?: { v: 1 };
   /** #332: only when the plugin's `registerApproval` option is set. */
   registerApproval?: { thresholdMinor: number };
   /** #487: the caller's own permissions on the active channel (a device-key till cannot read Admin `me`). */
@@ -57,6 +57,7 @@ export class TallyInfoController {
   @Get('info')
   @Allow(tallyPosSell.Permission, Permission.CreateOrder)
   async info(@Ctx() ctx: RequestContext): Promise<TallyInfo> {
+    const taxExempt = TAX_EXEMPT_SUPPORT.taxExempt && !ctx.channel.pricesIncludeTax && ctx.userHasPermissions([tallyPosTaxExempt.Permission]);
     const info: TallyInfo = { contracts: { 'order.create': [...ADVERTISED_ORDER_CREATE_VERSIONS], register: [...REGISTER_VERSIONS],
       'order.refund': [...ORDER_REFUND_VERSIONS] }, taxRounding: this.taxRounding,
       taxZone: { byAddress: this.taxByAddress, countries: await this.zoneCountries(ctx) },
@@ -65,7 +66,7 @@ export class TallyInfoController {
       customerDisplay: this.displays.advertisement(), paymentMethods: await this.paymentMethods.listed(ctx),
       cashRounding: { v: 1 }, chargeTaxMode: { v: 1 },
       // Match the exemption gate for this channel and session (#542).
-      taxExempt: TAX_EXEMPT_SUPPORT.taxExempt && !ctx.channel.pricesIncludeTax && ctx.userHasPermissions([tallyPosTaxExempt.Permission]),
+      taxExempt, ...(taxExempt && TAX_EXEMPT_SUPPORT.taxExemptReason ? { taxExemptReason: TAX_EXEMPT_SUPPORT.taxExemptReason } : {}),
       taxExemptCoupons: TAX_EXEMPT_SUPPORT.taxExemptCoupons, permissions: sessionChannelPermissions(ctx),
     };
     const name = await this.deviceName(ctx);

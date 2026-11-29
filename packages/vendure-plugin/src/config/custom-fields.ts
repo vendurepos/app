@@ -14,6 +14,8 @@ declare module '@vendure/core/dist/entity/custom-entity-fields' {
     tallySnapshot?: string | null;
     tallyRejectedClientOrderId?: string | null;
     tallyRejected?: boolean | null;
+    tallyTaxExemptReason?: string | null;
+    tallyTaxExemptCertificateId?: string | null;
   }
   interface CustomOrderLineFields {
     tallyUnitPrice?: number | null;
@@ -39,6 +41,9 @@ export const orderCustomFields: CustomFieldConfig[] = [
   // Re-rulings 1 and 2: an admin-rejected order keeps its released client id here, and counts as never placed.
   { name: 'tallyRejectedClientOrderId', type: 'string', readonly: true, public: false, nullable: true },
   { name: 'tallyRejected', type: 'boolean', readonly: true, public: false, nullable: true },
+  // #542: the staff-only exemption reason (order.create 13); never on the Shop API, a receipt or public history.
+  { name: 'tallyTaxExemptReason', type: 'string', length: 200, readonly: true, public: false, nullable: true },
+  { name: 'tallyTaxExemptCertificateId', type: 'string', length: 64, readonly: true, public: false, nullable: true },
 ];
 
 export const orderLineCustomFields: CustomFieldConfig[] = [

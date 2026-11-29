@@ -18,17 +18,18 @@ export function refundEnvelopeStrictErrors(command: Record<string, unknown>, ver
 const PAYLOAD = {
   ...since(1, 'clientOrderId createdAt currency pricesIncludeTax lines subtotalMinor taxMinor totalMinor payments customer registerId cashierRef locationId'),
   discountMinor: 2, ...since(3, 'display taxByRate sessionId'), ...since(5, 'fees shipping'), ...since(6, 'coupons'), note: 7, taxAddress: 8,
-  cashRoundings: 1, taxExempt: 1,
+  cashRoundings: 1, taxExempt: 1, meta: 12, taxExemptReason: 13,
 };
 const LINE = { ...since(1, 'clientLineId variantId title quantity unitPriceMinor taxInclusive'), discountMinor: 2, custom: 5,
-  ...since(6, 'regularUnitPriceMinor attributes anyAttributes') };
+  ...since(6, 'regularUnitPriceMinor attributes anyAttributes'), sku: 12 };
 const FEE = since(1, 'clientFeeId name amountMinor amountIncludesTax taxStatus taxClass taxMinor');
 const SHIPPING = since(1, 'clientShippingId name methodId amountMinor amountIncludesTax taxStatus taxClass taxMinor');
 const LINE_CUSTOM = since(1, 'name sku taxClass taxStatus');
 const PAYMENT = { ...since(1, 'clientPaymentId method amountMinor tenderedMinor changeMinor reference'), methodId: 10 };
 // TallyUI ADR-094: core has no version gate on cashRoundings, so it is accepted at every version.
 const CASH_ROUNDING = since(1, 'paymentId minor');
-const CUSTOMER = { email: 1, customerId: 3, billing: 8, shipping: 8 };
+const CUSTOMER = { email: 1, customerId: 3, billing: 8, shipping: 8, taxIds: 12 };
+const TAX_EXEMPT_REASON = since(13, 'text certificateId');
 // v11 (5.2a): the fields of customer.billing and customer.shipping, declared with the addresses at version 8.
 const ADDRESS = since(8, 'firstName lastName company address1 address2 city state postcode country phone');
 // Coupons are refused below; the table names v9's `lines`, so it reads "not supported", never "unknown field".
@@ -75,15 +76,22 @@ export function strictShapeErrors(command: Record<string, unknown>, version: num
   if (Object.hasOwn(payload, 'coupons')) unsupported('coupons');
   if (Object.hasOwn(payload, 'taxExempt')) {
     if (!supported.taxExempt) unsupported('taxExempt');
+    if (payload.taxExempt === true && supported.taxExempt && supported.taxExemptReason === 'required' && !Object.hasOwn(payload, 'taxExemptReason') && !full()) {
+      errors.push('taxExemptReason: required on a tax-exempt sale by this server (order.create 13)');
+    }
     if (Object.hasOwn(payload, 'coupons') && !supported.taxExemptCoupons) unsupported('taxExempt with coupons');
   }
   if (isObject(payload.display) && Object.hasOwn(payload.display, 'coupons')) unsupported('display.coupons');
   (Array.isArray(payload.lines) ? payload.lines : []).forEach((line, index) => {
     if (isObject(line) && Object.hasOwn(line, 'anyAttributes')) unsupported(`lines[${index}].anyAttributes`);
+    if (isObject(line) && Object.hasOwn(line, 'sku')) unsupported(`lines[${index}].sku`);
   });
   // 3.2a-1: v8's tax address is refused until this server honours it; the customer addresses are refused before 11 and
   // honoured from 11 (5.2a), each checked field by field.
   if (Object.hasOwn(payload, 'taxAddress')) unsupported('taxAddress');
+  if (Object.hasOwn(payload, 'meta')) unsupported('meta');
+  if (isObject(payload.customer) && Object.hasOwn(payload.customer, 'taxIds')) unsupported('customer.taxIds');
+  check(payload.taxExemptReason, TAX_EXEMPT_REASON, 'taxExemptReason');
   for (const field of ['billing', 'shipping']) {
     if (!isObject(payload.customer) || !Object.hasOwn(payload.customer, field)) continue;
     if (version >= 11) check(payload.customer[field], ADDRESS, `customer.${field}`);

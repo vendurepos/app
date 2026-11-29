@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { ConfigService, CustomerService, Order, OrderService, RequestContextService, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
+import { ConfigService, CustomerService, Order, OrderService, RequestContextService, TransactionalConnection, User, dummyPaymentHandler } from '@vendure/core';
 import { OrderHistoryEntry } from '@vendure/core/dist/entity/history-entry/order-history-entry.entity';
 import { parse } from 'graphql';
 import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
 import { TallyCommand } from '../src';
 import { SHOP_CANCEL_REASON, SHOP_REFUND_REASON } from '../src/api/shop-api';
 import { orderCustomFields, orderLineCustomFields } from '../src/config/custom-fields';
+import { markTallyRoute } from '../src/config/strategies';
+import { OrderCreateService } from '../src/service/order-create.service';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 import { createStorefrontMethods, guestOrder } from './shop';
@@ -27,7 +29,7 @@ describe('POS order custom field visibility', () => {
   afterAll(() => server.destroy());
 
   it('P1: every tally order and order-line field is private', () => {
-    expect(orderCustomFields).toHaveLength(10);
+    expect(orderCustomFields).toHaveLength(12);
     expect(orderLineCustomFields).toHaveLength(5);
     for (const field of [...orderCustomFields, ...orderLineCustomFields]) {
       expect(field.name).toMatch(/^tally/);
@@ -40,7 +42,7 @@ describe('POS order custom field visibility', () => {
         counts[entity] = (counts[entity] ?? 0) + 1;
       }
     }
-    expect(counts).toEqual({ Order: 10, OrderLine: 5 });
+    expect(counts).toEqual({ Order: 12, OrderLine: 5 });
   });
 
   it('P2: an anonymous shopper can read a fresh POS order but not its custom fields', async () => {
@@ -75,7 +77,7 @@ describe('POS order custom field visibility', () => {
     const { order } = await adminClient.query(parse(`query Order($id: ID!) {
       order(id: $id) {
         customFields { tallyClientOrderId tallySaleAt tallyRegisterId tallySessionId tallyCashierRef
-          tallyPayments tallyShipping tallySnapshot tallyRejectedClientOrderId tallyRejected }
+          tallyPayments tallyShipping tallySnapshot tallyRejectedClientOrderId tallyRejected tallyTaxExemptReason tallyTaxExemptCertificateId }
         lines { customFields { tallyUnitPrice tallyClientLineId tallyPriceIncludesTax tallyCustomName tallyCustomSku } }
       }
     }`), { id: orderId });
@@ -163,6 +165,29 @@ describe('POS order custom field visibility', () => {
       activeCustomer { orders(options: { filter: { code: { eq: $code } } }) { items { ${selection} } } }
     }`), { code });
   }
+
+  it("P19: a POS order's exemption reason is not on the Shop API", async () => {
+    const reason = { text: 'REASON-MARKER-7f3a', certificateId: 'CERT-MARKER-7f3a' };
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800, ratePpm: 0 }]);
+    Object.assign(command, { version: 13, createdAt: new Date().toISOString() });
+    Object.assign(command.payload, { createdAt: command.createdAt, taxExempt: true, taxExemptReason: reason });
+    const { identifier } = server.app.get(ConfigService).authOptions.superadminCredentials;
+    const user = await server.app.get(TransactionalConnection).rawConnection.getRepository(User).findOneOrFail({ where: { identifier }, relations: ['roles', 'roles.channels'] });
+    const ctx = markTallyRoute(await server.app.get(RequestContextService).create({ apiType: 'custom', user }));
+    const result = await server.app.get(OrderCreateService).create(ctx, command);
+    expect(result.status).toBe('applied');
+    const { order } = await adminClient.query(parse(`query Order($id: ID!) {
+      order(id: $id) { code customFields { tallyTaxExemptReason tallyTaxExemptCertificateId } }
+    }`), { id: result.serverRefs!.orderId });
+    expect(order.customFields).toEqual({ tallyTaxExemptReason: reason.text, tallyTaxExemptCertificateId: reason.certificateId });
+    const shop = await anonymousRead(order.code);
+    expect(shop.orderByCode.code).toBe(order.code);
+    for (const marker of Object.values(reason)) expect(JSON.stringify(shop)).not.toContain(marker);
+    for (const field of ['tallyTaxExemptReason', 'tallyTaxExemptCertificateId']) {
+      await expect(shopClient.query(parse(`query Order($code: String!) { orderByCode(code: $code) { customFields { ${field} } } }`),
+        { code: order.code })).rejects.toThrow(new RegExp(`${field}|must not have a selection`));
+    }
+  });
 
   it('P5: no Shop API read of a refunded POS order returns till data, anonymous or as its customer', async () => {
     const { customerId, session, post } = till;
