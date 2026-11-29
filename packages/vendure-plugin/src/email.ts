@@ -1,5 +1,5 @@
 // The `@vendurepos/plugin/email` entry: the only module that needs @vendure/email-plugin.
-import { EntityHydrator, OrderStateTransitionEvent } from '@vendure/core';
+import { EntityHydrator, Order, OrderStateTransitionEvent } from '@vendure/core';
 import {
   EmailEventListener, orderConfirmationHandler, shippingLinesWithMethod, transformOrderLineAssetUrls,
 } from '@vendure/email-plugin';
@@ -31,6 +31,15 @@ export const tallyOrderConfirmationHandler = new EmailEventListener('order-confi
   .setTemplateVars(event => ({ order: event.order, shippingLines: event.data.shippingLines }))
   .setMockEvent(orderConfirmationHandler.mockEvent!);
 
+// The staff-only tax-exempt reason never reaches a receipt.
+function receiptOrder(order: Order): Order {
+  const { tallyTaxExemptReason, tallyTaxExemptCertificateId, ...rest } = order.customFields;
+  return Object.create(Object.getPrototypeOf(order), {
+    ...Object.getOwnPropertyDescriptors(order),
+    customFields: { value: rest, enumerable: true, writable: true, configurable: true },
+  });
+}
+
 /** 12.1a: the receipt a cashier asks for. Type 'order-confirmation': it renders with the store's order-confirmation template, so no file. */
 export const tallyReceiptEmailHandler = new EmailEventListener('order-confirmation')
   .on(TallyReceiptEmailEvent)
@@ -42,5 +51,5 @@ export const tallyReceiptEmailHandler = new EmailEventListener('order-confirmati
   .setRecipient(event => event.emailAddress)
   .setFrom('{{ fromAddress }}')
   .setSubject('Receipt for order #{{ order.code }}')
-  .setTemplateVars(event => ({ order: event.order, shippingLines: event.data.shippingLines }))
+  .setTemplateVars(event => ({ order: receiptOrder(event.order), shippingLines: event.data.shippingLines }))
   .setMockEvent({ ...orderConfirmationHandler.mockEvent!, emailAddress: 'customer@example.com' });

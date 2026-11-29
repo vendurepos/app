@@ -331,6 +331,7 @@ describe('order.create per-sale tax exemption', () => {
     const withoutReason = { ...withReason, payload: { ...withReason.payload } };
     Reflect.deleteProperty(withoutReason.payload, 'taxExemptReason');
     expect(strictShapeErrors(withoutReason, 13, { taxExempt: false, taxExemptCoupons: false })).toContain('taxExempt: not supported by this server');
+    expect(strictShapeErrors(withoutReason, 13, { ...TAX_EXEMPT_SUPPORT, taxExempt: false })).toEqual(['taxExempt: not supported by this server']);
     expect(strictShapeErrors(withoutReason, 13, { taxExempt: true, taxExemptCoupons: false })).toEqual([]);
     expect(strictShapeErrors(withoutReason, 13, TAX_EXEMPT_SUPPORT)).toContain('taxExemptReason: required on a tax-exempt sale by this server (order.create 13)');
     expect(strictShapeErrors(withReason, 13, TAX_EXEMPT_SUPPORT)).toEqual([]);

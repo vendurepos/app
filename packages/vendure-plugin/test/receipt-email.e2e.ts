@@ -1,17 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { ConfigService, Injector, OrderService, RequestContextService, TransactionalConnection, User } from '@vendure/core';
 import { EmailPlugin, FileBasedTemplateLoader } from '@vendure/email-plugin';
 // The package's own exports (dist/, so `npm run build` first), as a store installs them.
 import { tallyOrderConfirmationHandler, tallyReceiptEmailHandler } from '@vendurepos/plugin/email';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { markTallyRoute } from '../src/config/strategies';
 import { WALK_IN_EMAIL } from '../src/service/constants';
 import { createPluginTestEnvironment, testStack } from './env';
 import { orderCommand } from './payloads';
 import { guestOrder } from './shop';
 
 // The main entry from dist/ too, so the route's event is the listener's class; computed, as the typecheck runs before the build.
-const { TallyPosPlugin } = require('@vendurepos/plugin' as string) as typeof import('../src');
+const { TallyPosPlugin, TallyReceiptEmailEvent } = require('@vendurepos/plugin' as string) as typeof import('../src');
 
 /** Mailpit's messages to `address`, once the first has arrived or 20 s have passed (email-smtp.e2e.ts's wait). */
 async function mailpit(address: string, min = 1, start = performance.now()): Promise<{ messages_count: number; messages: Array<{ Subject: string }> }> {
@@ -54,6 +56,30 @@ describe('12.1a: POST /tally/v1/orders/:code/receipt-email', () => {
     const a = address(), code = await sale(a);
     expect(await receipt(code)).toEqual({ status: 202, body: { queued: true, emailAddress: a } });
     expect(await mailpit(a)).toMatchObject({ messages_count: 1, messages: [{ Subject: `Receipt for order #${code}` }] });
+  });
+  it('12.1a: the receipt email of an exempt sale carries neither tax-exempt reason string', async () => {
+    const email = address();
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800, ratePpm: 0 }], undefined, { email });
+    const reason = { text: 'REASON-MARKER-91c2', certificateId: 'CERT-MARKER-91c2' };
+    const { body } = await call('commands', { commands: [{ ...command, version: 13, payload: { ...command.payload, taxExempt: true, taxExemptReason: reason } }] });
+    expect(body.results[0].status).toBe('applied');
+    const { orderId, displayId: code } = body.results[0].serverRefs;
+    const stored = await adminClient.query(parse('query($id: ID!) { order(id: $id) { customFields { tallyTaxExemptReason tallyTaxExemptCertificateId } } }'), { id: orderId });
+    expect(stored.order.customFields.tallyTaxExemptReason === reason.text).toBe(true);
+    expect(stored.order.customFields.tallyTaxExemptCertificateId === reason.certificateId).toBe(true);
+
+    const { identifier } = server.app.get(ConfigService).authOptions.superadminCredentials;
+    const user = await server.app.get(TransactionalConnection).rawConnection.getRepository(User).findOneOrFail({ where: { identifier }, relations: ['roles', 'roles.channels'] });
+    const ctx = markTallyRoute(await server.app.get(RequestContextService).create({ apiType: 'custom', user }));
+    const order = await server.app.get(OrderService).findOneByCode(ctx, code);
+    const event = new TallyReceiptEmailEvent(ctx, order!, email) as Parameters<typeof tallyReceiptEmailHandler.handle>[0];
+    const result = await tallyReceiptEmailHandler.handle(event, {}, new Injector(server.app as any));
+    const serialized = JSON.stringify(result!.templateVars);
+    for (const marker of Object.values(reason)) expect(serialized.includes(marker)).toBe(false);
+    expect(result!.templateVars.order.customFields.tallyClientOrderId).toBe(command.payload.clientOrderId);
+
+    expect(await receipt(code)).toEqual({ status: 202, body: { queued: true, emailAddress: email } });
+    expect(await mailpit(email)).toMatchObject({ messages_count: 1, messages: [{ Subject: `Receipt for order #${code}` }] });
   });
   it('a walk-in sale needs a typed address, and the walk-in customer keeps its email', async () => {
     const b = address(), code = await sale();

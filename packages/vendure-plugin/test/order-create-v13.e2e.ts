@@ -191,10 +191,15 @@ describe('order.create 12 and 13', () => {
     const orderId = result.serverRefs!.orderId;
     const order = await readOrder(orderId);
     expect(order.customFields).toMatchObject(fields);
-    expect(await server.app.get(RefundService).apply(ctx, { ...envelope, id: randomUUID(), type: 'order.refund', payload: {
+    const refund = await server.app.get(RefundService).apply(ctx, { ...envelope, id: randomUUID(), type: 'order.refund', payload: {
       ...session, orderId, clientRefundId: randomUUID(), cashierRef: 'refund-cashier', createdAt, destination: 'original_method', reason: 'Returned at till',
       lines: [{ orderLineId: order.lines[0].id, quantity: 1, restock: true }], shippingMinor: 0, adjustmentMinor: 0, totalMinor: 800,
-    } })).toMatchObject({ status: 'applied', refund: { totalMinor: 800 } });
+    } });
+    expect(refund).toMatchObject({ status: 'applied', refund: { totalMinor: 800 } });
+    const { order: refunded } = await adminClient.query(parse('query($id: ID!) { order(id: $id) { history { items { type data } } } }'), { id: orderId });
+    for (const serialized of [JSON.stringify(refund), JSON.stringify(refunded.history)]) {
+      for (const value of Object.values(reason)) expect(serialized.includes(value)).toBe(false);
+    }
     expect((await readOrder(orderId)).customFields).toMatchObject(fields);
   });
 

@@ -106,6 +106,9 @@ auth, CORS, tax strategy and a first sale. Install it with
    POS app with it. Every till-side customer-display route now needs the `X-Tally-Device-Key` that
    `POST /tally/v1/displays/device` issues, so a till on an older app is refused (`403 device_refused`) until it updates.
    Upgrading to `TallyPosTaxExemptReason1791600000000`: run the migration before starting the new version. A rollback can leave the two nullable columns in place; the old version ignores them.
+   Running this migration's `down` drops both columns and deletes every recorded reason and certificate id. These are tax records, so export them first.
+   From this version, an exempt sale without `taxExemptReason` is refused at every version, including an integrator's exempt sale below `order.create` 13 that 0.7.0 accepted.
+   An exempt sale that 0.7.0 refused as `forbidden` and parked in Needs attention is refused again (`invalid_payload`) when resent after the upgrade because it carries no reason. Payment was already taken, so settle such sales before upgrading.
 
 2. POS orders send no order-confirmation email. If you use `@vendure/email-plugin` (an
    optional peer dependency), install `tallyOrderConfirmationHandler` from the
@@ -222,7 +225,7 @@ the channel's prices include tax, or this server does not support exemption. No 
 
 An exempt sale is sent at `order.create` 13 with `taxExempt: true` and `taxExemptReason: { text, certificateId? }`.
 Both strings must be trimmed: `text` is 1–200 UTF-16 code units and `certificateId`, if supplied, is 1–64. The plugin stores
-them in the Admin-only `tallyTaxExemptReason` and `tallyTaxExemptCertificateId` order custom fields. Neither reaches the
+them in the `tallyTaxExemptReason` and `tallyTaxExemptCertificateId` order custom fields. Any administrator whose role has `ReadOrder` in the channel, including the till's role, can read them. The Admin UI order page shows them. Neither reaches the
 Shop API, a receipt, the order history or an error message. The plugin charges the till's amounts
 as sent and never works out a net. It moves every line onto the plugin's `POS no tax` tax category. It charges fees and
 shipping with no tax, whatever their `taxStatus`. The stored order's total is the untaxed subtotal.
@@ -238,6 +241,7 @@ The plugin refuses a sale, unstored, as `invalid_payload` when:
 
 - `taxExempt` is anything but `true`;
 - an exempt sale at any version has no `taxExemptReason`, or a sale that is not exempt carries one;
+- a `taxExemptReason` below `order.create` 13;
 - the reason is not an object with a non-empty trimmed `text` of at most 200 characters and, if present, a non-empty trimmed `certificateId` of at most 64;
 - an exempt sale has `pricesIncludeTax`;
 - an exempt line has `taxInclusive`, or an exempt fee or shipping charge has `amountIncludesTax`;

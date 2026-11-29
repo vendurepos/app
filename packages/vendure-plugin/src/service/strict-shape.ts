@@ -76,7 +76,7 @@ export function strictShapeErrors(command: Record<string, unknown>, version: num
   if (Object.hasOwn(payload, 'coupons')) unsupported('coupons');
   if (Object.hasOwn(payload, 'taxExempt')) {
     if (!supported.taxExempt) unsupported('taxExempt');
-    if (payload.taxExempt === true && supported.taxExemptReason === 'required' && !Object.hasOwn(payload, 'taxExemptReason') && !full()) {
+    if (payload.taxExempt === true && supported.taxExempt && supported.taxExemptReason === 'required' && !Object.hasOwn(payload, 'taxExemptReason') && !full()) {
       errors.push('taxExemptReason: required on a tax-exempt sale by this server (order.create 13)');
     }
     if (Object.hasOwn(payload, 'coupons') && !supported.taxExemptCoupons) unsupported('taxExempt with coupons');
