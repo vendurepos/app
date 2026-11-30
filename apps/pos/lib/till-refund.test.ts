@@ -1,5 +1,5 @@
 import type { VendureOrder } from '@tallyui/connector-vendure';
-import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type SyncContext } from '@tallyui/core';
+import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import { refundPayloadErrors } from '@tallyui/core/server';
 import {
   addPosRefundCollection, mintUuid, refundNeedsAdminLine, type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
@@ -10,7 +10,8 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  buildRefundEnvelope, fetchTillDiscounts, pendingRefund, refundLineTotals, refundMessage, refundTotalMinor, sendTillRefund,
+  buildRefundEnvelope, correctedRefund, fetchTillDiscounts, pendingRefund, refundCorrectionButtonText, refundCorrectionText,
+  refundLineTotals, refundMessage, refundTotalMinor, refundVersion, sendTillRefund,
   REFUND_AMOUNT_MISMATCH_TEXT, REFUND_DISCOUNT_UNLINKED_TEXT,
   REFUND_FORBIDDEN_TEXT, REFUND_NO_SESSION_TEXT, REFUND_NOT_TILL_ORDER_TEXT, REFUND_NOTHING_TEXT, REFUND_PENDING_TEXT,
   REFUND_QUANTITY_EXCEEDS_TEXT, REFUND_ROUNDING_EXCEEDS_TEXT, REFUND_UNAUTHORIZED_TEXT, REFUND_UNKNOWN_TEXT, TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
@@ -191,6 +192,116 @@ describe("the cash rounding goes with the refund that takes everything left on t
 
   it('R5: an order with neither refunds the line totals, as before (also pinned by "sums each line\'s share …")', () => {
     expect(refundTotalMinor(order(), { L1: 2, L2: 3 })).toBe(2904);
+  });
+});
+
+describe('order.refund v2 cash rounding and cashier-confirmed corrections', () => {
+  const cash = { description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
+  const bridge = { description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
+  const sale = { ...order(), surcharges: [cash] };
+  const whole = { ...draft, quantities: { L1: 2, L2: 3 } };
+  const v2 = (source = sale, selection = whole) => {
+    const envelope = buildRefundEnvelope(source, selection, till, ids, refundVersion({ orderCreate: 1, orderRefund: 2 }));
+    expect(envelope.version).toBe(2);
+    expect(refundPayloadErrors(envelope.payload, 2)).toEqual([]);
+    return envelope;
+  };
+  const mismatch = (expectedRoundingMinor: number, requestedRoundingMinor: number): OrderRefundOutcome => ({
+    kind: 'rejected', error: { code: 'amount_mismatch', message: 'Different rounding', data: { expectedRoundingMinor, requestedRoundingMinor } },
+  });
+
+  it('V1: the emptying refund names the sale’s cash rounding and leaves adjustment at zero', () => {
+    expect(v2().payload).toMatchObject({ cashRoundingMinor: -2, adjustmentMinor: 0, totalMinor: 2904 - 2 });
+  });
+
+  it('V2: the bridge affects the total but is not cash rounding', () => {
+    expect(v2({ ...sale, surcharges: [bridge, cash] }).payload).toMatchObject({ cashRoundingMinor: -2, totalMinor: 2904 - 3 });
+  });
+
+  it('V3: a partial refund takes neither rounding', () => {
+    const { payload } = v2({ ...sale, surcharges: [bridge, cash] }, draft);
+    expect(payload).not.toHaveProperty('cashRoundingMinor');
+    expect(payload.totalMinor).toBe(952);
+  });
+
+  it('V4: everything left after an earlier partial takes cash rounding', () => {
+    const { payload } = v2({ ...order([refundOf('L1', 1)]), surcharges: [cash] }, { ...draft, quantities: { L1: 1, L2: 3 } });
+    expect(payload).toMatchObject({ cashRoundingMinor: -2, totalMinor: 952 + 1000 - 2 });
+  });
+
+  it('V5: no cash surcharge means no cash rounding field, even with a bridge', () => {
+    for (const surcharges of [[], [bridge]]) expect(v2({ ...sale, surcharges }).payload).not.toHaveProperty('cashRoundingMinor');
+  });
+
+  it('V6: positive cash rounding adds to the refund', () => {
+    const positive = { ...cash, price: 1, priceWithTax: 1 };
+    expect(v2({ ...sale, surcharges: [positive, positive] }).payload).toMatchObject({ cashRoundingMinor: 2, totalMinor: 2904 + 2 });
+  });
+
+  it('V7: the default and older stores keep the exact v1 payload; version negotiation caps at 2', () => {
+    for (const version of [undefined, refundVersion(undefined), refundVersion({} as ServerCapabilities), refundVersion({ orderCreate: 1, orderRefund: 1 })]) {
+      const envelope = buildRefundEnvelope(sale, whole, till, ids, version);
+      expect(envelope.version).toBe(1);
+      expect(Object.keys(envelope.payload).sort()).toEqual([...PAYLOAD_FIELDS].sort());
+    }
+    for (const orderRefund of [2, 3]) expect(refundVersion({ orderCreate: 1, orderRefund })).toBe(2);
+  });
+
+  it('C1: a refused partial gets a corrected amount, fresh ids and timestamps, but keeps the cashier’s choices', () => {
+    const sent = { ...v2(sale, draft), attempt: 3 };
+    const fresh = { id: 'command-2', clientRefundId: 'refund-2', now: '2026-11-30T09:01:00.000Z' };
+    const correction = correctedRefund(sent, mismatch(-2, 0), fresh)!;
+    expect(correction).toStrictEqual({ fromMinor: 952, toMinor: 950, envelope: {
+      ...sent, id: fresh.id, createdAt: fresh.now, attempt: 1, payload: {
+        ...sent.payload, clientRefundId: fresh.clientRefundId, createdAt: fresh.now, totalMinor: 950, cashRoundingMinor: -2,
+      },
+    } });
+    expect(refundPayloadErrors(correction.envelope.payload, 2)).toEqual([]);
+  });
+
+  it('C2: expected zero removes the field and restores the two minor units', () => {
+    const sent = v2();
+    const { envelope, fromMinor, toMinor } = correctedRefund(sent, mismatch(0, -2))!;
+    expect([fromMinor, toMinor, envelope.payload.totalMinor]).toEqual([2902, 2904, 2904]);
+    expect(envelope.payload).not.toHaveProperty('cashRoundingMinor');
+    expect(envelope.id).not.toBe(sent.id);
+    expect(envelope.payload.clientRefundId).not.toBe(sent.payload.clientRefundId);
+    expect(refundPayloadErrors(envelope.payload, 2)).toEqual([]);
+  });
+
+  it('C3: replacing negative two with positive three adds five, not three', () => {
+    const correction = correctedRefund(v2(), mismatch(3, -2))!;
+    expect(correction).toMatchObject({ fromMinor: 2902, toMinor: 2907, envelope: { payload: { cashRoundingMinor: 3, totalMinor: 2907 } } });
+    expect(refundPayloadErrors(correction.envelope.payload, 2)).toEqual([]);
+  });
+
+  it('C4: only a v2 rounding rejection with a different safe integer offers a correction', () => {
+    expect(correctedRefund(buildRefundEnvelope(sale, draft, till, ids), mismatch(-2, 0))).toBeNull();
+    const sent = v2();
+    const outcomes: OrderRefundOutcome[] = [
+      { kind: 'rejected', error: { code: 'amount_mismatch', message: 'Total mismatch', data: { expectedMinor: 952, serverMinor: 950 } } },
+      mismatch(0.5, -2), mismatch(Number.MAX_SAFE_INTEGER + 1, -2), mismatch(-2, -2),
+      { kind: 'rejected', error: { code: 'quantity_exceeds', message: 'Quantity exceeds', data: { expectedRoundingMinor: 0 } } },
+      { kind: 'applied', refund: storeRefund, duplicate: false }, { kind: 'unknown', reason: 'network' },
+      { kind: 'needs_admin', reason: 'session_closed', message: 'Ask a manager' },
+    ];
+    for (const outcome of outcomes) expect(correctedRefund(sent, outcome)).toBeNull();
+  });
+
+  it('C5: the explanation names the corrected and original amounts; the button confirms the corrected amount', () => {
+    const from = formatMoney({ amount: 952, currency: 'EUR' });
+    const to = formatMoney({ amount: 950, currency: 'EUR' });
+    expect(refundCorrectionText(952, 950, 'EUR')).toBe(`The store worked out the cash rounding differently, so nothing was refunded. This refund comes to ${to}, not ${from}. Check it with the customer, then confirm.`);
+    expect(refundCorrectionButtonText(950, 'EUR')).toBe(`Refund ${to}`);
+  });
+
+  it('C6: a below-zero correction is returned but not sent', async () => {
+    const sent = v2({ ...sale, lines: [line('L1', 2, 2)] }, draft);
+    const correction = correctedRefund(sent, mismatch(-2, 0))!;
+    expect(correction).toMatchObject({ fromMinor: 1, toMinor: -1, envelope: { payload: { totalMinor: -1 } } });
+    const fake = transport();
+    expect(await sendTillRefund(refunds, fake, correction.envelope)).toEqual({ kind: 'not_sent', code: 'rounding_exceeds_rest' });
+    expect(fake.send).not.toHaveBeenCalled();
   });
 });
 

@@ -6,7 +6,10 @@ import { mintUuid, type PosRefundCollection, type RegisterSession } from '@tally
 import { orderTransport } from './order-transport';
 import { tillIdentity, type Session } from './session';
 import { SignInAgain } from './sign-in-again';
-import { buildRefundEnvelope, pendingRefund, refundMessage, refundTotalMinor, sendTillRefund, type RefundMessage, type TillOrder } from './till-refund';
+import {
+  buildRefundEnvelope, correctedRefund, pendingRefund, refundCorrectionButtonText, refundCorrectionText, refundMessage,
+  refundTotalMinor, refundVersion, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
+} from './till-refund';
 
 const REFUND_NEEDS_REGISTER_TEXT = 'Open the register to refund this order.';
 const REFUND_FAILED_TEXT = "Can't send this refund. Check the quantities and try again.";
@@ -31,6 +34,7 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
   const [message, setMessage] = useState<RefundMessage | null>(null);
   // The envelope "Send again" resends; while it is set the form and the start button stay hidden.
   const [resend, setResend] = useState<OrderRefundEnvelope | null>(null);
+  const [correction, setCorrection] = useState<RefundCorrection | null>(null);
   // One refund per opened form: every tap of Refund sends these ids, so a repeat is the same refund, never a second.
   const [ids, setIds] = useState<{ id: string; clientRefundId: string } | null>(null);
   const mintIds = () => setIds({ id: mintUuid(), clientRefundId: mintUuid() });
@@ -41,6 +45,7 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
     setFormOpen(false);
     setMessage(null);
     setResend(null);
+    setCorrection(null);
     if (!refunds) return;
     let cancelled = false;
     void pendingRefund(refunds, order.id).then((record) => {
@@ -68,11 +73,16 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
     if (inFlight.current) return;
     inFlight.current = true;
     setSending(true);
+    setCorrection(null);
     try {
       const envelope = build();
       const attempt = await sendTillRefund(refunds!, orderTransport(session), envelope);
       const next = refundMessage(attempt, order.currencyCode);
-      setMessage(next);
+      const corrected = attempt.kind === 'answered' ? correctedRefund(envelope, attempt.outcome) : null;
+      if (corrected) {
+        setCorrection(corrected);
+        setMessage({ text: refundCorrectionText(corrected.fromMinor, corrected.toMinor, order.currencyCode), sendAgain: false, signInAgain: false, done: false });
+      } else setMessage(next);
       // The store refused that id, so the cashier's next try is a new refund.
       if (attempt.kind === 'answered' && attempt.outcome.kind === 'rejected') mintIds();
       // "Send again" is always the same envelope: the pending record's own, or the one just sent. Never a new id.
@@ -97,7 +107,7 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
     if (!registerSession) throw new Error('No register session');
     return buildRefundEnvelope(order, { quantities, reason, restock }, {
       sessionId: registerSession.id, registerId: registerSession.register_id, deviceId, cashierRef: tillIdentity(session),
-    }, ids ?? undefined);
+    }, ids ?? undefined, refundVersion(capabilities));
   });
 
   return (
@@ -109,14 +119,22 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
           <Text>Send again</Text>
         </Button>
       ) : null}
-      {!resend && !formOpen && lines.length > 0 ? (
+      {correction ? (
+        <HStack className="gap-2">
+          <Button testID="refund-correction-confirm" disabled={sending} onPress={() => void send(() => correction.envelope)}>
+            <Text>{refundCorrectionButtonText(correction.toMinor, order.currencyCode)}</Text>
+          </Button>
+          <Button testID="refund-correction-cancel" variant="secondary" onPress={() => { setCorrection(null); setMessage(null); }}><Text>Cancel</Text></Button>
+        </HStack>
+      ) : null}
+      {!resend && !correction && !formOpen && lines.length > 0 ? (
         registerSession?.status !== 'open' ? (
           <Text testID="refund-needs-register" className="text-sm text-muted-foreground">{REFUND_NEEDS_REGISTER_TEXT}</Text>
         ) : (
           <Button testID="refund-start" disabled={sending} onPress={() => { setMessage(null); mintIds(); setFormOpen(true); }}><Text>Refund items</Text></Button>
         )
       ) : null}
-      {!resend && formOpen ? (
+      {!resend && !correction && formOpen ? (
         <VStack testID="refund-form" className="gap-2">
           {lines.map((line) => (
             <VStack key={line.orderLineId} className="gap-1">
