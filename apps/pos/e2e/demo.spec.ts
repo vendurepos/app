@@ -5804,10 +5804,11 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
     ['cart.void', 'Void order'], ['shortcuts.help', 'Keyboard shortcuts'],
   ];
   for (const [id, label] of labels) await expect(row(id)).toContainText(label);
-  // An empty cart before the register opens: search acts, checkout and discount cannot, and the sheet's own row is inert.
+  // An empty cart before the register opens: search acts, checkout, discount and void cannot (v2 greys them too), and the sheet's own row is inert.
   await expect(row('sale.search')).not.toHaveAttribute('aria-disabled', 'true');
   await expect(row('sale.checkout')).toHaveAttribute('aria-disabled', 'true');
   await expect(row('cart.discount')).toHaveAttribute('aria-disabled', 'true');
+  await expect(row('cart.void')).toHaveAttribute('aria-disabled', 'true');
   await expect(row('shortcuts.help')).toHaveAttribute('aria-disabled', 'true');
   await page.screenshot({ path: test.info().outputPath('21b-shortcut-help-vendurepos.png') });
 
@@ -5823,6 +5824,7 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
   await page.keyboard.press('Alt+Slash');
   await expect(row('sale.checkout')).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(row('cart.void')).not.toHaveAttribute('aria-disabled', 'true');
   await row('sale.checkout').click();
   const tender = page.getByTestId('tender-pane');
   await expect(tender).toBeVisible();

@@ -104,7 +104,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
   const checkoutNow = () => { if (sale.taxExemptReasonMissing) setReasonAlert(true); else onCheckout(); };
   useShortcut('sale.checkout', checkoutNow, { enabled: shortcuts !== false && !locked && !empty && !payGate });
   useShortcut('cart.discount', () => setForm({ lineId: null }), { enabled: shortcuts !== false && !locked && !empty });
-  useShortcut('cart.void', () => setRemoveError(sale.closeSale()), { enabled: shortcuts !== false && !locked });
+  useShortcut('cart.void', () => setRemoveError(sale.closeSale()), { enabled: shortcuts !== false && !locked && !empty });
   const display = (lineId: string) => order.display.lines.find((line) => line.lineId === lineId)!;
   // TallyUI's own Cart rules for its picker: whole, unpaid units of a line that is not a refund.
   const picker = locked ? pickerProp : undefined;
