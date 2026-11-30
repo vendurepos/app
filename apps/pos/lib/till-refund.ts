@@ -1,5 +1,5 @@
 import { vendureLineRefundWithTax, vendureRefundable, type VendureOrder } from '@tallyui/connector-vendure';
-import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundPayload, type SyncContext } from '@tallyui/core';
+import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundPayload, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import {
   mintUuid, RefundAnswerPendingError, refundNeedsAdminLine, submitOrderRefund,
   type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
@@ -74,6 +74,21 @@ export function refundLineTotals(order: TillOrder, quantities: RefundDraft['quan
   return last === undefined ? totals : { ...totals, [last]: totals[last] + sum };
 }
 
+export function takesEverythingLeft(order: TillOrder, quantities: RefundDraft['quantities']): boolean {
+  return Object.values(quantities).some(quantity => quantity > 0)
+    && vendureRefundable(order).lines.every(line => (quantities[line.orderLineId] ?? 0) === line.refundableQuantity);
+}
+
+/** connector-vendure 6.2.0 maps no cashRoundingMinor; read the Admin API order's own cash surcharges. */
+export function saleCashRoundingMinor(order: TillOrder): number {
+  return order.surcharges.filter(surcharge => surcharge.sku === TALLY_CASH_ROUNDING_SKU)
+    .reduce((sum, surcharge) => sum + surcharge.priceWithTax, 0);
+}
+
+export function refundVersion(capabilities: ServerCapabilities | undefined): 1 | 2 {
+  return (capabilities?.orderRefund ?? 0) >= 2 ? 2 : 1;
+}
+
 /** Sum of vendureLineRefundWithTax over the lines with a quantity above 0; quantities are by order line id. */
 export function refundTotalMinor(order: TillOrder, quantities: RefundDraft['quantities']): number {
   const totals = refundLineTotals(order, quantities);
@@ -84,20 +99,20 @@ export function refundTotalMinor(order: TillOrder, quantities: RefundDraft['quan
     if (quantity > 0) total += vendureLineRefundWithTax({ ...line, lineTotalWithTax: totals[line.orderLineId] }, quantity);
   }
   // The plugin's roundingForRefund adds the bridge and the cash rounding only when this refund takes everything left on the lines.
-  if (Object.values(quantities).some(quantity => quantity > 0)
-    && vendureRefundable(order).lines.every(line => (quantities[line.orderLineId] ?? 0) === line.refundableQuantity))
+  if (takesEverythingLeft(order, quantities))
     total += order.surcharges.filter(surcharge => surcharge.sku === TALLY_ROUNDING_SKU || surcharge.sku === TALLY_CASH_ROUNDING_SKU)
       .reduce((sum, surcharge) => sum + surcharge.priceWithTax, 0);
   return total;
 }
 
-/** The order.refund v1 envelope for the cashier's quantities. The plugin is authoritative, so nothing else is checked here. */
+/** The order.refund envelope: v1, or v2 with the sale's cash rounding. The plugin is authoritative. */
 export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: RefundTill,
-  ids?: { id?: string; clientRefundId?: string; now?: string }): OrderRefundEnvelope {
+  ids?: { id?: string; clientRefundId?: string; now?: string }, version: 1 | 2 = 1): OrderRefundEnvelope {
   const id = ids?.id ?? mintUuid();
   const clientRefundId = ids?.clientRefundId ?? mintUuid();
   const now = ids?.now ?? new Date().toISOString();
   const clientOrderId = order.customFields?.tallyClientOrderId;
+  const cashRoundingMinor = version === 2 && takesEverythingLeft(order, draft.quantities) ? saleCashRoundingMinor(order) : 0;
   const payload: OrderRefundPayload = {
     clientRefundId, orderId: order.id,
     // Left out, never undefined or null, for an order without one: the plugin checks it against the order's when sent.
@@ -106,13 +121,41 @@ export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: 
       .filter((line) => (draft.quantities[line.id] ?? 0) > 0)
       .map((line) => ({ orderLineId: line.id, quantity: draft.quantities[line.id], restock: draft.restock })),
     shippingMinor: 0, adjustmentMinor: 0,
+    ...(cashRoundingMinor !== 0 ? { cashRoundingMinor } : {}),
     totalMinor: refundTotalMinor(order, draft.quantities),
     destination: 'original_method',
     reason: draft.reason.trim(),
     registerId: till.registerId, sessionId: till.sessionId, cashierRef: till.cashierRef,
     createdAt: now,
   };
-  return { id, type: 'order.refund', version: 1, payload, createdAt: now, deviceId: till.deviceId, attempt: 1 };
+  return { id, type: 'order.refund', version, payload, createdAt: now, deviceId: till.deviceId, attempt: 1 };
+}
+
+export type RefundCorrection = { envelope: OrderRefundEnvelope; fromMinor: number; toMinor: number };
+
+/** Adopt the store's figure, never sent until the cashier confirms (desk 2026-11-30). */
+export function correctedRefund(envelope: OrderRefundEnvelope, outcome: OrderRefundOutcome,
+  ids?: { id?: string; clientRefundId?: string; now?: string }): RefundCorrection | null {
+  if (envelope.version !== 2 || outcome.kind !== 'rejected' || outcome.error.code !== 'amount_mismatch') return null;
+  const expected = outcome.error.data?.expectedRoundingMinor;
+  const { cashRoundingMinor: sent = 0, ...rest } = envelope.payload;
+  if (typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected === sent) return null;
+  const fromMinor = rest.totalMinor;
+  const toMinor = fromMinor - sent + expected;
+  const createdAt = ids?.now ?? new Date().toISOString();
+  const payload = { ...rest, clientRefundId: ids?.clientRefundId ?? mintUuid(), createdAt, totalMinor: toMinor,
+    ...(expected !== 0 ? { cashRoundingMinor: expected } : {}) };
+  return { fromMinor, toMinor, envelope: { ...envelope, id: ids?.id ?? mintUuid(), attempt: 1, createdAt, payload } };
+}
+
+export function refundCorrectionText(fromMinor: number, toMinor: number, currency: string): string {
+  const from = formatMoney({ amount: fromMinor, currency }) ?? '';
+  const to = formatMoney({ amount: toMinor, currency }) ?? '';
+  return `The store worked out the cash rounding differently, so nothing was refunded. This refund comes to ${to}, not ${from}. Check it with the customer, then confirm.`;
+}
+
+export function refundCorrectionButtonText(toMinor: number, currency: string): string {
+  return `Refund ${formatMoney({ amount: toMinor, currency }) ?? ''}`;
 }
 
 /** The order's refund still waiting for an answer, if any: the form offers only "Send again" for it. */
@@ -143,6 +186,16 @@ export async function sendTillRefund(refunds: PosRefundCollection, transport: Co
 }
 
 export type RefundMessage = { text: string; sendAgain: boolean; signInAgain: boolean; done: boolean };
+
+/** The till refuses below 0 (#525) and the plugin refuses 0 (#469), so show the rounding-exceeds text straight away. */
+export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttempt, currency: string):
+  { message: RefundMessage; correction: RefundCorrection | null } {
+  const corrected = attempt.kind === 'answered' ? correctedRefund(envelope, attempt.outcome) : null;
+  if (!corrected) return { message: refundMessage(attempt, currency), correction: null };
+  const correction = corrected.toMinor > 0 ? corrected : null;
+  const text = correction ? refundCorrectionText(correction.fromMinor, correction.toMinor, currency) : REFUND_ROUNDING_EXCEEDS_TEXT;
+  return { message: { text, sendAgain: false, signInAgain: false, done: false }, correction };
+}
 
 /** The lead line of a record TallyUI parked needs_admin (still pending, error.code needs_admin); null for any other record. */
 function parkedNeedsAdminLine(record: PosRefund): string | null {
