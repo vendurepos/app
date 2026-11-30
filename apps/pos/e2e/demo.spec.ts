@@ -5759,9 +5759,13 @@ test('narrow, the hidden cart takes no shortcut: Alt+P, Alt+D and Alt+V act only
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
-  await openRegister(page);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('tab-cart').click();
+  await openRegister(page);
+  await page.getByTestId('tab-products').click();
+  await page.getByRole('searchbox').fill('Mug');
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await page.getByRole('searchbox').blur();
   await page.keyboard.press('Alt+KeyP');
   await page.keyboard.press('Alt+KeyD');
   await page.keyboard.press('Alt+KeyV');
