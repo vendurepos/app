@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.0 (2026-11-30)
+
+**A till refund can now name the cash rounding it hands back.** `order.refund` version 2 carries the sale's cash rounding, so the till's Z report can take it off its rounding line. No migration. Refund money is unchanged.
+
+### Upgrading
+
+- **From 0.8.0:** no migration, no new options and no new permissions. A till on `order.refund` version 1 behaves exactly as before.
+- **Integrators sending version 2:** on the refund that takes everything left on the lines of a cash-rounded sale, send `cashRoundingMinor` equal to the sale's `TALLY-CASH-ROUNDING` surcharge total. Never include the `TALLY-ROUNDING` bridge. Leave the field out on every other refund. A version 2 refund whose field differs is refused, unstored. That includes leaving the field out of the emptying refund of a rounded sale.
+- **Rolling back to 0.8.0:** that version supports `order.refund` 1 only. A version 2 refund still queued on a till is refused `unsupported_version` until the till reads `/tally/v1/info` again.
+
+### Added
+
+- `order.refund` version 2 (vendurepos/app#577, TallyUI ADR-080 amendment 4, TallyUI 6.2.0). It is version 1 plus an optional signed `cashRoundingMinor`, a non-zero safe integer. `/tally/v1/info` advertises `'order.refund': [1, 2]`.
+- On version 2 the field must equal the cash rounding that refund returns. Otherwise the refund is refused `amount_mismatch` with `{ expectedRoundingMinor, requestedRoundingMinor }`, with one of these messages:
+  - "This sale took no cash rounding to hand back." when the sale had none;
+  - "The cash rounding goes back only on the refund that takes every line's remaining quantity." on a partial refund;
+  - "The cash rounding differs from the sale's." otherwise.
+- A version 1 refund carrying `cashRoundingMinor` is refused `invalid_payload` as an unknown field.
+
+### Unchanged
+
+- The refund's money: `totalMinor` still includes the bridge and the cash rounding on the emptying refund. The split across the sale's payments, the `rounding_exceeds_rest` refusal (#469) and the `tallyCashRoundingMinor` record on the first Vendure Refund are all as in 0.8.0.
+
 ## 0.8.0 (2026-11-29)
 
 **An exempt sale now needs a reason.** `order.create` 13 carries a staff-only `taxExemptReason`, and the plugin refuses an exempt sale without one at every version. One new migration.
