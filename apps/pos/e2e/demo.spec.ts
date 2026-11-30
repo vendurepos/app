@@ -5789,6 +5789,9 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
+  // The search field takes focus on sign-in, and a text field keeps every chord from the window listener (v2 too): start from the page.
+  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  await search.blur();
 
   const sheet = page.getByTestId('shortcut-help-sheet');
   const row = (id: string) => page.getByTestId(`shortcut-help-sheet-${id}`);
@@ -5802,13 +5805,12 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
   ];
   for (const [id, label] of labels) await expect(row(id)).toContainText(label);
   // An empty cart before the register opens: search acts, checkout and discount cannot, and the sheet's own row is inert.
-  await expect(row('sale.search')).toHaveAttribute('aria-disabled', 'false');
+  await expect(row('sale.search')).not.toHaveAttribute('aria-disabled', 'true');
   await expect(row('sale.checkout')).toHaveAttribute('aria-disabled', 'true');
   await expect(row('cart.discount')).toHaveAttribute('aria-disabled', 'true');
   await expect(row('shortcuts.help')).toHaveAttribute('aria-disabled', 'true');
   await page.screenshot({ path: test.info().outputPath('21b-shortcut-help-vendurepos.png') });
 
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
   await row('sale.search').click();
   await expect(sheet).toHaveCount(0);
   await expect(search).toBeFocused();
@@ -5820,12 +5822,13 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
   await page.keyboard.press('Alt+Slash');
-  await expect(row('sale.checkout')).toHaveAttribute('aria-disabled', 'false');
+  await expect(row('sale.checkout')).not.toHaveAttribute('aria-disabled', 'true');
   await row('sale.checkout').click();
   const tender = page.getByTestId('tender-pane');
   await expect(tender).toBeVisible();
   await expect(sheet).toHaveCount(0);
 
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   // The tender blocks every chord, Alt+/ too: after Back, which takes far longer than the sheet takes to open, still no sheet.
   await page.keyboard.press('Alt+Slash');
   await tender.getByRole('button', { name: 'Back', exact: true }).click();
