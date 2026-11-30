@@ -5725,8 +5725,14 @@ test('no shortcut acts during a tender: TenderPane blocks them, so Alt+P, Alt+F,
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
-  await openRegister(page);
+  // Before the register opens, the open-register card stands where Checkout is, so Alt+P starts no tender.
+  await openAllProducts(page);
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await expect(page.getByTestId('open-register-amount')).toBeVisible();
+  await page.keyboard.press('Alt+KeyP');
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  await openRegister(page);
   await page.keyboard.press('Alt+KeyP');
   const tender = page.getByTestId('tender-pane');
   await expect(tender).toBeVisible();
