@@ -64,6 +64,7 @@ let refunds: PosRefundCollection;
 beforeEach(async () => {
   database = await createRxDatabase({
     name: `refunds-${mintUuid()}`, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
+    multiInstance: false,
   });
   refunds = await addPosRefundCollection(database);
 });
