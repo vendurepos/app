@@ -13,10 +13,11 @@ type ReadOrder = {
   lines: Array<{ id: string; quantity: number; proratedLinePriceWithTax: number; productVariant: { id: string } }>;
   surcharges: Array<{ sku: string; priceWithTax: number }>;
   payments: Array<{ id: string; method: string; amount: number; refunds: Array<{
-    id: string; total: number; state: string; lines: Array<{ orderLineId: string; quantity: number }>;
+    id: string; total: number; state: string; metadata: Record<string, unknown>; lines: Array<{ orderLineId: string; quantity: number }>;
   }> }>;
 };
-type RefundCommand = Omit<OrderRefundEnvelope, 'version'> & { version: number };
+type RefundPayload = OrderRefundPayload & { cashRoundingMinor?: number };
+type RefundCommand = Omit<OrderRefundEnvelope<RefundPayload>, 'version'> & { version: number };
 type Session = { registerId: string; sessionId: string };
 
 // TallyUI ADR-094 P1c (desk ruling 1, 2026-11-26): the refund that takes everything left on an order's lines returns its
@@ -38,6 +39,11 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
       handler: { code: 'tally-pos', arguments: [
         { name: 'tender', value: 'cash' }, { name: 'roundingIncrement', value: '5' }, { name: 'roundingMode', value: 'nearest' }] },
       translations: [{ languageCode: 'en', name: 'cash-5', description: '' }],
+    } });
+    await adminClient.query(parse(`
+      mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+      code: 'card', enabled: true, handler: { code: 'tally-pos', arguments: [{ name: 'tender', value: 'card' }] },
+      translations: [{ languageCode: 'en', name: 'card', description: '' }],
     } });
     connection = server.app.get(TransactionalConnection);
     base = await server.app.getUrl();
@@ -81,18 +87,19 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
   async function readOrder(id: string): Promise<ReadOrder> {
     const { order } = await adminClient.query<{ order: ReadOrder }>(parse(`query Order($id: ID!) { order(id: $id) {
       id shippingWithTax lines { id quantity proratedLinePriceWithTax productVariant { id } } surcharges { sku priceWithTax }
-      payments { id method amount refunds { id total state lines { orderLineId quantity } } }
+      payments { id method amount refunds { id total state metadata lines { orderLineId quantity } } }
     } }`), { id });
     return order;
   }
   function refundFor(order: ReadOrder, session: Session, lines: Array<{ line: ReadOrder['lines'][number]; quantity?: number }>,
-    totalMinor: number): RefundCommand {
+    totalMinor: number, version = 1, cashRoundingMinor?: number): RefundCommand {
     const createdAt = new Date().toISOString();
-    return { id: randomUUID(), type: 'order.refund', version: 1, createdAt, deviceId: 'refund-till', attempt: 1, payload: {
+    return { id: randomUUID(), type: 'order.refund', version, createdAt, deviceId: 'refund-till', attempt: 1, payload: {
       clientRefundId: randomUUID(), orderId: order.id, ...session, cashierRef: 'refund-cashier', createdAt,
       lines: lines.map(({ line, quantity }) => ({ orderLineId: line.id, quantity: quantity ?? line.quantity, restock: true })),
       shippingMinor: 0, adjustmentMinor: 0, destination: 'original_method', reason: 'Returned at till', totalMinor,
-    } satisfies OrderRefundPayload };
+      ...(cashRoundingMinor === undefined ? {} : { cashRoundingMinor }),
+    } satisfies RefundPayload };
   }
   const everything = (order: ReadOrder, session: Session, totalMinor: number) =>
     refundFor(order, session, order.lines.map(line => ({ line })), totalMinor);
@@ -113,10 +120,10 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
 
   /**
    * A v10 sale of catalogue lines (mug, then beans), each priced tax-inclusive so its line total with tax is exactly its
-   * gross price under the 25% test catalogue, paid in full on cash-5 with one cashRoundings entry of `cashMinor`.
+   * gross price under the 25% test catalogue, paid on cash-5 (optionally after a card leg) with one cashRoundings entry of `cashMinor`.
    * `offset` moves the goods figures off the server's, as order-refund's sellBridged does, for a TALLY-ROUNDING bridge.
    */
-  async function sellRounded(lines: Array<{ unitPriceMinor: number; quantity?: number }>, cashMinor: number, offset = 0) {
+  async function sellRounded(lines: Array<{ unitPriceMinor: number; quantity?: number }>, cashMinor: number, offset = 0, cardMinor?: number) {
     const command = { ...orderCommand(lines.map(({ unitPriceMinor, quantity }, index) => ({
       variantId: index ? variantIds.beans[0] : variantIds.mug[0], quantity: quantity ?? 1, unitPriceMinor, taxInclusive: true,
     }))), version: 10 };
@@ -129,8 +136,11 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
       payload.display.lines.at(-1).amountMinor += offset;
     }
     const goodsMinor = payload.totalMinor;
-    payload.payments = [{ clientPaymentId: randomUUID(), method: 'cash', methodId: 'cash-5', amountMinor: goodsMinor + cashMinor }];
-    payload.cashRoundings = [{ paymentId: payload.payments[0].clientPaymentId, minor: cashMinor }];
+    const cash = { clientPaymentId: randomUUID(), method: 'cash', methodId: 'cash-5', amountMinor: goodsMinor - (cardMinor ?? 0) + cashMinor };
+    payload.payments = cardMinor === undefined ? [cash] : [
+      { clientPaymentId: randomUUID(), method: 'external', methodId: 'card', amountMinor: cardMinor }, cash,
+    ];
+    payload.cashRoundings = [{ paymentId: cash.clientPaymentId, minor: cashMinor }];
     payload.totalMinor = goodsMinor + cashMinor;
     payload.display.totalMinor += cashMinor;
     const result = await post(command);
@@ -246,5 +256,140 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
     await applied(refundFor(order, session, [{ line: a }], 1000), 1000);
     await refused(refundFor(order, session, [{ line: b }], -1), order.id, 'invalid_payload', 'totalMinor: expected a safe integer >= 0');
     expect(await refundedOf(order.id)).toBe(paid);
+  });
+
+  describe('order.refund v2: cashRoundingMinor (TallyUI ADR-080 amendment 4)', () => {
+    it('V1: a full refund returns the negative rounding and records it on the first Refund', async () => {
+      const session = await openSession();
+      const { order, paid, a } = await sellRounded([{ unitPriceMinor: 1002 }], -2);
+      await applied(refundFor(order, session, [{ line: a }], paid, 2, -2), paid);
+      const refunds = (await readOrder(order.id)).payments.flatMap(payment => payment.refunds);
+      expect(refunds.map(refund => refund.metadata.tallyCashRoundingMinor)).toEqual([-2]);
+      expect(await refundedOf(order.id)).toBe(paid);
+    });
+
+    it('V2: a full refund to cash returns the positive rounding', async () => {
+      const session = await openSession();
+      const { order, paid, a } = await sellRounded([{ unitPriceMinor: 1003 }], 2);
+      const command = refundFor(order, session, [{ line: a }], paid, 2, 2);
+      command.payload.destination = 'cash';
+      await applied(command, paid);
+      expect(await refundedOf(order.id)).toBe(paid);
+    });
+
+    it('V3: only the last of two units returns the rounding', async () => {
+      const session = await openSession();
+      const { order, paid, a } = await sellRounded([{ unitPriceMinor: 501, quantity: 2 }], -2);
+      await applied(refundFor(order, session, [{ line: a, quantity: 1 }], 501, 2), 501);
+      await applied(refundFor(order, session, [{ line: a, quantity: 1 }], 499, 2, -2), 499);
+      expect(await refundedOf(order.id)).toBe(paid);
+    });
+
+    it('V4: a full refund includes the bridge in its total but not its cash rounding', async () => {
+      const session = await openSession();
+      const { order, paid, a, b } = await sellRounded([{ unitPriceMinor: 1000 }, { unitPriceMinor: 503 }], -2, -1);
+      await applied(refundFor(order, session, [{ line: a }, { line: b }], paid, 2, -2), paid);
+      expect(await refundedOf(order.id)).toBe(paid);
+    });
+
+    it('V5: an emptying refund missing the rounding can be corrected and resent', async () => {
+      const session = await openSession();
+      const { order, paid, a } = await sellRounded([{ unitPriceMinor: 1002 }], -2);
+      const command = refundFor(order, session, [{ line: a }], paid, 2);
+      await refused(command, order.id, 'amount_mismatch', "The cash rounding differs from the sale's.",
+        { expectedRoundingMinor: -2, requestedRoundingMinor: 0 });
+      command.payload.cashRoundingMinor = -2;
+      await applied(command, paid);
+    });
+
+    it('V6: an emptying refund cannot reverse the sign of the rounding', async () => {
+      const session = await openSession();
+      const { order, paid, a } = await sellRounded([{ unitPriceMinor: 1002 }], -2);
+      await refused(refundFor(order, session, [{ line: a }], paid, 2, 2), order.id, 'amount_mismatch',
+        "The cash rounding differs from the sale's.", { expectedRoundingMinor: -2, requestedRoundingMinor: 2 });
+    });
+
+    it('V7: a partial refund must leave out the cash rounding', async () => {
+      const session = await openSession();
+      const { order, a } = await sellRounded([{ unitPriceMinor: 600 }, { unitPriceMinor: 402 }], -2);
+      const command = refundFor(order, session, [{ line: a }], 600, 2, -2);
+      await refused(command, order.id, 'amount_mismatch',
+        "The cash rounding goes back only on the refund that takes every line's remaining quantity.",
+        { expectedRoundingMinor: 0, requestedRoundingMinor: -2 });
+      delete command.payload.cashRoundingMinor;
+      await applied(command, 600);
+    });
+
+    it('V8: a card-only sale has no cash rounding to refund', async () => {
+      const session = await openSession();
+      const total = 1002;
+      const card = { method: 'external' as const, methodId: 'card', amountMinor: total };
+      const sale = await post({ ...orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: total, taxInclusive: true }], [card]), version: 10 });
+      expect(sale).toMatchObject({ status: 'applied' });
+      const order = await readOrder(sale.serverRefs!.orderId);
+      await refused(refundFor(order, session, [{ line: order.lines[0] }], total, 2, -2), order.id, 'amount_mismatch',
+        'This sale took no cash rounding to hand back.', { expectedRoundingMinor: 0, requestedRoundingMinor: -2 });
+    });
+
+    it('V9: v1 refuses cashRoundingMinor even when it matches the sale', async () => {
+      const session = await openSession();
+      const { order, paid, a } = await sellRounded([{ unitPriceMinor: 1002 }], -2);
+      await refused(refundFor(order, session, [{ line: a }], paid, 1, -2), order.id, 'invalid_payload',
+        'cashRoundingMinor: unknown field for order.refund version 1');
+    });
+
+    it('V10: explicit zero and fractional rounding are invalid', async () => {
+      const session = await openSession();
+      const { order, paid, a } = await sellRounded([{ unitPriceMinor: 1002 }], -2);
+      for (const minor of [0, 1.5]) {
+        await refused(refundFor(order, session, [{ line: a }], paid, 2, minor), order.id, 'invalid_payload',
+          'cashRoundingMinor: expected a non-zero safe integer');
+      }
+    });
+
+    it('V11: matching negative rounding that consumes the last line is still unpayable', async () => {
+      const session = await openSession();
+      const { order, a, b } = await sellRounded([{ unitPriceMinor: 1000 }, { unitPriceMinor: 2 }], -2);
+      await applied(refundFor(order, session, [{ line: a }], 1000, 2), 1000);
+      await refused(refundFor(order, session, [{ line: b }], 0, 2, -2), order.id, 'rounding_exceeds_rest',
+        REFUND_ROUNDING_EXCEEDS_MESSAGE, { roundingMinor: -2, restMinor: 2 });
+    });
+
+    it('V12: a split sale returns positive shares, with rounding only on the emptying refund', async () => {
+      const session = await openSession();
+      const { order, paid, a, b } = await sellRounded([{ unitPriceMinor: 600 }, { unitPriceMinor: 402 }], -2, 0, 500);
+      const first = refundFor(order, session, [{ line: a }], 600, 2);
+      first.payload.destination = 'cash';
+      await applied(first, 600);
+      const second = refundFor(order, session, [{ line: b }], 400, 2, -2);
+      second.payload.destination = 'cash';
+      await applied(second, 400);
+      const { payments } = await readOrder(order.id);
+      const firstRefunds = payments.flatMap(payment => payment.refunds
+        .filter(refund => refund.metadata.tallyClientRefundId === first.payload.clientRefundId)
+        .map(refund => ({ method: payment.method, refund })));
+      expect(firstRefunds).toHaveLength(2);
+      expect(firstRefunds).toEqual(expect.arrayContaining([
+        { method: 'card', refund: expect.objectContaining({ total: 500 }) },
+        { method: 'cash-5', refund: expect.objectContaining({ total: 100 }) },
+      ]));
+      for (const { refund } of firstRefunds) expect(refund.metadata).not.toHaveProperty('tallyCashRoundingMinor');
+      const refunds = payments.flatMap(payment => payment.refunds);
+      expect(refunds).toHaveLength(3);
+      expect(refunds.filter(refund => refund.metadata.tallyClientRefundId === second.payload.clientRefundId))
+        .toMatchObject([{ total: 400, metadata: { tallyCashRoundingMinor: -2 } }]);
+      expect(await refundedOf(order.id)).toBe(paid);
+    });
+
+    it('V13: resending the same envelope replays the result without a second Refund', async () => {
+      const session = await openSession();
+      const { order, paid, a } = await sellRounded([{ unitPriceMinor: 1002 }], -2);
+      const command = refundFor(order, session, [{ line: a }], paid, 2, -2);
+      const result = await post(command);
+      expect(result).toMatchObject({ id: command.id, status: 'applied', refund: { totalMinor: paid } });
+      expect(await post(command)).toEqual({ ...result, status: 'duplicate' });
+      const refunds = (await readOrder(order.id)).payments.flatMap(payment => payment.refunds);
+      expect(refunds.map(refund => refund.id)).toEqual(result.refund!.refunds.map(refund => refund.id));
+    });
   });
 });

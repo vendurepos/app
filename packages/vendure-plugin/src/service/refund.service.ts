@@ -17,9 +17,12 @@ import { ErrorResultThrown, unwrap } from './errors';
 import { OrderCreateService } from './order-create.service';
 import { PaymentMethodsService } from './payment-methods.service';
 import { RegisterService } from './register.service';
-import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, lineTotalsForRefund, roundingForRefund } from './refund-line-totals';
+import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, saleCashRoundingMinor } from './refund-line-totals';
 import { jsonbOf } from './sql-json';
 import { refundEnvelopeStrictErrors } from './strict-shape';
+
+/** order.refund v2's payload (TallyUI ADR-080 amendment 4); vendored/commands.ts is core 3.9.1's, from before the field. */
+type RefundPayload = OrderRefundPayload & { cashRoundingMinor?: number };
 
 /** ADR 0007: one till refund, with the register lock before the order lock. */
 @Injectable()
@@ -37,9 +40,9 @@ export class RefundService {
     const { id, version } = command;
     const refusal = nulRefusal(command) ?? versionRefusal(id, version, 'order.refund', 'orderRefund', ORDER_REFUND_VERSIONS);
     if (refusal) return refusal;
-    const shape = refundPayloadErrors(command.payload);
+    const shape = refundPayloadErrors(command.payload, version);
     if (shape.length) return refuse(id, 'invalid_payload', shape.join('; '));
-    const payload = command.payload as unknown as OrderRefundPayload;
+    const payload = command.payload as unknown as RefundPayload;
     const { totalMinor, shippingMinor, adjustmentMinor } = payload;
     let claimed = false;
     try {
@@ -132,6 +135,11 @@ export class RefundService {
           + roundingMinor;
         // TallyUI ADR-094: the cash rounding part of that, recorded on the command's first Refund for the v4 sales report.
         const cashRoundingMinor = cashRoundingForRefund(order, lines.map(({ input, line }) => ({ line, quantity: input.quantity })), refundedOf);
+        // ADR 0009 item 6: on v2 the till names the cash rounding this refund returns; it must be the server's figure.
+        const roundingRefusal = version >= 2
+          ? cashRoundingRefusal(payload.cashRoundingMinor ?? 0, saleCashRoundingMinor(order), cashRoundingMinor) : undefined;
+        if (roundingRefusal) throw new Unstored(refuse(id, 'amount_mismatch', roundingRefusal.message,
+          { expectedRoundingMinor: roundingRefusal.expectedRoundingMinor, requestedRoundingMinor: payload.cashRoundingMinor ?? 0 }));
         const server = Math.min(Math.max(raw, 0), moneyRemainder);
         // #469: a final refund consumed by negative rounding must be handled in Vendure admin.
         if (roundingMinor < 0 && raw <= 0 && shippingMinor <= refundableShipping) {
