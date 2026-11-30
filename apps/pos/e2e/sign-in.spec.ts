@@ -3106,6 +3106,203 @@ test('a till refund of a till-discounted line is priced as the store prices it, 
   expect(cspConsole).toEqual([]);
 });
 
+type RoundingRefundOrder = {
+  id: string; lines: { id: string; productVariant: { sku: string } }[];
+  surcharges: { sku: string; priceWithTax: number }[]; payments: { refunds: { total: number; state: string }[] }[];
+};
+const ROUNDING_REFUND_ORDER = `query ($id: String!) { orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items {
+  id lines { id productVariant { sku } } surcharges { sku priceWithTax } payments { refunds { total state } }
+} } }`;
+
+test('order.refund v2: a line remainder and the sale cash rounding go back together on the emptying refund', async ({ page }) => {
+  await withRoundingCash(page, async (methodName) => {
+    const commands: SentCommand[] = [];
+    const results = new Map<string, unknown>();
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/tally/v1/commands')) commands.push(...request.postDataJSON().commands);
+    });
+    page.on('response', async (response) => {
+      if (response.request().method() !== 'POST' || !response.url().endsWith('/tally/v1/commands')) return;
+      for (const result of (await response.json()).results) results.set(result.id, result);
+    });
+    await signIn(page);
+    await expect(page.getByTestId('signed-in-store')).toBeVisible();
+    const token = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!).token;
+    await openRegister(page, '100.00');
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await page.getByTestId('product-tile-Filter Coffee').click();
+    await checkout(page);
+    const tender = page.getByTestId('tender-pane');
+    await tender.getByTestId(/^tender-method-/).filter({ hasText: methodName }).click();
+    await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€32.95');
+    await typeAmount(page, '32.95');
+    await takePayment(page);
+    await tender.getByTestId('tender-complete').click();
+    await page.getByTestId('receipt').getByTestId('new-sale').click();
+    await page.getByTestId('orders-open').click();
+    await page.getByTestId('orders-scope-till').click();
+    const panel = page.getByTestId('orders-panel');
+    await expect(panel.getByText(/· Synced$/)).toHaveCount(1, { timeout: 30_000 });
+    await panel.getByTestId(/^order-open-/).first().click();
+    const clientOrderId = commands.find(({ type }) => type === 'order.create')!.payload.clientOrderId;
+    const readOrder = async (): Promise<RoundingRefundOrder> => {
+      const found = await page.request.post(`${STORE_URL}/admin-api`, {
+        headers: { Authorization: `Bearer ${token}`, 'vendure-token': CHANNEL_TOKEN },
+        data: { query: ROUNDING_REFUND_ORDER, variables: { id: clientOrderId } },
+      });
+      const orders = (await found.json()).data.orders.items;
+      expect(orders).toHaveLength(1);
+      return orders[0];
+    };
+    const order = await readOrder();
+    expect(order.surcharges.filter(({ sku }) => sku === 'TALLY-ROUNDING')).toHaveLength(0);
+    expect(order.surcharges.filter(({ sku }) => sku === 'TALLY-CASH-ROUNDING').reduce((sum, row) => sum + row.priceWithTax, 0)).toBe(1);
+    const mug = order.lines.find(({ productVariant }) => productVariant.sku === 'TALLY-MUG')!.id;
+    const coffee = order.lines.find(({ productVariant }) => productVariant.sku === 'FIL-500')!.id;
+    const sheet = page.getByTestId('refund-sheet');
+    const refundsSent = () => commands.filter(({ type }) => type === 'order.refund');
+    await sheet.getByTestId('refund-start').click();
+    await sheet.getByTestId(`refund-qty-${mug}`).fill('1');
+    await sheet.getByTestId('refund-reason').fill('Damaged');
+    await sheet.getByTestId('refund-submit').click();
+    await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €9.52 to the original payment.');
+    expect(refundsSent()).toHaveLength(1);
+    const [first] = refundsSent();
+    expect(first).toMatchObject({ version: 2, payload: { totalMinor: 952, lines: [{ orderLineId: mug, quantity: 1 }] } });
+    expect(first.payload).not.toHaveProperty('cashRoundingMinor');
+    await expect.poll(() => results.get(first.id)).toMatchObject({ status: 'applied', refund: { totalMinor: 952 } });
+
+    await sheet.getByTestId('refund-start').click();
+    await sheet.getByTestId(`refund-qty-${mug}`).fill('1');
+    await sheet.getByTestId(`refund-qty-${coffee}`).fill('1');
+    await sheet.getByTestId('refund-reason').fill('Damaged');
+    await sheet.getByTestId('refund-submit').click();
+    await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €23.43 to the original payment.');
+    expect(refundsSent()).toHaveLength(2);
+    const second = refundsSent()[1];
+    expect(second).toMatchObject({ version: 2, payload: { cashRoundingMinor: 1, adjustmentMinor: 0, totalMinor: 2343 } });
+    expect(second.payload.lines).toHaveLength(2);
+    for (const orderLineId of [mug, coffee]) expect(second.payload.lines).toContainEqual(expect.objectContaining({ orderLineId, quantity: 1 }));
+    await expect.poll(() => results.get(second.id)).toMatchObject({ status: 'applied', refund: { totalMinor: 2343 } });
+    const { payments } = await readOrder();
+    expect(payments.flatMap(({ refunds }) => refunds)).toEqual([{ total: 952, state: 'Settled' }, { total: 2343, state: 'Settled' }]);
+    await page.getByTestId('orders-open').click();
+    await page.getByTestId('register-open-panel').click();
+    await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€100.00');
+    expect(await cspViolations(page)).toEqual([]);
+    expect(cspConsole).toEqual([]);
+  });
+});
+
+test("order.refund v2: a stale till is shown the store's cash rounding and refunds only on the cashier's confirm", async ({ page }) => {
+  await withRoundingCash(page, async (methodName) => {
+    const commands: (SentCommand & { deviceId: string })[] = [];
+    const results = new Map<string, unknown>();
+    let createHeaders: Record<string, string> = {};
+    page.on('request', (request) => {
+      if (request.method() !== 'POST' || !request.url().endsWith('/tally/v1/commands')) return;
+      const batch = request.postDataJSON().commands as typeof commands;
+      commands.push(...batch);
+      if (batch.some(({ type }) => type === 'order.create')) {
+        createHeaders = request.headers();
+        for (const key of ['content-length', 'host', 'origin']) delete createHeaders[key];
+      }
+    });
+    page.on('response', async (response) => {
+      if (response.request().method() !== 'POST' || !response.url().endsWith('/tally/v1/commands')) return;
+      for (const result of (await response.json()).results) results.set(result.id, result);
+    });
+    await signIn(page);
+    await expect(page.getByTestId('signed-in-store')).toBeVisible();
+    const token = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!).token;
+    await openRegister(page, '100.00');
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await page.getByTestId('product-tile-Filter Coffee').click();
+    await checkout(page);
+    const tender = page.getByTestId('tender-pane');
+    await tender.getByTestId(/^tender-method-/).filter({ hasText: methodName }).click();
+    await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€23.40');
+    await typeAmount(page, '23.40');
+    await takePayment(page);
+    await tender.getByTestId('tender-complete').click();
+    await page.getByTestId('receipt').getByTestId('new-sale').click();
+    await page.getByTestId('orders-open').click();
+    await page.getByTestId('orders-scope-till').click();
+    const panel = page.getByTestId('orders-panel');
+    await expect(panel.getByText(/· Synced$/)).toHaveCount(1, { timeout: 30_000 });
+    await panel.getByTestId(/^order-open-/).first().click();
+    const sheet = page.getByTestId('refund-sheet');
+    await sheet.getByTestId('refund-start').click();
+    await expect(sheet.getByTestId('refund-form')).toBeVisible();
+
+    const create = commands.find(({ type }) => type === 'order.create')!;
+    const { clientOrderId, registerId, sessionId, cashierRef } = create.payload;
+    const readOrder = async (): Promise<RoundingRefundOrder> => {
+      const found = await page.request.post(`${STORE_URL}/admin-api`, {
+        headers: { Authorization: `Bearer ${token}`, 'vendure-token': CHANNEL_TOKEN },
+        data: { query: ROUNDING_REFUND_ORDER, variables: { id: clientOrderId } },
+      });
+      const orders = (await found.json()).data.orders.items;
+      expect(orders).toHaveLength(1);
+      return orders[0];
+    };
+    const order = await readOrder();
+    expect(order.surcharges.filter(({ sku }) => sku === 'TALLY-ROUNDING')).toHaveLength(0);
+    expect(order.surcharges.filter(({ sku }) => sku === 'TALLY-CASH-ROUNDING').reduce((sum, row) => sum + row.priceWithTax, 0)).toBe(-2);
+    const mug = order.lines.find(({ productVariant }) => productVariant.sku === 'TALLY-MUG')!.id;
+    const coffee = order.lines.find(({ productVariant }) => productVariant.sku === 'FIL-500')!.id;
+    const createdAt = new Date().toISOString();
+    const outside = {
+      id: crypto.randomUUID(), type: 'order.refund', version: 1, attempt: 1, deviceId: create.deviceId, createdAt,
+      payload: { clientRefundId: crypto.randomUUID(), orderId: order.id, clientOrderId, lines: [{ orderLineId: mug, quantity: 1, restock: false }],
+        shippingMinor: 0, adjustmentMinor: 0, totalMinor: 952, destination: 'original_method', reason: 'Returned at the desk',
+        registerId, sessionId, cashierRef, createdAt },
+    };
+    const response = await page.request.post(`${STORE_URL}/tally/v1/commands`, { headers: createHeaders, data: { commands: [outside] } });
+    expect((await response.json()).results).toMatchObject([{ id: outside.id, status: 'applied', refund: { totalMinor: 952 } }]);
+
+    await sheet.getByTestId(`refund-qty-${coffee}`).fill('1');
+    await sheet.getByTestId('refund-reason').fill('Damaged');
+    const refundsSent = () => commands.filter(({ type }) => type === 'order.refund');
+    const message = sheet.getByTestId('refund-message');
+    const confirm = sheet.getByTestId('refund-correction-confirm');
+    for (const count of [1, 2]) {
+      await sheet.getByTestId('refund-submit').click();
+      await expect(message).toHaveText('The store worked out the cash rounding differently, so nothing was refunded. This refund comes to €13.88, not €13.90. Check it with the customer, then confirm.');
+      await expect(confirm).toHaveText('Refund €13.88');
+      expect(refundsSent()).toHaveLength(count);
+      const refused = refundsSent()[count - 1];
+      expect(refused).toMatchObject({ version: 2, payload: { lines: [{ orderLineId: coffee, quantity: 1 }], reason: 'Damaged', totalMinor: 1390 } });
+      expect(refused.payload).not.toHaveProperty('cashRoundingMinor');
+      await expect.poll(() => results.get(refused.id)).toMatchObject({ status: 'rejected', error: { code: 'amount_mismatch', data: { expectedRoundingMinor: -2 } } });
+      if (count === 1) {
+        await sheet.getByTestId('refund-correction-cancel').click();
+        await expect(message).toHaveCount(0);
+        await expect(confirm).toHaveCount(0);
+        expect(refundsSent()).toHaveLength(1);
+      }
+    }
+    expect(refundsSent()).toHaveLength(2);
+    await confirm.click();
+    await expect(message).toHaveText('Refunded €13.88 to the original payment.');
+    const sent = refundsSent();
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent.map(({ id }) => id)).size).toBe(3);
+    expect(new Set(sent.map(({ payload }) => payload.clientRefundId)).size).toBe(3);
+    const corrected = sent[2];
+    expect(corrected).toMatchObject({ version: 2, payload: { cashRoundingMinor: -2, totalMinor: 1388, reason: sent[1].payload.reason } });
+    expect(corrected.payload.lines).toEqual(sent[1].payload.lines);
+    await expect.poll(() => results.get(corrected.id)).toMatchObject({ status: 'applied', refund: { totalMinor: 1388 } });
+    const { payments } = await readOrder();
+    expect(payments.flatMap(({ refunds }) => refunds).filter(({ state }) => state !== 'Failed')).toEqual([
+      { total: 952, state: 'Settled' }, { total: 1388, state: 'Settled' },
+    ]);
+    expect(await cspViolations(page)).toEqual([]);
+    expect(cspConsole).toEqual([]);
+  });
+});
+
 test('a till refund tapped twice at once sends one refund and Vendure applies one', async ({ page }) => {
   const commands: SentCommand[] = [];
   page.on('request', (request) => {
@@ -3182,6 +3379,20 @@ async function superadmin(page: Page) {
     expect(result.errors).toBeUndefined();
     return result.data;
   };
+}
+async function withRoundingCash(page: Page, body: (methodName: string) => Promise<void>) {
+  const admin = await superadmin(page);
+  const name = 'Cash (5c)';
+  const { createPaymentMethod } = await admin('mutation ($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }', { input: {
+    code: `e2e-cash-5-${Date.now()}`, enabled: true, translations: [{ languageCode: 'en', name, description: '' }],
+    handler: { code: 'tally-pos', arguments: [{ name: 'tender', value: 'cash' }, { name: 'roundingIncrement', value: '5' }, { name: 'roundingMode', value: 'nearest' }] },
+  } });
+  try {
+    await body(name);
+  } finally {
+    const { deletePaymentMethod } = await admin('mutation ($id: ID!) { deletePaymentMethod(id: $id, force: true) { result message } }', { id: createPaymentMethod.id });
+    expect(deletePaymentMethod.result).toBe('DELETED');
+  }
 }
 type StoreVariant = {
   id: string; price: number; priceWithTax: number; useGlobalOutOfStockThreshold: boolean; outOfStockThreshold: number;
