@@ -5,7 +5,7 @@ import Constants from 'expo-constants';
 import {
   AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel, Tabs, TabsList,
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow,
-  IconButton, ShortcutProvider, useTender,
+  IconButton, ShortcutHelpSheet, ShortcutProvider, useTender,
 } from '@tallyui/components';
 import { ConnectorProvider, useStockOverlaid, type ServerCapabilities } from '@tallyui/core';
 import {
@@ -893,6 +893,8 @@ function Sale({
       <AddToast name={saleDone.lineId} title="Sale complete" testID="sale-complete-toast" />
       <AddToast name={printFailedToast.lineId} title={printFailedToast.lineId ?? ''} testID="print-failed-toast"
         variant="destructive" />
+      {/* v2's Alt+/ sheet (AUDIT §21): every chord with its label, greyed while it cannot act; a row runs its chord. */}
+      <ShortcutHelpSheet />
     </View>
     </ShortcutProvider>
   );

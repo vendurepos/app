@@ -5782,3 +5782,53 @@ test('narrow, the hidden cart takes no shortcut: Alt+P, Alt+D and Alt+V act only
   await expect(page.getByTestId('tender-pane')).toHaveCount(0);
   await expect(mug).toBeVisible();
 });
+
+test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones that cannot act greyed, a row runs its chord", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+
+  const sheet = page.getByTestId('shortcut-help-sheet');
+  const row = (id: string) => page.getByTestId(`shortcut-help-sheet-${id}`);
+  await page.keyboard.press('Alt+Slash');
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText('Keyboard shortcuts');
+  const labels: [string, string][] = [
+    ['sale.search', 'Search products'], ['sale.checkout', 'Checkout'], ['cart.new', 'New cart'],
+    ['cart.prev', 'Previous cart'], ['cart.next', 'Next cart'], ['cart.discount', 'Add discount'],
+    ['cart.void', 'Void order'], ['shortcuts.help', 'Keyboard shortcuts'],
+  ];
+  for (const [id, label] of labels) await expect(row(id)).toContainText(label);
+  // An empty cart before the register opens: search acts, checkout and discount cannot, and the sheet's own row is inert.
+  await expect(row('sale.search')).toHaveAttribute('aria-disabled', 'false');
+  await expect(row('sale.checkout')).toHaveAttribute('aria-disabled', 'true');
+  await expect(row('cart.discount')).toHaveAttribute('aria-disabled', 'true');
+  await expect(row('shortcuts.help')).toHaveAttribute('aria-disabled', 'true');
+  await page.screenshot({ path: test.info().outputPath('21b-shortcut-help-vendurepos.png') });
+
+  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  await row('sale.search').click();
+  await expect(sheet).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await search.blur();
+
+  // With the register open and a line in the cart, Checkout is live in the sheet, and its row starts the tender.
+  await openRegister(page);
+  await openAllProducts(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await page.keyboard.press('Alt+Slash');
+  await expect(row('sale.checkout')).toHaveAttribute('aria-disabled', 'false');
+  await row('sale.checkout').click();
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender).toBeVisible();
+  await expect(sheet).toHaveCount(0);
+
+  // The tender blocks every chord, Alt+/ too: after Back, which takes far longer than the sheet takes to open, still no sheet.
+  await page.keyboard.press('Alt+Slash');
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(tender).toHaveCount(0);
+  await expect(sheet).toHaveCount(0);
+});
