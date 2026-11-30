@@ -54,9 +54,11 @@ export function TaxRows({ label, amount, testID, rates }: {
  * The cart and its Checkout button. `onCheckout` starts the tender (through the register's gate); `payGate`, when given,
  * replaces Checkout, and `payError` says why checkout was refused. `locked` shows the cart beside a tender without edits or checkout.
  * `highlightSku` lights up that line, as an add confirms in place.
+ * `shortcuts` false keeps its keyboard chords off, for a cart that is mounted but hidden.
  */
-export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, canEditPrice, taxClasses, locked, store, picker: pickerProp }: {
+export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, canEditPrice, taxClasses, locked, shortcuts, store, picker: pickerProp }: {
   sale: ReturnType<typeof useSale>; onCheckout(): void; payGate?: ReactNode; payError?: string; locked?: boolean;
+  shortcuts?: boolean;
   highlightSku?: string; canEditPrice: boolean; store?: string;
   taxClasses: { id: string; label: string }[];
   /** useTender's per-unit picker: a locked cart draws TallyUI's PickStepper in each pickable line, as TallyUI's Cart does. */
@@ -100,9 +102,9 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
   };
   // v2's cart chords (AUDIT §21). TallyUI's own Cart registers these; this app's cart is its own, so it does too.
   const checkoutNow = () => { if (sale.taxExemptReasonMissing) setReasonAlert(true); else onCheckout(); };
-  useShortcut('sale.checkout', checkoutNow, { enabled: !locked && !empty && !payGate });
-  useShortcut('cart.discount', () => setForm({ lineId: null }), { enabled: !locked && !empty });
-  useShortcut('cart.void', () => setRemoveError(sale.closeSale()), { enabled: !locked });
+  useShortcut('sale.checkout', checkoutNow, { enabled: shortcuts !== false && !locked && !empty && !payGate });
+  useShortcut('cart.discount', () => setForm({ lineId: null }), { enabled: shortcuts !== false && !locked && !empty });
+  useShortcut('cart.void', () => setRemoveError(sale.closeSale()), { enabled: shortcuts !== false && !locked });
   const display = (lineId: string) => order.display.lines.find((line) => line.lineId === lineId)!;
   // TallyUI's own Cart rules for its picker: whole, unpaid units of a line that is not a refund.
   const picker = locked ? pickerProp : undefined;

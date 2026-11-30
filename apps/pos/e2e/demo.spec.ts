@@ -5753,3 +5753,28 @@ test('no shortcut acts during a tender: TenderPane blocks them, so Alt+P, Alt+F,
   await expect(tender).toHaveCount(0);
   await expect(mug).toBeVisible();
 });
+
+test('narrow, the hidden cart takes no shortcut: Alt+P, Alt+D and Alt+V act only once its tab is open', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await page.keyboard.press('Alt+KeyP');
+  await page.keyboard.press('Alt+KeyD');
+  await page.keyboard.press('Alt+KeyV');
+  await page.getByTestId('tab-cart').click();
+  const cart = page.getByTestId('cart');
+  const mug = cart.getByTestId('cart-line-TALLY-MUG');
+  const discount = cart.getByRole('group', { name: 'Order discount' });
+  await expect(mug).toBeVisible();
+  await expect(discount).toHaveCount(0);
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  // On the Cart tab the same chords act: Alt+D opens the form, and by then a hidden Alt+P or Alt+V would have shown.
+  await page.keyboard.press('Alt+KeyD');
+  await expect(discount).toBeVisible();
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  await expect(mug).toBeVisible();
+});
