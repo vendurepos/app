@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import {
   Button, CartColumnHeads, CartLine, CartPanel, ChargeForm, DiscountChips, DiscountForm, HStack, LinePopover, PickStepper, PriceForm, Text, VStack,
-  type TenderPicker,
+  useShortcut, type TenderPicker,
 } from '@tallyui/components';
 import { capturedMinor, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, TAX_EXEMPT_REASON_NOT_EXEMPT,
   TAX_EXEMPT_REASON_UNAVAILABLE, useCurrencyFormatter, type useSale } from '@tallyui/pos';
@@ -98,6 +98,11 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
     setTaxExemptRefused(false);
     setDetailsOpen(open);
   };
+  // v2's cart chords (AUDIT §21). TallyUI's own Cart registers these; this app's cart is its own, so it does too.
+  const checkoutNow = () => { if (sale.taxExemptReasonMissing) setReasonAlert(true); else onCheckout(); };
+  useShortcut('sale.checkout', checkoutNow, { enabled: !locked && !empty && !payGate });
+  useShortcut('cart.discount', () => setForm({ lineId: null }), { enabled: !locked && !empty });
+  useShortcut('cart.void', () => setRemoveError(sale.closeSale()), { enabled: !locked });
   const display = (lineId: string) => order.display.lines.find((line) => line.lineId === lineId)!;
   // TallyUI's own Cart rules for its picker: whole, unpaid units of a line that is not a refund.
   const picker = locked ? pickerProp : undefined;
@@ -229,7 +234,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
                 <Text>⋮</Text>
               </Button>
               <View className="flex-1">{payGate ?? (
-                <Button testID="checkout" disabled={empty} onPress={() => { if (sale.taxExemptReasonMissing) setReasonAlert(true); else onCheckout(); }}>
+                <Button testID="checkout" disabled={empty} onPress={checkoutNow}>
                   <Text>{`Checkout ${money(totals.totalMinor)}`}</Text>
                 </Button>
               )}</View>
