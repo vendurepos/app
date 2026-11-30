@@ -582,6 +582,7 @@ function Sale({
   liveSale: LiveSaleRef;
 }) {
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
+  const [shownCount, setShownCount] = useState<number | null>(null);
   const catalogueView = useCatalogueView(settingsOpen);
   const catalogueFilters = useCatalogueFilters(settingsOpen);
   const categories = useCollectionCategories(session, products, connector.traits.product);
@@ -824,6 +825,7 @@ function Sale({
           termPills={facetPills.termPills}
           loading={!lastSyncedAt && !error}
           products={products}
+          onResultsChange={setShownCount}
           // The derived categories with each Vendure collection's featured image; undefined keeps Catalogue's own (1.5b).
           categories={categories}
           traits={facetPills.traits}
@@ -835,6 +837,12 @@ function Sale({
           statusText={error ?? (lastSyncedAt ? undefined : 'Syncing catalogue…')}
           searchAccessory={<IconButton testID="product-settings-open" variant="ghost" size="sm" accessibilityLabel="Product settings" onPress={() => onSettingsCard('products')}><SlidersIcon size={18} /></IconButton>}
         />
+        {/* v2's grid foot (CHECKLIST 1.8): n comes from Catalogue's onResultsChange and N is the size of the local catalogue. */}
+        {products.length > 0 && shownCount !== null && (
+          <View testID="catalogue-foot" className="flex-row justify-end border-t border-border px-3 py-1.5">
+            <Text testID="catalogue-count" className="text-xs text-muted-foreground">{`Showing ${shownCount} of ${products.length}`}</Text>
+          </View>
+        )}
       </View>
       {wide && stage.kind === 'tender' ? (
         <View dataSet={{ print: 'hide' }} className="flex-1">

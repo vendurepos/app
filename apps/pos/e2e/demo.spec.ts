@@ -5455,6 +5455,28 @@ test('The till opens on v2\'s category tiles, with All products first and a sear
   await expect(page.locator('[data-testid^="product-tile-"]:not([data-testid*="-stack"])')).toHaveCount(0);
 });
 
+test('the grid foot shows "Showing n of N", as v2: n follows the search and filters, N is the whole catalogue', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  // Reduced motion stills TallyUI's category deal, so the shot shows the tiles, not the deal in flight.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+
+  const count = page.getByTestId('catalogue-count');
+  await expect(count).toHaveText(new RegExp(`^Showing \\d+ of ${CATALOGUE.length}$`));
+  await page.screenshot({ path: test.info().outputPath('02b-sell-showing-count-vendurepos.png') });
+
+  await page.getByTestId('filter-chip-inStock').click();
+  await expect(count).toHaveText(`Showing ${CATALOGUE.length} of ${CATALOGUE.length}`);
+  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  await search.fill('Tally Fixture Mug');
+  await expect(count).toHaveText(`Showing 1 of ${CATALOGUE.length}`);
+  await search.fill('');
+  await expect(count).toHaveText(`Showing ${CATALOGUE.length} of ${CATALOGUE.length}`);
+});
+
 test('A product with variants opens its variant tiles in place, with option chips and the product as Back', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/demo');
