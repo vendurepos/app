@@ -5457,6 +5457,8 @@ test('The till opens on v2\'s category tiles, with All products first and a sear
 
 test('the grid foot shows "Showing n of N", as v2: n follows the search and filters, N is the whole catalogue', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
+  // Reduced motion stills TallyUI's category deal, so the shot shows the tiles, not the deal in flight.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
