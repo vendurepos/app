@@ -329,6 +329,9 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
     for (const [envelope, attempt] of [
       [sent, answered(sent, { kind: 'applied', refund: storeRefund, duplicate: false })],
       [sent, answered(sent, { kind: 'rejected', error: { code: 'forbidden', message: 'Forbidden' } })],
+      [sent, { kind: 'pending', record: { envelope: sent, id: sent.payload.clientRefundId, commandId: sent.id,
+        orderId: sale.id, sessionId: till.sessionId, registerId: till.registerId, createdAt: NOW, updatedAt: NOW, status: 'pending' } }],
+      [sent, { kind: 'not_sent', code: 'rounding_exceeds_rest' }],
       [v1, answered(v1, rejection)],
     ] as const) {
       expect(refundAnswer(envelope, attempt, 'EUR')).toEqual({ correction: null, message: refundMessage(attempt, 'EUR') });

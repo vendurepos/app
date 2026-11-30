@@ -3287,8 +3287,22 @@ test("order.refund v2: a stale till is shown the store's cash rounding and refun
       }
     }
     expect(refundsSent()).toHaveLength(2);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const hold = async (route: Route) => {
+      const request = route.request();
+      if (request.method() === 'POST' && request.postDataJSON().commands.some((command: SentCommand) => command.type === 'order.refund')) await released;
+      await route.fallback();
+    };
+    await page.route('**/tally/v1/commands', hold);
     await confirm.click();
+    await expect.poll(() => refundsSent().length).toBe(3);
+    await expect(message).toHaveText('The store worked out the cash rounding differently, so nothing was refunded. This refund comes to €13.88, not €13.90. Check it with the customer, then confirm.');
+    await expect(sheet.getByTestId('refund-form')).toHaveCount(0);
+    await expect(sheet.getByTestId('refund-correction-cancel')).toBeDisabled();
+    release();
     await expect(message).toHaveText('Refunded €13.88 to the original payment.');
+    await page.unroute('**/tally/v1/commands', hold);
     const sent = refundsSent();
     expect(sent).toHaveLength(3);
     expect(new Set(sent.map(({ id }) => id)).size).toBe(3);
