@@ -6,6 +6,7 @@ import { CATALOGUE } from '../lib/demo/catalogue';
 import { DEMO_FACETS, demoBrand } from '../lib/demo/facets';
 import { DEMO_PUBLIC_NOTE, DEMO_STAFF_NOTE } from '../lib/demo/order-notes';
 import { DEMO_CUSTOMER_NOTE, DEMO_FRONT_COUNTER, DEMO_INFO_NO_METHODS_KEY, DEMO_STORAGE_KEY, DemoStore } from '../lib/demo/store';
+import { OPEN_REGISTER_TEXT } from '../lib/pay-gate';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { expectClosureCash, openAllProducts, openRegister } from './register';
@@ -5732,6 +5733,7 @@ test('no shortcut acts during a tender: TenderPane blocks them, so Alt+P, Alt+F,
   await expect(page.getByTestId('open-register-amount')).toBeVisible();
   await page.keyboard.press('Alt+KeyP');
   await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  await expect(page.getByTestId('cart').getByText(OPEN_REGISTER_TEXT)).toHaveCount(0);
   await openRegister(page);
   await page.keyboard.press('Alt+KeyP');
   const tender = page.getByTestId('tender-pane');
