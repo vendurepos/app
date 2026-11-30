@@ -2,7 +2,7 @@ import type { VendureOrder } from '@tallyui/connector-vendure';
 import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type SyncContext } from '@tallyui/core';
 import { refundPayloadErrors } from '@tallyui/core/server';
 import {
-  mintUuid, posRefundCollection, refundNeedsAdminLine, type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
+  addPosRefundCollection, mintUuid, refundNeedsAdminLine, type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
   type TransportOutcome,
 } from '@tallyui/pos';
 import { createRxDatabase, type RxDatabase } from 'rxdb';
@@ -64,8 +64,9 @@ let refunds: PosRefundCollection;
 beforeEach(async () => {
   database = await createRxDatabase({
     name: `refunds-${mintUuid()}`, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }),
+    multiInstance: false,
   });
-  ({ pos_refunds: refunds } = await database.addCollections({ pos_refunds: posRefundCollection() }));
+  refunds = await addPosRefundCollection(database);
 });
 afterEach(async () => {
   await database.close();

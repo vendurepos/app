@@ -1,7 +1,7 @@
 import {
   addPosOrderCollection, addRegisterSessionCollection, cashMovementSchema, closureSchema, ensureRegister, orderDraftSchema, registerCommandCollection,
   type CashMovementCollection, type ClosureCollection, type PosOrder, type RegisterCommandCollection, type RegisterSessionCollection,
-  posRefundCollection, type PosRefundCollection,
+  addPosRefundCollection, type PosRefundCollection,
 } from '@tallyui/pos';
 import { addRxPlugin, createRxDatabase, type RxCollection } from 'rxdb';
 import { appStorage } from './app-storage';
@@ -87,9 +87,9 @@ export async function openOrderStore(name: string, platform: string): Promise<{ 
         closures: { schema: closureSchema }, register_commands: registerCommandCollection(),
         // Parked carts, local only, never replicated.
         order_drafts: { schema: orderDraftSchema },
-        // Till refunds (order.refund), local only, never replicated; the register counts the applied ones.
-        pos_refunds: posRefundCollection(),
       });
+      // Till refunds (order.refund), local only, never replicated; the register counts the applied ones.
+      await addPosRefundCollection(database);
       const register_sessions = await addRegisterSessionCollection(database);
       await ensureRegister(register_sessions, platform);
       return added;

@@ -1,7 +1,7 @@
 import type { ServerCapabilities, TallyConnector } from '@tallyui/core';
 import { useEffect, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Session } from './session';
+import { sessionContext, type Session } from './session';
 // Renamed so the hook can run outside a component here, where React's hooks are mocked.
 import { MIN_ORDER_CREATE, MIN_REGISTER, READ_TIMEOUT_MS, readCapabilities, retryDelayMs, useSaleSettings as saleSettingsHook, type SaleSettingsState } from './use-sale-settings';
 
@@ -22,10 +22,24 @@ const storeCapabilities: ServerCapabilities = {
 };
 
 let states: SaleSettingsState[];
-let cleanup: (() => void) | void;
+let slots: unknown[];
+let effects: { deps?: readonly unknown[]; cleanup?: () => void }[];
+let cursor: number, effectCursor: number;
+let current: { session: Session; connector: Partial<TallyConnector> };
+
+function render(nextSession: Session, connector: Partial<TallyConnector>) {
+  current = { session: nextSession, connector };
+  cursor = effectCursor = 0;
+  return saleSettingsHook(nextSession, connector as TallyConnector);
+}
 
 function mount(connector: Partial<TallyConnector>) {
-  saleSettingsHook(session, connector as TallyConnector);
+  return render(session, connector);
+}
+
+function unmount() {
+  for (const effect of effects) effect.cleanup?.();
+  effects = [];
 }
 
 beforeEach(() => {
@@ -33,13 +47,29 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   states = [];
-  vi.mocked(useState).mockImplementation(((initial: SaleSettingsState) => [initial, (next: SaleSettingsState) => { states.push(next); }]) as any);
-  vi.mocked(useEffect).mockImplementation((effect) => { cleanup = effect(); });
-  vi.mocked(useRef).mockImplementation(((initial: unknown) => ({ current: initial })) as any);
+  slots = [];
+  effects = [];
+  vi.mocked(useState).mockImplementation(((initial: SaleSettingsState) => {
+    const index = cursor++;
+    if (!(index in slots)) slots[index] = initial;
+    return [slots[index], (next: SaleSettingsState | ((old: SaleSettingsState) => SaleSettingsState)) => {
+      const value = typeof next === 'function' ? next(slots[index] as SaleSettingsState) : next;
+      slots[index] = value;
+      states.push(value);
+    }];
+  }) as typeof useState);
+  vi.mocked(useRef).mockImplementation(((initial: unknown) => slots[cursor++] ??= { current: initial }) as typeof useRef);
+  vi.mocked(useEffect).mockImplementation((effect, deps) => {
+    const index = effectCursor++;
+    const previous = effects[index];
+    if (deps && previous?.deps?.length === deps.length && deps.every((dep, index) => Object.is(dep, previous.deps![index]))) return;
+    previous?.cleanup?.();
+    effects[index] = { deps, cleanup: effect() || undefined };
+  });
 });
 
 afterEach(() => {
-  (cleanup as (() => void) | undefined)?.();
+  unmount();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -47,6 +77,165 @@ afterEach(() => {
 const ready = () => states.filter((state) => state.status === 'ready');
 
 describe('useSaleSettings', () => {
+  const exemptAnswer = { ...storeCapabilities, taxExempt: true };
+  const keyed = { ...session, kind: 'api-key' as const, apiKey: 'key-A', token: '' };
+  const tokenB = { ...session, token: 'token-B' };
+  const keyB = { ...keyed, apiKey: 'key-B' };
+  const settings = { ...session.settings, taxRounding: storeCapabilities.taxRounding };
+
+  it.each([
+    ['re-reads on a new token while ready and swaps the capabilities in place, keeping the sale', session, tokenB],
+    ['re-reads on a new device key while ready', keyed, keyB],
+  ] as const)('%s', async (_, first, next) => {
+    const capabilities = vi.fn().mockResolvedValueOnce(exemptAnswer).mockResolvedValue(storeCapabilities);
+    render(first, { capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toEqual({ status: 'ready', settings, capabilities: exemptAnswer });
+    const count = states.length;
+    render(next, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capabilities).toHaveBeenCalledTimes(2);
+    expect(capabilities.mock.calls.map(([context]) => context.headers)).toEqual([sessionContext(first).headers, sessionContext(next).headers]);
+    expect(states.slice(count)).toEqual([{ status: 'ready', settings, capabilities: storeCapabilities }]);
+    expect(ready().at(-1)!.settings).toBe(ready()[0].settings);
+  });
+
+  it.each([
+    ['keeps the old capabilities while a re-read fails, and retries it with backoff', () => Promise.reject(new Error('Failed to fetch'))],
+    ['keeps the old capabilities on an inconclusive re-read', () => Promise.resolve(undefined)],
+    ['keeps the old capabilities on a below-minimum re-read', () => Promise.resolve({ orderCreate: 3, register: 1 })],
+  ] as const)('%s', async (_, fail) => {
+    const capabilities = vi.fn().mockResolvedValueOnce(exemptAnswer).mockImplementationOnce(fail).mockResolvedValue(storeCapabilities);
+    mount({ capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toEqual({ status: 'ready', settings, capabilities: exemptAnswer });
+    const count = states.length;
+    render(tokenB, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capabilities).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(retryDelayMs(1) - 1);
+    expect(capabilities).toHaveBeenCalledTimes(2);
+    expect(states).toHaveLength(count);
+    expect(states.at(-1)).toEqual({ status: 'ready', settings, capabilities: exemptAnswer });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(capabilities).toHaveBeenCalledTimes(3);
+    expect(states.slice(count)).toEqual([{ status: 'ready', settings, capabilities: storeCapabilities }]);
+  });
+
+  it('a new credential while still retrying reads again at once', async () => {
+    const capabilities = vi.fn().mockRejectedValue(new Error('Failed to fetch'));
+    render(keyed, { capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toMatchObject({ status: 'retrying', attempt: 1 });
+    const count = states.length;
+    render(keyB, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capabilities).toHaveBeenCalledTimes(2);
+    expect(capabilities.mock.calls[1][0].headers).toEqual(sessionContext(keyB).headers);
+    expect(states.slice(count)).toMatchObject([{ status: 'resolving', attempt: 1 }, { status: 'retrying', attempt: 1 }]);
+  });
+
+  it('a re-render with the same session object reads nothing', async () => {
+    const capabilities = vi.fn().mockResolvedValue(exemptAnswer);
+    mount({ capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)?.status).toBe('ready');
+    render(current.session, current.connector);
+    render(current.session, current.connector);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(capabilities).toHaveBeenCalledTimes(1);
+  });
+
+  it('the same credential signed in again re-reads and swaps in place', async () => {
+    const capabilities = vi.fn().mockResolvedValueOnce(exemptAnswer).mockResolvedValue(storeCapabilities);
+    mount({ capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toEqual({ status: 'ready', settings, capabilities: exemptAnswer });
+    const count = states.length;
+    render({ ...session }, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capabilities).toHaveBeenCalledTimes(2);
+    expect(states.slice(count)).toEqual([{ status: 'ready', settings, capabilities: storeCapabilities }]);
+  });
+
+  it('a late answer for an older sign-in is dropped', async () => {
+    let resolveOlder!: (answer: ServerCapabilities) => void;
+    const pending = new Promise<ServerCapabilities>((resolve) => { resolveOlder = resolve; });
+    const capabilities = vi.fn().mockResolvedValueOnce(exemptAnswer).mockReturnValueOnce(pending).mockResolvedValue(storeCapabilities);
+    mount({ capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toEqual({ status: 'ready', settings, capabilities: exemptAnswer });
+    render(tokenB, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    render({ ...session, token: 'token-C' }, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toEqual({ status: 'ready', settings, capabilities: storeCapabilities });
+    const count = states.length;
+    resolveOlder(exemptAnswer);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(states).toHaveLength(count);
+    expect(capabilities).toHaveBeenCalledTimes(3);
+  });
+
+  it('a failed read for an older sign-in does not retry after a newer one', async () => {
+    const capabilities = vi.fn().mockResolvedValueOnce(exemptAnswer).mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue(storeCapabilities);
+    mount({ capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    render(tokenB, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    render({ ...session, token: 'token-C' }, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(capabilities).toHaveBeenCalledTimes(3);
+    expect(states.at(-1)).toEqual({ status: 'ready', settings, capabilities: storeCapabilities });
+  });
+
+  it('unmount with a read in flight sets nothing and reads no more', async () => {
+    let finish!: (answer: ServerCapabilities) => void;
+    const pending = new Promise<ServerCapabilities>((resolve) => { finish = resolve; });
+    const capabilities = vi.fn().mockReturnValue(pending);
+    mount({ capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    const count = states.length;
+    unmount();
+    finish(exemptAnswer);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(capabilities).toHaveBeenCalledTimes(1);
+    expect(states).toHaveLength(count);
+    expect(ready()).toEqual([]);
+  });
+
+  it('a re-read with a new tax rounding replaces the settings', async () => {
+    const taxRounding: ServerCapabilities['taxRounding'] = { granularity: 'per_line_items', mode: 'half_up' };
+    const capabilities = vi.fn().mockResolvedValueOnce(exemptAnswer).mockResolvedValue({ ...storeCapabilities, taxRounding });
+    mount({ capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    const firstSettings = ready()[0].settings;
+    render(tokenB, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toMatchObject({ status: 'ready', settings: { taxRounding } });
+    expect(ready().at(-1)!.settings).not.toBe(firstSettings);
+  });
+
+  it('a different store resolves afresh', async () => {
+    mount({ capabilities: vi.fn().mockResolvedValue(exemptAnswer) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)?.status).toBe('ready');
+    const count = states.length;
+    render({ ...session, url: 'http://127.0.0.1:2' }, current.connector);
+    expect(states.slice(count)).toContainEqual({ status: 'resolving', attempt: 1 });
+  });
+
+  it('a connector without a capabilities read stays ready across a new credential', async () => {
+    mount({});
+    await vi.advanceTimersByTimeAsync(0);
+    const firstReady = states.findIndex((state) => state.status === 'ready');
+    expect(firstReady).toBeGreaterThanOrEqual(0);
+    render(tokenB, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    for (const state of states.slice(firstReady)) expect(state).toEqual({ status: 'ready', settings: session.settings, capabilities: undefined });
+  });
+
   it.each([
     ['rejects', () => Promise.reject(new Error('Failed to fetch'))],
     ['comes back inconclusive', () => Promise.resolve(undefined)],
@@ -124,8 +313,7 @@ describe('useSaleSettings', () => {
       await vi.advanceTimersByTimeAsync(1);
     }
     expect(capabilities).toHaveBeenCalledTimes(8);
-    (cleanup as () => void)();
-    cleanup = undefined;
+    unmount();
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(capabilities).toHaveBeenCalledTimes(8);
     expect(ready()).toEqual([]);

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { createOrderOutbox, parkedOrderSummaries$, restoreOrderDraft, type Order, type OrderOutboxOptions, type PosOrder } from '@tallyui/pos';
+import { createOrderOutbox, parkedOrderSummaries$, posRefundSchema, restoreOrderDraft, type Order, type OrderOutboxOptions, type PosOrder } from '@tallyui/pos';
 import { createRxDatabase, type RxJsonSchema } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
@@ -55,6 +55,36 @@ async function reopenFixture(channelToken: string) {
   }
   return { fixture, store: await openOrderStore(name, 'web') };
 }
+
+it('keeps a 5.x till refund through the pos_refunds v1 migration', async () => {
+  const name = ordersDatabaseName({ url: 'http://127.0.0.1:1', channelToken: 'upgrade-refunds-v0' });
+  const seed = await createRxDatabase({
+    name, multiInstance: false, storage: wrappedValidateAjvStorage({ storage: appStorage() }),
+  });
+  const refund = {
+    id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 'session-1', registerId: 'register-1',
+    status: 'applied', envelope: { id: 'command-1', type: 'order.refund' }, result: { totalMinor: 500 },
+    createdAt: '2026-11-28T08:00:00.000Z', updatedAt: '2026-11-28T08:01:00.000Z',
+  };
+  try {
+    const properties = Object.fromEntries(Object.entries(posRefundSchema.properties).filter(([key]) => key !== 'tax'));
+    await seed.addCollections({ pos_refunds: { schema: { ...posRefundSchema, version: 0, properties } } });
+    await seed.pos_refunds.insert(refund);
+  } finally {
+    await seed.close();
+  }
+  const store = await openOrderStore(name, 'web');
+  try {
+    const refunds = store.orders.database.collections.pos_refunds;
+    expect(refunds.schema.version).toBe(1);
+    expect(await refunds.count().exec()).toBe(1);
+    const stored = withoutMeta((await refunds.findOne(refund.id).exec(true)).toJSON());
+    expect(stored).toEqual(refund);
+    expect(stored).not.toHaveProperty('tax');
+  } finally {
+    await store.close();
+  }
+});
 
 it('keeps every 5.3.0 sale exactly as stored, queued and synced', async () => {
   const { fixture, store } = await reopenFixture('upgrade-5.3.0');
