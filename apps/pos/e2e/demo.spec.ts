@@ -5789,7 +5789,7 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
-  // The search field takes focus on sign-in, and a text field keeps every chord from the window listener (v2 too): start from the page.
+  // The search field takes focus on sign-in, and a focused text field keeps every chord from the window listener (app#589): start from the page.
   const search = page.getByPlaceholder('Search or scan barcode / SKU');
   await search.blur();
 
@@ -5829,6 +5829,7 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
   await expect(sheet).toHaveCount(0);
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(page.locator('input:focus, textarea:focus')).toHaveCount(0);
   // The tender blocks every chord, Alt+/ too: after Back, which takes far longer than the sheet takes to open, still no sheet.
   await page.keyboard.press('Alt+Slash');
   await tender.getByRole('button', { name: 'Back', exact: true }).click();
