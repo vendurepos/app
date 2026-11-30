@@ -336,8 +336,8 @@ v2 paths below are under `monorepo/`; "core" means `packages/core/src`.
 
 ### 21. Keyboard shortcuts
 - **v2:** focus search, checkout, new / previous / next cart, discount, void, and a help dialog (`core/screens/main/pos/commands`).
-- **Here: Missing.**
-- **Gap: shared.** A command and hotkey registry in `@tallyui/pos`, so the shortcuts match across apps.
+- **Here: Partial (21a).** TallyUI 6.4.0's shortcut registry is mounted on the till (web): Alt+F search, Alt+P checkout, Alt+N/Alt+←/Alt+→ carts, Alt+D order discount, Alt+V void; none act while a dialog or the tender is open. Demo shot `demo-pairs/21a-shortcut-search-focus-vendurepos.webp` beside v2's `02c-sell-search-wcpos.webp`.
+- **Gap:** the help sheet (Alt+/) and Settings › Shortcuts (21b).
 
 ### 22. i18n
 - **v2:**

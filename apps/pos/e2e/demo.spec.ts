@@ -6,6 +6,7 @@ import { CATALOGUE } from '../lib/demo/catalogue';
 import { DEMO_FACETS, demoBrand } from '../lib/demo/facets';
 import { DEMO_PUBLIC_NOTE, DEMO_STAFF_NOTE } from '../lib/demo/order-notes';
 import { DEMO_CUSTOMER_NOTE, DEMO_FRONT_COUNTER, DEMO_INFO_NO_METHODS_KEY, DEMO_STORAGE_KEY, DemoStore } from '../lib/demo/store';
+import { OPEN_REGISTER_TEXT } from '../lib/pay-gate';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { expectClosureCash, openAllProducts, openRegister } from './register';
@@ -5675,4 +5676,109 @@ test("the product pane's settings button opens Settings › General at the Produ
   await expect(page.getByTestId('catalogue-settings')).toBeInViewport();
   // Scrolled to Products: the Prices card above it has left the top of the panel.
   await expect(page.getByTestId('price-edit-toggle')).not.toBeInViewport();
+});
+
+test("v2's sale shortcuts act on the demo till: Alt+F search, Alt+D discount, Alt+P checkout, Alt+N new cart, Alt+V void", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+
+  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  await expect(search).not.toBeFocused();
+  await page.keyboard.press('Alt+KeyF');
+  await expect(search).toBeFocused();
+  await page.screenshot({ path: test.info().outputPath('21a-shortcut-search-focus-vendurepos.png') });
+  await search.blur();
+
+  const cart = page.getByTestId('cart');
+  const mug = cart.getByTestId('cart-line-TALLY-MUG');
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(mug).toBeVisible();
+  await page.keyboard.press('Alt+KeyD');
+  const discount = cart.getByRole('group', { name: 'Order discount' });
+  await expect(discount).toBeVisible();
+  await discount.getByRole('button', { name: 'Cancel' }).click();
+  await expect(cart.getByTestId('order-discount')).toBeVisible();
+
+  const tender = page.getByTestId('tender-pane');
+  await page.keyboard.press('Alt+KeyP');
+  await expect(tender).toBeVisible();
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(tender).toHaveCount(0);
+
+  const mugTab = page.getByRole('tab', { name: /Tally Fixture Mug/ });
+  await page.keyboard.press('Alt+KeyN');
+  await expect(mug).toHaveCount(0);
+  await expect(mugTab).toHaveAttribute('aria-selected', 'false');
+  await mugTab.click();
+  await expect(mug).toBeVisible();
+  await page.keyboard.press('Alt+KeyV');
+  await expect(mug).toHaveCount(0);
+  await expect(mugTab).toHaveCount(0);
+});
+
+test('no shortcut acts during a tender: TenderPane blocks them, so Alt+P, Alt+F, Alt+N and Alt+V change nothing', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  // Before the register opens, the open-register card stands where Checkout is, so Alt+P starts no tender.
+  await openAllProducts(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await expect(page.getByTestId('open-register-amount')).toBeVisible();
+  await page.keyboard.press('Alt+KeyP');
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  await openRegister(page);
+  // The refusal a wrongly enabled Alt+P would show is async and stays until the next checkout: check it once the register is open.
+  await expect(page.getByTestId('cart').getByText(OPEN_REGISTER_TEXT)).toHaveCount(0);
+  await page.keyboard.press('Alt+KeyP');
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender).toBeVisible();
+
+  await page.keyboard.press('Alt+KeyF');
+  await expect(page.getByPlaceholder('Search or scan barcode / SKU')).not.toBeFocused();
+  await page.keyboard.press('Alt+KeyV');
+  await page.keyboard.press('Alt+KeyN');
+  await expect(tender).toBeVisible();
+  const mug = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  await expect(mug).toBeVisible();
+  await page.keyboard.press('Alt+KeyP');
+  await expect(tender).toHaveCount(1);
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(tender).toHaveCount(0);
+  await expect(mug).toBeVisible();
+});
+
+test('narrow, the hidden cart takes no shortcut: Alt+P, Alt+D and Alt+V act only once its tab is open', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('tab-cart').click();
+  await openRegister(page);
+  await page.getByTestId('tab-products').click();
+  await page.getByRole('searchbox').fill('Mug');
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await page.getByRole('searchbox').blur();
+  await page.keyboard.press('Alt+KeyP');
+  await page.keyboard.press('Alt+KeyD');
+  await page.keyboard.press('Alt+KeyV');
+  await page.getByTestId('tab-cart').click();
+  const cart = page.getByTestId('cart');
+  const mug = cart.getByTestId('cart-line-TALLY-MUG');
+  const discount = cart.getByRole('group', { name: 'Order discount' });
+  await expect(mug).toBeVisible();
+  await expect(discount).toHaveCount(0);
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  // On the Cart tab the same chords act: Alt+D opens the form, and by then a hidden Alt+P or Alt+V would have shown.
+  await page.keyboard.press('Alt+KeyD');
+  await expect(discount).toBeVisible();
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  await expect(mug).toBeVisible();
 });
