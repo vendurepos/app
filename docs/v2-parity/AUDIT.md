@@ -337,8 +337,8 @@ v2 paths below are under `monorepo/`; "core" means `packages/core/src`.
 ### 21. Keyboard shortcuts
 - **v2:** focus search, checkout, new / previous / next cart, discount, void, and a help dialog (`core/screens/main/pos/commands`).
 - **Here: Present (21a, 21b).** TallyUI 6.4.0's shortcut registry is mounted on the till (web): Alt+F search, Alt+P checkout, Alt+N/Alt+←/Alt+→ carts, Alt+D order discount, Alt+V void; none act while a dialog or the tender is open. Demo shot `demo-pairs/21a-shortcut-search-focus-vendurepos.webp` beside v2's `02c-sell-search-wcpos.webp`.
-  - Alt+/ opens TallyUI's `ShortcutHelpSheet`: every chord with its label, greyed while it cannot act, and a row runs its chord. Demo shot `demo-pairs/21b-shortcut-help-vendurepos.webp` beside v2's `21b-shortcut-help-wcpos.webp`.
-  - As in v2, no chord acts while a text field has focus (react-native-web's TextInput keeps keydowns from the window listener).
+  - Alt+/ opens TallyUI's `ShortcutHelpSheet`: every chord with its label, greyed while it cannot act, and a row runs its chord. Demo shot `demo-pairs/21b-shortcut-help-vendurepos.webp` beside v2's `21b-shortcut-help-wcpos.webp`. Unlike v2's, the open sheet blocks every chord (only Esc, the scrim or a row closes it), and it lists every binding, not only the registered ones.
+- **Gap:** chords are meant to act inside text fields (v2's R4), but they do not in either product. react-native-web's TextInput stops every keydown before TallyUI's window listener, and the catalogue search is autofocused on sign-in, so no chord works on a fresh till until the field loses focus. Fix on the TallyUI side: app#589.
 - **Not in v2:** a Settings › Shortcuts list with per-device rebinding (v2 2.0.3 has neither). Desk ruling 2026-11-30: a new feature, app#587, not parity.
 
 ### 22. i18n
