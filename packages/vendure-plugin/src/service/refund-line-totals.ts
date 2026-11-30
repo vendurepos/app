@@ -67,6 +67,22 @@ export function roundingForRefund<L extends RefundLine>(order: Pick<RefundOrder<
 export function cashRoundingForRefund<L extends RefundLine>(order: Pick<RefundOrder<L>, 'lines' | 'surcharges'>,
   payloadLines: Array<{ line: L; quantity: number }>, refundedOf: (line: L) => number): number {
   if (!takesEverythingLeft(order, payloadLines, refundedOf)) return 0;
+  return saleCashRoundingMinor(order);
+}
+
+export function saleCashRoundingMinor(order: Pick<RefundOrder<RefundLine>, 'surcharges'>): number {
   return order.surcharges.filter(surcharge => surcharge.sku === TALLY_CASH_ROUNDING_SKU)
     .reduce((sum, surcharge) => sum + surcharge.priceWithTax, 0);
+}
+
+/** order.refund v2 (TallyUI ADR-080 amendment 4, ADR 0009 item 6): why the till's cashRoundingMinor is refused, else undefined.
+ * saleMinor is saleCashRoundingMinor(order); refundMinor is what cashRoundingForRefund gives this refund. */
+export function cashRoundingRefusal(requestedMinor: number, saleMinor: number, refundMinor: number):
+  { message: string; expectedRoundingMinor: number } | undefined {
+  if (requestedMinor === refundMinor) return undefined;
+  if (saleMinor === 0) return { message: 'This sale took no cash rounding to hand back.', expectedRoundingMinor: 0 };
+  if (refundMinor === 0) return {
+    message: "The cash rounding goes back only on the refund that takes every line's remaining quantity.", expectedRoundingMinor: 0,
+  };
+  return { message: "The cash rounding differs from the sale's.", expectedRoundingMinor: refundMinor };
 }

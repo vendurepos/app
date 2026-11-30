@@ -71,15 +71,28 @@ it('tallyRefundMethod falls back to the tally-pos code when the payment has no t
   }
 });
 
+const payload = {
+  ...refund, orderId: 'o-1', clientOrderId: 'co-1', lines: [{ orderLineId: 'ol-1', quantity: 1, restock: true }],
+  shippingMinor: 0, adjustmentMinor: 0, totalMinor: 500, reason: 'Returned item', createdAt: '2026-10-07T10:00:00Z',
+};
+
 it('the vendored refund shape accepts a valid v1 payload and names a bad one', () => {
-  const payload = {
-    ...refund, orderId: 'o-1', clientOrderId: 'co-1', lines: [{ orderLineId: 'ol-1', quantity: 1, restock: true }],
-    shippingMinor: 0, adjustmentMinor: 0, totalMinor: 500, reason: 'Returned item', createdAt: '2026-10-07T10:00:00Z',
-  };
   expect(refundPayloadErrors(payload)).toEqual([]);
   expect(refundPayloadErrors({ ...payload, extra: 1 })).toEqual(['extra: unknown field for order.refund version 1']);
   expect(refundPayloadErrors({ ...payload, lines: [...payload.lines, ...payload.lines] }))
     .toEqual(expect.arrayContaining([expect.stringContaining('unique in lines')]));
+});
+
+it('order.refund v2: cashRoundingMinor is a non-zero safe integer, only at version 2', () => {
+  const rounded = { ...payload, cashRoundingMinor: -2 };
+  expect(refundPayloadErrors(rounded, 2)).toEqual([]);
+  expect(refundPayloadErrors(payload, 2)).toEqual([]);
+  expect(refundPayloadErrors(rounded, 1)).toEqual(['cashRoundingMinor: unknown field for order.refund version 1']);
+  expect(refundPayloadErrors(rounded)).toEqual(['cashRoundingMinor: unknown field for order.refund version 1']);
+  for (const cashRoundingMinor of [0, 1.5]) {
+    expect(refundPayloadErrors({ ...payload, cashRoundingMinor }, 2)).toEqual(['cashRoundingMinor: expected a non-zero safe integer']);
+  }
+  expect(refundPayloadErrors({ ...payload, extra: 1 }, 2)).toEqual(['extra: unknown field for order.refund version 2']);
 });
 
 it('the vendored parser accepts an applied refund result and refuses one whose byMethod does not sum', () => {

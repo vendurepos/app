@@ -48,8 +48,8 @@ export const MAX_APPROVAL_FAILURES_PER_ACTOR = 5;
 // medusapos ADR 0023: failed approvals per manager username in the window, across cashiers.
 export const MAX_APPROVAL_FAILURES_PER_IDENTIFIER = 10;
 
-// ADR 0007: the order.refund versions this plugin implements; /info advertises them and RefundService gates on them.
-export const ORDER_REFUND_VERSIONS: readonly number[] = [1];
+// ADR 0007: the order.refund versions this plugin implements; /info advertises them and RefundService gates on them; 2 is 1 plus cashRoundingMinor (TallyUI ADR-080 amendment 4, ADR 0009 item 6).
+export const ORDER_REFUND_VERSIONS: readonly number[] = [1, 2];
 
 // ADR 0005 ruling (b): one shipping charge per order. /tally/v1/info advertises it and the strict shape check enforces it.
 export const MAX_SHIPPING_LINES = 1;
