@@ -3173,6 +3173,7 @@ test('order.refund v2: a line remainder and the sale cash rounding go back toget
     expect(first.payload).not.toHaveProperty('cashRoundingMinor');
     await expect.poll(() => results.get(first.id)).toMatchObject({ status: 'applied', refund: { totalMinor: 952 } });
 
+    // "Line remainder" as in the plugin's V3: this refund takes the mug left on a line already partly refunded, with the sale's rounding.
     await sheet.getByTestId('refund-start').click();
     await sheet.getByTestId(`refund-qty-${mug}`).fill('1');
     await sheet.getByTestId(`refund-qty-${coffee}`).fill('1');
@@ -3271,6 +3272,8 @@ test("order.refund v2: a stale till is shown the store's cash rounding and refun
       await sheet.getByTestId('refund-submit').click();
       await expect(message).toHaveText('The store worked out the cash rounding differently, so nothing was refunded. This refund comes to €13.88, not €13.90. Check it with the customer, then confirm.');
       await expect(confirm).toHaveText('Refund €13.88');
+      await expect(sheet.getByTestId('refund-form')).toHaveCount(0);
+      await expect(sheet.getByTestId('refund-start')).toHaveCount(0);
       expect(refundsSent()).toHaveLength(count);
       const refused = refundsSent()[count - 1];
       expect(refused).toMatchObject({ version: 2, payload: { lines: [{ orderLineId: coffee, quantity: 1 }], reason: 'Damaged', totalMinor: 1390 } });

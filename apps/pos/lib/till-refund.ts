@@ -187,6 +187,16 @@ export async function sendTillRefund(refunds: PosRefundCollection, transport: Co
 
 export type RefundMessage = { text: string; sendAgain: boolean; signInAgain: boolean; done: boolean };
 
+/** The till refuses below 0 (#525) and the plugin refuses 0 (#469), so show the rounding-exceeds text straight away. */
+export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttempt, currency: string):
+  { message: RefundMessage; correction: RefundCorrection | null } {
+  const corrected = attempt.kind === 'answered' ? correctedRefund(envelope, attempt.outcome) : null;
+  if (!corrected) return { message: refundMessage(attempt, currency), correction: null };
+  const correction = corrected.toMinor > 0 ? corrected : null;
+  const text = correction ? refundCorrectionText(correction.fromMinor, correction.toMinor, currency) : REFUND_ROUNDING_EXCEEDS_TEXT;
+  return { message: { text, sendAgain: false, signInAgain: false, done: false }, correction };
+}
+
 /** The lead line of a record TallyUI parked needs_admin (still pending, error.code needs_admin); null for any other record. */
 function parkedNeedsAdminLine(record: PosRefund): string | null {
   if (record.status !== 'pending' || record.error?.code !== 'needs_admin') return null;

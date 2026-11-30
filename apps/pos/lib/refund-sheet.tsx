@@ -7,7 +7,7 @@ import { orderTransport } from './order-transport';
 import { tillIdentity, type Session } from './session';
 import { SignInAgain } from './sign-in-again';
 import {
-  buildRefundEnvelope, correctedRefund, pendingRefund, refundCorrectionButtonText, refundCorrectionText, refundMessage,
+  buildRefundEnvelope, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage,
   refundTotalMinor, refundVersion, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
 
@@ -73,21 +73,17 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
     if (inFlight.current) return;
     inFlight.current = true;
     setSending(true);
-    setCorrection(null);
     try {
       const envelope = build();
       const attempt = await sendTillRefund(refunds!, orderTransport(session), envelope);
-      const next = refundMessage(attempt, order.currencyCode);
-      const corrected = attempt.kind === 'answered' ? correctedRefund(envelope, attempt.outcome) : null;
-      if (corrected) {
-        setCorrection(corrected);
-        setMessage({ text: refundCorrectionText(corrected.fromMinor, corrected.toMinor, order.currencyCode), sendAgain: false, signInAgain: false, done: false });
-      } else setMessage(next);
+      const answer = refundAnswer(envelope, attempt, order.currencyCode);
+      setCorrection(answer.correction);
+      setMessage(answer.message);
       // The store refused that id, so the cashier's next try is a new refund.
       if (attempt.kind === 'answered' && attempt.outcome.kind === 'rejected') mintIds();
       // "Send again" is always the same envelope: the pending record's own, or the one just sent. Never a new id.
-      setResend(next.sendAgain ? (attempt.kind === 'pending' ? attempt.record.envelope : envelope) : null);
-      if (next.done) {
+      setResend(answer.message.sendAgain ? (attempt.kind === 'pending' ? attempt.record.envelope : envelope) : null);
+      if (answer.message.done) {
         setFormOpen(false);
         setQuantityText({});
         setReason('');
@@ -95,6 +91,7 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
         onRefunded();
       }
     } catch {
+      setCorrection(null);
       setMessage({ text: REFUND_FAILED_TEXT, sendAgain: false, signInAgain: false, done: false });
       mintIds();
     } finally {
@@ -124,7 +121,7 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
           <Button testID="refund-correction-confirm" disabled={sending} onPress={() => void send(() => correction.envelope)}>
             <Text>{refundCorrectionButtonText(correction.toMinor, order.currencyCode)}</Text>
           </Button>
-          <Button testID="refund-correction-cancel" variant="secondary" onPress={() => { setCorrection(null); setMessage(null); }}><Text>Cancel</Text></Button>
+          <Button testID="refund-correction-cancel" variant="secondary" disabled={sending} onPress={() => { setCorrection(null); setMessage(null); }}><Text>Cancel</Text></Button>
         </HStack>
       ) : null}
       {!resend && !correction && !formOpen && lines.length > 0 ? (

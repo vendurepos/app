@@ -10,7 +10,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  buildRefundEnvelope, correctedRefund, fetchTillDiscounts, pendingRefund, refundCorrectionButtonText, refundCorrectionText,
+  buildRefundEnvelope, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
   refundLineTotals, refundMessage, refundTotalMinor, refundVersion, sendTillRefund,
   REFUND_AMOUNT_MISMATCH_TEXT, REFUND_DISCOUNT_UNLINKED_TEXT,
   REFUND_FORBIDDEN_TEXT, REFUND_NO_SESSION_TEXT, REFUND_NOT_TILL_ORDER_TEXT, REFUND_NOTHING_TEXT, REFUND_PENDING_TEXT,
@@ -302,6 +302,37 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
     const fake = transport();
     expect(await sendTillRefund(refunds, fake, correction.envelope)).toEqual({ kind: 'not_sent', code: 'rounding_exceeds_rest' });
     expect(fake.send).not.toHaveBeenCalled();
+  });
+
+  it("C7: the sheet's answer offers a correction only when it stays above zero", () => {
+    const sent = v2(sale, draft);
+    const answered = (envelope: OrderRefundEnvelope, outcome: OrderRefundOutcome): RefundAttempt => ({
+      kind: 'answered', outcome, record: { envelope, id: envelope.payload.clientRefundId, commandId: envelope.id,
+        orderId: sale.id, sessionId: till.sessionId, registerId: till.registerId, createdAt: NOW, updatedAt: NOW,
+        status: outcome.kind === 'applied' ? 'applied' : 'rejected' },
+    });
+    const rejection = mismatch(-2, 0);
+    const flags = { sendAgain: false, signInAgain: false, done: false };
+    const answer = refundAnswer(sent, answered(sent, rejection), 'EUR');
+    expect(answer.message).toEqual({ text: refundCorrectionText(952, 950, 'EUR'), ...flags });
+    expect(answer.correction).toMatchObject({ fromMinor: 952, toMinor: 950, envelope: { payload: { totalMinor: 950, cashRoundingMinor: -2 } } });
+
+    const zero = v2({ ...sale, lines: [line('L1', 1, 2), sale.lines[1]] }, draft);
+    const negative = v2({ ...sale, lines: [line('L1', 2, 2)] }, draft);
+    for (const envelope of [zero, negative]) {
+      expect(refundAnswer(envelope, answered(envelope, rejection), 'EUR')).toEqual({
+        correction: null, message: { text: REFUND_ROUNDING_EXCEEDS_TEXT, ...flags },
+      });
+    }
+
+    const v1 = buildRefundEnvelope(sale, draft, till, ids);
+    for (const [envelope, attempt] of [
+      [sent, answered(sent, { kind: 'applied', refund: storeRefund, duplicate: false })],
+      [sent, answered(sent, { kind: 'rejected', error: { code: 'forbidden', message: 'Forbidden' } })],
+      [v1, answered(v1, rejection)],
+    ] as const) {
+      expect(refundAnswer(envelope, attempt, 'EUR')).toEqual({ correction: null, message: refundMessage(attempt, 'EUR') });
+    }
   });
 });
 
