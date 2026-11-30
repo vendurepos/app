@@ -2395,6 +2395,108 @@ test('a till session without the TallyPosTaxExempt permission is offered no tax 
   expect(cspConsole).toEqual([]);
 });
 
+// #568 row 9 (app#572): a kept exempt sale must respect the replacement device key's permissions.
+test('a till signed in again with a device key without TallyPosTaxExempt refuses its kept exempt sale at tender, and sells it once the exemption is off', async ({ page }) => {
+  test.setTimeout(120_000);
+  const admin = await superadmin(page);
+  const { activeChannel } = await admin('query { activeChannel { id } }');
+  const { tallyEnsurePosTillRole: tillRole } = await admin('mutation { tallyEnsurePosTillRole { id } }');
+  const suffix = Date.now();
+  const { createRole: exemptRole } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: {
+      code: `e2e-exempt-${suffix}`, description: 'E2E tax exemption',
+      permissions: ['TallyPosTaxExempt'], channelIds: [activeChannel.id],
+    },
+  });
+  const createKey = 'mutation ($roleIds: [ID!]!, $name: String!) { createApiKey(input: { roleIds: $roleIds, translations: [{ languageCode: en, name: $name }] }) { apiKey entityId } }';
+  const { createApiKey: keyA } = await admin(createKey, { roleIds: [tillRole.id, exemptRole.id], name: `E2E exempt till ${suffix}` });
+  const { createApiKey: keyB } = await admin(createKey, { roleIds: [tillRole.id], name: `E2E plain till ${suffix}` });
+  const infoB = { started: 0, settled: 0 };
+  const isInfoB = (request: ReturnType<Route['request']>) => request.method() === 'GET'
+    && request.url().includes('/tally/v1/info') && request.headers()['vendure-api-key'] === keyB.apiKey;
+  page.on('request', (request) => {
+    if (isInfoB(request)) infoB.started += 1;
+  });
+  page.on('requestfinished', (request) => {
+    if (isInfoB(request)) infoB.settled += 1;
+  });
+  page.on('requestfailed', (request) => {
+    if (isInfoB(request)) infoB.settled += 1;
+  });
+  const sent: { payload: { clientOrderId: string; taxExempt?: boolean; taxExemptReason?: { text: string; certificateId?: string } } }[] = [];
+  await page.route('**/tally/v1/commands', (route) => {
+    if (route.request().method() === 'POST') {
+      sent.push(...route.request().postDataJSON().commands.filter(({ type }: { type: string }) => type === 'order.create'));
+    }
+    return route.continue();
+  });
+
+  await page.goto('/');
+  await page.getByTestId('sign-in-kind-api-key').click();
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-api_key').fill(keyA.apiKey);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-barcode_field').fill('barcode');
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  const cart = page.getByTestId('cart');
+  await cart.getByTestId('order-details-open').click();
+  const details = page.getByTestId('order-details');
+  const toggle = details.getByRole('switch', { name: 'Tax exempt' });
+  await toggle.click();
+  await details.getByTestId('order-tax-exempt-reason-input').fill('Diplomatic mission');
+  await details.getByTestId('order-details-close').click();
+  await expect(cart.getByTestId('cart-tax')).toHaveText('€0.00');
+  await expect(cart.getByTestId('cart-total')).toHaveText('€8.00');
+  await expect(cart.getByText('Tax exempt', { exact: true })).toBeVisible();
+
+  // Trigger the refusal without a reload: the in-place sign-in, not boot, must re-read /info.
+  await admin('mutation ($ids: [ID!]!) { deleteApiKeys(ids: $ids) { result } }', { ids: [keyA.entityId] });
+  await page.getByTestId('products-open').click();
+  await page.getByTestId('products-refresh').click();
+  const signInAgain = page.getByTestId('sign-in-again');
+  await expect(signInAgain).toBeVisible();
+  await expect(signInAgain).toContainText("This till's device key was refused.");
+  await signInAgain.getByTestId('sign-in-again-api-key').fill(keyB.apiKey);
+  await signInAgain.getByTestId('sign-in-again-submit').click();
+  await expect(signInAgain).toHaveCount(0);
+  // use-sale-settings' keep retains the old capabilities until key B's /info read lands.
+  await expect.poll(() => infoB.started >= 2 && infoB.settled === infoB.started).toBe(true);
+  await page.getByTestId('products-open').click();
+  await expect(cart.getByTestId('cart-total')).toHaveText('€8.00');
+  await checkout(page);
+  await expect(cart.getByText('This store does not accept tax exempt sales.', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  expect(sent).toEqual([]);
+
+  // The switch stays visible so the cashier can remove the kept exemption.
+  await cart.getByTestId('order-details-open').click();
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await toggle.click();
+  await expect(cart.getByTestId('cart-tax')).toHaveText('€1.52');
+  await expect(cart.getByTestId('cart-total')).toHaveText('€9.52');
+  await expect(cart.getByText('This store does not accept tax exempt sales.', { exact: true })).toHaveCount(0);
+  await expect(details.getByTestId('order-tax-exempt-switch')).toHaveCount(0);
+  await details.getByTestId('order-details-close').click();
+
+  await checkout(page);
+  await page.getByTestId('tender-method-external').click();
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await expect.poll(() => sent.length).toBe(1);
+  for (const command of sent) {
+    expect(command.payload.taxExempt).not.toBe(true);
+    expect(command.payload.taxExemptReason).toBeUndefined();
+  }
+  await admin('mutation ($ids: [ID!]!) { deleteApiKeys(ids: $ids) { result } }', { ids: [keyB.entityId] });
+  expect(await cspViolations(page)).toEqual([]);
+  expect(cspConsole).toEqual([]);
+});
+
 for (const withCapability of [false, true]) { test(withCapability
   ? 'with chargeTaxMode, in a tax-inclusive channel, a fee and shipping entered without tax reach the store as entered, a cent-exact'
   : 'in a tax-inclusive channel, a fee and shipping entered without tax reach the store a cent-exact', async ({ browser, page }) => {
