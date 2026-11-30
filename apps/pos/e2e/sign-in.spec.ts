@@ -2411,6 +2411,18 @@ test('a till signed in again with a device key without TallyPosTaxExempt refuses
   const createKey = 'mutation ($roleIds: [ID!]!, $name: String!) { createApiKey(input: { roleIds: $roleIds, translations: [{ languageCode: en, name: $name }] }) { apiKey entityId } }';
   const { createApiKey: keyA } = await admin(createKey, { roleIds: [tillRole.id, exemptRole.id], name: `E2E exempt till ${suffix}` });
   const { createApiKey: keyB } = await admin(createKey, { roleIds: [tillRole.id], name: `E2E plain till ${suffix}` });
+  const infoB = { started: 0, settled: 0 };
+  const isInfoB = (request: ReturnType<Route['request']>) => request.method() === 'GET'
+    && request.url().includes('/tally/v1/info') && request.headers()['vendure-api-key'] === keyB.apiKey;
+  page.on('request', (request) => {
+    if (isInfoB(request)) infoB.started += 1;
+  });
+  page.on('requestfinished', (request) => {
+    if (isInfoB(request)) infoB.settled += 1;
+  });
+  page.on('requestfailed', (request) => {
+    if (isInfoB(request)) infoB.settled += 1;
+  });
   const sent: { payload: { clientOrderId: string; taxExempt?: boolean; taxExemptReason?: { text: string; certificateId?: string } } }[] = [];
   await page.route('**/tally/v1/commands', (route) => {
     if (route.request().method() === 'POST') {
@@ -2450,6 +2462,8 @@ test('a till signed in again with a device key without TallyPosTaxExempt refuses
   await signInAgain.getByTestId('sign-in-again-api-key').fill(keyB.apiKey);
   await signInAgain.getByTestId('sign-in-again-submit').click();
   await expect(signInAgain).toHaveCount(0);
+  // use-sale-settings' keep retains the old capabilities until key B's /info read lands.
+  await expect.poll(() => infoB.started >= 2 && infoB.settled === infoB.started).toBe(true);
   await page.getByTestId('products-open').click();
   await expect(cart.getByTestId('cart-total')).toHaveText('€8.00');
   await checkout(page);
@@ -2464,6 +2478,7 @@ test('a till signed in again with a device key without TallyPosTaxExempt refuses
   await toggle.click();
   await expect(cart.getByTestId('cart-tax')).toHaveText('€1.52');
   await expect(cart.getByTestId('cart-total')).toHaveText('€9.52');
+  await expect(cart.getByText('This store does not accept tax exempt sales.', { exact: true })).toHaveCount(0);
   await expect(details.getByTestId('order-tax-exempt-switch')).toHaveCount(0);
   await details.getByTestId('order-details-close').click();
 
@@ -2472,11 +2487,12 @@ test('a till signed in again with a device key without TallyPosTaxExempt refuses
   await takePayment(page);
   await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
   await expect(page.getByTestId('receipt')).toBeVisible();
-  await expect.poll(() => sent.length).toBeGreaterThan(0);
+  await expect.poll(() => sent.length).toBe(1);
   for (const command of sent) {
     expect(command.payload.taxExempt).not.toBe(true);
     expect(command.payload.taxExemptReason).toBeUndefined();
   }
+  await admin('mutation ($ids: [ID!]!) { deleteApiKeys(ids: $ids) { result } }', { ids: [keyB.entityId] });
   expect(await cspViolations(page)).toEqual([]);
   expect(cspConsole).toEqual([]);
 });
