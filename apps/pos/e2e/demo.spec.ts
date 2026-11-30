@@ -5733,8 +5733,9 @@ test('no shortcut acts during a tender: TenderPane blocks them, so Alt+P, Alt+F,
   await expect(page.getByTestId('open-register-amount')).toBeVisible();
   await page.keyboard.press('Alt+KeyP');
   await expect(page.getByTestId('tender-pane')).toHaveCount(0);
-  await expect(page.getByTestId('cart').getByText(OPEN_REGISTER_TEXT)).toHaveCount(0);
   await openRegister(page);
+  // The refusal a wrongly enabled Alt+P would show is async and stays until the next checkout: check it once the register is open.
+  await expect(page.getByTestId('cart').getByText(OPEN_REGISTER_TEXT)).toHaveCount(0);
   await page.keyboard.press('Alt+KeyP');
   const tender = page.getByTestId('tender-pane');
   await expect(tender).toBeVisible();
