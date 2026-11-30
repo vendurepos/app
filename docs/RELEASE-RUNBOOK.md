@@ -53,11 +53,15 @@ a 17.5 build and is then rolled back to an older build shows no orders until it
 is upgraded again.
 
 - **Never roll a release back across that bump.** No deploy, Vercel instant
-  rollback included, may serve a build from before 1d94da6. No web build before
-  it was ever deployed (`apps/pos/vercel.json` arrived on 2026-10-01), so no till
+  rollback included, may serve a build from before 1d94da6. No web or native
+  build before it was ever deployed or distributed (`apps/pos/vercel.json`
+  arrived on 2026-10-01, and the repo has no native build config), so no till
   has run the older storage.
 - **TallyUI/tallyui#242 is the storage release gate:** no app release on the
   17.5 storage until #242 proves the upgrade on browser OPFS, iOS and Android.
+  For the web app the upgrade proof is moot, since no web till ever held the
+  older storage. #242 is still open, so it still gates the first native
+  (iOS, Android) release.
   A later `@tallyui` bump that changes the storage again carries the same gate
   and a carry-over test for every collection the app owns (written by the
   released build, opened by the new one, whole documents compared, on web and
