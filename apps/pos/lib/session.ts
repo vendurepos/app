@@ -20,7 +20,7 @@ export interface Session {
   stock: { trackInventory: boolean; outOfStockThreshold: number };
 }
 
-/** What a sale depends on besides the token: the store, channel, barcode field and the settings read at sign-in. A new token for the same key keeps the sale. */
+/** The store, channel, barcode field and settings read at sign-in. A new credential for the same key keeps the sale and re-reads the capabilities. */
 export function sessionKey(session: Session): string {
   return JSON.stringify([session.url, session.channelToken ?? '', session.barcodeField ?? '', session.settings, session.stock]);
 }

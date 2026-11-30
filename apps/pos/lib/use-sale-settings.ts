@@ -51,7 +51,8 @@ export function readCapabilities(session: Session, connector: TallyConnector, un
  * `useStoreSettings` adds it (TallyUI #324). A failed read is not an absent value: a read that throws, times out or
  * comes back inconclusive (`undefined` from `connector.capabilities`) keeps the sale waiting and is retried with
  * backoff, so no sale runs on guessed rounding. A store whose plugin is below MIN_ORDER_CREATE or MIN_REGISTER waits the
- * same way, as `plugin`. Only a connector with no `capabilities` read at all gets the default rounding. Once ready, the reads stop.
+ * same way, as `plugin`. Only a connector with no `capabilities` read at all gets the default rounding. Once ready, reads stop until the credential changes.
+ * A new credential for the same store re-reads and swaps capabilities in place, keeping the old ones until a re-read succeeds.
  */
 export function useSaleSettings(session: Session, connector: TallyConnector): SaleSettingsState {
   const [state, setState] = useState<SaleSettingsState>({ status: 'resolving', attempt: 1 });
@@ -59,19 +60,16 @@ export function useSaleSettings(session: Session, connector: TallyConnector): Sa
   sessionRef.current = session;
   // Whether the current read reached ready: a new token then keeps the sale; while waiting, a new token retries at once.
   const readyRef = useRef(false);
-  const lastToken = useRef(session.token);
-  const [tokenEpoch, setTokenEpoch] = useState(0);
-  useEffect(() => {
-    if (lastToken.current === session.token) return;
-    lastToken.current = session.token;
-    if (!readyRef.current) setTokenEpoch((epoch) => epoch + 1);
-  }, [session.token]);
+  const credential = session.kind === 'api-key' ? session.apiKey ?? '' : session.token;
+  const keyRef = useRef<string | undefined>(undefined);
+  const connectorRef = useRef<TallyConnector | undefined>(undefined);
   const key = sessionKey(session);
   useEffect(() => {
-    readyRef.current = false;
+    const keep = readyRef.current && keyRef.current === key && connectorRef.current === connector;
+    keyRef.current = key; connectorRef.current = connector;
+    if (!keep) { readyRef.current = false; setState({ status: 'resolving', attempt: 1 }); }
     const unmount = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setState({ status: 'resolving', attempt: 1 });
     const attempt = async (count: number) => {
       let capabilities: ServerCapabilities | undefined;
       let waiting: Extract<SaleSettingsState, { attempt: number }> | undefined;
@@ -95,11 +93,11 @@ export function useSaleSettings(session: Session, connector: TallyConnector): Sa
         return;
       }
       console.warn("Could not read the store's sale settings; retrying", waiting.status === 'plugin' ? capabilities : waiting.lastError);
-      setState(waiting);
+      if (!keep) setState(waiting);
       timer = setTimeout(() => void attempt(count + 1), retryDelayMs(count));
     };
     void attempt(1);
     return () => { unmount.abort(); clearTimeout(timer); };
-  }, [key, connector, tokenEpoch]);
+  }, [key, connector, credential]);
   return state;
 }
