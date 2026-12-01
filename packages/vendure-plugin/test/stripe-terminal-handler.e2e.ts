@@ -613,17 +613,19 @@ it('the default lock refuses to run outside a transaction', async () => {
 
 it('the default lock refuses a transaction that is not READ COMMITTED', async () => {
   const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
-  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
-  const count = vi.fn();
-  const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'repeatable read' }] : []);
-  const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
-  await handler.init({ get: () => connection } as unknown as Injector);
-  const ctx = markTallyRoute(context());
-  await expect(handler.createPayment(ctx, order, payment.amount, args, { tender }, method)).rejects.toThrow(
-    new Error('stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is repeatable read'));
-  expect(query).toHaveBeenCalledTimes(1);
-  expect(query).toHaveBeenCalledWith('SHOW transaction_isolation');
-  expect(count).not.toHaveBeenCalled();
+  for (const isolation of ['repeatable read', 'serializable']) {
+    const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
+    const count = vi.fn();
+    const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: isolation }] : []);
+    const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
+    await handler.init({ get: () => connection } as unknown as Injector);
+    const ctx = markTallyRoute(context());
+    await expect(handler.createPayment(ctx, order, payment.amount, args, { tender }, method)).rejects.toThrow(
+      new Error(`stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is ${isolation}`));
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith('SHOW transaction_isolation');
+    expect(count).not.toHaveBeenCalled();
+  }
 });
 
 it('settlePayment reads after a capture answer that is not the PaymentIntent', async () => {
