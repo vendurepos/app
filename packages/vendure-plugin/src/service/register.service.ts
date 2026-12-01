@@ -15,14 +15,14 @@ import type {
 import { deriveSessionFigures, deriveVariance } from '../vendored/register-figures';
 import type { RegisterConflictCode } from '../vendored/register-outcome';
 import { registerPayloadErrors } from '../vendored/register-payload-shape';
-import { channelRefunds } from './channel-refunds';
+import { channelFailedCorrections, channelRefunds } from './channel-refunds';
 import {
   CREATED_AT_SKEW_MS, Unstored, clientTimeRefusal, ledgerTablePath, nulRefusal, refuse, transientAfterClaim, versionRefusal,
 } from './command-ledger';
 // A namespace import: RegisterService has its own claim and replayAnswer methods.
 import * as ledger from './command-ledger';
 import { REGISTER_LOCK_NAMESPACE, REGISTER_VERSIONS } from './constants';
-import { TEST_HOOKS_ENV } from './order-create.service';
+import { OrderCreateService, TEST_HOOKS_ENV } from './order-create.service';
 import { jsonbOf } from './sql-json';
 import { registerStrictErrors } from './strict-shape';
 
@@ -83,6 +83,7 @@ export class RegisterService {
   testHooks: { afterWrites?: (commandId: string) => Promise<void> } = {};
 
   constructor(private connection: TransactionalConnection,
+    private orders: OrderCreateService,
     @Optional() @Inject(TALLY_PLUGIN_OPTIONS) private readonly options: RegisterApprovalOptions = {}) {}
 
   async apply(ctx: RequestContext, command: RegisterEnvelope, options: { requestTimeMs?: number } = {}): Promise<RegisterResult> {
@@ -195,7 +196,8 @@ export class RegisterService {
           deviceName: live.deviceName, openVersion: live.openVersion, countedFloatMinor: live.countedFloatMinor, expected, salesCount,
           ...countedMovements(moves.map(row => row.id), moves),
           movements: moves.map(row => ({ id: row.id, type: row.type, amountMinor: row.amountMinor, reason: row.reason, voids: row.voids,
-            createdAt: row.createdAt, createdBy: row.createdBy })) };
+            createdAt: row.createdAt, createdBy: row.createdBy })),
+          failedRefunds: await this.failedRefunds(tx, live.id) };
       }
       const [rows, totalItems] = await this.connection.getRepository(tx, TallyRegisterClosure).findAndCount({
         where: { channelId, registerId }, order: { number: 'DESC' }, skip: page.skip, take: page.take,
@@ -449,6 +451,16 @@ export class RegisterService {
     const { expected, salesCount } = deriveSessionFigures({ countedFloatMinor: session.countedFloatMinor, orders, movements,
       refunds: await this.sessionRefunds(tx, session.id) });
     return { id: session.id, status, expected, salesCount };
+  }
+
+  private async failedRefunds(tx: RequestContext, sessionId: string) {
+    const refunds = await channelFailedCorrections(this.connection, tx)
+      .andWhere(`${jsonbOf('refund.metadata')} ->> 'tallySessionId' = :sessionId`, { sessionId }).getMany();
+    return refunds.filter(refund => typeof refund.metadata.tallyMethod === 'string' && refund.metadata.tallyMethod.length)
+      .sort((left, right) => Date.parse(left.metadata.tallyFailedObservedAt) - Date.parse(right.metadata.tallyFailedObservedAt)
+        || String(left.id).localeCompare(String(right.id), 'en', { numeric: true }))
+      .map(refund => ({ refundId: this.orders.encodeId(refund.id), method: refund.metadata.tallyMethod,
+        amountMinor: refund.total, observedAt: String(refund.metadata.tallyFailedObservedAt) }));
   }
 
   private async sessionRefunds(tx: RequestContext, sessionId: string): Promise<{ byMethod: Record<string, number> }[]> {
