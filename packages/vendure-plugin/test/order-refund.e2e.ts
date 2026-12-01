@@ -1107,4 +1107,79 @@ describe('order.refund v1', () => {
       spy.mockRestore();
     }
   });
+
+  describe('ADR 0010 d4: a marked-failed refund', () => {
+    it('(c1) retains its unit and leaves the second share; an unmarked failure frees both units', async () => {
+      const session = await openSession();
+      for (const marked of [true, false]) {
+        const { order } = await sell(2, 'cash', 334);
+        const line = order.lines[0];
+        const lines = [{ orderLineId: line.id, quantity: 1, restock: true }];
+        const firstShare = Math.round(line.proratedLinePriceWithTax / 2);
+        const secondShare = line.proratedLinePriceWithTax - firstShare;
+        expect(secondShare).not.toBe(firstShare);
+        const first = await post(refundFor(order, session, { lines }));
+        expect(first).toMatchObject({ status: 'applied', refund: { totalMinor: firstShare } });
+        const id = environment.decode(first.refund!.refunds[0].id);
+        const refunds = connection.rawConnection.getRepository(Refund);
+        if (marked) {
+          const { metadata } = await refunds.findOneByOrFail({ id });
+          await refunds.update(id, { state: 'Failed', metadata: { ...metadata, tallyFailedObservedAt: new Date().toISOString() } as Refund['metadata'] });
+          await refused(refundFor(order, session), order.id, 'quantity_exceeds', 'A refunded quantity is more than the line has left to refund',
+            { lines: [{ orderLineId: line.id, quantity: 2, refundableQuantity: 1 }] });
+          expect(await post(refundFor(order, session, { lines }, { [line.id]: 1 })))
+            .toMatchObject({ status: 'applied', refund: { totalMinor: secondShare } });
+        } else {
+          await refunds.update(id, { state: 'Failed' });
+          expect(await post(refundFor(order, session))).toMatchObject({ status: 'applied', refund: { totalMinor: line.proratedLinePriceWithTax } });
+        }
+      }
+    });
+
+    it('(c2) frees shipping for a shipping-only retry, unlike a settled refund', async () => {
+      const session = await openSession();
+      for (const marked of [true, false]) {
+        const sale = { ...orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]), version: 5 };
+        const payload = sale.payload;
+        const clientShippingId = randomUUID();
+        payload.shipping = [{ clientShippingId, name: 'Local delivery', amountMinor: 500, taxStatus: 'none', taxMinor: 0 }];
+        payload.totalMinor += 500;
+        payload.payments[0].amountMinor = payload.totalMinor;
+        payload.display!.shipping = [{ clientShippingId, amountMinor: 500 }];
+        payload.display!.totalMinor = payload.totalMinor;
+        payload.taxByRate!.push({ ratePpm: 0, netMinor: 500, taxMinor: 0, grossMinor: 500 });
+        const sold = await post(sale);
+        expect(sold.status).toBe('applied');
+        const order = await readOrder(sold.serverRefs!.orderId);
+        expect(order.shippingWithTax).toBe(500);
+        const first = await post(refundFor(order, session));
+        expect(first).toMatchObject({ status: 'applied', refund: { totalMinor: payload.totalMinor, refunds: [{ state: 'Settled' }] } });
+        const id = environment.decode(first.refund!.refunds[0].id);
+        const refunds = connection.rawConnection.getRepository(Refund);
+        const { metadata, shipping } = await refunds.findOneByOrFail({ id });
+        expect(shipping).toBe(order.shippingWithTax);
+        const retry = refundFor(order, session, { lines: [], shippingMinor: order.shippingWithTax });
+        if (marked) {
+          await refunds.update(id, { state: 'Failed', metadata: { ...metadata, tallyFailedObservedAt: new Date().toISOString() } as Refund['metadata'] });
+          expect(await post(retry)).toMatchObject({ status: 'applied', refund: { totalMinor: shipping } });
+        } else {
+          await refused(retry, order.id, 'amount_mismatch', `Refund total ${shipping} does not match the server's 0`, { expectedMinor: shipping, serverMinor: 0 });
+        }
+      }
+    });
+
+    it('(c3) frees the full amount for an adjustment without returning any more lines', async () => {
+      const session = await openSession();
+      const { order } = await sell(1);
+      const first = await post(refundFor(order, session));
+      expect(first.status).toBe('applied');
+      const total = first.refund!.totalMinor;
+      const id = environment.decode(first.refund!.refunds[0].id);
+      const refunds = connection.rawConnection.getRepository(Refund);
+      const { metadata } = await refunds.findOneByOrFail({ id });
+      await refunds.update(id, { state: 'Failed', metadata: { ...metadata, tallyFailedObservedAt: new Date().toISOString() } as Refund['metadata'] });
+      expect(await post(refundFor(order, session, { lines: [], shippingMinor: 0, adjustmentMinor: total })))
+        .toMatchObject({ status: 'applied', refund: { totalMinor: total } });
+    });
+  });
 });

@@ -1,6 +1,7 @@
 import { ConfigService, LanguageCode, Logger, Payment, PaymentMethodHandler, Refund, TransactionalConnection } from '@vendure/core';
 import type { Order, PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
 import { In, Not } from 'typeorm';
+import { isMarkedFailed } from '../service/channel-refunds';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
 import { loggerCtx } from '../service/errors';
 import { PendingRefundReconciler } from '../service/pending-refund-reconciler';
@@ -149,8 +150,10 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       const till = isTallyRoute(ctx) && tallyRefundOf(ctx);
       // Use the prior non-failed total so an operator's retry of the same refund reproduces the key.
       const refundedSoFar = (payment.refunds ?? []).reduce((sum, refund) => sum + (refund.state === 'Failed' ? 0 : refund.total), 0);
+      // ADR 0010 d4: a retry after a refund Stripe failed must not replay that failed request's key; unchanged while none has failed.
+      const failed = (payment.refunds ?? []).filter(isMarkedFailed).length;
       const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
-        : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}`;
+        : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}${failed ? `-failed${failed}` : ''}`;
       const metadata = tallyRefundMetadata(ctx, payment) ?? {};
       const precision = moneyPrecision();
       if (precision !== 2) return { state: 'Failed', metadata: { ...metadata,

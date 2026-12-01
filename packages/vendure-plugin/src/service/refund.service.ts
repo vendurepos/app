@@ -8,7 +8,7 @@ import { withTallyRefund } from '../config/strategies';
 import { TallyCommand } from '../entities/tally-command.entity';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload, OrderRefundResult } from '../vendored/commands';
 import { refundPayloadErrors } from '../vendored/refund-payload-shape';
-import { channelRefunds } from './channel-refunds';
+import { channelRefunds, isMarkedFailed } from './channel-refunds';
 import {
   CREATED_AT_SKEW_MS, Unstored, claim, clientTimeRefusal, loneSurrogateRefusal, nulRefusal, refuse, replayRead, storeRejection, transientAfterClaim, versionRefusal,
 } from './command-ledger';
@@ -101,7 +101,8 @@ export class RefundService {
         const payments = await this.connection.getRepository(tx, Payment).find({
           where: { order: { id: order.id } }, relations: ['refunds', 'refunds.lines'], order: { id: 'ASC' },
         });
-        const previous = payments.flatMap(payment => payment.refunds).filter(refund => refund.state !== 'Failed');
+        // ADR 0010 d4: a marked-failed refund's lines stay refunded.
+        const previous = payments.flatMap(payment => payment.refunds).filter(refund => refund.state !== 'Failed' || isMarkedFailed(refund));
         const lines = payload.lines.map((input, index) => {
           const decoded = this.orders.decodeId(input.orderLineId);
           const line = decoded === undefined ? undefined : order.lines.find(line => idsAreEqual(line.id, decoded));
@@ -130,7 +131,8 @@ export class RefundService {
           'A refunded quantity is more than the line has left to refund', { lines: over }));
         if (!lines.length && shippingMinor === 0 && adjustmentMinor === 0) throw new Unstored(refuse(id, 'nothing_to_refund', 'Nothing to refund'));
         if ('refuse' in lineTotals && lines.length) throw new Unstored(refuse(id, 'discount_unlinked', REFUND_DISCOUNT_UNLINKED_MESSAGE));
-        const refundableShipping = order.shippingWithTax - previous.reduce((sum, refund) => sum + refund.shipping, 0);
+        // A marked-failed refund's shipping never reached the customer.
+        const refundableShipping = order.shippingWithTax - previous.filter(refund => !isMarkedFailed(refund)).reduce((sum, refund) => sum + refund.shipping, 0);
         const remainderOf = (payment: Payment) => Math.max(0, payment.amount - payment.refunds
           .filter(refund => refund.state !== 'Failed').reduce((sum, refund) => sum + refund.total, 0));
         // 3.2a: a tender is a Settled payment the Tally handler created (metadata.tender), whatever its method is now.

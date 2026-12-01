@@ -795,3 +795,20 @@ it('the client redacts and types Stripe error fields', async () => {
   await expect(malformed).rejects.toBeInstanceOf(StripeRequestError);
   await expect(malformed).rejects.toMatchObject({ message: 'Stripe answered 400', code: undefined, uncertain: false });
 });
+
+it('createRefund adds the marked-failed count to an admin key (ADR 0010 d4)', async () => {
+  const settled = { total: 100, state: 'Settled' } as const;
+  const metadata: Payment['metadata'] = { tallyFailedObservedAt: '2026-12-01T00:00:00.000Z' };
+  const marked = { total: 200, state: 'Failed', metadata } as const;
+  for (const [route, failed, key] of [
+    [context('admin'), [marked], 'tally-refund-pi_A123-37-100-450-failed1'],
+    [withTallyRefund(context('admin'), till), [marked], 'tally-refund-pi_A123-37-100-450-failed1'],
+    [withTallyRefund(markTallyRoute(context()), till), [marked], 'tally-refund-refund-abc-pi_A123-37'],
+    [context('admin'), [{ ...marked, metadata: {} }], 'tally-refund-pi_A123-37-100-450'],
+    [context('admin'), [marked, marked], 'tally-refund-pi_A123-37-100-450-failed2'],
+  ] as const) {
+    const run = fixture(refundList(), response(refundBody('re_123', 'succeeded')));
+    expect(await run.refund(route, new Payment({ ...payment, refunds: [settled, ...failed] }))).toMatchObject({ state: 'Settled' });
+    expect(run.fetch.mock.calls[1][1].headers['Idempotency-Key']).toBe(key);
+  }
+});
