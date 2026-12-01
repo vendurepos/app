@@ -105,6 +105,34 @@ it("createPayment declines every payment when Vendure's money precision is not 2
   }
 });
 
+it("settlePayment refuses to capture when Vendure's money precision is not 2", async () => {
+  for (const precision of [0, 1, 3]) {
+    const run = fixture();
+    run.moneyPrecision.mockReturnValue(precision);
+    expect(await run.settle()).toEqual({ success: false, state: 'Authorized', metadata: { stripeCapture: 'refused' },
+      errorMessage: `capture_refused: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}; capture in Stripe` });
+    expect(run.fetch).not.toHaveBeenCalled();
+  }
+});
+
+it("createRefund refuses when Vendure's money precision is not 2", async () => {
+  for (const precision of [0, 1, 3]) {
+    const run = fixture();
+    run.moneyPrecision.mockReturnValue(precision);
+    expect(await run.refund(context('admin'))).toEqual({ state: 'Failed', metadata: {
+      stripeRefundError: `refund_refused: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}; refund in Stripe` } });
+    expect(run.fetch).not.toHaveBeenCalled();
+    expect(run.lockPaymentIntent).not.toHaveBeenCalled();
+  }
+});
+
+it('cancelPayment releases a hold at any money precision', async () => {
+  const run = fixture(response({ ...intent, status: 'canceled' }));
+  run.moneyPrecision.mockReturnValue(3);
+  expect(await run.cancel()).toEqual({ success: true });
+  expect(run.fetch).toHaveBeenCalledTimes(1);
+});
+
 it('an off-route payment is declined before the money precision is read', async () => {
   const run = fixture();
   run.moneyPrecision.mockReturnValue(3);

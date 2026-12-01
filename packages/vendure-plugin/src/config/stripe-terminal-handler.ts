@@ -6,7 +6,7 @@ import { StripeRequestError, StripeTerminalClient, type StripePaymentIntent } fr
 import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
 
 export const TALLY_STRIPE_TERMINAL_HANDLER_CODE = 'tally-stripe-terminal';
-// Vendure uses two decimals; decline Stripe's zero- and three-decimal currencies rather than guess, including special cases ISK and UGX.
+// At money precision 2 (checked before every Stripe amount), Vendure amounts are hundredths; decline Stripe's zero- and three-decimal currencies rather than guess, and ISK and UGX out of caution.
 const STRIPE_NON_TWO_DECIMAL_CURRENCIES = new Set('BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV XAF XOF XPF ISK BHD JOD KWD OMR TND'.split(' '));
 const stripeTerminalArgs = {
   secretKey: { type: 'string' as const, required: true, ui: { component: 'password-form-input' },
@@ -74,6 +74,9 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       } } };
     },
     async settlePayment(ctx, order, payment, args) {
+      const precision = moneyPrecision();
+      if (precision !== 2) return { success: false, state: 'Authorized', metadata: { stripeCapture: 'refused' },
+        errorMessage: `capture_refused: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}; capture in Stripe` };
       const client = clientFor(args.secretKey);
       const id = payment.transactionId;
       const settled = (pi: StripePaymentIntent) => pi.status === 'succeeded' && pi.amount_received === payment.amount;
@@ -118,6 +121,9 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
         : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}`;
       const metadata = tallyRefundMetadata(ctx, payment) ?? {};
+      const precision = moneyPrecision();
+      if (precision !== 2) return { state: 'Failed', metadata: { ...metadata,
+        stripeRefundError: `refund_refused: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}; refund in Stripe` } };
       const mapRefund = (refund: Awaited<ReturnType<StripeTerminalClient['createRefund']>>) => {
         if (refund.status === 'succeeded' || refund.status === 'pending') {
           return { state: 'Settled' as const, transactionId: refund.id, metadata: { ...metadata, stripeRefundStatus: refund.status } };
