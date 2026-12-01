@@ -36,7 +36,7 @@ describe('Stripe Terminal PaymentIntent transactions', () => {
       object: 'payment_intent', id, amount, amount_capturable: amount, amount_received: 0, status: 'requires_capture',
       currency: order.currencyCode.toLowerCase(), metadata: { tally_client_payment_id: clientPaymentId },
     }),
-    listRefunds: async () => ({ object: 'list', has_more: false, data: [...refunds] }),
+    listRefunds: vi.fn(async (pi: string) => ({ object: 'list', has_more: false, data: refunds.filter(refund => refund.payment_intent === pi) })),
     createRefund: vi.fn(async (pi: string, amount: number, key: string) => {
       const refund: StripeRefund = { object: 'refund', id: 're_' + (refunds.length + 1), payment_intent: pi, amount,
         status: 'succeeded', metadata: { tally_refund_key: key } };
@@ -134,8 +134,25 @@ describe('Stripe Terminal PaymentIntent transactions', () => {
     expect(refunds.some(refund => refund.payment_intent === 'pi_Outside')).toBe(false);
   });
 
+  it('a refund under REPEATABLE READ is refused before Stripe is asked', async () => {
+    const admin = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const payment = { id: 39, transactionId: 'pi_Repeatable', amount, refunds: [] as Payment['refunds'] } as Payment;
+    await expect(connection.withTransaction(admin, async tx => {
+      await connection.getRepository(tx, Payment).query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      return handler.createRefund(tx, { paymentId: payment.id }, 450, order, payment, args, method);
+    })).rejects.toThrow(new Error('stripe_isolation_unsupported: PaymentIntent pi_Repeatable needs READ COMMITTED; this transaction is repeatable read'));
+    expect(fake.listRefunds).not.toHaveBeenCalledWith('pi_Repeatable');
+    expect(fake.createRefund.mock.calls.filter(([pi]) => pi === 'pi_Repeatable')).toHaveLength(0);
+  });
+
+  it('a payment under REPEATABLE READ is refused before it is recorded', async () => {
+    await expect(connection.withTransaction(ctx, async tx => {
+      await connection.getRepository(tx, Payment).query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      return create(tx, 'pi_RepeatablePay');
+    })).rejects.toThrow(new Error('stripe_isolation_unsupported: PaymentIntent pi_RepeatablePay needs READ COMMITTED; this transaction is repeatable read'));
+  });
+
   it('two identical admin refunds record one Stripe refund', async () => {
-    refunds.length = 0;
     const admin = await server.app.get(RequestContextService).create({ apiType: 'admin' });
     const saved = await connection.withTransaction(admin, tx => connection.getRepository(tx, Payment).save({
       transactionId: 'pi_Twice', state: 'Authorized', method: 'tally-stripe-terminal', amount, metadata: {},
@@ -163,5 +180,52 @@ describe('Stripe Terminal PaymentIntent transactions', () => {
       stripeRefundError: expect.stringMatching(new RegExp(`^refund_already_recorded: Stripe refund ${firstResult.transactionId} for 450`)),
     } });
     expect(fake.createRefund.mock.calls.filter(([pi]) => pi === 'pi_Twice')).toHaveLength(1);
+  });
+
+  it('a recorded refund of another amount lets a concurrent refund post', async () => {
+    const admin = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const saved = await connection.withTransaction(admin, tx => connection.getRepository(tx, Payment).save({
+      transactionId: 'pi_TwoAmounts', state: 'Authorized', method: 'tally-stripe-terminal', amount, metadata: {},
+    }));
+    saved.refunds = [];
+    const refund = (tx: RequestContext, total: number) => handler.createRefund(tx, { paymentId: saved.id }, total, order, saved, args, method);
+    const held = heldTransaction(admin, async tx => {
+      const result = await refund(tx, 450);
+      assert(result);
+      expect(result).toMatchObject({ state: 'Settled', transactionId: expect.stringMatching(/^re_\d+$/) });
+      await connection.getRepository(tx, Refund).save({ payment: saved, total: 450, state: 'Settled', transactionId: result.transactionId,
+        method: 'tally-stripe-terminal', metadata: {}, items: 0, shipping: 0, adjustment: 0, reason: '' });
+      return result;
+    });
+    await held.entered;
+    let settled = false;
+    const second = connection.withTransaction(admin, tx => refund(tx, 300)).then(result => { settled = true; return result; });
+    try {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(settled).toBe(false);
+    } finally { held.release(); }
+    const [firstResult, secondResult] = await bounded(Promise.all([held.first, second]));
+    assert(secondResult);
+    expect(secondResult).toMatchObject({ state: 'Settled', transactionId: expect.stringMatching(/^re_\d+$/) });
+    expect(secondResult.transactionId).not.toBe(firstResult.transactionId);
+    expect(fake.createRefund.mock.calls.filter(([pi]) => pi === 'pi_TwoAmounts')).toHaveLength(2);
+  });
+
+  it("a Stripe refund recorded on another payment does not count as this payment's", async () => {
+    const admin = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const paymentB = await connection.withTransaction(admin, async tx => {
+      const payments = connection.getRepository(tx, Payment);
+      const paymentA = await payments.save({ transactionId: 'pi_OtherA', state: 'Authorized', method: 'tally-stripe-terminal', amount, metadata: {} });
+      await connection.getRepository(tx, Refund).save({ payment: paymentA, total: 100, state: 'Settled', transactionId: 're_shared',
+        method: 'tally-stripe-terminal', metadata: {}, items: 0, shipping: 0, adjustment: 0, reason: '' });
+      return payments.save({ transactionId: 'pi_OtherB', state: 'Authorized', method: 'tally-stripe-terminal', amount, metadata: {} });
+    });
+    paymentB.refunds = [];
+    refunds.push({ object: 'refund', id: 're_shared', payment_intent: 'pi_OtherB', amount: 100, status: 'succeeded', metadata: {} });
+    const result = await connection.withTransaction(admin, tx => handler.createRefund(tx, { paymentId: paymentB.id }, 200, order, paymentB, args, method));
+    expect(result).toMatchObject({ state: 'Failed', metadata: {
+      stripeRefundError: expect.stringMatching(/^refund_mismatch: Stripe refund re_shared for 100/),
+    } });
+    expect(fake.createRefund.mock.calls.filter(([pi]) => pi === 'pi_OtherB')).toHaveLength(0);
   });
 });

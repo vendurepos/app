@@ -580,7 +580,7 @@ it('the default in-use check counts live Payments with the PaymentIntent id', as
   const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
   const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
   const count = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0);
-  const query = vi.fn().mockResolvedValue([]);
+  const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'read committed' }] : []);
   const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
   await handler.init({ get: () => connection } as unknown as Injector);
   const ctx = markTallyRoute(context());
@@ -588,25 +588,41 @@ it('the default in-use check counts live Payments with the PaymentIntent id', as
   expect(await create()).toMatchObject(declined);
   expect(count).toHaveBeenCalledWith({ where: { transactionId: 'pi_A123', state: Not(In(['Declined', 'Cancelled', 'Error'])) } });
   expect(await create()).toMatchObject({ state: 'Authorized' });
-  expect(query).toHaveBeenCalledTimes(2);
+  expect(query).toHaveBeenCalledTimes(4);
   for (const index of [0, 1]) {
-    expect(query).toHaveBeenNthCalledWith(index + 1, 'SELECT pg_advisory_xact_lock($1, hashtext($2))', [0x7a14, 'pi_A123']);
-    expect(query.mock.invocationCallOrder[index]).toBeLessThan(count.mock.invocationCallOrder[index]);
+    expect(query).toHaveBeenNthCalledWith(2 * index + 1, 'SHOW transaction_isolation');
+    expect(query).toHaveBeenNthCalledWith(2 * index + 2, 'SELECT pg_advisory_xact_lock($1, hashtext($2))', [0x7a14, 'pi_A123']);
+    expect(query.mock.invocationCallOrder[2 * index + 1]).toBeLessThan(count.mock.invocationCallOrder[index]);
   }
-  expect(count.mock.invocationCallOrder[0]).toBeLessThan(query.mock.invocationCallOrder[1]);
+  expect(count.mock.invocationCallOrder[0]).toBeLessThan(query.mock.invocationCallOrder[2]);
 });
 
 it('the default lock refuses to run outside a transaction', async () => {
   const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
   const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
   const count = vi.fn();
-  const query = vi.fn();
+  const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'read committed' }] : []);
   const connection = { getRepository: () => ({ count, query, manager: {} }) };
   await handler.init({ get: () => connection } as unknown as Injector);
   const ctx = markTallyRoute(context());
   const create = () => handler.createPayment(ctx, order, payment.amount, args, { tender }, method);
   await expect(create()).rejects.toThrow('stripe_lock_outside_transaction: PaymentIntent pi_A123 must be locked inside a transaction');
   expect(query).not.toHaveBeenCalled();
+  expect(count).not.toHaveBeenCalled();
+});
+
+it('the default lock refuses a transaction that is not READ COMMITTED', async () => {
+  const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
+  const count = vi.fn();
+  const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'repeatable read' }] : []);
+  const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
+  await handler.init({ get: () => connection } as unknown as Injector);
+  const ctx = markTallyRoute(context());
+  await expect(handler.createPayment(ctx, order, payment.amount, args, { tender }, method)).rejects.toThrow(
+    new Error('stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is repeatable read'));
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(query).toHaveBeenCalledWith('SHOW transaction_isolation');
   expect(count).not.toHaveBeenCalled();
 });
 

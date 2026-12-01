@@ -16,7 +16,7 @@ const stripeTerminalArgs = {
 };
 export type StripeTerminalDeps = {
   clientFor: (secretKey: string) => StripeTerminalClient;
-  /** Waits for, then holds until the transaction ends, the lock on this PaymentIntent (#597). Throws outside a transaction. */
+  /** Waits for, then holds until the transaction ends, the lock on this PaymentIntent (#597). Throws outside a transaction, or in one that is not READ COMMITTED. */
   lockPaymentIntent: (ctx: RequestContext, paymentIntentId: string) => Promise<void>;
   /** True when a Payment other than Declined/Cancelled/Error already has this transactionId. */
   transactionIdInUse: (ctx: RequestContext, transactionId: string) => Promise<boolean>;
@@ -31,6 +31,9 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
     const repository = connection.getRepository(ctx, Payment);
     // #602 review: outside a transaction the xact lock is released as soon as it is taken, so refuse instead of racing.
     if (!repository.manager.queryRunner?.isTransactionActive) throw new Error(`stripe_lock_outside_transaction: PaymentIntent ${paymentIntentId} must be locked inside a transaction`);
+    // #604 review: the reads after this lock only see a concurrent commit under READ COMMITTED; any later snapshot would miss it.
+    const [{ transaction_isolation: isolation }] = await repository.query('SHOW transaction_isolation');
+    if (isolation !== 'read committed') throw new Error(`stripe_isolation_unsupported: PaymentIntent ${paymentIntentId} needs READ COMMITTED; this transaction is ${isolation}`);
     await repository.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, paymentIntentId]);
   });
   const transactionIdInUse = deps?.transactionIdInUse ?? (async (ctx, transactionId) =>
