@@ -5,7 +5,7 @@ import type { Injector } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { expect, it, vi } from 'vitest';
 import { markTallyRoute, withTallyRefund } from '../src/config/strategies';
-import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import { createStripeTerminalHandler, type StripeTerminalDeps } from '../src/config/stripe-terminal-handler';
 import { StripeRequestError, StripeTerminalClient, type FetchLike, type StripePaymentIntent } from '../src/service/stripe-terminal-client';
 
 const channel = new Channel({ id: 1, code: 'default', token: 't' });
@@ -43,9 +43,10 @@ function fixture(...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
   const ctx = markTallyRoute(context());
   const lockPaymentIntent = vi.fn(async (_ctx: RequestContext, _id: string) => {});
   const transactionIdInUse = vi.fn(async (_ctx: RequestContext, _id: string) => false);
-  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch), lockPaymentIntent, transactionIdInUse });
+  const recordedRefunds = vi.fn<StripeTerminalDeps['recordedRefunds']>(async (_ctx: RequestContext, payment: Payment) => payment.refunds ?? []);
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch), lockPaymentIntent, transactionIdInUse, recordedRefunds });
   return {
-    fetch, ctx, lockPaymentIntent, transactionIdInUse,
+    fetch, ctx, lockPaymentIntent, transactionIdInUse, recordedRefunds,
     create: (metadata: { tender: Partial<typeof tender> } = { tender }, route = ctx, orderFor = order) =>
       handler.createPayment(route, orderFor, payment.amount, args, metadata, method),
     settle: () => handler.settlePayment(ctx, order, payment, args, method),
@@ -336,6 +337,44 @@ it("createRefund takes the PaymentIntent lock before it lists Stripe's refunds",
   await run.refund();
   expect(run.lockPaymentIntent.mock.calls).toEqual([[run.ctx, 'pi_A123']]);
   expect(run.lockPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(run.fetch.mock.invocationCallOrder[0]);
+  expect(run.recordedRefunds.mock.calls).toEqual([[run.ctx, payment]]);
+  expect(run.recordedRefunds.mock.invocationCallOrder[0]).toBeGreaterThan(run.lockPaymentIntent.mock.invocationCallOrder[0]);
+  expect(run.recordedRefunds.mock.invocationCallOrder[0]).toBeLessThan(run.fetch.mock.invocationCallOrder[0]);
+});
+
+it('createRefund refuses a key match that Vendure already records', async () => {
+  const paymentFor = new Payment({ ...payment, refunds: [] });
+  const run = fixture(refundList({ ...refundBody('re_1', 'succeeded'), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
+  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Settled' }]);
+  expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
+    stripeRefundError: 'refund_already_recorded: Stripe refund re_1 for 450 is already recorded in Vendure; reload the order before refunding again' } });
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+});
+
+it('createRefund adopts a key match that only a Failed Vendure refund names', async () => {
+  const paymentFor = new Payment({ ...payment, refunds: [] });
+  const run = fixture(refundList({ ...refundBody('re_1', 'succeeded'), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
+  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Failed' }]);
+  expect(await run.refund(context('admin'), paymentFor)).toMatchObject({ state: 'Settled', transactionId: 're_1' });
+  expect(run.fetch).toHaveBeenCalledTimes(1);
+});
+
+it('createRefund builds the recorded set from the refunds read under the lock', async () => {
+  const paymentFor = new Payment({ ...payment, refunds: [] });
+  const run = fixture(refundList({ ...refundBody('re_old', 'succeeded'), amount: 300 }), response(refundBody('re_new', 'succeeded')));
+  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_old', state: 'Settled' }]);
+  expect(await run.refund(context('admin'), paymentFor)).toMatchObject({ state: 'Settled', transactionId: 're_new' });
+  expect(run.fetch).toHaveBeenCalledTimes(2);
+  expect(run.fetch.mock.calls[1][1].method).toBe('POST');
+});
+
+it('createRefund refuses a refund the fresh read does not record, even if the loaded payment does', async () => {
+  const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Settled', transactionId: 're_old' }] });
+  const run = fixture(refundList({ ...refundBody('re_old', 'succeeded'), amount: 300 }));
+  run.recordedRefunds.mockResolvedValueOnce([]);
+  expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
+    stripeRefundError: 'refund_mismatch: Stripe refund re_old for 300 is not recorded in Vendure; reconcile in Stripe before refunding' } });
+  expect(run.fetch).toHaveBeenCalledTimes(1);
 });
 
 it('createRefund records a refund Stripe already made for this key', async () => {
@@ -541,7 +580,7 @@ it('the default in-use check counts live Payments with the PaymentIntent id', as
   const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
   const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
   const count = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0);
-  const query = vi.fn().mockResolvedValue([]);
+  const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'read committed' }] : []);
   const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
   await handler.init({ get: () => connection } as unknown as Injector);
   const ctx = markTallyRoute(context());
@@ -549,19 +588,20 @@ it('the default in-use check counts live Payments with the PaymentIntent id', as
   expect(await create()).toMatchObject(declined);
   expect(count).toHaveBeenCalledWith({ where: { transactionId: 'pi_A123', state: Not(In(['Declined', 'Cancelled', 'Error'])) } });
   expect(await create()).toMatchObject({ state: 'Authorized' });
-  expect(query).toHaveBeenCalledTimes(2);
+  expect(query).toHaveBeenCalledTimes(4);
   for (const index of [0, 1]) {
-    expect(query).toHaveBeenNthCalledWith(index + 1, 'SELECT pg_advisory_xact_lock($1, hashtext($2))', [0x7a14, 'pi_A123']);
-    expect(query.mock.invocationCallOrder[index]).toBeLessThan(count.mock.invocationCallOrder[index]);
+    expect(query).toHaveBeenNthCalledWith(2 * index + 1, 'SHOW transaction_isolation');
+    expect(query).toHaveBeenNthCalledWith(2 * index + 2, 'SELECT pg_advisory_xact_lock($1, hashtext($2))', [0x7a14, 'pi_A123']);
+    expect(query.mock.invocationCallOrder[2 * index + 1]).toBeLessThan(count.mock.invocationCallOrder[index]);
   }
-  expect(count.mock.invocationCallOrder[0]).toBeLessThan(query.mock.invocationCallOrder[1]);
+  expect(count.mock.invocationCallOrder[0]).toBeLessThan(query.mock.invocationCallOrder[2]);
 });
 
 it('the default lock refuses to run outside a transaction', async () => {
   const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
   const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
   const count = vi.fn();
-  const query = vi.fn();
+  const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'read committed' }] : []);
   const connection = { getRepository: () => ({ count, query, manager: {} }) };
   await handler.init({ get: () => connection } as unknown as Injector);
   const ctx = markTallyRoute(context());
@@ -569,6 +609,23 @@ it('the default lock refuses to run outside a transaction', async () => {
   await expect(create()).rejects.toThrow('stripe_lock_outside_transaction: PaymentIntent pi_A123 must be locked inside a transaction');
   expect(query).not.toHaveBeenCalled();
   expect(count).not.toHaveBeenCalled();
+});
+
+it('the default lock refuses a transaction that is not READ COMMITTED', async () => {
+  const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
+  for (const isolation of ['repeatable read', 'serializable']) {
+    const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
+    const count = vi.fn();
+    const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: isolation }] : []);
+    const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
+    await handler.init({ get: () => connection } as unknown as Injector);
+    const ctx = markTallyRoute(context());
+    await expect(handler.createPayment(ctx, order, payment.amount, args, { tender }, method)).rejects.toThrow(
+      new Error(`stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is ${isolation}`));
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith('SHOW transaction_isolation');
+    expect(count).not.toHaveBeenCalled();
+  }
 });
 
 it('settlePayment reads after a capture answer that is not the PaymentIntent', async () => {
@@ -583,7 +640,7 @@ it('createRefund throws on an unexpected refund body', async () => {
 });
 
 it('createRefund redacts the secret from a refusal it records', async () => {
-  const handler = createStripeTerminalHandler({ lockPaymentIntent: async () => {}, clientFor: () => ({
+  const handler = createStripeTerminalHandler({ lockPaymentIntent: async () => {}, recordedRefunds: async (_ctx, payment) => payment.refunds ?? [], clientFor: () => ({
     listRefunds: async () => ({ object: 'list', data: [], has_more: false }),
     createRefund: async () => { throw new StripeRequestError('bad ' + secret, 400, undefined, false); },
   }) as unknown as StripeTerminalClient });
