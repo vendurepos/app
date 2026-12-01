@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Order, OrderService, Payment, PaymentService, Refund, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
+import { ConfigService, Order, OrderService, Payment, PaymentService, Refund, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
 import { parse } from 'graphql';
 import { In } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TallyCommand } from '../src';
+import { tallyPaymentHandler, tallyPendingRefundProcess } from '../src/config/strategies';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE } from '../src/service/refund-line-totals';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
@@ -952,6 +953,30 @@ describe('order.refund v1', () => {
         'Vendure did not settle the refund under payment method tally-pos (card_declined: The card was declined); nothing was refunded',
         { paymentId: payments[1].id, method: 'tally-pos' });
       expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('(z5) a leg the payment handler leaves Pending is applied with its real state and recorded with its transaction id', async () => {
+    const session = await openSession();
+    const { order } = await sell(1);
+    const original = tallyPaymentHandler.createRefund.bind(tallyPaymentHandler);
+    const spy = vi.spyOn(tallyPaymentHandler, 'createRefund');
+    try {
+      spy.mockImplementationOnce(async (...args) => {
+        const result = await original(...args);
+        return result && { ...result, state: 'Pending', transactionId: 're_pending_z5' };
+      });
+      const command = refundFor(order, session);
+      const result = await post(command);
+      expect(result).toMatchObject({ status: 'applied', refund: { refunds: [{ paymentId: order.payments[0].id, totalMinor: command.payload.totalMinor, state: 'Pending' }] } });
+      const stored = await server.app.get(TransactionalConnection).rawConnection.getRepository(Refund).findOneOrFail({ where: { transactionId: 're_pending_z5' } });
+      expect(stored.state).toBe('Pending');
+      expect(stored.metadata.tallyMethod).toBe('cash');
+      const processes = server.app.get(ConfigService).paymentOptions.refundProcess ?? [];
+      expect(processes.filter(p => p === tallyPendingRefundProcess)).toHaveLength(1);
+      expect(processes.some(p => p.transitions?.Pending?.to.includes('Settled') && p.transitions.Pending.to.includes('Failed'))).toBe(true);
     } finally {
       spy.mockRestore();
     }

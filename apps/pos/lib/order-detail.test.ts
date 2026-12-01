@@ -89,7 +89,7 @@ it('maps Vendure order states to the detail badge', () => {
   }
 });
 
-it("shows a Vendure order's lines, totals, payments and refunds as text", () => {
+const order = (() => {
   const line = (id: string, name: string, proratedLinePriceWithTax: number, tallyCustomName: string | null) => ({
     id, quantity: id === 'line-1' ? 2 : 1, proratedLinePriceWithTax, productVariant: { id: `v-${id}`, name, sku: `SKU-${id}` },
     customFields: {
@@ -97,7 +97,7 @@ it("shows a Vendure order's lines, totals, payments and refunds as text", () => 
     },
   });
   // Only the fields orderDetailView reads; the rest of VendureOrder is the store's and unused here.
-  const order = {
+  return {
     id: 'store-7', code: 'ABC123', state: 'PaymentSettled', currencyCode: 'EUR',
     total: 2400, totalWithTax: 2856, subTotalWithTax: 2856,
     lines: [line('line-1', 'Mug', 1904, null), line('line-2', 'Open item', 952, 'Gift wrap')],
@@ -107,6 +107,9 @@ it("shows a Vendure order's lines, totals, payments and refunds as text", () => 
       refunds: [{ id: 'refund-1', total: 952, state: 'Settled' }],
     }],
   } as unknown as VendureOrder;
+})();
+
+it("shows a Vendure order's lines, totals, payments and refunds as text", () => {
   expect(orderDetailView(order)).toEqual({
     orderNumber: 'ABC123',
     status: 'completed',
@@ -127,6 +130,16 @@ it("shows a Vendure order's lines, totals, payments and refunds as text", () => 
     fulfilments: [],
   });
   expect(orderDetailView({ ...order, payments: undefined }).payments).toEqual([]);
+});
+
+it('counts both Settled and Pending refunds and labels the Pending one In progress', () => {
+  const payment = order.payments![0];
+  const view = orderDetailView({ ...order, payments: [{ ...payment, refunds: [
+    { ...payment.refunds[0], id: 'r1', total: 952, state: 'Settled' },
+    { ...payment.refunds[0], id: 'r2', total: 500, state: 'Pending' },
+  ] }] });
+  expect(view.payments[0].refunds.map(refund => refund.text)).toEqual([`Refunded ${money(952)} · Settled`, `Refunded ${money(500)} · In progress`]);
+  expect(view.paymentTotals.refunded).toBe(money(1452));
 });
 
 // The smallest order orderDetailView reads; each test below adds only the fields it is about.
@@ -150,8 +163,8 @@ it('Payment totals count only settled and authorized payments, and Remaining nev
   }
   // (c) An overpayment leaves nothing to pay, never a negative Remaining.
   expect(on([payment('p-3', 3000, 'Settled')]).paymentTotals.remaining).toBe(money(0));
-  // (d) A Pending refund is not counted.
-  expect(on([payment('p-4', 2856, 'Settled', [{ id: 'r-1', total: 500, state: 'Pending' }])]).paymentTotals.refunded).toBeNull();
+  // (d) A Pending refund counts (#598); the order view shows it as In progress.
+  expect(on([payment('p-4', 2856, 'Settled', [{ id: 'r-1', total: 500, state: 'Pending' }])]).paymentTotals.refunded).toBe(money(500));
 });
 
 it("shows Vendure's order state in words", () => {

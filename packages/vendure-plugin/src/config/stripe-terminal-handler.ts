@@ -138,8 +138,12 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       if (precision !== 2) return { state: 'Failed', metadata: { ...metadata,
         stripeRefundError: `refund_refused: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}; refund in Stripe` } };
       const mapRefund = (refund: Awaited<ReturnType<StripeTerminalClient['createRefund']>>) => {
-        if (refund.status === 'succeeded' || refund.status === 'pending') {
+        if (refund.status === 'succeeded') {
           return { state: 'Settled' as const, transactionId: refund.id, metadata: { ...metadata, stripeRefundStatus: refund.status } };
+        }
+        // #598: Stripe has ordered the money but not paid it out; the refund stays Pending until it is re-read.
+        if (refund.status === 'pending') {
+          return { state: 'Pending' as const, transactionId: refund.id, metadata: { ...metadata, stripeRefundStatus: refund.status } };
         }
         if (refund.status === 'failed' || refund.status === 'canceled') return { state: 'Failed' as const, metadata: { ...metadata, stripeRefundError: refund.status } };
         throw new Error(`refund_uncertain: Stripe refund ${refund.id} is ${refund.status}`);
