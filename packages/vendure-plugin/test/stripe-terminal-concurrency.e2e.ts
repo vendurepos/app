@@ -1,0 +1,136 @@
+import { Payment, PaymentMethod, RequestContextService, TransactionalConnection } from '@vendure/core';
+import type { Injector, Order, RequestContext } from '@vendure/core';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { markTallyRoute } from '../src/config/strategies';
+import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import type { StripePaymentIntent, StripeRefund, StripeTerminalClient } from '../src/service/stripe-terminal-client';
+import { createPluginTestEnvironment } from './env';
+
+function hold() {
+  let release!: () => void;
+  const entered = new Promise<void>(resolve => { release = resolve; });
+  return { entered, release };
+}
+
+async function bounded<T>(work: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('PaymentIntent race timed out after 5 s')), 5000);
+  });
+  try { return await Promise.race([work, timeout]); } finally { clearTimeout(timer!); }
+}
+
+describe('Stripe Terminal PaymentIntent transactions', () => {
+  const environment = createPluginTestEnvironment();
+  const { server } = environment;
+  let connection: TransactionalConnection;
+  let ctx: RequestContext;
+  let order: Order;
+  const amount = 1250;
+  const clientPaymentId = 'till-123';
+  const method = new PaymentMethod();
+  const args = [{ name: 'secretKey', value: 'sk_test_terminal' }, { name: 'locationId', value: 'tml_demo' }];
+  const refunds: StripeRefund[] = [];
+  const fake = {
+    retrievePaymentIntent: async (id: string): Promise<StripePaymentIntent> => ({
+      object: 'payment_intent', id, amount, amount_capturable: amount, amount_received: 0, status: 'requires_capture',
+      currency: order.currencyCode.toLowerCase(), metadata: { tally_client_payment_id: clientPaymentId },
+    }),
+    listRefunds: async () => ({ object: 'list', has_more: false, data: [...refunds] }),
+    createRefund: vi.fn(async (pi: string, amount: number, key: string) => {
+      const refund: StripeRefund = { object: 'refund', id: 're_' + (refunds.length + 1), payment_intent: pi, amount,
+        status: 'succeeded', metadata: { tally_refund_key: key } };
+      refunds.push(refund);
+      return refund;
+    }),
+  };
+  const handler = createStripeTerminalHandler({ clientFor: () => fake as unknown as StripeTerminalClient });
+  beforeAll(async () => {
+    await environment.init();
+    connection = server.app.get(TransactionalConnection);
+    await handler.init({ get: (token: unknown) => server.app.get(token as never) } as unknown as Injector);
+    ctx = markTallyRoute(await server.app.get(RequestContextService).create({ apiType: 'custom' }));
+    order = { currencyCode: ctx.channel.defaultCurrencyCode } as Order;
+  });
+  afterAll(() => server.destroy());
+
+  function heldTransaction<T>(route: RequestContext, work: (tx: RequestContext) => Promise<T>) {
+    const started = hold();
+    const gate = hold();
+    const first = connection.withTransaction(route, async tx => {
+      const result = await work(tx);
+      started.release();
+      await bounded(gate.entered);
+      return result;
+    });
+    return { first, entered: bounded(Promise.race([started.entered, first])), release: gate.release };
+  }
+
+  const create = (tx: RequestContext, reference: string) =>
+    handler.createPayment(tx, order, amount, args, { tender: { reference, clientPaymentId } }, method);
+  function heldCreate(id: string) {
+    return heldTransaction(ctx, async tx => {
+      const result = await create(tx, id);
+      expect(result.state).toBe('Authorized');
+      await connection.getRepository(tx, Payment).save({ transactionId: result.transactionId, state: 'Authorized',
+        method: 'tally-stripe-terminal', amount, metadata: {} });
+      return result;
+    });
+  }
+
+  it('two creates for one PaymentIntent authorize exactly one', async () => {
+    const id = 'pi_Shared';
+    const held = heldCreate(id);
+    await held.entered;
+    let settled = false;
+    const second = connection.withTransaction(ctx, tx => create(tx, id)).then(result => { settled = true; return result; });
+    try {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(settled).toBe(false);
+    } finally { held.release(); }
+    const results = await bounded(Promise.all([held.first, second]));
+    expect(results.filter(result => result.state === 'Authorized')).toHaveLength(1);
+    expect(results[1]).toMatchObject({ state: 'Declined', errorMessage: `payment_unverified: PaymentIntent ${id} is already recorded` });
+  });
+
+  it('creates for two PaymentIntents do not wait for each other', async () => {
+    const held = heldCreate('pi_First');
+    await held.entered;
+    try {
+      const second = await bounded(connection.withTransaction(ctx, tx => create(tx, 'pi_Second')));
+      expect(second.state).toBe('Authorized');
+    } finally { held.release(); }
+    expect((await bounded(held.first)).state).toBe('Authorized');
+  });
+
+  it('two refunds of one PaymentIntent post once', async () => {
+    const admin = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const payment = { id: 37, transactionId: 'pi_Refund', amount, refunds: [] as Payment['refunds'] } as Payment;
+    const refund = (tx: RequestContext, total: number) =>
+      handler.createRefund(tx, { paymentId: payment.id }, total, order, payment, args, method);
+    const held = heldTransaction(admin, tx => refund(tx, 450));
+    await held.entered;
+    let settled = false;
+    const second = connection.withTransaction(admin, tx => refund(tx, 300)).then(result => { settled = true; return result; });
+    try {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(settled).toBe(false);
+    } finally { held.release(); }
+    const results = await bounded(Promise.all([held.first, second]));
+    expect(results[0]).toMatchObject({ state: 'Settled', transactionId: 're_1' });
+    expect(results[1]).toMatchObject({ state: 'Failed', metadata: {
+      stripeRefundError: expect.stringMatching(/^refund_mismatch: Stripe refund re_1 for 450/),
+    } });
+    expect(fake.createRefund).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refund outside a transaction is refused before Stripe is asked', async () => {
+    const admin = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const payment = { id: 38, transactionId: 'pi_Outside', amount, refunds: [] as Payment['refunds'] } as Payment;
+    const callsBefore = fake.createRefund.mock.calls.length;
+    await expect(handler.createRefund(admin, { paymentId: 38 }, 300, order, payment, args, method))
+      .rejects.toThrow('stripe_lock_outside_transaction: PaymentIntent pi_Outside must be locked inside a transaction');
+    expect(fake.createRefund).toHaveBeenCalledTimes(callsBefore);
+    expect(refunds.some(refund => refund.payment_intent === 'pi_Outside')).toBe(false);
+  });
+});

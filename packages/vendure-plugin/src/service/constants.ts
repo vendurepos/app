@@ -74,7 +74,7 @@ export const MAX_CASH_ROUNDINGS = 16;
 export const CASH_ROUNDING_BOUND_FACTOR = 2;
 
 // Postgres two-int advisory lock namespaces: (namespace, key) keys stay apart from other plugins' single-bigint keys,
-// and these three must stay distinct from each other.
+// and these must stay distinct from each other.
 // StoreSetupService: the key (SETUP_LOCK_NAMESPACE, 0) is deliberately global, not per channel: the POS methods and
 // the walk-in are rows shared by every channel.
 export const SETUP_LOCK_NAMESPACE = 0x7a11;
@@ -83,3 +83,6 @@ export const CUSTOMER_LOCK_NAMESPACE = 0x7a12;
 // ADR 0003: (REGISTER_LOCK_NAMESPACE, hashtext of the channel and register) serialises a register's commands across
 // tills and instances.
 export const REGISTER_LOCK_NAMESPACE = 0x7a13;
+// #597: (STRIPE_INTENT_LOCK_NAMESPACE, hashtext of the PaymentIntent id) serialises the Stripe Terminal handler's
+// createPayment in-use check and its createRefund list-then-post per PaymentIntent, until the transaction ends.
+export const STRIPE_INTENT_LOCK_NAMESPACE = 0x7a14;
