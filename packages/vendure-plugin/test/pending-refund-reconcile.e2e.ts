@@ -316,9 +316,13 @@ describe('pending Stripe Terminal refund reconciliation', () => {
 
   it('(f2) reads a Settled refund without calling Stripe', async () => {
     const { ids, orderId } = await cardPayment([{ transactionId: 're_read_done', state: 'Settled' }]);
-    const { order } = await adminClient.query<RefundStates>(statesQuery, { id: encode(orderId) });
-    expect(order.payments.flatMap(payment => payment.refunds)).toEqual([{ id: encode(ids[0]), state: 'Settled' }]);
-    expect(fake.listRefunds).not.toHaveBeenCalled();
+    const reconcile = vi.spyOn(reconciler, 'reconcilePayment');
+    try {
+      const { order } = await adminClient.query<RefundStates>(statesQuery, { id: encode(orderId) });
+      expect(order.payments.flatMap(payment => payment.refunds)).toEqual([{ id: encode(ids[0]), state: 'Settled' }]);
+      expect(reconcile).not.toHaveBeenCalled();
+      expect(fake.listRefunds).not.toHaveBeenCalled();
+    } finally { reconcile.mockRestore(); }
   });
 
   it('(f3) returns Pending without a query error when Stripe is down', async () => {
@@ -339,5 +343,20 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       expect(reconcile).not.toHaveBeenCalled();
       expect(fake.listRefunds).not.toHaveBeenCalled();
     } finally { reconcile.mockRestore(); }
+  });
+
+  it('(f5) returns Pending without a query error when the reconcile throws', async () => {
+    const { ids, orderId } = await cardPayment([{ transactionId: 're_read_throw' }]);
+    const reconcile = vi.spyOn(reconciler, 'reconcilePayment').mockRejectedValueOnce(new Error('reconcile_deadline: test'));
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      const { order } = await adminClient.query<RefundStates>(statesQuery, { id: encode(orderId) });
+      expect(order.payments.flatMap(payment => payment.refunds)).toEqual([{ id: encode(ids[0]), state: 'Pending' }]);
+      expect(warn.mock.calls.some(([message]) => message.includes('reconcile_deadline: test'))).toBe(true);
+      expect((await stored(ids[0])).state).toBe('Pending');
+    } finally {
+      warn.mockRestore();
+      reconcile.mockRestore();
+    }
   });
 });
