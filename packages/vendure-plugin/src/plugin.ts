@@ -35,6 +35,7 @@ import { loggerCtx } from './service/errors';
 import { MovedOrderAddresses } from './service/moved-order-addresses';
 import { OrderCreateService } from './service/order-create.service';
 import { PaymentMethodsService } from './service/payment-methods.service';
+import { PendingRefundReconciler } from './service/pending-refund-reconciler';
 import { ReceiptEmailLimits } from './service/receipt-email-limits.service';
 import { RegisterApprovalService } from './service/register-approval.service';
 import { RegisterService, TALLY_PLUGIN_OPTIONS } from './service/register.service';
@@ -115,11 +116,12 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   controllers: [TallyInfoController, TallyCommandsController, TallyRegistersController, TallyReportsController, TallyDisplaysController, TallyReceiptEmailController,
     TallyStockEditController, TallyCouponsController],
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
+    PendingRefundReconciler,
     CouponPricingService,
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },
     { provide: TALLY_RECEIPT_EMAIL, useFactory: () => receiptEmailCaps(TallyPosPlugin.options.receiptEmail) }],
-  exports: [OrderCreateService, RegisterService, RefundService],
+  exports: [OrderCreateService, RegisterService, RefundService, PendingRefundReconciler],
   adminApiExtensions: { schema: adminApiSchema, resolvers: [TallyAdminResolver] },
   shopApiExtensions: { resolvers: [TallyShopRefundResolver, TallyShopHistoryEntryResolver] },
   // Idempotent: Vendure's starter runs runMigrations(config) and then bootstrap(config), and both

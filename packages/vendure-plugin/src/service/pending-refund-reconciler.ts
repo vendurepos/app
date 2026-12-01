@@ -1,0 +1,119 @@
+import { Injectable } from '@nestjs/common';
+import { HistoryEntryType } from '@vendure/common/lib/generated-types';
+import { EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, TransactionalConnection } from '@vendure/core';
+import { TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../config/stripe-terminal-handler';
+import { STRIPE_INTENT_LOCK_NAMESPACE } from './constants';
+import { loggerCtx } from './errors';
+import { StripeTerminalClient } from './stripe-terminal-client';
+
+/** ADR 0010 decision 6: Stripe fails a refund still pending 45 days after it was created (insufficient_funds); docs.stripe.com/refunds, read 2026-12-01. */
+export const PENDING_REFUND_ATTENTION_DAYS = 45;
+/** ADR 0010 decision 1: how long the reconciler waits for the Order row or the PaymentIntent lock. */
+export const RECONCILE_LOCK_TIMEOUT = '5s';
+/** ADR 0010 decision 1: the Stripe read's deadline. */
+export const RECONCILE_STRIPE_DEADLINE_MS = 10_000;
+
+export type ReconciledRefund = { id: ID; state: string; needsAttention: boolean; checked: boolean };
+
+@Injectable()
+export class PendingRefundReconciler {
+  /** Replaced in tests. */
+  clientFor: (secretKey: string) => StripeTerminalClient = key => new StripeTerminalClient(key);
+  /** Replaced in tests. */
+  now: () => Date = () => new Date();
+  /** Replaced in tests. */
+  deadlineMs = RECONCILE_STRIPE_DEADLINE_MS;
+  constructor(private connection: TransactionalConnection, private orderService: OrderService, private historyService: HistoryService) {}
+
+  async reconcilePayment(ctx: RequestContext, paymentId: ID): Promise<ReconciledRefund[]> {
+    const orders = this.connection.getRepository(ctx, Order);
+    if (orders.manager.queryRunner?.isTransactionActive === true) {
+      throw new Error('reconcile_inside_transaction: reconcile Pending refunds in their own transaction, before any other lock');
+    }
+    let pending: Refund[] = [];
+    let secretKey = '';
+    const warn = (message: string) => Logger.warn(secretKey ? message.replaceAll(secretKey, '[redacted]') : message, loggerCtx);
+    const overdue = (refund: Refund) => this.now().getTime() - refund.createdAt.getTime() > PENDING_REFUND_ATTENTION_DAYS * 86_400_000;
+    try {
+      const payment = await this.connection.getRepository(ctx, Payment).findOne({ where: { id: paymentId }, relations: ['order', 'refunds'] });
+      if (!payment?.order || !payment.refunds.some(refund => refund.state === 'Pending')) return [];
+      const order = await orders.findOne({ where: { id: payment.order.id }, relations: ['channels'] });
+      if (!order?.channels.some(channel => String(channel.id) === String(ctx.channelId))) return [];
+      const methods = (await this.connection.getRepository(ctx, PaymentMethod).findBy({ code: payment.method, channels: { id: ctx.channelId } }))
+        .filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
+      if (methods.length !== 1) {
+        if (methods.length > 1) warn(`Multiple Stripe Terminal methods match payment ${paymentId}; not reconciling its refunds`);
+        return [];
+      }
+      pending = payment.refunds.filter(refund => refund.state === 'Pending');
+      secretKey = methods[0].handler.args.find(arg => arg.name === 'secretKey')!.value;
+      return await this.connection.withTransaction(ctx, async tx => {
+        const refunds = this.connection.getRepository(tx, Refund);
+        await refunds.query(`SET LOCAL lock_timeout = '${RECONCILE_LOCK_TIMEOUT}'`);
+        await this.connection.getRepository(tx, Order).createQueryBuilder('order').setLock('pessimistic_write')
+          .where('order.id = :id', { id: order.id }).getOne();
+        await refunds.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, payment.transactionId]);
+        const locked = await refunds.find({ where: { paymentId, state: 'Pending' }, order: { id: 'ASC' } });
+        if (!locked.length) return [];
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let list;
+        try {
+          list = await Promise.race([this.clientFor(secretKey).listRefunds(payment.transactionId), new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`reconcile_deadline: Stripe read exceeded ${this.deadlineMs} ms`)), this.deadlineMs);
+          })]);
+        } finally { clearTimeout(timer); }
+        const rows: ReconciledRefund[] = [];
+        for (const refund of locked) {
+          const stripeId = refund.metadata?.stripeRefundId ?? refund.transactionId;
+          const match = list.data.find(entry => entry.id === stripeId);
+          let state = refund.state;
+          let checked = true;
+          const money = `${(refund.total / 100).toFixed(2)} ${order.currencyCode}`;
+          let note: string | undefined;
+          if (match?.status === 'succeeded') {
+            refund.metadata = { ...refund.metadata, stripeRefundStatus: match.status };
+            await refunds.save(refund);
+            const result = await this.orderService.transitionRefundToState(tx, refund.id, 'Settled', stripeId);
+            if (!('state' in result)) throw new Error(result.message);
+            state = result.state;
+          } else if (match?.status === 'failed' || match?.status === 'canceled') {
+            const observedAt = this.now().toISOString();
+            const reason = match.failure_reason ? `${match.status}: ${match.failure_reason}` : match.status;
+            refund.metadata = { ...refund.metadata, stripeRefundStatus: match.status, stripeRefundError: reason, tallyFailedObservedAt: observedAt };
+            await refunds.save(refund);
+            const result = await this.orderService.transitionRefundToState(tx, refund.id, 'Failed');
+            if (!('state' in result)) throw new Error(result.message);
+            state = result.state;
+            note = `Card refund ${stripeId} of ${money} was observed failed at Stripe on ${observedAt} (${reason}). Its units stay refunded; retry the refund or pay the customer another way.`;
+          } else if (match?.status === 'pending' || match?.status === 'requires_action') {
+            const checkedAt = this.now().toISOString();
+            refund.metadata = { ...refund.metadata, stripeRefundStatus: match.status, tallyCheckedAt: checkedAt };
+            if (overdue(refund) && !refund.metadata.tallyAttentionAt) {
+              refund.metadata.tallyAttentionAt = checkedAt;
+              note = `Card refund ${stripeId} of ${money} has been pending at Stripe for more than 45 days. Check it in Stripe. Do not pay the customer again while it is pending there.`;
+              warn(note);
+            }
+            await refunds.save(refund);
+          } else {
+            warn(match ? `Unknown Stripe status ${match.status} for refund ${stripeId}` : `Refund ${stripeId} is missing from Stripe's refund list`);
+            checked = false;
+          }
+          if (note) await this.historyService.createHistoryEntryForOrder({ ctx: tx, orderId: order.id, type: HistoryEntryType.ORDER_NOTE, data: { note } }, false);
+          rows.push({ id: refund.id, state, checked, needsAttention: state === 'Pending' && overdue(refund) });
+        }
+        return rows;
+      });
+    } catch (error) {
+      warn(`Could not reconcile pending refunds for payment ${paymentId}: ${String(error)}`);
+      return pending.map(refund => ({ id: refund.id, state: 'Pending', checked: false, needsAttention: overdue(refund) }));
+    }
+  }
+
+  async reconcileOrder(ctx: RequestContext, orderId: ID): Promise<ReconciledRefund[]> {
+    const order = await this.orderService.findOne(ctx, orderId, ['payments']);
+    if (!order) throw new EntityNotFoundError('Order', orderId);
+    const rows: ReconciledRefund[] = [];
+    for (const payment of order.payments) rows.push(...await this.reconcilePayment(ctx, payment.id));
+    return rows;
+  }
+}
