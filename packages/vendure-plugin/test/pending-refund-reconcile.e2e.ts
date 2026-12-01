@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { ID, Logger, Order, Payment, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { tallyStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { STRIPE_INTENT_LOCK_NAMESPACE } from '../src/service/constants';
 import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
 import { StripeRequestError, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
@@ -27,14 +27,16 @@ async function bounded<T>(work: Promise<T>, ms = 5000) {
 }
 
 describe('pending Stripe Terminal refund reconciliation', () => {
-  const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [tallyStripeTerminalHandler] } });
+  const stripe: StripeRefund[] = [];
+  const fake = { listRefunds: vi.fn(async (pi: string) => ({ object: 'list', has_more: false, data: stripe.filter(entry => entry.payment_intent === pi) })) };
+  const handlerFake = { listRefunds: fake.listRefunds, createRefund: vi.fn<StripeTerminalClient['createRefund']>() };
+  const handler = createStripeTerminalHandler({ clientFor: () => handlerFake as unknown as StripeTerminalClient });
+  const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [handler] } });
   const { server, adminClient, variantIds, encode, decode } = environment;
   let connection: TransactionalConnection;
   let reconciler: PendingRefundReconciler;
   let ctx: RequestContext;
   let base: string;
-  const stripe: StripeRefund[] = [];
-  const fake = { listRefunds: vi.fn(async (pi: string) => ({ object: 'list', has_more: false, data: stripe.filter(entry => entry.payment_intent === pi) })) };
   beforeAll(async () => {
     await environment.init();
     await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
@@ -244,5 +246,31 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       body: JSON.stringify({ query: mutation, variables: { orderId: encode(orderId) } }) });
     expect((await response.json()).errors[0].extensions.code).toBe('FORBIDDEN');
     expect((await stored(ids[0])).state).toBe('Pending');
+  });
+
+  it('(r16) converges both Pending siblings before issuing an admin refund', async () => {
+    const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_sib_fail' }, { transactionId: 're_sib_ok' }]);
+    answer(pi, 're_sib_fail', 'failed', 'insufficient_funds');
+    answer(pi, 're_sib_ok', 'succeeded');
+    handlerFake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_new', payment_intent: pi, amount: 300, status: 'succeeded' });
+    const order = await server.app.get(OrderService).findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    const result = await connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 300, order!, payment, method.handler.args, method));
+    expect(result).toMatchObject({ state: 'Settled', transactionId: 're_new', metadata: { stripeRefundId: 're_new' } });
+    expect(await stored(ids[0])).toMatchObject({ state: 'Failed', metadata: { tallyFailedObservedAt: NOW.toISOString() } });
+    expect(await stored(ids[1])).toMatchObject({ state: 'Settled' });
+    expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: { note: expect.stringContaining('was observed failed') } }]);
+  });
+
+  it('(r17) redacts the Stripe key in reconciliation warnings', async () => {
+    const { paymentId } = await cardPayment([{ transactionId: 're_bad_key' }]);
+    fake.listRefunds.mockRejectedValueOnce(new StripeRequestError('bad key sk_test_reconcile', 401, undefined, false));
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      await reconciler.reconcilePayment(ctx, paymentId);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[redacted]'), expect.any(String));
+      expect(warn.mock.calls.flat().join(' ')).not.toContain('sk_test_reconcile');
+    } finally { warn.mockRestore(); }
   });
 });

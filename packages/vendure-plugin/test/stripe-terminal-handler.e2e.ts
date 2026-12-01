@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Channel, ConfigService, CurrencyCode, Order, Payment, PaymentMethod, RequestContext } from '@vendure/core';
+import { Channel, ConfigService, CurrencyCode, Logger, Order, Payment, PaymentMethod, RequestContext } from '@vendure/core';
 import type { Injector } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { expect, it, vi } from 'vitest';
@@ -44,10 +44,11 @@ function fixture(...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
   const lockPaymentIntent = vi.fn(async (_ctx: RequestContext, _id: string) => {});
   const transactionIdInUse = vi.fn(async (_ctx: RequestContext, _id: string) => false);
   const moneyPrecision = vi.fn(() => 2);
+  const convergePendingRefunds = vi.fn<StripeTerminalDeps['convergePendingRefunds']>(async () => {});
   const recordedRefunds = vi.fn<StripeTerminalDeps['recordedRefunds']>(async (_ctx: RequestContext, payment: Payment) => payment.refunds ?? []);
-  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch), lockPaymentIntent, transactionIdInUse, recordedRefunds, moneyPrecision });
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch), lockPaymentIntent, transactionIdInUse, convergePendingRefunds, recordedRefunds, moneyPrecision });
   return {
-    fetch, ctx, lockPaymentIntent, transactionIdInUse, recordedRefunds, moneyPrecision,
+    fetch, ctx, lockPaymentIntent, transactionIdInUse, convergePendingRefunds, recordedRefunds, moneyPrecision,
     create: (metadata: { tender: Partial<typeof tender> } = { tender }, route = ctx, orderFor = order) =>
       handler.createPayment(route, orderFor, payment.amount, args, metadata, method),
     settle: () => handler.settlePayment(ctx, order, payment, args, method),
@@ -332,7 +333,7 @@ it('createRefund refunds the PaymentIntent for the amount', async () => {
       headers: { ...postHeaders, 'Idempotency-Key': 'tally-refund-refund-abc-pi_A123-37' } }]]);
   }
   const run = fixture(refundList(), response(refundBody('re_124', 'pending')));
-  expect(await run.refund()).toEqual({ state: 'Pending', transactionId: 're_124', metadata: { stripeRefundStatus: 'pending' } });
+  expect(await run.refund()).toEqual({ state: 'Pending', transactionId: 're_124', metadata: { stripeRefundStatus: 'pending', stripeRefundId: 're_124' } });
   expect(run.fetch.mock.calls[1][1].headers['Idempotency-Key']).toBe('tally-refund-pi_A123-37-0-450');
 });
 
@@ -340,7 +341,7 @@ it('createRefund keys an admin refund by the amount already refunded', async () 
   const paymentFor = new Payment({ ...payment, refunds: [{ total: 100, state: 'Settled' }, { total: 200, state: 'Pending' }, { total: 200, state: 'Failed' }] });
   for (const route of [context('admin'), withTallyRefund(context('admin'), till)]) {
     const run = fixture(refundList(), response(refundBody('re_123', 'succeeded')));
-    expect(await run.refund(route, paymentFor)).toEqual({ state: 'Settled', transactionId: 're_123', metadata: { stripeRefundStatus: 'succeeded' } });
+    expect(await run.refund(route, paymentFor)).toEqual({ state: 'Settled', transactionId: 're_123', metadata: { stripeRefundStatus: 'succeeded', stripeRefundId: 're_123' } });
     expect(run.fetch.mock.calls[1][1].headers['Idempotency-Key']).toBe('tally-refund-pi_A123-37-300-450');
   }
 });
@@ -366,14 +367,14 @@ it('createRefund carries the till refund metadata', async () => {
   const metadata = { tallyClientRefundId: 'refund-abc', tallyRegisterId: 'reg', tallySessionId: 'session',
     tallyCashierRef: 'cashier', tallyDestination: 'original_method', tallyMethod: 'external',
     tallyLines: [{ orderLineId: '14', quantity: 1 }], tallyCashRoundingMinor: -1 };
-  expect(await run.refund()).toEqual({ state: 'Settled', transactionId: 're_123', metadata: { ...metadata, stripeRefundStatus: 'succeeded' } });
+  expect(await run.refund()).toEqual({ state: 'Settled', transactionId: 're_123', metadata: { ...metadata, stripeRefundStatus: 'succeeded', stripeRefundId: 're_123' } });
   expect(await run.refund()).toEqual({ state: 'Failed', metadata: { ...metadata, stripeRefundError: 'refused 400' } });
 });
 
 it("createRefund lists Stripe's refunds, then posts with the key in metadata", async () => {
   const key = 'tally-refund-pi_A123-37-0-450';
   const run = fixture(refundList(), response(refundBody('re_new', 'succeeded')));
-  expect(await run.refund(context('admin'))).toEqual({ state: 'Settled', transactionId: 're_new', metadata: { stripeRefundStatus: 'succeeded' } });
+  expect(await run.refund(context('admin'))).toEqual({ state: 'Settled', transactionId: 're_new', metadata: { stripeRefundStatus: 'succeeded', stripeRefundId: 're_new' } });
   expect(run.fetch.mock.calls).toEqual([
     [`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }],
     [`${base}/refunds`, { method: 'POST', headers: { ...postHeaders, 'Idempotency-Key': key },
@@ -381,20 +382,55 @@ it("createRefund lists Stripe's refunds, then posts with the key in metadata", a
   ]);
 });
 
-it("createRefund takes the PaymentIntent lock before it lists Stripe's refunds", async () => {
-  const run = fixture(refundList(), response(refundBody('re_new', 'succeeded')));
+it("(h3) createRefund takes the PaymentIntent lock before it lists Stripe's refunds", async () => {
+  const sibling = refundBody('re_failed', 'failed');
+  const run = fixture(refundList(sibling), response(refundBody('re_new', 'succeeded')));
   await run.refund();
   expect(run.lockPaymentIntent.mock.calls).toEqual([[run.ctx, 'pi_A123']]);
   expect(run.lockPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(run.fetch.mock.invocationCallOrder[0]);
   expect(run.recordedRefunds.mock.calls).toEqual([[run.ctx, payment]]);
   expect(run.recordedRefunds.mock.invocationCallOrder[0]).toBeGreaterThan(run.lockPaymentIntent.mock.invocationCallOrder[0]);
-  expect(run.recordedRefunds.mock.invocationCallOrder[0]).toBeLessThan(run.fetch.mock.invocationCallOrder[0]);
+  expect(run.convergePendingRefunds.mock.calls).toEqual([[run.ctx, order, payment, { object: 'list', data: [sibling], has_more: false }, secret]]);
+  expect(run.fetch.mock.invocationCallOrder[0]).toBeLessThan(run.convergePendingRefunds.mock.invocationCallOrder[0]);
+  expect(run.convergePendingRefunds.mock.invocationCallOrder[0]).toBeLessThan(run.recordedRefunds.mock.invocationCallOrder[0]);
+});
+
+it.each(['succeeded', 'pending'])('(h1) records the Stripe id for a new %s refund', async status => {
+  const id = `re_${status}`;
+  const run = fixture(refundList(), response(refundBody(id, status)));
+  expect(await run.refund()).toMatchObject({ metadata: { stripeRefundId: id } });
+});
+
+it('(h2) recognizes a hand-settled refund by its Stripe id', async () => {
+  const old = { ...refundBody('re_old', 'succeeded'), metadata: { tally_refund_key: 'another-key' } };
+  const run = fixture(refundList(old), response(refundBody('re_new', 'succeeded')));
+  run.recordedRefunds.mockResolvedValueOnce([{ state: 'Settled', transactionId: 'typed-by-admin', metadata: { stripeRefundId: 're_old' } }]);
+  expect(await run.refund(context('admin'))).toMatchObject({ state: 'Settled', transactionId: 're_new' });
+});
+
+it('(h2b) refuses a hand-settled legacy refund with no Stripe id', async () => {
+  const old = { ...refundBody('re_old', 'succeeded'), metadata: { tally_refund_key: 'another-key' } };
+  const run = fixture(refundList(old), response(refundBody('re_new', 'succeeded')));
+  run.recordedRefunds.mockResolvedValueOnce([{ state: 'Settled', transactionId: 'typed-by-admin', metadata: {} }]);
+  expect(await run.refund(context('admin'))).toMatchObject({ state: 'Failed', metadata: { stripeRefundError: expect.stringMatching(/^refund_mismatch: Stripe refund re_old/) } });
+  expect(run.fetch).toHaveBeenCalledTimes(1);
+});
+
+it('(h4) redacts a convergence error and continues the refund', async () => {
+  const run = fixture(refundList(), response(refundBody('re_new', 'succeeded')));
+  run.convergePendingRefunds.mockRejectedValueOnce(new Error('boom ' + secret));
+  const warn = vi.spyOn(Logger, 'warn');
+  try {
+    expect(await run.refund()).toMatchObject({ state: 'Settled', transactionId: 're_new' });
+    expect(warn).toHaveBeenCalledWith('Could not converge Pending refunds on pi_A123: boom [redacted]', expect.any(String));
+    expect(warn.mock.calls.flat().join(' ')).not.toContain(secret);
+  } finally { warn.mockRestore(); }
 });
 
 it('createRefund refuses a key match that Vendure already records', async () => {
   const paymentFor = new Payment({ ...payment, refunds: [] });
   const run = fixture(refundList({ ...refundBody('re_1', 'succeeded'), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
-  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Settled' }]);
+  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Settled', metadata: {} }]);
   expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
     stripeRefundError: 'refund_already_recorded: Stripe refund re_1 for 450 is already recorded in Vendure; reload the order before refunding again' } });
   expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
@@ -403,7 +439,7 @@ it('createRefund refuses a key match that Vendure already records', async () => 
 it('createRefund refuses a key match that Vendure records as Pending', async () => {
   const paymentFor = new Payment({ ...payment, refunds: [] });
   const run = fixture(refundList({ ...refundBody('re_1', 'pending'), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
-  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Pending' }]);
+  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Pending', metadata: {} }]);
   expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
     stripeRefundError: 'refund_already_recorded: Stripe refund re_1 for 450 is already recorded in Vendure; reload the order before refunding again' } });
   expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
@@ -412,7 +448,7 @@ it('createRefund refuses a key match that Vendure records as Pending', async () 
 it('createRefund adopts a key match that only a Failed Vendure refund names', async () => {
   const paymentFor = new Payment({ ...payment, refunds: [] });
   const run = fixture(refundList({ ...refundBody('re_1', 'succeeded'), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
-  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Failed' }]);
+  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Failed', metadata: {} }]);
   expect(await run.refund(context('admin'), paymentFor)).toMatchObject({ state: 'Settled', transactionId: 're_1' });
   expect(run.fetch).toHaveBeenCalledTimes(1);
 });
@@ -420,7 +456,7 @@ it('createRefund adopts a key match that only a Failed Vendure refund names', as
 it('createRefund builds the recorded set from the refunds read under the lock', async () => {
   const paymentFor = new Payment({ ...payment, refunds: [] });
   const run = fixture(refundList({ ...refundBody('re_old', 'succeeded'), amount: 300 }), response(refundBody('re_new', 'succeeded')));
-  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_old', state: 'Settled' }]);
+  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_old', state: 'Settled', metadata: {} }]);
   expect(await run.refund(context('admin'), paymentFor)).toMatchObject({ state: 'Settled', transactionId: 're_new' });
   expect(run.fetch).toHaveBeenCalledTimes(2);
   expect(run.fetch.mock.calls[1][1].method).toBe('POST');
@@ -440,7 +476,7 @@ it('createRefund records a refund Stripe already made for this key', async () =>
     const run = fixture(refundList({ ...refundBody('re_existing', status), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
     const refund = run.refund(context('admin'));
     if (status === 'requires_action') await expect(refund).rejects.toThrow(/^refund_uncertain: Stripe refund re_existing is requires_action$/);
-    else expect(await refund).toEqual({ state: status === 'pending' ? 'Pending' : 'Settled', transactionId: 're_existing', metadata: { stripeRefundStatus: status } });
+    else expect(await refund).toEqual({ state: status === 'pending' ? 'Pending' : 'Settled', transactionId: 're_existing', metadata: { stripeRefundStatus: status, stripeRefundId: 're_existing' } });
     expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
   }
 });
@@ -458,7 +494,7 @@ it("createRefund posts when Stripe's refunds match Vendure's", async () => {
   const key = 'tally-refund-pi_A123-37-300-450';
   const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Settled', transactionId: 're_old' }] });
   const run = fixture(refundList({ ...refundBody('re_old', 'succeeded'), amount: 300 }), response(refundBody('re_new', 'succeeded')));
-  expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Settled', transactionId: 're_new', metadata: { stripeRefundStatus: 'succeeded' } });
+  expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Settled', transactionId: 're_new', metadata: { stripeRefundStatus: 'succeeded', stripeRefundId: 're_new' } });
   expect(run.fetch.mock.calls).toEqual([
     [`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }],
     [`${base}/refunds`, { method: 'POST', headers: { ...postHeaders, 'Idempotency-Key': key },
@@ -526,7 +562,7 @@ it('createRefund fails without posting when Stripe refuses the list', async () =
 it('createRefund records a till refund Stripe already made for its key', async () => {
   const run = fixture(refundList({ ...refundBody('re_existing', 'succeeded'), metadata: { tally_refund_key: 'tally-refund-refund-abc-pi_A123-37' } }));
   expect(await run.refund(withTallyRefund(run.ctx, till))).toEqual({ state: 'Settled', transactionId: 're_existing', metadata: {
-    stripeRefundStatus: 'succeeded', tallyClientRefundId: 'refund-abc', tallyRegisterId: 'reg', tallySessionId: 'session',
+    stripeRefundStatus: 'succeeded', stripeRefundId: 're_existing', tallyClientRefundId: 'refund-abc', tallyRegisterId: 'reg', tallySessionId: 'session',
     tallyCashierRef: 'cashier', tallyDestination: 'original_method', tallyMethod: 'external',
     tallyLines: [{ orderLineId: '14', quantity: 1 }], tallyCashRoundingMinor: -1 } });
   expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
@@ -726,7 +762,7 @@ it('createRefund throws on an unexpected refund body', async () => {
 });
 
 it('createRefund redacts the secret from a refusal it records', async () => {
-  const handler = createStripeTerminalHandler({ moneyPrecision: () => 2, lockPaymentIntent: async () => {}, recordedRefunds: async (_ctx, payment) => payment.refunds ?? [], clientFor: () => ({
+  const handler = createStripeTerminalHandler({ moneyPrecision: () => 2, lockPaymentIntent: async () => {}, convergePendingRefunds: async () => {}, recordedRefunds: async (_ctx, payment) => payment.refunds ?? [], clientFor: () => ({
     listRefunds: async () => ({ object: 'list', data: [], has_more: false }),
     createRefund: async () => { throw new StripeRequestError('bad ' + secret, 400, undefined, false); },
   }) as unknown as StripeTerminalClient });

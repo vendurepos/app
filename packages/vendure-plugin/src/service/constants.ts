@@ -86,3 +86,5 @@ export const REGISTER_LOCK_NAMESPACE = 0x7a13;
 // #597: (STRIPE_INTENT_LOCK_NAMESPACE, hashtext of the PaymentIntent id) serialises the Stripe Terminal handler's
 // createPayment in-use check and its createRefund list-then-post per PaymentIntent, until the transaction ends.
 export const STRIPE_INTENT_LOCK_NAMESPACE = 0x7a14;
+
+export const TALLY_STRIPE_TERMINAL_HANDLER_CODE = 'tally-stripe-terminal';
