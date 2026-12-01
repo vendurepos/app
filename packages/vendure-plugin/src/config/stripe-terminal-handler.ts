@@ -16,7 +16,7 @@ const stripeTerminalArgs = {
 };
 export type StripeTerminalDeps = {
   clientFor: (secretKey: string) => StripeTerminalClient;
-  /** Waits for, then holds until the transaction ends, the lock on this PaymentIntent (#597). */
+  /** Waits for, then holds until the transaction ends, the lock on this PaymentIntent (#597). Throws outside a transaction. */
   lockPaymentIntent: (ctx: RequestContext, paymentIntentId: string) => Promise<void>;
   /** True when a Payment other than Declined/Cancelled/Error already has this transactionId. */
   transactionIdInUse: (ctx: RequestContext, transactionId: string) => Promise<boolean>;
@@ -26,7 +26,10 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
   let connection: TransactionalConnection;
   const clientFor = deps?.clientFor ?? (key => new StripeTerminalClient(key));
   const lockPaymentIntent = deps?.lockPaymentIntent ?? (async (ctx, paymentIntentId) => {
-    await connection.getRepository(ctx, Payment).query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, paymentIntentId]);
+    const repository = connection.getRepository(ctx, Payment);
+    // #602 review: outside a transaction the xact lock is released as soon as it is taken, so refuse instead of racing.
+    if (!repository.manager.queryRunner?.isTransactionActive) throw new Error(`stripe_lock_outside_transaction: PaymentIntent ${paymentIntentId} must be locked inside a transaction`);
+    await repository.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, paymentIntentId]);
   });
   const transactionIdInUse = deps?.transactionIdInUse ?? (async (ctx, transactionId) =>
     await connection.getRepository(ctx, Payment).count({ where: { transactionId, state: Not(In(['Declined', 'Cancelled', 'Error'])) } }) > 0);

@@ -123,4 +123,14 @@ describe('Stripe Terminal PaymentIntent transactions', () => {
     } });
     expect(fake.createRefund).toHaveBeenCalledTimes(1);
   });
+
+  it('a refund outside a transaction is refused before Stripe is asked', async () => {
+    const admin = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const payment = { id: 38, transactionId: 'pi_Outside', amount, refunds: [] as Payment['refunds'] } as Payment;
+    const callsBefore = fake.createRefund.mock.calls.length;
+    await expect(handler.createRefund(admin, { paymentId: 38 }, 300, order, payment, args, method))
+      .rejects.toThrow('stripe_lock_outside_transaction: PaymentIntent pi_Outside must be locked inside a transaction');
+    expect(fake.createRefund).toHaveBeenCalledTimes(callsBefore);
+    expect(refunds.some(refund => refund.payment_intent === 'pi_Outside')).toBe(false);
+  });
 });

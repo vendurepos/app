@@ -542,7 +542,7 @@ it('the default in-use check counts live Payments with the PaymentIntent id', as
   const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
   const count = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0);
   const query = vi.fn().mockResolvedValue([]);
-  const connection = { getRepository: () => ({ count, query }) };
+  const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
   await handler.init({ get: () => connection } as unknown as Injector);
   const ctx = markTallyRoute(context());
   const create = () => handler.createPayment(ctx, order, payment.amount, args, { tender }, method);
@@ -555,6 +555,20 @@ it('the default in-use check counts live Payments with the PaymentIntent id', as
     expect(query.mock.invocationCallOrder[index]).toBeLessThan(count.mock.invocationCallOrder[index]);
   }
   expect(count.mock.invocationCallOrder[0]).toBeLessThan(query.mock.invocationCallOrder[1]);
+});
+
+it('the default lock refuses to run outside a transaction', async () => {
+  const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
+  const count = vi.fn();
+  const query = vi.fn();
+  const connection = { getRepository: () => ({ count, query, manager: {} }) };
+  await handler.init({ get: () => connection } as unknown as Injector);
+  const ctx = markTallyRoute(context());
+  const create = () => handler.createPayment(ctx, order, payment.amount, args, { tender }, method);
+  await expect(create()).rejects.toThrow('stripe_lock_outside_transaction: PaymentIntent pi_A123 must be locked inside a transaction');
+  expect(query).not.toHaveBeenCalled();
+  expect(count).not.toHaveBeenCalled();
 });
 
 it('settlePayment reads after a capture answer that is not the PaymentIntent', async () => {
