@@ -3,11 +3,12 @@ export const STRIPE_API_BASE = 'https://api.stripe.com/v1';
 export const STRIPE_API_VERSION = '2024-06-20';
 export type StripeCardPresent = { brand?: string | null; last4?: string | null };
 export type StripePaymentIntent = {
+  object: 'payment_intent';
   id: string; status: string; amount: number; amount_capturable: number; amount_received: number; currency: string;
   metadata: Record<string, string>;
   latest_charge?: string | { payment_method_details?: { card_present?: StripeCardPresent } | null } | null;
 };
-export type StripeRefund = { id: string; status: string; amount: number };
+export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; amount: number };
 export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string }) =>
   Promise<{ status: number; json(): Promise<unknown> }>;
 
@@ -18,25 +19,27 @@ export class StripeRequestError extends Error {
 }
 
 export class StripeTerminalClient {
-  constructor(private readonly secretKey: string, private readonly fetchImpl: FetchLike = globalThis.fetch) {}
+  constructor(private readonly secretKey: string, private readonly fetchImpl: FetchLike = globalThis.fetch) {
+    if (!/^(sk|rk)_\S+$/.test(secretKey)) throw new Error('Stripe secret key must start with sk_ or rk_');
+  }
 
   retrievePaymentIntent(id: string): Promise<StripePaymentIntent> {
-    return this.request('GET', `/payment_intents/${encodeURIComponent(id)}?expand[]=latest_charge`);
+    return this.request('GET', `/payment_intents/${encodeURIComponent(id)}?expand[]=latest_charge`, body => body?.object === 'payment_intent' && body.id === id);
   }
 
   capturePaymentIntent(id: string, amountToCapture: number, idempotencyKey: string): Promise<StripePaymentIntent> {
-    return this.request('POST', `/payment_intents/${encodeURIComponent(id)}/capture?expand[]=latest_charge`, idempotencyKey, { amount_to_capture: String(amountToCapture) });
+    return this.request('POST', `/payment_intents/${encodeURIComponent(id)}/capture?expand[]=latest_charge`, body => body?.object === 'payment_intent' && body.id === id, idempotencyKey, { amount_to_capture: String(amountToCapture) });
   }
 
   cancelPaymentIntent(id: string, idempotencyKey: string): Promise<StripePaymentIntent> {
-    return this.request('POST', `/payment_intents/${encodeURIComponent(id)}/cancel`, idempotencyKey);
+    return this.request('POST', `/payment_intents/${encodeURIComponent(id)}/cancel`, body => body?.object === 'payment_intent' && body.id === id, idempotencyKey);
   }
 
   createRefund(paymentIntentId: string, amount: number, idempotencyKey?: string): Promise<StripeRefund> {
-    return this.request('POST', '/refunds', idempotencyKey, { payment_intent: paymentIntentId, amount: String(amount) });
+    return this.request('POST', '/refunds', body => body?.object === 'refund' && body.payment_intent === paymentIntentId, idempotencyKey, { payment_intent: paymentIntentId, amount: String(amount) });
   }
 
-  private async request<T>(method: 'GET' | 'POST', path: string, key?: string, fields?: Record<string, string>): Promise<T> {
+  private async request<T>(method: 'GET' | 'POST', path: string, matches?: (body: T) => boolean, key?: string, fields?: Record<string, string>): Promise<T> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.secretKey}`, 'Stripe-Version': STRIPE_API_VERSION };
     if (key !== undefined) headers['Idempotency-Key'] = key;
     if (method === 'POST') headers['Content-Type'] = 'application/x-www-form-urlencoded';
@@ -50,13 +53,14 @@ export class StripeTerminalClient {
     }
     const { status } = response;
     if (status >= 200 && status < 300) {
-      try { return await response.json() as T; }
+      try { const body = await response.json() as T; if (!matches || matches(body)) return body; }
       catch (error) {
         throw new StripeRequestError(redact(error instanceof Error ? error.message : String(error)), status, undefined, true);
       }
+      throw new StripeRequestError(`Stripe answered ${status} with an unexpected body`, status, undefined, true);
     }
     const body = await response.json().catch(() => undefined) as { error?: { message?: string; code?: string } } | undefined;
-    throw new StripeRequestError(redact(body?.error?.message ?? `Stripe answered ${status}`), status,
-      body?.error?.code && redact(body.error.code), status === 409 || status === 429 || status >= 500);
+    throw new StripeRequestError(typeof body?.error?.message === 'string' ? redact(body.error.message) : `Stripe answered ${status}`, status,
+      typeof body?.error?.code === 'string' ? redact(body.error.code) : undefined, status === 409 || status === 429 || status >= 500);
   }
 }
