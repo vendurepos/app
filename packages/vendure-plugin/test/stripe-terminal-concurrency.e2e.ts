@@ -3,7 +3,7 @@ import type { Injector, Order, RequestContext } from '@vendure/core';
 import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import { markTallyRoute } from '../src/config/strategies';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
-import type { StripePaymentIntent, StripeRefund, StripeTerminalClient } from '../src/service/stripe-terminal-client';
+import { StripeConfigurationError, type StripePaymentIntent, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
 import { createPluginTestEnvironment } from './env';
 
 function hold() {
@@ -140,16 +140,17 @@ describe('Stripe Terminal PaymentIntent transactions', () => {
     await expect(connection.withTransaction(admin, async tx => {
       await connection.getRepository(tx, Payment).query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       return handler.createRefund(tx, { paymentId: payment.id }, 450, order, payment, args, method);
-    })).rejects.toThrow(new Error('stripe_isolation_unsupported: PaymentIntent pi_Repeatable needs READ COMMITTED; this transaction is repeatable read'));
+    })).rejects.toThrow(new StripeConfigurationError('stripe_isolation_unsupported: PaymentIntent pi_Repeatable needs READ COMMITTED; this transaction is repeatable read'));
     expect(fake.listRefunds).not.toHaveBeenCalledWith('pi_Repeatable');
     expect(fake.createRefund.mock.calls.filter(([pi]) => pi === 'pi_Repeatable')).toHaveLength(0);
   });
 
-  it('a payment under REPEATABLE READ is refused before it is recorded', async () => {
-    await expect(connection.withTransaction(ctx, async tx => {
+  it('a payment under REPEATABLE READ is declined before it is recorded', async () => {
+    expect(await connection.withTransaction(ctx, async tx => {
       await connection.getRepository(tx, Payment).query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       return create(tx, 'pi_RepeatablePay');
-    })).rejects.toThrow(new Error('stripe_isolation_unsupported: PaymentIntent pi_RepeatablePay needs READ COMMITTED; this transaction is repeatable read'));
+    })).toMatchObject({ state: 'Declined',
+      errorMessage: 'payment_unverified: stripe_isolation_unsupported: PaymentIntent pi_RepeatablePay needs READ COMMITTED; this transaction is repeatable read' });
   });
 
   it('two identical admin refunds record one Stripe refund', async () => {

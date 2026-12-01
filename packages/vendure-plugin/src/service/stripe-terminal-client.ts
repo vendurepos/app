@@ -18,9 +18,12 @@ export class StripeRequestError extends Error {
   }
 }
 
+/** The store's Stripe setup cannot work (a bad secret key, an unsupported database isolation); retrying will not help. */
+export class StripeConfigurationError extends Error {}
+
 export class StripeTerminalClient {
   constructor(private readonly secretKey: string, private readonly fetchImpl: FetchLike = globalThis.fetch) {
-    if (!/^(sk|rk)_\S+$/.test(secretKey)) throw new Error('Stripe secret key must start with sk_ or rk_');
+    if (!/^(sk|rk)_\S+$/.test(secretKey)) throw new StripeConfigurationError('Stripe secret key must start with sk_ or rk_');
   }
 
   retrievePaymentIntent(id: string): Promise<StripePaymentIntent> {
