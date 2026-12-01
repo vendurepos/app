@@ -1181,5 +1181,23 @@ describe('order.refund v1', () => {
       expect(await post(refundFor(order, session, { lines: [], shippingMinor: 0, adjustmentMinor: total })))
         .toMatchObject({ status: 'applied', refund: { totalMinor: total } });
     });
+
+    it('(c4) keeps its clientRefundId, so a retry needs a new one', async () => {
+      const session = await openSession();
+      const { order } = await sell(2);
+      const lines = [{ orderLineId: order.lines[0].id, quantity: 1, restock: false }];
+      const first = refundFor(order, session, { lines });
+      const result = await post(first);
+      expect(result).toMatchObject({ status: 'applied' });
+      const refundId = result.refund!.refunds[0].id;
+      const id = environment.decode(refundId);
+      const refunds = connection.rawConnection.getRepository(Refund);
+      const { metadata } = await refunds.findOneByOrFail({ id });
+      await refunds.update(id, { state: 'Failed', metadata: { ...metadata, tallyFailedObservedAt: new Date().toISOString() } as Refund['metadata'] });
+      const again = refundFor(order, session, { clientRefundId: first.payload.clientRefundId, lines }, { [order.lines[0].id]: 1 });
+      await refused(again, order.id, 'invalid_payload', `clientRefundId: ${first.payload.clientRefundId} is already refund ${refundId}`);
+      const retry = refundFor(order, session, { lines }, { [order.lines[0].id]: 1 });
+      expect(await post(retry)).toMatchObject({ status: 'applied' });
+    });
   });
 });
