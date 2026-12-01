@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Channel, CurrencyCode, Order, Payment, PaymentMethod, RequestContext } from '@vendure/core';
+import { Channel, ConfigService, CurrencyCode, Order, Payment, PaymentMethod, RequestContext } from '@vendure/core';
 import type { Injector } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { expect, it, vi } from 'vitest';
@@ -43,10 +43,11 @@ function fixture(...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
   const ctx = markTallyRoute(context());
   const lockPaymentIntent = vi.fn(async (_ctx: RequestContext, _id: string) => {});
   const transactionIdInUse = vi.fn(async (_ctx: RequestContext, _id: string) => false);
+  const moneyPrecision = vi.fn(() => 2);
   const recordedRefunds = vi.fn<StripeTerminalDeps['recordedRefunds']>(async (_ctx: RequestContext, payment: Payment) => payment.refunds ?? []);
-  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch), lockPaymentIntent, transactionIdInUse, recordedRefunds });
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch), lockPaymentIntent, transactionIdInUse, recordedRefunds, moneyPrecision });
   return {
-    fetch, ctx, lockPaymentIntent, transactionIdInUse, recordedRefunds,
+    fetch, ctx, lockPaymentIntent, transactionIdInUse, recordedRefunds, moneyPrecision,
     create: (metadata: { tender: Partial<typeof tender> } = { tender }, route = ctx, orderFor = order) =>
       handler.createPayment(route, orderFor, payment.amount, args, metadata, method),
     settle: () => handler.settlePayment(ctx, order, payment, args, method),
@@ -92,6 +93,54 @@ it('createPayment declines off the POS route', async () => {
       errorMessage: 'Stripe Terminal tender is only available to the POS route' });
     expect(run.fetch).not.toHaveBeenCalled();
   }
+});
+
+it("createPayment declines every payment when Vendure's money precision is not 2", async () => {
+  for (const precision of [0, 1, 3]) {
+    const run = fixture();
+    run.moneyPrecision.mockReturnValue(precision);
+    expect(await run.create()).toMatchObject({ amount: payment.amount, state: 'Declined', metadata: { tender },
+      errorMessage: `payment_unverified: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}` });
+    expect(run.fetch).not.toHaveBeenCalled();
+    expect(run.lockPaymentIntent).not.toHaveBeenCalled();
+  }
+});
+
+it("settlePayment refuses to capture when Vendure's money precision is not 2", async () => {
+  for (const precision of [0, 1, 3]) {
+    const run = fixture();
+    run.moneyPrecision.mockReturnValue(precision);
+    expect(await run.settle()).toEqual({ success: false, state: 'Authorized', metadata: { stripeCapture: 'refused' },
+      errorMessage: `capture_refused: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}; capture in Stripe` });
+    expect(run.fetch).not.toHaveBeenCalled();
+  }
+});
+
+it("createRefund refuses when Vendure's money precision is not 2", async () => {
+  for (const precision of [0, 1, 3]) {
+    const run = fixture();
+    run.moneyPrecision.mockReturnValue(precision);
+    expect(await run.refund(context('admin'))).toEqual({ state: 'Failed', metadata: {
+      stripeRefundError: `refund_refused: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}; refund in Stripe` } });
+    expect(run.fetch).not.toHaveBeenCalled();
+    expect(run.lockPaymentIntent).not.toHaveBeenCalled();
+  }
+});
+
+it('cancelPayment releases a hold at any money precision', async () => {
+  const run = fixture(response({ ...intent, status: 'canceled' }));
+  run.moneyPrecision.mockReturnValue(3);
+  expect(await run.cancel()).toEqual({ success: true });
+  expect(run.fetch).toHaveBeenCalledTimes(1);
+});
+
+it('an off-route payment is declined before the money precision is read', async () => {
+  const run = fixture();
+  run.moneyPrecision.mockReturnValue(3);
+  expect(await run.create({ tender }, context())).toMatchObject({ amount: payment.amount, state: 'Declined', metadata: { tender },
+    errorMessage: 'Stripe Terminal tender is only available to the POS route' });
+  expect(run.moneyPrecision).not.toHaveBeenCalled();
+  expect(run.fetch).not.toHaveBeenCalled();
 });
 
 it("createPayment declines a currency whose minor unit differs from Vendure's", async () => {
@@ -562,7 +611,7 @@ it('createPayment declines when neither side carries a client payment id', async
 
 it('createPayment rethrows an error that is not a Stripe answer', async () => {
   const boom = new TypeError('boom');
-  const handler = createStripeTerminalHandler({ clientFor: () => ({
+  const handler = createStripeTerminalHandler({ moneyPrecision: () => 2, clientFor: () => ({
     retrievePaymentIntent: async () => { throw boom; },
   }) as unknown as StripeTerminalClient });
   const ctx = markTallyRoute(context());
@@ -576,13 +625,34 @@ it('createPayment treats an unreadable or unexpected answer as uncertain', async
   }
 });
 
+it("the default money precision reads Vendure's money strategy", async () => {
+  const count = vi.fn().mockResolvedValue(0);
+  const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'read committed' }] : []);
+  const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
+  const ctx = markTallyRoute(context());
+  for (const moneyStrategy of [{ precision: 3 }, {}]) {
+    const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
+    const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
+    await handler.init({ get: (token: unknown) => token === ConfigService ? { entityOptions: { moneyStrategy } } : connection } as unknown as Injector);
+    const result = await handler.createPayment(ctx, order, payment.amount, args, { tender }, method);
+    if (moneyStrategy.precision === 3) {
+      expect(result).toMatchObject({ state: 'Declined',
+        errorMessage: "payment_unverified: Stripe Terminal needs Vendure's money precision of 2; this server uses 3" });
+      expect(fetch).not.toHaveBeenCalled();
+    } else {
+      expect(result.state).toBe('Authorized');
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+  }
+});
+
 it('the default in-use check counts live Payments with the PaymentIntent id', async () => {
   const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
   const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
   const count = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0);
   const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'read committed' }] : []);
   const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
-  await handler.init({ get: () => connection } as unknown as Injector);
+  await handler.init({ get: (token: unknown) => token === ConfigService ? { entityOptions: { moneyStrategy: { precision: 2 } } } : connection } as unknown as Injector);
   const ctx = markTallyRoute(context());
   const create = () => handler.createPayment(ctx, order, payment.amount, args, { tender }, method);
   expect(await create()).toMatchObject(declined);
@@ -603,7 +673,7 @@ it('the default lock refuses to run outside a transaction', async () => {
   const count = vi.fn();
   const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'read committed' }] : []);
   const connection = { getRepository: () => ({ count, query, manager: {} }) };
-  await handler.init({ get: () => connection } as unknown as Injector);
+  await handler.init({ get: (token: unknown) => token === ConfigService ? { entityOptions: { moneyStrategy: { precision: 2 } } } : connection } as unknown as Injector);
   const ctx = markTallyRoute(context());
   const create = () => handler.createPayment(ctx, order, payment.amount, args, { tender }, method);
   await expect(create()).rejects.toThrow('stripe_lock_outside_transaction: PaymentIntent pi_A123 must be locked inside a transaction');
@@ -618,7 +688,7 @@ it('the default lock refuses a transaction that is not READ COMMITTED', async ()
     const count = vi.fn();
     const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: isolation }] : []);
     const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
-    await handler.init({ get: () => connection } as unknown as Injector);
+    await handler.init({ get: (token: unknown) => token === ConfigService ? { entityOptions: { moneyStrategy: { precision: 2 } } } : connection } as unknown as Injector);
     const ctx = markTallyRoute(context());
     await expect(handler.createPayment(ctx, order, payment.amount, args, { tender }, method)).rejects.toThrow(
       new Error(`stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is ${isolation}`));
@@ -640,7 +710,7 @@ it('createRefund throws on an unexpected refund body', async () => {
 });
 
 it('createRefund redacts the secret from a refusal it records', async () => {
-  const handler = createStripeTerminalHandler({ lockPaymentIntent: async () => {}, recordedRefunds: async (_ctx, payment) => payment.refunds ?? [], clientFor: () => ({
+  const handler = createStripeTerminalHandler({ moneyPrecision: () => 2, lockPaymentIntent: async () => {}, recordedRefunds: async (_ctx, payment) => payment.refunds ?? [], clientFor: () => ({
     listRefunds: async () => ({ object: 'list', data: [], has_more: false }),
     createRefund: async () => { throw new StripeRequestError('bad ' + secret, 400, undefined, false); },
   }) as unknown as StripeTerminalClient });
@@ -654,7 +724,7 @@ it('the client refuses a key that is not a Stripe secret key', async () => {
   const fetch = vi.fn<FetchLike>();
   const expected = new Error('Stripe secret key must start with sk_ or rk_');
   for (const key of ['', 'pk_test_1', 'test']) expect(() => new StripeTerminalClient(key, fetch)).toThrow(expected);
-  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
+  const handler = createStripeTerminalHandler({ moneyPrecision: () => 2, clientFor: key => new StripeTerminalClient(key, fetch) });
   const ctx = markTallyRoute(context());
   const emptyKeyArgs = [{ name: 'secretKey', value: '' }, args[1]];
   await expect(handler.createPayment(ctx, order, payment.amount, emptyKeyArgs, { tender }, method)).rejects.toThrow(expected);

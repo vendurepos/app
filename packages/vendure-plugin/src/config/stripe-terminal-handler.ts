@@ -1,4 +1,4 @@
-import { LanguageCode, Payment, PaymentMethodHandler, Refund, TransactionalConnection } from '@vendure/core';
+import { ConfigService, LanguageCode, Payment, PaymentMethodHandler, Refund, TransactionalConnection } from '@vendure/core';
 import type { PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { STRIPE_INTENT_LOCK_NAMESPACE } from '../service/constants';
@@ -6,7 +6,7 @@ import { StripeRequestError, StripeTerminalClient, type StripePaymentIntent } fr
 import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
 
 export const TALLY_STRIPE_TERMINAL_HANDLER_CODE = 'tally-stripe-terminal';
-// Vendure uses two decimals; decline Stripe's zero- and three-decimal currencies rather than guess, including special cases ISK and UGX.
+// At money precision 2 (checked before every Stripe amount), Vendure amounts are hundredths; decline Stripe's zero- and three-decimal currencies rather than guess, and ISK and UGX out of caution.
 const STRIPE_NON_TWO_DECIMAL_CURRENCIES = new Set('BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV XAF XOF XPF ISK BHD JOD KWD OMR TND'.split(' '));
 const stripeTerminalArgs = {
   secretKey: { type: 'string' as const, required: true, ui: { component: 'password-form-input' },
@@ -15,6 +15,8 @@ const stripeTerminalArgs = {
     label: [{ languageCode: LanguageCode.en, value: 'Stripe Terminal location id' }] },
 };
 export type StripeTerminalDeps = {
+  /** Vendure's money precision (decimal places); Stripe Terminal is only safe at 2 (#597 N-5). */
+  moneyPrecision: () => number;
   clientFor: (secretKey: string) => StripeTerminalClient;
   /** Waits for, then holds until the transaction ends, the lock on this PaymentIntent (#597). Throws outside a transaction, or in one that is not READ COMMITTED. */
   lockPaymentIntent: (ctx: RequestContext, paymentIntentId: string) => Promise<void>;
@@ -26,6 +28,8 @@ export type StripeTerminalDeps = {
 
 export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>): PaymentMethodConfigOptions<typeof stripeTerminalArgs> {
   let connection: TransactionalConnection;
+  let configService: ConfigService;
+  const moneyPrecision = deps?.moneyPrecision ?? (() => configService.entityOptions.moneyStrategy.precision ?? 2);
   const clientFor = deps?.clientFor ?? (key => new StripeTerminalClient(key));
   const lockPaymentIntent = deps?.lockPaymentIntent ?? (async (ctx, paymentIntentId) => {
     const repository = connection.getRepository(ctx, Payment);
@@ -44,12 +48,14 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
     code: TALLY_STRIPE_TERMINAL_HANDLER_CODE,
     description: [{ languageCode: LanguageCode.en, value: 'Stripe Terminal tender' }],
     args: stripeTerminalArgs,
-    init(injector) { connection = injector.get(TransactionalConnection); },
+    init(injector) { connection = injector.get(TransactionalConnection); configService = injector.get(ConfigService); },
     async createPayment(ctx, order, amount, args, metadata) {
       if (ctx.apiType !== 'custom' || !isTallyRoute(ctx)) {
         return { amount, state: 'Declined', errorMessage: 'Stripe Terminal tender is only available to the POS route', metadata };
       }
       const decline = (message: string) => ({ amount, state: 'Declined' as const, errorMessage: 'payment_unverified: ' + message, metadata });
+      const precision = moneyPrecision();
+      if (precision !== 2) return decline(`Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}`);
       const code = order.currencyCode.toUpperCase();
       if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(code)) return decline(`Stripe Terminal cannot take ${code}: its minor unit differs from Vendure's`);
       const tender = metadata.tender;
@@ -75,6 +81,9 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       } } };
     },
     async settlePayment(ctx, order, payment, args) {
+      const precision = moneyPrecision();
+      if (precision !== 2) return { success: false, state: 'Authorized', metadata: { stripeCapture: 'refused' },
+        errorMessage: `capture_refused: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}; capture in Stripe` };
       const client = clientFor(args.secretKey);
       const id = payment.transactionId;
       const settled = (pi: StripePaymentIntent) => pi.status === 'succeeded' && pi.amount_received === payment.amount;
@@ -119,6 +128,9 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
         : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}`;
       const metadata = tallyRefundMetadata(ctx, payment) ?? {};
+      const precision = moneyPrecision();
+      if (precision !== 2) return { state: 'Failed', metadata: { ...metadata,
+        stripeRefundError: `refund_refused: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}; refund in Stripe` } };
       const mapRefund = (refund: Awaited<ReturnType<StripeTerminalClient['createRefund']>>) => {
         if (refund.status === 'succeeded' || refund.status === 'pending') {
           return { state: 'Settled' as const, transactionId: refund.id, metadata: { ...metadata, stripeRefundStatus: refund.status } };
