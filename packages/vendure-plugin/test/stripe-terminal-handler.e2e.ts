@@ -4,7 +4,7 @@ import { Channel, CurrencyCode, Order, Payment, PaymentMethod, RequestContext } 
 import { expect, it, vi } from 'vitest';
 import { markTallyRoute, withTallyRefund } from '../src/config/strategies';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
-import { StripeTerminalClient, type FetchLike, type StripePaymentIntent } from '../src/service/stripe-terminal-client';
+import { StripeRequestError, StripeTerminalClient, type FetchLike, type StripePaymentIntent } from '../src/service/stripe-terminal-client';
 
 const channel = new Channel({ id: 1, code: 'default', token: 't' });
 const context = (apiType: 'custom' | 'admin' = 'custom') => new RequestContext({
@@ -161,6 +161,23 @@ it('settlePayment reports an uncertain capture and never cancels', async () => {
     expect(await run.settle()).toEqual({ success: true });
     expect(run.fetch.mock.calls[1]).toEqual(run.fetch.mock.calls[0]);
   }
+});
+
+it('settlePayment treats an unreadable capture answer as uncertain', async () => {
+  const unreadable = { status: 200, json: async () => { throw new TypeError('terminated ' + secret); } };
+  const capture = fixture(unreadable);
+  expect(await capture.settle()).toEqual({ success: false, state: 'Authorized', metadata: { stripeCapture: 'uncertain' },
+    errorMessage: expect.stringMatching(/^capture_uncertain: /) });
+  expect(capture.fetch).toHaveBeenCalledTimes(1);
+
+  const cancel = fixture(unreadable);
+  expect(await cancel.cancel()).toEqual({ success: false, state: 'Authorized', errorMessage: expect.stringMatching(/^cancel_uncertain: /) });
+  expect(cancel.fetch).toHaveBeenCalledTimes(1);
+
+  const client = new StripeTerminalClient(secret, async () => unreadable);
+  const answer = client.capturePaymentIntent(intent.id, 'key');
+  await expect(answer).rejects.toBeInstanceOf(StripeRequestError);
+  await expect(answer).rejects.toMatchObject({ status: 200, code: undefined, uncertain: true, message: expect.not.stringContaining(secret) });
 });
 
 it('settlePayment reports a partial capture as failed', async () => {

@@ -51,7 +51,9 @@ export class StripeTerminalClient {
     const { status } = response;
     if (status >= 200 && status < 300) {
       try { return await response.json() as T; }
-      catch (error) { throw new Error(redact(error instanceof Error ? error.message : String(error))); }
+      catch (error) {
+        throw new StripeRequestError(redact(error instanceof Error ? error.message : String(error)), status, undefined, true);
+      }
     }
     const body = await response.json().catch(() => undefined) as { error?: { message?: string; code?: string } } | undefined;
     throw new StripeRequestError(redact(body?.error?.message ?? `Stripe answered ${status}`), status,
