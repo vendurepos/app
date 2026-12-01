@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Order, Payment, PaymentService, Refund, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
+import { Order, OrderService, Payment, PaymentService, Refund, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
 import { parse } from 'graphql';
 import { In } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -761,8 +761,8 @@ describe('order.refund v1', () => {
       await refused(refund, order.id, 'payment_method_disabled',
         'Payment method voucher-card is disabled; enable it in the store, then refund again', { paymentId: payments[1].id, method: 'voucher-card' });
       expect(await connection.rawConnection.getRepository(Refund).countBy({ paymentId: In(payments.map(({ id }) => environment.decode(id))) })).toBe(0);
-      // Refused before Vendure is asked: it would save a Pending refund under the disabled method.
-      expect(createRefund.mock.calls.map(call => String(call[3].id))).toEqual([environment.decode(payments[0].id)]);
+      // #601: the refusal comes before any tender is refunded.
+      expect(createRefund).not.toHaveBeenCalled();
     } finally {
       createRefund.mockRestore();
       await enable(true);
@@ -841,6 +841,119 @@ describe('order.refund v1', () => {
       expect(rows.map(row => row.state)).toEqual(['Settled']);
     } finally {
       await removeMethod(recreated);
+    }
+  });
+
+  it('(z1) a tender that takes no share is not checked, so its disabled method does not refuse the refund', async () => {
+    const methodId = await createMethod('unused-card', 'tally-pos');
+    try {
+      const session = await openSession();
+      const command = { ...orderCommand([{ variantId: variantIds.mug[0], quantity: 2, unitPriceMinor: 800 }]), version: 10 };
+      (command.payload as { payments: unknown[] }).payments = [
+        { clientPaymentId: randomUUID(), method: 'cash', amountMinor: command.payload.totalMinor - 100 },
+        { clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', methodId: 'unused-card', amountMinor: 100 },
+      ];
+      const sold = await post(command);
+      expect(sold).toMatchObject({ status: 'applied' });
+      const order = await readOrder(sold.serverRefs!.orderId);
+      const payments = [...order.payments].sort((a, b) => Number(environment.decode(a.id)) - Number(environment.decode(b.id)));
+      expect(payments.map(payment => payment.method)).toEqual(['cash', 'unused-card']);
+      await adminClient.query(parse(`mutation Update($input: UpdatePaymentMethodInput!) {
+        updatePaymentMethod(input: $input) { id } }`), { input: { id: methodId, enabled: false } });
+      const refund = refundFor(order, session, { lines: [{ orderLineId: order.lines[0].id, quantity: 1, restock: true }] });
+      expect(await post(refund)).toMatchObject({ status: 'applied', refund: {
+        refunds: [{ paymentId: payments[0].id, totalMinor: refund.payload.totalMinor, state: 'Settled' }],
+      } });
+    } finally {
+      await removeMethod(methodId);
+    }
+  });
+
+  it("(z2) a refund that does not settle carries the processor's reason, and without one keeps today's text", async () => {
+    const session = await openSession();
+    const { order } = await sell(1);
+    const command = refundFor(order, session);
+    const failed = { id: 999999, state: 'Failed', total: command.payload.totalMinor, transactionId: '' };
+    const data = { paymentId: order.payments[0].id, method: 'cash' };
+    const spy = vi.spyOn(server.app.get(OrderService), 'refundOrder');
+    try {
+      spy.mockResolvedValueOnce({ ...failed, metadata: { stripeRefundError: 'card_declined: The card was declined' } } as unknown as Refund);
+      await refused(command, order.id, 'payment_method_unavailable',
+        'Vendure did not settle the refund under payment method cash (card_declined: The card was declined); nothing was refunded', data);
+      spy.mockResolvedValueOnce({ ...failed, metadata: {} } as Refund);
+      await refused(refundFor(order, session), order.id, 'payment_method_unavailable',
+        'Vendure did not settle the refund under payment method cash; nothing was refunded', data);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('(z3) when earlier legs were paid out at the processor, the refusal names each by id and amount', async () => {
+    const session = await openSession();
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 2, unitPriceMinor: 800 }]);
+    const { totalMinor } = command.payload;
+    command.payload.payments = [
+      { clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: 600 },
+      { clientPaymentId: randomUUID(), method: 'external', reference: 'card-2', amountMinor: 600 },
+      { clientPaymentId: randomUUID(), method: 'cash', amountMinor: totalMinor - 1200 },
+    ];
+    const sold = await post(command);
+    expect(sold).toMatchObject({ status: 'applied' });
+    const order = await readOrder(sold.serverRefs!.orderId);
+    const payments = [...order.payments].sort((a, b) => Number(environment.decode(a.id)) - Number(environment.decode(b.id)));
+    expect(payments[2]).toMatchObject({ method: 'cash', amount: totalMinor - 1200 });
+    const orderService = server.app.get(OrderService);
+    const original = orderService.refundOrder.bind(orderService);
+    const spy = vi.spyOn(orderService, 'refundOrder');
+    try {
+      for (const transactionId of ['re_t1', 're_t2']) {
+        spy.mockImplementationOnce(async (...args) => {
+          const refund = await original(...args);
+          if (refund instanceof Refund) refund.transactionId = transactionId;
+          return refund;
+        });
+      }
+      spy.mockResolvedValueOnce({ id: 999999, state: 'Failed', total: payments[2].amount, transactionId: '',
+        metadata: { stripeRefundError: 'refund_mismatch: example' } } as unknown as Refund);
+      await refused(refundFor(order, session), order.id, 'payment_method_unavailable',
+        'Vendure did not settle the refund under payment method cash (refund_mismatch: example); already refunded at the card processor and not recorded in Vendure: re_t1 for 600, re_t2 for 600; nothing else was refunded',
+        { paymentId: payments[2].id, method: 'cash' });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('(z4) a cash leg that settled before a card leg that does not is not named as paid out', async () => {
+    const session = await openSession();
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 2, unitPriceMinor: 800 }]);
+    const { totalMinor } = command.payload;
+    command.payload.payments = [
+      { clientPaymentId: randomUUID(), method: 'cash', amountMinor: 600 },
+      { clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: totalMinor - 600 },
+    ];
+    const sold = await post(command);
+    expect(sold).toMatchObject({ status: 'applied' });
+    const order = await readOrder(sold.serverRefs!.orderId);
+    const payments = [...order.payments].sort((a, b) => Number(environment.decode(a.id)) - Number(environment.decode(b.id)));
+    expect(payments[0]).toMatchObject({ method: 'cash', amount: 600 });
+    expect(payments[1]).toMatchObject({ method: 'tally-pos' });
+    const orderService = server.app.get(OrderService);
+    const original = orderService.refundOrder.bind(orderService);
+    const spy = vi.spyOn(orderService, 'refundOrder');
+    try {
+      spy.mockImplementationOnce(async (...args) => {
+        const refund = await original(...args);
+        expect(refund).toMatchObject({ state: 'Settled' });
+        return refund;
+      });
+      spy.mockResolvedValueOnce({ id: 999999, state: 'Failed', total: payments[1].amount, transactionId: '',
+        metadata: { stripeRefundError: 'card_declined: The card was declined' } } as unknown as Refund);
+      await refused(refundFor(order, session), order.id, 'payment_method_unavailable',
+        'Vendure did not settle the refund under payment method tally-pos (card_declined: The card was declined); nothing was refunded',
+        { paymentId: payments[1].id, method: 'tally-pos' });
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
     }
   });
 });

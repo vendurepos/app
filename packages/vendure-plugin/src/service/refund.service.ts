@@ -154,19 +154,28 @@ export class RefundService {
 
         const refunds: OrderRefundResult['refunds'] = [];
         const byMethod: Record<string, number> = {};
+        // #601: check every tender that takes a share before refunding any of them.
+        const plan: Array<{ payment: Payment; share: number }> = [];
         let left = server;
         for (const payment of tenders) {
           const share = Math.min(left, remainderOf(payment));
           if (share === 0) continue;
-          // 3.2a-2 review: Vendure refunds under the one enabled method with that code, picks either of two, and without
-          // one saves a Pending refund with no handler call. Refused unstored, so the refunds already made roll back with it.
-          const refusal = (code: 'payment_method_disabled' | 'payment_method_unavailable', message: string) =>
-            new Unstored(refuse(id, code, message, { paymentId: this.orders.encodeId(payment.id), method: payment.method }));
+          plan.push({ payment, share });
+          left -= share;
+          if (left === 0) break;
+        }
+        const refusal = (payment: Payment, code: 'payment_method_disabled' | 'payment_method_unavailable', message: string) =>
+          new Unstored(refuse(id, code, message, { paymentId: this.orders.encodeId(payment.id), method: payment.method }));
+        for (const { payment } of plan) {
+          // 3.2a-2 review: Vendure picks either of two enabled methods with the same code, and without one saves a Pending refund.
           const unusable = this.tenderMethods.unusable(methods, payment.method);
-          if (unusable) throw refusal(unusable === 'disabled' ? 'payment_method_disabled' : 'payment_method_unavailable', `Payment method ${payment.method} ${{
+          if (unusable) throw refusal(payment, unusable === 'disabled' ? 'payment_method_disabled' : 'payment_method_unavailable', `Payment method ${payment.method} ${{
             disabled: 'is disabled; enable it in the store, then refund again',
             duplicate_code: 'shares its code with another payment method in this channel; give one a unique code, then refund again',
             unknown: `no longer exists in this channel; add a Tally POS payment method with code ${payment.method}, then refund again` }[unusable]}`);
+        }
+        const paidOut: Array<{ transactionId: string; total: number }> = [];
+        for (const { payment, share } of plan) {
           withTallyRefund(tx, { ...tallyRefund,
             lines: refunds.length ? [] : lines.map(({ input, line }) => ({ orderLineId: String(line.id), quantity: input.quantity })),
             cashRoundingMinor: refunds.length ? 0 : cashRoundingMinor,
@@ -176,13 +185,20 @@ export class RefundService {
             lines: refunds.length ? [] : lines.map(({ input, line }) => ({ orderLineId: line.id, quantity: input.quantity })),
             shipping: refunds.length ? 0 : shippingMinor, adjustment: 0,
           }));
-          // The Tally handler always settles, so any other state means Vendure never reached it.
-          if (refund.state !== 'Settled') throw refusal('payment_method_unavailable', `Vendure did not settle the refund under payment method ${payment.method}; nothing was refunded`);
+          // #601: an unsettled tender paid nothing out. Refusal rolls back earlier Vendure refunds,
+          // so name any earlier legs the processor already paid out.
+          if (refund.state !== 'Settled') {
+            const error = refund.metadata?.stripeRefundError;
+            const reason = typeof error === 'string' && error.length > 0 ? ` (${error})` : '';
+            const tail = paidOut.length
+              ? `already refunded at the card processor and not recorded in Vendure: ${paidOut.map(leg => `${leg.transactionId} for ${leg.total}`).join(', ')}; nothing else was refunded`
+              : 'nothing was refunded';
+            throw refusal(payment, 'payment_method_unavailable', `Vendure did not settle the refund under payment method ${payment.method}${reason}; ${tail}`);
+          }
+          if (typeof refund.transactionId === 'string' && refund.transactionId.length > 0) paidOut.push({ transactionId: refund.transactionId, total: refund.total });
           refunds.push({ id: this.orders.encodeId(refund.id), paymentId: this.orders.encodeId(payment.id), totalMinor: refund.total, state: refund.state });
           const method = refund.metadata.tallyMethod;
           byMethod[method] = (byMethod[method] ?? 0) + refund.total;
-          left -= share;
-          if (left === 0) break;
         }
         const restock: Array<{ orderLineId: ID; quantity: number }> = [];
         for (const { input, line } of lines) {
