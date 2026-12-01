@@ -156,6 +156,20 @@ export function tallyRefundMethod(destination: TallyRefundContext['destination']
   return typeof method === 'string' && method.length > 0 ? method : TALLY_PAYMENT_METHOD_CODE;
 }
 
+export function tallyRefundMetadata(ctx: RequestContext, payment: Payment): Record<string, unknown> | undefined {
+  const refund = tallyRefundOf(ctx);
+  if (!isTallyRoute(ctx) || !refund) return undefined;
+  const { clientRefundId, registerId, sessionId, cashierRef, destination, lines, cashRoundingMinor } = refund;
+  return {
+    tallyClientRefundId: clientRefundId, tallyRegisterId: registerId, tallySessionId: sessionId,
+    ...(cashierRef ? { tallyCashierRef: cashierRef } : {}),
+    tallyDestination: destination, tallyMethod: tallyRefundMethod(destination, payment),
+    tallyLines: lines,
+    // TallyUI ADR-094: the only record of the cash rounding a refund returned, read by the v4 sales report.
+    ...(typeof cashRoundingMinor === 'number' && cashRoundingMinor !== 0 ? { tallyCashRoundingMinor: cashRoundingMinor } : {}),
+  };
+}
+
 // ADR 0002 "Closed to the storefront": only the command route, never another plugin's REST
 // controller with the same apiType 'custom'.
 export const tallyPaymentHandler = new PaymentMethodHandler({
@@ -183,19 +197,8 @@ export const tallyPaymentHandler = new PaymentMethodHandler({
   settlePayment: () => ({ success: true }),
   // ADR 0007 decision 6: Vendure refuses a Pending result; the till records the money itself.
   createRefund: (ctx, input, amount, order, payment) => {
-    const refund = tallyRefundOf(ctx);
-    if (isTallyRoute(ctx) && refund) {
-      const { clientRefundId, registerId, sessionId, cashierRef, destination, lines, cashRoundingMinor } = refund;
-      return { state: 'Settled', metadata: {
-        tallyClientRefundId: clientRefundId, tallyRegisterId: registerId, tallySessionId: sessionId,
-        ...(cashierRef ? { tallyCashierRef: cashierRef } : {}),
-        tallyDestination: destination, tallyMethod: tallyRefundMethod(destination, payment),
-        tallyLines: lines,
-        // TallyUI ADR-094: the only record of the cash rounding a refund returned, read by the v4 sales report.
-        ...(typeof cashRoundingMinor === 'number' && cashRoundingMinor !== 0 ? { tallyCashRoundingMinor: cashRoundingMinor } : {}),
-      } };
-    }
-    return { state: 'Settled' };
+    const metadata = tallyRefundMetadata(ctx, payment);
+    return metadata ? { state: 'Settled', metadata } : { state: 'Settled' };
   },
 });
 
