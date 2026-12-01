@@ -538,7 +538,7 @@ it('the client treats a 2xx body for another object as uncertain', async () => {
 it('the client refuses a secret key with nothing or whitespace after the prefix', () => {
   const fetch = vi.fn<FetchLike>();
   for (const key of ['sk_', 'sk_test_1\n', 'rk_test 1', ' sk_test_1']) {
-    expect(() => new StripeTerminalClient(key, fetch)).toThrow(new Error('Stripe secret key must start with sk_ or rk_'));
+    expect(() => new StripeTerminalClient(key, fetch)).toThrow(new StripeConfigurationError('Stripe secret key must start with sk_ or rk_'));
   }
   for (const key of ['sk_test_1', 'rk_test_1']) {
     expect(() => new StripeTerminalClient(key, fetch)).not.toThrow();
@@ -659,7 +659,7 @@ it('createRefund redacts the secret from a refusal it records', async () => {
 
 it('the client refuses a key that is not a Stripe secret key', async () => {
   const fetch = vi.fn<FetchLike>();
-  const expected = new Error('Stripe secret key must start with sk_ or rk_');
+  const expected = new StripeConfigurationError('Stripe secret key must start with sk_ or rk_');
   for (const key of ['', 'pk_test_1', 'test']) expect(() => new StripeTerminalClient(key, fetch)).toThrow(expected);
   expect(() => new StripeTerminalClient('pk_test_1', fetch)).toThrow(StripeConfigurationError);
   const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
