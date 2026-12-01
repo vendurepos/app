@@ -1,3 +1,4 @@
+import { ConfigService } from '@vendure/core';
 import { LanguageCode, Payment, PaymentMethodHandler, TransactionalConnection } from '@vendure/core';
 import type { PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
 import { In, Not } from 'typeorm';
@@ -15,6 +16,8 @@ const stripeTerminalArgs = {
     label: [{ languageCode: LanguageCode.en, value: 'Stripe Terminal location id' }] },
 };
 export type StripeTerminalDeps = {
+  /** Vendure's money precision (decimal places); Stripe Terminal is only safe at 2 (#597 N-5). */
+  moneyPrecision: () => number;
   clientFor: (secretKey: string) => StripeTerminalClient;
   /** Waits for, then holds until the transaction ends, the lock on this PaymentIntent (#597). Throws outside a transaction. */
   lockPaymentIntent: (ctx: RequestContext, paymentIntentId: string) => Promise<void>;
@@ -24,6 +27,8 @@ export type StripeTerminalDeps = {
 
 export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>): PaymentMethodConfigOptions<typeof stripeTerminalArgs> {
   let connection: TransactionalConnection;
+  let configService: ConfigService;
+  const moneyPrecision = deps?.moneyPrecision ?? (() => configService.entityOptions.moneyStrategy.precision ?? 2);
   const clientFor = deps?.clientFor ?? (key => new StripeTerminalClient(key));
   const lockPaymentIntent = deps?.lockPaymentIntent ?? (async (ctx, paymentIntentId) => {
     const repository = connection.getRepository(ctx, Payment);
@@ -37,12 +42,14 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
     code: TALLY_STRIPE_TERMINAL_HANDLER_CODE,
     description: [{ languageCode: LanguageCode.en, value: 'Stripe Terminal tender' }],
     args: stripeTerminalArgs,
-    init(injector) { connection = injector.get(TransactionalConnection); },
+    init(injector) { connection = injector.get(TransactionalConnection); configService = injector.get(ConfigService); },
     async createPayment(ctx, order, amount, args, metadata) {
       if (ctx.apiType !== 'custom' || !isTallyRoute(ctx)) {
         return { amount, state: 'Declined', errorMessage: 'Stripe Terminal tender is only available to the POS route', metadata };
       }
       const decline = (message: string) => ({ amount, state: 'Declined' as const, errorMessage: 'payment_unverified: ' + message, metadata });
+      const precision = moneyPrecision();
+      if (precision !== 2) return decline(`Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}`);
       const code = order.currencyCode.toUpperCase();
       if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(code)) return decline(`Stripe Terminal cannot take ${code}: its minor unit differs from Vendure's`);
       const tender = metadata.tender;
