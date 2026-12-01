@@ -8,7 +8,7 @@ export type StripePaymentIntent = {
   metadata: Record<string, string>;
   latest_charge?: string | { payment_method_details?: { card_present?: StripeCardPresent } | null } | null;
 };
-export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; amount: number };
+export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; amount: number; metadata?: Record<string, string> };
 export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string }) =>
   Promise<{ status: number; json(): Promise<unknown> }>;
 
@@ -35,8 +35,17 @@ export class StripeTerminalClient {
     return this.request('POST', `/payment_intents/${encodeURIComponent(id)}/cancel`, body => body?.object === 'payment_intent' && body.id === id, idempotencyKey);
   }
 
+  listRefunds(paymentIntentId: string): Promise<{ object: 'list'; data: StripeRefund[]; has_more: boolean }> {
+    return this.request('GET', `/refunds?payment_intent=${encodeURIComponent(paymentIntentId)}&limit=100`, body =>
+      body?.object === 'list' && Array.isArray(body.data) && typeof body.has_more === 'boolean' &&
+      body.data.every(refund => refund?.object === 'refund' && refund.payment_intent === paymentIntentId &&
+        typeof refund.id === 'string' && typeof refund.status === 'string' && Number.isInteger(refund.amount)));
+  }
+
   createRefund(paymentIntentId: string, amount: number, idempotencyKey?: string): Promise<StripeRefund> {
-    return this.request('POST', '/refunds', body => body?.object === 'refund' && body.payment_intent === paymentIntentId, idempotencyKey, { payment_intent: paymentIntentId, amount: String(amount) });
+    const fields: Record<string, string> = { payment_intent: paymentIntentId, amount: String(amount) };
+    if (idempotencyKey !== undefined) fields['metadata[tally_refund_key]'] = idempotencyKey;
+    return this.request('POST', '/refunds', body => body?.object === 'refund' && body.payment_intent === paymentIntentId, idempotencyKey, fields);
   }
 
   private async request<T>(method: 'GET' | 'POST', path: string, matches?: (body: T) => boolean, key?: string, fields?: Record<string, string>): Promise<T> {

@@ -102,17 +102,29 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
         : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}`;
       const metadata = tallyRefundMetadata(ctx, payment) ?? {};
-      try {
-        const refund = await clientFor(args.secretKey).createRefund(payment.transactionId, amount, key);
+      const mapRefund = (refund: Awaited<ReturnType<StripeTerminalClient['createRefund']>>) => {
         if (refund.status === 'succeeded' || refund.status === 'pending') {
-          return { state: 'Settled', transactionId: refund.id, metadata: { ...metadata, stripeRefundStatus: refund.status } };
+          return { state: 'Settled' as const, transactionId: refund.id, metadata: { ...metadata, stripeRefundStatus: refund.status } };
         }
-        if (refund.status === 'failed' || refund.status === 'canceled') return { state: 'Failed', metadata: { ...metadata, stripeRefundError: refund.status } };
+        if (refund.status === 'failed' || refund.status === 'canceled') return { state: 'Failed' as const, metadata: { ...metadata, stripeRefundError: refund.status } };
         throw new Error(`refund_uncertain: Stripe refund ${refund.id} is ${refund.status}`);
+      };
+      try {
+        const client = clientFor(args.secretKey);
+        const list = await client.listRefunds(payment.transactionId);
+        if (list.has_more) throw new Error('refund_uncertain: Stripe lists more than 100 refunds for ' + payment.transactionId);
+        const live = list.data.filter(refund => refund.status !== 'failed' && refund.status !== 'canceled');
+        const match = live.find(refund => refund.metadata?.tally_refund_key === key && refund.amount === amount);
+        if (match) return mapRefund(match);
+        const recorded = new Set((payment.refunds ?? []).filter(refund => refund.state !== 'Failed').map(refund => refund.transactionId));
+        const unrecorded = live.find(refund => !recorded.has(refund.id));
+        if (unrecorded) return { state: 'Failed', metadata: { ...metadata,
+          stripeRefundError: `refund_mismatch: Stripe refund ${unrecorded.id} for ${unrecorded.amount} is not recorded in Vendure; reconcile in Stripe before refunding` } };
+        return mapRefund(await client.createRefund(payment.transactionId, amount, key));
       } catch (error) {
         if (!(error instanceof StripeRequestError)) throw error;
         const message = error.message.replaceAll(args.secretKey, '[redacted]');
-        if (error.uncertain) throw new Error('refund_uncertain: ' + message);
+        if (error.uncertain) throw new Error('refund_uncertain: ' + message + '; retry the same amount to resolve');
         return { state: 'Failed', metadata: { ...metadata, stripeRefundError: message } };
       }
     },
