@@ -1,4 +1,4 @@
-import { LanguageCode, Payment, PaymentMethodHandler, TransactionalConnection } from '@vendure/core';
+import { LanguageCode, Payment, PaymentMethodHandler, Refund, TransactionalConnection } from '@vendure/core';
 import type { PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { STRIPE_INTENT_LOCK_NAMESPACE } from '../service/constants';
@@ -20,6 +20,8 @@ export type StripeTerminalDeps = {
   lockPaymentIntent: (ctx: RequestContext, paymentIntentId: string) => Promise<void>;
   /** True when a Payment other than Declined/Cancelled/Error already has this transactionId. */
   transactionIdInUse: (ctx: RequestContext, transactionId: string) => Promise<boolean>;
+  /** The payment's Refund rows as the database holds them now; read after the PaymentIntent lock (#604). */
+  recordedRefunds: (ctx: RequestContext, payment: Payment) => Promise<Array<Pick<Refund, 'transactionId' | 'state'>>>;
 };
 
 export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>): PaymentMethodConfigOptions<typeof stripeTerminalArgs> {
@@ -33,6 +35,8 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
   });
   const transactionIdInUse = deps?.transactionIdInUse ?? (async (ctx, transactionId) =>
     await connection.getRepository(ctx, Payment).count({ where: { transactionId, state: Not(In(['Declined', 'Cancelled', 'Error'])) } }) > 0);
+  const recordedRefunds = deps?.recordedRefunds ?? (async (ctx, payment) =>
+    connection.getRepository(ctx, Refund).find({ where: { paymentId: payment.id } }));
   return {
     code: TALLY_STRIPE_TERMINAL_HANDLER_CODE,
     description: [{ languageCode: LanguageCode.en, value: 'Stripe Terminal tender' }],
@@ -121,13 +125,15 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       };
       try {
         await lockPaymentIntent(ctx, payment.transactionId);
+        const recorded = new Set((await recordedRefunds(ctx, payment)).filter(refund => refund.state !== 'Failed').map(refund => refund.transactionId));
         const client = clientFor(args.secretKey);
         const list = await client.listRefunds(payment.transactionId);
         if (list.has_more) throw new Error('refund_uncertain: Stripe lists more than 100 refunds for ' + payment.transactionId);
         const live = list.data.filter(refund => refund.status !== 'failed' && refund.status !== 'canceled');
         const match = live.find(refund => refund.metadata?.tally_refund_key === key && refund.amount === amount);
+        if (match && recorded.has(match.id)) return { state: 'Failed', metadata: { ...metadata,
+          stripeRefundError: `refund_already_recorded: Stripe refund ${match.id} for ${match.amount} is already recorded in Vendure; reload the order before refunding again` } };
         if (match) return mapRefund(match);
-        const recorded = new Set((payment.refunds ?? []).filter(refund => refund.state !== 'Failed').map(refund => refund.transactionId));
         const unrecorded = live.find(refund => !recorded.has(refund.id));
         if (unrecorded) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_mismatch: Stripe refund ${unrecorded.id} for ${unrecorded.amount} is not recorded in Vendure; reconcile in Stripe before refunding` } };

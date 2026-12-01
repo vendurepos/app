@@ -1,6 +1,6 @@
-import { Payment, PaymentMethod, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { Payment, PaymentMethod, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
 import type { Injector, Order, RequestContext } from '@vendure/core';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import { markTallyRoute } from '../src/config/strategies';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import type { StripePaymentIntent, StripeRefund, StripeTerminalClient } from '../src/service/stripe-terminal-client';
@@ -132,5 +132,36 @@ describe('Stripe Terminal PaymentIntent transactions', () => {
       .rejects.toThrow('stripe_lock_outside_transaction: PaymentIntent pi_Outside must be locked inside a transaction');
     expect(fake.createRefund).toHaveBeenCalledTimes(callsBefore);
     expect(refunds.some(refund => refund.payment_intent === 'pi_Outside')).toBe(false);
+  });
+
+  it('two identical admin refunds record one Stripe refund', async () => {
+    refunds.length = 0;
+    const admin = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const saved = await connection.withTransaction(admin, tx => connection.getRepository(tx, Payment).save({
+      transactionId: 'pi_Twice', state: 'Authorized', method: 'tally-stripe-terminal', amount, metadata: {},
+    }));
+    saved.refunds = [];
+    const refund = (tx: RequestContext) => handler.createRefund(tx, { paymentId: saved.id }, 450, order, saved, args, method);
+    const held = heldTransaction(admin, async tx => {
+      const result = await refund(tx);
+      assert(result);
+      expect(result).toMatchObject({ state: 'Settled', transactionId: expect.stringMatching(/^re_\d+$/) });
+      await connection.getRepository(tx, Refund).save({ payment: saved, total: 450, state: 'Settled', transactionId: result.transactionId,
+        method: 'tally-stripe-terminal', metadata: {}, items: 0, shipping: 0, adjustment: 0, reason: '' });
+      return result;
+    });
+    await held.entered;
+    let settled = false;
+    const second = connection.withTransaction(admin, refund).then(result => { settled = true; return result; });
+    try {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(settled).toBe(false);
+    } finally { held.release(); }
+    const [firstResult, secondResult] = await bounded(Promise.all([held.first, second]));
+    expect(firstResult.state).toBe('Settled');
+    expect(secondResult).toMatchObject({ state: 'Failed', metadata: {
+      stripeRefundError: expect.stringMatching(new RegExp(`^refund_already_recorded: Stripe refund ${firstResult.transactionId} for 450`)),
+    } });
+    expect(fake.createRefund.mock.calls.filter(([pi]) => pi === 'pi_Twice')).toHaveLength(1);
   });
 });
