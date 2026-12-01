@@ -52,6 +52,13 @@ async function startSale(page: Page) {
 test('r1: a split sale the store refused for its total is reopened from Store health, completed, and applied once with both payments', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const { sent, completeRefusedSale } = await startSale(page);
+  const expectCarriedCashOnce = async () => {
+    await page.getByTestId('orders-open').click();
+    await page.getByTestId('register-open-panel').click();
+    await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('105.00');
+    await page.getByTestId('register-panel-dismiss').click();
+    await page.getByTestId('orders-open').click();
+  };
   await checkout(page);
   await page.getByTestId('tender-method-cash').click();
   await typeAmount(page, '5.00');
@@ -60,6 +67,7 @@ test('r1: a split sale the store refused for its total is reopened from Store he
   await page.getByTestId('tender-method-external').click();
   await takePayment(page);
   const orderId = await completeRefusedSale();
+  await expectCarriedCashOnce();
 
   await page.getByTestId('store-health-open').click();
   const panel = page.getByTestId('store-health-panel');
@@ -68,6 +76,7 @@ test('r1: a split sale the store refused for its total is reopened from Store he
   await reopen.click();
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await expectCarriedCashOnce();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expect(tender.locator('[data-testid^="tender-leg-"]:not([data-testid$="-status"]):not([data-testid$="-void"]):not([data-testid$="-time"])')).toHaveCount(2);
@@ -91,6 +100,7 @@ test('r1: a split sale the store refused for its total is reopened from Store he
     orders = body.data.orders.items;
     return orders.length;
   }, { timeout: 30_000 }).toBe(1);
+  await expectCarriedCashOnce();
   const [order] = orders;
   expect(order.payments).toHaveLength(2);
   expect(order.payments.reduce((sum, payment) => sum + payment.amount, 0)).toBe(order.totalWithTax);
@@ -112,4 +122,55 @@ test('r2: the order sheet reopens a sale the store refused for its total', async
   await panel.getByTestId(`order-open-${orderId}`).first().click();
   await page.getByTestId('order-sheet-reopen').click();
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+});
+
+test('r3: a reopen refused while another sale is in tender waits in Parked, says so, and Orders › This till resumes it', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const { completeRefusedSale } = await startSale(page);
+  await checkout(page);
+  await takePayment(page);
+  const orderId = await completeRefusedSale();
+
+  const mug = page.getByTestId('product-tile-Tally Fixture Mug');
+  await mug.click();
+  await mug.click();
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender).toBeVisible();
+  await page.getByTestId('store-health-open').click();
+  const panel = page.getByTestId('store-health-panel');
+  await panel.getByTestId(`store-health-attention-reopen-${orderId}`).click();
+  await expect(panel).toHaveCount(0);
+  const error = page.getByTestId('open-sale-error');
+  await expect(error).toBeVisible();
+  await expect(error).toContainText('waiting in Parked');
+  await expect(tender).toBeVisible();
+
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  const cancel = page.getByTestId('tender-cancel-view');
+  if (await cancel.isVisible()) await cancel.getByTestId('tender-cancel-confirm').click();
+  await expect(tender).toHaveCount(0);
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  const resume = page.getByTestId('orders-panel').getByTestId(`order-${orderId}-resume`);
+  await expect(resume).toBeVisible();
+  await resume.click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG').getByTestId('quantity-popover-trigger')).toHaveText('1');
+  await checkout(page);
+  await expect(tender.locator('[data-testid^="tender-leg-"]:not([data-testid$="-status"]):not([data-testid$="-void"]):not([data-testid$="-time"])')).toHaveCount(1);
+  await expect(error).toHaveCount(0);
+});
+
+test('r4: Orders › This till reopens a sale the store refused into the cart', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const { completeRefusedSale } = await startSale(page);
+  await checkout(page);
+  await takePayment(page);
+  const orderId = await completeRefusedSale();
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  const panel = page.getByTestId('orders-panel');
+  await panel.getByTestId(`order-${orderId}-reopen`).click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await expect(panel).toHaveCount(0);
 });

@@ -1,6 +1,9 @@
 import { ReopenRefusedOrderError, type PosOrder } from '@tallyui/pos';
 import { describe, expect, it, vi } from 'vitest';
-import { canReopen, reopenRefusedText, REOPEN_FAILED_TEXT, REOPEN_REPLACED_TEXT, REOPEN_SESSION_CLOSED_TEXT, taxClassLookup } from './reopen-refused';
+import {
+  canReopen, reopenRefusedText, REOPEN_ALREADY_OPEN_TEXT, REOPEN_CHANGED_TEXT, REOPEN_COUPON_TEXT, REOPEN_FAILED_TEXT,
+  REOPEN_NOT_FOUND_TEXT, REOPEN_REPLACED_TEXT, REOPEN_SESSION_CLOSED_TEXT, taxClassLookup,
+} from './reopen-refused';
 
 describe('canReopen', () => {
   it.each(['total_mismatch', 'coupon_invalid'])('offers Reopen for rejected %s', code => {
@@ -21,9 +24,21 @@ describe('reopenRefusedText', () => {
   it.each([
     ['session_closed', REOPEN_SESSION_CLOSED_TEXT],
     ['already_replaced', REOPEN_REPLACED_TEXT],
-    ['carried_draft_exists', "This sale can't be reopened here (carried_draft_exists)."],
+    ['carried_draft_exists', REOPEN_ALREADY_OPEN_TEXT],
+    ['coupon_carry_inexact', REOPEN_COUPON_TEXT],
+    ['not_found', REOPEN_NOT_FOUND_TEXT],
+    ['store_order', REOPEN_CHANGED_TEXT],
+    ['not_rejected', REOPEN_CHANGED_TEXT],
+    ['code_not_reopenable', REOPEN_CHANGED_TEXT],
   ] as const)('explains %s', (reason, sentence) => {
-    expect(reopenRefusedText(new ReopenRefusedOrderError('o1', reason))).toBe(sentence);
+    const text = reopenRefusedText(new ReopenRefusedOrderError('o1', reason));
+    expect(text).toBe(sentence);
+    expect(text).not.toContain(reason);
+  });
+  it('gives a retry message for an unknown reason', () => {
+    const text = reopenRefusedText(new ReopenRefusedOrderError('o1', 'something_new' as any));
+    expect(text).toBe(REOPEN_FAILED_TEXT);
+    expect(text).not.toContain('something_new');
   });
   it('gives a retry message for other errors', () => {
     expect(reopenRefusedText(new Error('boom'))).toBe(REOPEN_FAILED_TEXT);

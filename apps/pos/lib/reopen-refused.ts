@@ -8,12 +8,20 @@ export function canReopen(order: PosOrder): boolean {
 export const REOPEN_SESSION_CLOSED_TEXT = "This sale's register session has closed, so it can't be reopened here.";
 export const REOPEN_REPLACED_TEXT = 'This sale has already been sold again.';
 export const REOPEN_FAILED_TEXT = "The sale couldn't be reopened. Try again.";
+export const REOPEN_ALREADY_OPEN_TEXT = 'This sale is already open in the cart or waiting in Parked.';
+export const REOPEN_COUPON_TEXT = "This sale's coupon no longer applies. Reopen it from Orders › This till to sell it without the coupon.";
+export const REOPEN_NOT_FOUND_TEXT = 'This sale is no longer on this till.';
+export const REOPEN_CHANGED_TEXT = "This sale's status has changed, so it can't be reopened.";
 
 export function reopenRefusedText(error: unknown): string {
   if (!(error instanceof ReopenRefusedOrderError)) return REOPEN_FAILED_TEXT;
   if (error.reason === 'session_closed') return REOPEN_SESSION_CLOSED_TEXT;
   if (error.reason === 'already_replaced') return REOPEN_REPLACED_TEXT;
-  return `This sale can't be reopened here (${error.reason}).`;
+  if (error.reason === 'carried_draft_exists') return REOPEN_ALREADY_OPEN_TEXT;
+  if (error.reason === 'coupon_carry_inexact') return REOPEN_COUPON_TEXT;
+  if (error.reason === 'not_found') return REOPEN_NOT_FOUND_TEXT;
+  if (error.reason === 'store_order' || error.reason === 'not_rejected' || error.reason === 'code_not_reopenable') return REOPEN_CHANGED_TEXT;
+  return REOPEN_FAILED_TEXT;
 }
 
 export function taxClassLookup(products: readonly unknown[], getTaxClass: ((doc: any, variantId?: string) => string | undefined) | undefined): (productId: string, variantId?: string) => string | undefined {

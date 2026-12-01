@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type JSX, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
 import { Button, HStack, OrderDetail, Text, VStack, type OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { PosOrder } from '@tallyui/pos';
@@ -29,6 +29,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onReopen,
   const resend = refused && onRetry ? canSendAgain(refused) ? 'send-again' : canSendWithoutAddress(refused) ? 'send-without-address' : null : null;
   const [sending, setSending] = useState(false);
   const [reopening, setReopening] = useState(false);
+  const reopenInProgress = useRef(false);
   const [reopenError, setReopenError] = useState('');
   const [registers, setRegisters] = useState<ListedRegister[]>([]);
   useEffect(() => {
@@ -60,9 +61,14 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onReopen,
             </Button>
           ) : null}
           {onReopen && canReopen(refused) ? <Button testID="order-sheet-reopen" disabled={reopening} onPress={async () => {
+            if (reopenInProgress.current) return;
+            reopenInProgress.current = true;
             setReopening(true);
             setReopenError('');
-            try { await onReopen(refused.id); } catch (error) { setReopenError(reopenRefusedText(error)); } finally { setReopening(false); }
+            try { await onReopen(refused.id); } catch (error) { setReopenError(reopenRefusedText(error)); } finally {
+              reopenInProgress.current = false;
+              setReopening(false);
+            }
           }}><Text>Reopen</Text></Button> : null}
           {reopenError ? <Text testID="order-sheet-reopen-error" className="text-sm text-destructive">{reopenError}</Text> : null}
         </HStack>

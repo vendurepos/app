@@ -21,6 +21,7 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
 }): JSX.Element {
   const [checking, setChecking] = useState(false);
   const [reopens, setReopens] = useState<Record<string, { busy: boolean; error?: string }>>({});
+  const reopening = useRef<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [checkingStore, setCheckingStore] = useState(false);
   const yesWanted = useRef(false);
@@ -132,12 +133,16 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
                     {/* onRetry is app/index.tsx's retryOrders: it sends this one without its address. */}
                     {rescue ? <Button testID={`store-health-attention-send-without-address-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>Send without the address</Text></Button> : null}
                     {onReopen && canReopen(order) ? <Button testID={`store-health-attention-reopen-${order.id}`} size="sm" disabled={reopens[order.id]?.busy} onPress={async () => {
+                      if (reopening.current.has(order.id)) return;
+                      reopening.current.add(order.id);
                       setReopens(current => ({ ...current, [order.id]: { busy: true } }));
                       try {
                         await onReopen(order.id);
                         setReopens(current => ({ ...current, [order.id]: { busy: false } }));
                       } catch (error) {
                         setReopens(current => ({ ...current, [order.id]: { busy: false, error: reopenRefusedText(error) } }));
+                      } finally {
+                        reopening.current.delete(order.id);
                       }
                     }}><Text>Reopen</Text></Button> : null}
                     {reopens[order.id]?.error ? <Text testID={`store-health-attention-reopen-error-${order.id}`} className="w-full text-sm text-destructive">{reopens[order.id].error}</Text> : null}

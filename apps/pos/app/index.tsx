@@ -443,7 +443,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             {/* OrdersList and the panel's count read the connector's discountsAreTaxedRows from this provider. */}
             <ConnectorProvider connector={connector}>
               <OrdersPanel session={session} timezone={TIMEZONE} scope={ordersScope} onScopeChange={setOrdersScope}
-                till={{ orders: outbox.recent, onRetry: retry, stuck: outbox.state.stuck, onReopen: reopenSale, onResume: resumeSale }}
+                till={{ orders: outbox.recent, onRetry: retry, stuck: outbox.state.stuck, onReopen: reopenSale, onResume: saleSettings.status === 'ready' ? resumeSale : undefined }}
                 registerId={boundRegisterId} cashier={identity} onOpen={setOpenOrder} />
             </ConnectorProvider>
           </View>
@@ -641,14 +641,17 @@ function Sale({
   useEffect(() => onHolds({ parkedSales: parked.length, paidMinor }), [parked.length, paidMinor, onHolds]);
   // A refused switch (partly paid, payment in motion, tender) says why under the strip, like ParkedSales' resume.
   const [switchError, setSwitchError] = useState('');
+  const [openSaleError, setOpenSaleError] = useState('');
   const switchTo = useCallback(async (id: string | null) => {
-    setSwitchError((await sale.switchSale(id)) ?? '');
+    const refusal = await sale.switchSale(id);
+    setSwitchError(refusal ?? '');
+    if (!refusal) setOpenSaleError('');
   }, [sale]);
   useEffect(() => {
     if (openSaleId === null) return;
     onOpenSale();
-    void switchTo(openSaleId);
-  }, [openSaleId, onOpenSale, switchTo]);
+    void sale.switchSale(openSaleId).then(refusal => setOpenSaleError(refusal ? `${refusal} The reopened sale is waiting in Parked.` : ''));
+  }, [openSaleId, onOpenSale, sale]);
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
   useEffect(() => onSaving(sale.saving), [sale.saving, onSaving]);
   useReportHeldPayment(sale, onHeldPayment);
@@ -882,6 +885,7 @@ function Sale({
         </View>
       ) : null}
       <View testID="till-cart" dataSet={sale.stage.kind === 'receipt' ? undefined : { print: 'hide' }} className={wide ? (cartSide === 'left' ? 'w-96 border-r border-border' : 'w-96 border-l border-border') : 'flex-1'} style={onProducts ? { display: 'none' } : undefined}>
+        {openSaleError ? <Text testID="open-sale-error" className="px-4 py-2 text-sm text-destructive" dataSet={{ print: 'hide' }}>{openSaleError}</Text> : null}
         {/* A narrow tender shows the pane alone, but for pay-by-item: then the locked cart, steppers and all, sits above it.
             The pane keeps its place in the tree, since a remount records the tender afresh and so closes the Split. */}
         {stage.kind === 'tender' ? (wide ? lockedCart : (
