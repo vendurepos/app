@@ -337,7 +337,7 @@ it('createRefund refunds the PaymentIntent for the amount', async () => {
 });
 
 it('createRefund keys an admin refund by the amount already refunded', async () => {
-  const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Settled' }, { total: 200, state: 'Failed' }] });
+  const paymentFor = new Payment({ ...payment, refunds: [{ total: 100, state: 'Settled' }, { total: 200, state: 'Pending' }, { total: 200, state: 'Failed' }] });
   for (const route of [context('admin'), withTallyRefund(context('admin'), till)]) {
     const run = fixture(refundList(), response(refundBody('re_123', 'succeeded')));
     expect(await run.refund(route, paymentFor)).toEqual({ state: 'Settled', transactionId: 're_123', metadata: { stripeRefundStatus: 'succeeded' } });
@@ -395,6 +395,15 @@ it('createRefund refuses a key match that Vendure already records', async () => 
   const paymentFor = new Payment({ ...payment, refunds: [] });
   const run = fixture(refundList({ ...refundBody('re_1', 'succeeded'), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
   run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Settled' }]);
+  expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
+    stripeRefundError: 'refund_already_recorded: Stripe refund re_1 for 450 is already recorded in Vendure; reload the order before refunding again' } });
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+});
+
+it('createRefund refuses a key match that Vendure records as Pending', async () => {
+  const paymentFor = new Payment({ ...payment, refunds: [] });
+  const run = fixture(refundList({ ...refundBody('re_1', 'pending'), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
+  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Pending' }]);
   expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
     stripeRefundError: 'refund_already_recorded: Stripe refund re_1 for 450 is already recorded in Vendure; reload the order before refunding again' } });
   expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);

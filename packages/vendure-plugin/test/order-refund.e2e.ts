@@ -50,7 +50,7 @@ describe('order.refund v1', () => {
     expect(response.status).toBe(200);
     return (await response.json()).results[0];
   }
-  async function tokenWith(permissions: Array<'TallyPosSell' | 'TallyPosRefund' | 'ApproveTallyPosVariance'>) {
+  async function tokenWith(permissions: Array<'TallyPosSell' | 'TallyPosRefund' | 'ApproveTallyPosVariance' | 'ReadOrder'>) {
     const { activeChannel } = await adminClient.query<{ activeChannel: { id: string } }>(parse('query { activeChannel { id } }'));
     const { createRole } = await adminClient.query<{ createRole: { id: string } }>(parse(`mutation Role($input: CreateRoleInput!) {
       createRole(input: $input) { id }
@@ -961,6 +961,24 @@ describe('order.refund v1', () => {
   it('(z5) a leg the payment handler leaves Pending is applied with its real state and recorded with its transaction id', async () => {
     const session = await openSession();
     const { order } = await sell(1);
+    const expectedCash = async () => {
+      const result = await post(envelope('register.session.transition', {
+        sessionId: session.sessionId, status: 'open', at: new Date().toISOString(),
+      }), auditor);
+      expect(result.status).toBe('applied');
+      return result.register!.session!.expected!.cash;
+    };
+    const reportHeaders = headers(await tokenWith(['TallyPosSell', 'ReadOrder']));
+    const now = Date.now();
+    const from = new Date(now - 3_600_000).toISOString();
+    const to = new Date(now + 3_600_000).toISOString();
+    const reportedRefunds = async () => {
+      const response = await fetch(`${base}/tally/v1/reports/sales/v4?from=${from}&to=${to}&timezone=UTC`, { headers: reportHeaders });
+      expect(response.status).toBe(200);
+      return (await response.json()).refunds as { count: number; totalMinor: number };
+    };
+    const cashBefore = await expectedCash();
+    const refundsBefore = await reportedRefunds();
     const original = tallyPaymentHandler.createRefund.bind(tallyPaymentHandler);
     const spy = vi.spyOn(tallyPaymentHandler, 'createRefund');
     try {
@@ -971,12 +989,65 @@ describe('order.refund v1', () => {
       const command = refundFor(order, session);
       const result = await post(command);
       expect(result).toMatchObject({ status: 'applied', refund: { refunds: [{ paymentId: order.payments[0].id, totalMinor: command.payload.totalMinor, state: 'Pending' }] } });
+      expect(result.refund!.totalMinor).toBe(command.payload.totalMinor);
+      expect(result.refund!.byMethod).toEqual({ cash: command.payload.totalMinor });
+      expect(await expectedCash()).toBe(cashBefore - command.payload.totalMinor);
+      expect(await reportedRefunds()).toMatchObject({ totalMinor: refundsBefore.totalMinor + command.payload.totalMinor, count: refundsBefore.count + 1 });
       const stored = await server.app.get(TransactionalConnection).rawConnection.getRepository(Refund).findOneOrFail({ where: { transactionId: 're_pending_z5' } });
       expect(stored.state).toBe('Pending');
       expect(stored.metadata.tallyMethod).toBe('cash');
       const processes = server.app.get(ConfigService).paymentOptions.refundProcess ?? [];
       expect(processes.filter(p => p === tallyPendingRefundProcess)).toHaveLength(1);
       expect(processes.some(p => p.transitions?.Pending?.to.includes('Settled') && p.transitions.Pending.to.includes('Failed'))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('(z6) a Pending card leg before a refused leg is named as paid out', async () => {
+    const session = await openSession();
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 2, unitPriceMinor: 800 }]);
+    const { totalMinor } = command.payload;
+    command.payload.payments = [
+      { clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: 600 },
+      { clientPaymentId: randomUUID(), method: 'cash', amountMinor: totalMinor - 600 },
+    ];
+    const sold = await post(command);
+    expect(sold).toMatchObject({ status: 'applied' });
+    const order = await readOrder(sold.serverRefs!.orderId);
+    const cash = order.payments.find(payment => payment.method === 'cash')!;
+    const orderService = server.app.get(OrderService);
+    const refundOrder = orderService.refundOrder.bind(orderService);
+    const createRefund = tallyPaymentHandler.createRefund.bind(tallyPaymentHandler);
+    const handlerSpy = vi.spyOn(tallyPaymentHandler, 'createRefund');
+    const orderSpy = vi.spyOn(orderService, 'refundOrder');
+    try {
+      handlerSpy.mockImplementationOnce(async (...args) => {
+        const result = await createRefund(...args);
+        return result && { ...result, state: 'Pending', transactionId: 're_z6' };
+      });
+      orderSpy.mockImplementationOnce(refundOrder);
+      orderSpy.mockResolvedValueOnce({ id: 999999, state: 'Failed', total: cash.amount, transactionId: '',
+        metadata: { stripeRefundError: 'card_declined: example' } } as unknown as Refund);
+      await refused(refundFor(order, session), order.id, 'payment_method_unavailable',
+        'Vendure did not settle the refund under payment method cash (card_declined: example); already refunded at the card processor and not recorded in Vendure: re_z6 for 600; nothing else was refunded',
+        { paymentId: cash.id, method: 'cash' });
+    } finally {
+      orderSpy.mockRestore();
+      handlerSpy.mockRestore();
+    }
+  });
+
+  it('(z7) a Pending leg with no transaction id is refused, not applied', async () => {
+    const session = await openSession();
+    const { order } = await sell(1);
+    const payment = order.payments[0];
+    const spy = vi.spyOn(server.app.get(OrderService), 'refundOrder');
+    try {
+      spy.mockResolvedValueOnce({ id: 999999, state: 'Pending', total: payment.amount, transactionId: '', metadata: {} } as unknown as Refund);
+      await refused(refundFor(order, session), order.id, 'payment_method_unavailable',
+        `Vendure did not settle the refund under payment method ${payment.method}; nothing was refunded`,
+        { paymentId: payment.id, method: payment.method });
     } finally {
       spy.mockRestore();
     }
