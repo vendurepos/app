@@ -1,0 +1,82 @@
+# 0010. Pending card refunds converge without the merchant's scheduler
+
+- Status: Proposed
+- Date: 2026-12-01
+- Issue: #598 part (b). Part (a) is app#611.
+
+## Context
+
+After app#611, a Stripe Terminal refund that Stripe answers `pending` is stored as a Vendure Refund in `Pending`, with the Stripe refund id as its `transactionId`. Nothing moves it on afterwards, although Stripe can later settle it or fail it.
+
+The front desk ruled on 2026-12-01:
+- A Pending refund counts as paid out.
+- If it later fails, that is a correction dated when it failed. The correction shows on the order and in the period it failed in. A closed store closure is never rewritten.
+- Stock and line state stay refunded. The operator follows up by retrying the refund or paying out another way.
+- Convergence must not depend on the merchant's scheduler. Besides an admin mutation and a ScheduledTask, a Pending refund is re-read whenever that order's refunds are read and whenever a new refund command touches the payment (under the PaymentIntent lock).
+- A Pending refund older than Stripe's own window is surfaced to the admin as needing attention.
+- Out of scope: webhooks, cash refunds, and UI beyond the state label.
+
+Stripe documents (https://docs.stripe.com/refunds?locale=en-US and https://docs.stripe.com/api/refunds/object, read 2026-12-01):
+- "Stripe holds the refund as pending for card transactions … until your Stripe balance becomes sufficient."
+- "If your balance is still insufficient 45 days after you create the refund, the refund fails with a `failure_reason` of `insufficient_funds`."
+- "Pending refunds in sandboxes don't expire, but no real money moves."
+- Refund `status` "can be `pending`, `requires_action`, `succeeded`, `failed`, or `canceled`".
+
+Vendure 3.7.3 behaves as follows:
+- `OrderService.transitionRefundToState` runs the refund process. The default process writes an `ORDER_REFUND_TRANSITION` history entry on the order.
+- `PaymentService.createRefund` checks the refundable amount (payment amount less non-Failed refunds) before it calls the handler (`payment.service.js:268`, `:380`).
+- `ScheduledTask.execute` runs in the default channel (`scheduled-task.js:42`).
+- `withTransaction(ctx)` reuses a query runner the ctx already holds (`transaction-wrapper.js:26`).
+
+## Decision
+
+1. **One payment-scoped reconcile.** `PendingRefundReconciler.reconcilePayment(ctx, paymentId)` handles one payment on a Stripe Terminal method.
+   - It runs in its own transaction, never inside a caller's.
+   - It takes locks in the same order as order.refund: first the Order row `FOR UPDATE`, then the PaymentIntent advisory lock. Lock waits are bounded.
+   - Inside the locks it re-reads the payment's refunds. If none is Pending, it stops.
+   - It reads the Stripe key from the payment's own method in the order's channel. It makes one `listRefunds(paymentIntent)` call, with a deadline.
+   - For each still-Pending Refund it matches the Stripe refund by `metadata.stripeRefundId`, falling back to `transactionId` for refunds recorded before that field existed:
+     - `succeeded` → Settled.
+     - `failed` or `canceled` → Failed. It stamps `metadata.tallyFailedObservedAt` (the server's time when the plugin first observed the failure; Stripe's own failure time is not fetched: no Events API, no extra key permission) and `stripeRefundError`, and adds a private `ORDER_NOTE`: "Card refund {id} of {amount} was observed failed at Stripe on {observed time} ({reason}). Its units stay refunded; retry the refund or pay the customer another way."
+     - `pending` and `requires_action` → it stamps `metadata.tallyCheckedAt` and leaves the state.
+     - A refund that is missing or has an unknown status is left alone, with a warning.
+   - On a Stripe error, a lock timeout or a transition error, it rolls back and logs. Callers that are reads never fail because of it.
+   - It never touches a refund on any other handler.
+2. **Triggers. Each one calls (1).**
+   - **Admin mutation** `tallyReconcilePendingRefunds(orderId: ID!)`, requiring `UpdateOrder`. It reconciles each Stripe Terminal payment on the order and returns each refund that was Pending when it began, with its `id`, `state`, `needsAttention`, and `checked` (false when Stripe could not be read this time).
+   - **ScheduledTask** `tally-reconcile-pending-refunds`, hourly. It picks Pending Stripe Terminal refunds in any channel, least recently checked first (`tallyCheckedAt`, then `createdAt`), capped per run. It builds a ctx in each order's own channel.
+   - **Read.** An Admin API `Refund.state` field resolver reconciles once per payment per request, using the request cache, and returns the fresh state. It does nothing when the stored state is not Pending, when the method is not Stripe Terminal, or when the ctx is already inside a transaction (a mutation's response). The till reads orders through the Admin API (`payments { refunds { state … } }`), so each till read of the order converges it. Within that one response, sibling fields such as `metadata` may show the pre-reconcile row.
+   - **Refund command.**
+     - order.refund reconciles the order's Stripe Terminal payments in an independent, committed transaction before it takes its own locks. This means Vendure's refundable-amount check sees a failed refund as failed.
+     - Inside the handler's `createRefund`, which already holds the lock and has the `listRefunds` answer, still-Pending sibling Refunds on the same payment are moved by that answer on the same ctx before `refundedSoFar` is summed.
+     - Admin dashboard refunds converge through the dashboard's order read and the handler pass.
+3. **Correction, not rewrite.** A Failed Refund carrying `tallyFailedObservedAt` ("marked failed") counts twice in reports:
+   - as `(+total, count 1)` at its `createdAt`;
+   - as a correction `(−total, count 0)` at `tallyFailedObservedAt`.
+
+   Each entry is range-filtered and bucketed by its own instant, under the same channel, currency, register, cashier, method and timezone rules. A correction alone never adds an order to the refunded-order counts. Rounding in the v4 report is specified with the change.
+
+   Register `sessionRefunds` counts the marked original in its own session, as before the failure. No register session gets a negative entry, and stored closures are never recomputed. An open session's figures therefore never change silently: its card-refund total and expected counts stay as they were, and the session view lists each marked-failed refund made in it as a separate line (`failedRefunds`: refund id, method, amount, observed time), never folded into an earlier figure. The negative correction is in reports only.
+
+   On the order: Vendure's history entry, the "observed failed" note from (1), and the till's "· Failed" label (a failed refund is not counted in Refunded).
+4. **Lines stay refunded, money does not.**
+   - In order.refund, a marked-failed Refund's lines count as refunded in quantity, discount allocation and rounding. Shipping is not counted.
+   - Its total stays out of refundable money, as in Vendure's own check.
+   - The admin idempotency key gains a discriminator, the number of marked-failed refunds on the payment, so a retry of the same amount gets a new Stripe key. The key does not change while that number is 0.
+   - The till key stays tied to `clientRefundId`. A replayed command returns its stored result.
+5. **The Stripe id survives a hand settle.** Vendure's admin `settleRefund` overwrites `transactionId`. The handler therefore stamps `metadata.stripeRefundId` on every Stripe refund it records, and both `recorded` (the handler's set of ids already in Vendure) and the reconciler read that field first. A card refund an admin settles by hand stays known by its Stripe id, so later refunds on the PaymentIntent are not refused `refund_mismatch`.
+6. **Needs attention.** A Refund still Pending after a reconcile, with `createdAt` more than 45 days ago (Stripe's documented `insufficient_funds` window, a code constant quoting this ADR), gets these once:
+   - a private `ORDER_NOTE`: "Card refund {transactionId} of {amount} has been pending at Stripe for more than 45 days. Check it in Stripe. Do not pay the customer again while it is pending there."
+   - `metadata.tallyAttentionAt`
+   - a `Logger.warn`
+
+   The admin mutation returns `needsAttention: true` for it.
+
+## Consequences
+
+- A store with no scheduler converges on the first till read of the order, the first refund command on the payment, or an admin's mutation.
+- Without webhooks, the correction is dated when the failure is first observed, and the ADR, the order note and the field name all say "observed", so nobody reads it as Stripe's failure time. With the scheduler running, that is within an hour. Without it, it is the next read.
+- While a refund is Pending, each Admin API read of the order costs one Stripe GET per payment. Settled and Failed refunds cost nothing.
+- Reports change: a pending-then-failed refund nets to zero across two dates, instead of vanishing from its first date.
+- Known gap: TallyUI counts only non-Failed refund lines as refunded (connector-vendure `refunds.ts:31`). After a failure, its form offers those units again and the plugin refuses with `quantity_exceeds`. Filed for TallyUI.
+- Not covered: only a webhook would see a refund that fails after showing `succeeded`.
