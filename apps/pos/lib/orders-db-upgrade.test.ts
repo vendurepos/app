@@ -56,7 +56,7 @@ async function reopenFixture(channelToken: string) {
   return { fixture, store: await openOrderStore(name, 'web') };
 }
 
-it('keeps a 5.x till refund through the pos_refunds v1 migration', async () => {
+it('keeps a 5.x till refund through the pos_refunds v1 and v2 migrations', async () => {
   const name = ordersDatabaseName({ url: 'http://127.0.0.1:1', channelToken: 'upgrade-refunds-v0' });
   const seed = await createRxDatabase({
     name, multiInstance: false, storage: wrappedValidateAjvStorage({ storage: appStorage() }),
@@ -76,11 +76,12 @@ it('keeps a 5.x till refund through the pos_refunds v1 migration', async () => {
   const store = await openOrderStore(name, 'web');
   try {
     const refunds = store.orders.database.collections.pos_refunds;
-    expect(refunds.schema.version).toBe(1);
+    expect(refunds.schema.version).toBe(2);
     expect(await refunds.count().exec()).toBe(1);
     const stored = withoutMeta((await refunds.findOne(refund.id).exec(true)).toJSON());
     expect(stored).toEqual(refund);
     expect(stored).not.toHaveProperty('tax');
+    expect(stored).not.toHaveProperty('appliedSessionId');
   } finally {
     await store.close();
   }
