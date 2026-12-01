@@ -5,14 +5,16 @@ import type { PosOrder } from '@tallyui/pos';
 import { ORDER_LOADING_TEXT, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
 import { NOTE_LABEL, STAFF_NOTE_LABEL, useOrderNotes } from './order-notes';
 import { fetchRegisters, type ListedRegister } from './register-choice';
+import { canReopen, reopenRefusedText } from './reopen-refused';
 import type { Session } from './session';
 import { attentionReason, canSendAgain, canSendWithoutAddress } from './store-health';
 
 /** One order's read-only detail from the store, opened from the Orders panel. */
-export function OrderSheet({ session, row, timezone, onClose, onRetry, footer, receipt }: {
+export function OrderSheet({ session, row, timezone, onClose, onRetry, onReopen, footer, receipt }: {
   session: Session; row: PosOrder | OrderHistoryRow; timezone: string; onClose(): void;
   /** The till's retry (retryOrders): a refused sale Retry can fix gets a primary Retry (tax_zone_mismatch: Send without the address), and the sheet closes once it is sent. */
   onRetry?: (orderIds: string[]) => Promise<number>;
+  onReopen?: (orderId: string) => Promise<void>;
   /** Rendered in OrderDetail's footerSlot once the order is loaded; reload re-reads it from the store. */
   footer?: (order: VendureOrder, reload: () => void) => ReactNode;
   /** The loaded order's receipt, shown in place of the detail after Receipt; back returns to the detail. */
@@ -26,6 +28,8 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, footer, r
   const refused = 'syncStatus' in row && row.syncStatus === 'rejected' ? row : null;
   const resend = refused && onRetry ? canSendAgain(refused) ? 'send-again' : canSendWithoutAddress(refused) ? 'send-without-address' : null : null;
   const [sending, setSending] = useState(false);
+  const [reopening, setReopening] = useState(false);
+  const [reopenError, setReopenError] = useState('');
   const [registers, setRegisters] = useState<ListedRegister[]>([]);
   useEffect(() => {
     let live = true;
@@ -55,6 +59,12 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, footer, r
               <Text>{resend === 'send-again' ? 'Retry' : 'Send without the address'}</Text>
             </Button>
           ) : null}
+          {onReopen && canReopen(refused) ? <Button testID="order-sheet-reopen" disabled={reopening} onPress={async () => {
+            setReopening(true);
+            setReopenError('');
+            try { await onReopen(refused.id); } catch (error) { setReopenError(reopenRefusedText(error)); } finally { setReopening(false); }
+          }}><Text>Reopen</Text></Button> : null}
+          {reopenError ? <Text testID="order-sheet-reopen-error" className="text-sm text-destructive">{reopenError}</Text> : null}
         </HStack>
       ) : null}
       {loading && !order ? (
