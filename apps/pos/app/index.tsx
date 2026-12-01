@@ -19,7 +19,7 @@ import { SettingsPanel } from '../components/settings-panel';
 import type { SettingsCardId } from '../components/settings-panel';
 import type { SettingsSectionId } from '../lib/settings-sections';
 import { accessRefused } from '../lib/access-refused';
-import { taxClassLookup } from '../lib/reopen-refused';
+import { openSaleRefusalText, taxClassLookup } from '../lib/reopen-refused';
 import { useApprovalSheet } from '../lib/approval-sheet';
 import { AddToast, useAddToast } from '../lib/add-toast';
 import { loadAutoShowReceipt } from '../lib/auto-show-receipt-setting';
@@ -647,10 +647,15 @@ function Sale({
     setSwitchError(refusal ?? '');
     if (!refusal) setOpenSaleError('');
   }, [sale]);
+  // Whatever sale is now on screen, a line about another sale waiting in Parked no longer applies (#593 re-review S1).
+  useEffect(() => setOpenSaleError(''), [sale.order.id]);
   useEffect(() => {
     if (openSaleId === null) return;
     onOpenSale();
-    void sale.switchSale(openSaleId).then(refusal => setOpenSaleError(refusal ? `${refusal} The reopened sale is waiting in Parked.` : ''));
+    void sale.switchSale(openSaleId).then(refusal => {
+      setOpenSaleError(refusal ? openSaleRefusalText(refusal) : '');
+      if (!refusal) setSwitchError('');
+    });
   }, [openSaleId, onOpenSale, sale]);
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
   useEffect(() => onSaving(sale.saving), [sale.saving, onSaving]);

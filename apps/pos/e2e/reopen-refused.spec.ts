@@ -174,3 +174,38 @@ test('r4: Orders › This till reopens a sale the store refused into the cart', 
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
   await expect(panel).toHaveCount(0);
 });
+
+test('r5: after a reopen refused mid-tender, resuming it from Parked clears the waiting line', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const { completeRefusedSale } = await startSale(page);
+  await checkout(page);
+  await takePayment(page);
+  const orderId = await completeRefusedSale();
+
+  const mug = page.getByTestId('product-tile-Tally Fixture Mug');
+  await mug.click();
+  await mug.click();
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender).toBeVisible();
+  await page.getByTestId('store-health-open').click();
+  const panel = page.getByTestId('store-health-panel');
+  await panel.getByTestId(`store-health-attention-reopen-${orderId}`).click();
+  await expect(panel).toHaveCount(0);
+  const error = page.getByTestId('open-sale-error');
+  await expect(error).toBeVisible();
+  await expect(error).toContainText('waiting in Parked');
+  await expect(tender).toBeVisible();
+
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  const cancel = page.getByTestId('tender-cancel-view');
+  if (await cancel.isVisible()) await cancel.getByTestId('tender-cancel-confirm').click();
+  await expect(tender).toHaveCount(0);
+  await page.getByTestId('parked-open').click();
+  await page.getByTestId('parked-sales-park').click();
+  await page.getByTestId(`parked-resume-${orderId}`).click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG').getByTestId('quantity-popover-trigger')).toHaveText('1');
+  await checkout(page);
+  await expect(tender.locator('[data-testid^="tender-leg-"]:not([data-testid$="-status"]):not([data-testid$="-void"]):not([data-testid$="-time"])')).toHaveCount(1);
+  await expect(error).toHaveCount(0);
+});

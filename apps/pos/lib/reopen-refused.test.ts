@@ -1,9 +1,24 @@
-import { ReopenRefusedOrderError, type PosOrder } from '@tallyui/pos';
+import { PAYMENT_IN_MOTION, REGISTER_CLOSING, ReopenRefusedOrderError, SALE_IN_TENDER, SALE_PARTLY_PAID, SALE_SAVING, type PosOrder } from '@tallyui/pos';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  openSaleRefusalText,
   canReopen, reopenRefusedText, REOPEN_ALREADY_OPEN_TEXT, REOPEN_CHANGED_TEXT, REOPEN_COUPON_TEXT, REOPEN_FAILED_TEXT,
   REOPEN_NOT_FOUND_TEXT, REOPEN_REPLACED_TEXT, REOPEN_SESSION_CLOSED_TEXT, taxClassLookup,
 } from './reopen-refused';
+
+describe('openSaleRefusalText', () => {
+  it.each([SALE_SAVING, REGISTER_CLOSING, SALE_PARTLY_PAID, PAYMENT_IN_MOTION, SALE_IN_TENDER])('explains that the sale is parked for %s', refusal => {
+    const text = openSaleRefusalText(refusal);
+    expect(text.endsWith(' The sale is waiting in Parked.')).toBe(true);
+    expect(text).not.toMatch(/[^.!?] The sale is waiting/);
+  });
+  it('does not say a missing sale is parked', () => {
+    expect(openSaleRefusalText('That parked sale is no longer there')).toBe('That parked sale is no longer there.');
+  });
+  it('does not double an existing period', () => {
+    expect(openSaleRefusalText(SALE_PARTLY_PAID)).not.toContain('..');
+  });
+});
 
 describe('canReopen', () => {
   it.each(['total_mismatch', 'coupon_invalid'])('offers Reopen for rejected %s', code => {

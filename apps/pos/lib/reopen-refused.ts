@@ -1,4 +1,4 @@
-import { REOPENABLE_CODES, ReopenRefusedOrderError, type PosOrder } from '@tallyui/pos';
+import { PAYMENT_IN_MOTION, REGISTER_CLOSING, REOPENABLE_CODES, ReopenRefusedOrderError, SALE_IN_TENDER, SALE_PARTLY_PAID, SALE_SAVING, type PosOrder } from '@tallyui/pos';
 
 export function canReopen(order: PosOrder): boolean {
   return order.syncStatus === 'rejected' && REOPENABLE_CODES.includes(order.error?.code ?? '')
@@ -12,7 +12,15 @@ export const REOPEN_ALREADY_OPEN_TEXT = 'This sale is already open in the cart o
 export const REOPEN_COUPON_TEXT = "This sale's coupon no longer applies. Reopen it from Orders › This till to sell it without the coupon.";
 export const REOPEN_NOT_FOUND_TEXT = 'This sale is no longer on this till.';
 export const REOPEN_CHANGED_TEXT = "This sale's status has changed, so it can't be reopened.";
+/** `switchSale` refuses with these before it parks or resumes anything, so the sale asked for is still in Parked. */
+const REFUSED_BEFORE_SWITCH: readonly string[] = [SALE_SAVING, REGISTER_CLOSING, SALE_PARTLY_PAID, PAYMENT_IN_MOTION, SALE_IN_TENDER];
+export const OPEN_SALE_PARKED_SUFFIX = 'The sale is waiting in Parked.';
 
+/** The line under the till when a sale opened from Store health, the order sheet or Orders could not come into the cart. */
+export function openSaleRefusalText(refusal: string): string {
+  const sentence = /[.!?]$/.test(refusal.trim()) ? refusal.trim() : `${refusal.trim()}.`;
+  return REFUSED_BEFORE_SWITCH.includes(refusal) ? `${sentence} ${OPEN_SALE_PARKED_SUFFIX}` : sentence;
+}
 export function reopenRefusedText(error: unknown): string {
   if (!(error instanceof ReopenRefusedOrderError)) return REOPEN_FAILED_TEXT;
   if (error.reason === 'session_closed') return REOPEN_SESSION_CLOSED_TEXT;
