@@ -885,7 +885,11 @@ function Sale({
         </View>
       ) : null}
       <View testID="till-cart" dataSet={sale.stage.kind === 'receipt' ? undefined : { print: 'hide' }} className={wide ? (cartSide === 'left' ? 'w-96 border-r border-border' : 'w-96 border-l border-border') : 'flex-1'} style={onProducts ? { display: 'none' } : undefined}>
-        {openSaleError ? <Text testID="open-sale-error" className="px-4 py-2 text-sm text-destructive" dataSet={{ print: 'hide' }}>{openSaleError}</Text> : null}
+        {openSaleError ? (
+          <View dataSet={{ print: 'hide' }}>
+            <Text testID="open-sale-error" className="px-4 py-2 text-sm text-destructive">{openSaleError}</Text>
+          </View>
+        ) : null}
         {/* A narrow tender shows the pane alone, but for pay-by-item: then the locked cart, steppers and all, sits above it.
             The pane keeps its place in the tree, since a remount records the tender afresh and so closes the Split. */}
         {stage.kind === 'tender' ? (wide ? lockedCart : (
