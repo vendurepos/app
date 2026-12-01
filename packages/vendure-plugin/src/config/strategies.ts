@@ -2,6 +2,7 @@ import {
   LanguageCode, Logger, PaymentMethodEligibilityChecker, PaymentMethodHandler,
   OrderLine, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection, idsAreEqual,
 } from '@vendure/core';
+import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
 import type { Injector, Order, OrderItemPriceCalculationStrategy, Payment, PaymentMethod, ProductVariant, RequestContext, StockLocationStrategy } from '@vendure/core';
 import { IN_STORE_COLLECTION, MAX_CASH_ROUNDING_INCREMENT_MINOR } from '../service/constants';
 import { loggerCtx } from '../service/errors';
@@ -195,12 +196,15 @@ export const tallyPaymentHandler = new PaymentMethodHandler({
     ? { amount, state: 'Settled', metadata }
     : { amount, state: 'Declined', errorMessage: 'Tally POS tender is only available to the POS route', metadata },
   settlePayment: () => ({ success: true }),
-  // ADR 0007 decision 6: Vendure refuses a Pending result; the till records the money itself.
+  // ADR 0007 decision 6: the Tally handler settles every refund; the till records the money itself.
   createRefund: (ctx, input, amount, order, payment) => {
     const metadata = tallyRefundMetadata(ctx, payment);
     return metadata ? { state: 'Settled', metadata } : { state: 'Settled' };
   },
 });
+
+/** #598: a refund a card processor has ordered but not yet paid out stays Pending; Vendure's default process refuses Pending → Pending. */
+export const tallyPendingRefundProcess: RefundProcess<'Pending'> = { transitions: { Pending: { to: ['Pending'] } } };
 
 /** 3.2a: a Tally method is any PaymentMethod on the plugin's handler, enabled or not. */
 export function isTallyMethod(paymentMethod: Pick<PaymentMethod, 'handler'>): boolean {

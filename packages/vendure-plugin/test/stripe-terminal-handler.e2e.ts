@@ -326,18 +326,18 @@ it('createRefund refunds the PaymentIntent for the amount', async () => {
   for (const status of ['succeeded', 'pending']) {
     const run = fixture(refundList(), response(refundBody('re_123', status)));
     withTallyRefund(run.ctx, till);
-    expect(await run.refund()).toMatchObject({ state: 'Settled', transactionId: 're_123', metadata: { stripeRefundStatus: status } });
+    expect(await run.refund()).toMatchObject({ state: status === 'pending' ? 'Pending' : 'Settled', transactionId: 're_123', metadata: { stripeRefundStatus: status } });
     expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }],
       [`${base}/refunds`, { method: 'POST', body: 'payment_intent=pi_A123&amount=450&metadata%5Btally_refund_key%5D=tally-refund-refund-abc-pi_A123-37',
       headers: { ...postHeaders, 'Idempotency-Key': 'tally-refund-refund-abc-pi_A123-37' } }]]);
   }
   const run = fixture(refundList(), response(refundBody('re_124', 'pending')));
-  expect(await run.refund()).toEqual({ state: 'Settled', transactionId: 're_124', metadata: { stripeRefundStatus: 'pending' } });
+  expect(await run.refund()).toEqual({ state: 'Pending', transactionId: 're_124', metadata: { stripeRefundStatus: 'pending' } });
   expect(run.fetch.mock.calls[1][1].headers['Idempotency-Key']).toBe('tally-refund-pi_A123-37-0-450');
 });
 
 it('createRefund keys an admin refund by the amount already refunded', async () => {
-  const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Settled' }, { total: 200, state: 'Failed' }] });
+  const paymentFor = new Payment({ ...payment, refunds: [{ total: 100, state: 'Settled' }, { total: 200, state: 'Pending' }, { total: 200, state: 'Failed' }] });
   for (const route of [context('admin'), withTallyRefund(context('admin'), till)]) {
     const run = fixture(refundList(), response(refundBody('re_123', 'succeeded')));
     expect(await run.refund(route, paymentFor)).toEqual({ state: 'Settled', transactionId: 're_123', metadata: { stripeRefundStatus: 'succeeded' } });
@@ -400,6 +400,15 @@ it('createRefund refuses a key match that Vendure already records', async () => 
   expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
 });
 
+it('createRefund refuses a key match that Vendure records as Pending', async () => {
+  const paymentFor = new Payment({ ...payment, refunds: [] });
+  const run = fixture(refundList({ ...refundBody('re_1', 'pending'), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
+  run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Pending' }]);
+  expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
+    stripeRefundError: 'refund_already_recorded: Stripe refund re_1 for 450 is already recorded in Vendure; reload the order before refunding again' } });
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+});
+
 it('createRefund adopts a key match that only a Failed Vendure refund names', async () => {
   const paymentFor = new Payment({ ...payment, refunds: [] });
   const run = fixture(refundList({ ...refundBody('re_1', 'succeeded'), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
@@ -431,7 +440,7 @@ it('createRefund records a refund Stripe already made for this key', async () =>
     const run = fixture(refundList({ ...refundBody('re_existing', status), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
     const refund = run.refund(context('admin'));
     if (status === 'requires_action') await expect(refund).rejects.toThrow(/^refund_uncertain: Stripe refund re_existing is requires_action$/);
-    else expect(await refund).toEqual({ state: 'Settled', transactionId: 're_existing', metadata: { stripeRefundStatus: status } });
+    else expect(await refund).toEqual({ state: status === 'pending' ? 'Pending' : 'Settled', transactionId: 're_existing', metadata: { stripeRefundStatus: status } });
     expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
   }
 });

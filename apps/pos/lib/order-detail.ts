@@ -65,11 +65,16 @@ export type OrderDetailView = {
   state: string; fulfilments: { id: string; text: string }[];
 };
 
+/** #598: a Pending refund was ordered at the card processor but has not settled yet. */
+export function refundStateLabel(state: string): string {
+  return state === 'Pending' ? 'In progress' : orderStateLabel(state);
+}
+
 /**
  * The order's own figures as text; the only arithmetic is tax = totalWithTax - total.
  * Items lists the lines, then each surcharge (the till's discount, fees, rounding), then each shipping line.
  * Subtotal is Vendure's subTotalWithTax: the lines and surcharges, not shipping.
- * Paid counts Settled and Authorized payments; Refunded counts Settled refunds. Remaining is totalWithTax - Paid, never below 0:
+ * Paid counts Settled and Authorized payments; Refunded counts Settled and Pending refunds (a Pending one is shown as In progress). Remaining is totalWithTax - Paid, never below 0:
  * Vendure keeps totalWithTax after a refund, so a refund never makes money due again.
  * State is Vendure's order state in words ("● Shipped"); fulfilments are listed only for an order the till did not create.
  */
@@ -77,7 +82,7 @@ export function orderDetailView(order: VendureOrder): OrderDetailView {
   const money = (amount: number) => formatMoney({ amount, currency: order.currencyCode }) ?? '';
   const payments = order.payments ?? [];
   const paid = payments.filter(p => p.state === 'Settled' || p.state === 'Authorized').reduce((sum, p) => sum + p.amount, 0);
-  const refunded = payments.flatMap(p => p.refunds).filter(r => r.state === 'Settled').reduce((sum, r) => sum + r.total, 0);
+  const refunded = payments.flatMap(p => p.refunds).filter(r => r.state === 'Settled' || r.state === 'Pending').reduce((sum, r) => sum + r.total, 0);
   return {
     orderNumber: order.code,
     status: toOrderStatus(order.state),
@@ -98,7 +103,7 @@ export function orderDetailView(order: VendureOrder): OrderDetailView {
     payments: payments.map(payment => ({
       id: payment.id,
       text: `${paymentTenderName(payment)} ${money(payment.amount)} · ${orderStateLabel(payment.state)}`,
-      refunds: payment.refunds.map(refund => ({ id: refund.id, text: `Refunded ${money(refund.total)} · ${orderStateLabel(refund.state)}` })),
+      refunds: payment.refunds.map(refund => ({ id: refund.id, text: `Refunded ${money(refund.total)} · ${refundStateLabel(refund.state)}` })),
     })),
     paymentTotals: {
       total: money(order.totalWithTax), paid: money(paid), refunded: refunded > 0 ? money(refunded) : null,

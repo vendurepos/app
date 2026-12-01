@@ -187,7 +187,9 @@ export class RefundService {
           }));
           // #601: an unsettled tender paid nothing out. Refusal rolls back earlier Vendure refunds,
           // so name any earlier legs the processor already paid out.
-          if (refund.state !== 'Settled') {
+          // #598: a Pending leg was ordered at the card processor; it counts as refunded, with its real state in the result.
+          // A Pending leg with no transaction id was never ordered at a processor (no handler ran), so it is refused like any unsettled leg.
+          if ((refund.state !== 'Settled' && refund.state !== 'Pending') || (refund.state === 'Pending' && !refund.transactionId)) {
             const error = refund.metadata?.stripeRefundError;
             const reason = typeof error === 'string' && error.length > 0 ? ` (${error})` : '';
             const tail = paidOut.length
