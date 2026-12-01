@@ -922,4 +922,38 @@ describe('order.refund v1', () => {
       spy.mockRestore();
     }
   });
+
+  it('(z4) a cash leg that settled before a card leg that does not is not named as paid out', async () => {
+    const session = await openSession();
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 2, unitPriceMinor: 800 }]);
+    const { totalMinor } = command.payload;
+    command.payload.payments = [
+      { clientPaymentId: randomUUID(), method: 'cash', amountMinor: 600 },
+      { clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: totalMinor - 600 },
+    ];
+    const sold = await post(command);
+    expect(sold).toMatchObject({ status: 'applied' });
+    const order = await readOrder(sold.serverRefs!.orderId);
+    const payments = [...order.payments].sort((a, b) => Number(environment.decode(a.id)) - Number(environment.decode(b.id)));
+    expect(payments[0]).toMatchObject({ method: 'cash', amount: 600 });
+    expect(payments[1]).toMatchObject({ method: 'tally-pos' });
+    const orderService = server.app.get(OrderService);
+    const original = orderService.refundOrder.bind(orderService);
+    const spy = vi.spyOn(orderService, 'refundOrder');
+    try {
+      spy.mockImplementationOnce(async (...args) => {
+        const refund = await original(...args);
+        expect(refund).toMatchObject({ state: 'Settled' });
+        return refund;
+      });
+      spy.mockResolvedValueOnce({ id: 999999, state: 'Failed', total: payments[1].amount, transactionId: '',
+        metadata: { stripeRefundError: 'card_declined: The card was declined' } } as unknown as Refund);
+      await refused(refundFor(order, session), order.id, 'payment_method_unavailable',
+        'Vendure did not settle the refund under payment method tally-pos (card_declined: The card was declined); nothing was refunded',
+        { paymentId: payments[1].id, method: 'tally-pos' });
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
