@@ -6,6 +6,7 @@ import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TallyAdminRefundResolver } from '../src/api/admin-api';
 import { tallyReconcilePendingRefundsTask } from '../src/config/pending-refund-task';
+import { TALLY_PAYMENT_METHOD_CODE } from '../src/config/strategies';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { TallyPosPlugin } from '../src/plugin';
 import { STRIPE_INTENT_LOCK_NAMESPACE } from '../src/service/constants';
@@ -372,14 +373,14 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     }
   }
 
-  it('(s1) runs the task for Pending Stripe Terminal refunds but not cash', async () => {
+  it('(s1) runs the task for Pending Stripe Terminal refunds but not POS refunds', async () => {
     await quiesce();
     const ok = await cardPayment([{ transactionId: 're_task_ok' }]);
     const fail = await cardPayment([{ transactionId: 're_task_fail' }]);
-    const cash = await cardPayment([{ transactionId: 're_task_cash' }]);
-    await connection.rawConnection.getRepository(Payment).update(cash.paymentId, { method: 'cash' });
-    await connection.rawConnection.getRepository(Refund).update(cash.ids[0], { method: 'cash' });
-    const before = await stored(cash.ids[0]);
+    const pos = await cardPayment([{ transactionId: 're_task_pos' }]);
+    await connection.rawConnection.getRepository(Payment).update(pos.paymentId, { method: TALLY_PAYMENT_METHOD_CODE });
+    await connection.rawConnection.getRepository(Refund).update(pos.ids[0], { method: TALLY_PAYMENT_METHOD_CODE });
+    const before = await stored(pos.ids[0]);
     answer(ok.pi, 're_task_ok', 'succeeded');
     answer(fail.pi, 're_task_fail', 'failed');
     const reconcile = vi.spyOn(reconciler, 'reconcilePayment');
@@ -387,9 +388,9 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       await tallyReconcilePendingRefundsTask.options.execute({ injector: new Injector(server.app.get(ModuleRef)), scheduledContext: ctx, params: { maxPayments: 5 } });
       expect((await stored(ok.ids[0])).state).toBe('Settled');
       expect((await stored(fail.ids[0])).state).toBe('Failed');
-      expect(await stored(cash.ids[0])).toEqual(before);
-      expect(reconcile).not.toHaveBeenCalledWith(expect.anything(), cash.paymentId);
-      expect(fake.listRefunds).not.toHaveBeenCalledWith(cash.pi);
+      expect(await stored(pos.ids[0])).toEqual(before);
+      expect(reconcile).not.toHaveBeenCalledWith(expect.anything(), pos.paymentId);
+      expect(fake.listRefunds).not.toHaveBeenCalledWith(pos.pi);
     } finally { reconcile.mockRestore(); }
   });
 
@@ -397,12 +398,16 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     await quiesce();
     const later = await cardPayment([{ transactionId: 're_task_b', createdAt: new Date(NOW.getTime() - 86_400_000) }]);
     const older = await cardPayment([{ transactionId: 're_task_a', createdAt: new Date(NOW.getTime() - 2 * 86_400_000) }]);
+    const checked = await cardPayment([{ transactionId: 're_task_checked', createdAt: new Date(NOW.getTime() - 3 * 86_400_000),
+      metadata: { tallyCheckedAt: new Date(NOW.getTime() - 5 * 3_600_000).toISOString() } }]);
     answer(older.pi, 're_task_a', 'succeeded');
     answer(later.pi, 're_task_b', 'succeeded');
+    answer(checked.pi, 're_task_checked', 'succeeded');
     expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
     expect(fake.listRefunds.mock.calls).toEqual([[older.pi]]);
     expect((await stored(older.ids[0])).state).toBe('Settled');
     expect((await stored(later.ids[0])).state).toBe('Pending');
+    expect((await stored(checked.ids[0])).state).toBe('Pending');
 
     await quiesce();
     fake.listRefunds.mockClear();
@@ -457,10 +462,7 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_task_ch2' }]);
     await connection.rawConnection.getRepository(Payment).update(paymentId, { method: code });
     await connection.rawConnection.getRepository(Refund).update(ids[0], { method: code });
-    const orders = connection.rawConnection.getRepository(Order);
-    const order = await orders.findOneOrFail({ where: { id: orderId }, relations: ['channels'] });
-    order.channels.push(method.channels[0]);
-    await orders.save(order);
+    await connection.rawConnection.createQueryBuilder().relation(Order, 'channels').of(orderId).add(method.channels[0].id);
     answer(pi, 're_task_ch2', 'succeeded');
     expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([]);
     await reconciler.reconcileDue(5);
@@ -476,5 +478,24 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     const ids = config.schedulerOptions.tasks.map(task => task.id);
     expect(ids.filter(id => id === 'tally-reconcile-pending-refunds')).toHaveLength(1);
     expect(ids).toEqual(expect.arrayContaining(['clean-sessions', 'clean-orphaned-settings-store']));
+  });
+
+  it("(s5) keeps going after one payment's reconcile throws", async () => {
+    await quiesce();
+    const first = await cardPayment([{ transactionId: 're_task_throw', createdAt: new Date(NOW.getTime() - 2 * 86_400_000) }]);
+    const second = await cardPayment([{ transactionId: 're_task_after', createdAt: new Date(NOW.getTime() - 86_400_000) }]);
+    answer(first.pi, 're_task_throw', 'succeeded');
+    answer(second.pi, 're_task_after', 'succeeded');
+    const reconcile = vi.spyOn(reconciler, 'reconcilePayment').mockRejectedValueOnce(new Error('reconcile boom'));
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      await expect(reconciler.reconcileDue(2)).resolves.toEqual({ payments: 2 });
+      expect((await stored(second.ids[0])).state).toBe('Settled');
+      expect((await stored(first.ids[0])).state).toBe('Pending');
+      expect(warn.mock.calls.some(([message]) => message.includes('reconcile boom'))).toBe(true);
+    } finally {
+      reconcile.mockRestore();
+      warn.mockRestore();
+    }
   });
 });
