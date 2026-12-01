@@ -7,17 +7,21 @@ import { formatMoney } from '@tallyui/core';
 import { measureCollectionBytes } from '@tallyui/database';
 import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
+import { canReopen, reopenRefusedText } from './reopen-refused';
 import { sessionContext, type Session } from './session';
 import { SyncCadenceCard } from './sync-cadence-card';
 import { confirmRedownload, coveragePercent, formatCollectionSize, formatStorageUsed, readServerTotals, readStorageUsed, recordsOnDevice, redownloadBlocked, redownloadSummary, type AttentionRow, type ReadyToSell, type ServerTotals } from './store-health';
 
-export function StoreHealthPanel({ session, ready, waiting, productCount, variantCount, catalogueSynced, collections, attention, onRetry, onOpen, onViewLog, onCheckNow, onRedownload, redownloading }: {
+export function StoreHealthPanel({ session, ready, waiting, productCount, variantCount, catalogueSynced, collections, attention, onRetry, onReopen, onOpen, onViewLog, onCheckNow, onRedownload, redownloading }: {
   session: Session; ready: ReadyToSell; waiting: number; productCount: number; variantCount: number; catalogueSynced: boolean;
   collections: { products: RxCollection | null; orders: RxCollection | null; refunds: RxCollection | null; parked: RxCollection | null; closures: RxCollection | null };
   attention: AttentionRow[]; onRetry: (orderIds: string[]) => Promise<number>; onOpen: (order: PosOrder) => void;
+  onReopen?: (orderId: string) => Promise<void>;
   onViewLog: () => void; onCheckNow: () => Promise<void>; onRedownload: () => Promise<void>; redownloading: boolean;
 }): JSX.Element {
   const [checking, setChecking] = useState(false);
+  const [reopens, setReopens] = useState<Record<string, { busy: boolean; error?: string }>>({});
+  const reopening = useRef<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [checkingStore, setCheckingStore] = useState(false);
   const yesWanted = useRef(false);
@@ -128,6 +132,20 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
                     {retry ? <Button testID={`store-health-attention-retry-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>Retry</Text></Button> : null}
                     {/* onRetry is app/index.tsx's retryOrders: it sends this one without its address. */}
                     {rescue ? <Button testID={`store-health-attention-send-without-address-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>Send without the address</Text></Button> : null}
+                    {onReopen && canReopen(order) ? <Button testID={`store-health-attention-reopen-${order.id}`} size="sm" disabled={reopens[order.id]?.busy} onPress={async () => {
+                      if (reopening.current.has(order.id)) return;
+                      reopening.current.add(order.id);
+                      setReopens(current => ({ ...current, [order.id]: { busy: true } }));
+                      try {
+                        await onReopen(order.id);
+                        setReopens(current => ({ ...current, [order.id]: { busy: false } }));
+                      } catch (error) {
+                        setReopens(current => ({ ...current, [order.id]: { busy: false, error: reopenRefusedText(error) } }));
+                      } finally {
+                        reopening.current.delete(order.id);
+                      }
+                    }}><Text>Reopen</Text></Button> : null}
+                    {reopens[order.id]?.error ? <Text testID={`store-health-attention-reopen-error-${order.id}`} className="w-full text-sm text-destructive">{reopens[order.id].error}</Text> : null}
                   </HStack>
                 ))}
                 {/* v2's View log ›: once per callout, whatever the rows; it opens Settings › Sync log. */}

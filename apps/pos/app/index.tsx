@@ -10,6 +10,7 @@ import {
 import { ConnectorProvider, useStockOverlaid, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
+  createTaxContext, reopenRefusedOrder,
   useOrderOutbox, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type TillDisplayService, type UseOrderOutboxResult,
 } from '@tallyui/pos';
 import { Portal } from '@tallyui/primitives';
@@ -18,6 +19,7 @@ import { SettingsPanel } from '../components/settings-panel';
 import type { SettingsCardId } from '../components/settings-panel';
 import type { SettingsSectionId } from '../lib/settings-sections';
 import { accessRefused } from '../lib/access-refused';
+import { openSaleRefusalText, taxClassLookup } from '../lib/reopen-refused';
 import { useApprovalSheet } from '../lib/approval-sheet';
 import { AddToast, useAddToast } from '../lib/add-toast';
 import { loadAutoShowReceipt } from '../lib/auto-show-receipt-setting';
@@ -154,6 +156,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   useEffect(() => { if (!settingsOpen) { setSettingsSection('general'); setSettingsCard(undefined); } }, [settingsOpen]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [openOrder, setOpenOrder] = useState<PosOrder | OrderHistoryRow | null>(null);
+  const [openSaleId, setOpenSaleId] = useState<string | null>(null);
   // Sign-out unmounts the sale: a save still pending (in flight, or failed and not yet retried) would be lost with it.
   const [saving, setSaving] = useState(false);
   // Sign-out unmounts the sale too: a payment it holds would leave the till and the Z with it (#504).
@@ -219,6 +222,19 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const identity = tillIdentity(session);
   const actor = useMemo(() => ({ id: identity, name: identity }), [identity]);
   const readSettingsCapabilities = saleSettings.status === 'ready' ? saleSettings.capabilities : undefined;
+  const taxContext = useMemo(() => saleSettings.status === 'ready' ? createTaxContext(taxProviderProps(saleSettings.settings)) : null, [saleSettings]);
+  function resumeSale(orderId: string): void {
+    setHealthOpen(false);
+    setOrdersOpen(false);
+    setOpenOrder(null);
+    setOpenSaleId(orderId);
+  }
+  const { orders } = outbox;
+  const reopenSale = orders && drafts && registerStore && taxContext ? async (orderId: string, options?: { withoutCoupons: true }): Promise<void> => {
+    await reopenRefusedOrder(orderId, { orders, drafts, sessions: registerStore.sessions, closures: registerStore.closures,
+      taxContext, capabilities: readSettingsCapabilities, taxClassOf: taxClassLookup(catalogue.products, connector.traits.product.getTaxClass) }, options);
+    resumeSale(orderId);
+  } : undefined;
   const blind = useRegisterBlind(session);
   // The sale on screen, published by Sale (lib/live-sale.ts): its taken legs and parked sales' count on the session's Z.
   const liveSale = useRef<LiveSale | null>(null);
@@ -417,7 +433,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       ) : null}
       {ordersOpen ? (
         <VStack testID="orders-panel" className="flex-1">
-          {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry} footer={(order, reload) => <RefundSheet key={order.id} order={order}
+          {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}
+            onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
             session={session} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             capabilities={readSettingsCapabilities} onRefunded={reload} />}
             receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} onBack={back}
@@ -426,7 +443,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             {/* OrdersList and the panel's count read the connector's discountsAreTaxedRows from this provider. */}
             <ConnectorProvider connector={connector}>
               <OrdersPanel session={session} timezone={TIMEZONE} scope={ordersScope} onScopeChange={setOrdersScope}
-                till={{ orders: outbox.recent, onRetry: retry, stuck: outbox.state.stuck }}
+                till={{ orders: outbox.recent, onRetry: retry, stuck: outbox.state.stuck, onReopen: reopenSale, onResume: saleSettings.status === 'ready' ? resumeSale : undefined }}
                 registerId={boundRegisterId} cashier={identity} onOpen={setOpenOrder} />
             </ConnectorProvider>
           </View>
@@ -444,6 +461,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {healthOpen ? <StoreHealthPanel
         session={session}
         attention={attentionRows(outbox.recent, outbox.state.stuck, connector.discountsAreTaxedRows === true)}
+        onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined}
         onRetry={retry}
         onOpen={(order) => { setHealthOpen(false); setOrdersOpen(true); setOpenOrder(order); }}
         onViewLog={() => { setHealthOpen(false); setSettingsSection('sync-log'); setSettingsOpen(true); }}
@@ -468,6 +486,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             <CurrencyProvider currencyCode={saleSettings.settings.currency}>
               <TaxProvider {...taxProviderProps(saleSettings.settings)}>
                 <Sale session={session} capabilities={saleSettings.capabilities} catalogue={catalogue}
+                  openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
                   outbox={outbox} drafts={drafts} onSaving={setSaving} onHeldPayment={setHeldPayment} register={register} boundRegisterId={boundRegisterId}
                   liveSale={liveSale} onHolds={setSaleHolds}
@@ -555,11 +574,15 @@ function outboxNotice({ authRequired, refused }: OutboxState): string | undefine
 function Sale({
   session, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
-  onSettingsCard, liveSale,
+  onSettingsCard, liveSale, openSaleId, onOpenSale,
 }: {
   session: Session; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
   outbox: UseOrderOutboxResult; onSaving(saving: boolean): void; onHeldPayment(held: boolean): void; register: ReturnType<typeof useRegisterSession>;
   drafts: RxCollection | null;
+  /** The draft requested from a refused order's Reopen or Resume action. */
+  openSaleId: string | null;
+  /** Clears the request once the sale starts switching to that draft. */
+  onOpenSale(): void;
   taxClasses: { id: string; label: string }[];
   boundRegisterId: string; registerReady: boolean; onTender(inProgress: boolean): void;
   /** Reports whether the sale's receipt is shown (the catalogue hides it under a full panel). */
@@ -618,9 +641,22 @@ function Sale({
   useEffect(() => onHolds({ parkedSales: parked.length, paidMinor }), [parked.length, paidMinor, onHolds]);
   // A refused switch (partly paid, payment in motion, tender) says why under the strip, like ParkedSales' resume.
   const [switchError, setSwitchError] = useState('');
-  async function switchTo(id: string | null) {
-    setSwitchError((await sale.switchSale(id)) ?? '');
-  }
+  const [openSaleError, setOpenSaleError] = useState('');
+  const switchTo = useCallback(async (id: string | null) => {
+    const refusal = await sale.switchSale(id);
+    setSwitchError(refusal ?? '');
+    if (!refusal) setOpenSaleError('');
+  }, [sale]);
+  // Whatever sale is now on screen, a line about another sale waiting in Parked no longer applies (#593 re-review S1).
+  useEffect(() => setOpenSaleError(''), [sale.order.id]);
+  useEffect(() => {
+    if (openSaleId === null) return;
+    onOpenSale();
+    void sale.switchSale(openSaleId).then(refusal => {
+      setOpenSaleError(refusal ? openSaleRefusalText(refusal) : '');
+      if (!refusal) setSwitchError('');
+    });
+  }, [openSaleId, onOpenSale, sale]);
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
   useEffect(() => onSaving(sale.saving), [sale.saving, onSaving]);
   useReportHeldPayment(sale, onHeldPayment);
@@ -823,7 +859,7 @@ function Sale({
           showCategoryNav
           showViewToggle
           // v2's filter row: the In Stock pill, on by default (TallyUI's default filters), then one pill per public facet
-          // as v2's Tag and Brand pills (1.6c); On sale and Featured need TallyUI or a ruling (CHECKLIST 1.6).
+          // as v2's Tag and Brand pills (1.6c); On sale and Featured do not apply to Vendure (CHECKLIST 1.6).
           showFilterBar
           filterChips={IN_STOCK_PILL}
           termPills={facetPills.termPills}
@@ -854,6 +890,11 @@ function Sale({
         </View>
       ) : null}
       <View testID="till-cart" dataSet={sale.stage.kind === 'receipt' ? undefined : { print: 'hide' }} className={wide ? (cartSide === 'left' ? 'w-96 border-r border-border' : 'w-96 border-l border-border') : 'flex-1'} style={onProducts ? { display: 'none' } : undefined}>
+        {openSaleError ? (
+          <View dataSet={{ print: 'hide' }}>
+            <Text testID="open-sale-error" className="px-4 py-2 text-sm text-destructive">{openSaleError}</Text>
+          </View>
+        ) : null}
         {/* A narrow tender shows the pane alone, but for pay-by-item: then the locked cart, steppers and all, sits above it.
             The pane keeps its place in the tree, since a remount records the tender afresh and so closes the Split. */}
         {stage.kind === 'tender' ? (wide ? lockedCart : (

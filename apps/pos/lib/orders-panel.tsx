@@ -21,7 +21,8 @@ export type OrdersScope = 'store' | 'till';
 export function OrdersPanel({ session, timezone, scope, onScopeChange, till, registerId, cashier, onOpen }: {
   session: Session; timezone: string;
   scope: OrdersScope; onScopeChange: (scope: OrdersScope) => void;
-  till: { orders: PosOrder[]; onRetry: (orderIds: string[]) => Promise<number>; stuck: OutboxState['stuck'] };
+  till: { orders: PosOrder[]; onRetry: (orderIds: string[]) => Promise<number>; stuck: OutboxState['stuck'];
+    onReopen?: (orderId: string, options?: { withoutCoupons: true }) => Promise<void>; onResume?: (orderId: string) => void };
   registerId: string; cashier: string;
   onOpen: (row: PosOrder | OrderHistoryRow) => void;
 }): JSX.Element {
@@ -87,6 +88,8 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
         </View> : null}
       </HStack>
       {scope === 'till' ? <OrdersList orders={till.orders} onRetry={till.onRetry} stuck={till.stuck}
+        onReopen={till.onReopen ? (order, options) => till.onReopen!(order.id, options) : undefined}
+        onResume={till.onResume ? (order) => till.onResume!(order.id) : undefined}
         formatDate={(iso) => new Date(iso).toLocaleString()} onOpen={onOpen} /> : <>
         <View dataSet={{ print: 'hide' }} className="border-b border-border px-4 py-2">
           <OrderFilterBar fields={VENDURE_ORDER_FILTER_FIELDS} value={filters} onChange={setFilters} initial={{}}
