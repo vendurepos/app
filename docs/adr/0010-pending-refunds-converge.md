@@ -54,16 +54,16 @@ Vendure 3.7.3 behaves as follows:
    - as `(+total, count 1)` at its `createdAt`;
    - as a correction `(−total, count 0)` at `tallyFailedObservedAt`.
 
-   Each entry is range-filtered and bucketed by its own instant, under the same channel, currency, register, cashier, method and timezone rules. A correction alone never adds an order to the refunded-order counts. Rounding in the v4 report is specified with the change.
+   Each entry is range-filtered and bucketed by its own instant, under the same channel, currency, register, cashier, method and timezone rules. A correction alone never adds an order to the refunded-order counts. In the v4 report, the cash rounding a marked-failed refund returned (keyed on the refund, or inferred from its order) is added at `createdAt` as before and subtracted again at `tallyFailedObservedAt`; the refund count counts originals only.
 
-   Register `sessionRefunds` counts the marked original in its own session, as before the failure. No register session gets a negative entry, and stored closures are never recomputed. An open session's figures therefore never change silently: its card-refund total and expected counts stay as they were, and the session view lists each marked-failed refund made in it as a separate line (`failedRefunds`: refund id, method, amount, observed time), never folded into an earlier figure. The negative correction is in reports only.
+   Register `sessionRefunds` counts the marked original in its own session, as before the failure. No register session gets a negative entry, and stored closures are never recomputed. An open session's figures therefore never change silently: its card-refund total and expected counts stay as they were, and the session view lists each marked-failed refund made in it as a separate line (`failedRefunds`: refund id, method, amount, observed time), never folded into an earlier figure. `failedRefunds` is shown to every caller, blind counters included: it changes no derived figure, and the cashier is the one who follows up. The negative correction is in reports only.
 
    On the order: Vendure's history entry, the "observed failed" note from (1), and the till's "· Failed" label (a failed refund is not counted in Refunded).
 4. **Lines stay refunded, money does not.**
    - In order.refund, a marked-failed Refund's lines count as refunded in quantity, discount allocation and rounding. Shipping is not counted.
    - Its total stays out of refundable money, as in Vendure's own check.
    - The admin idempotency key gains a discriminator, the number of marked-failed refunds on the payment, so a retry of the same amount gets a new Stripe key. The key does not change while that number is 0.
-   - The till key stays tied to `clientRefundId`. A replayed command returns its stored result.
+   - The till key stays tied to `clientRefundId`. A replayed command returns its stored result, and the marked-failed original keeps its `clientRefundId`, so the till retries the money with a new one (a new Stripe key).
 5. **The Stripe id survives a hand settle.** Vendure's admin `settleRefund` overwrites `transactionId`. The handler therefore stamps `metadata.stripeRefundId` on every Stripe refund it records, and both `recorded` (the handler's set of ids already in Vendure) and the reconciler read that field first. A card refund an admin settles by hand stays known by its Stripe id, so later refunds on the PaymentIntent are not refused `refund_mismatch`.
 6. **Needs attention.** A Refund still Pending after a reconcile, with `createdAt` more than 45 days ago (Stripe's documented `insufficient_funds` window, a code constant quoting this ADR), gets these once:
    - a private `ORDER_NOTE`: "Card refund {transactionId} of {amount} has been pending at Stripe for more than 45 days. Check it in Stripe. Do not pay the customer again while it is pending there."
