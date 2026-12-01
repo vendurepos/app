@@ -5691,12 +5691,14 @@ test("v2's sale shortcuts act on the demo till: Alt+F search, Alt+D discount, Al
   await page.keyboard.press('Alt+KeyF');
   await expect(search).toBeFocused();
   await page.screenshot({ path: test.info().outputPath('21a-shortcut-search-focus-vendurepos.png') });
-  await search.blur();
 
   const cart = page.getByTestId('cart');
   const mug = cart.getByTestId('cart-line-TALLY-MUG');
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
   await expect(mug).toBeVisible();
+  // The tile click took focus; put it back in the search field so Alt+D acts from inside it (app#589).
+  await search.focus();
+  await expect(search).toBeFocused();
   await page.keyboard.press('Alt+KeyD');
   const discount = cart.getByRole('group', { name: 'Order discount' });
   await expect(discount).toBeVisible();
@@ -5789,12 +5791,12 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
-  // The search field takes focus on sign-in, and a focused text field keeps every chord from the window listener (app#589): start from the page.
+  // The search field takes focus on sign-in, and a chord acts from it (app#589: TallyUI 6.5.0 listens in the capture phase).
   const search = page.getByPlaceholder('Search or scan barcode / SKU');
-  await search.blur();
 
   const sheet = page.getByTestId('shortcut-help-sheet');
   const row = (id: string) => page.getByTestId(`shortcut-help-sheet-${id}`);
+  await expect(search).toBeFocused();
   await page.keyboard.press('Alt+Slash');
   await expect(sheet).toBeVisible();
   await expect(sheet).toContainText('Keyboard shortcuts');
