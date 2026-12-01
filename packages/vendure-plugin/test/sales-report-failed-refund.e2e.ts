@@ -38,10 +38,10 @@ describe('sales reports: a failed Pending refund is a dated correction (ADR 0010
 
     const now = Date.now();
     const instant = (minutes: number) => new Date(now + minutes * MINUTE).toISOString();
-    saleAt = instant(-120);
-    const madeAt = instant(-90);
+    saleAt = instant(-1620);
+    const madeAt = instant(-1560);
     observedAt = new Date(instant(-30));
-    made = { from: instant(-100), to: instant(-80) };
+    made = { from: instant(-1570), to: instant(-1550) };
     observed = { from: instant(-40), to: instant(-20) };
     both = { from: made.from, to: instant(60) };
 
@@ -166,6 +166,7 @@ describe('sales reports: a failed Pending refund is a dated correction (ADR 0010
     expect(result.byMethod).toMatchObject([{ method: 'cash', refundsMinor: -2005, refundCount: 0 },
       { method: 'external', refundsMinor: -1000, refundCount: 0 }]);
     expect(result.byHour).toMatchObject([{ hour: observedAt.toISOString().slice(0, 13), refundsMinor: totalMinor, orderCount: 0 }]);
+    expect(observedAt.toISOString().slice(0, 10)).not.toBe(new Date(made.from).toISOString().slice(0, 10));
     expect(result.byDay).toMatchObject([{ day: observedAt.toISOString().slice(0, 10), refundsMinor: totalMinor, orderCount: 0 }]);
     const v1 = await report(1, observed);
     expect(v1.refunds).toEqual({ count: 0, totalMinor });
