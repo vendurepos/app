@@ -5696,6 +5696,9 @@ test("v2's sale shortcuts act on the demo till: Alt+F search, Alt+D discount, Al
   const mug = cart.getByTestId('cart-line-TALLY-MUG');
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
   await expect(mug).toBeVisible();
+  // The tile click took focus; put it back in the search field so Alt+D acts from inside it (app#589).
+  await search.focus();
+  await expect(search).toBeFocused();
   await page.keyboard.press('Alt+KeyD');
   const discount = cart.getByRole('group', { name: 'Order discount' });
   await expect(discount).toBeVisible();

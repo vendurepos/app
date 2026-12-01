@@ -87,6 +87,54 @@ it('keeps a 5.x till refund through the pos_refunds v1 and v2 migrations', async
   }
 });
 
+it('keeps 6.4.0 till refunds, with tax, error and duplicate, through the pos_refunds v2 migration', async () => {
+  const name = ordersDatabaseName({ url: 'http://127.0.0.1:1', channelToken: 'upgrade-refunds-v1' });
+  const seed = await createRxDatabase({
+    name, multiInstance: false, storage: wrappedValidateAjvStorage({ storage: appStorage() }),
+  });
+  const common = {
+    orderId: 'order-1', sessionId: 'session-a', registerId: 'register-1',
+    createdAt: '2026-11-28T08:00:00.000Z', updatedAt: '2026-11-28T08:01:00.000Z',
+  };
+  const envelope = {
+    id: 'command-1', type: 'order.refund', sessionId: 'session-a',
+    payload: {
+      orderId: 'order-1', totalMinor: 500, lines: [{ lineId: 'line-1', quantity: 1, amountMinor: 500 }],
+      payments: [{ method: 'cash', amountMinor: 500 }],
+    },
+  };
+  const rows = [{
+    ...common, id: 'refund-1', commandId: 'command-1', envelope, status: 'applied', duplicate: true,
+    tax: { taxMinor: 83, rates: [{ code: 'standard', ratePpm: 200000, netMinor: 417, taxMinor: 83 }] },
+    result: { totalMinor: 500, refundId: 'vendure-refund-7' },
+  }, {
+    ...common, id: 'refund-2', commandId: 'command-2', envelope: { ...envelope, id: 'command-2' }, status: 'rejected',
+    error: { code: 'refund_exceeds_paid', message: 'Too much', data: { paidMinor: 400 } },
+  }];
+  try {
+    const properties = Object.fromEntries(Object.entries(posRefundSchema.properties).filter(([key]) => key !== 'appliedSessionId'));
+    await seed.addCollections({ pos_refunds: {
+      schema: { ...posRefundSchema, version: 1, properties }, migrationStrategies: { 1: (doc: unknown) => doc },
+    } });
+    expect((await seed.pos_refunds.bulkInsert(rows)).error).toEqual([]);
+  } finally {
+    await seed.close();
+  }
+  const store = await openOrderStore(name, 'web');
+  try {
+    const refunds = store.orders.database.collections.pos_refunds;
+    expect(refunds.schema.version).toBe(2);
+    expect(await refunds.count().exec()).toBe(2);
+    for (const row of rows) {
+      const stored = withoutMeta((await refunds.findOne(row.id).exec(true)).toJSON());
+      expect(stored).toEqual(row);
+      expect(stored).not.toHaveProperty('appliedSessionId');
+    }
+  } finally {
+    await store.close();
+  }
+});
+
 it('keeps every 5.3.0 sale exactly as stored, queued and synced', async () => {
   const { fixture, store } = await reopenFixture('upgrade-5.3.0');
   try {
