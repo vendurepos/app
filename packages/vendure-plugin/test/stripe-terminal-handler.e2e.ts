@@ -627,7 +627,7 @@ it('createPayment treats an unreadable or unexpected answer as uncertain', async
 
 it("the default money precision reads Vendure's money strategy", async () => {
   const count = vi.fn().mockResolvedValue(0);
-  const query = vi.fn().mockResolvedValue([]);
+  const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'read committed' }] : []);
   const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
   const ctx = markTallyRoute(context());
   for (const moneyStrategy of [{ precision: 3 }, {}]) {
