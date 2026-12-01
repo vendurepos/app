@@ -1,6 +1,7 @@
 import { LanguageCode, Payment, PaymentMethodHandler, TransactionalConnection } from '@vendure/core';
 import type { PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
 import { In, Not } from 'typeorm';
+import { STRIPE_INTENT_LOCK_NAMESPACE } from '../service/constants';
 import { StripeRequestError, StripeTerminalClient, type StripePaymentIntent } from '../service/stripe-terminal-client';
 import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
 
@@ -15,6 +16,8 @@ const stripeTerminalArgs = {
 };
 export type StripeTerminalDeps = {
   clientFor: (secretKey: string) => StripeTerminalClient;
+  /** Waits for, then holds until the transaction ends, the lock on this PaymentIntent (#597). */
+  lockPaymentIntent: (ctx: RequestContext, paymentIntentId: string) => Promise<void>;
   /** True when a Payment other than Declined/Cancelled/Error already has this transactionId. */
   transactionIdInUse: (ctx: RequestContext, transactionId: string) => Promise<boolean>;
 };
@@ -22,6 +25,9 @@ export type StripeTerminalDeps = {
 export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>): PaymentMethodConfigOptions<typeof stripeTerminalArgs> {
   let connection: TransactionalConnection;
   const clientFor = deps?.clientFor ?? (key => new StripeTerminalClient(key));
+  const lockPaymentIntent = deps?.lockPaymentIntent ?? (async (ctx, paymentIntentId) => {
+    await connection.getRepository(ctx, Payment).query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, paymentIntentId]);
+  });
   const transactionIdInUse = deps?.transactionIdInUse ?? (async (ctx, transactionId) =>
     await connection.getRepository(ctx, Payment).count({ where: { transactionId, state: Not(In(['Declined', 'Cancelled', 'Error'])) } }) > 0);
   return {
@@ -51,6 +57,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       if (pi.amount_capturable !== amount) return decline(`PaymentIntent ${id} has ${pi.amount_capturable} capturable, expected ${amount}`);
       if (pi.currency.toLowerCase() !== order.currencyCode.toLowerCase()) return decline(`PaymentIntent ${id} has currency ${pi.currency}, expected ${order.currencyCode}`);
       if (!pi.metadata.tally_client_payment_id || pi.metadata.tally_client_payment_id !== tender.clientPaymentId) return decline(`PaymentIntent ${id} is for another payment`);
+      await lockPaymentIntent(ctx, id);
       if (await transactionIdInUse(ctx, id)) return decline(`PaymentIntent ${id} is already recorded`);
       const card = typeof pi.latest_charge === 'object' ? pi.latest_charge?.payment_method_details?.card_present : undefined;
       return { amount, state: 'Authorized', transactionId: pi.id, metadata: { ...metadata, stripe: {
@@ -110,6 +117,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         throw new Error(`refund_uncertain: Stripe refund ${refund.id} is ${refund.status}`);
       };
       try {
+        await lockPaymentIntent(ctx, payment.transactionId);
         const client = clientFor(args.secretKey);
         const list = await client.listRefunds(payment.transactionId);
         if (list.has_more) throw new Error('refund_uncertain: Stripe lists more than 100 refunds for ' + payment.transactionId);

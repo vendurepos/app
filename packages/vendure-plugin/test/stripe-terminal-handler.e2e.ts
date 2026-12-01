@@ -41,10 +41,11 @@ function fixture(...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
     else fetch.mockResolvedValueOnce(answer);
   }
   const ctx = markTallyRoute(context());
+  const lockPaymentIntent = vi.fn(async (_ctx: RequestContext, _id: string) => {});
   const transactionIdInUse = vi.fn(async (_ctx: RequestContext, _id: string) => false);
-  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch), transactionIdInUse });
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch), lockPaymentIntent, transactionIdInUse });
   return {
-    fetch, ctx, transactionIdInUse,
+    fetch, ctx, lockPaymentIntent, transactionIdInUse,
     create: (metadata: { tender: Partial<typeof tender> } = { tender }, route = ctx, orderFor = order) =>
       handler.createPayment(route, orderFor, payment.amount, args, metadata, method),
     settle: () => handler.settlePayment(ctx, order, payment, args, method),
@@ -64,6 +65,8 @@ it('createPayment authorizes a matching PaymentIntent', async () => {
   expect(await run.create()).toEqual({ amount: 1250, method: 'tally-stripe-terminal', state: 'Authorized',
     transactionId: intent.id, metadata: { tender, stripe: { paymentIntentId: intent.id, brand: 'visa', last4: '1234' } } });
   expect(run.transactionIdInUse).toHaveBeenCalledWith(run.ctx, intent.id);
+  expect(run.lockPaymentIntent.mock.calls).toEqual([[run.ctx, intent.id]]);
+  expect(run.lockPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(run.transactionIdInUse.mock.invocationCallOrder[0]);
   expect(run.fetch).toHaveBeenCalledTimes(1);
   const [url, init] = run.fetch.mock.calls[0];
   expect(decodeURIComponent(url)).toBe(`${piPath}?expand[]=latest_charge`);
@@ -73,6 +76,12 @@ it('createPayment authorizes a matching PaymentIntent', async () => {
     const result = await fixture(response({ ...intent, latest_charge })).create();
     expect(result.metadata.stripe).toStrictEqual({ paymentIntentId: intent.id });
   }
+});
+
+it('createPayment does not take the lock before Stripe verifies the PaymentIntent', async () => {
+  const run = fixture(response({ ...intent, status: 'canceled' }));
+  expect(await run.create()).toMatchObject(declined);
+  expect(run.lockPaymentIntent).not.toHaveBeenCalled();
 });
 
 it('createPayment declines off the POS route', async () => {
@@ -322,6 +331,13 @@ it("createRefund lists Stripe's refunds, then posts with the key in metadata", a
   ]);
 });
 
+it("createRefund takes the PaymentIntent lock before it lists Stripe's refunds", async () => {
+  const run = fixture(refundList(), response(refundBody('re_new', 'succeeded')));
+  await run.refund();
+  expect(run.lockPaymentIntent.mock.calls).toEqual([[run.ctx, 'pi_A123']]);
+  expect(run.lockPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(run.fetch.mock.invocationCallOrder[0]);
+});
+
 it('createRefund records a refund Stripe already made for this key', async () => {
   for (const status of ['succeeded', 'pending', 'requires_action']) {
     const run = fixture(refundList({ ...refundBody('re_existing', status), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }));
@@ -525,13 +541,20 @@ it('the default in-use check counts live Payments with the PaymentIntent id', as
   const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
   const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
   const count = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0);
-  const connection = { getRepository: () => ({ count }) };
+  const query = vi.fn().mockResolvedValue([]);
+  const connection = { getRepository: () => ({ count, query }) };
   await handler.init({ get: () => connection } as unknown as Injector);
   const ctx = markTallyRoute(context());
   const create = () => handler.createPayment(ctx, order, payment.amount, args, { tender }, method);
   expect(await create()).toMatchObject(declined);
   expect(count).toHaveBeenCalledWith({ where: { transactionId: 'pi_A123', state: Not(In(['Declined', 'Cancelled', 'Error'])) } });
   expect(await create()).toMatchObject({ state: 'Authorized' });
+  expect(query).toHaveBeenCalledTimes(2);
+  for (const index of [0, 1]) {
+    expect(query).toHaveBeenNthCalledWith(index + 1, 'SELECT pg_advisory_xact_lock($1, hashtext($2))', [0x7a14, 'pi_A123']);
+    expect(query.mock.invocationCallOrder[index]).toBeLessThan(count.mock.invocationCallOrder[index]);
+  }
+  expect(count.mock.invocationCallOrder[0]).toBeLessThan(query.mock.invocationCallOrder[1]);
 });
 
 it('settlePayment reads after a capture answer that is not the PaymentIntent', async () => {
@@ -546,7 +569,7 @@ it('createRefund throws on an unexpected refund body', async () => {
 });
 
 it('createRefund redacts the secret from a refusal it records', async () => {
-  const handler = createStripeTerminalHandler({ clientFor: () => ({
+  const handler = createStripeTerminalHandler({ lockPaymentIntent: async () => {}, clientFor: () => ({
     listRefunds: async () => ({ object: 'list', data: [], has_more: false }),
     createRefund: async () => { throw new StripeRequestError('bad ' + secret, 400, undefined, false); },
   }) as unknown as StripeTerminalClient });
