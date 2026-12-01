@@ -79,4 +79,5 @@ Vendure 3.7.3 behaves as follows:
 - While a refund is Pending, each Admin API read of the order costs one Stripe GET per payment. Settled and Failed refunds cost nothing.
 - Reports change: a pending-then-failed refund nets to zero across two dates, instead of vanishing from its first date.
 - Known gap: TallyUI counts only non-Failed refund lines as refunded (connector-vendure `refunds.ts:31`). After a failure, its form offers those units again and the plugin refuses with `quantity_exceeds`. Filed for TallyUI.
+- Known gap: the till does not render `failedRefunds` yet; the X report line goes with VP-3 (app#612).
 - Not covered: only a webhook would see a refund that fails after showing `succeeded`.
