@@ -6,7 +6,7 @@ import { In, Not } from 'typeorm';
 import { expect, it, vi } from 'vitest';
 import { markTallyRoute, withTallyRefund } from '../src/config/strategies';
 import { createStripeTerminalHandler, type StripeTerminalDeps } from '../src/config/stripe-terminal-handler';
-import { StripeRequestError, StripeTerminalClient, type FetchLike, type StripePaymentIntent } from '../src/service/stripe-terminal-client';
+import { StripeConfigurationError, StripeRequestError, StripeTerminalClient, type FetchLike, type StripePaymentIntent } from '../src/service/stripe-terminal-client';
 
 const channel = new Channel({ id: 1, code: 'default', token: 't' });
 const context = (apiType: 'custom' | 'admin' = 'custom') => new RequestContext({
@@ -620,12 +620,19 @@ it('the default lock refuses a transaction that is not READ COMMITTED', async ()
     const connection = { getRepository: () => ({ count, query, manager: { queryRunner: { isTransactionActive: true } } }) };
     await handler.init({ get: () => connection } as unknown as Injector);
     const ctx = markTallyRoute(context());
-    await expect(handler.createPayment(ctx, order, payment.amount, args, { tender }, method)).rejects.toThrow(
-      new Error(`stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is ${isolation}`));
+    expect(await handler.createPayment(ctx, order, payment.amount, args, { tender }, method)).toMatchObject({ state: 'Declined',
+      errorMessage: `payment_unverified: stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is ${isolation}` });
     expect(query).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenCalledWith('SHOW transaction_isolation');
     expect(count).not.toHaveBeenCalled();
   }
+});
+
+it('createPayment still throws an error from the lock that is not a configuration error', async () => {
+  const run = fixture(response(intent));
+  run.lockPaymentIntent.mockRejectedValueOnce(new Error('lock_boom'));
+  await expect(run.create()).rejects.toThrow('lock_boom');
+  expect(run.transactionIdInUse).not.toHaveBeenCalled();
 });
 
 it('settlePayment reads after a capture answer that is not the PaymentIntent', async () => {
@@ -654,10 +661,12 @@ it('the client refuses a key that is not a Stripe secret key', async () => {
   const fetch = vi.fn<FetchLike>();
   const expected = new Error('Stripe secret key must start with sk_ or rk_');
   for (const key of ['', 'pk_test_1', 'test']) expect(() => new StripeTerminalClient(key, fetch)).toThrow(expected);
+  expect(() => new StripeTerminalClient('pk_test_1', fetch)).toThrow(StripeConfigurationError);
   const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
   const ctx = markTallyRoute(context());
   const emptyKeyArgs = [{ name: 'secretKey', value: '' }, args[1]];
-  await expect(handler.createPayment(ctx, order, payment.amount, emptyKeyArgs, { tender }, method)).rejects.toThrow(expected);
+  expect(await handler.createPayment(ctx, order, payment.amount, emptyKeyArgs, { tender }, method)).toMatchObject(
+    { state: 'Declined', errorMessage: 'payment_unverified: Stripe secret key must start with sk_ or rk_' });
   await expect(handler.settlePayment(ctx, order, payment, emptyKeyArgs, method)).rejects.toThrow(expected);
   expect(fetch).not.toHaveBeenCalled();
 });

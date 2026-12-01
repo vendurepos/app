@@ -145,11 +145,12 @@ describe('Stripe Terminal PaymentIntent transactions', () => {
     expect(fake.createRefund.mock.calls.filter(([pi]) => pi === 'pi_Repeatable')).toHaveLength(0);
   });
 
-  it('a payment under REPEATABLE READ is refused before it is recorded', async () => {
-    await expect(connection.withTransaction(ctx, async tx => {
+  it('a payment under REPEATABLE READ is declined before it is recorded', async () => {
+    expect(await connection.withTransaction(ctx, async tx => {
       await connection.getRepository(tx, Payment).query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       return create(tx, 'pi_RepeatablePay');
-    })).rejects.toThrow(new Error('stripe_isolation_unsupported: PaymentIntent pi_RepeatablePay needs READ COMMITTED; this transaction is repeatable read'));
+    })).toMatchObject({ state: 'Declined',
+      errorMessage: 'payment_unverified: stripe_isolation_unsupported: PaymentIntent pi_RepeatablePay needs READ COMMITTED; this transaction is repeatable read' });
   });
 
   it('two identical admin refunds record one Stripe refund', async () => {

@@ -2,7 +2,7 @@ import { LanguageCode, Payment, PaymentMethodHandler, Refund, TransactionalConne
 import type { PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { STRIPE_INTENT_LOCK_NAMESPACE } from '../service/constants';
-import { StripeRequestError, StripeTerminalClient, type StripePaymentIntent } from '../service/stripe-terminal-client';
+import { StripeConfigurationError, StripeRequestError, StripeTerminalClient, type StripePaymentIntent } from '../service/stripe-terminal-client';
 import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
 
 export const TALLY_STRIPE_TERMINAL_HANDLER_CODE = 'tally-stripe-terminal';
@@ -33,7 +33,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
     if (!repository.manager.queryRunner?.isTransactionActive) throw new Error(`stripe_lock_outside_transaction: PaymentIntent ${paymentIntentId} must be locked inside a transaction`);
     // #604 review: the reads after this lock only see a concurrent commit under READ COMMITTED; any later snapshot would miss it.
     const [{ transaction_isolation: isolation }] = await repository.query('SHOW transaction_isolation');
-    if (isolation !== 'read committed') throw new Error(`stripe_isolation_unsupported: PaymentIntent ${paymentIntentId} needs READ COMMITTED; this transaction is ${isolation}`);
+    if (isolation !== 'read committed') throw new StripeConfigurationError(`stripe_isolation_unsupported: PaymentIntent ${paymentIntentId} needs READ COMMITTED; this transaction is ${isolation}`);
     await repository.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, paymentIntentId]);
   });
   const transactionIdInUse = deps?.transactionIdInUse ?? (async (ctx, transactionId) =>
@@ -59,6 +59,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       try {
         pi = await clientFor(args.secretKey).retrievePaymentIntent(id);
       } catch (error) {
+        if (error instanceof StripeConfigurationError) return decline(error.message);
         if (!(error instanceof StripeRequestError)) throw error;
         if (error.uncertain) return { amount, state: 'Error', errorMessage: 'payment_uncertain: ' + error.message, metadata };
         return decline(error.message);
@@ -67,7 +68,12 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       if (pi.amount_capturable !== amount) return decline(`PaymentIntent ${id} has ${pi.amount_capturable} capturable, expected ${amount}`);
       if (pi.currency.toLowerCase() !== order.currencyCode.toLowerCase()) return decline(`PaymentIntent ${id} has currency ${pi.currency}, expected ${order.currencyCode}`);
       if (!pi.metadata.tally_client_payment_id || pi.metadata.tally_client_payment_id !== tender.clientPaymentId) return decline(`PaymentIntent ${id} is for another payment`);
-      await lockPaymentIntent(ctx, id);
+      try {
+        await lockPaymentIntent(ctx, id);
+      } catch (error) {
+        if (error instanceof StripeConfigurationError) return decline(error.message);
+        throw error;
+      }
       if (await transactionIdInUse(ctx, id)) return decline(`PaymentIntent ${id} is already recorded`);
       const card = typeof pi.latest_charge === 'object' ? pi.latest_charge?.payment_method_details?.card_present : undefined;
       return { amount, state: 'Authorized', transactionId: pi.id, metadata: { ...metadata, stripe: {
