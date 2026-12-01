@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { ModuleRef } from '@nestjs/core';
+import { defaultConfig, ID, Injector, Logger, mergeConfig, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { getConfigurationFunction } from '@vendure/core/dist/plugin/plugin-metadata';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TallyAdminRefundResolver } from '../src/api/admin-api';
+import { tallyReconcilePendingRefundsTask } from '../src/config/pending-refund-task';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import { TallyPosPlugin } from '../src/plugin';
 import { STRIPE_INTENT_LOCK_NAMESPACE } from '../src/service/constants';
 import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
 import { StripeRequestError, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
@@ -358,5 +362,119 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       warn.mockRestore();
       reconcile.mockRestore();
     }
+  });
+
+  async function quiesce() {
+    const refunds = connection.rawConnection.getRepository(Refund);
+    for (const refund of await refunds.findBy({ state: 'Pending' })) {
+      refund.metadata = { ...refund.metadata, tallyCheckedAt: NOW.toISOString() };
+      await refunds.save(refund);
+    }
+  }
+
+  it('(s1) runs the task for Pending Stripe Terminal refunds but not cash', async () => {
+    await quiesce();
+    const ok = await cardPayment([{ transactionId: 're_task_ok' }]);
+    const fail = await cardPayment([{ transactionId: 're_task_fail' }]);
+    const cash = await cardPayment([{ transactionId: 're_task_cash' }]);
+    await connection.rawConnection.getRepository(Payment).update(cash.paymentId, { method: 'cash' });
+    await connection.rawConnection.getRepository(Refund).update(cash.ids[0], { method: 'cash' });
+    const before = await stored(cash.ids[0]);
+    answer(ok.pi, 're_task_ok', 'succeeded');
+    answer(fail.pi, 're_task_fail', 'failed');
+    const reconcile = vi.spyOn(reconciler, 'reconcilePayment');
+    try {
+      await tallyReconcilePendingRefundsTask.options.execute({ injector: new Injector(server.app.get(ModuleRef)), scheduledContext: ctx, params: { maxPayments: 5 } });
+      expect((await stored(ok.ids[0])).state).toBe('Settled');
+      expect((await stored(fail.ids[0])).state).toBe('Failed');
+      expect(await stored(cash.ids[0])).toEqual(before);
+      expect(reconcile).not.toHaveBeenCalledWith(expect.anything(), cash.paymentId);
+      expect(fake.listRefunds).not.toHaveBeenCalledWith(cash.pi);
+    } finally { reconcile.mockRestore(); }
+  });
+
+  it('(s2) selects the oldest unchecked refund, then the least recently checked', async () => {
+    await quiesce();
+    const later = await cardPayment([{ transactionId: 're_task_b', createdAt: new Date(NOW.getTime() - 86_400_000) }]);
+    const older = await cardPayment([{ transactionId: 're_task_a', createdAt: new Date(NOW.getTime() - 2 * 86_400_000) }]);
+    answer(older.pi, 're_task_a', 'succeeded');
+    answer(later.pi, 're_task_b', 'succeeded');
+    expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+    expect(fake.listRefunds.mock.calls).toEqual([[older.pi]]);
+    expect((await stored(older.ids[0])).state).toBe('Settled');
+    expect((await stored(later.ids[0])).state).toBe('Pending');
+
+    await quiesce();
+    fake.listRefunds.mockClear();
+    const recent = await cardPayment([{ transactionId: 're_task_b2', metadata: { tallyCheckedAt: new Date(NOW.getTime() - 3_600_000).toISOString() } }]);
+    const stale = await cardPayment([{ transactionId: 're_task_a2', metadata: { tallyCheckedAt: new Date(NOW.getTime() - 3 * 3_600_000).toISOString() } }]);
+    answer(stale.pi, 're_task_a2', 'succeeded');
+    answer(recent.pi, 're_task_b2', 'succeeded');
+    expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+    expect(fake.listRefunds.mock.calls).toEqual([[stale.pi]]);
+    expect((await stored(stale.ids[0])).state).toBe('Settled');
+    expect((await stored(recent.ids[0])).state).toBe('Pending');
+  });
+
+  it('(s2b) reconciles both Pending refunds on the first payment within a cap of one', async () => {
+    await quiesce();
+    const createdAt = new Date(NOW.getTime() - 86_400_000);
+    const first = await cardPayment([{ transactionId: 're_task_pair_1', createdAt }, { transactionId: 're_task_pair_2', createdAt }]);
+    const second = await cardPayment([{ transactionId: 're_task_single' }]);
+    answer(first.pi, 're_task_pair_1', 'succeeded');
+    answer(first.pi, 're_task_pair_2', 'succeeded');
+    answer(second.pi, 're_task_single', 'succeeded');
+    expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+    expect(fake.listRefunds.mock.calls).toEqual([[first.pi]]);
+    expect((await stored(first.ids[0])).state).toBe('Settled');
+    expect((await stored(first.ids[1])).state).toBe('Settled');
+    expect((await stored(second.ids[0])).state).toBe('Pending');
+  });
+
+  it('(s3) reconciles in the channel shared by the order and its payment method', async () => {
+    await quiesce();
+    const { activeChannel } = await adminClient.query(parse('query { activeChannel { defaultTaxZone { id } defaultShippingZone { id } } }'));
+    const { createChannel } = await adminClient.query(parse(`mutation Channel($input: CreateChannelInput!) {
+      createChannel(input: $input) { ... on Channel { token } ... on ErrorResult { message } }
+    }`), { input: { code: 'task-second', token: 'task-second-token', defaultLanguageCode: 'en', pricesIncludeTax: false,
+      defaultCurrencyCode: 'EUR', availableCurrencyCodes: ['EUR'], defaultTaxZoneId: activeChannel.defaultTaxZone.id,
+      defaultShippingZoneId: activeChannel.defaultShippingZone.id } });
+    expect(createChannel.token).toBe('task-second-token');
+    const code = 'stripe-terminal-ch2';
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const original = await methods.findOneByOrFail({ code: 'stripe-terminal' });
+    adminClient.setChannelToken(createChannel.token);
+    try {
+      await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+        code, enabled: true, translations: [{ languageCode: 'en', name: 'Stripe Terminal 2', description: '' }],
+        handler: { code: original.handler.code, arguments: original.handler.args },
+      } });
+    } finally { adminClient.setChannelToken(ctx.channel.token); }
+    const method = await methods.findOneOrFail({ where: { code }, relations: ['channels'] });
+    method.channels = method.channels.filter(channel => channel.token === createChannel.token);
+    expect(method.channels).toHaveLength(1);
+    await methods.save(method);
+    const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_task_ch2' }]);
+    await connection.rawConnection.getRepository(Payment).update(paymentId, { method: code });
+    await connection.rawConnection.getRepository(Refund).update(ids[0], { method: code });
+    const orders = connection.rawConnection.getRepository(Order);
+    const order = await orders.findOneOrFail({ where: { id: orderId }, relations: ['channels'] });
+    order.channels.push(method.channels[0]);
+    await orders.save(order);
+    answer(pi, 're_task_ch2', 'succeeded');
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([]);
+    await reconciler.reconcileDue(5);
+    expect((await stored(ids[0])).state).toBe('Settled');
+  });
+
+  it('(s4) keeps the default tasks and registers the refund task only once', async () => {
+    await quiesce();
+    const configure = getConfigurationFunction(TallyPosPlugin)!;
+    const config = mergeConfig(defaultConfig, {});
+    await configure(config);
+    await configure(config);
+    const ids = config.schedulerOptions.tasks.map(task => task.id);
+    expect(ids.filter(id => id === 'tally-reconcile-pending-refunds')).toHaveLength(1);
+    expect(ids).toEqual(expect.arrayContaining(['clean-sessions', 'clean-orphaned-settings-store']));
   });
 });

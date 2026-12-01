@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { HistoryEntryType } from '@vendure/common/lib/generated-types';
-import { EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, TransactionalConnection } from '@vendure/core';
+import { EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
 import { loggerCtx } from './errors';
 import { StripeTerminalClient, type StripeRefund } from './stripe-terminal-client';
@@ -22,7 +22,7 @@ export class PendingRefundReconciler {
   now: () => Date = () => new Date();
   /** Replaced in tests. */
   deadlineMs = RECONCILE_STRIPE_DEADLINE_MS;
-  constructor(private connection: TransactionalConnection, private orderService: OrderService, private historyService: HistoryService) {}
+  constructor(private connection: TransactionalConnection, private orderService: OrderService, private historyService: HistoryService, private contexts: RequestContextService) {}
 
   private warn(message: string, secretKey: string) {
     Logger.warn(secretKey ? message.replaceAll(secretKey, '[redacted]') : message, loggerCtx);
@@ -127,5 +127,45 @@ export class PendingRefundReconciler {
     const rows: ReconciledRefund[] = [];
     for (const payment of order.payments) rows.push(...await this.reconcilePayment(ctx, payment.id));
     return rows;
+  }
+
+  /** ADR 0010 decision 2 (ScheduledTask): reconciles up to maxPayments payments with Pending Stripe Terminal refunds, least recently checked first, each in a channel its order shares with its method. */
+  async reconcileDue(maxPayments: number): Promise<{ payments: number }> {
+    const methods = (await this.connection.rawConnection.getRepository(PaymentMethod).find({ relations: ['channels'] }))
+      .filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
+    if (!methods.length) return { payments: 0 };
+    const pending = (await this.connection.rawConnection.getRepository(Refund).find({
+      where: { state: 'Pending' }, relations: ['payment', 'payment.order', 'payment.order.channels'],
+    })).filter(refund => refund.payment?.order && methods.some(method => method.code === refund.payment.method));
+    pending.sort((left, right) => {
+      const leftCheck = left.metadata?.tallyCheckedAt;
+      const rightCheck = right.metadata?.tallyCheckedAt;
+      if (!!leftCheck !== !!rightCheck) return leftCheck ? 1 : -1;
+      const byCheck = leftCheck && rightCheck ? Date.parse(leftCheck) - Date.parse(rightCheck) : 0;
+      return byCheck || left.createdAt.getTime() - right.createdAt.getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+    });
+    const due = new Map<ID, Payment>();
+    for (const refund of pending) {
+      if (due.size >= maxPayments) break;
+      if (!due.has(refund.paymentId)) due.set(refund.paymentId, refund.payment);
+    }
+    let payments = 0;
+    for (const [paymentId, payment] of due) {
+      const matching = methods.filter(method => method.code === payment.method);
+      const channel = payment.order.channels.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+        .find(candidate => matching.some(method => method.channels.some(assigned => assigned.id === candidate.id)));
+      if (!channel) {
+        Logger.debug(`No shared channel for payment ${paymentId} and method ${payment.method}; skipping`, loggerCtx);
+        continue;
+      }
+      try {
+        const ctx = await this.contexts.create({ apiType: 'admin', channelOrToken: channel.token });
+        payments++;
+        await this.reconcilePayment(ctx, paymentId);
+      } catch (error) {
+        this.warn(`Could not reconcile payment ${paymentId}: ${String(error)}`, '');
+      }
+    }
+    return { payments };
   }
 }
