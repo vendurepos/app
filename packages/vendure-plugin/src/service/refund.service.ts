@@ -81,7 +81,8 @@ export class RefundService {
 
         const orderId = this.orders.decodeId(payload.orderId);
         const locked = orderId === undefined ? undefined : await this.connection.getRepository(tx, Order)
-          .createQueryBuilder('order').setLock('pessimistic_write').where('order.id = :id', { id: orderId }).getOne();
+          // ADR 0010: NO KEY UPDATE still serialises refunds of one order, but lets Vendure's admin refundOrder, which holds the PaymentIntent lock, insert rows that reference this order, so the two cannot deadlock.
+          .createQueryBuilder('order').setLock('for_no_key_update').where('order.id = :id', { id: orderId }).getOne();
         const order = locked ? await this.orderService.findOne(tx, locked.id) : undefined;
         if (!order) throw new Unstored(refuse(id, 'invalid_payload', `orderId: no order ${payload.orderId} in this channel`));
         if (payload.clientOrderId !== undefined && payload.clientOrderId !== order.customFields.tallyClientOrderId) {

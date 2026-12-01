@@ -22,6 +22,12 @@ type ReadOrder = {
 };
 type RefundCommand = Omit<OrderRefundEnvelope, 'version'> & { version: number };
 
+async function bounded<T>(work: Promise<T>, ms: number) {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`Timed out after ${ms} ms`)), ms); });
+  try { return await Promise.race([work, timeout]); } finally { clearTimeout(timer!); }
+}
+
 describe('order.refund v1', () => {
   // A non-Tally handler beside the plugin's, for (w)'s method that shares a Tally method's code.
   const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [dummyPaymentHandler] } });
@@ -1057,6 +1063,20 @@ describe('order.refund v1', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('(k1) a till refund holds the order without blocking a row that references it', async () => {
+    const session = await openSession();
+    const { order } = await sell(1);
+    const original = tallyPaymentHandler.createRefund.bind(tallyPaymentHandler);
+    const spy = vi.spyOn(tallyPaymentHandler, 'createRefund').mockImplementationOnce(async (...args) => {
+      expect(await bounded(connection.rawConnection.query('SELECT id FROM "order" WHERE id = $1 FOR KEY SHARE', [environment.decode(order.id)]), 1000)).toHaveLength(1);
+      return original(...args);
+    });
+    try {
+      expect((await post(refundFor(order, session))).status).toBe('applied');
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally { spy.mockRestore(); }
   });
 
   it('(z6) a Pending card leg before a refused leg is named as paid out', async () => {

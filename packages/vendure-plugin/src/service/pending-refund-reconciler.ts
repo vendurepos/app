@@ -55,11 +55,15 @@ export class PendingRefundReconciler {
       return await this.connection.withTransaction(ctx, async tx => {
         const refunds = this.connection.getRepository(tx, Refund);
         await refunds.query(`SET LOCAL lock_timeout = '${RECONCILE_LOCK_TIMEOUT}'`);
-        await this.connection.getRepository(tx, Order).createQueryBuilder('order').setLock('pessimistic_write')
-          .where('order.id = :id', { id: order.id }).getOne();
-        await refunds.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, payment.transactionId]);
-        const locked = await refunds.find({ where: { paymentId, state: 'Pending' }, order: { id: 'ASC' } });
-        if (!locked.length) return [];
+        // ADR 0010 decision 2: never wait on a lock here; the holder (a refund command or another reconcile) converges these refunds, and waiting could deadlock Vendure's admin refundOrder.
+        const [{ locked }] = await refunds.query('SELECT pg_try_advisory_xact_lock($1, hashtext($2)) AS locked', [STRIPE_INTENT_LOCK_NAMESPACE, payment.transactionId]);
+        if (locked !== true || !await this.connection.getRepository(tx, Order).createQueryBuilder('order').setLock('for_no_key_update')
+          .setOnLocked('skip_locked').where('order.id = :id', { id: order.id }).getOne()) {
+          Logger.debug(`Skipping pending refunds for payment ${paymentId}: ${locked === true ? 'Order row' : 'PaymentIntent lock'} is busy`, loggerCtx);
+          return pending.map(refund => ({ id: refund.id, state: 'Pending', checked: false, needsAttention: this.overdue(refund) }));
+        }
+        const current = await refunds.find({ where: { paymentId, state: 'Pending' }, order: { id: 'ASC' } });
+        if (!current.length) return [];
         let timer: ReturnType<typeof setTimeout> | undefined;
         let list;
         try {
@@ -67,6 +71,7 @@ export class PendingRefundReconciler {
             timer = setTimeout(() => reject(new Error(`reconcile_deadline: Stripe read exceeded ${this.deadlineMs} ms`)), this.deadlineMs);
           })]);
         } finally { clearTimeout(timer); }
+        if (list.has_more) throw new Error('reconcile_uncertain: Stripe lists more than 100 refunds for ' + payment.transactionId);
         return this.applyStripeList(tx, order, paymentId, list, secretKey);
       });
     } catch (error) {
@@ -114,6 +119,14 @@ export class PendingRefundReconciler {
       } else {
         this.warn(match ? `Unknown Stripe status ${match.status} for refund ${stripeId}` : `Refund ${stripeId} is missing from Stripe's refund list`, secretKey);
         checked = false;
+        const checkedAt = this.now().toISOString();
+        refund.metadata = { ...refund.metadata, tallyCheckedAt: checkedAt };
+        if (this.overdue(refund) && !refund.metadata.tallyAttentionAt) {
+          refund.metadata.tallyAttentionAt = checkedAt;
+          note = `Card refund ${stripeId} of ${money} has been pending for more than 45 days and is not in Stripe's refund list. Check it in Stripe. Do not pay the customer again until Stripe shows it failed.`;
+          this.warn(note, secretKey);
+        }
+        await refunds.save(refund);
       }
       if (note) await this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: HistoryEntryType.ORDER_NOTE, data: { note } }, false);
       rows.push({ id: refund.id, state, checked, needsAttention: state === 'Pending' && this.overdue(refund) });

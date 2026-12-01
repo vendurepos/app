@@ -197,7 +197,9 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     const warn = vi.spyOn(Logger, 'warn');
     try {
       expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id: ids[0], state: 'Pending', checked: false, needsAttention: false }]);
-      expect(await stored(ids[0])).toMatchObject({ state: 'Pending', metadata: {} });
+      const refund = await stored(ids[0]);
+      expect(refund.state).toBe('Pending');
+      expect(refund.metadata).toEqual({ tallyCheckedAt: NOW.toISOString() });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('re_gone'), expect.any(String));
     } finally { warn.mockRestore(); }
   });
@@ -209,30 +211,33 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(fake.listRefunds).not.toHaveBeenCalled();
   });
 
-  async function waitsFor(lock: 'order' | 'intent') {
+  async function skipsWhile(lock: 'order' | 'intent') {
     const { ids, paymentId, orderId, pi } = await cardPayment([{ transactionId: 're_lock' }]);
     answer(pi, 're_lock', 'succeeded');
     const entered = hold();
     const gate = hold();
+    let referenceOrder!: () => Promise<unknown>;
     const holder = connection.withTransaction(ctx, async tx => {
       const repository = connection.getRepository(tx, Order);
       if (lock === 'order') await repository.createQueryBuilder('order').setLock('pessimistic_write').where('order.id = :id', { id: orderId }).getOne();
-      else await repository.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, pi]);
+      else {
+        await repository.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, pi]);
+        referenceOrder = () => repository.query('SELECT id FROM "order" WHERE id = $1 FOR KEY SHARE', [orderId]);
+      }
       entered.release();
       await bounded(gate.entered);
     });
-    await bounded(Promise.race([entered.entered, holder]));
-    let resolved = false;
-    const work = reconciler.reconcilePayment(ctx, paymentId).then(rows => { resolved = true; return rows; });
     try {
-      await new Promise(resolve => setTimeout(resolve, 300));
-      expect(resolved).toBe(false);
+      await bounded(Promise.race([entered.entered, holder]));
+      expect(await bounded(reconciler.reconcilePayment(ctx, paymentId), 1000)).toEqual([{ id: ids[0], state: 'Pending', checked: false, needsAttention: false }]);
       expect(fake.listRefunds).not.toHaveBeenCalled();
+      expect((await stored(ids[0])).state).toBe('Pending');
+      if (lock === 'intent') expect(await bounded(referenceOrder(), 2000)).toHaveLength(1);
     } finally { gate.release(); await bounded(holder); }
-    expect(await bounded(work)).toEqual([{ id: ids[0], state: 'Settled', checked: true, needsAttention: false }]);
+    expect(await bounded(reconciler.reconcilePayment(ctx, paymentId))).toEqual([{ id: ids[0], state: 'Settled', checked: true, needsAttention: false }]);
   }
-  it('(r11) waits for the Order row', () => waitsFor('order'));
-  it('(r12) waits for the PaymentIntent advisory lock', () => waitsFor('intent'));
+  it('(r11) skips at once while the Order row is held, without calling Stripe', () => skipsWhile('order'));
+  it('(r12) skips at once while the PaymentIntent lock is held, and the holder can still reference the order', () => skipsWhile('intent'));
 
   it('(r13) refuses to run in a caller transaction', async () => {
     const { paymentId } = await cardPayment([{ transactionId: 're_nested' }]);
@@ -303,6 +308,84 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       expect(sibling.metadata).not.toHaveProperty('poisoned');
       expect(sibling.state).toBe('Pending');
     } finally { apply.mockRestore(); }
+  });
+
+  it('(r20) holds the Order row without blocking a row that references it', async () => {
+    const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_share' }]);
+    answer(pi, 're_share', 'succeeded');
+    const entered = hold();
+    const gate = hold();
+    fake.listRefunds.mockImplementationOnce(async () => {
+      entered.release();
+      await gate.entered;
+      return { object: 'list', has_more: false, data: stripe };
+    });
+    const work = reconciler.reconcilePayment(ctx, paymentId);
+    try {
+      await bounded(entered.entered);
+      expect(await bounded(connection.rawConnection.query('SELECT id FROM "order" WHERE id = $1 FOR KEY SHARE', [orderId]), 1000)).toHaveLength(1);
+    } finally { gate.release(); await bounded(work); }
+    expect(await work).toEqual([{ id: ids[0], state: 'Settled', checked: true, needsAttention: false }]);
+  });
+
+  it('(r21) gives up on a held refund row after the lock timeout', async () => {
+    const { ids, pi, paymentId } = await cardPayment([{ transactionId: 're_row' }]);
+    answer(pi, 're_row', 'succeeded');
+    const entered = hold();
+    const gate = hold();
+    const holder = connection.withTransaction(ctx, async tx => {
+      await connection.getRepository(tx, Refund).query('SELECT id FROM refund WHERE id = $1 FOR UPDATE', [ids[0]]);
+      entered.release();
+      await bounded(gate.entered, 10_000);
+    });
+    try {
+      await bounded(Promise.race([entered.entered, holder]));
+      const start = Date.now();
+      expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id: ids[0], state: 'Pending', checked: false, needsAttention: false }]);
+      expect(Date.now() - start).toBeLessThan(8000);
+    } finally { gate.release(); await bounded(holder); }
+    expect((await stored(ids[0])).state).toBe('Pending');
+  }, 15_000);
+
+  it("(r22) dates the correction at the observation, not at the refund's creation", async () => {
+    const createdAt = new Date(NOW.getTime() - 3 * 86_400_000);
+    const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_late', createdAt }]);
+    answer(pi, 're_late', 'failed', 'expired_or_canceled_card');
+    await reconciler.reconcilePayment(ctx, paymentId);
+    expect((await stored(ids[0])).metadata.tallyFailedObservedAt).toBe(NOW.toISOString());
+    const entries = await notes(orderId);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].data.note).toContain(NOW.toISOString());
+    expect(entries[0].data.note).not.toContain(createdAt.toISOString());
+  });
+
+  it('(r23) builds the admin key from the states convergence produced', async () => {
+    const { pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_s1_sib', total: 500 }]);
+    answer(pi, 're_s1_sib', 'failed');
+    handlerFake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_s1_new', payment_intent: pi, amount: 300, status: 'succeeded' });
+    const order = await server.app.get(OrderService).findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    await connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 300, order!, payment, method.handler.args, method));
+    expect(handlerFake.createRefund).toHaveBeenCalledWith(pi, 300, `tally-refund-${pi}-${paymentId}-0-300-failed1`);
+  });
+
+  it('(r24) writes one attention note for an overdue refund missing at Stripe', async () => {
+    const { ids, orderId, paymentId } = await cardPayment([{ transactionId: 're_missing_old', createdAt: new Date(NOW.getTime() - 46 * 86_400_000) }]);
+    for (let pass = 0; pass < 2; pass++) {
+      expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id: ids[0], state: 'Pending', checked: false, needsAttention: true }]);
+    }
+    expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: { note: expect.stringContaining("not in Stripe's refund list") } }]);
+    expect((await stored(ids[0])).metadata).toMatchObject({ tallyAttentionAt: NOW.toISOString(), tallyCheckedAt: NOW.toISOString() });
+  });
+
+  it("(r25) leaves refunds unchecked when Stripe's list has more pages", async () => {
+    const { ids, pi, paymentId } = await cardPayment([{ transactionId: 're_page' }]);
+    const before = await stored(ids[0]);
+    answer(pi, 're_page', 'succeeded');
+    fake.listRefunds.mockResolvedValueOnce({ object: 'list', has_more: true, data: stripe });
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id: ids[0], state: 'Pending', checked: false, needsAttention: false }]);
+    expect(await stored(ids[0])).toEqual(before);
   });
 
   it('(f1) returns both fresh states with one Stripe read for the payment', async () => {

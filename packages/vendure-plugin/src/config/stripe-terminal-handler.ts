@@ -1,5 +1,5 @@
 import { ConfigService, LanguageCode, Logger, Payment, PaymentMethodHandler, Refund, TransactionalConnection } from '@vendure/core';
-import type { Order, PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
+import type { ID, Order, PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { isMarkedFailed } from '../service/channel-refunds';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
@@ -28,7 +28,7 @@ export type StripeTerminalDeps = {
   /** The payment's Refund rows as the database holds them now; read after the PaymentIntent lock (#604). */
   recordedRefunds: (ctx: RequestContext, payment: Payment) => Promise<Array<Pick<Refund, 'transactionId' | 'state' | 'metadata'>>>;
   /** Moves the payment's Pending refunds on by Stripe's list, under the PaymentIntent lock (ADR 0010 decision 2). */
-  convergePendingRefunds: (ctx: RequestContext, order: Order, payment: Payment, list: { data: StripeRefund[] }, secretKey: string) => Promise<void>;
+  convergePendingRefunds: (ctx: RequestContext, order: Order, payment: Payment, list: { data: StripeRefund[] }, secretKey: string) => Promise<Array<{ id: ID; state: string }> | void>;
 };
 
 export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>): PaymentMethodConfigOptions<typeof stripeTerminalArgs> {
@@ -53,11 +53,12 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
   const convergePendingRefunds = deps?.convergePendingRefunds ?? (async (ctx, order, payment, list, secretKey) => {
     // ADR 0010 decision 2: convergence shares the refund's transaction; a savepoint keeps a part-done convergence out of it.
     const runner = connection.getRepository(ctx, Refund).manager.queryRunner;
-    if (!runner?.isTransactionActive) return void await reconciler.applyStripeList(ctx, order, payment.id, list, secretKey);
+    if (!runner?.isTransactionActive) return reconciler.applyStripeList(ctx, order, payment.id, list, secretKey);
     await runner.query('SAVEPOINT tally_converge');
     try {
-      await reconciler.applyStripeList(ctx, order, payment.id, list, secretKey);
+      const rows = await reconciler.applyStripeList(ctx, order, payment.id, list, secretKey);
       await runner.query('RELEASE SAVEPOINT tally_converge');
+      return rows;
     } catch (error) {
       await runner.query('ROLLBACK TO SAVEPOINT tally_converge');
       throw error;
@@ -148,12 +149,6 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
     },
     async createRefund(ctx, input, amount, order, payment, args) {
       const till = isTallyRoute(ctx) && tallyRefundOf(ctx);
-      // Use the prior non-failed total so an operator's retry of the same refund reproduces the key.
-      const refundedSoFar = (payment.refunds ?? []).reduce((sum, refund) => sum + (refund.state === 'Failed' ? 0 : refund.total), 0);
-      // ADR 0010 d4: a retry after a refund Stripe failed must not replay that failed request's key; unchanged while none has failed.
-      const failed = (payment.refunds ?? []).filter(isMarkedFailed).length;
-      const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
-        : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}${failed ? `-failed${failed}` : ''}`;
       const metadata = tallyRefundMetadata(ctx, payment) ?? {};
       const precision = moneyPrecision();
       if (precision !== 2) return { state: 'Failed', metadata: { ...metadata,
@@ -174,12 +169,21 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         const client = clientFor(args.secretKey);
         const list = await client.listRefunds(payment.transactionId);
         if (list.has_more) throw new Error('refund_uncertain: Stripe lists more than 100 refunds for ' + payment.transactionId);
+        let converged: Array<{ id: ID; state: string }> | void = undefined;
         try {
-          await convergePendingRefunds(ctx, order, payment, list, args.secretKey);
+          converged = await convergePendingRefunds(ctx, order, payment, list, args.secretKey);
         } catch (error) {
           const message = (error instanceof Error ? error.message : String(error)).replaceAll(args.secretKey, '[redacted]');
           Logger.warn(`Could not converge Pending refunds on ${payment.transactionId}: ${message}`, loggerCtx);
         }
+        // ADR 0010 d4: the key reads the states convergence just produced, so a retry after a sibling is observed failed reproduces it.
+        const now = new Map((converged ?? []).map(row => [String(row.id), row.state]));
+        const current = (payment.refunds ?? []).map(refund => ({ refund, state: now.get(String(refund.id)) ?? refund.state }));
+        // Use the prior non-failed total so an operator's retry of the same refund reproduces the key.
+        const refundedSoFar = current.reduce((sum, { refund, state }) => sum + (state === 'Failed' ? 0 : refund.total), 0);
+        const failed = current.filter(({ refund, state }) => isMarkedFailed(refund) || (state === 'Failed' && now.has(String(refund.id)))).length;
+        const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
+          : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}${failed ? `-failed${failed}` : ''}`;
         const recorded = new Set((await recordedRefunds(ctx, payment)).filter(refund => refund.state !== 'Failed').map(refund => refund.metadata?.stripeRefundId ?? refund.transactionId));
         const live = list.data.filter(refund => refund.status !== 'failed' && refund.status !== 'canceled');
         const match = live.find(refund => refund.metadata?.tally_refund_key === key && refund.amount === amount);
