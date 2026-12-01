@@ -24,8 +24,8 @@ export class StripeTerminalClient {
     return this.request('GET', `/payment_intents/${encodeURIComponent(id)}?expand[]=latest_charge`);
   }
 
-  capturePaymentIntent(id: string, idempotencyKey: string): Promise<StripePaymentIntent> {
-    return this.request('POST', `/payment_intents/${encodeURIComponent(id)}/capture?expand[]=latest_charge`, idempotencyKey);
+  capturePaymentIntent(id: string, amountToCapture: number, idempotencyKey: string): Promise<StripePaymentIntent> {
+    return this.request('POST', `/payment_intents/${encodeURIComponent(id)}/capture?expand[]=latest_charge`, idempotencyKey, { amount_to_capture: String(amountToCapture) });
   }
 
   cancelPaymentIntent(id: string, idempotencyKey: string): Promise<StripePaymentIntent> {
