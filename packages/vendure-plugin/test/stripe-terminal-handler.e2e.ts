@@ -49,7 +49,7 @@ function fixture(...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
       handler.createPayment(route, orderFor, payment.amount, args, metadata, method),
     settle: () => handler.settlePayment(ctx, order, payment, args, method),
     cancel: () => handler.cancelPayment(ctx, order, payment, args, method),
-    refund: (route = ctx, paymentFor = payment) => handler.createRefund(route, { paymentId: paymentFor.id }, 450, order, paymentFor, args, method),
+    refund: (route = ctx, paymentFor = payment, amount = 450) => handler.createRefund(route, { paymentId: paymentFor.id }, amount, order, paymentFor, args, method),
   };
 }
 
@@ -332,18 +332,18 @@ it('createRefund records a refund Stripe already made for this key', async () =>
   }
 });
 
-it('createRefund refuses when Stripe has refunded more than Vendure records', async () => {
-  for (const key of ['tally-refund-pi_A123-37-0-450', 'another-key']) {
-    const run = fixture(refundList({ ...refundBody('re_existing', 'succeeded'), amount: 300, metadata: { tally_refund_key: key } }));
+it('createRefund refuses when Stripe holds a refund Vendure has not recorded', async () => {
+  for (const [key, amount] of [['tally-refund-pi_A123-37-0-450', 300], ['another-key', 300], ['another-key', 450]] as const) {
+    const run = fixture(refundList({ ...refundBody('re_existing', 'succeeded'), amount, metadata: { tally_refund_key: key } }));
     expect(await run.refund(context('admin'))).toEqual({ state: 'Failed', metadata: {
-      stripeRefundError: 'refund_mismatch: Stripe has refunded 300, Vendure records 0; reconcile in Stripe before refunding' } });
+      stripeRefundError: `refund_mismatch: Stripe refund re_existing for ${amount} is not recorded in Vendure; reconcile in Stripe before refunding` } });
     expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
   }
 });
 
 it("createRefund posts when Stripe's refunds match Vendure's", async () => {
   const key = 'tally-refund-pi_A123-37-300-450';
-  const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Settled' }] });
+  const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Settled', transactionId: 're_old' }] });
   const run = fixture(refundList({ ...refundBody('re_old', 'succeeded'), amount: 300 }), response(refundBody('re_new', 'succeeded')));
   expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Settled', transactionId: 're_new', metadata: { stripeRefundStatus: 'succeeded' } });
   expect(run.fetch.mock.calls).toEqual([
@@ -354,17 +354,43 @@ it("createRefund posts when Stripe's refunds match Vendure's", async () => {
 });
 
 it('createRefund does not count failed or canceled Stripe refunds', async () => {
-  const run = fixture(refundList({ ...refundBody('re_failed', 'failed'), amount: 300 }, { ...refundBody('re_canceled', 'canceled'), amount: 300 }),
+  const run = fixture(refundList({ ...refundBody('re_failed', 'failed'), amount: 300 }, { ...refundBody('re_canceled', 'canceled'), amount: 300 },
+    { ...refundBody('re_failed_key', 'failed'), metadata: { tally_refund_key: 'tally-refund-pi_A123-37-0-450' } }),
     response(refundBody('re_new', 'succeeded')));
   expect(await run.refund(context('admin'))).toMatchObject({ state: 'Settled', transactionId: 're_new' });
   expect(run.fetch.mock.calls[1]).toMatchObject([`${base}/refunds`, { method: 'POST' }]);
 });
 
 it('createRefund posts when Stripe has refunded less than Vendure records', async () => {
-  const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Settled' }] });
+  const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Settled', transactionId: 're_old' }] });
   const run = fixture(refundList({ ...refundBody('re_old', 'succeeded'), amount: 100 }), response(refundBody('re_new', 'succeeded')));
   expect(await run.refund(context('admin'), paymentFor)).toMatchObject({ state: 'Settled', transactionId: 're_new' });
   expect(run.fetch.mock.calls[1]).toMatchObject([`${base}/refunds`, { method: 'POST' }]);
+});
+
+it('createRefund refuses a lost refund that a failed pending refund hides', async () => {
+  const paymentFor = new Payment({ ...payment, refunds: [{ total: 400, state: 'Settled', transactionId: 're_pending' }] });
+  const run = fixture(refundList({ ...refundBody('re_pending', 'failed'), amount: 400 },
+    { ...refundBody('re_lost', 'succeeded'), amount: 300, metadata: { tally_refund_key: 'tally-refund-pi_A123-37-400-300' } }));
+  expect(await run.refund(context('admin'), paymentFor, 250)).toEqual({ state: 'Failed', metadata: {
+    stripeRefundError: 'refund_mismatch: Stripe refund re_lost for 300 is not recorded in Vendure; reconcile in Stripe before refunding' } });
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+});
+
+it('createRefund refuses when two live Stripe refunds are not both recorded', async () => {
+  const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Settled', transactionId: 're_a' }] });
+  const run = fixture(refundList({ ...refundBody('re_a', 'succeeded'), amount: 200 }, { ...refundBody('re_b', 'succeeded'), amount: 200 }));
+  expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
+    stripeRefundError: 'refund_mismatch: Stripe refund re_b for 200 is not recorded in Vendure; reconcile in Stripe before refunding' } });
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+});
+
+it("createRefund does not treat a Failed Vendure refund as recording Stripe's", async () => {
+  const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Failed', transactionId: 're_x' }] });
+  const run = fixture(refundList({ ...refundBody('re_x', 'succeeded'), amount: 300 }));
+  expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
+    stripeRefundError: 'refund_mismatch: Stripe refund re_x for 300 is not recorded in Vendure; reconcile in Stripe before refunding' } });
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
 });
 
 it("createRefund throws without posting when Stripe's list is uncertain", async () => {
@@ -401,8 +427,13 @@ it('the client lists refunds for a PaymentIntent', async () => {
 });
 
 it('the client treats an unexpected refund list as uncertain', async () => {
+  const body = { ...refundBody('re_1', 'succeeded') };
+  const { amount, ...noAmount } = body;
+  const { id, ...noId } = body;
+  const { status, ...noStatus } = body;
   for (const answer of [response({}), response({ object: 'list', data: {}, has_more: false }), response({ object: 'list', data: [], has_more: 'no' }),
-    refundList({ ...refundBody('re_other', 'succeeded'), payment_intent: 'pi_Other' })]) {
+    refundList({ ...refundBody('re_other', 'succeeded'), payment_intent: 'pi_Other' }), refundList({ ...body, object: 'charge' }),
+    refundList(noAmount), refundList({ ...body, amount: '450' }), refundList(noId), refundList(noStatus)]) {
     const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(answer);
     await expect(new StripeTerminalClient(secret, fetch).listRefunds('pi_A123')).rejects.toMatchObject({
       message: 'Stripe answered 200 with an unexpected body', uncertain: true });

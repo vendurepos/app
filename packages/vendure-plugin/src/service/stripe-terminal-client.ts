@@ -38,7 +38,8 @@ export class StripeTerminalClient {
   listRefunds(paymentIntentId: string): Promise<{ object: 'list'; data: StripeRefund[]; has_more: boolean }> {
     return this.request('GET', `/refunds?payment_intent=${encodeURIComponent(paymentIntentId)}&limit=100`, body =>
       body?.object === 'list' && Array.isArray(body.data) && typeof body.has_more === 'boolean' &&
-      body.data.every(refund => refund?.object === 'refund' && refund.payment_intent === paymentIntentId));
+      body.data.every(refund => refund?.object === 'refund' && refund.payment_intent === paymentIntentId &&
+        typeof refund.id === 'string' && typeof refund.status === 'string' && Number.isInteger(refund.amount)));
   }
 
   createRefund(paymentIntentId: string, amount: number, idempotencyKey?: string): Promise<StripeRefund> {
