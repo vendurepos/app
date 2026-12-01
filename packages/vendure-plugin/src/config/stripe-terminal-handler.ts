@@ -1,5 +1,4 @@
-import { ConfigService } from '@vendure/core';
-import { LanguageCode, Payment, PaymentMethodHandler, TransactionalConnection } from '@vendure/core';
+import { ConfigService, LanguageCode, Payment, PaymentMethodHandler, TransactionalConnection } from '@vendure/core';
 import type { PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { STRIPE_INTENT_LOCK_NAMESPACE } from '../service/constants';

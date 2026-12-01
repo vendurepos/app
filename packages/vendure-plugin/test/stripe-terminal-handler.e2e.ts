@@ -95,12 +95,14 @@ it('createPayment declines off the POS route', async () => {
 });
 
 it("createPayment declines every payment when Vendure's money precision is not 2", async () => {
-  const run = fixture();
-  run.moneyPrecision.mockReturnValue(3);
-  expect(await run.create()).toMatchObject({ amount: payment.amount, state: 'Declined', metadata: { tender },
-    errorMessage: "payment_unverified: Stripe Terminal needs Vendure's money precision of 2; this server uses 3" });
-  expect(run.fetch).not.toHaveBeenCalled();
-  expect(run.lockPaymentIntent).not.toHaveBeenCalled();
+  for (const precision of [0, 1, 3]) {
+    const run = fixture();
+    run.moneyPrecision.mockReturnValue(precision);
+    expect(await run.create()).toMatchObject({ amount: payment.amount, state: 'Declined', metadata: { tender },
+      errorMessage: `payment_unverified: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}` });
+    expect(run.fetch).not.toHaveBeenCalled();
+    expect(run.lockPaymentIntent).not.toHaveBeenCalled();
+  }
 });
 
 it('an off-route payment is declined before the money precision is read', async () => {
