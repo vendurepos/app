@@ -653,7 +653,7 @@ it('createRefund throws on an unexpected refund body', async () => {
 });
 
 it('createRefund redacts the secret from a refusal it records', async () => {
-  const handler = createStripeTerminalHandler({ lockPaymentIntent: async () => {}, clientFor: () => ({
+  const handler = createStripeTerminalHandler({ moneyPrecision: () => 2, lockPaymentIntent: async () => {}, clientFor: () => ({
     listRefunds: async () => ({ object: 'list', data: [], has_more: false }),
     createRefund: async () => { throw new StripeRequestError('bad ' + secret, 400, undefined, false); },
   }) as unknown as StripeTerminalClient });
