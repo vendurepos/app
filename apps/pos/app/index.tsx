@@ -851,7 +851,7 @@ function Sale({
           showCategoryNav
           showViewToggle
           // v2's filter row: the In Stock pill, on by default (TallyUI's default filters), then one pill per public facet
-          // as v2's Tag and Brand pills (1.6c); On sale and Featured need TallyUI or a ruling (CHECKLIST 1.6).
+          // as v2's Tag and Brand pills (1.6c); On sale and Featured do not apply to Vendure (CHECKLIST 1.6).
           showFilterBar
           filterChips={IN_STOCK_PILL}
           termPills={facetPills.termPills}
