@@ -1,0 +1,447 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Channel, CurrencyCode, Order, Payment, PaymentMethod, RequestContext } from '@vendure/core';
+import type { Injector } from '@vendure/core';
+import { In, Not } from 'typeorm';
+import { expect, it, vi } from 'vitest';
+import { markTallyRoute, withTallyRefund } from '../src/config/strategies';
+import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import { StripeRequestError, StripeTerminalClient, type FetchLike, type StripePaymentIntent } from '../src/service/stripe-terminal-client';
+
+const channel = new Channel({ id: 1, code: 'default', token: 't' });
+const context = (apiType: 'custom' | 'admin' = 'custom') => new RequestContext({
+  apiType, isAuthorized: true, authorizedAsOwnerOnly: false, channel,
+});
+const order = new Order({ currencyCode: CurrencyCode.USD });
+const method = new PaymentMethod();
+const secret = 'sk_test_terminal';
+const args = [{ name: 'secretKey', value: secret }, { name: 'locationId', value: 'tml_demo' }];
+const tender = { reference: 'pi_A123', clientPaymentId: 'till-123', amountMinor: 1250, method: 'external' };
+const payment = new Payment({ id: 37, transactionId: tender.reference, amount: 1250 });
+payment.metadata = { tender };
+const intent: StripePaymentIntent = {
+  object: 'payment_intent',
+  id: tender.reference, amount: 1250, amount_capturable: 1250, amount_received: 0, status: 'requires_capture',
+  currency: 'usd', metadata: { tally_client_payment_id: tender.clientPaymentId },
+  latest_charge: { payment_method_details: { card_present: { brand: 'visa', last4: '1234' } } },
+};
+const captured = { ...intent, status: 'succeeded', amount_received: payment.amount };
+const till = { clientRefundId: 'refund-abc', registerId: 'reg', sessionId: 'session', cashierRef: 'cashier',
+  destination: 'original_method' as const, lines: [{ orderLineId: '14', quantity: 1 }], cashRoundingMinor: -1 };
+const response = (body: unknown, status = 200) => ({ status, json: async () => body });
+const refundBody = (id: string, status: string) => ({ object: 'refund', payment_intent: 'pi_A123', id, amount: 450, status });
+const refusal = (status: number) => response({ error: { message: `refused ${status}`, code: 'test_error' } }, status);
+const uncertain = [new Error('connection lost'), refusal(409), refusal(429), refusal(500)];
+
+function fixture(...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
+  const fetch = vi.fn<FetchLike>();
+  for (const answer of answers) {
+    if (answer instanceof Error) fetch.mockRejectedValueOnce(answer);
+    else fetch.mockResolvedValueOnce(answer);
+  }
+  const ctx = markTallyRoute(context());
+  const transactionIdInUse = vi.fn(async (_ctx: RequestContext, _id: string) => false);
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch), transactionIdInUse });
+  return {
+    fetch, ctx, transactionIdInUse,
+    create: (metadata: { tender: Partial<typeof tender> } = { tender }, route = ctx, orderFor = order) =>
+      handler.createPayment(route, orderFor, payment.amount, args, metadata, method),
+    settle: () => handler.settlePayment(ctx, order, payment, args, method),
+    cancel: () => handler.cancelPayment(ctx, order, payment, args, method),
+    refund: (route = ctx, paymentFor = payment) => handler.createRefund(route, { paymentId: paymentFor.id }, 450, order, paymentFor, args, method),
+  };
+}
+
+const base = 'https://api.stripe.com/v1';
+const piPath = `${base}/payment_intents/${intent.id}`;
+const headers = { Authorization: `Bearer ${secret}`, 'Stripe-Version': '2024-06-20' };
+const postHeaders = { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' };
+const declined = { amount: payment.amount, state: 'Declined', errorMessage: expect.stringMatching(/^payment_unverified: /) };
+
+it('createPayment authorizes a matching PaymentIntent', async () => {
+  const run = fixture(response(intent));
+  expect(await run.create()).toEqual({ amount: 1250, method: 'tally-stripe-terminal', state: 'Authorized',
+    transactionId: intent.id, metadata: { tender, stripe: { paymentIntentId: intent.id, brand: 'visa', last4: '1234' } } });
+  expect(run.transactionIdInUse).toHaveBeenCalledWith(run.ctx, intent.id);
+  expect(run.fetch).toHaveBeenCalledTimes(1);
+  const [url, init] = run.fetch.mock.calls[0];
+  expect(decodeURIComponent(url)).toBe(`${piPath}?expand[]=latest_charge`);
+  expect(init).toEqual({ method: 'GET', headers, body: undefined });
+
+  for (const latest_charge of [null, 'ch_1', { payment_method_details: { card_present: { brand: null } } }]) {
+    const result = await fixture(response({ ...intent, latest_charge })).create();
+    expect(result.metadata.stripe).toStrictEqual({ paymentIntentId: intent.id });
+  }
+});
+
+it('createPayment declines off the POS route', async () => {
+  for (const ctx of [context(), markTallyRoute(context('admin'))]) {
+    const run = fixture();
+    expect(await run.create({ tender }, ctx)).toMatchObject({ amount: 1250, state: 'Declined', metadata: { tender },
+      errorMessage: 'Stripe Terminal tender is only available to the POS route' });
+    expect(run.fetch).not.toHaveBeenCalled();
+  }
+});
+
+it("createPayment declines a currency whose minor unit differs from Vendure's", async () => {
+  for (const currencyCode of [CurrencyCode.JPY, CurrencyCode.KWD]) {
+    const run = fixture();
+    expect(await run.create({ tender }, run.ctx, new Order({ currencyCode }))).toMatchObject({ ...declined,
+      errorMessage: `payment_unverified: Stripe Terminal cannot take ${currencyCode}: its minor unit differs from Vendure's` });
+    expect(run.fetch).not.toHaveBeenCalled();
+  }
+});
+
+it('createPayment declines a missing or malformed PaymentIntent id', async () => {
+  const run = fixture();
+  for (const reference of [undefined, '', 'pi_', 'pi_abc/../x', 'ch_123', 'pi_' + 'a'.repeat(256)]) {
+    expect(await run.create({ tender: { ...tender, reference } })).toMatchObject({ ...declined,
+      errorMessage: 'payment_unverified: no Stripe PaymentIntent id on the payment' });
+  }
+  expect(run.fetch).not.toHaveBeenCalled();
+});
+
+it('createPayment declines a PaymentIntent that is not awaiting capture', async () => {
+  for (const status of ['succeeded', 'canceled', 'requires_payment_method']) {
+    expect(await fixture(response({ ...intent, status })).create()).toMatchObject({ ...declined,
+      errorMessage: `payment_unverified: PaymentIntent ${intent.id} is ${status}` });
+  }
+});
+
+it('createPayment declines an amount mismatch', async () => {
+  expect(await fixture(response({ ...intent, amount_capturable: 1249 })).create()).toMatchObject(declined);
+});
+
+it('createPayment compares currency case-insensitively and declines a mismatch', async () => {
+  expect((await fixture(response(intent)).create()).state).toBe('Authorized');
+  expect(await fixture(response({ ...intent, currency: 'eur' })).create()).toMatchObject(declined);
+});
+
+it('createPayment declines a PaymentIntent made for another payment', async () => {
+  for (const metadata of [{}, { tally_client_payment_id: 'another' }]) {
+    expect(await fixture(response({ ...intent, metadata })).create()).toMatchObject(declined);
+  }
+});
+
+it('createPayment declines a PaymentIntent already recorded', async () => {
+  const run = fixture(response(intent));
+  run.transactionIdInUse.mockResolvedValue(true);
+  expect(await run.create()).toMatchObject(declined);
+  expect(run.fetch).toHaveBeenCalledTimes(1);
+});
+
+it('createPayment separates a definite Stripe refusal from an uncertain one', async () => {
+  expect(await fixture(refusal(404)).create()).toMatchObject({ ...declined, errorMessage: 'payment_unverified: refused 404' });
+  for (const answer of uncertain) {
+    expect(await fixture(answer).create()).toMatchObject({ amount: 1250, metadata: { tender }, state: 'Error',
+      errorMessage: expect.stringMatching(/^payment_uncertain: /) });
+  }
+});
+
+it('settlePayment captures once with an idempotency key per payment', async () => {
+  const run = fixture(response(captured));
+  expect(await run.settle()).toEqual({ success: true });
+  expect(run.fetch).toHaveBeenCalledTimes(1);
+  const [url, init] = run.fetch.mock.calls[0];
+  expect(decodeURIComponent(url)).toBe(`${piPath}/capture?expand[]=latest_charge`);
+  expect(init).toEqual({ method: 'POST', headers: { ...postHeaders, 'Idempotency-Key': 'tally-capture-pi_A123-37' }, body: 'amount_to_capture=1250' });
+});
+
+it('settlePayment counts a capture the read shows for the full amount', async () => {
+  const run = fixture(refusal(400), response(captured));
+  expect(await run.settle()).toEqual({ success: true });
+  expect(run.fetch).toHaveBeenCalledTimes(2);
+  const [url, init] = run.fetch.mock.calls[1];
+  expect(decodeURIComponent(url)).toBe(`${piPath}?expand[]=latest_charge`);
+  expect(init.method).toBe('GET');
+});
+
+it('settlePayment reports a definite capture failure', async () => {
+  for (const replay of [response(intent), response({ ...captured, amount_received: 1249 }), response({ ...intent, status: 'canceled' })]) {
+    const run = fixture(refusal(400), replay);
+    expect(await run.settle()).toEqual({ success: false, state: 'Error', errorMessage: 'capture_failed: refused 400',
+      metadata: { stripeCapture: 'failed' } });
+    expect(run.fetch).toHaveBeenCalledTimes(2);
+  }
+});
+
+it('settlePayment stays authorized when the read after a refusal fails', async () => {
+  const run = fixture(refusal(400), new Error('offline'));
+  expect(await run.settle()).toEqual({ success: false, state: 'Authorized', errorMessage: 'capture_uncertain: refused 400',
+    metadata: { stripeCapture: 'uncertain' } });
+  expect(run.fetch).toHaveBeenCalledTimes(2);
+});
+
+it('settlePayment resolves an uncertain capture by reading the PaymentIntent', async () => {
+  const unresolved = { success: false, state: 'Authorized', metadata: { stripeCapture: 'uncertain' }, errorMessage: expect.stringMatching(/^capture_uncertain: /) };
+  for (const answer of uncertain) {
+    for (const [read, expected] of [
+      [response(captured), { success: true }], [response(intent), unresolved], [new Error('offline'), unresolved],
+      [response({ ...intent, status: 'canceled' }), { success: false, state: 'Error', metadata: { stripeCapture: 'failed' }, errorMessage: expect.stringMatching(/^capture_failed: /) }],
+    ] as const) {
+      const run = fixture(answer, read);
+      expect(await run.settle()).toEqual(expected);
+      expect(run.fetch.mock.calls.map(([url, init]) => [init.method, decodeURIComponent(url)])).toEqual([
+        ['POST', `${piPath}/capture?expand[]=latest_charge`], ['GET', `${piPath}?expand[]=latest_charge`],
+      ]);
+    }
+  }
+});
+
+it('settlePayment treats an unreadable capture answer as uncertain', async () => {
+  const unreadable = { status: 200, json: async () => { throw new TypeError('terminated ' + secret); } };
+  const capture = fixture(unreadable, new Error('offline'));
+  expect(await capture.settle()).toEqual({ success: false, state: 'Authorized', metadata: { stripeCapture: 'uncertain' },
+    errorMessage: expect.stringMatching(/^capture_uncertain: /) });
+  expect(capture.fetch).toHaveBeenCalledTimes(2);
+
+  const cancel = fixture(unreadable, new Error('offline'));
+  expect(await cancel.cancel()).toEqual({ success: false, state: 'Authorized', errorMessage: expect.stringMatching(/^cancel_uncertain: /) });
+  expect(cancel.fetch).toHaveBeenCalledTimes(2);
+
+  const client = new StripeTerminalClient(secret, async () => unreadable);
+  const answer = client.capturePaymentIntent(intent.id, 1250, 'key');
+  await expect(answer).rejects.toBeInstanceOf(StripeRequestError);
+  await expect(answer).rejects.toMatchObject({ status: 200, code: undefined, uncertain: true, message: expect.not.stringContaining(secret) });
+});
+
+it('settlePayment reports a partial capture as failed', async () => {
+  for (const pi of [{ ...captured, amount_received: 740 }, { ...captured, status: 'processing' }]) {
+    const run = fixture(response(pi));
+    expect(await run.settle()).toEqual({ success: false, state: 'Error', metadata: { stripeCapture: 'failed' },
+      errorMessage: `capture_failed: PaymentIntent ${intent.id} is ${pi.status}, received ${pi.amount_received} of 1250` });
+    expect(run.fetch).toHaveBeenCalledTimes(1);
+  }
+});
+
+it('cancelPayment releases the hold', async () => {
+  const run = fixture(response({ ...intent, status: 'canceled' }));
+  expect(await run.cancel()).toEqual({ success: true });
+  expect(run.fetch.mock.calls).toEqual([[`${piPath}/cancel`, { method: 'POST', body: '',
+    headers: { ...postHeaders, 'Idempotency-Key': 'tally-cancel-pi_A123-37' } }]]);
+});
+
+const alreadyCaptured = { success: false, state: 'Error', errorMessage: `cancel_refused: PaymentIntent ${intent.id} was captured; refund it instead` };
+it('cancelPayment never reports a captured PaymentIntent as released', async () => {
+  const failed = { success: false, state: 'Authorized', errorMessage: 'cancel_failed: refused 400' };
+  for (const [replay, expected] of [
+    [response({ ...intent, status: 'canceled' }), { success: true }], [response(captured), alreadyCaptured],
+    [response(intent), failed], [new Error('offline'), failed],
+  ] as const) {
+    const run = fixture(refusal(400), replay);
+    expect(await run.cancel()).toEqual(expected);
+    expect(run.fetch).toHaveBeenCalledTimes(2);
+    const [url, init] = run.fetch.mock.calls[1];
+    expect(decodeURIComponent(url)).toBe(`${piPath}?expand[]=latest_charge`);
+    expect(init.method).toBe('GET');
+  }
+});
+
+it('cancelPayment resolves an uncertain cancel by reading the PaymentIntent', async () => {
+  const unresolved = { success: false, state: 'Authorized', errorMessage: expect.stringMatching(/^cancel_uncertain: /) };
+  for (const answer of uncertain) {
+    for (const [read, expected] of [
+      [response({ ...intent, status: 'canceled' }), { success: true }], [response(captured), alreadyCaptured],
+      [response(intent), unresolved], [new Error('offline'), unresolved],
+    ] as const) {
+      const run = fixture(answer, read);
+      expect(await run.cancel()).toEqual(expected);
+      expect(run.fetch.mock.calls.map(([url, init]) => [init.method, decodeURIComponent(url)])).toEqual([
+        ['POST', `${piPath}/cancel`], ['GET', `${piPath}?expand[]=latest_charge`],
+      ]);
+    }
+  }
+});
+
+it('cancelPayment reads a 2xx answer that is not canceled', async () => {
+  for (const status of ['succeeded', 'requires_capture', 'processing']) {
+    const run = fixture(response({ ...intent, status }));
+    expect(await run.cancel()).toEqual(status === 'succeeded' ? alreadyCaptured : { success: false, state: 'Authorized',
+      errorMessage: `cancel_failed: PaymentIntent ${intent.id} is ${status}` });
+    expect(run.fetch).toHaveBeenCalledTimes(1);
+  }
+});
+
+it('createRefund refunds the PaymentIntent for the amount', async () => {
+  for (const status of ['succeeded', 'pending']) {
+    const run = fixture(response(refundBody('re_123', status)));
+    withTallyRefund(run.ctx, till);
+    expect(await run.refund()).toMatchObject({ state: 'Settled', transactionId: 're_123', metadata: { stripeRefundStatus: status } });
+    expect(run.fetch.mock.calls).toEqual([[`${base}/refunds`, { method: 'POST', body: 'payment_intent=pi_A123&amount=450',
+      headers: { ...postHeaders, 'Idempotency-Key': 'tally-refund-refund-abc-pi_A123-37' } }]]);
+  }
+  const run = fixture(response(refundBody('re_124', 'pending')));
+  expect(await run.refund()).toEqual({ state: 'Settled', transactionId: 're_124', metadata: { stripeRefundStatus: 'pending' } });
+  expect(run.fetch.mock.calls[0][1].headers['Idempotency-Key']).toBe('tally-refund-pi_A123-37-0-450');
+});
+
+it('createRefund keys an admin refund by the amount already refunded', async () => {
+  const paymentFor = new Payment({ ...payment, refunds: [{ total: 300, state: 'Settled' }, { total: 200, state: 'Failed' }] });
+  for (const route of [context('admin'), withTallyRefund(context('admin'), till)]) {
+    const run = fixture(response(refundBody('re_123', 'succeeded')));
+    expect(await run.refund(route, paymentFor)).toEqual({ state: 'Settled', transactionId: 're_123', metadata: { stripeRefundStatus: 'succeeded' } });
+    expect(run.fetch.mock.calls[0][1].headers['Idempotency-Key']).toBe('tally-refund-pi_A123-37-300-450');
+  }
+});
+
+it('createRefund fails on a definite Stripe refusal', async () => {
+  for (const [answer, message] of [[refusal(400), 'refused 400'], [response(refundBody('re_123', 'failed')), 'failed'],
+    [response(refundBody('re_123', 'canceled')), 'canceled']] as const) {
+    expect(await fixture(answer).refund()).toEqual({ state: 'Failed', metadata: { stripeRefundError: message } });
+  }
+});
+
+it('createRefund throws when Stripe may have refunded', async () => {
+  for (const answer of [...uncertain, new Error(`connection lost: ${secret}`), response(refundBody('re_123', 'requires_action'))]) {
+    const refund = fixture(answer).refund();
+    await expect(refund).rejects.toThrow(/^refund_uncertain: /);
+    await expect(refund).rejects.toMatchObject({ message: expect.not.stringContaining(secret) });
+  }
+});
+
+it('createRefund carries the till refund metadata', async () => {
+  const run = fixture(response(refundBody('re_123', 'succeeded')), refusal(400));
+  withTallyRefund(run.ctx, till);
+  const metadata = { tallyClientRefundId: 'refund-abc', tallyRegisterId: 'reg', tallySessionId: 'session',
+    tallyCashierRef: 'cashier', tallyDestination: 'original_method', tallyMethod: 'external',
+    tallyLines: [{ orderLineId: '14', quantity: 1 }], tallyCashRoundingMinor: -1 };
+  expect(await run.refund()).toEqual({ state: 'Settled', transactionId: 're_123', metadata: { ...metadata, stripeRefundStatus: 'succeeded' } });
+  expect(await run.refund()).toEqual({ state: 'Failed', metadata: { ...metadata, stripeRefundError: 'refused 400' } });
+});
+
+it('encodes path ids and does not expose a secret in Stripe errors', async () => {
+  const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response({ error: { message: `Invalid key ${secret}`, code: 'invalid_key' } }, 401))
+    .mockRejectedValueOnce(new Error(`could not send ${secret}`))
+    .mockResolvedValueOnce({ status: 503, json: async () => { throw new SyntaxError('not JSON'); } });
+  const client = new StripeTerminalClient(secret, fetch);
+  await expect(client.retrievePaymentIntent('pi_A/?')).rejects.toMatchObject({ status: 401, code: 'invalid_key', uncertain: false,
+    message: expect.not.stringContaining(secret) });
+  await expect(client.capturePaymentIntent('pi_A/?', 1250, 'key')).rejects.toMatchObject({ status: undefined, code: undefined,
+    uncertain: true, message: expect.not.stringContaining(secret) });
+  await expect(client.cancelPaymentIntent('pi_A/?', 'key')).rejects.toMatchObject({ status: 503, code: undefined,
+    uncertain: true, message: 'Stripe answered 503' });
+  expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    '/v1/payment_intents/pi_A%2F%3F', '/v1/payment_intents/pi_A%2F%3F/capture', '/v1/payment_intents/pi_A%2F%3F/cancel',
+  ]);
+});
+
+it('the client treats a 2xx body for another object as uncertain', async () => {
+  const fetch = vi.fn<FetchLike>();
+  const client = new StripeTerminalClient(secret, fetch);
+  const retrieve = () => client.retrievePaymentIntent('pi_A123');
+  const capture = () => client.capturePaymentIntent('pi_A123', 1250, 'k');
+  const cancel = () => client.cancelPaymentIntent('pi_A123', 'k');
+  const refund = () => client.createRefund('pi_A123', 450, 'k');
+  for (const [call, body] of [
+    [retrieve, { ...intent, id: 'pi_Other' }],
+    [retrieve, { ...intent, object: 'charge' }],
+    [capture, { ...captured, id: 'pi_Other' }],
+    [capture, { ...captured, object: 'charge' }],
+    [cancel, { ...intent, status: 'canceled', id: 'pi_Other' }],
+    [cancel, { ...intent, status: 'canceled', object: 'charge' }],
+    [refund, { ...refundBody('re_1', 'succeeded'), payment_intent: 'pi_Other' }],
+    [refund, { ...refundBody('re_1', 'succeeded'), object: 'charge' }],
+  ] as const) {
+    fetch.mockResolvedValueOnce(response(body));
+    const result = call();
+    await expect(result).rejects.toBeInstanceOf(StripeRequestError);
+    await expect(result).rejects.toMatchObject({ message: 'Stripe answered 200 with an unexpected body', uncertain: true });
+  }
+});
+
+it('the client refuses a secret key with nothing or whitespace after the prefix', () => {
+  const fetch = vi.fn<FetchLike>();
+  for (const key of ['sk_', 'sk_test_1\n', 'rk_test 1', ' sk_test_1']) {
+    expect(() => new StripeTerminalClient(key, fetch)).toThrow(new Error('Stripe secret key must start with sk_ or rk_'));
+  }
+  for (const key of ['sk_test_1', 'rk_test_1']) {
+    expect(() => new StripeTerminalClient(key, fetch)).not.toThrow();
+  }
+});
+
+it('the plugin does not register the handler', () => {
+  for (const file of ['../src/plugin.ts', '../src/index.ts']) {
+    const text = readFileSync(join(__dirname, file), 'utf8');
+    expect(text).not.toContain('stripe-terminal');
+    expect(text).not.toContain('StripeTerminal');
+  }
+});
+
+it('createPayment declines when neither side carries a client payment id', async () => {
+  const run = fixture(response({ ...intent, metadata: {} }));
+  const { clientPaymentId, ...withoutId } = tender;
+  expect(await run.create({ tender: withoutId })).toMatchObject(declined);
+  expect(run.transactionIdInUse).not.toHaveBeenCalled();
+});
+
+it('createPayment rethrows an error that is not a Stripe answer', async () => {
+  const boom = new TypeError('boom');
+  const handler = createStripeTerminalHandler({ clientFor: () => ({
+    retrievePaymentIntent: async () => { throw boom; },
+  }) as unknown as StripeTerminalClient });
+  const ctx = markTallyRoute(context());
+  await expect(handler.createPayment(ctx, order, payment.amount, args, { tender }, method)).rejects.toBe(boom);
+});
+
+it('createPayment treats an unreadable or unexpected answer as uncertain', async () => {
+  const unreadable = { status: 200, json: async () => { throw new SyntaxError('not JSON'); } };
+  for (const answer of [unreadable, response({}), response({ ...intent, id: 'pi_Other' })]) {
+    expect(await fixture(answer).create()).toMatchObject({ state: 'Error', errorMessage: expect.stringMatching(/^payment_uncertain: /) });
+  }
+});
+
+it('the default in-use check counts live Payments with the PaymentIntent id', async () => {
+  const fetch = vi.fn<FetchLike>().mockResolvedValue(response(intent));
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
+  const count = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+  const connection = { getRepository: () => ({ count }) };
+  await handler.init({ get: () => connection } as unknown as Injector);
+  const ctx = markTallyRoute(context());
+  const create = () => handler.createPayment(ctx, order, payment.amount, args, { tender }, method);
+  expect(await create()).toMatchObject(declined);
+  expect(count).toHaveBeenCalledWith({ where: { transactionId: 'pi_A123', state: Not(In(['Declined', 'Cancelled', 'Error'])) } });
+  expect(await create()).toMatchObject({ state: 'Authorized' });
+});
+
+it('settlePayment reads after a capture answer that is not the PaymentIntent', async () => {
+  const run = fixture(response({}), response(captured));
+  expect(await run.settle()).toEqual({ success: true });
+  expect(run.fetch).toHaveBeenCalledTimes(2);
+});
+
+it('createRefund throws on an unexpected refund body', async () => {
+  const run = fixture(response({ id: 're_1', status: 'succeeded' }));
+  await expect(run.refund(withTallyRefund(run.ctx, till))).rejects.toThrow(/^refund_uncertain: /);
+});
+
+it('createRefund redacts the secret from a refusal it records', async () => {
+  const handler = createStripeTerminalHandler({ clientFor: () => ({
+    createRefund: async () => { throw new StripeRequestError('bad ' + secret, 400, undefined, false); },
+  }) as unknown as StripeTerminalClient });
+  const ctx = withTallyRefund(markTallyRoute(context()), till);
+  expect(await handler.createRefund(ctx, { paymentId: payment.id }, 450, order, payment, args, method)).toMatchObject({
+    state: 'Failed', metadata: { stripeRefundError: 'bad [redacted]' },
+  });
+});
+
+it('the client refuses a key that is not a Stripe secret key', async () => {
+  const fetch = vi.fn<FetchLike>();
+  const expected = new Error('Stripe secret key must start with sk_ or rk_');
+  for (const key of ['', 'pk_test_1', 'test']) expect(() => new StripeTerminalClient(key, fetch)).toThrow(expected);
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch) });
+  const ctx = markTallyRoute(context());
+  const emptyKeyArgs = [{ name: 'secretKey', value: '' }, args[1]];
+  await expect(handler.createPayment(ctx, order, payment.amount, emptyKeyArgs, { tender }, method)).rejects.toThrow(expected);
+  await expect(handler.settlePayment(ctx, order, payment, emptyKeyArgs, method)).rejects.toThrow(expected);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('the client redacts and types Stripe error fields', async () => {
+  const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response({ error: { message: 'bad', code: 'c_' + secret } }, 400))
+    .mockResolvedValueOnce(response({ error: { message: { nested: true }, code: 7 } }, 400));
+  const client = new StripeTerminalClient(secret, fetch);
+  await expect(client.retrievePaymentIntent(intent.id)).rejects.toMatchObject({ code: 'c_[redacted]' });
+  const malformed = client.retrievePaymentIntent(intent.id);
+  await expect(malformed).rejects.toBeInstanceOf(StripeRequestError);
+  await expect(malformed).rejects.toMatchObject({ message: 'Stripe answered 400', code: undefined, uncertain: false });
+});

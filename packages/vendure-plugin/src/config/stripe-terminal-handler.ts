@@ -1,0 +1,126 @@
+import { LanguageCode, Payment, PaymentMethodHandler, TransactionalConnection } from '@vendure/core';
+import type { PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
+import { In, Not } from 'typeorm';
+import { StripeRequestError, StripeTerminalClient, type StripePaymentIntent } from '../service/stripe-terminal-client';
+import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
+
+export const TALLY_STRIPE_TERMINAL_HANDLER_CODE = 'tally-stripe-terminal';
+// Vendure uses two decimals; decline Stripe's zero- and three-decimal currencies rather than guess, including special cases ISK and UGX.
+const STRIPE_NON_TWO_DECIMAL_CURRENCIES = new Set('BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV XAF XOF XPF ISK BHD JOD KWD OMR TND'.split(' '));
+const stripeTerminalArgs = {
+  secretKey: { type: 'string' as const, required: true, ui: { component: 'password-form-input' },
+    label: [{ languageCode: LanguageCode.en, value: 'Stripe secret key' }] },
+  locationId: { type: 'string' as const, required: true,
+    label: [{ languageCode: LanguageCode.en, value: 'Stripe Terminal location id' }] },
+};
+export type StripeTerminalDeps = {
+  clientFor: (secretKey: string) => StripeTerminalClient;
+  /** True when a Payment other than Declined/Cancelled/Error already has this transactionId. */
+  transactionIdInUse: (ctx: RequestContext, transactionId: string) => Promise<boolean>;
+};
+
+export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>): PaymentMethodConfigOptions<typeof stripeTerminalArgs> {
+  let connection: TransactionalConnection;
+  const clientFor = deps?.clientFor ?? (key => new StripeTerminalClient(key));
+  const transactionIdInUse = deps?.transactionIdInUse ?? (async (ctx, transactionId) =>
+    await connection.getRepository(ctx, Payment).count({ where: { transactionId, state: Not(In(['Declined', 'Cancelled', 'Error'])) } }) > 0);
+  return {
+    code: TALLY_STRIPE_TERMINAL_HANDLER_CODE,
+    description: [{ languageCode: LanguageCode.en, value: 'Stripe Terminal tender' }],
+    args: stripeTerminalArgs,
+    init(injector) { connection = injector.get(TransactionalConnection); },
+    async createPayment(ctx, order, amount, args, metadata) {
+      if (ctx.apiType !== 'custom' || !isTallyRoute(ctx)) {
+        return { amount, state: 'Declined', errorMessage: 'Stripe Terminal tender is only available to the POS route', metadata };
+      }
+      const decline = (message: string) => ({ amount, state: 'Declined' as const, errorMessage: 'payment_unverified: ' + message, metadata });
+      const code = order.currencyCode.toUpperCase();
+      if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(code)) return decline(`Stripe Terminal cannot take ${code}: its minor unit differs from Vendure's`);
+      const tender = metadata.tender;
+      const id = tender?.reference;
+      if (typeof id !== 'string' || !/^pi_[A-Za-z0-9]{1,255}$/.test(id)) return decline('no Stripe PaymentIntent id on the payment');
+      let pi: StripePaymentIntent;
+      try {
+        pi = await clientFor(args.secretKey).retrievePaymentIntent(id);
+      } catch (error) {
+        if (!(error instanceof StripeRequestError)) throw error;
+        if (error.uncertain) return { amount, state: 'Error', errorMessage: 'payment_uncertain: ' + error.message, metadata };
+        return decline(error.message);
+      }
+      if (pi.status !== 'requires_capture') return decline(`PaymentIntent ${id} is ${pi.status}`);
+      if (pi.amount_capturable !== amount) return decline(`PaymentIntent ${id} has ${pi.amount_capturable} capturable, expected ${amount}`);
+      if (pi.currency.toLowerCase() !== order.currencyCode.toLowerCase()) return decline(`PaymentIntent ${id} has currency ${pi.currency}, expected ${order.currencyCode}`);
+      if (!pi.metadata.tally_client_payment_id || pi.metadata.tally_client_payment_id !== tender.clientPaymentId) return decline(`PaymentIntent ${id} is for another payment`);
+      if (await transactionIdInUse(ctx, id)) return decline(`PaymentIntent ${id} is already recorded`);
+      const card = typeof pi.latest_charge === 'object' ? pi.latest_charge?.payment_method_details?.card_present : undefined;
+      return { amount, state: 'Authorized', transactionId: pi.id, metadata: { ...metadata, stripe: {
+        paymentIntentId: pi.id, ...(card?.brand != null ? { brand: card.brand } : {}), ...(card?.last4 != null ? { last4: card.last4 } : {}),
+      } } };
+    },
+    async settlePayment(ctx, order, payment, args) {
+      const client = clientFor(args.secretKey);
+      const id = payment.transactionId;
+      const settled = (pi: StripePaymentIntent) => pi.status === 'succeeded' && pi.amount_received === payment.amount;
+      const failed = (message: string) => ({ success: false as const, state: 'Error' as const,
+        errorMessage: 'capture_failed: ' + message, metadata: { stripeCapture: 'failed' } });
+      try {
+        const pi = await client.capturePaymentIntent(id, payment.amount, `tally-capture-${id}-${payment.id}`);
+        return settled(pi) ? { success: true } : failed(`PaymentIntent ${id} is ${pi.status}, received ${pi.amount_received} of ${payment.amount}`);
+      } catch (error) {
+        if (!(error instanceof StripeRequestError)) throw error;
+        const pi = await client.retrievePaymentIntent(id).catch(() => undefined);
+        if (pi && settled(pi)) return { success: true };
+        if (!pi || (error.uncertain && pi.status !== 'canceled')) return { success: false, state: 'Authorized', errorMessage: 'capture_uncertain: ' + error.message,
+          metadata: { stripeCapture: 'uncertain' } };
+        return failed(error.message);
+      }
+    },
+    async cancelPayment(ctx, order, payment, args) {
+      const client = clientFor(args.secretKey);
+      const id = payment.transactionId;
+      let pi: StripePaymentIntent | undefined;
+      let refusal: string | undefined;
+      try {
+        pi = await client.cancelPaymentIntent(id, `tally-cancel-${id}-${payment.id}`);
+      } catch (error) {
+        if (!(error instanceof StripeRequestError)) throw error;
+        refusal = error.message;
+        pi = await client.retrievePaymentIntent(id).catch(() => undefined);
+        if (error.uncertain && pi?.status !== 'canceled' && pi?.status !== 'succeeded') {
+          return { success: false, state: 'Authorized', errorMessage: 'cancel_uncertain: ' + error.message };
+        }
+      }
+      if (pi?.status === 'canceled') return { success: true };
+      if (pi?.status === 'succeeded') return { success: false, state: 'Error',
+        errorMessage: `cancel_refused: PaymentIntent ${id} was captured; refund it instead` };
+      return { success: false, state: 'Authorized', errorMessage: 'cancel_failed: ' + (refusal ?? `PaymentIntent ${id} is ${pi?.status}`) };
+    },
+    async createRefund(ctx, input, amount, order, payment, args) {
+      const till = isTallyRoute(ctx) && tallyRefundOf(ctx);
+      // Use the prior non-failed total so an operator's retry of the same refund reproduces the key.
+      const refundedSoFar = (payment.refunds ?? []).reduce((sum, refund) => sum + (refund.state === 'Failed' ? 0 : refund.total), 0);
+      const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
+        : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}`;
+      const metadata = tallyRefundMetadata(ctx, payment) ?? {};
+      try {
+        const refund = await clientFor(args.secretKey).createRefund(payment.transactionId, amount, key);
+        if (refund.status === 'succeeded' || refund.status === 'pending') {
+          return { state: 'Settled', transactionId: refund.id, metadata: { ...metadata, stripeRefundStatus: refund.status } };
+        }
+        if (refund.status === 'failed' || refund.status === 'canceled') return { state: 'Failed', metadata: { ...metadata, stripeRefundError: refund.status } };
+        throw new Error(`refund_uncertain: Stripe refund ${refund.id} is ${refund.status}`);
+      } catch (error) {
+        if (!(error instanceof StripeRequestError)) throw error;
+        const message = error.message.replaceAll(args.secretKey, '[redacted]');
+        if (error.uncertain) throw new Error('refund_uncertain: ' + message);
+        return { state: 'Failed', metadata: { ...metadata, stripeRefundError: message } };
+      }
+    },
+  };
+}
+
+export function createStripeTerminalHandler(deps?: Partial<StripeTerminalDeps>): PaymentMethodHandler<typeof stripeTerminalArgs> {
+  return new PaymentMethodHandler(stripeTerminalHandlerOptions(deps));
+}
+
+export const tallyStripeTerminalHandler = createStripeTerminalHandler();
