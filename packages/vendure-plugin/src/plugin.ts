@@ -5,7 +5,7 @@ import {
   Channel, Customer, Logger, PluginCommonModule, ProcessContext, RequestContextService, TransactionalConnection, VendurePlugin,
 } from '@vendure/core';
 import type { Middleware } from '@vendure/core';
-import { adminApiSchema, TallyAdminResolver } from './api/admin-api';
+import { adminApiSchema, TallyAdminRefundResolver, TallyAdminResolver } from './api/admin-api';
 import { TallyCommandsController } from './api/commands.controller';
 import { TallyCouponsController } from './api/coupons.controller';
 import { TallyDisplaysController } from './api/displays.controller';
@@ -122,7 +122,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },
     { provide: TALLY_RECEIPT_EMAIL, useFactory: () => receiptEmailCaps(TallyPosPlugin.options.receiptEmail) }],
   exports: [OrderCreateService, RegisterService, RefundService, PendingRefundReconciler],
-  adminApiExtensions: { schema: adminApiSchema, resolvers: [TallyAdminResolver] },
+  adminApiExtensions: { schema: adminApiSchema, resolvers: [TallyAdminResolver, TallyAdminRefundResolver] },
   shopApiExtensions: { resolvers: [TallyShopRefundResolver, TallyShopHistoryEntryResolver] },
   // Idempotent: Vendure's starter runs runMigrations(config) and then bootstrap(config), and both
   // run this on arrays that setConfig shares with the caller's config.

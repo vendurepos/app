@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { ConfigService, Order, OrderService, Payment, PaymentService, Refund, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
+import { ConfigService, Logger, Order, OrderService, Payment, PaymentService, Refund, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
 import { parse } from 'graphql';
 import { In } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TallyCommand } from '../src';
 import { tallyPaymentHandler, tallyPendingRefundProcess } from '../src/config/strategies';
+import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE } from '../src/service/refund-line-totals';
+import { RegisterService } from '../src/service/register.service';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -25,6 +27,7 @@ describe('order.refund v1', () => {
   const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [dummyPaymentHandler] } });
   const { server, adminClient, shopClient, variantIds } = environment;
   let connection: TransactionalConnection;
+  let reconciler: PendingRefundReconciler;
   let base: string;
   let refunder: Record<string, string>;
   let auditor: Record<string, string>;
@@ -35,6 +38,7 @@ describe('order.refund v1', () => {
       updateProductVariants(input: $input) { id }
     }`), { input: [{ id: variantIds.mug[0], stockOnHand: 1000 }] });
     connection = server.app.get(TransactionalConnection);
+    reconciler = server.app.get(PendingRefundReconciler);
     base = await server.app.getUrl();
     refunder = await tokenWith(['TallyPosSell', 'TallyPosRefund']);
     seller = await tokenWith(['TallyPosSell']);
@@ -120,6 +124,57 @@ describe('order.refund v1', () => {
     expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
     expect((await readOrder(orderId)).payments.flatMap(payment => payment.refunds)).toEqual(before);
   }
+
+  it('(c1) reconciles the order outside a transaction before locking the register', async () => {
+    const session = await openSession();
+    const { order } = await sell(1);
+    let active: boolean | undefined;
+    const reconcile = vi.spyOn(reconciler, 'reconcileOrder').mockImplementation(async ctx => {
+      active = connection.getRepository(ctx, Order).manager.queryRunner?.isTransactionActive === true;
+      return [];
+    });
+    const lock = vi.spyOn(server.app.get(RegisterService), 'lockRegister');
+    try {
+      expect(await post(refundFor(order, session))).toMatchObject({ status: 'applied' });
+      expect(reconcile).toHaveBeenCalledTimes(1);
+      expect(String(reconcile.mock.calls[0][1])).toBe(environment.decode(order.id));
+      expect(active).toBe(false);
+      expect(reconcile.mock.invocationCallOrder[0]).toBeLessThan(lock.mock.invocationCallOrder[0]);
+    } finally { lock.mockRestore(); reconcile.mockRestore(); }
+  });
+
+  it('(c2) warns and applies the refund when reconciliation rejects', async () => {
+    const session = await openSession();
+    const { order } = await sell(1);
+    const reconcile = vi.spyOn(reconciler, 'reconcileOrder').mockRejectedValueOnce(new Error('stripe down'));
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      expect(await post(refundFor(order, session))).toMatchObject({ status: 'applied' });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('stripe down'), expect.any(String));
+    } finally { warn.mockRestore(); reconcile.mockRestore(); }
+  });
+
+  it('(c3) does not reconcile a replayed refund command', async () => {
+    const session = await openSession();
+    const { order } = await sell(1);
+    const command = refundFor(order, session);
+    expect(await post(command)).toMatchObject({ status: 'applied' });
+    const reconcile = vi.spyOn(reconciler, 'reconcileOrder');
+    try {
+      expect(await post(command)).toMatchObject({ status: 'duplicate' });
+      expect(reconcile).not.toHaveBeenCalled();
+    } finally { reconcile.mockRestore(); }
+  });
+
+  it('(c4) does not reconcile a refund refused for missing permission', async () => {
+    const session = await openSession();
+    const { order } = await sell(1);
+    const reconcile = vi.spyOn(reconciler, 'reconcileOrder');
+    try {
+      expect(await post(refundFor(order, session), seller)).toMatchObject({ status: 'rejected', error: { code: 'forbidden' } });
+      expect(reconcile).not.toHaveBeenCalled();
+    } finally { reconcile.mockRestore(); }
+  });
 
   it('a till refund applies, settles with the till metadata, restocks and replays as duplicate', async () => {
     const session = await openSession();

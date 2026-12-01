@@ -50,7 +50,17 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
   const recordedRefunds = deps?.recordedRefunds ?? (async (ctx, payment) =>
     connection.getRepository(ctx, Refund).find({ where: { paymentId: payment.id } }));
   const convergePendingRefunds = deps?.convergePendingRefunds ?? (async (ctx, order, payment, list, secretKey) => {
-    await reconciler.applyStripeList(ctx, order, payment.id, list, secretKey);
+    // ADR 0010 decision 2: convergence shares the refund's transaction; a savepoint keeps a part-done convergence out of it.
+    const runner = connection.getRepository(ctx, Refund).manager.queryRunner;
+    if (!runner?.isTransactionActive) return void await reconciler.applyStripeList(ctx, order, payment.id, list, secretKey);
+    await runner.query('SAVEPOINT tally_converge');
+    try {
+      await reconciler.applyStripeList(ctx, order, payment.id, list, secretKey);
+      await runner.query('RELEASE SAVEPOINT tally_converge');
+    } catch (error) {
+      await runner.query('ROLLBACK TO SAVEPOINT tally_converge');
+      throw error;
+    }
   });
   return {
     code: TALLY_STRIPE_TERMINAL_HANDLER_CODE,

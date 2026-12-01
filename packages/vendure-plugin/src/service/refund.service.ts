@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
-  Cancellation, FulfillmentLine, Order, OrderLine, OrderService, Payment, Refund, RequestContext, StockMovementService, TransactionalConnection, idsAreEqual,
+  Cancellation, FulfillmentLine, Logger, Order, OrderLine, OrderService, Payment, Refund, RequestContext, StockMovementService, TransactionalConnection, idsAreEqual,
 } from '@vendure/core';
 import type { ID } from '@vendure/core';
 import { tallyPosRefund } from '../config/permissions';
@@ -13,9 +13,10 @@ import {
   CREATED_AT_SKEW_MS, Unstored, claim, clientTimeRefusal, loneSurrogateRefusal, nulRefusal, refuse, replayRead, storeRejection, transientAfterClaim, versionRefusal,
 } from './command-ledger';
 import { ORDER_REFUND_VERSIONS } from './constants';
-import { ErrorResultThrown, unwrap } from './errors';
+import { ErrorResultThrown, loggerCtx, unwrap } from './errors';
 import { OrderCreateService } from './order-create.service';
 import { PaymentMethodsService } from './payment-methods.service';
+import { PendingRefundReconciler } from './pending-refund-reconciler';
 import { RegisterService } from './register.service';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, saleCashRoundingMinor } from './refund-line-totals';
 import { jsonbOf } from './sql-json';
@@ -34,6 +35,7 @@ export class RefundService {
     private registers: RegisterService,
     private orders: OrderCreateService,
     private tenderMethods: PaymentMethodsService,
+    private reconciler: PendingRefundReconciler,
   ) {}
 
   async apply(ctx: RequestContext, command: OrderRefundEnvelope<Record<string, unknown>>, options: { requestTimeMs?: number } = {}): Promise<CommandResult> {
@@ -56,6 +58,12 @@ export class RefundService {
         (options.requestTimeMs ?? Date.now()) + CREATED_AT_SKEW_MS);
       if (timeRefusal) return timeRefusal;
       if (!ctx.userHasPermissions([tallyPosRefund.Permission])) return refuse(id, 'forbidden', 'TallyPosRefund is required to refund');
+      // ADR 0010 decision 2: a failed card refund counts as failed in Vendure's refundable-amount check; committed before this command's locks.
+      const reconcileId = this.orders.decodeId(payload.orderId);
+      if (reconcileId !== undefined) {
+        try { await this.reconciler.reconcileOrder(ctx, reconcileId); }
+        catch (error) { Logger.warn(`Could not reconcile Pending refunds before order.refund ${id}: ${error instanceof Error ? error.message : String(error)}`, loggerCtx); }
+      }
       return await this.connection.withTransaction(ctx, async tx => {
         const concurrent = await claim(this.connection, tx, command);
         if (concurrent) return concurrent;
