@@ -325,8 +325,46 @@ it('encodes path ids and does not expose a secret in Stripe errors', async () =>
   ]);
 });
 
+it('the client treats a 2xx body for another object as uncertain', async () => {
+  const fetch = vi.fn<FetchLike>();
+  const client = new StripeTerminalClient(secret, fetch);
+  const retrieve = () => client.retrievePaymentIntent('pi_A123');
+  const capture = () => client.capturePaymentIntent('pi_A123', 1250, 'k');
+  const cancel = () => client.cancelPaymentIntent('pi_A123', 'k');
+  const refund = () => client.createRefund('pi_A123', 450, 'k');
+  for (const [call, body] of [
+    [retrieve, { ...intent, id: 'pi_Other' }],
+    [retrieve, { ...intent, object: 'charge' }],
+    [capture, { ...captured, id: 'pi_Other' }],
+    [capture, { ...captured, object: 'charge' }],
+    [cancel, { ...intent, status: 'canceled', id: 'pi_Other' }],
+    [cancel, { ...intent, status: 'canceled', object: 'charge' }],
+    [refund, { ...refundBody('re_1', 'succeeded'), payment_intent: 'pi_Other' }],
+    [refund, { ...refundBody('re_1', 'succeeded'), object: 'charge' }],
+  ] as const) {
+    fetch.mockResolvedValueOnce(response(body));
+    const result = call();
+    await expect(result).rejects.toBeInstanceOf(StripeRequestError);
+    await expect(result).rejects.toMatchObject({ message: 'Stripe answered 200 with an unexpected body', uncertain: true });
+  }
+});
+
+it('the client refuses a secret key with nothing or whitespace after the prefix', () => {
+  const fetch = vi.fn<FetchLike>();
+  for (const key of ['sk_', 'sk_test_1\n', 'rk_test 1', ' sk_test_1']) {
+    expect(() => new StripeTerminalClient(key, fetch)).toThrow(new Error('Stripe secret key must start with sk_ or rk_'));
+  }
+  for (const key of ['sk_test_1', 'rk_test_1']) {
+    expect(() => new StripeTerminalClient(key, fetch)).not.toThrow();
+  }
+});
+
 it('the plugin does not register the handler', () => {
-  expect(readFileSync(join(__dirname, '../src/plugin.ts'), 'utf8')).not.toContain('tallyStripeTerminalHandler');
+  for (const file of ['../src/plugin.ts', '../src/index.ts']) {
+    const text = readFileSync(join(__dirname, file), 'utf8');
+    expect(text).not.toContain('stripe-terminal');
+    expect(text).not.toContain('StripeTerminal');
+  }
 });
 
 it('createPayment declines when neither side carries a client payment id', async () => {
