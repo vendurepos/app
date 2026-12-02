@@ -160,15 +160,26 @@ describe('keyedRoundingEvents', () => {
     expect(keyedRoundingEvents([refund(1, 905, unit, 2), refund(3, 905)], paid)).toEqual([made('3', unit)]);
   });
 
-  it('k19: a retry before the key with shipping kept pins the known under-report', () => {
-    expect(keyedRoundingEvents([refund(1, 600, null, 2), refund(3, 600), refund(4, 305, unit)], paid))
-      .toEqual([made('4', -unit, false)]);
+  it('k19: a retry before the key pins the known under-report until shipping is refunded (ADR 0010 known gaps)', () => {
+    const history = [refund(1, 600, null, 2), refund(3, 600), refund(4, 305, unit)];
+    expect(keyedRoundingEvents(history, paid)).toEqual([made('4', -unit, false)]);
+    expect(keyedRoundingEvents([...history, refund(5, 100)], paid)).toEqual([made('4', -unit, false), made('5', unit)]);
   });
 
   it('k20: a negative key earns a retry credit but no credit at the second failure', () => {
     const negativeKey = refund(1, paid, -1, 2);
     expect(keyedRoundingEvents([negativeKey, retry], paid)).toEqual([made('3', -1)]);
     expect(keyedRoundingEvents([negativeKey, failedRetry], paid)).toEqual([made('3', -1), observed('3', 1)]);
+  });
+
+  it('k21: a retry folded into the keyed command pins the known under-report (ADR 0010 known gaps)', () => {
+    const history = [refund(1, 600, null, 2), refund(3, 1005, unit)];
+    expect(keyedRoundingEvents(history, 1105)).toEqual([made('3', -unit, false)]);
+  });
+
+  it('k22: a goodwill refund made before the key that fails after it pins the known under-report (ADR 0010 known gaps)', () => {
+    const history = [refund(1, 600), refund(2, 50, null, 4), refund(3, 405, unit)];
+    expect(keyedRoundingEvents(history, 1105)).toEqual([observed('2', -unit)]);
   });
 
   it('p1: counted rounding follows standing money at every step and future events never change the past', () => {
