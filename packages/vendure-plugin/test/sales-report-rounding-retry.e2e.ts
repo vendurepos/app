@@ -150,4 +150,15 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
     expect(await report(registerId, madeAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
     expect(await report(registerId, observedAt)).toMatchObject({ refundedMinor: 0, refundCount: 0 });
   });
+
+  it('e5: a stale failure marker on a Settled partial refund does not cost the completing refund its credit', async () => {
+    const registerId = await openSession();
+    const order = await sellRounded(registerId);
+    const partial = await dashboardRefund(order, 600);
+    const completing = await dashboardRefund(order, 405);
+    await backdate(partial, madeAt, 'Settled', observedAt);
+    await backdate(completing, retryAt, 'Settled');
+    expect(await report(registerId, madeAt)).toMatchObject({ refundedMinor: 0, refundCount: 0 });
+    expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
+  });
 });
