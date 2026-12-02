@@ -1,5 +1,5 @@
 import type { VendureOrder } from '@tallyui/connector-vendure';
-import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type ServerCapabilities, type SyncContext } from '@tallyui/core';
+import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundResult, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import { refundPayloadErrors } from '@tallyui/core/server';
 import {
   addPosRefundCollection, mintUuid, refundNeedsAdminLine, type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
@@ -519,6 +519,24 @@ it('says every rejection code and outcome in words', () => {
   expect(say({ kind: 'unauthorized' })).toEqual(words(REFUND_UNAUTHORIZED_TEXT, { sendAgain: true, signInAgain: true }));
   expect(refundMessage({ kind: 'pending', record: { ...record, status: 'pending' } }, 'EUR'))
     .toEqual(words(REFUND_PENDING_TEXT, { sendAgain: true }));
+});
+
+it('says a Pending card leg is in progress (#610)', () => {
+  const record: PosRefund = {
+    id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 's1', registerId: 'r1',
+    envelope: buildRefundEnvelope(order(), draft, till, ids), status: 'applied', createdAt: NOW, updatedAt: NOW,
+  };
+  const say = (refund: OrderRefundResult) => refundMessage({ kind: 'answered', record, outcome: { kind: 'applied', refund, duplicate: false } }, 'EUR');
+  const words = (text: string) => ({ text, sendAgain: false, signInAgain: false, done: true });
+  const money = (amount: number) => formatMoney({ amount, currency: 'EUR' });
+  const cash = { id: 'rf-1', paymentId: 'p1', totalMinor: 500, state: 'Settled' };
+  const card = { id: 'rf-2', paymentId: 'p2', totalMinor: 452, state: 'Pending' };
+  const mixed = { totalMinor: 952, byMethod: { cash: 500, card: 452 }, refunds: [cash, card] };
+  expect(say(mixed)).toEqual(words(`Refunded ${money(500)} to the original payment. The card refund of ${money(452)} is in progress until the card provider confirms it.`));
+  expect(say({ totalMinor: 952, byMethod: { card: 952 }, refunds: [{ ...card, totalMinor: 952 }] }))
+    .toEqual(words(`The card refund of ${money(952)} is in progress until the card provider confirms it.`));
+  expect(say({ ...mixed, refunds: [cash, { ...card, state: 'pending' }] }))
+    .toEqual(words(`Refunded ${money(952)} to the original payment.`));
 });
 
 describe('a refund an admin must finish (needs_admin)', () => {
