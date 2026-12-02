@@ -178,7 +178,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
           converged = await convergePendingRefunds(ctx, order, payment, list, args.secretKey);
         } catch (error) {
           const message = (error instanceof Error ? error.message : String(error)).replaceAll(args.secretKey, '[redacted]');
-          if (error instanceof ConvergenceAbortError) throw new Error(message + '; nothing was refunded, retry the refund');
+          if (error instanceof ConvergenceAbortError) throw new Error(`${message}; payment ${payment.transactionId} was not refunded, retry the refund`);
           Logger.warn(`Could not converge Pending refunds on ${payment.transactionId}: ${message}`, loggerCtx);
         }
         // ADR 0010 d4: the key reads the states convergence just produced, so a retry after a sibling is observed failed reproduces it.

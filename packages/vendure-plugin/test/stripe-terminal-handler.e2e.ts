@@ -432,7 +432,8 @@ it('(h4b) redacts a convergence abort and refuses the refund before any POST', a
   const run = fixture(refundList());
   run.convergePendingRefunds.mockRejectedValueOnce(new ConvergenceAbortError('convergence_incomplete: boom ' + secret));
   const refund = run.refund();
-  await expect(refund).rejects.toThrow(/^convergence_incomplete: boom \[redacted\]; nothing was refunded, retry the refund$/);
+  const reference = tender.reference.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  await expect(refund).rejects.toThrow(new RegExp(`^convergence_incomplete: boom \\[redacted\\]; payment ${reference} was not refunded, retry the refund$`));
   await expect(refund).rejects.not.toThrow(secret);
   expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
 });
