@@ -125,7 +125,8 @@ describe('order.refund on Stripe Terminal tenders', () => {
   async function refused(command: Awaited<ReturnType<typeof refundFor>>, code: string, message: string, paymentId: string, method: string) {
     const result = await post(command);
     expect(result).toEqual({ id: command.id, status: 'rejected', error: { code, message, data: { paymentId, method } } });
-    expect(result.error!.message).not.toContain('Tally POS');
+    // A Stripe Terminal tender's refusal may name a Tally POS method holding its code, but never advises adding or enabling one (app#623, app#625).
+    expect(result.error!.message).not.toMatch(/(add a|make sure an enabled) Tally POS payment method/);
     expect(fake.createRefund).not.toHaveBeenCalled();
     expect((await readOrder(command.payload.orderId)).payments.flatMap(row => row.refunds)).toEqual([]);
   }
@@ -155,13 +156,14 @@ describe('order.refund on Stripe Terminal tenders', () => {
     await refused(await refundFor(order), 'payment_method_unavailable', missing(code), encoded, code);
   }));
 
-  it('(s4) a Stripe Terminal tender whose code now names a Tally POS method is refused, never settled without Stripe.', async () => {
+  it("(s4) the refusal names the Tally POS method holding a Stripe Terminal tender's code.", async () => {
     const { order, paymentId, encoded } = await stripeSale();
     const code = `stripe-renamed-${randomUUID().slice(0, 8)}`;
     const method = await createMethod(code, 'tally-pos');
     try {
       await payments().update(paymentId, { method: code });
-      await refused(await refundFor(order), 'payment_method_unavailable', missing(code), encoded, code);
+      await refused(await refundFor(order), 'payment_method_unavailable',
+        `Payment method ${code} is the code of an enabled Tally POS payment method in this channel, but this payment needs a Stripe Terminal one; give that Tally POS method another code, make sure an enabled Stripe Terminal payment method has the code ${code}, then refund again`, encoded, code);
     } finally { await removeMethod(method); }
   });
 
@@ -173,6 +175,18 @@ describe('order.refund on Stripe Terminal tenders', () => {
       await payments().update(paymentId, { method: code });
       await refused(await refundFor(order), 'payment_method_disabled', `Payment method ${code} is disabled; enable it in the store, then refund again`, encoded, code);
     } finally { await removeMethod(method); }
+  });
+
+  it("(s5b) a disabled Stripe Terminal method does not hide the Tally POS method holding a Stripe tender's code.", async () => {
+    const { order, paymentId, encoded } = await stripeSale();
+    const code = `stripe-held-${randomUUID().slice(0, 8)}`;
+    const methods = [await createMethod(code, 'tally-stripe-terminal', false)];
+    try {
+      methods.push(await createMethod(code, 'tally-pos'));
+      await payments().update(paymentId, { method: code });
+      await refused(await refundFor(order), 'payment_method_unavailable',
+        `Payment method ${code} is the code of an enabled Tally POS payment method in this channel, but this payment needs a Stripe Terminal one; give that Tally POS method another code, make sure an enabled Stripe Terminal payment method has the code ${code}, then refund again`, encoded, code);
+    } finally { for (const id of methods) await removeMethod(id); }
   });
 
   it("(s6) two enabled methods sharing a Stripe tender's code are refused.", async () => {
@@ -223,13 +237,24 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(fake.listRefunds).not.toHaveBeenCalled();
   });
 
-  it("(s10) an unmarked tender under a Stripe Terminal method's code keeps today's refusal.", async () => {
+  it("(s10) the refusal names the Stripe Terminal method holding an unmarked tender's code.", async () => {
     const { order, payment } = await sell();
     await payments().update(payment.id, { method: 'stripe-terminal' });
     expect(await post(await refundFor(order))).toMatchObject({ status: 'rejected', error: { code: 'payment_method_unavailable',
-      message: 'Payment method stripe-terminal no longer exists in this channel; add a Tally POS payment method with code stripe-terminal, then refund again' } });
+      message: 'Payment method stripe-terminal is the code of an enabled Stripe Terminal payment method in this channel, but this payment needs a Tally POS one; give that Stripe Terminal method another code, make sure an enabled Tally POS payment method has the code stripe-terminal, then refund again' } });
     expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
     expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it("(s10b) a disabled Stripe Terminal method does not hold an unmarked tender's code.", async () => {
+    const { order, payment } = await sell();
+    const code = `stripe-off-${randomUUID().slice(0, 8)}`;
+    const method = await createMethod(code, 'tally-stripe-terminal', false);
+    try {
+      await payments().update(payment.id, { method: code });
+      expect(await post(await refundFor(order))).toMatchObject({ status: 'rejected', error: { code: 'payment_method_unavailable',
+        message: `Payment method ${code} no longer exists in this channel; add a Tally POS payment method with code ${code}, then refund again` } });
+    } finally { await removeMethod(method); }
   });
 
   it('(s11) a refund Stripe fails is refused and records nothing.', async () => {

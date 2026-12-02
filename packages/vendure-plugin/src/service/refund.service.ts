@@ -15,7 +15,7 @@ import {
 import { ORDER_REFUND_VERSIONS } from './constants';
 import { ErrorResultThrown, loggerCtx, unwrap } from './errors';
 import { OrderCreateService } from './order-create.service';
-import { PaymentMethodsService } from './payment-methods.service';
+import { PaymentMethodsService, handlerLabel } from './payment-methods.service';
 import { PendingRefundReconciler } from './pending-refund-reconciler';
 import { RegisterService } from './register.service';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, saleCashRoundingMinor } from './refund-line-totals';
@@ -183,6 +183,12 @@ export class RefundService {
         for (const { payment } of plan) {
           // 3.2a-2 review: Vendure picks either of two enabled methods with the same code, and without one saves a Pending refund.
           const marked = stripe && isTallyStripePayment(payment);
+          const held = this.tenderMethods.heldBy(marked ? stripe : methods, payment.method);
+          if (held) {
+            const own = marked ? 'Stripe Terminal' : 'Tally POS';
+            const other = handlerLabel(held);
+            throw refusal(payment, 'payment_method_unavailable', `Payment method ${payment.method} is the code of an enabled ${other} payment method in this channel, but this payment needs a ${own} one; give that ${other} method another code, make sure an enabled ${own} payment method has the code ${payment.method}, then refund again`);
+          }
           const unusable = this.tenderMethods.unusable(marked ? stripe : methods, payment.method);
           if (unusable) throw refusal(payment, unusable === 'disabled' ? 'payment_method_disabled' : 'payment_method_unavailable', `Payment method ${payment.method} ${{
             disabled: 'is disabled; enable it in the store, then refund again',
