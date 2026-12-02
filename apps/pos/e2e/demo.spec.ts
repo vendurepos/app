@@ -2100,7 +2100,7 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   // The store's figures: the period only, no till-only marker (8.1n).
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/^\d{4}-\d{2}-\d{2}$/);
   await expect(page.getByTestId('detail-panel-total')).toContainText('Total');
-  await expect(page.getByTestId('detail-panel-status')).toHaveText(/^\d+ orders · /);
+  await expect(page.getByTestId('detail-panel-status')).toHaveText(/^(1 order|\d+ orders) · /);
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
   expect(download.suggestedFilename()).toMatch(/^sales-payments-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
   const csv = fs.readFileSync(await download.path(), 'utf8');

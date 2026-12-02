@@ -12,6 +12,7 @@ const figures: SalesFigures = {
   },
   payments: { rows: [{ method: 'cash', label: 'Cash', amountMinor: 952, orders: 1 }], takenMinor: 952 },
   products: [], categories: [], taxes: [],
+  whereSold: { channel: [] }, cashiers: [], brands: [],
   refunds: { count: 0, amountMinor: 0, orders: 0 },
   series: [],
 };

@@ -1,13 +1,16 @@
 import type { SalesCardId, SalesPanelId } from '@tallyui/components';
 import type { SalesFigures } from '@tallyui/pos';
 
-/** The card's TallyUI panel, or null for Orders and Refunds (no panel in 5.0.0: they open the Orders screen, TallyUI/tallyui#1215). */
+/** The card's TallyUI panel, or null for Orders (still opens the Orders screen) and Refunds (no panel in 6.7.0). */
 export function cardPanel(card: SalesCardId): SalesPanelId | null {
   switch (card) {
     case 'payments':
     case 'products':
     case 'categories':
     case 'taxes':
+    case 'where-sold':
+    case 'brands':
+    case 'cashiers':
       return card;
     // Stand-in: remove when TallyUI/tallyui#1215 ships Orders/Refunds panels or a per-card open control.
     case 'orders':
