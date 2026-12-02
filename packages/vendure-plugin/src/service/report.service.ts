@@ -94,17 +94,27 @@ const REFUND_METHOD = `COALESCE(${jsonbOf('refund.metadata')} ->> 'tallyMethod',
 // SUM and COUNT come back from Postgres as strings (bigint/numeric); money stays integer minor units.
 const minor = (value: string | null | undefined) => Number(value ?? 0);
 
-/** #513: In a sale's whole counted refund history, any keyed refund or non-positive settled payment sum rules out inference.
- * Otherwise return the first id (by createdAt, then numeric id) whose running total reaches the settled sum, or null if none does. */
-export function inferredRoundingReturnId(refunds: ReadonlyArray<{ id: string; createdAt: Date; total: number; keyed: boolean }>,
-  paidMinor: number): string | null {
-  if (paidMinor <= 0 || refunds.some(refund => refund.keyed)) return null;
-  let returned = 0;
-  for (const refund of [...refunds].sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || Number(left.id) - Number(right.id))) {
-    returned += refund.total;
-    if (returned >= paidMinor) return refund.id;
+export type InferredRoundingEvent = { id: string; at: 'made' | 'observed' };
+/** One entry per crossing of the settled sum: 'made' credits the sale's rounding on that refund's made date, 'observed' debits it on that refund's observed date.
+ * #513: any keyed refund in the sale's counted history, or a non-positive settled payment sum, rules out inference. */
+export function inferredRoundingEvents(refunds: ReadonlyArray<{ id: string; createdAt: Date; total: number; keyed: boolean; observedAt: Date | null }>,
+  paidMinor: number): InferredRoundingEvent[] {
+  if (paidMinor <= 0 || refunds.some(refund => refund.keyed)) return [];
+  const timeline = refunds.flatMap(({ id, createdAt, observedAt, total }) => [
+    { id, time: createdAt.getTime(), at: 'made' as const, delta: total },
+    ...(observedAt === null ? [] : [{ id, time: observedAt.getTime(), at: 'observed' as const, delta: -total }]),
+  ]).sort((left, right) => left.time - right.time || Number(left.at === 'observed') - Number(right.at === 'observed')
+    || Number(left.id) - Number(right.id));
+  const crossings: InferredRoundingEvent[] = [];
+  let total = 0, returned = false;
+  for (const { id, at, delta } of timeline) {
+    total += delta;
+    if (at === 'made' ? !returned && total >= paidMinor : returned && total < paidMinor) {
+      crossings.push({ id, at });
+      returned = at === 'made';
+    }
   }
-  return null;
+  return crossings;
 }
 
 /** GET /tally/v1/reports/sales: the channel's POS sales and refunds in a range, every figure but discounts a SQL aggregate. */
@@ -262,8 +272,8 @@ export class ReportService {
         .where('s.order = sale.id AND s.sku = :roundingSku').getQuery()}`, { roundingSku: TALLY_CASH_ROUNDING_SKU })
       .select('CAST(refund.id AS text)', 'id').addSelect('sale.id', 'saleId').getRawMany<{ id: string; saleId: ID }>();
     const [original] = await keyed('made'), [correction] = await keyed('observed');
-    const made = await this.inferredRounding(ctx, await candidates('made'));
-    const observed = await this.inferredRounding(ctx, await candidates('observed'));
+    const made = await this.inferredRounding(ctx, await candidates('made'), 'made');
+    const observed = await this.inferredRounding(ctx, await candidates('observed'), 'observed');
     const refundedMinor = minor(original.total) + made.minor - minor(correction.total) - observed.minor;
     const refundCount = minor(original.count) + made.count;
     const cashRounding = {
@@ -273,7 +283,7 @@ export class ReportService {
     return { ...report, version: 4, cashRounding };
   }
 
-  private async inferredRounding(ctx: RequestContext, candidates: Array<{ id: string; saleId: ID }>) {
+  private async inferredRounding(ctx: RequestContext, candidates: Array<{ id: string; saleId: ID }>, at: 'made' | 'observed') {
     let refundedMinor = 0, refundCount = 0;
     if (candidates.length) {
       const candidateIds = new Set(candidates.map(row => String(row.id)));
@@ -281,13 +291,15 @@ export class ReportService {
       const rows = await channelRefunds(this.connection, ctx).andWhere('sale.id IN (:...saleIds)', { saleIds })
         .select('sale.id', 'saleId').addSelect('CAST(refund.id AS text)', 'id').addSelect(REFUND_AT, 'createdAt')
         .addSelect('refund.total', 'total').addSelect(`${ROUNDING} IS NOT NULL`, 'keyed')
-        .getRawMany<{ saleId: ID; id: string; createdAt: Date; total: number | string; keyed: boolean }>();
+        .addSelect(`CASE WHEN refund.state = 'Failed' THEN ${OBSERVED_AT} END`, 'observedAt')
+        .getRawMany<{ saleId: ID; id: string; createdAt: Date; observedAt: Date | null; total: number | string; keyed: boolean }>();
       const paid = await this.connection.getRepository(ctx, Payment).createQueryBuilder('p').innerJoin('p.order', 'sale')
         .where('sale.id IN (:...saleIds) AND p.state = :state', { saleIds, state: 'Settled' })
         .select('sale.id', 'saleId').addSelect('SUM(p.amount)', 'total').groupBy('sale.id').getRawMany<{ saleId: ID; total: string }>();
       const rounding = await this.connection.getRepository(ctx, Surcharge).createQueryBuilder('s').innerJoin('s.order', 'sale').addSelect('sale.id')
         .where('sale.id IN (:...saleIds) AND s.sku = :sku', { saleIds, sku: TALLY_CASH_ROUNDING_SKU }).getMany();
-      const history = rows.map(row => ({ ...row, saleId: String(row.saleId), id: String(row.id), total: Number(row.total) }));
+      const history = rows.map(row => ({ ...row, saleId: String(row.saleId), id: String(row.id), total: Number(row.total),
+        observedAt: row.observedAt === null ? null : new Date(row.observedAt) }));
       const historyBySale = new Map<string, typeof history>();
       for (const row of history) {
         const group = historyBySale.get(row.saleId);
@@ -303,8 +315,8 @@ export class ReportService {
         const saleId = String(rawSaleId);
         const amount = roundingBySale.get(saleId);
         if (!amount) continue;
-        const id = inferredRoundingReturnId(historyBySale.get(saleId)!, minor(total));
-        if (id !== null && candidateIds.has(id)) {
+        for (const event of inferredRoundingEvents(historyBySale.get(saleId)!, minor(total))) {
+          if (event.at !== at || !candidateIds.has(event.id)) continue;
           refundedMinor += amount;
           refundCount++;
         }
