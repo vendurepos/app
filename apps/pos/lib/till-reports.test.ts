@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SalesFilters } from '@tallyui/components';
 import { presetRange, type PosOrder, type PosRefund, type ReportOrder } from '@tallyui/pos';
-import { cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
+import { cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
 
 it('runningTotal sums each value with every value before it', () => {
   expect(runningTotal([])).toStrictEqual([]);
@@ -23,7 +23,23 @@ const refund = (id: string, orderId: string, overrides: Partial<PosRefund> = {})
 const figures = (orders: PosOrder[], refunds: PosRefund[] = [], selected: Partial<SalesFilters> = {}) =>
   tillSalesFigures({ orders, refunds, filters: { ...filters, ...selected }, timezone });
 
+it('cashierNameOf uses the cashier filter label, except for All and unknown cashiers', () => {
+  const { cashierOptions } = reportOptions([order('a', { cashierRef: 'a@x' }), order('b', { cashierRef: 'b@x' })]);
+  const name = cashierNameOf(cashierOptions);
+  expect(name('b@x')).toBe('b@x');
+  expect(name('')).toBeUndefined();
+  expect(name('unknown')).toBeUndefined();
+});
+
 describe('tillSalesFigures', () => {
+  it('groups gross and order count by cashier reference', () => {
+    const orders = [order('a', { cashierRef: 'a@x', totalMinor: 952 }), order('b', { cashierRef: 'b@x', totalMinor: 500 })];
+    expect(figures(orders).cashiers).toMatchObject([
+      { key: 'a@x', amountMinor: 952, orders: 1 },
+      { key: 'b@x', amountMinor: 500, orders: 1 },
+    ]);
+  });
+
   it('counts pending and applied orders today, but excludes rejected orders', () => {
     const orders = [order('pending', { syncStatus: 'pending' }), order('applied'), order('rejected', { syncStatus: 'rejected' })];
     expect(figures(orders).totals.orderCount).toBe(2);

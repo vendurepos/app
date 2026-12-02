@@ -155,8 +155,9 @@ describe('reportsView', () => {
       expect(view.spread).toBe(TILL_SPREAD);
       expect(view.storeWide).toBe(false);
       expect(view.tillOnly).toBe('This till only, offline');
-      expect(view.hide).toEqual(['brands', 'cashiers']);
+      expect(view.hide).toEqual(['brands']);
       expect(view.hide).not.toContain('where-sold');
+      expect(view.hide).not.toContain('cashiers');
       expect(view.statusOptions).toBe(TILL_OPTIONS);
     }
   });
@@ -166,8 +167,9 @@ describe('reportsView', () => {
       const view = reportsView({ status } as StoreSales, tillFn(), TILL_OPTIONS);
       expect(view.figures).toBe(TILL_FIGURES);
       expect(view.tillOnly).toBe('This till only');
-      expect(view.hide).toEqual(['brands', 'cashiers']);
+      expect(view.hide).toEqual(['brands']);
       expect(view.hide).not.toContain('where-sold');
+      expect(view.hide).not.toContain('cashiers');
     }
   });
 });

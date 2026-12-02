@@ -29,6 +29,11 @@ export function reportOptions(orders: readonly PosOrder[]): { cashierOptions: Sa
   };
 }
 
+/** Names a cashier as the cashier filter does, like TallyUI's SalesRoom default. */
+export function cashierNameOf(options: SalesOption[]): (id: string) => string | undefined {
+  return (id) => id ? options.find((option) => option.value === id)?.label : undefined;
+}
+
 export function keptTillOrders(orders: readonly PosOrder[], filters: SalesFilters): PosOrder[] {
   return orders.filter((order) => order.syncStatus !== 'rejected'
     && (filters.status === 'all' || order.syncStatus === filters.status)
