@@ -2253,7 +2253,7 @@ test('Reports opens on the drawer card: since, float + cash sales = expected, Pr
   await expect(drawer.getByTestId('reports-drawer-expected')).toHaveText('Expected in drawer €109.52');
 
   await drawer.getByTestId('reports-drawer-print-x').click();
-  await expect(page.frameLocator('#vendurepos-print').locator('p', { hasText: 'X report · Register open' })).toBeVisible();
+  await expect(page.frameLocator('#vendurepos-print').locator('p', { hasText: 'X report · Register open' })).toHaveCount(1);
   const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
   expect(printed).toEqual(expect.arrayContaining(['X report · Register open', 'Opening float €100.00']));
   expect(printed).not.toContain("Failed card refunds: not checked (couldn't read this session from the store)");
@@ -3244,7 +3244,7 @@ test('a demo till prints an X report mid-shift and stays open', async ({ page })
   await page.getByTestId('register-open-panel').click();
   const panel = page.getByTestId('register-panel');
   await panel.getByTestId('register-panel-print').click();
-  await expect(page.frameLocator('#vendurepos-print').locator('p', { hasText: 'X report · Register open' })).toBeVisible();
+  await expect(page.frameLocator('#vendurepos-print').locator('p', { hasText: 'X report · Register open' })).toHaveCount(1);
   const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
   expect(printed).toEqual(expect.arrayContaining([
     'X report · Register open', 'Sales 0', 'Opening float €100.00', 'Cash expected €100.00',
