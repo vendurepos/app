@@ -405,6 +405,12 @@ The active channel's POS sales and refunds in a time range, every figure but dis
   - `netMinor`: `salesMinor − refundedMinor`.
 
   All are signed minor units, and already inside `orders.salesMinor` and `refunds.totalMinor`.
+- `GET /tally/v1/reports/sales/v5` (same permissions and query as v4) answers v4's report with `version` 5 and `cashiers` (vendurepos/app#643), one row per till cashier with a sale in the range:
+  - `cashierId`: the order's `tallyCashierRef`, null for sales rung with no cashier;
+  - `orderCount`: the cashier's counted sales;
+  - `salesMinor`: gross, the same per-order total as `orders.salesMinor`, so the rows add up to it.
+
+  Refunds are not netted. Rows are sorted by sales, highest first, then by cashier id, the null cashier last.
 
 ### Receipt email: POST /tally/v1/orders/:code/receipt-email
 

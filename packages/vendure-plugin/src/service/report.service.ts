@@ -68,6 +68,16 @@ export type TallySalesReportV4 = Omit<TallySalesReportV3, 'version'> & {
     netMinor: number;              // salesMinor − refundedMinor
   };
 };
+
+/** GET /tally/v1/reports/sales/v5: v4's report plus the range's sales by till cashier (vendurepos/app#643). */
+export type TallySalesReportV5 = Omit<TallySalesReportV4, 'version'> & {
+  version: 5;
+  // The counted orders (v2's posOrdersV2, so every filter applies) grouped by Order.customFields.tallyCashierRef;
+  // cashierId null for sales rung with no cashierRef. salesMinor and orderCount use the same per-order total as
+  // orders.salesMinor and orders.count, so the rows add up to them. Refunds are not netted (TallyUI's Cashiers card is gross).
+  // salesMinor descending, then cashierId ascending, null last. Only cashiers with a sale in the range.
+  cashiers: Array<{ cashierId: string | null; orderCount: number; salesMinor: number }>;
+};
 const hourKey = (instant: string) => `to_char(${instant} AT TIME ZONE :timezone, 'YYYY-MM-DD"T"HH24')`;
 const MAX_PRODUCTS = 100;
 // Orders are loaded for products and taxes (OrderLine prices and Order.taxSummary are getters, not columns) this many at a time.
@@ -328,6 +338,24 @@ export class ReportService {
       refundedMinor, refundCount, netMinor: salesMinor - refundedMinor,
     };
     return { ...report, version: 4, cashRounding };
+  }
+
+  /** GET /tally/v1/reports/sales/v5: v4's report unchanged, plus its sales by till cashier over posOrdersV2, so every filter applies. */
+  async salesV5(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV5> {
+    const report = await this.salesV4(ctx, query);
+    // loadV2's COUNT and per-order total, so the rows add up to orders.count and orders.salesMinor.
+    const rows = await this.posOrdersV2(ctx, query)
+      .select('o.customFields.tallyCashierRef', 'cashierId')
+      .addSelect('COUNT(*)', 'count')
+      .addSelect('SUM(o.subTotalWithTax + o.shippingWithTax)', 'sales')
+      .groupBy('o.customFields.tallyCashierRef')
+      .getRawMany<{ cashierId: string | null; count: string; sales: string | null }>();
+    // Code-unit order, so the answer never depends on the server's locale; the null cashier last among equal sales.
+    const ascending = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    const cashiers = rows.map(row => ({ cashierId: row.cashierId, orderCount: minor(row.count), salesMinor: minor(row.sales) }))
+      .sort((a, b) => b.salesMinor - a.salesMinor || Number(a.cashierId === null) - Number(b.cashierId === null)
+        || ascending(a.cashierId ?? '', b.cashierId ?? ''));
+    return { ...report, version: 5, cashiers };
   }
 
   /** Returns the inferred walk and the keyed walk's changes for the candidate refunds on this side. */

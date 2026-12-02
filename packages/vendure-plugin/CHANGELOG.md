@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `GET /tally/v1/reports/sales/v5`: v4's report plus `cashiers`, the range's sales by till cashier (vendurepos/app#643). v1 to v4 are unchanged. No migration, no new options or permissions.
+
 ## 0.9.0 (2026-11-30)
 
 **A till refund can now name the cash rounding it hands back.** `order.refund` version 2 carries the sale's cash rounding, so the till's Z report can take it off its rounding line. No migration. Refund money is unchanged.
