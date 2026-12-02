@@ -209,8 +209,8 @@ export function refundAppliedText(refund: OrderRefundResult, currency: string): 
   const pendingMinor = refund.refunds.reduce((sum, leg) => leg.state === 'Pending' ? sum + leg.totalMinor : sum, 0);
   const money = (amount: number) => formatMoney({ amount, currency }) ?? '';
   if (pendingMinor === 0) return `Refunded ${money(refund.totalMinor)} to the original payment.`;
-  if (pendingMinor >= refund.totalMinor) return `The card refund of ${money(pendingMinor)} is in progress. The order shows it as refunded once the card provider confirms.`;
-  return `Refunded ${money(refund.totalMinor - pendingMinor)} to the original payment. The card refund of ${money(pendingMinor)} is in progress; the order shows it as refunded once the card provider confirms.`;
+  if (pendingMinor >= refund.totalMinor) return `The card refund of ${money(pendingMinor)} is in progress until the card provider confirms it.`;
+  return `Refunded ${money(refund.totalMinor - pendingMinor)} to the original payment. The card refund of ${money(pendingMinor)} is in progress until the card provider confirms it.`;
 }
 
 /** The cashier's words for a refund attempt, with what the form offers next. */

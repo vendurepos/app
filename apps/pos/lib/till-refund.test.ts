@@ -532,9 +532,9 @@ it('says a Pending card leg is in progress (#610)', () => {
   const cash = { id: 'rf-1', paymentId: 'p1', totalMinor: 500, state: 'Settled' };
   const card = { id: 'rf-2', paymentId: 'p2', totalMinor: 452, state: 'Pending' };
   const mixed = { totalMinor: 952, byMethod: { cash: 500, card: 452 }, refunds: [cash, card] };
-  expect(say(mixed)).toEqual(words(`Refunded ${money(500)} to the original payment. The card refund of ${money(452)} is in progress; the order shows it as refunded once the card provider confirms.`));
+  expect(say(mixed)).toEqual(words(`Refunded ${money(500)} to the original payment. The card refund of ${money(452)} is in progress until the card provider confirms it.`));
   expect(say({ totalMinor: 952, byMethod: { card: 952 }, refunds: [{ ...card, totalMinor: 952 }] }))
-    .toEqual(words(`The card refund of ${money(952)} is in progress. The order shows it as refunded once the card provider confirms.`));
+    .toEqual(words(`The card refund of ${money(952)} is in progress until the card provider confirms it.`));
   expect(say({ ...mixed, refunds: [cash, { ...card, state: 'pending' }] }))
     .toEqual(words(`Refunded ${money(952)} to the original payment.`));
 });
