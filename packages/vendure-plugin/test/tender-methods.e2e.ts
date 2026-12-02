@@ -1,5 +1,5 @@
 import {
-  Channel, LanguageCode, Logger, Order, PaymentMethod, PaymentMethodEligibilityChecker, RequestContextService, TransactionalConnection, dummyPaymentHandler,
+  Channel, LanguageCode, Logger, Order, Payment, PaymentMethod, PaymentMethodEligibilityChecker, RequestContextService, TransactionalConnection, dummyPaymentHandler,
 } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -307,6 +307,28 @@ describe('tender methods', () => {
     } finally {
       await remove('held-gone');
     }
+  });
+
+  it("(x2b) an admin's rejection names the other handler holding the settled payment's code", async () => {
+    const code = 'held-by-dummy';
+    await createMethod(code, 'Held by dummy', { tender: 'card', checker: true });
+    const recipe = server.app.get(OrderCreateService);
+    const command = sale(10, [{ method: 'external', methodId: code }]);
+    recipe.testObserver = async (stage, _ctx, order) => {
+      if (stage === 'payments' && order.customFields.tallyClientOrderId === command.payload.clientOrderId) throw new PluginBugError('after payments');
+    };
+    try {
+      await expect(send(command)).rejects.toMatchObject({ kind: 'needs_admin' });
+    } finally { recipe.testObserver = undefined; await remove(code); }
+    await createMethod(code, 'Dummy', { handler: { code: 'dummy-payment-handler', arguments: [{ name: 'automaticSettle', value: 'true' }] } });
+    try {
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      const payments = connection.rawConnection.getRepository(Payment);
+      const { id } = await payments.findOneByOrFail({ method: code });
+      await expect(recipe.resolveNeedsAdmin(ctx, command.id, 'rejected', 'card sale discarded')).rejects.toThrow(`payment ${id} cannot be cancelled: its method ${code} is the code of an enabled dummy-payment-handler payment method in this channel, but this payment needs a Tally POS one; give that dummy-payment-handler method another code, make sure an enabled Tally POS payment method has the code ${code}, then reject again`);
+      expect(await connection.rawConnection.getRepository(TallyCommand).findOneByOrFail({ id: command.id })).toMatchObject({ status: 'needs_admin' });
+      expect(await payments.findOneByOrFail({ id })).toMatchObject({ method: code, state: 'Settled' });
+    } finally { await remove(code); }
   });
 
   // R4: a second enabled method coded tally-pos makes Vendure's resolution of tally-pos arbitrary, so every sale is refused.

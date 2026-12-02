@@ -13,7 +13,13 @@ export type TenderMethod = { code: string; name: string; kind: 'cash' | 'card' |
 /** R3: a payment recorded under tally-pos because its method could not take it; the till ignores the code as unknown. */
 export type MethodFallback = { code: 'payment_method_fallback'; clientPaymentId: string; methodId: string; reason: 'disabled' | 'ineligible' | 'unknown' | 'duplicate_code' };
 /** The channel's Tally methods, and the codes two or more enabled methods of any handler share there: Vendure picks either one. */
-export type TallyMethods = PaymentMethod[] & { shared: Set<string> };
+export type TallyMethods = PaymentMethod[] & { shared: Set<string>; held: Map<string, string> };
+
+export function handlerLabel(handlerCode: string): string {
+  if (handlerCode === TALLY_PAYMENT_METHOD_CODE) return 'Tally POS';
+  if (handlerCode === TALLY_STRIPE_TERMINAL_HANDLER_CODE) return 'Stripe Terminal';
+  return handlerCode;
+}
 
 /** 3.2a: the channel's Tally POS payment methods, Vendure PaymentMethods on the plugin's own handler. */
 @Injectable()
@@ -35,7 +41,15 @@ export class PaymentMethodsService {
       where: { channels: { id: ctx.channelId } }, relations: ['translations'], order: { id: 'ASC' },
     });
     const enabled = methods.filter(method => method.enabled).map(method => method.code);
-    return Object.assign(methods.filter(filter), { shared: new Set(enabled.filter((code, index) => enabled.indexOf(code) !== index)) });
+    const held = new Map<string, string>();
+    for (const method of methods) {
+      if (method.enabled && !filter(method) && !held.has(method.code)) held.set(method.code, method.handler.code);
+    }
+    return Object.assign(methods.filter(filter), { shared: new Set(enabled.filter((code, index) => enabled.indexOf(code) !== index)), held });
+  }
+
+  heldBy(methods: TallyMethods, code: string): string | undefined {
+    return methods.some(method => method.enabled && method.code === code) ? undefined : methods.held.get(code);
   }
 
   /** Why Vendure cannot resolve this code to exactly one enabled Tally method, or undefined when it can. */

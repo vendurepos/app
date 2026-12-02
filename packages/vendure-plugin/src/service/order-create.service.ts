@@ -33,10 +33,11 @@ import {
   BusinessRejection, PLATFORM_ERROR_CODE, StoreConfigurationRefusal, TransientCommandError, internalErrorFor, loggerCtx, pluginBug,
   transientKind, unwrap,
 } from './errors';
-import { PaymentMethodsService } from './payment-methods.service';
+import { PaymentMethodsService, handlerLabel } from './payment-methods.service';
 import type { MethodFallback } from './payment-methods.service';
 import { StoreSetupService } from './store-setup.service';
 import { strictShapeErrors } from './strict-shape';
+import { isTallyStripePayment } from './stripe-marker';
 import { resolveTaxCategory } from './tax-class';
 import { taxExemptPayloadErrors, taxExemptReasonErrors } from './tax-exempt';
 import { taxRoundingFor, type TaxRounding } from './tax-rounding';
@@ -308,6 +309,11 @@ export class OrderCreateService {
         for (const payment of await this.orders.getOrderPayments(txCtx, orderId)) {
           if (!payment.metadata?.tender || payment.state !== 'Settled') continue;
           // 3.2a-2 review: Vendure cancels a Payment only under the one enabled method with its code.
+          const held = !isTallyStripePayment(payment) && this.tenderMethods.heldBy(tally, payment.method);
+          if (held) {
+            const other = handlerLabel(held);
+            throw refuse(`payment ${payment.id} cannot be cancelled: its method ${payment.method} is the code of an enabled ${other} payment method in this channel, but this payment needs a Tally POS one; give that ${other} method another code, make sure an enabled Tally POS payment method has the code ${payment.method}, then reject again`);
+          }
           const unusable = this.tenderMethods.unusable(tally, payment.method);
           if (unusable) throw refuse(`payment ${payment.id} cannot be cancelled: its method ${payment.method} ${{
             disabled: 'is disabled; enable it and reject again',
