@@ -5,6 +5,10 @@ import { xReportLines } from './x-report';
 
 export const REGISTER_CLOSED_TEXT = 'This register has closed; its Z report is in the list.';
 export const STORE_UNREACHABLE_TEXT = "Couldn't reach the store.";
+export const FAILED_REFUNDS_UNCHECKED_TEXT = "Failed card refunds: not checked (couldn't read this session from the store)";
+// The X print waits at most this long for the store, then prints without the list.
+export const FAILED_REFUNDS_READ_TIMEOUT_MS = 3000;
+export type FailedRefund = { refundId: string; method: string; amountMinor: number; observedAt: string };
 
 /** One movement of the plugin's live session (packages/vendure-plugin/src/api/registers.controller.ts). */
 export type MovementRead = {
@@ -13,8 +17,26 @@ export type MovementRead = {
 /** The plugin's live session on GET /tally/v1/registers/:id; an older plugin sends no movements, and 4.3c omits `expected` for a blind caller. */
 type LiveSessionRead = { id: string; status: 'open' | 'counting'; openedAt: string; openedBy: string | null; countedFloatMinor: number;
   expected?: Record<string, number>; salesCount: number; movements?: MovementRead[];
-  failedRefunds?: { refundId: string; method: string; amountMinor: number; observedAt: string }[] };
+  failedRefunds?: FailedRefund[] };
 export type RemoteXReport = { lines: string[]; sessionId: string } | { notice: string | null; retry: boolean; refresh: boolean };
+
+export async function failedRefundsAtPrint(session: Session, registerId: string, sessionId: string): Promise<FailedRefund[] | 'unchecked'> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FAILED_REFUNDS_READ_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${session.url}/tally/v1/registers/${encodeURIComponent(registerId)}?take=1`, {
+      headers: sessionContext(session).headers, signal: controller.signal,
+    });
+    if (!response.ok) return 'unchecked';
+    const { session: live }: { session: LiveSessionRead | null } = await response.json();
+    if (live?.id !== sessionId) return 'unchecked';
+    return Array.isArray(live.failedRefunds) ? live.failedRefunds : [];
+  } catch {
+    return 'unchecked';
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * The plugin's movements as TallyUI's: a plugin void row carries no amount and names its target in `voids`, while the

@@ -1,8 +1,10 @@
 import type { RegisterSession, useRegisterSession } from '@tallyui/pos';
 import { recordRegisterFact } from '@tallyui/pos';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { printLines } from './print-lines';
 import { printXReport } from './print-x-report';
+import { FAILED_REFUNDS_READ_TIMEOUT_MS, FAILED_REFUNDS_UNCHECKED_TEXT } from './remote-x-report';
+import type { Session } from './session';
 
 vi.mock('./print-lines', () => ({ printLines: vi.fn() }));
 vi.mock('@tallyui/pos', async (importActual) => ({ ...await importActual<typeof import('@tallyui/pos')>(), recordRegisterFact: vi.fn() }));
@@ -16,12 +18,23 @@ type Register = ReturnType<typeof useRegisterSession>;
 const register = (over: Partial<Register> = {}) =>
   ({ session, expected: { cash: 10000 }, movements: [], salesCount: 0, blind: false, ...over }) as Register;
 const actor = { id: 'cashier@example.com', name: 'cashier@example.com' };
-const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', actor };
+const storeSession: Session = {
+  url: 'http://127.0.0.1:3200', email: actor.id, token: 'token-1',
+  settings: { currency: 'EUR', pricesIncludeTax: true, taxRatesPpm: { default: 190000 } },
+  stock: { trackInventory: true, outOfStockThreshold: 0 },
+};
+const context = { store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', actor };
+const fetchMock = vi.fn<typeof fetch>();
+const printedLines = () => vi.mocked(printLines).mock.lastCall![1];
+const failedRefund = { refundId: 'refund-1', method: 'card', amountMinor: 452, observedAt: '2026-09-30T09:15:00Z' };
 
 beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', fetchMock.mockReset().mockResolvedValue(Response.json({ session: { id: session.id, failedRefunds: [] } })));
   vi.mocked(printLines).mockReset().mockResolvedValue(undefined);
   vi.mocked(recordRegisterFact).mockReset();
 });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it('prints the X report, then records it as dispatched', async () => {
   await printXReport(register(), context);
@@ -41,6 +54,51 @@ it('rethrows a failed print and records nothing', async () => {
 it('prints and records nothing without an open session', async () => {
   await printXReport(register({ session: null }), context);
   await printXReport(register({ session: { ...session, status: 'counting' } as RegisterSession }), context);
+  expect(fetchMock).not.toHaveBeenCalled();
   expect(printLines).not.toHaveBeenCalled();
   expect(recordRegisterFact).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('prints a matching failed refund and records dispatch (blind: %s)', async (blind) => {
+  fetchMock.mockResolvedValueOnce(Response.json({ session: { id: session.id, failedRefunds: [failedRefund] } }));
+  await printXReport(register({ blind }), context);
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:3200/tally/v1/registers/drawer-1?take=1');
+  expect(printedLines().at(-1)).toBe('Card refund €4.52 failed (observed Sep 30, 2026, 09:15); retry it or pay it out another way');
+  expect(recordRegisterFact).toHaveBeenCalledWith({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
+});
+
+it.each([
+  ['fetch rejects', () => Promise.reject(new Error('offline'))],
+  ['status 500', async () => new Response(null, { status: 500 })],
+  ['status 401', async () => new Response(null, { status: 401 })],
+  ['no live session', async () => Response.json({ session: null })],
+  ['different session', async () => Response.json({ session: { id: 'session-2' } })],
+] as const)('prints the unchecked notice and records dispatch: %s', async (_label, read) => {
+  await printXReport(register(), context);
+  const baseline = printedLines();
+  vi.mocked(recordRegisterFact).mockClear();
+  fetchMock.mockImplementationOnce(read);
+  await printXReport(register(), context);
+  expect(printedLines()).toEqual([...baseline, FAILED_REFUNDS_UNCHECKED_TEXT]);
+  expect(recordRegisterFact).toHaveBeenCalledWith({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
+});
+
+it('aborts a stalled read, prints the unchecked notice and records dispatch', async () => {
+  fetchMock.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+    init!.signal!.addEventListener('abort', () => reject(new Error('aborted')));
+  }));
+  const printing = printXReport(register(), context);
+  await vi.advanceTimersByTimeAsync(FAILED_REFUNDS_READ_TIMEOUT_MS);
+  await printing;
+  expect(printedLines().at(-1)).toBe(FAILED_REFUNDS_UNCHECKED_TEXT);
+  expect(recordRegisterFact).toHaveBeenCalledWith({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
+});
+
+it('prints the same report when an older plugin omits failedRefunds', async () => {
+  await printXReport(register(), context);
+  const baseline = printedLines();
+  fetchMock.mockResolvedValueOnce(Response.json({ session: { id: session.id } }));
+  await printXReport(register(), context);
+  expect(printedLines()).toEqual(baseline);
 });
