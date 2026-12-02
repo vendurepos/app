@@ -2177,10 +2177,10 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('card-products')).toContainText('€9.52');
   await expect(page.getByTestId('card-products')).not.toContainText('€8.00');
   await expect(page.getByTestId('card-where-sold')).toBeVisible();
-  const legend = page.getByTestId('card-where-sold-legend');
+  const legend = page.getByTestId('card-where-sold-legend-0');
   await expect(legend).toContainText('In store');
   await expect(legend).toContainText('€9.52');
-  await expect(legend).not.toContainText('Online');
+  await expect(page.getByTestId('card-where-sold-legend-1')).toHaveCount(0);
   await page.getByTestId('sales-filter-status').click();
   await expect(page.getByTestId('sales-filter-status-option-all')).toBeVisible();
   await expect(page.getByTestId('sales-filter-status-option-applied')).toHaveCount(0);
