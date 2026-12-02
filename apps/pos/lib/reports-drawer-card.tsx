@@ -11,16 +11,21 @@ export function ReportsDrawerCard({ register, currency, cashier, onPrintXReport,
   onPrintXReport(): Promise<void>; onOpenRegister(): void;
 }): JSX.Element | null {
   const [printError, setPrintError] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
   if (register.session?.status !== 'open') return null;
   const opened = new Date(register.session.opened_at_gmt);
   const money = (amount: number) => formatMoney({ amount, currency }) ?? '';
   const terms = register.terms;
   const print = async () => {
+    if (printing) return;
+    setPrinting(true);
     try {
       await onPrintXReport();
       setPrintError(null);
     } catch (e) {
       setPrintError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPrinting(false);
     }
   };
   return (
@@ -37,7 +42,7 @@ export function ReportsDrawerCard({ register, currency, cashier, onPrintXReport,
           <Text testID="reports-drawer-expected" className="font-semibold">{`Expected in drawer ${money(terms.expected.cash ?? 0)}`}</Text>
         </View>
       ) : null}
-      <Button testID="reports-drawer-print-x" variant="outline" onPress={() => void print()}>
+      <Button testID="reports-drawer-print-x" variant="outline" disabled={printing} onPress={() => void print()}>
         <Text>Print X-report</Text>
       </Button>
       {printError ? <Text testID="reports-drawer-print-error" className="text-sm text-destructive">{printError}</Text> : null}

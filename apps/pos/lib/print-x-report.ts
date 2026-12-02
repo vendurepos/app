@@ -1,19 +1,36 @@
-import { recordRegisterFact, type Actor, type useRegisterSession } from '@tallyui/pos';
+import { recordRegisterFact, type Actor, type RegisterSessionCollection, type useRegisterSession } from '@tallyui/pos';
 import { printLines } from './print-lines';
+import { failedRefundsAtPrint, FAILED_REFUNDS_UNCHECKED_TEXT } from './remote-x-report';
+import type { Session } from './session';
 import { xReportLines } from './x-report';
 
+let inFlight: { sessionId: string; run: Promise<void> } | null = null;
+
 /**
- * Prints the open session's X report and records it as a register fact once the print is sent. v2 prints the X report
+ * Reads the open session's failed card refunds from the store, prints its X report and records the dispatch. v2 prints the X report
  * from the register panel's footer (parity 6.2), so this is the panel's `onPrintXReport`: a failed print rethrows and
  * records nothing, and the panel shows its "Printing failed" line. Without an open session it does nothing.
+ * A second call while a print of the same session is running joins it.
  */
-export async function printXReport(register: ReturnType<typeof useRegisterSession>, { store, currency, timezone, actor }: {
-  store: string; currency: string; timezone: string; actor: Actor;
+export function printXReport(register: ReturnType<typeof useRegisterSession>, { store, storeSession, currency, timezone, actor, deviceId, sessions }: {
+  store: string; storeSession: Session; currency: string; timezone: string; actor: Actor; deviceId: string; sessions: RegisterSessionCollection | null;
 }): Promise<void> {
   const { session } = register;
-  if (session?.status !== 'open') return;
-  await printLines('X report', xReportLines({
-    session, expected: register.expected, movements: register.movements, salesCount: register.salesCount, blind: register.blind,
-  }, { store, currency, timezone, printedAt: new Date().toISOString() }));
-  recordRegisterFact({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
+  if (session?.status !== 'open') return Promise.resolve();
+  if (inFlight?.sessionId === session.id) return inFlight.run;
+  const run = (async () => {
+    const failedRefunds = await failedRefundsAtPrint(storeSession, session.register_id, session.id, deviceId,
+      async (id) => sessions === null || (await sessions.findOne(id).exec()) !== null);
+    const lines = xReportLines({
+      session, expected: register.expected, movements: register.movements, salesCount: register.salesCount, blind: register.blind,
+      ...(failedRefunds === 'unchecked' ? {} : { failedRefunds }),
+    }, { store, currency, timezone, printedAt: new Date().toISOString() });
+    if (failedRefunds === 'unchecked') lines.push(FAILED_REFUNDS_UNCHECKED_TEXT);
+    await printLines('X report', lines);
+    recordRegisterFact({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
+  })().finally(() => {
+    if (inFlight?.run === run) inFlight = null;
+  });
+  inFlight = { sessionId: session.id, run };
+  return run;
 }

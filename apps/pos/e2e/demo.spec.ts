@@ -7,6 +7,7 @@ import { DEMO_FACETS, demoBrand } from '../lib/demo/facets';
 import { DEMO_PUBLIC_NOTE, DEMO_STAFF_NOTE } from '../lib/demo/order-notes';
 import { DEMO_CUSTOMER_NOTE, DEMO_FRONT_COUNTER, DEMO_INFO_NO_METHODS_KEY, DEMO_STORAGE_KEY, DemoStore } from '../lib/demo/store';
 import { OPEN_REGISTER_TEXT } from '../lib/pay-gate';
+import { FAILED_REFUNDS_UNCHECKED_TEXT } from '../lib/remote-x-report';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { expectClosureCash, openAllProducts, openRegister } from './register';
@@ -2253,8 +2254,10 @@ test('Reports opens on the drawer card: since, float + cash sales = expected, Pr
   await expect(drawer.getByTestId('reports-drawer-expected')).toHaveText('Expected in drawer €109.52');
 
   await drawer.getByTestId('reports-drawer-print-x').click();
+  await expect(page.frameLocator('#vendurepos-print').locator('p', { hasText: 'X report · Register open' })).toHaveCount(1);
   const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
   expect(printed).toEqual(expect.arrayContaining(['X report · Register open', 'Opening float €100.00']));
+  expect(printed).not.toContain(FAILED_REFUNDS_UNCHECKED_TEXT);
   await expect(drawer.getByTestId('reports-drawer-print-error')).toHaveCount(0);
 
   await drawer.getByTestId('reports-drawer-open-register').click();
@@ -3242,10 +3245,12 @@ test('a demo till prints an X report mid-shift and stays open', async ({ page })
   await page.getByTestId('register-open-panel').click();
   const panel = page.getByTestId('register-panel');
   await panel.getByTestId('register-panel-print').click();
+  await expect(page.frameLocator('#vendurepos-print').locator('p', { hasText: 'X report · Register open' })).toHaveCount(1);
   const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
   expect(printed).toEqual(expect.arrayContaining([
     'X report · Register open', 'Sales 0', 'Opening float €100.00', 'Cash expected €100.00',
   ]));
+  expect(printed).not.toContain(FAILED_REFUNDS_UNCHECKED_TEXT);
   await expect(panel.getByTestId('register-panel-print-error')).toHaveCount(0);
   await panel.getByTestId('register-panel-dismiss').click();
   await expect(page.getByTestId('register-open-panel')).toBeVisible();
