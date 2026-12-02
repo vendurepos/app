@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { Args, Mutation, Parent, Query, ResolveField, Resolver } from '@nestjs/graphql';
-import { Allow, ChannelService, Ctx, ID, Logger, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, TransactionalConnection, UserInputError, idsAreEqual } from '@vendure/core';
+import { Allow, ChannelService, Ctx, ID, Logger, Payment, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, TransactionalConnection, UserInputError, idsAreEqual } from '@vendure/core';
 import { tallyPosResetDisplayDevice } from '../config/permissions';
 import { POS_TILL_PERMISSIONS, POS_TILL_ROLE_CODE } from '../config/pos-till-role';
 import { TallyCommand } from '../entities/tally-command.entity';
@@ -85,7 +85,7 @@ extend type Mutation {
 }
 `);
 
-/** ADR 0010 decision 2 (read): an Admin read of a Pending refund re-reads it at Stripe, once per payment per request. */
+/** ADR 0010 decision 2 (read): an Admin read of a Pending refund re-reads its order's Stripe payments, one after another, once per order per request. */
 @Resolver('Refund')
 export class TallyAdminRefundResolver {
   constructor(private connection: TransactionalConnection, private cache: RequestContextCacheService, private reconciler: PendingRefundReconciler) {}
@@ -95,7 +95,9 @@ export class TallyAdminRefundResolver {
     if (refund.state !== 'Pending') return refund.state;
     try {
       if (this.connection.getRepository(ctx, Refund).manager.queryRunner?.isTransactionActive === true) return refund.state;
-      const rows = await this.cache.get(ctx, `tally-reconcile-payment:${refund.paymentId}`, () => this.reconciler.reconcilePayment(ctx, refund.paymentId));
+      const payment = await this.connection.getRepository(ctx, Payment).findOne({ where: { id: refund.paymentId }, relations: ['order'] });
+      if (!payment?.order) return refund.state;
+      const rows = await this.cache.get(ctx, `tally-reconcile-order:${payment.order.id}`, () => this.reconciler.reconcileOrder(ctx, payment.order.id));
       return rows.find(row => idsAreEqual(row.id, refund.id))?.state ?? refund.state;
     } catch (error) {
       Logger.warn(`Could not reconcile Pending refund ${refund.id}: ${error instanceof Error ? error.message : String(error)}`, loggerCtx);

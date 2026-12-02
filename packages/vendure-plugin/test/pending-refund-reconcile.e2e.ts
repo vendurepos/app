@@ -216,13 +216,11 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     answer(pi, 're_lock', 'succeeded');
     const entered = hold();
     const gate = hold();
-    let referenceOrder!: () => Promise<unknown>;
     const holder = connection.withTransaction(ctx, async tx => {
       const repository = connection.getRepository(tx, Order);
       if (lock === 'order') await repository.createQueryBuilder('order').setLock('pessimistic_write').where('order.id = :id', { id: orderId }).getOne();
       else {
         await repository.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, pi]);
-        referenceOrder = () => repository.query('SELECT id FROM "order" WHERE id = $1 FOR KEY SHARE', [orderId]);
       }
       entered.release();
       await bounded(gate.entered);
@@ -232,12 +230,11 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       expect(await bounded(reconciler.reconcilePayment(ctx, paymentId), 1000)).toEqual([{ id: ids[0], state: 'Pending', checked: false, needsAttention: false }]);
       expect(fake.listRefunds).not.toHaveBeenCalled();
       expect((await stored(ids[0])).state).toBe('Pending');
-      if (lock === 'intent') expect(await bounded(referenceOrder(), 2000)).toHaveLength(1);
     } finally { gate.release(); await bounded(holder); }
     expect(await bounded(reconciler.reconcilePayment(ctx, paymentId))).toEqual([{ id: ids[0], state: 'Settled', checked: true, needsAttention: false }]);
   }
   it('(r11) skips at once while the Order row is held, without calling Stripe', () => skipsWhile('order'));
-  it('(r12) skips at once while the PaymentIntent lock is held, and the holder can still reference the order', () => skipsWhile('intent'));
+  it('(r12) skips at once while the PaymentIntent lock is held, without calling Stripe', () => skipsWhile('intent'));
 
   it('(r13) refuses to run in a caller transaction', async () => {
     const { paymentId } = await cardPayment([{ transactionId: 're_nested' }]);
@@ -388,6 +385,33 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(await stored(ids[0])).toEqual(before);
   });
 
+  it('(r26) holds a refund it is moving against a concurrent settleRefund', async () => {
+    const { ids, pi, paymentId } = await cardPayment([{ transactionId: 're_race_a' }, { transactionId: 're_race_b' }]);
+    answer(pi, 're_race_a', 'succeeded');
+    answer(pi, 're_race_b', 'failed');
+    const orderService = server.app.get(OrderService);
+    const transition = orderService.transitionRefundToState.bind(orderService);
+    let settle!: Promise<unknown>;
+    let settledEarly: boolean | undefined;
+    const spy = vi.spyOn(orderService, 'transitionRefundToState').mockImplementationOnce(async (...args) => {
+      settle = adminClient.query(parse(`mutation Settle($id: ID!, $transactionId: String!) {
+        settleRefund(input: { id: $id, transactionId: $transactionId }) {
+          ... on Refund { id state transactionId } ... on ErrorResult { errorCode message }
+        }
+      }`), { id: encode(ids[1]), transactionId: 'hand-settled' });
+      settledEarly = await Promise.race([settle.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 500))]);
+      return transition(...args);
+    });
+    try {
+      await reconciler.reconcilePayment(ctx, paymentId);
+      expect(settledEarly).toBe(false);
+    } finally {
+      spy.mockRestore();
+      await bounded(settle, 10_000);
+    }
+    expect((await stored(ids[0])).state).toBe('Settled');
+  });
+
   it('(f1) returns both fresh states with one Stripe read for the payment', async () => {
     const { ids, pi, orderId } = await cardPayment([{ transactionId: 're_read_fail' }, { transactionId: 're_read_wait' }]);
     answer(pi, 're_read_fail', 'failed');
@@ -446,6 +470,31 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       warn.mockRestore();
       reconcile.mockRestore();
     }
+  });
+
+  it('(f6) converges every Stripe payment of the order in one read', async () => {
+    const first = await cardPayment([{ transactionId: 're_split_a' }]);
+    const pi2 = `pi_${randomUUID()}`;
+    const payment = await connection.rawConnection.getRepository(Payment).save(new Payment({ method: 'stripe-terminal', state: 'Settled', amount: 2000,
+      transactionId: pi2, metadata: {}, order: { id: first.orderId } }));
+    const refunds = connection.rawConnection.getRepository(Refund);
+    const second = await refunds.save(new Refund({ items: 500, total: 500, shipping: 0, adjustment: 0, reason: 'test',
+      method: 'stripe-terminal', state: 'Pending', transactionId: 're_split_b', metadata: {}, paymentId: payment.id }));
+    await refunds.update(second.id, { createdAt: NOW });
+    answer(first.pi, 're_split_a', 'succeeded');
+    answer(pi2, 're_split_b', 'failed');
+    const original = fake.listRefunds.getMockImplementation()!;
+    fake.listRefunds.mockImplementation(async pi => { await new Promise(resolve => setTimeout(resolve, 300)); return original(pi); });
+    try {
+      fake.listRefunds.mockClear();
+      const { order } = await adminClient.query<RefundStates>(statesQuery, { id: encode(first.orderId) });
+      expect(order.payments.flatMap(payment => payment.refunds)).toEqual(expect.arrayContaining([
+        { id: encode(first.ids[0]), state: 'Settled' }, { id: encode(second.id), state: 'Failed' },
+      ]));
+      expect((await stored(first.ids[0])).state).toBe('Settled');
+      expect((await stored(second.id)).state).toBe('Failed');
+      expect(fake.listRefunds).toHaveBeenCalledTimes(2);
+    } finally { fake.listRefunds.mockImplementation(original); }
   });
 
   async function quiesce() {

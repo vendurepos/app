@@ -7,7 +7,7 @@ import { StripeTerminalClient, type StripeRefund } from './stripe-terminal-clien
 
 /** ADR 0010 decision 6: Stripe fails a refund still pending 45 days after it was created (insufficient_funds); docs.stripe.com/refunds, read 2026-12-01. */
 export const PENDING_REFUND_ATTENTION_DAYS = 45;
-/** ADR 0010 decision 1: how long the reconciler waits for the Order row or the PaymentIntent lock. */
+/** ADR 0010 decision 1: the reconcile transaction's lock_timeout. It never waits on the Order row or the PaymentIntent lock (it skips); this bounds waits on the refund rows it locks. */
 export const RECONCILE_LOCK_TIMEOUT = '5s';
 /** ADR 0010 decision 1: the Stripe read's deadline. */
 export const RECONCILE_STRIPE_DEADLINE_MS = 10_000;
@@ -80,10 +80,10 @@ export class PendingRefundReconciler {
     }
   }
 
-  /** Moves the payment's Pending refunds on by Stripe's refund list (ADR 0010 decision 1). The caller holds the Order row and PaymentIntent locks inside a transaction on ctx. */
+  /** Moves the payment's Pending refunds on by Stripe's refund list (ADR 0010 decision 1). The caller runs it inside a transaction on ctx and holds the PaymentIntent lock (the reconciler also holds the Order row); it locks the payment's Pending refund rows itself. */
   async applyStripeList(ctx: RequestContext, order: Order, paymentId: ID, list: { data: StripeRefund[] }, secretKey: string): Promise<ReconciledRefund[]> {
     const refunds = this.connection.getRepository(ctx, Refund);
-    const locked = await refunds.find({ where: { paymentId, state: 'Pending' }, order: { id: 'ASC' } });
+    const locked = await refunds.find({ where: { paymentId, state: 'Pending' }, order: { id: 'ASC' }, lock: { mode: 'pessimistic_write' } });
     const rows: ReconciledRefund[] = [];
     for (const refund of locked) {
       const stripeId = refund.metadata?.stripeRefundId ?? refund.transactionId;
