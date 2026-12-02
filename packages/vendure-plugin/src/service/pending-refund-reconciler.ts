@@ -178,7 +178,7 @@ export class PendingRefundReconciler {
       try {
         const ctx = await this.contexts.create({ apiType: 'admin', channelOrToken: channel.token });
         const snapshot = await this.connection.rawConnection.createQueryBuilder(Refund, 'refund').select('refund.id', 'id').addSelect('refund.metadata', 'metadata')
-          .where("refund.paymentId = :id AND refund.state = 'Pending'", { id: paymentId }).getRawMany<{ id: ID; metadata: string }>();
+          .where("refund.paymentId = :id AND refund.state = 'Pending'", { id: paymentId }).orderBy('refund.id', 'ASC').getRawMany<{ id: ID; metadata: string }>();
         payments++;
         const rows = await this.reconcilePayment(ctx, paymentId).catch(error => { this.warn(`Could not reconcile payment ${paymentId}: ${String(error)}`, ''); return []; });
         await this.stampAttempt(paymentId, snapshot.filter(refund => !rows.some(row => String(row.id) === String(refund.id) && (row.checked === true || row.state !== 'Pending'))));

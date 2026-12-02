@@ -780,6 +780,50 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(fake.listRefunds.mock.calls).toEqual([[due.pi]]);
   });
 
+  it('(s15) a held refund times out the stamp and rolls back the payment’s stamps', async () => {
+    await quiesce();
+    const { pi, ids: [firstId, heldId] } = await cardPayment([
+      { transactionId: 're_stamp_first', createdAt: new Date(NOW.getTime() - 10 * 86_400_000) },
+      { transactionId: 're_stamp_held', createdAt: new Date(NOW.getTime() - 9 * 86_400_000) },
+    ]);
+    const runner = connection.rawConnection.createQueryRunner();
+    await runner.startTransaction();
+    const warn = vi.spyOn(Logger, 'warn');
+    const original = fake.listRefunds.getMockImplementation()!;
+    fake.listRefunds.mockImplementation(async intent => {
+      if (intent === pi) throw new Error('Stripe read failed');
+      return original(intent);
+    });
+    try {
+      await runner.query('SELECT id FROM refund WHERE id = $1 FOR UPDATE', [heldId]);
+      await expect(bounded(reconciler.reconcileDue(1), 6000)).resolves.toEqual({ payments: 1 });
+      expect((await stored(firstId)).metadata).not.toHaveProperty('tallyAttemptedAt');
+      expect(warn.mock.calls.some(([message]) => message.includes('Could not stamp the attempt for payment') && message.includes('lock timeout'))).toBe(true);
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+      warn.mockRestore();
+      fake.listRefunds.mockImplementation(original);
+    }
+  });
+
+  it('(s16) a checked refund that stays Pending is not stamped', async () => {
+    await quiesce();
+    const refunds = connection.rawConnection.getRepository(Refund);
+    for (const prior of await refunds.findBy({ state: 'Pending' })) {
+      prior.metadata = { ...prior.metadata, tallyCheckedAt: new Date(NOW.getTime() + 1).toISOString() };
+      await refunds.save(prior);
+    }
+    const { pi, ids: [id] } = await cardPayment([{ transactionId: 're_checked_pending',
+      metadata: { stripeRefundStatus: 'pending', tallyCheckedAt: NOW.toISOString() } }]);
+    answer(pi, 're_checked_pending', 'pending');
+    await reconciler.reconcileDue(1);
+    expect(fake.listRefunds.mock.calls).toEqual([[pi]]);
+    const refund = await stored(id);
+    expect(refund.state).toBe('Pending');
+    expect(refund.metadata).not.toHaveProperty('tallyAttemptedAt');
+  });
+
   it('(s14) an ambiguous method still stamps and gives up its slot', async () => {
     await quiesce();
     const { activeChannel } = await adminClient.query(parse('query { activeChannel { defaultTaxZone { id } defaultShippingZone { id } } }'));
