@@ -2263,7 +2263,8 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await page.getByTestId('card-brands-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
   await page.context().setOffline(false);
-  await expect(page.getByTestId('card-orders-median')).toContainText('€9.52');
+  // The store's figures are back: its Categories card shows the gross (€9.52), the till's the net (€8.00).
+  await expect(page.getByTestId('card-categories')).toContainText('€9.52');
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
   await expect(page.getByTestId('card-brands')).toHaveCount(0);
 });
