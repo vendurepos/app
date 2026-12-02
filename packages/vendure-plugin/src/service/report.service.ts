@@ -148,7 +148,8 @@ export function keyedRoundingEvents(refunds: ReadonlyArray<{ id: string; created
         groupKey ??= keyedMinor;
       }
     } while (timeline[index]?.time === time && timeline[index].at === at);
-    if (groupCarriesLines) madeSum += groupMade;
+    // The keyed refund's own instant always counts (ADR 0010 d3).
+    if (groupCarriesLines || groupKey !== undefined) madeSum += groupMade;
     if (unit === undefined && at === 'made' && groupKey !== undefined) {
       unit = groupKey;
       level = Math.min(paidMinor, madeSum);

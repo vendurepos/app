@@ -48,7 +48,7 @@ function generate(seed: number) {
       case 'keyed': {
         const first = remaining > 1 && integer(1, 3) === 1 ? integer(1, remaining - 1) : remaining;
         history.push(leg(nextId++, time, first, unit));
-        if (first < remaining) history.push(leg(nextId++, time, remaining - first));
+        if (first < remaining) history.push(moneyOnly(leg(nextId++, time, remaining - first)));
         remaining = 0;
         break;
       }
@@ -186,6 +186,10 @@ describe('keyedRoundingEvents', () => {
   it('k23: a split leg without lines counts toward the level with the leg that carries them', () => {
     const history = [leg(10, 1, 505, unit), moneyOnly(leg(11, 1, 500, null, 2)), moneyOnly(leg(12, 3, 500))];
     expect(keyedRoundingEvents(history, paid)).toEqual([observed('11', -unit), made('12', unit)]);
+  });
+
+  it('k24: a keyed refund stored without lines still sets the level at its own instant', () => {
+    expect(keyedRoundingEvents([moneyOnly(failedKey), retry], paid)).toEqual([made('3', unit)]);
   });
 
   it('p1: counted rounding follows standing money at every step and future events never change the past', () => {
