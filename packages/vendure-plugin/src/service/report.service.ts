@@ -95,7 +95,8 @@ const REFUND_METHOD = `COALESCE(${jsonbOf('refund.metadata')} ->> 'tallyMethod',
 const minor = (value: string | null | undefined) => Number(value ?? 0);
 
 export type InferredRoundingEvent = { id: string; at: 'made' | 'observed' };
-/** One entry per crossing of the settled sum: 'made' credits the sale's rounding on that refund's made date, 'observed' debits it on that refund's observed date. */
+/** One entry per crossing of the settled sum: 'made' credits the sale's rounding on that refund's made date, 'observed' debits it on that refund's observed date.
+ * #513: any keyed refund in the sale's counted history, or a non-positive settled payment sum, rules out inference. */
 export function inferredRoundingEvents(refunds: ReadonlyArray<{ id: string; createdAt: Date; total: number; keyed: boolean; observedAt: Date | null }>,
   paidMinor: number): InferredRoundingEvent[] {
   if (paidMinor <= 0 || refunds.some(refund => refund.keyed)) return [];
