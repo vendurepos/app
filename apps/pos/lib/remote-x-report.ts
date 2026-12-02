@@ -12,7 +12,8 @@ export type MovementRead = {
 };
 /** The plugin's live session on GET /tally/v1/registers/:id; an older plugin sends no movements, and 4.3c omits `expected` for a blind caller. */
 type LiveSessionRead = { id: string; status: 'open' | 'counting'; openedAt: string; openedBy: string | null; countedFloatMinor: number;
-  expected?: Record<string, number>; salesCount: number; movements?: MovementRead[] };
+  expected?: Record<string, number>; salesCount: number; movements?: MovementRead[];
+  failedRefunds?: { refundId: string; method: string; amountMinor: number; observedAt: string }[] };
 export type RemoteXReport = { lines: string[]; sessionId: string } | { notice: string | null; retry: boolean; refresh: boolean };
 
 /**
@@ -55,6 +56,7 @@ export async function remoteXReport(session: Session, registerId: string, { stor
   const lines = xReportLines({
     session: { id: live.id, register_id: registerId, status: 'open', opened_at_gmt: live.openedAt, opened_by: live.openedBy, counted_float_minor: live.countedFloatMinor },
     expected: live.expected ?? {}, salesCount: live.salesCount, blind, movements: cashMovementsFromRead(live.id, live.movements),
+    failedRefunds: Array.isArray(live.failedRefunds) ? live.failedRefunds : [],
   }, { store, currency, timezone, printedAt });
   return { lines, sessionId: live.id };
 }

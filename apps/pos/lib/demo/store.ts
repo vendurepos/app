@@ -306,7 +306,7 @@ export class DemoStore {
     const items = stored.length || id !== DEMO_FRONT_COUNTER.id ? stored : [seededClosure()];
     const live = Object.values(this.state.sessions).find(session => session.registerId === id && session.status !== 'closed');
     const session = live ? { id: live.sessionId, status: live.status, openedAt: live.openedAt, openedBy: live.openedBy ?? null,
-      deviceName: live.deviceName ?? null, countedFloatMinor: live.countedFloatMinor, ...this.figures(live.sessionId) } : null;
+      deviceName: live.deviceName ?? null, countedFloatMinor: live.countedFloatMinor, ...this.figures(live.sessionId), failedRefunds: [] } : null;
     return { version: 1, register: { id, receivedAt: listed.receivedAt }, counters: {}, session,
       closures: { items: items.slice(skip, skip + take), totalItems: items.length, skip, take } };
   }
