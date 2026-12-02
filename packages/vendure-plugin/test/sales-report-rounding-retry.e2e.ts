@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { Refund, TransactionalConnection } from '@vendure/core';
+import { Refund, RefundLine, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CommandResult } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
-type ReadOrder = { payments: Array<{ id: string; amount: number }>; surcharges: Array<{ sku: string; priceWithTax: number }> };
+type ReadOrder = { lines: Array<{ id: string }>; payments: Array<{ id: string; amount: number }>; surcharges: Array<{ sku: string; priceWithTax: number }> };
 
 describe('sales report v4: inferred cash rounding across failures and retries', () => {
   const environment = createPluginTestEnvironment();
@@ -72,7 +72,7 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
   }
   async function readOrder(id: string): Promise<ReadOrder> {
     const { order } = await adminClient.query<{ order: ReadOrder }>(parse(`query Order($id: ID!) { order(id: $id) {
-      surcharges { sku priceWithTax } payments { id amount }
+      lines { id } surcharges { sku priceWithTax } payments { id amount }
     } }`), { id });
     return order;
   }
@@ -97,12 +97,19 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
     expect(refundOrder, JSON.stringify(refundOrder)).toMatchObject({ total: amount, state: 'Settled' });
     return refundOrder.id;
   }
-  async function backdate(id: string, createdAt: Date, state: 'Settled' | 'Failed', marker?: Date, rounding?: number) {
+  async function withLine(order: ReadOrder, refundId: string) {
+    await server.app.get(TransactionalConnection).rawConnection.getRepository(RefundLine).save(new RefundLine({
+      refundId: environment.decode(refundId), orderLineId: environment.decode(order.lines[0].id), quantity: 1,
+    }));
+    return refundId;
+  }
+  async function backdate(id: string, createdAt: Date, state: 'Settled' | 'Failed', marker?: Date, rounding?: number, shipping?: number) {
     const repo = server.app.get(TransactionalConnection).rawConnection.getRepository(Refund);
     const original = await repo.findOneByOrFail({ id: environment.decode(id) });
     const metadata = { ...original.metadata, ...(marker ? { tallyFailedObservedAt: marker.toISOString() } : {}),
       ...(rounding === undefined ? {} : { tallyCashRoundingMinor: rounding }) };
     await repo.createQueryBuilder().update().set({
+      ...(shipping === undefined ? {} : { shipping }),
       createdAt: () => `TIMESTAMPTZ '${createdAt.toISOString()}' AT TIME ZONE current_setting('TimeZone')`, state, metadata: () => ':metadata',
     }).whereInIds(original.id).setParameter('metadata', JSON.stringify(metadata)).execute();
   }
@@ -167,7 +174,7 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
   it('e6: a money-only retry restores a failed keyed full refund on the retry date', async () => {
     const registerId = await openSession();
     const order = await sellRounded(registerId);
-    await backdate(await dashboardRefund(order, 1005), madeAt, 'Failed', observedAt, 1);
+    await backdate(await withLine(order, await dashboardRefund(order, 1005)), madeAt, 'Failed', observedAt, 1);
     await backdate(await dashboardRefund(order, 1005), retryAt, 'Settled');
     expect(await report(registerId, madeAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
     expect(await report(registerId, observedAt)).toMatchObject({ refundedMinor: -1, refundCount: 0 });
@@ -177,7 +184,7 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
   it('e7: the retry of a keyed refund loses its credit at its own observed failure', async () => {
     const registerId = await openSession();
     const order = await sellRounded(registerId);
-    await backdate(await dashboardRefund(order, 1005), madeAt, 'Failed', observedAt, 1);
+    await backdate(await withLine(order, await dashboardRefund(order, 1005)), madeAt, 'Failed', observedAt, 1);
     await backdate(await dashboardRefund(order, 1005), retryAt, 'Failed', retryObservedAt);
     expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
     expect(await report(registerId, retryObservedAt)).toMatchObject({ refundedMinor: -1, refundCount: 0 });
@@ -187,8 +194,8 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
     const registerId = await openSession();
     const order = await sellRounded(registerId);
     const partial = await dashboardRefund(order, 600);
-    await backdate(await dashboardRefund(order, 405), secondMadeAt, 'Settled', undefined, 1);
-    await backdate(partial, madeAt, 'Failed', observedAt);
+    await backdate(await withLine(order, await dashboardRefund(order, 405)), secondMadeAt, 'Settled', undefined, 1);
+    await backdate(await withLine(order, partial), madeAt, 'Failed', observedAt);
     expect(await report(registerId, secondMadeAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
     expect(await report(registerId, observedAt)).toMatchObject({ refundedMinor: -1, refundCount: 0 });
   });
@@ -197,15 +204,15 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
     const registerId = await openSession();
     const order = await sellRounded(registerId);
     const partial = await dashboardRefund(order, 600);
-    await backdate(await dashboardRefund(order, 405), secondMadeAt, 'Failed', retryAt, 1);
-    await backdate(partial, madeAt, 'Failed', observedAt);
+    await backdate(await withLine(order, await dashboardRefund(order, 405)), secondMadeAt, 'Failed', retryAt, 1);
+    await backdate(await withLine(order, partial), madeAt, 'Failed', observedAt);
     expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: 0, refundCount: 0 });
   });
 
   it('e10: a retry of negative keyed rounding counts as a credit', async () => {
     const registerId = await openSession();
     const order = await sellRounded(registerId);
-    await backdate(await dashboardRefund(order, 1005), madeAt, 'Failed', observedAt, -1);
+    await backdate(await withLine(order, await dashboardRefund(order, 1005)), madeAt, 'Failed', observedAt, -1);
     await backdate(await dashboardRefund(order, 1005), retryAt, 'Settled');
     expect(await report(registerId, madeAt)).toMatchObject({ refundedMinor: -1, refundCount: 1 });
     expect(await report(registerId, observedAt)).toMatchObject({ refundedMinor: 1, refundCount: 0 });
@@ -216,10 +223,38 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
     const registerId = await openSession();
     const order = await sellRounded(registerId);
     const keyedAt = retryAt, partialRetryAt = retryObservedAt;
-    await backdate(await dashboardRefund(order, 600), madeAt, 'Failed', observedAt);
-    await backdate(await dashboardRefund(order, 405), keyedAt, 'Settled', undefined, 1);
+    await backdate(await withLine(order, await dashboardRefund(order, 600)), madeAt, 'Failed', observedAt);
+    await backdate(await withLine(order, await dashboardRefund(order, 405)), keyedAt, 'Settled', undefined, 1);
     await backdate(await dashboardRefund(order, 600), partialRetryAt, 'Settled');
     expect(await report(registerId, keyedAt)).toMatchObject({ refundedMinor: 0, refundCount: 1 });
     expect(await report(registerId, partialRetryAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
+  });
+
+  it('e12: a money-only retry before the key leaves the keyed rounding returned on a sale that keeps money', async () => {
+    const registerId = await openSession();
+    const order = await sellRounded(registerId);
+    await backdate(await withLine(order, await dashboardRefund(order, 600)), madeAt, 'Failed', secondMadeAt);
+    await backdate(await dashboardRefund(order, 600), observedAt, 'Settled');
+    await backdate(await withLine(order, await dashboardRefund(order, 305)), retryAt, 'Settled', undefined, 1);
+    expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
+  });
+
+  it('e13: a money-only goodwill refund failing after the key does not withdraw the keyed rounding', async () => {
+    const registerId = await openSession();
+    const order = await sellRounded(registerId);
+    await backdate(await withLine(order, await dashboardRefund(order, 600)), madeAt, 'Settled');
+    await backdate(await dashboardRefund(order, 50), secondMadeAt, 'Failed', retryAt);
+    await backdate(await withLine(order, await dashboardRefund(order, 305)), observedAt, 'Settled', undefined, 1);
+    expect(await report(registerId, observedAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
+    expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: 0, refundCount: 0 });
+  });
+
+  it('e14: a retry carrying shipping counts toward the level (ADR 0010 known gaps)', async () => {
+    const registerId = await openSession();
+    const order = await sellRounded(registerId);
+    await backdate(await withLine(order, await dashboardRefund(order, 600)), madeAt, 'Failed', secondMadeAt);
+    await backdate(await dashboardRefund(order, 600), observedAt, 'Settled', undefined, undefined, 100);
+    await backdate(await withLine(order, await dashboardRefund(order, 305)), retryAt, 'Settled', undefined, 1);
+    expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: 0, refundCount: 1 });
   });
 });
