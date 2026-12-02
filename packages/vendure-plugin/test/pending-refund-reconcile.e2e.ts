@@ -976,4 +976,31 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(fake.listRefunds.mock.calls).toEqual([[pi]]);
     expect((await stored(ids[0])).state).toBe('Settled');
   });
+
+  it('(s18) the task gives no slot to a retired code it cannot reconcile', async () => {
+    await quiesce();
+    await cardPayment([{ transactionId: 're_unmarked_old', createdAt: new Date(NOW.getTime() - 86_400_000) }],
+      { method: 'stripe-terminal-retired' });
+    const normalA = await cardPayment([{ transactionId: 're_normal_a' }]);
+    answer(normalA.pi, 're_normal_a', 'succeeded');
+    fake.listRefunds.mockClear();
+    expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+    expect(fake.listRefunds.mock.calls).toEqual([[normalA.pi]]);
+
+    await quiesce();
+    const code = 'reused-task-code';
+    const { createPaymentMethod } = await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+      code, enabled: true, translations: [{ languageCode: 'en', name: 'Reused code', description: '' }],
+      handler: { code: TALLY_PAYMENT_METHOD_CODE, arguments: [] },
+    } });
+    try {
+      await cardPayment([{ transactionId: 're_reused_old', createdAt: new Date(NOW.getTime() - 86_400_000) }],
+        { method: code, marked: true });
+      const normalB = await cardPayment([{ transactionId: 're_normal_b' }]);
+      answer(normalB.pi, 're_normal_b', 'succeeded');
+      fake.listRefunds.mockClear();
+      expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+      expect(fake.listRefunds.mock.calls).toEqual([[normalB.pi]]);
+    } finally { await connection.rawConnection.getRepository(PaymentMethod).delete(decode(createPaymentMethod.id)); }
+  });
 });
