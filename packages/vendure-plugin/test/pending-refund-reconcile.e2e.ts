@@ -382,6 +382,18 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect((await stored(ids[0])).metadata).toMatchObject({ tallyAttentionAt: NOW.toISOString(), tallyCheckedAt: NOW.toISOString() });
   });
 
+  it('(r24b) names the unknown Stripe status in the attention note of an overdue refund', async () => {
+    const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_odd_old', createdAt: new Date(NOW.getTime() - 46 * 86_400_000) }]);
+    answer(pi, 're_odd_old', 'mystery');
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id: ids[0], state: 'Pending', checked: false, needsAttention: true }]);
+    const [entry] = await notes(orderId);
+    expect(entry.data.note).toContain('re_odd_old');
+    expect(entry.data.note).toContain('Stripe shows it as mystery, which the POS does not handle');
+    expect(entry.data.note).not.toContain("not in Stripe's refund list");
+    expect(await notes(orderId)).toHaveLength(1);
+    expect((await stored(ids[0])).metadata).toMatchObject({ tallyAttentionAt: NOW.toISOString() });
+  });
+
   it("(r25) leaves refunds unchecked when Stripe's list has more pages", async () => {
     const { ids, pi, paymentId } = await cardPayment([{ transactionId: 're_page' }]);
     const before = await stored(ids[0]);

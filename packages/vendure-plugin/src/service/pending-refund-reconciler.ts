@@ -135,7 +135,9 @@ export class PendingRefundReconciler {
         refund.metadata = { ...refund.metadata, tallyCheckedAt: checkedAt };
         if (this.overdue(refund) && !refund.metadata.tallyAttentionAt) {
           refund.metadata.tallyAttentionAt = checkedAt;
-          note = `Card refund ${stripeId} of ${money} has been pending for more than 45 days and is not in Stripe's refund list. Check it in Stripe. Do not pay the customer again until Stripe shows it failed.`;
+          note = match
+            ? `Card refund ${stripeId} of ${money} has been pending for more than 45 days and Stripe shows it as ${match.status}, which the POS does not handle. Check it in Stripe. Do not pay the customer again until Stripe shows it failed.`
+            : `Card refund ${stripeId} of ${money} has been pending for more than 45 days and is not in Stripe's refund list. Check it in Stripe. Do not pay the customer again until Stripe shows it failed.`;
           this.warn(note, secretKey);
         }
         await refunds.save(refund);
