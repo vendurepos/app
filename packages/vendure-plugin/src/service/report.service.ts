@@ -117,7 +117,10 @@ export function inferredRoundingEvents(refunds: ReadonlyArray<{ id: string; crea
   return crossings;
 }
 
-export type KeyedRoundingEvent = { id: string; at: 'made' | 'observed'; minor: number };
+export type KeyedRoundingEvent = { id: string; at: 'made' | 'observed'; minor: number; credit: boolean };
+/** Apply all events at one instant and phase (made or observed) before emitting a correction on the group's first id.
+ * The level is min(paid, sum of all refunds made through the first key's instant, including failed refunds).
+ * A correction is a credit only on the made side and only when its sign matches the first key's sign. */
 export function keyedRoundingEvents(refunds: ReadonlyArray<{ id: string; createdAt: Date; total: number; keyedMinor: number | null; observedAt: Date | null }>,
   paidMinor: number): KeyedRoundingEvent[] {
   if (paidMinor <= 0 || !refunds.some(refund => refund.keyedMinor)) return [];
@@ -127,19 +130,27 @@ export function keyedRoundingEvents(refunds: ReadonlyArray<{ id: string; created
   ]).sort((left, right) => left.time - right.time || Number(left.at === 'observed') - Number(right.at === 'observed')
     || Number(left.id) - Number(right.id));
   const events: KeyedRoundingEvent[] = [];
-  let standing = 0, counted = 0, level = 0, unit: number | undefined;
-  for (const { id, at, delta, keyedMinor } of timeline) {
-    standing += delta;
-    if (keyedMinor) {
-      counted += at === 'made' ? keyedMinor : -keyedMinor;
-      if (at === 'made' && unit === undefined) {
-        unit = keyedMinor;
-        level = Math.min(paidMinor, standing);
+  let standing = 0, madeSum = 0, counted = 0, level = 0, unit: number | undefined;
+  for (let index = 0; index < timeline.length;) {
+    const { id, at, time } = timeline[index];
+    let groupKey: number | undefined;
+    do {
+      const { delta, keyedMinor } = timeline[index++];
+      standing += delta;
+      if (at === 'made') madeSum += delta;
+      if (keyedMinor) {
+        counted += at === 'made' ? keyedMinor : -keyedMinor;
+        groupKey ??= keyedMinor;
       }
+    } while (timeline[index]?.time === time && timeline[index].at === at);
+    if (unit === undefined && at === 'made' && groupKey !== undefined) {
+      unit = groupKey;
+      level = Math.min(paidMinor, madeSum);
     }
     const wanted = unit !== undefined && standing >= level ? unit : 0;
     if (wanted !== counted) {
-      events.push({ id, at, minor: wanted - counted });
+      const minor = wanted - counted;
+      events.push({ id, at, minor, credit: at === 'made' && Math.sign(minor) === Math.sign(unit!) });
       counted = wanted;
     }
   }
@@ -355,7 +366,7 @@ export class ReportService {
         for (const event of keyedRoundingEvents(historyBySale.get(saleId)!, minor(total))) {
           if (event.at !== at || !candidateIds.has(event.id)) continue;
           refundedMinor += at === 'made' ? event.minor : -event.minor;
-          if (at === 'made' && event.minor > 0) refundCount++;
+          if (at === 'made' && event.credit) refundCount++;
         }
       }
     }

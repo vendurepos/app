@@ -5,8 +5,11 @@ const hour = (time: number) => new Date(time * 3_600_000);
 function refund(time: number, total: number, keyedMinor: number | null = null, observation?: number) {
   return { id: String(time), createdAt: hour(time), total, keyedMinor, observedAt: observation === undefined ? null : hour(observation) };
 }
-const made = (id: string, minor: number) => ({ id, at: 'made', minor });
-const observed = (id: string, minor: number) => ({ id, at: 'observed', minor });
+function leg(id: number, time: number, total: number, keyedMinor: number | null = null, observation?: number) {
+  return { ...refund(time, total, keyedMinor, observation), id: String(id) };
+}
+const made = (id: string, minor: number, credit = true) => ({ id, at: 'made', minor, credit });
+const observed = (id: string, minor: number) => ({ id, at: 'observed', minor, credit: false });
 
 function mulberry32(seed: number) {
   return () => {
@@ -21,23 +24,43 @@ function generate(seed: number) {
   const random = mulberry32(seed);
   const integer = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
   const pick = <Value,>(values: Value[]) => values[integer(0, values.length - 1)];
-  const paid = integer(100, 5000), unit = pick([-2, -1, 1, 2]), steps = integer(4, 12);
+  const paid = integer(101, 5000), unit = pick([-2, -1, 1, 2]), steps = integer(4, 12);
+  const kept = integer(1, 4) === 1 ? integer(1, 100) : 0, lines = paid - kept;
   const history: ReturnType<typeof refund>[] = [];
+  const retried = new Set<string>();
+  let remaining = lines, nextId = 1;
   for (let time = 1; time <= steps; time++) {
-    const active = history.filter(row => row.observedAt === null), failed = history.filter(row => row.observedAt !== null);
-    const standing = active.reduce((sum, row) => sum + row.total, 0);
-    const actions = ['unkeyed'];
-    if (standing < paid && !history.some(row => row.keyedMinor !== null)) actions.push('keyed');
+    const active = history.filter(row => row.observedAt === null);
+    const failed = history.filter(row => row.observedAt !== null && !retried.has(row.id));
+    const actions: string[] = [];
+    if (remaining > 1) actions.push('unkeyed');
+    if (remaining > 0) actions.push('keyed');
     if (active.length) actions.push('observe');
-    if (failed.length) actions.push('retry');
+    if (failed.length && (kept === 0 || remaining === 0)) actions.push('retry');
     switch (pick(actions)) {
-      case 'unkeyed': history.push(refund(time, integer(1, paid))); break;
-      case 'keyed': history.push(refund(time, paid - standing + integer(0, 2), unit)); break;
+      case 'unkeyed': {
+        const total = integer(1, remaining - 1);
+        history.push(leg(nextId++, time, total));
+        remaining -= total;
+        break;
+      }
+      case 'keyed': {
+        const first = remaining > 1 && integer(1, 3) === 1 ? integer(1, remaining - 1) : remaining;
+        history.push(leg(nextId++, time, first, unit));
+        if (first < remaining) history.push(leg(nextId++, time, remaining - first));
+        remaining = 0;
+        break;
+      }
       case 'observe': pick(active).observedAt = hour(time); break;
-      case 'retry': history.push(refund(time, pick(failed).total)); break;
+      case 'retry': {
+        const original = pick(failed);
+        retried.add(original.id);
+        history.push(leg(nextId++, time, original.total));
+        break;
+      }
     }
   }
-  return { paid, unit, steps, history };
+  return { paid, unit, lines, steps, history };
 }
 
 describe('keyedRoundingEvents', () => {
@@ -82,7 +105,7 @@ describe('keyedRoundingEvents', () => {
   });
 
   it('k9: offsets a second keyed refund while rounding is returned', () => {
-    expect(keyedRoundingEvents([refund(1, paid, unit), refund(2, 10, unit)], paid)).toEqual([made('2', -unit)]);
+    expect(keyedRoundingEvents([refund(1, paid, unit), refund(2, 10, unit)], paid)).toEqual([made('2', -unit, false)]);
   });
 
   it('k10: adds nothing to a single key with no failure', () => {
@@ -112,10 +135,47 @@ describe('keyedRoundingEvents', () => {
     expect(reversed).toEqual(before);
   });
 
+  it('k15: a failure observed before the key withholds its rounding until retry', () => {
+    const history = [refund(1, 600, null, 2), refund(3, 405, unit)];
+    expect(keyedRoundingEvents(history, paid)).toEqual([made('3', -unit, false)]);
+    expect(keyedRoundingEvents([...history, refund(4, 600)], paid)).toEqual([made('3', -unit, false), made('4', unit)]);
+  });
+
+  it('k16: both split legs set the level regardless of input order', () => {
+    const history = [leg(10, 1, 505, unit), leg(11, 1, 500, null, 2), leg(12, 3, 500)];
+    const expected = [observed('11', -unit), made('12', unit)];
+    expect(keyedRoundingEvents(history, paid)).toEqual(expected);
+    const reversed = [...history].reverse(), before = structuredClone(reversed);
+    expect(keyedRoundingEvents(reversed, paid)).toEqual(expected);
+    expect(reversed).toEqual(before);
+  });
+
+  it('k17: a split refund needs no correction when only its keyed leg fails or neither fails', () => {
+    expect(keyedRoundingEvents([leg(10, 1, 500, unit, 2), leg(11, 1, 505)], paid)).toEqual([]);
+    expect(keyedRoundingEvents([leg(10, 1, 505, unit), leg(11, 1, 500)], paid)).toEqual([]);
+  });
+
+  it('k18: keeping shipping leaves the level at the refunded line value, including on retry', () => {
+    expect(keyedRoundingEvents([refund(1, 600), refund(2, 305, unit)], paid)).toEqual([]);
+    expect(keyedRoundingEvents([refund(1, 905, unit, 2), refund(3, 905)], paid)).toEqual([made('3', unit)]);
+  });
+
+  it('k19: a retry before the key with shipping kept pins the known under-report', () => {
+    expect(keyedRoundingEvents([refund(1, 600, null, 2), refund(3, 600), refund(4, 305, unit)], paid))
+      .toEqual([made('4', -unit, false)]);
+  });
+
+  it('k20: a negative key earns a retry credit but no credit at the second failure', () => {
+    const negativeKey = refund(1, paid, -1, 2);
+    expect(keyedRoundingEvents([negativeKey, retry], paid)).toEqual([made('3', -1)]);
+    expect(keyedRoundingEvents([negativeKey, failedRetry], paid)).toEqual([made('3', -1), observed('3', 1)]);
+  });
+
   it('p1: counted rounding follows standing money at every step and future events never change the past', () => {
     for (let seed = 0; seed < 2000; seed++) {
-      const { history, paid, unit, steps } = generate(seed);
+      const { history, paid, unit, lines, steps } = generate(seed);
       const events = keyedRoundingEvents(history, paid);
+      let previous = 0, credits = 0;
       for (let time = 1; time <= steps; time++) {
         const now = hour(time), context = `seed ${seed}, hour ${time}`;
         const prefix = history.filter(row => row.createdAt <= now).map(row => ({ ...row,
@@ -128,9 +188,14 @@ describe('keyedRoundingEvents', () => {
         const standing = active.reduce((sum, row) => sum + row.total, 0);
         const counted = active.reduce((sum, row) => sum + (row.keyedMinor ?? 0), 0)
           + pastEvents.reduce((sum, event) => sum + event.minor, 0);
-        expect([0, unit], context).toContain(counted);
-        expect(counted === unit, context).toBe(prefix.some(row => row.keyedMinor !== null) && standing >= paid);
+        const key = prefix.find(row => row.keyedMinor !== null);
+        const wanted = key && standing >= lines ? unit : 0;
+        if (key && key.createdAt < now && previous === 0 && wanted === unit && prefix.some(row => +row.createdAt === +now)) credits++;
+        previous = wanted;
+        expect(counted, context).toBe(wanted);
         expect(keyedRoundingEvents(prefix, paid), context).toEqual(pastEvents);
+        expect(pastEvents.filter(event => event.at === 'made' && event.credit), context).toHaveLength(credits);
+        expect(pastEvents.some(event => event.at === 'observed' && event.credit), context).toBe(false);
       }
     }
   });
