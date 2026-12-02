@@ -64,7 +64,8 @@ export class PendingRefundReconciler {
       return await this.connection.withTransaction(ctx, async tx => {
         const refunds = this.connection.getRepository(tx, Refund);
         await refunds.query(`SET LOCAL lock_timeout = '${RECONCILE_LOCK_TIMEOUT}'`);
-        // ADR 0010 decision 2: never wait on a lock here; the holder (a refund command or another reconcile) converges these refunds, and waiting could deadlock Vendure's admin refundOrder.
+        // ADR 0010 decision 1: never wait on a lock here, since waiting could deadlock Vendure's admin refundOrder. The holder converges these refunds only when
+        // it works on the same payment (a refund command under this PaymentIntent lock, or a reconcile of it); a split tender's other payment does not, so they wait for the next run.
         const [{ locked }] = await refunds.query('SELECT pg_try_advisory_xact_lock($1, hashtext($2)) AS locked', [STRIPE_INTENT_LOCK_NAMESPACE, payment.transactionId]);
         if (locked !== true || !await this.connection.getRepository(tx, Order).createQueryBuilder('order').setLock('for_no_key_update')
           .setOnLocked('skip_locked').where('order.id = :id', { id: order.id }).getOne()) {
