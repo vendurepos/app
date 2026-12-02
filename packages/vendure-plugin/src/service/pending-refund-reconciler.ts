@@ -9,6 +9,8 @@ import { StripeTerminalClient, type StripeRefund } from './stripe-terminal-clien
 export const PENDING_REFUND_ATTENTION_DAYS = 45;
 /** ADR 0010 decision 1: the reconcile transaction's lock_timeout. It never waits on the Order row or the PaymentIntent lock (it skips); this bounds waits on the refund rows it locks. */
 export const RECONCILE_LOCK_TIMEOUT = '5s';
+// The task's worst case in pending-refund-task.ts assumes each payment is bounded.
+const STAMP_LOCK_TIMEOUT = '2s';
 /** ADR 0010 decision 1: the Stripe read's deadline. */
 export const RECONCILE_STRIPE_DEADLINE_MS = 10_000;
 
@@ -142,7 +144,7 @@ export class PendingRefundReconciler {
     return rows;
   }
 
-  /** ADR 0010 decision 2 (ScheduledTask): reconciles up to maxPayments payments with Pending Stripe Terminal refunds, least recently checked first, each in a channel its order shares with its method. */
+  /** ADR 0010 decision 2, app#615 item 1: the task orders Pending Stripe Terminal refunds by last check or attempt, oldest first; payments without a shared channel take no slot. */
   async reconcileDue(maxPayments: number): Promise<{ payments: number }> {
     const methods = (await this.connection.rawConnection.getRepository(PaymentMethod).find({ relations: ['channels'] }))
       .filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
@@ -150,20 +152,18 @@ export class PendingRefundReconciler {
     const pending = (await this.connection.rawConnection.getRepository(Refund).find({
       where: { state: 'Pending' }, relations: ['payment', 'payment.order', 'payment.order.channels'],
     })).filter(refund => refund.payment?.order && methods.some(method => method.code === refund.payment.method));
+    const lastCheck = (refund: Refund) => Math.max(...[refund.metadata?.tallyCheckedAt, refund.metadata?.tallyAttemptedAt].map(Date.parse).filter(Number.isFinite));
     pending.sort((left, right) => {
-      const leftCheck = left.metadata?.tallyCheckedAt;
-      const rightCheck = right.metadata?.tallyCheckedAt;
-      if (!!leftCheck !== !!rightCheck) return leftCheck ? 1 : -1;
-      const byCheck = leftCheck && rightCheck ? Date.parse(leftCheck) - Date.parse(rightCheck) : 0;
+      const byCheck = lastCheck(left) - lastCheck(right);
       return byCheck || left.createdAt.getTime() - right.createdAt.getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
     });
-    const due = new Map<ID, Payment>();
+    const due = new Map<ID, { payment: Payment; channel: PaymentMethod['channels'][number] }>();
+    const seen = new Set<ID>();
     for (const refund of pending) {
       if (due.size >= maxPayments) break;
-      if (!due.has(refund.paymentId)) due.set(refund.paymentId, refund.payment);
-    }
-    let payments = 0;
-    for (const [paymentId, payment] of due) {
+      const { paymentId, payment } = refund;
+      if (seen.has(paymentId)) continue;
+      seen.add(paymentId);
       const matching = methods.filter(method => method.code === payment.method);
       const channel = payment.order.channels.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
         .find(candidate => matching.some(method => method.channels.some(assigned => assigned.id === candidate.id)));
@@ -171,14 +171,31 @@ export class PendingRefundReconciler {
         Logger.debug(`No shared channel for payment ${paymentId} and method ${payment.method}; skipping`, loggerCtx);
         continue;
       }
+      due.set(paymentId, { payment, channel });
+    }
+    let payments = 0;
+    for (const { payment: { id: paymentId }, channel } of due.values()) {
       try {
         const ctx = await this.contexts.create({ apiType: 'admin', channelOrToken: channel.token });
+        const snapshot = await this.connection.rawConnection.createQueryBuilder(Refund, 'refund').select('refund.id', 'id').addSelect('refund.metadata', 'metadata')
+          .where("refund.paymentId = :id AND refund.state = 'Pending'", { id: paymentId }).orderBy('refund.id', 'ASC').getRawMany<{ id: ID; metadata: string }>();
         payments++;
-        await this.reconcilePayment(ctx, paymentId);
+        const rows = await this.reconcilePayment(ctx, paymentId).catch(error => { this.warn(`Could not reconcile payment ${paymentId}: ${String(error)}`, ''); return []; });
+        await this.stampAttempt(paymentId, snapshot.filter(refund => !rows.some(row => String(row.id) === String(refund.id) && (row.checked === true || row.state !== 'Pending'))));
       } catch (error) {
         this.warn(`Could not reconcile payment ${paymentId}: ${String(error)}`, '');
       }
     }
     return { payments };
+  }
+
+  private async stampAttempt(paymentId: ID, snapshot: Array<{ id: ID; metadata: string }>) {
+    await this.connection.rawConnection.transaction(async manager => {
+      await manager.query(`SET LOCAL lock_timeout = '${STAMP_LOCK_TIMEOUT}'`);
+      for (const { id, metadata } of snapshot) {
+        await manager.createQueryBuilder().update(Refund).set({ metadata: { ...JSON.parse(metadata), tallyAttemptedAt: this.now().toISOString() } })
+          .where("id = :id AND state = 'Pending' AND metadata = :metadata", { id, metadata }).execute();
+      }
+    }).catch(error => this.warn(`Could not stamp the attempt for payment ${paymentId}: ${String(error)}`, ''));
   }
 }

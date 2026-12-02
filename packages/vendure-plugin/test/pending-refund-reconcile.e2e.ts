@@ -630,4 +630,233 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       warn.mockRestore();
     }
   });
+
+  it('(s6) a payment with no shared channel takes no slot', async () => {
+    await quiesce();
+    const first = await cardPayment([{ transactionId: 're_unreachable', createdAt: new Date(NOW.getTime() - 86_400_000) }]);
+    const second = await cardPayment([{ transactionId: 're_reachable' }]);
+    const { activeChannel } = await adminClient.query(parse('query { activeChannel { defaultTaxZone { id } defaultShippingZone { id } } }'));
+    const { createChannel } = await adminClient.query(parse(`mutation Channel($input: CreateChannelInput!) {
+      createChannel(input: $input) { ... on Channel { token } ... on ErrorResult { message } }
+    }`), { input: { code: 'task-unreachable', token: 'task-unreachable-token', defaultLanguageCode: 'en', pricesIncludeTax: false,
+      defaultCurrencyCode: 'EUR', availableCurrencyCodes: ['EUR'], defaultTaxZoneId: activeChannel.defaultTaxZone.id,
+      defaultShippingZoneId: activeChannel.defaultShippingZone.id } });
+    expect(createChannel.token).toBe('task-unreachable-token');
+    const code = 'stripe-terminal-unreachable';
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const original = await methods.findOneByOrFail({ code: 'stripe-terminal' });
+    adminClient.setChannelToken(createChannel.token);
+    try {
+      await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+        code, enabled: true, translations: [{ languageCode: 'en', name: 'Unreachable terminal', description: '' }],
+        handler: { code: original.handler.code, arguments: original.handler.args },
+      } });
+    } finally { adminClient.setChannelToken(ctx.channel.token); }
+    const method = await methods.findOneOrFail({ where: { code }, relations: ['channels'] });
+    method.channels = method.channels.filter(channel => channel.token === createChannel.token);
+    expect(method.channels).toHaveLength(1);
+    await methods.save(method);
+    await connection.rawConnection.getRepository(Payment).update(first.paymentId, { method: code });
+    await connection.rawConnection.getRepository(Refund).update(first.ids[0], { method: code });
+    answer(second.pi, 're_reachable', 'succeeded');
+    expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+    expect(fake.listRefunds.mock.calls).toEqual([[second.pi]]);
+    expect((await stored(second.ids[0])).state).toBe('Settled');
+    expect((await stored(first.ids[0])).state).toBe('Pending');
+  });
+
+  it('(s7) an unanswered attempt sorts last', async () => {
+    await quiesce();
+    const first = await cardPayment([{ transactionId: 're_unanswered', createdAt: new Date(NOW.getTime() - 86_400_000) }]);
+    const second = await cardPayment([{ transactionId: 're_after_unanswered' }]);
+    const original = fake.listRefunds.getMockImplementation()!;
+    fake.listRefunds.mockImplementation(async pi => {
+      if (pi === first.pi) throw new Error('Stripe read failed');
+      return original(pi);
+    });
+    try {
+      await reconciler.reconcileDue(1);
+      expect(fake.listRefunds.mock.calls).toEqual([[first.pi]]);
+      const refund = await stored(first.ids[0]);
+      expect(refund.state).toBe('Pending');
+      expect(refund.metadata.tallyAttemptedAt).toBe(NOW.toISOString());
+      expect(refund.metadata).not.toHaveProperty('tallyCheckedAt');
+      fake.listRefunds.mockClear();
+      answer(second.pi, 're_after_unanswered', 'succeeded');
+      await reconciler.reconcileDue(1);
+      expect(fake.listRefunds.mock.calls).toEqual([[second.pi]]);
+      expect((await stored(second.ids[0])).state).toBe('Settled');
+    } finally { fake.listRefunds.mockImplementation(original); }
+  });
+
+  it('(s8) the latest of checked and attempted decides the order', async () => {
+    await quiesce();
+    await cardPayment([{ transactionId: 're_recent_attempt', metadata: {
+      tallyCheckedAt: new Date(NOW.getTime() - 5 * 3_600_000).toISOString(), tallyAttemptedAt: new Date(NOW.getTime() - 3_600_000).toISOString(),
+    } }]);
+    const due = await cardPayment([{ transactionId: 're_older_check', metadata: { tallyCheckedAt: new Date(NOW.getTime() - 3 * 3_600_000).toISOString() } }]);
+    await reconciler.reconcileDue(1);
+    expect(fake.listRefunds.mock.calls).toEqual([[due.pi]]);
+  });
+
+  it('(s9) the stamp never overwrites a row that moved', async () => {
+    await quiesce();
+    const { ids: [id] } = await cardPayment([{ transactionId: 're_moved', metadata: { original: true } }]);
+    const { metadata } = await stored(id);
+    const reconcile = vi.spyOn(reconciler, 'reconcilePayment').mockImplementationOnce(async () => {
+      await connection.rawConnection.getRepository(Refund).update(id, { state: 'Settled' });
+      return [{ id, state: 'Pending', checked: false, needsAttention: false }];
+    });
+    try {
+      await reconciler.reconcileDue(1);
+      const refund = await stored(id);
+      expect(refund.state).toBe('Settled');
+      expect(refund.metadata).toEqual(metadata);
+    } finally { reconcile.mockRestore(); }
+  });
+
+  it('(s10) the stamp never overwrites changed metadata', async () => {
+    await quiesce();
+    const { ids: [id] } = await cardPayment([{ transactionId: 're_changed', metadata: { original: true } }]);
+    const metadata = { ...(await stored(id)).metadata, other: 'x' };
+    const reconcile = vi.spyOn(reconciler, 'reconcilePayment').mockImplementationOnce(async () => {
+      await connection.rawConnection.createQueryBuilder().update(Refund).set({ metadata: () => ':changed' })
+        .where('id = :id', { id, changed: JSON.stringify(metadata) }).execute();
+      return [{ id, state: 'Pending', checked: false, needsAttention: false }];
+    });
+    try {
+      await reconciler.reconcileDue(1);
+      const refund = await stored(id);
+      expect(refund.state).toBe('Pending');
+      expect(refund.metadata).toEqual(metadata);
+    } finally { reconcile.mockRestore(); }
+  });
+
+  it('(s11) a throw stamps the attempt', async () => {
+    await quiesce();
+    const { ids: [id] } = await cardPayment([{ transactionId: 're_throw_stamp' }]);
+    const reconcile = vi.spyOn(reconciler, 'reconcilePayment').mockRejectedValueOnce(new Error('reconcile boom'));
+    try {
+      await reconciler.reconcileDue(1);
+      const refund = await stored(id);
+      expect(refund.state).toBe('Pending');
+      expect(refund.metadata.tallyAttemptedAt).toBe(NOW.toISOString());
+    } finally { reconcile.mockRestore(); }
+  });
+
+  it('(s12) stamps both unanswered refunds of one payment', async () => {
+    await quiesce();
+    const first = await cardPayment([
+      { transactionId: 're_unanswered_pair_1', createdAt: new Date(NOW.getTime() - 2 * 86_400_000) },
+      { transactionId: 're_unanswered_pair_2', createdAt: new Date(NOW.getTime() - 86_400_000) },
+    ]);
+    const second = await cardPayment([{ transactionId: 're_after_pair' }]);
+    const original = fake.listRefunds.getMockImplementation()!;
+    fake.listRefunds.mockImplementation(async pi => {
+      if (pi === first.pi) throw new Error('Stripe read failed');
+      return original(pi);
+    });
+    try {
+      await reconciler.reconcileDue(1);
+      expect(fake.listRefunds.mock.calls).toEqual([[first.pi]]);
+      for (const id of first.ids) {
+        expect(await stored(id)).toMatchObject({ state: 'Pending', metadata: { tallyAttemptedAt: NOW.toISOString() } });
+      }
+      answer(second.pi, 're_after_pair', 'succeeded');
+      fake.listRefunds.mockClear();
+      await reconciler.reconcileDue(1);
+      expect(fake.listRefunds.mock.calls).toEqual([[second.pi]]);
+      expect((await stored(second.ids[0])).state).toBe('Settled');
+    } finally { fake.listRefunds.mockImplementation(original); }
+  });
+
+  it('(s13) ignores a malformed key when ordering refunds', async () => {
+    await quiesce();
+    await cardPayment([{ transactionId: 're_malformed_key', createdAt: new Date(NOW.getTime() - 3 * 86_400_000),
+      metadata: { tallyCheckedAt: 'not a date', tallyAttemptedAt: new Date(NOW.getTime() - 2 * 3_600_000).toISOString() } }]);
+    const due = await cardPayment([{ transactionId: 're_before_malformed', createdAt: new Date(NOW.getTime() - 86_400_000),
+      metadata: { tallyCheckedAt: new Date(NOW.getTime() - 3 * 3_600_000).toISOString() } }]);
+    await reconciler.reconcileDue(1);
+    expect(fake.listRefunds.mock.calls).toEqual([[due.pi]]);
+  });
+
+  it('(s15) a held refund times out the stamp and rolls back the payment’s stamps', async () => {
+    await quiesce();
+    const { pi, ids: [firstId, heldId] } = await cardPayment([
+      { transactionId: 're_stamp_first', createdAt: new Date(NOW.getTime() - 10 * 86_400_000) },
+      { transactionId: 're_stamp_held', createdAt: new Date(NOW.getTime() - 9 * 86_400_000) },
+    ]);
+    const runner = connection.rawConnection.createQueryRunner();
+    await runner.startTransaction();
+    const warn = vi.spyOn(Logger, 'warn');
+    const original = fake.listRefunds.getMockImplementation()!;
+    fake.listRefunds.mockImplementation(async intent => {
+      if (intent === pi) throw new Error('Stripe read failed');
+      return original(intent);
+    });
+    try {
+      await runner.query('SELECT id FROM refund WHERE id = $1 FOR UPDATE', [heldId]);
+      await expect(bounded(reconciler.reconcileDue(1), 6000)).resolves.toEqual({ payments: 1 });
+      expect((await stored(firstId)).metadata).not.toHaveProperty('tallyAttemptedAt');
+      expect(warn.mock.calls.some(([message]) => message.includes('Could not stamp the attempt for payment') && message.includes('lock timeout'))).toBe(true);
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+      warn.mockRestore();
+      fake.listRefunds.mockImplementation(original);
+    }
+  });
+
+  it('(s16) a checked refund that stays Pending is not stamped', async () => {
+    await quiesce();
+    const refunds = connection.rawConnection.getRepository(Refund);
+    for (const prior of await refunds.findBy({ state: 'Pending' })) {
+      prior.metadata = { ...prior.metadata, tallyCheckedAt: new Date(NOW.getTime() + 1).toISOString() };
+      await refunds.save(prior);
+    }
+    const { pi, ids: [id] } = await cardPayment([{ transactionId: 're_checked_pending',
+      metadata: { stripeRefundStatus: 'pending', tallyCheckedAt: NOW.toISOString() } }]);
+    answer(pi, 're_checked_pending', 'pending');
+    await reconciler.reconcileDue(1);
+    expect(fake.listRefunds.mock.calls).toEqual([[pi]]);
+    const refund = await stored(id);
+    expect(refund.state).toBe('Pending');
+    expect(refund.metadata).not.toHaveProperty('tallyAttemptedAt');
+  });
+
+  it('(s14) an ambiguous method still stamps and gives up its slot', async () => {
+    await quiesce();
+    const { activeChannel } = await adminClient.query(parse('query { activeChannel { defaultTaxZone { id } defaultShippingZone { id } } }'));
+    const { createChannel } = await adminClient.query(parse(`mutation Channel($input: CreateChannelInput!) {
+      createChannel(input: $input) { ... on Channel { token } ... on ErrorResult { message } }
+    }`), { input: { code: 'task-dup', token: 'task-dup-token', defaultLanguageCode: 'en', pricesIncludeTax: false,
+      defaultCurrencyCode: 'EUR', availableCurrencyCodes: ['EUR'], defaultTaxZoneId: activeChannel.defaultTaxZone.id,
+      defaultShippingZoneId: activeChannel.defaultShippingZone.id } });
+    expect(createChannel.token).toBe('task-dup-token');
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const code = 'stripe-terminal';
+    const original = await methods.findOneByOrFail({ code });
+    let duplicateId: ID;
+    adminClient.setChannelToken('task-dup-token');
+    try {
+      const { createPaymentMethod } = await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+        code, enabled: true, translations: [{ languageCode: 'en', name: 'Duplicate terminal', description: '' }],
+        handler: { code: original.handler.code, arguments: original.handler.args },
+      } });
+      duplicateId = decode(createPaymentMethod.id);
+    } finally { adminClient.setChannelToken(ctx.channel.token); }
+    let secondPi: string;
+    try {
+      const matching = await methods.find({ where: { code }, relations: ['channels'] });
+      expect(matching.filter(method => method.channels.some(channel => channel.id === ctx.channelId))).toHaveLength(2);
+      const first = await cardPayment([{ transactionId: 're_ambiguous', createdAt: new Date(NOW.getTime() - 86_400_000) }]);
+      const second = await cardPayment([{ transactionId: 're_after_ambiguous' }]);
+      secondPi = second.pi;
+      expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+      expect(fake.listRefunds).not.toHaveBeenCalled();
+      expect(await stored(first.ids[0])).toMatchObject({ state: 'Pending', metadata: { tallyAttemptedAt: NOW.toISOString() } });
+    } finally { await methods.delete(duplicateId); }
+    await reconciler.reconcileDue(1);
+    expect(fake.listRefunds.mock.calls).toEqual([[secondPi]]);
+  });
 });
