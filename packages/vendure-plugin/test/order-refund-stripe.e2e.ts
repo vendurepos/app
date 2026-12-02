@@ -187,6 +187,18 @@ describe('order.refund on Stripe Terminal tenders', () => {
     } finally { for (const id of methods) await removeMethod(id); }
   });
 
+  it("(s6b) an enabled Stripe Terminal method and an enabled Tally POS method sharing a Stripe tender's code are refused.", async () => {
+    const { order, paymentId, encoded } = await stripeSale();
+    const code = `stripe-mixed-${randomUUID().slice(0, 8)}`;
+    const methods = [await createMethod(code)];
+    try {
+      methods.push(await createMethod(code, 'tally-pos'));
+      await payments().update(paymentId, { method: code });
+      await refused(await refundFor(order), 'payment_method_unavailable',
+        `Payment method ${code} shares its code with another payment method in this channel; give one a unique code, then refund again`, encoded, code);
+    } finally { for (const id of methods) await removeMethod(id); }
+  });
+
   it('(s7) a cash and Stripe split refunds each leg its own way.', async () => {
     const { order, pi } = await stripeSale(true);
     const command = await refundFor(order);
