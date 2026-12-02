@@ -1,5 +1,5 @@
 import { vendureLineRefundWithTax, vendureRefundable, type VendureOrder } from '@tallyui/connector-vendure';
-import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundPayload, type ServerCapabilities, type SyncContext } from '@tallyui/core';
+import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundPayload, type OrderRefundResult, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import {
   mintUuid, RefundAnswerPendingError, refundNeedsAdminLine, submitOrderRefund,
   type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
@@ -204,6 +204,15 @@ function parkedNeedsAdminLine(record: PosRefund): string | null {
   return refundNeedsAdminLine(typeof reason === 'string' ? reason : '');
 }
 
+/** Distinguish Pending card refunds from amounts already refunded (#610). */
+export function refundAppliedText(refund: OrderRefundResult, currency: string): string {
+  const pendingMinor = refund.refunds.reduce((sum, leg) => leg.state === 'Pending' ? sum + leg.totalMinor : sum, 0);
+  const money = (amount: number) => formatMoney({ amount, currency }) ?? '';
+  if (pendingMinor === 0) return `Refunded ${money(refund.totalMinor)} to the original payment.`;
+  if (pendingMinor >= refund.totalMinor) return `The card refund of ${money(pendingMinor)} is in progress. The order shows it as refunded once the card provider confirms.`;
+  return `Refunded ${money(refund.totalMinor - pendingMinor)} to the original payment. The card refund of ${money(pendingMinor)} is in progress; the order shows it as refunded once the card provider confirms.`;
+}
+
 /** The cashier's words for a refund attempt, with what the form offers next. */
 export function refundMessage(attempt: RefundAttempt, currency: string): RefundMessage {
   const message = (text: string, flags: Partial<Omit<RefundMessage, 'text'>> = {}): RefundMessage =>
@@ -214,7 +223,7 @@ export function refundMessage(attempt: RefundAttempt, currency: string): RefundM
   const { outcome } = attempt;
   switch (outcome.kind) {
     case 'applied':
-      return message(`Refunded ${formatMoney({ amount: outcome.refund.totalMinor, currency }) ?? ''} to the original payment.`, { done: true });
+      return message(refundAppliedText(outcome.refund, currency), { done: true });
     case 'rejected': {
       const { error } = outcome;
       switch (error.code) {
