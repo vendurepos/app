@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchSalesReport, fetchSalesReportV2, type SalesReportV2, type SalesReportV3, type SalesReportV4 } from './sales-report';
 import type { Session } from './session';
-import { NO_MARGIN, reportsView, storeAnswer, storeSalesFigures, UNWIRED_CARDS } from './store-sales';
+import { NO_MARGIN, reportsView, storeAnswer, storeSalesFigures } from './store-sales';
 
 const session: Session = {
   url: 'https://shop.example.com', email: 'till@example.com', token: 'session-token', channelToken: 'channel-token',
@@ -105,10 +105,11 @@ describe('fetchSalesReport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(path(0)).toBe('/tally/v1/reports/sales/v4');
     const figures = storeSalesFigures(v4, null, day, day);
+    expect(figures.whereSold.channel).toEqual([{ key: 'store', amountMinor: 1000, orders: 2, share: 1 }]);
     expect(figures.totals).toMatchObject({ grossMinor: 1000, taxMinor: 100, roundingMinor: -2, netMinor: 902, medianMinor: 500, largestMinor: 600 });
     expect(figures.categories).toEqual(storeSalesFigures(v3, null, day, day).categories);
     expect(figures.categories).toHaveLength(2);
-    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(UNWIRED_CARDS);
+    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(['brands', 'cashiers']);
   });
 
   it('P2: falls back to v3 on a v4 404, and maps its median, largest and categories as products map, with no rounding', async () => {
@@ -127,7 +128,7 @@ describe('fetchSalesReport', () => {
     ]);
     expect(figures.products).toEqual([{ key: 'T_1', name: 'Mug', quantity: 2, netMinor: 1000, margin: NO_MARGIN }]);
     // A v3 answer shows the Categories card in the store's view.
-    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(UNWIRED_CARDS);
+    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(['brands', 'cashiers']);
   });
 
   it('P3: falls back to v2 on a v4 and v3 404, without median, largest or categories', async () => {
@@ -147,7 +148,7 @@ describe('fetchSalesReport', () => {
     expect(figures.totals.largestMinor).toBeUndefined();
     expect(figures.totals).toMatchObject({ roundingMinor: 0, netMinor: 800 });
     expect(figures.categories).toEqual([]);
-    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual([...UNWIRED_CARDS, 'categories']);
+    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(['brands', 'cashiers', 'categories']);
   });
 
   it('P4: answers unsupported when v4, v3 and v2 are all missing', async () => {

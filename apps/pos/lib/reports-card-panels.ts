@@ -26,9 +26,12 @@ export function panelScope(figures: SalesFigures, tillOnly: string | null): stri
   return tillOnly ? `${period} · ${tillOnly}` : period;
 }
 
-/** TallyUI's file name, unchanged for the store's figures; for this till's own, "sales-<card>-this-till-<from>-<to>.csv" (8.1n's marker). */
+// TallyUI's CSV_NAMES in @tallyui/components reports/card-panel.tsx uses the card id except for Where sold.
+const csvNames: Partial<Record<SalesPanelId, string>> = { 'where-sold': 'channels' };
+
+/** TallyUI's file name, unchanged for the store's figures; for this till's own, e.g. "sales-channels-this-till-<from>-<to>.csv" (8.1n's marker). */
 export function panelCsvFileName(card: SalesPanelId, filename: string, tillOnly: string | null): string {
-  const prefix = `sales-${card}-`;
+  const prefix = `sales-${csvNames[card] ?? card}-`;
   if (tillOnly === null || !filename.startsWith(prefix)) return filename;
-  return `sales-${card}-this-till-${filename.slice(prefix.length)}`;
+  return `${prefix}this-till-${filename.slice(prefix.length)}`;
 }
