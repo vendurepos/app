@@ -743,4 +743,76 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       expect(refund.metadata.tallyAttemptedAt).toBe(NOW.toISOString());
     } finally { reconcile.mockRestore(); }
   });
+
+  it('(s12) stamps both unanswered refunds of one payment', async () => {
+    await quiesce();
+    const first = await cardPayment([
+      { transactionId: 're_unanswered_pair_1', createdAt: new Date(NOW.getTime() - 2 * 86_400_000) },
+      { transactionId: 're_unanswered_pair_2', createdAt: new Date(NOW.getTime() - 86_400_000) },
+    ]);
+    const second = await cardPayment([{ transactionId: 're_after_pair' }]);
+    const original = fake.listRefunds.getMockImplementation()!;
+    fake.listRefunds.mockImplementation(async pi => {
+      if (pi === first.pi) throw new Error('Stripe read failed');
+      return original(pi);
+    });
+    try {
+      await reconciler.reconcileDue(1);
+      expect(fake.listRefunds.mock.calls).toEqual([[first.pi]]);
+      for (const id of first.ids) {
+        expect(await stored(id)).toMatchObject({ state: 'Pending', metadata: { tallyAttemptedAt: NOW.toISOString() } });
+      }
+      answer(second.pi, 're_after_pair', 'succeeded');
+      fake.listRefunds.mockClear();
+      await reconciler.reconcileDue(1);
+      expect(fake.listRefunds.mock.calls).toEqual([[second.pi]]);
+      expect((await stored(second.ids[0])).state).toBe('Settled');
+    } finally { fake.listRefunds.mockImplementation(original); }
+  });
+
+  it('(s13) ignores a malformed key when ordering refunds', async () => {
+    await quiesce();
+    await cardPayment([{ transactionId: 're_malformed_key', createdAt: new Date(NOW.getTime() - 3 * 86_400_000),
+      metadata: { tallyCheckedAt: 'not a date', tallyAttemptedAt: new Date(NOW.getTime() - 2 * 3_600_000).toISOString() } }]);
+    const due = await cardPayment([{ transactionId: 're_before_malformed', createdAt: new Date(NOW.getTime() - 86_400_000),
+      metadata: { tallyCheckedAt: new Date(NOW.getTime() - 3 * 3_600_000).toISOString() } }]);
+    await reconciler.reconcileDue(1);
+    expect(fake.listRefunds.mock.calls).toEqual([[due.pi]]);
+  });
+
+  it('(s14) an ambiguous method still stamps and gives up its slot', async () => {
+    await quiesce();
+    const { activeChannel } = await adminClient.query(parse('query { activeChannel { defaultTaxZone { id } defaultShippingZone { id } } }'));
+    const { createChannel } = await adminClient.query(parse(`mutation Channel($input: CreateChannelInput!) {
+      createChannel(input: $input) { ... on Channel { token } ... on ErrorResult { message } }
+    }`), { input: { code: 'task-dup', token: 'task-dup-token', defaultLanguageCode: 'en', pricesIncludeTax: false,
+      defaultCurrencyCode: 'EUR', availableCurrencyCodes: ['EUR'], defaultTaxZoneId: activeChannel.defaultTaxZone.id,
+      defaultShippingZoneId: activeChannel.defaultShippingZone.id } });
+    expect(createChannel.token).toBe('task-dup-token');
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const code = 'stripe-terminal';
+    const original = await methods.findOneByOrFail({ code });
+    let duplicateId: ID;
+    adminClient.setChannelToken('task-dup-token');
+    try {
+      const { createPaymentMethod } = await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+        code, enabled: true, translations: [{ languageCode: 'en', name: 'Duplicate terminal', description: '' }],
+        handler: { code: original.handler.code, arguments: original.handler.args },
+      } });
+      duplicateId = decode(createPaymentMethod.id);
+    } finally { adminClient.setChannelToken(ctx.channel.token); }
+    let secondPi: string;
+    try {
+      const matching = await methods.find({ where: { code }, relations: ['channels'] });
+      expect(matching.filter(method => method.channels.some(channel => channel.id === ctx.channelId))).toHaveLength(2);
+      const first = await cardPayment([{ transactionId: 're_ambiguous', createdAt: new Date(NOW.getTime() - 86_400_000) }]);
+      const second = await cardPayment([{ transactionId: 're_after_ambiguous' }]);
+      secondPi = second.pi;
+      expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+      expect(fake.listRefunds).not.toHaveBeenCalled();
+      expect(await stored(first.ids[0])).toMatchObject({ state: 'Pending', metadata: { tallyAttemptedAt: NOW.toISOString() } });
+    } finally { await methods.delete(duplicateId); }
+    await reconciler.reconcileDue(1);
+    expect(fake.listRefunds.mock.calls).toEqual([[secondPi]]);
+  });
 });
