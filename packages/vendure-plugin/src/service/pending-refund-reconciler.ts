@@ -59,6 +59,8 @@ export class PendingRefundReconciler {
       if (methods.length !== 1) {
         if (methods.length > 1) this.warn(byCode.length ? `Multiple Stripe Terminal methods match payment ${paymentId}; not reconciling its refunds` :
           `Several Stripe Terminal methods could take payment ${paymentId}, whose method ${payment.method} no longer exists; not reconciling its refunds`, secretKey);
+        else if (byCode.length && this.isTallyStripePayment(payment)) this.warn(
+          `Payment ${paymentId} was taken by Stripe Terminal, but its method code ${payment.method} now belongs to another payment handler; not reconciling its refunds`, secretKey);
         return [];
       }
       pending = payment.refunds.filter(refund => refund.state === 'Pending');
@@ -178,8 +180,10 @@ export class PendingRefundReconciler {
       seen.add(paymentId);
       const matching = methods.filter(method => method.code === payment.method);
       const candidates = matching.length ? matching : methods;
-      const channel = payment.order.channels.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
-        .find(candidate => candidates.some(method => method.channels.some(assigned => assigned.id === candidate.id)));
+      const channels = payment.order.channels.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+      const channel = (matching.length ? undefined : channels.find(candidate =>
+        methods.filter(method => method.channels.some(assigned => assigned.id === candidate.id)).length === 1)) ??
+        channels.find(candidate => candidates.some(method => method.channels.some(assigned => assigned.id === candidate.id)));
       if (!channel) {
         Logger.debug(`No shared channel for payment ${paymentId} and method ${payment.method}; skipping`, loggerCtx);
         continue;
