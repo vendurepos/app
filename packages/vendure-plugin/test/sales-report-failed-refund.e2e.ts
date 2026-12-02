@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Refund, TransactionalConnection } from '@vendure/core';
+import { Refund, RefundLine, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CommandResult, OrderRefundPayload } from '../src/vendored/commands';
@@ -48,7 +48,8 @@ describe('sales reports: a failed Pending refund is a dated correction (ADR 0010
     const f1 = await refund(await sellRounded(A, 'card', 1000, 0), session, 1000);
     const s2 = await refund(await sellRounded(A, 'card', 700, 0), session, 700);
     const u3 = await dashboardRefund(await sellRounded(B, 'card', 400, 0), 400);
-    const k4 = await dashboardRefund(await sellRounded(C, 'cash-5', 998, 2), 1000);
+    const k4Order = await sellRounded(C, 'cash-5', 998, 2);
+    const k4 = await dashboardRefund(k4Order, 1000);
     const i5 = await dashboardRefund(await sellRounded(C, 'cash-5', 1004, 1), 1005);
     const repo = server.app.get(TransactionalConnection).rawConnection.getRepository(Refund);
     for (const id of [f1, s2, u3, k4, i5]) {
@@ -61,6 +62,10 @@ describe('sales reports: a failed Pending refund is a dated correction (ADR 0010
         state: id === s2 ? 'Settled' : 'Failed', metadata: () => ':metadata',
       }).whereInIds(original.id).setParameter('metadata', JSON.stringify(metadata)).execute();
     }
+    // A keyed refund always carries lines (ADR 0010 d3, app#619).
+    await server.app.get(TransactionalConnection).rawConnection.getRepository(RefundLine).save(new RefundLine({
+      refundId: environment.decode(k4), orderLineId: environment.decode(k4Order.lines[0].id), quantity: 1,
+    }));
   });
   afterAll(() => server.destroy());
 
