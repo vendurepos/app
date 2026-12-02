@@ -1,6 +1,6 @@
 import {
   LanguageCode, Logger, PaymentMethodEligibilityChecker, PaymentMethodHandler,
-  OrderLine, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection, idsAreEqual,
+  OrderLine, Refund, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection, idsAreEqual,
 } from '@vendure/core';
 import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
 import type { Injector, Order, OrderItemPriceCalculationStrategy, Payment, PaymentMethod, ProductVariant, RequestContext, StockLocationStrategy } from '@vendure/core';
@@ -203,8 +203,26 @@ export const tallyPaymentHandler = new PaymentMethodHandler({
   },
 });
 
+let refundConnection: TransactionalConnection;
+
 /** #598: a refund a card processor has ordered but not yet paid out stays Pending; Vendure's default process refuses Pending → Pending. */
-export const tallyPendingRefundProcess: RefundProcess<'Pending'> = { transitions: { Pending: { to: ['Pending'] } } };
+export const tallyPendingRefundProcess: RefundProcess<'Pending'> = {
+  transitions: { Pending: { to: ['Pending'] } },
+  init(injector: Injector) {
+    refundConnection = injector.get(TransactionalConnection);
+  },
+  /** app#615 item 6: Vendure's settleRefund reads without a lock, so re-read under one and refuse if the state has moved on. */
+  async onTransitionStart(fromState, _toState, { ctx, refund }) {
+    if (refund.id === undefined) return true;
+    const refunds = refundConnection.getRepository(ctx, Refund);
+    const row = await refunds.findOne({
+      where: { id: refund.id }, select: ['id', 'state'],
+      lock: refunds.manager.queryRunner?.isTransactionActive === true ? { mode: 'pessimistic_write' } : undefined,
+    });
+    if (!row || row.state === fromState) return true;
+    return `Refund ${refund.id} is ${row.state} now, not ${fromState}; reload the order before changing it`;
+  },
+};
 
 /** 3.2a: a Tally method is any PaymentMethod on the plugin's handler, enabled or not. */
 export function isTallyMethod(paymentMethod: Pick<PaymentMethod, 'handler'>): boolean {

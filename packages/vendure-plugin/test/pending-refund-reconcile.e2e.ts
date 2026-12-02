@@ -18,6 +18,11 @@ import { orderCommand } from './payloads';
 const NOW = new Date('2026-12-01T10:00:00Z');
 const mutation = `mutation Reconcile($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { id state checked needsAttention } }`;
 const statesQuery = parse('query Order($id: ID!) { order(id: $id) { payments { refunds { id state } } } }');
+const settleMutation = parse(`mutation Settle($id: ID!, $transactionId: String!) {
+  settleRefund(input: { id: $id, transactionId: $transactionId }) {
+    ... on Refund { id state transactionId } ... on ErrorResult { errorCode message }
+  }
+}`);
 type RefundStates = { order: { payments: Array<{ refunds: Array<{ id: string; state: string }> }> } };
 type Seed = Pick<Refund, 'transactionId'> & Partial<Pick<Refund, 'total' | 'state' | 'metadata' | 'createdAt'>>;
 type Entry = { type: string; data: { note?: string; from?: string; to?: string }; isPublic: boolean };
@@ -461,7 +466,7 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(await stored(ids[0])).toEqual(before);
   });
 
-  it('(r26) holds a refund it is moving against a concurrent settleRefund', async () => {
+  it('(r26) holds a refund it is moving against a concurrent settleRefund, and the settle is refused', async () => {
     const { ids, pi, paymentId } = await cardPayment([{ transactionId: 're_race_a' }, { transactionId: 're_race_b' }]);
     answer(pi, 're_race_a', 'succeeded');
     answer(pi, 're_race_b', 'failed');
@@ -470,11 +475,8 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     let settle!: Promise<unknown>;
     let settledEarly: boolean | undefined;
     const spy = vi.spyOn(orderService, 'transitionRefundToState').mockImplementationOnce(async (...args) => {
-      settle = adminClient.query(parse(`mutation Settle($id: ID!, $transactionId: String!) {
-        settleRefund(input: { id: $id, transactionId: $transactionId }) {
-          ... on Refund { id state transactionId } ... on ErrorResult { errorCode message }
-        }
-      }`), { id: encode(ids[1]), transactionId: 'hand-settled' });
+      settle = adminClient.query(settleMutation, { id: encode(ids[1]), transactionId: 'hand-settled' })
+        .then(result => ({ result }), error => ({ error }));
       settledEarly = await Promise.race([settle.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 500))]);
       return transition(...args);
     });
@@ -485,6 +487,18 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       spy.mockRestore();
       await bounded(settle, 10_000);
     }
+    expect((await stored(ids[0])).state).toBe('Settled');
+    const outcome = await bounded(settle, 10_000);
+    expect(outcome).toMatchObject({ error: { message: expect.stringContaining('is Failed now, not Pending') } });
+    const raced = await stored(ids[1]);
+    expect(raced.state).toBe('Failed');
+    expect(raced.transactionId).not.toBe('hand-settled');
+  });
+
+  it('(r26b) settles an uncontested Pending card refund by hand', async () => {
+    const { ids } = await cardPayment([{ transactionId: 're_hand' }]);
+    const result = await adminClient.query(settleMutation, { id: encode(ids[0]), transactionId: 'hand-settled' });
+    expect(result).toEqual({ settleRefund: { id: encode(ids[0]), state: 'Settled', transactionId: 'hand-settled' } });
     expect((await stored(ids[0])).state).toBe('Settled');
   });
 
