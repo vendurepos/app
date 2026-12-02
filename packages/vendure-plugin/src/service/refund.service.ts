@@ -21,6 +21,7 @@ import { RegisterService } from './register.service';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, saleCashRoundingMinor } from './refund-line-totals';
 import { jsonbOf } from './sql-json';
 import { refundEnvelopeStrictErrors } from './strict-shape';
+import { isTallyStripePayment } from './stripe-marker';
 
 /** order.refund v2's payload (TallyUI ADR-080 amendment 4); vendored/commands.ts is core 3.9.1's, from before the field. */
 type RefundPayload = OrderRefundPayload & { cashRoundingMinor?: number };
@@ -177,13 +178,17 @@ export class RefundService {
         }
         const refusal = (payment: Payment, code: 'payment_method_disabled' | 'payment_method_unavailable', message: string) =>
           new Unstored(refuse(id, code, message, { paymentId: this.orders.encodeId(payment.id), method: payment.method }));
+        const stripe = plan.some(({ payment }) => isTallyStripePayment(payment)) ? await this.tenderMethods.stripeTerminalMethods(tx) : undefined;
+        // app#623: only a Stripe Terminal method may refund a Stripe Terminal tender; once unusable passes, Vendure's enabled-only lookup can resolve nothing else.
         for (const { payment } of plan) {
           // 3.2a-2 review: Vendure picks either of two enabled methods with the same code, and without one saves a Pending refund.
-          const unusable = this.tenderMethods.unusable(methods, payment.method);
+          const marked = stripe && isTallyStripePayment(payment);
+          const unusable = this.tenderMethods.unusable(marked ? stripe : methods, payment.method);
           if (unusable) throw refusal(payment, unusable === 'disabled' ? 'payment_method_disabled' : 'payment_method_unavailable', `Payment method ${payment.method} ${{
             disabled: 'is disabled; enable it in the store, then refund again',
             duplicate_code: 'shares its code with another payment method in this channel; give one a unique code, then refund again',
-            unknown: `no longer exists in this channel; add a Tally POS payment method with code ${payment.method}, then refund again` }[unusable]}`);
+            unknown: marked ? `is not a Stripe Terminal payment method in this channel; this payment was taken by Stripe Terminal, so give a Stripe Terminal payment method the code ${payment.method}, then refund again`
+              : `no longer exists in this channel; add a Tally POS payment method with code ${payment.method}, then refund again` }[unusable]}`);
         }
         const paidOut: Array<{ transactionId: string; total: number }> = [];
         for (const { payment, share } of plan) {

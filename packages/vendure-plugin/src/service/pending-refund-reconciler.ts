@@ -3,6 +3,7 @@ import { HistoryEntryType } from '@vendure/common/lib/generated-types';
 import { EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
 import { loggerCtx } from './errors';
+import { isTallyStripePayment } from './stripe-marker';
 import { StripeTerminalClient, type StripeRefund } from './stripe-terminal-client';
 
 /** ADR 0010 decision 6: Stripe fails a refund still pending 45 days after it was created (insufficient_funds); docs.stripe.com/refunds, read 2026-12-01. */
@@ -34,11 +35,6 @@ export class PendingRefundReconciler {
     return this.now().getTime() - refund.createdAt.getTime() > PENDING_REFUND_ATTENTION_DAYS * 86_400_000;
   }
 
-  private isTallyStripePayment(payment: Payment) {
-    return /^pi_[A-Za-z0-9]+$/.test(payment.transactionId) && payment.metadata?.stripe?.paymentIntentId === payment.transactionId &&
-      payment.metadata?.tender?.reference === payment.transactionId;
-  }
-
   async reconcilePayment(ctx: RequestContext, paymentId: ID, deadlineAt = Date.now() + this.deadlineMs): Promise<ReconciledRefund[]> {
     const orders = this.connection.getRepository(ctx, Order);
     if (orders.manager.queryRunner?.isTransactionActive === true) {
@@ -54,12 +50,12 @@ export class PendingRefundReconciler {
       const repository = this.connection.getRepository(ctx, PaymentMethod);
       const channels = { id: ctx.channelId };
       const byCode = await repository.findBy({ code: payment.method, channels });
-      const candidates = !byCode.length && this.isTallyStripePayment(payment) ? await repository.findBy({ channels }) : byCode;
+      const candidates = !byCode.length && isTallyStripePayment(payment) ? await repository.findBy({ channels }) : byCode;
       const methods = candidates.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
       if (methods.length !== 1) {
         if (methods.length > 1) this.warn(byCode.length ? `Multiple Stripe Terminal methods match payment ${paymentId}; not reconciling its refunds` :
           `Several Stripe Terminal methods could take payment ${paymentId}, whose method ${payment.method} no longer exists; not reconciling its refunds`, secretKey);
-        else if (byCode.length && this.isTallyStripePayment(payment)) this.warn(
+        else if (byCode.length && isTallyStripePayment(payment)) this.warn(
           `Payment ${paymentId} was taken by Stripe Terminal, but its method code ${payment.method} now belongs to another payment handler; not reconciling its refunds`, secretKey);
         return [];
       }
@@ -165,7 +161,7 @@ export class PendingRefundReconciler {
     const pending = (await this.connection.rawConnection.getRepository(Refund).find({
       where: { state: 'Pending' }, relations: ['payment', 'payment.order', 'payment.order.channels'],
     })).filter(({ payment }) => payment?.order && (methods.some(method => method.code === payment.method) ||
-      (!allMethods.some(method => method.code === payment.method) && this.isTallyStripePayment(payment))));
+      (!allMethods.some(method => method.code === payment.method) && isTallyStripePayment(payment))));
     const lastCheck = (refund: Refund) => Math.max(...[refund.metadata?.tallyCheckedAt, refund.metadata?.tallyAttemptedAt].map(Date.parse).filter(Number.isFinite));
     pending.sort((left, right) => {
       const byCheck = lastCheck(left) - lastCheck(right);

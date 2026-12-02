@@ -4,6 +4,7 @@ import type { Order, RequestContext } from '@vendure/core';
 import { TALLY_PAYMENT_METHOD_CODE, cashRoundingOf, isTallyMethod, tallyPaymentChecker, tenderKind } from '../config/strategies';
 import type { CashRounding } from '../config/strategies';
 import type { OrderCreatePayment } from '../vendored/commands';
+import { TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
 import { loggerCtx } from './errors';
 
 /** order.create 10 adds methodId, which the vendored 4.1.0 type does not carry yet. */
@@ -21,11 +22,20 @@ export class PaymentMethodsService {
 
   /** Every Tally method in ctx's channel, enabled or not, id ascending. The handler is a JSON column, so it is filtered here. */
   async tallyMethods(ctx: RequestContext): Promise<TallyMethods> {
+    return this.methodsFor(ctx, isTallyMethod);
+  }
+
+  /** app#623: the channel's Stripe Terminal methods for refunding tenders taken by that handler. */
+  async stripeTerminalMethods(ctx: RequestContext): Promise<TallyMethods> {
+    return this.methodsFor(ctx, method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
+  }
+
+  private async methodsFor(ctx: RequestContext, filter: (method: PaymentMethod) => boolean): Promise<TallyMethods> {
     const methods = await this.connection.getRepository(ctx, PaymentMethod).find({
       where: { channels: { id: ctx.channelId } }, relations: ['translations'], order: { id: 'ASC' },
     });
     const enabled = methods.filter(method => method.enabled).map(method => method.code);
-    return Object.assign(methods.filter(isTallyMethod), { shared: new Set(enabled.filter((code, index) => enabled.indexOf(code) !== index)) });
+    return Object.assign(methods.filter(filter), { shared: new Set(enabled.filter((code, index) => enabled.indexOf(code) !== index)) });
   }
 
   /** Why Vendure cannot resolve this code to exactly one enabled Tally method, or undefined when it can. */
