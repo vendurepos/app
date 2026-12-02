@@ -6,6 +6,7 @@ import { In, Not } from 'typeorm';
 import { expect, it, vi } from 'vitest';
 import { markTallyRoute, withTallyRefund } from '../src/config/strategies';
 import { createStripeTerminalHandler, type StripeTerminalDeps } from '../src/config/stripe-terminal-handler';
+import { ConvergenceAbortError } from '../src/service/pending-refund-reconciler';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient, type FetchLike, type StripePaymentIntent } from '../src/service/stripe-terminal-client';
 
 const channel = new Channel({ id: 1, code: 'default', token: 't' });
@@ -425,6 +426,15 @@ it('(h4) redacts a convergence error and continues the refund', async () => {
     expect(warn).toHaveBeenCalledWith('Could not converge Pending refunds on pi_A123: boom [redacted]', expect.any(String));
     expect(warn.mock.calls.flat().join(' ')).not.toContain(secret);
   } finally { warn.mockRestore(); }
+});
+
+it('(h4b) redacts a convergence abort and refuses the refund before any POST', async () => {
+  const run = fixture(refundList());
+  run.convergePendingRefunds.mockRejectedValueOnce(new ConvergenceAbortError('convergence_incomplete: boom ' + secret));
+  const refund = run.refund();
+  await expect(refund).rejects.toThrow(/^convergence_incomplete: boom \[redacted\]; nothing was refunded, retry the refund$/);
+  await expect(refund).rejects.not.toThrow(secret);
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
 });
 
 it('createRefund refuses a key match that Vendure already records', async () => {

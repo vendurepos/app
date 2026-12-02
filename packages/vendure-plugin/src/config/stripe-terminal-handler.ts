@@ -4,7 +4,7 @@ import { In, Not } from 'typeorm';
 import { isMarkedFailed } from '../service/channel-refunds';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
 import { loggerCtx } from '../service/errors';
-import { PendingRefundReconciler } from '../service/pending-refund-reconciler';
+import { ConvergenceAbortError, PendingRefundReconciler } from '../service/pending-refund-reconciler';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient, type StripePaymentIntent, type StripeRefund } from '../service/stripe-terminal-client';
 import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
 
@@ -51,18 +51,22 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
   const recordedRefunds = deps?.recordedRefunds ?? (async (ctx, payment) =>
     connection.getRepository(ctx, Refund).find({ where: { paymentId: payment.id } }));
   const convergePendingRefunds = deps?.convergePendingRefunds ?? (async (ctx, order, payment, list, secretKey) => {
-    // ADR 0010 decision 2: convergence shares the refund's transaction; a savepoint keeps a part-done convergence out of it.
+    // ADR 0010 d2, app#615 item 5: only a failure before publication with a clean rollback lets the refund carry on.
     const runner = connection.getRepository(ctx, Refund).manager.queryRunner;
     if (!runner?.isTransactionActive) return reconciler.applyStripeList(ctx, order, payment.id, list, secretKey);
     await runner.query('SAVEPOINT tally_converge');
+    let rows;
     try {
-      const rows = await reconciler.applyStripeList(ctx, order, payment.id, list, secretKey);
-      await runner.query('RELEASE SAVEPOINT tally_converge');
-      return rows;
+      rows = await reconciler.applyStripeList(ctx, order, payment.id, list, secretKey);
     } catch (error) {
-      await runner.query('ROLLBACK TO SAVEPOINT tally_converge');
+      if (error instanceof ConvergenceAbortError) throw error;
+      try { await runner.query('ROLLBACK TO SAVEPOINT tally_converge'); }
+      catch (rollbackError) { throw new ConvergenceAbortError(`convergence_incomplete: could not roll back the convergence of ${payment.transactionId} (${String(rollbackError)})`, rollbackError); }
       throw error;
     }
+    try { await runner.query('RELEASE SAVEPOINT tally_converge'); }
+    catch (releaseError) { throw new ConvergenceAbortError(`convergence_incomplete: could not release the convergence of ${payment.transactionId} (${String(releaseError)})`, releaseError); }
+    return rows;
   });
   return {
     code: TALLY_STRIPE_TERMINAL_HANDLER_CODE,
@@ -174,6 +178,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
           converged = await convergePendingRefunds(ctx, order, payment, list, args.secretKey);
         } catch (error) {
           const message = (error instanceof Error ? error.message : String(error)).replaceAll(args.secretKey, '[redacted]');
+          if (error instanceof ConvergenceAbortError) throw new Error(message + '; nothing was refunded, retry the refund');
           Logger.warn(`Could not converge Pending refunds on ${payment.transactionId}: ${message}`, loggerCtx);
         }
         // ADR 0010 d4: the key reads the states convergence just produced, so a retry after a sibling is observed failed reproduces it.
