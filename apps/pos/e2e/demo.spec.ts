@@ -2182,6 +2182,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(legend).toContainText('€9.52');
   await expect(page.getByTestId('card-where-sold-legend-1')).toHaveCount(0);
   await expect(page.getByTestId('card-cashiers')).toHaveCount(0);
+  await expect(page.getByTestId('card-brands')).toHaveCount(0);
   await page.getByTestId('sales-filter-status').click();
   await expect(page.getByTestId('sales-filter-status-option-all')).toBeVisible();
   await expect(page.getByTestId('sales-filter-status-option-applied')).toHaveCount(0);
@@ -2204,6 +2205,10 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(cashierLegend).toContainText('cashier@demo.vendurepos.com');
   await expect(cashierLegend).toContainText('€9.52');
   await expect(page.getByTestId('card-cashiers-legend-1')).toHaveCount(0);
+  const brandLegend = page.getByTestId('card-brands-legend-0');
+  await expect(brandLegend).toContainText('Tally');
+  await expect(brandLegend).toContainText('€8.00');
+  await expect(page.getByTestId('card-brands-legend-1')).toHaveCount(0);
 
   await page.getByTestId('card-cashiers-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by cashier');
@@ -2213,6 +2218,17 @@ test("Reports shows the store's figures online, and this till's only when offlin
   expect(cashiersDownload.suggestedFilename()).toMatch(/^sales-cashiers-this-till-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
   const cashiersCsv = fs.readFileSync(await cashiersDownload.path(), 'utf8');
   expect(cashiersCsv.split('\r\n')[0]).toBe('"Cashier","Orders","Avg order","Amount"');
+  await page.getByTestId('detail-panel-close').click();
+  await expect(page.getByTestId('detail-panel')).toHaveCount(0);
+
+  await page.getByTestId('card-brands-open').click();
+  await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
+  await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
+  await expect(page.getByTestId('detail-panel-table')).toContainText('Tally');
+  const [brandsDownload] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
+  expect(brandsDownload.suggestedFilename()).toMatch(/^sales-brands-this-till-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
+  const brandsCsv = fs.readFileSync(await brandsDownload.path(), 'utf8');
+  expect(brandsCsv.split('\r\n')[0]).toBe('"Brand","Qty","Amount","Cost","Profit","Margin %","Share"');
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 
@@ -2238,8 +2254,18 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('detail-panel-table')).toContainText('€9.52');
   await expect(page.getByTestId('detail-panel-table')).not.toContainText('€8.00');
   await expect(page.getByTestId('card-cashiers')).toHaveCount(0);
+  await expect(page.getByTestId('card-brands')).toHaveCount(0);
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
+
+  await page.context().setOffline(true);
+  await expect(page.getByTestId('reports-till-only')).toBeVisible();
+  await page.getByTestId('card-brands-open').click();
+  await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
+  await page.context().setOffline(false);
+  await expect(page.getByTestId('card-orders-median')).toContainText('€9.52');
+  await expect(page.getByTestId('detail-panel')).toHaveCount(0);
+  await expect(page.getByTestId('card-brands')).toHaveCount(0);
 });
 
 test("Reports shows this till's figures only when the store refuses the report", async ({ page }) => {

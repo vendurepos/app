@@ -5,6 +5,8 @@ import { sessionContext, type Session } from './session';
 // The collection-mirroring facet: Vendure's CSV import (and the dev store) put each product's collection in a `category`
 // facet; the Category pill already lists collections, so a second pill would repeat it (Front desk ruling, 2026-11-21).
 export const HIDDEN_FACET_CODES = ['category'];
+// Vendure has no brand field, so a store labels brands with a facet of this code (parity 8.1b).
+export const BRAND_FACET_CODE = 'brand';
 // Only public facets are read (Vendure isPrivate; Front desk ruling, 2026-11-21). 100 is far above any till's facet count.
 export const PUBLIC_FACET_OPTIONS = { take: 100, filter: { isPrivate: { eq: false } } };
 
@@ -31,10 +33,18 @@ export function shownFacetIds(items: { id: string; code: string }[]): ReadonlySe
   return new Set(items.filter(item => !HIDDEN_FACET_CODES.includes(item.code)).map(item => item.id));
 }
 
+export function brandFacetIds(items: { id: string; code: string }[]): ReadonlySet<string> {
+  return new Set(items.filter(item => item.code === BRAND_FACET_CODE).map(item => item.id));
+}
+
 /** The product's values in the shown facets; none while `shown` is null. */
 function shownFacetValues(product: unknown, shown: ReadonlySet<string> | null): FacetValueDoc[] {
   if (!shown) return [];
   return ((product as { facetValues?: FacetValueDoc[] }).facetValues ?? []).filter(value => shown.has(value.facet.id));
+}
+
+export function withBrands<Doc>(traits: ProductTraits<Doc>, brandIds: ReadonlySet<string> | null): ProductTraits<Doc> {
+  return { ...traits, getBrands: doc => shownFacetValues(doc, brandIds).filter(value => value.name).map(({ id, name }) => ({ id, name })) };
 }
 
 /** The traits with `getTerms`: the product's shown facet values, each in its facet (the sell screen's pills, 1.6c). */
@@ -70,6 +80,19 @@ export function usePublicFacetIds(session: Session): ReadonlySet<string> | null 
     return () => { cancelled = true; };
   }, [session]);
   return ids;
+}
+
+/** `brandFacetIds` for the signed-in session; null with no session, until the store answers, or when the read fails. */
+export function useBrandFacetIds(session: Session | null): ReadonlySet<string> | null {
+  const [ids, setIds] = useState<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    setIds(null);
+    if (!session) return;
+    let cancelled = false;
+    listPublicFacets(sessionContext(session)).then(items => { if (!cancelled) setIds(brandFacetIds(items)); }, () => {});
+    return () => { cancelled = true; };
+  }, [session]);
+  return session ? ids : null;
 }
 
 /**

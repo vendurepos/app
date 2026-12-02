@@ -1,8 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ProductTraits, SyncContext } from '@tallyui/core';
-import { listPublicFacets, productFacets, PUBLIC_FACET_OPTIONS, shownFacetIds, withFacetTerms } from './product-facets';
+import { CATALOGUE } from './demo/catalogue';
+import { DEMO_FACETS, demoFacetValues } from './demo/facets';
+import { brandFacetIds, listPublicFacets, productFacets, PUBLIC_FACET_OPTIONS, shownFacetIds, withBrands, withFacetTerms } from './product-facets';
 
 describe('product facets', () => {
+  it('picks only brand-coded facet ids', () => {
+    expect(brandFacetIds([...DEMO_FACETS, { id: '4', code: 'brand' }])).toEqual(new Set(['2', '4']));
+  });
+
+  it('gives named brand values in document order, and none without brand ids or facet values', () => {
+    const [category, tally] = demoFacetValues(CATALOGUE[0]);
+    const product = { facetValues: [category, tally, { ...tally, name: '' }, { ...tally, id: '7', name: 'House' }] };
+    const traits = withBrands({} as ProductTraits<unknown>, brandFacetIds(DEMO_FACETS));
+    expect(traits.getBrands!(product)).toEqual([{ id: '6', name: 'Tally' }, { id: '7', name: 'House' }]);
+    expect(traits.getBrands!({})).toEqual([]);
+    expect(withBrands(traits, null).getBrands!(product)).toEqual([]);
+  });
+
   it('shows only the public facets the store returns, less the collection-mirroring category facet', () => {
     expect(shownFacetIds([{ id: '1', code: 'category' }, { id: '2', code: 'brand' }])).toEqual(new Set(['2']));
     expect(PUBLIC_FACET_OPTIONS).toEqual({ take: 100, filter: { isPrivate: { eq: false } } });

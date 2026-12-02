@@ -1,7 +1,8 @@
 import type { SalesFilters, SalesOption } from '@tallyui/components';
+import type { ProductTraits } from '@tallyui/core';
 import {
   comparisonRange, daysOf, inRange, presetRange, reportOrderFromPosOrder, reportRefundFromPosRefund, salesFigures,
-  type PosOrder, type PosRefund, type ReportOrder, type SalesFigures, type StoreDay,
+  type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures, type StoreDay,
 } from '@tallyui/pos';
 
 // The labels are the Orders panel's sync words.
@@ -29,7 +30,21 @@ export function reportOptions(orders: readonly PosOrder[]): { cashierOptions: Sa
   };
 }
 
-/** Names a cashier as the cashier filter does, like TallyUI's SalesRoom default. */
+/** The till's line join for the Brands card (8.1b): a product's first brand, as TallyUI's `LineJoin` asks. */
+export function brandJoin<Doc>(products: readonly Doc[], traits: ProductTraits<Doc>): LineJoin {
+  const brands = new Map<string, { id: string; name: string }>();
+  for (const product of products) {
+    const brand = traits.getBrands?.(product)[0];
+    if (brand) brands.set(traits.getId(product), brand);
+  }
+  return ({ productId }) => {
+    const brand = productId === undefined ? undefined : brands.get(productId);
+    return brand ? { brand } : undefined;
+  };
+}
+
+/** Names a cashier as the cashier filter does, as TallyUI's `SalesRoom` default does, except that `''` (the "All" option)
+ * names nobody; the cards key rows by `cashierId`, so this changes nothing shown. */
 export function cashierNameOf(options: SalesOption[]): (id: string) => string | undefined {
   return (id) => id ? options.find((option) => option.value === id)?.label : undefined;
 }
@@ -73,8 +88,8 @@ export function compareLabel(filters: SalesFilters): string {
   return `vs last ${weekday}`;
 }
 
-export function tillSalesFigures({ orders, refunds, filters, timezone }: {
-  orders: readonly PosOrder[]; refunds: readonly PosRefund[]; filters: SalesFilters; timezone: string;
+export function tillSalesFigures({ orders, refunds, filters, timezone, join }: {
+  orders: readonly PosOrder[]; refunds: readonly PosRefund[]; filters: SalesFilters; timezone: string; join?: LineJoin;
 }): SalesFigures {
   const kept = keptTillOrders(orders, filters);
   const orderCashiers = new Map(orders.flatMap((order) => (order.serverRefs?.orderId ? [[order.serverRefs.orderId, order.cashierRef] as const] : [])));
@@ -88,7 +103,7 @@ export function tillSalesFigures({ orders, refunds, filters, timezone }: {
     return [report];
   });
   const compare = comparisonRange(filters.range, filters.compare, filters.preset === 'custom' ? undefined : filters.preset);
-  return salesFigures({ orders: kept.map((order) => reportOrderFromPosOrder(order)), refunds: keptRefunds, range: filters.range, compare, timezone });
+  return salesFigures({ orders: kept.map((order) => reportOrderFromPosOrder(order, join)), refunds: keptRefunds, range: filters.range, compare, timezone });
 }
 
 /** The signed-in cashier's own sales today (CHECKLIST 6.1): the Reports hero's figure for Today with that cashier picked. */
