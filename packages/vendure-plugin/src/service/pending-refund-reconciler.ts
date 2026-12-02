@@ -11,7 +11,7 @@ export const PENDING_REFUND_ATTENTION_DAYS = 45;
 export const RECONCILE_LOCK_TIMEOUT = '5s';
 // The task's worst case in pending-refund-task.ts assumes each payment is bounded.
 const STAMP_LOCK_TIMEOUT = '2s';
-/** ADR 0010 decision 1: the Stripe read's deadline. */
+/** ADR 0010 decision 1: one Stripe deadline per payment for the task, shared across the order's payments for an order read (app#615 item 3). */
 export const RECONCILE_STRIPE_DEADLINE_MS = 10_000;
 
 export type ReconciledRefund = { id: ID; state: string; needsAttention: boolean; checked: boolean };
@@ -34,7 +34,7 @@ export class PendingRefundReconciler {
     return this.now().getTime() - refund.createdAt.getTime() > PENDING_REFUND_ATTENTION_DAYS * 86_400_000;
   }
 
-  async reconcilePayment(ctx: RequestContext, paymentId: ID): Promise<ReconciledRefund[]> {
+  async reconcilePayment(ctx: RequestContext, paymentId: ID, deadlineAt = Date.now() + this.deadlineMs): Promise<ReconciledRefund[]> {
     const orders = this.connection.getRepository(ctx, Order);
     if (orders.manager.queryRunner?.isTransactionActive === true) {
       throw new Error('reconcile_inside_transaction: reconcile Pending refunds in their own transaction, before any other lock');
@@ -69,8 +69,10 @@ export class PendingRefundReconciler {
         let timer: ReturnType<typeof setTimeout> | undefined;
         let list;
         try {
+          const remaining = deadlineAt - Date.now();
+          if (remaining <= 0) throw new Error(`reconcile_deadline: the read's deadline passed before payment ${paymentId}`);
           list = await Promise.race([this.clientFor(secretKey).listRefunds(payment.transactionId), new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error(`reconcile_deadline: Stripe read exceeded ${this.deadlineMs} ms`)), this.deadlineMs);
+            timer = setTimeout(() => reject(new Error(`reconcile_deadline: Stripe read exceeded ${remaining} ms`)), remaining);
           })]);
         } finally { clearTimeout(timer); }
         if (list.has_more) throw new Error('reconcile_uncertain: Stripe lists more than 100 refunds for ' + payment.transactionId);
@@ -137,10 +139,11 @@ export class PendingRefundReconciler {
   }
 
   async reconcileOrder(ctx: RequestContext, orderId: ID): Promise<ReconciledRefund[]> {
+    const deadlineAt = Date.now() + this.deadlineMs;
     const order = await this.orderService.findOne(ctx, orderId, ['payments']);
     if (!order) throw new EntityNotFoundError('Order', orderId);
     const rows: ReconciledRefund[] = [];
-    for (const payment of order.payments) rows.push(...await this.reconcilePayment(ctx, payment.id));
+    for (const payment of order.payments) rows.push(...await this.reconcilePayment(ctx, payment.id, deadlineAt));
     return rows;
   }
 

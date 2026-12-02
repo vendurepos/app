@@ -497,6 +497,51 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     } finally { fake.listRefunds.mockImplementation(original); }
   });
 
+  async function twoCardOrder() {
+    const first = await cardPayment([{ transactionId: 're_deadline_a' }]);
+    const payment = await connection.rawConnection.getRepository(Payment).save(new Payment({ method: 'stripe-terminal', state: 'Settled', amount: 2000,
+      transactionId: `pi_${randomUUID()}`, metadata: {}, order: { id: first.orderId } }));
+    const refunds = connection.rawConnection.getRepository(Refund);
+    const second = await refunds.save(new Refund({ items: 500, total: 500, shipping: 0, adjustment: 0, reason: 'test',
+      method: 'stripe-terminal', state: 'Pending', transactionId: 're_deadline_b', metadata: {}, paymentId: payment.id }));
+    await refunds.update(second.id, { createdAt: NOW });
+    answer(first.pi, 're_deadline_a', 'succeeded');
+    answer(payment.transactionId, 're_deadline_b', 'succeeded');
+    return { orderId: first.orderId, ids: [first.ids[0], second.id] };
+  }
+
+  it('(f7) an order read shares one deadline: a payment not reached is unchecked without a Stripe call', async () => {
+    const { orderId, ids } = await twoCardOrder();
+    const before = await Promise.all(ids.map(stored));
+    const deadline = reconciler.deadlineMs;
+    const original = fake.listRefunds.getMockImplementation()!;
+    try {
+      reconciler.deadlineMs = 1000;
+      fake.listRefunds.mockImplementation(() => new Promise(() => {}));
+      const rows = await bounded(reconciler.reconcileOrder(ctx, orderId), 1700);
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(expect.arrayContaining(ids.map(id => ({ id, state: 'Pending', checked: false, needsAttention: false }))));
+      expect(fake.listRefunds).toHaveBeenCalledTimes(1);
+      expect(await Promise.all(ids.map(stored))).toEqual(before);
+    } finally { reconciler.deadlineMs = deadline; fake.listRefunds.mockImplementation(original); }
+  });
+
+  it('(f8) the second payment gets only what the first left', async () => {
+    const { orderId } = await twoCardOrder();
+    const deadline = reconciler.deadlineMs;
+    const original = fake.listRefunds.getMockImplementation()!;
+    try {
+      reconciler.deadlineMs = 4000;
+      fake.listRefunds.mockImplementationOnce(async pi => { await new Promise(resolve => setTimeout(resolve, 2000)); return original(pi); })
+        .mockImplementationOnce(() => new Promise(() => {}));
+      const rows = await bounded(reconciler.reconcileOrder(ctx, orderId), 5000);
+      expect(rows).toHaveLength(2);
+      expect(rows.filter(row => row.state === 'Settled' && row.checked === true)).toHaveLength(1);
+      expect(rows.filter(row => row.state === 'Pending' && row.checked === false)).toHaveLength(1);
+      expect(fake.listRefunds).toHaveBeenCalledTimes(2);
+    } finally { reconciler.deadlineMs = deadline; fake.listRefunds.mockReset().mockImplementation(original); }
+  });
+
   async function quiesce() {
     const refunds = connection.rawConnection.getRepository(Refund);
     for (const refund of await refunds.findBy({ state: 'Pending' })) {
