@@ -7,6 +7,8 @@ export type Hourly = { hours: number[]; compareHours: number[] };
 export type Spread = { current: OrderSpread; comparison: OrderSpread | undefined };
 // The v2 route has no sync status: every store order is on the server.
 export const STORE_STATUS_OPTIONS: SalesOption[] = [{ value: 'all', label: 'All' }];
+// Cards TallyUI 6.6.0 added that this app has not wired yet (parity rows 8.1w, 8.1b, 8.1c): hidden in both views until each row lands.
+export const UNWIRED_CARDS: SalesCardId[] = ['where-sold', 'brands', 'cashiers'];
 // Front desk ruling 3 (8.1f): the line over this till's own figures when the store's are not shown.
 export const TILL_ONLY = 'This till only';
 export const TILL_ONLY_OFFLINE = 'This till only, offline';
@@ -81,6 +83,8 @@ export function storeSalesFigures(report: Report, compareReport: Report | null, 
     range, totals: totals(report),
     payments: { rows, takenMinor: rows.reduce((sum, row) => sum + (row.method === 'unpaid' ? 0 : row.amountMinor), 0) },
     products, categories, taxes,
+    // The sales report carries none of these yet.
+    whereSold: { channel: [] }, cashiers: [], brands: [],
     refunds: { count: report.refunds.count, amountMinor: report.refunds.totalMinor, orders: report.refunds.orderCount },
     series: series(report, range),
     ...(compareReport ? { comparison: { range: compare, totals: totals(compareReport), series: series(compareReport, compare) } } : {}),
@@ -110,11 +114,11 @@ export function reportsView(
   tillStatusOptions: SalesOption[],
 ): ReportsView {
   if (store.status === 'ok') {
-    return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide: store.categories ? [] : ['categories'], statusOptions: STORE_STATUS_OPTIONS, tillOnly: null };
+    return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide: [...UNWIRED_CARDS, ...(store.categories ? [] : ['categories' as const])], statusOptions: STORE_STATUS_OPTIONS, tillOnly: null };
   }
   const local = till();
   return {
-    storeWide: false, figures: local.figures, hourly: local.hourly, spread: local.spread, hide: [], statusOptions: tillStatusOptions,
+    storeWide: false, figures: local.figures, hourly: local.hourly, spread: local.spread, hide: [...UNWIRED_CARDS], statusOptions: tillStatusOptions,
     tillOnly: store.status === 'offline' || store.status === 'error' ? TILL_ONLY_OFFLINE : TILL_ONLY,
   };
 }

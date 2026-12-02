@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SalesFigures } from '@tallyui/pos';
 import type { SalesReportOutcome, SalesReportV2 } from './sales-report';
-import { NO_MARGIN, reportsView, shownStore, storeAnswer, storeHourly, storeSalesFigures, type Spread, type StoreSales } from './store-sales';
+import { NO_MARGIN, reportsView, shownStore, storeAnswer, storeHourly, storeSalesFigures, UNWIRED_CARDS, type Spread, type StoreSales } from './store-sales';
 
 const DAY = { from: '2026-11-20', to: '2026-11-20' };
 const BEFORE = { from: '2026-11-19', to: '2026-11-19' };
@@ -45,6 +45,7 @@ const COMPARE: SalesReportV2 = {
 describe('storeSalesFigures', () => {
   it('maps the v2 report to SalesFigures in exact cents', () => {
     const figures = storeSalesFigures(REPORT, COMPARE, DAY, BEFORE);
+    expect(figures).toMatchObject({ whereSold: { channel: [] }, cashiers: [], brands: [] });
     expect(figures.totals).toEqual({ grossMinor: 4521, netMinor: 3900, taxMinor: 621, discountMinor: 150, refundsMinor: 952,
       embeddedRefundsMinor: 0, roundingMinor: 0, refundBasis: 'dated', grossAfterRefundsMinor: 3569, orderCount: 3,
       averageMinor: 1507, items: 5, margin: NO_MARGIN });
@@ -130,7 +131,7 @@ describe('reportsView', () => {
     expect(view.hourly).toBe(hourly);
     expect(till).not.toHaveBeenCalled();
     expect(view.storeWide).toBe(true);
-    expect(view.hide).toEqual(['categories']);
+    expect(view.hide).toEqual([...UNWIRED_CARDS, 'categories']);
     expect(view.statusOptions).toEqual([{ value: 'all', label: 'All' }]);
     expect(view.spread).toBeNull();
     expect(view.tillOnly).toBeNull();
@@ -145,7 +146,8 @@ describe('reportsView', () => {
       expect(view.spread).toBe(TILL_SPREAD);
       expect(view.storeWide).toBe(false);
       expect(view.tillOnly).toBe('This till only, offline');
-      expect(view.hide).toEqual([]);
+      expect(view.hide).toEqual(UNWIRED_CARDS);
+      expect(view.hide).toEqual(expect.arrayContaining(['where-sold', 'cashiers']));
       expect(view.statusOptions).toBe(TILL_OPTIONS);
     }
   });
@@ -155,7 +157,7 @@ describe('reportsView', () => {
       const view = reportsView({ status } as StoreSales, tillFn(), TILL_OPTIONS);
       expect(view.figures).toBe(TILL_FIGURES);
       expect(view.tillOnly).toBe('This till only');
-      expect(view.hide).toEqual([]);
+      expect(view.hide).toEqual(UNWIRED_CARDS);
     }
   });
 });

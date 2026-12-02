@@ -12,15 +12,19 @@ const figures: SalesFigures = {
   },
   payments: { rows: [{ method: 'cash', label: 'Cash', amountMinor: 952, orders: 1 }], takenMinor: 952 },
   products: [], categories: [], taxes: [],
+  whereSold: { channel: [] }, cashiers: [], brands: [],
   refunds: { count: 0, amountMinor: 0, orders: 0 },
   series: [],
 };
 
-it('opens a panel for payments, products, categories and taxes, and none for orders and refunds', () => {
+it('maps each card to its own panel except orders and refunds', () => {
   expect(cardPanel('payments')).toBe('payments');
   expect(cardPanel('products')).toBe('products');
   expect(cardPanel('categories')).toBe('categories');
   expect(cardPanel('taxes')).toBe('taxes');
+  expect(cardPanel('where-sold')).toBe('where-sold');
+  expect(cardPanel('brands')).toBe('brands');
+  expect(cardPanel('cashiers')).toBe('cashiers');
   expect(cardPanel('orders')).toBeNull();
   expect(cardPanel('refunds')).toBeNull();
 });

@@ -13,6 +13,7 @@ const figures: SalesFigures = {
   payments: { rows: [{ method: 'cash', label: 'Cash', amountMinor: 1904, orders: 2 }], takenMinor: 1904 },
   products: [{ key: 'mug', name: 'Tally "Fixture" Mug', quantity: 3, netMinor: 1600, margin }],
   categories: [{ key: 'kitchen', name: 'Kitchen', quantity: 3, netMinor: 1600, margin }],
+  whereSold: { channel: [] }, cashiers: [], brands: [],
   taxes: [{ key: 'std', ratePpm: 190000, label: 'VAT 19%', taxMinor: 304, netMinor: 1600 }],
   refunds: { count: 1, amountMinor: 952, orders: 1 },
   series: [],

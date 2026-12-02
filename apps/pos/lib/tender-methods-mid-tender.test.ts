@@ -19,7 +19,7 @@ import { parseTenderMethods } from './tender-methods';
 // @tallyui/components loads outside vite, so vi.mock cannot reach its imports: Node's own resolve hook gives it
 // react-native-web (as the web build does) and an empty react-native-svg (the tiles' icons only).
 const web = pathToFileURL(createRequire(import.meta.url).resolve('react-native-web')).href;
-const svg = 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,Line=n,Path=n,Polyline=n,Rect=n;';
+const svg = 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,G=n,Line=n,Path=n,Polyline=n,Rect=n;';
 const hooks = registerHooks({
   resolve: (specifier, context, next) => specifier === 'react-native' ? { url: web, shortCircuit: true }
     : specifier === 'react-native-svg' ? { url: svg, shortCircuit: true } : next(specifier, context),
