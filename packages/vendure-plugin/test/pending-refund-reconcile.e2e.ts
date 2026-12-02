@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ModuleRef } from '@nestjs/core';
-import { defaultConfig, ID, Injector, Logger, mergeConfig, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { defaultConfig, EventBus, HistoryService, ID, Injector, Logger, mergeConfig, Order, OrderService, Payment, PaymentMethod, Refund, RefundStateTransitionEvent, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { getConfigurationFunction } from '@vendure/core/dist/plugin/plugin-metadata';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -312,6 +312,131 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       expect(sibling.state).toBe('Pending');
     } finally { apply.mockRestore(); }
   });
+
+  it('(r27) refuses the refund when a later sibling fails after an earlier one moved', async () => {
+    const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_conv_ok' }, { transactionId: 're_conv_bad' }]);
+    answer(pi, 're_conv_ok', 'succeeded');
+    answer(pi, 're_conv_bad', 'failed');
+    handlerFake.createRefund.mockClear();
+    const orderService = server.app.get(OrderService);
+    const order = await orderService.findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    const seen: ID[] = [];
+    const subscription = server.app.get(EventBus).ofType(RefundStateTransitionEvent).subscribe(event => seen.push(event.refund.id));
+    const transition = orderService.transitionRefundToState.bind(orderService);
+    const spy = vi.spyOn(orderService, 'transitionRefundToState').mockImplementationOnce((...args) => transition(...args))
+      .mockImplementationOnce(async () => { throw new Error('boom'); });
+    try {
+      await expect(connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 300, order!, payment, method.handler.args, method)))
+        .rejects.toThrow(/^convergence_incomplete: .*boom.*; payment .* was not refunded, retry the refund$/);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      for (const id of ids) {
+        expect((await stored(id)).state).toBe('Pending');
+        expect(seen.map(String)).not.toContain(String(id));
+      }
+      expect((await stored(ids[0])).metadata).not.toHaveProperty('stripeRefundStatus');
+      expect(handlerFake.createRefund).not.toHaveBeenCalled();
+      expect(await notes(orderId)).toEqual([]);
+    } finally { subscription.unsubscribe(); spy.mockRestore(); }
+  });
+
+  it("(r27b) refuses the refund when a sibling fails after an overdue sibling's note", async () => {
+    const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_conv_late', createdAt: new Date(NOW.getTime() - 46 * 86_400_000) }]);
+    answer(pi, 're_conv_late', 'pending');
+    handlerFake.createRefund.mockClear();
+    const orderService = server.app.get(OrderService);
+    const order = await orderService.findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    const historyService = server.app.get(HistoryService);
+    const write = historyService.createHistoryEntryForOrder.bind(historyService);
+    const spy = vi.spyOn(historyService, 'createHistoryEntryForOrder').mockImplementationOnce(async (...args) => {
+      await write(...args);
+      throw new Error('boom');
+    });
+    const transitions = vi.spyOn(server.app.get(OrderService), 'transitionRefundToState');
+    try {
+      await expect(connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 300, order!, payment, method.handler.args, method)))
+        .rejects.toThrow(/^convergence_incomplete: .*boom.*; payment .* was not refunded, retry the refund$/);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(transitions).not.toHaveBeenCalled();
+      expect((await stored(ids[0])).state).toBe('Pending');
+      expect((await stored(ids[0])).metadata).not.toHaveProperty('tallyAttentionAt');
+      expect(await notes(orderId)).toEqual([]);
+      expect(handlerFake.createRefund).not.toHaveBeenCalled();
+    } finally { transitions.mockRestore(); spy.mockRestore(); }
+  });
+
+  it("(r27e) refuses the refund when a sibling's real transition publishes and then fails", async () => {
+    const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_conv_pub' }]);
+    answer(pi, 're_conv_pub', 'succeeded');
+    handlerFake.createRefund.mockClear();
+    const orderService = server.app.get(OrderService);
+    const order = await orderService.findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    const seen: ID[] = [];
+    const subscription = server.app.get(EventBus).ofType(RefundStateTransitionEvent).subscribe(event => seen.push(event.refund.id));
+    const transition = orderService.transitionRefundToState.bind(orderService);
+    const spy = vi.spyOn(orderService, 'transitionRefundToState').mockImplementationOnce(async (...args) => {
+      await transition(...args);
+      throw new Error('boom');
+    });
+    try {
+      await expect(connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 300, order!, payment, method.handler.args, method)))
+        .rejects.toThrow(/^convergence_incomplete: .*boom.*; payment .* was not refunded, retry the refund$/);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const sibling = await stored(ids[0]);
+      expect(sibling.state).toBe('Pending');
+      expect(sibling.metadata).not.toHaveProperty('stripeRefundStatus');
+      expect(seen.map(String)).not.toContain(String(sibling.id));
+      expect(handlerFake.createRefund).not.toHaveBeenCalled();
+      expect(await notes(orderId)).toEqual([]);
+    } finally { subscription.unsubscribe(); spy.mockRestore(); }
+  });
+
+  it('(r27f) carries the refund on when convergence fails before any transition or note', async () => {
+    const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_conv_odd' }]);
+    answer(pi, 're_conv_odd', 'odd');
+    handlerFake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_new_f', payment_intent: pi, amount: 300, status: 'succeeded' });
+    const order = await server.app.get(OrderService).findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    const originalWarn = Logger.warn.bind(Logger);
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation((message, ...args) => {
+      if (message.includes('Unknown Stripe status')) throw new Error('boom');
+      return originalWarn(message, ...args);
+    });
+    try {
+      const result = await connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 300, order!, payment, method.handler.args, method));
+      expect(result).toMatchObject({ state: 'Settled', transactionId: 're_new_f' });
+      const sibling = await stored(ids[0]);
+      expect(sibling.state).toBe('Pending');
+      expect(sibling.metadata).not.toHaveProperty('tallyCheckedAt');
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/Could not converge Pending refunds.*boom/), expect.any(String));
+    } finally { warn.mockRestore(); }
+  });
+
+  it.each([['r27c', 'rolled back', /^convergence_incomplete: could not roll back/], ['r27d', 'released', /^convergence_incomplete: could not release/]] as const)(
+    '(%s) refuses the refund when the savepoint cannot be %s', async (_label, operation, rejection) => {
+      const { pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_conv_rb' }]);
+      answer(pi, 're_conv_rb', 'pending');
+      handlerFake.createRefund.mockClear();
+      const order = await server.app.get(OrderService).findOne(ctx, orderId);
+      const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+      const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+      const spy = vi.spyOn(reconciler, 'applyStripeList').mockImplementationOnce(async tx => {
+        await connection.getRepository(tx, Refund).query('RELEASE SAVEPOINT tally_converge');
+        if (operation === 'rolled back') throw new Error('half done');
+        return [];
+      });
+      try {
+        await expect(connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 300, order!, payment, method.handler.args, method)))
+          .rejects.toThrow(rejection);
+        expect(handlerFake.createRefund).not.toHaveBeenCalled();
+      } finally { spy.mockRestore(); }
+    });
 
   it('(r20) holds the Order row without blocking a row that references it', async () => {
     const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_share' }]);
