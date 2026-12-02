@@ -7,8 +7,10 @@ export type Hourly = { hours: number[]; compareHours: number[] };
 export type Spread = { current: OrderSpread; comparison: OrderSpread | undefined };
 // The v2 route has no sync status: every store order is on the server.
 export const STORE_STATUS_OPTIONS: SalesOption[] = [{ value: 'all', label: 'All' }];
-// Parity rows 8.1b and 8.1c are still to wire: hide their cards in both views.
-const UNWIRED_CARDS: SalesCardId[] = ['brands', 'cashiers'];
+// Parity row 8.1b is still to wire.
+const UNWIRED_CARDS: SalesCardId[] = ['brands'];
+// The plugin's sales report has no per-cashier figure (#643), and the till's are never shown here.
+const STORE_ONLY_HIDDEN_CARD: SalesCardId = 'cashiers';
 // Front desk ruling 3 (8.1f): the line over this till's own figures when the store's are not shown.
 export const TILL_ONLY = 'This till only';
 export const TILL_ONLY_OFFLINE = 'This till only, offline';
@@ -118,7 +120,7 @@ export function reportsView(
   tillStatusOptions: SalesOption[],
 ): ReportsView {
   if (store.status === 'ok') {
-    return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide: [...UNWIRED_CARDS, ...(store.categories ? [] : ['categories' as const])], statusOptions: STORE_STATUS_OPTIONS, tillOnly: null };
+    return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide: [...UNWIRED_CARDS, STORE_ONLY_HIDDEN_CARD, ...(store.categories ? [] : ['categories' as const])], statusOptions: STORE_STATUS_OPTIONS, tillOnly: null };
   }
   const local = till();
   return {

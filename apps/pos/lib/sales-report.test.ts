@@ -94,6 +94,7 @@ describe('fetchSalesReport', () => {
   // v3's figures plus the cash roundings: tax rows of 100 and a sales rounding of −2 inside the 1000 gross.
   const v4: SalesReportV4 = {
     ...v3, version: 4, taxes: [{ description: 'Standard', ratePercent: 10, baseMinor: 900, taxMinor: 100 }],
+    orders: { ...v3.orders, itemCount: 3 },
     cashRounding: { salesMinor: -2, orderCount: 1, unexplainedOrderCount: 0, refundedMinor: 0, refundCount: 0, netMinor: -2 },
   };
   const notFound = () => new Response('Not Found', { status: 404 });
@@ -105,6 +106,7 @@ describe('fetchSalesReport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(path(0)).toBe('/tally/v1/reports/sales/v4');
     const figures = storeSalesFigures(v4, null, day, day);
+    expect(figures.totals.items).toBe(3);
     expect(figures.whereSold.channel).toEqual([{ key: 'store', amountMinor: 1000, orders: 2, share: 1 }]);
     expect(figures.totals).toMatchObject({ grossMinor: 1000, taxMinor: 100, roundingMinor: -2, netMinor: 902, medianMinor: 500, largestMinor: 600 });
     expect(figures.categories).toEqual(storeSalesFigures(v3, null, day, day).categories);

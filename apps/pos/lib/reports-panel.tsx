@@ -7,7 +7,7 @@ import { printLines } from './print-lines';
 import { cardPanel, panelCsvFileName, panelScope } from './reports-card-panels';
 import { salesCsv, salesCsvFileName } from './sales-csv';
 import { salesSummaryLines } from './sales-summary-lines';
-import { initialSalesFilters, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
+import { cashierNameOf, initialSalesFilters, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
 import type { Session } from './session';
 import { reportsView, type ReportsView } from './store-sales';
 import { TillSalesHero } from './till-sales-hero';
@@ -30,6 +30,8 @@ export function ReportsPanel({ session, orders, refunds, currency, timezone, dra
   const [tab, setTab] = useState('sales');
   const [openCard, setOpenCard] = useState<SalesPanelId | null>(null);
   const orderList = useFreshList(orders);
+  const options = useMemo(() => reportOptions(orderList), [orderList]);
+  const cashierName = useMemo(() => cashierNameOf(options.cashierOptions), [options.cashierOptions]);
   const refundList = useFreshList(refunds);
   const [filters, setFilters] = useState(() => initialSalesFilters(new Date(), timezone));
   const [printFailed, setPrintFailed] = useState(false);
@@ -77,7 +79,7 @@ export function ReportsPanel({ session, orders, refunds, currency, timezone, dra
         <View testID="sales-room" className="gap-4">
           {drawer}
           <SalesFiltersBar filters={view.storeWide ? { ...filters, status: 'all' } : filters} onFiltersChange={setFilters} timezone={timezone}
-            statusOptions={view.statusOptions} {...reportOptions(orderList)} />
+            statusOptions={view.statusOptions} {...options} />
           {/* data-status tells loading from a refusal, which read the same line; TallyUI's Text takes no dataSet. */}
           {view.tillOnly ? (
             <View testID="reports-till-only" dataSet={{ status: store.status }}>
@@ -101,7 +103,7 @@ export function ReportsPanel({ session, orders, refunds, currency, timezone, dra
             {printFailed ? <Text testID="reports-print-error" className="text-sm text-destructive">Printing failed. Try again.</Text> : null}
             {exportFailed ? <Text testID="reports-export-error" className="text-sm text-destructive">Export failed. Try again.</Text> : null}
           </View>
-          <SalesCards figures={view.figures} currency={currency} hide={view.hide} onOpenCard={(card) => {
+          <SalesCards figures={view.figures} currency={currency} hide={view.hide} cashierName={cashierName} onOpenCard={(card) => {
             const panel = cardPanel(card);
             if (panel) setOpenCard(panel);
             else onOpenOrders();
@@ -110,7 +112,7 @@ export function ReportsPanel({ session, orders, refunds, currency, timezone, dra
       </ScrollView>
       {/* v2's card panels; a card the view hides closes its panel, and it stays closed, so the store's figures never show under a till-only one. */}
       <SalesCardPanel card={openCard !== null && !view.hide.includes(openCard) ? openCard : null}
-        figures={view.figures} currency={currency} scope={panelScope(view.figures, view.tillOnly)}
+        figures={view.figures} currency={currency} scope={panelScope(view.figures, view.tillOnly)} cashierName={cashierName}
         onClose={() => setOpenCard(null)}
         onExportCsv={Platform.OS === 'web' ? (csv, filename) => {
           setExportFailed(false);
