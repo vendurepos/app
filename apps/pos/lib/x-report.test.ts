@@ -39,3 +39,21 @@ it('prints a session with no sales or movements', () => {
     'Sales 0', 'Opening float €100.00', 'Cash expected €100.00',
   ]);
 });
+
+it('appends failed refunds in order without changing any figures, even for a blind count', () => {
+  const failedRefunds = [
+    { method: 'stripe', amountMinor: 125, observedAt: session.opened_at_gmt },
+    { method: 'stripe', amountMinor: 452, observedAt: '2026-09-30T09:15:00.000Z' },
+  ];
+  const local = { ...context, timezone: 'Europe/Madrid' };
+  for (const blind of [false, true]) {
+    const baseline = xReportLines({ ...register, blind }, local);
+    const lines = xReportLines({ ...register, blind, failedRefunds }, local);
+    expect(baseline).toContain('Opened Sep 30, 2026, 09:00');
+    expect(lines.slice(0, -2)).toEqual(baseline);
+    expect(lines.slice(-2)).toEqual([
+      'Card refund €1.25 failed (observed Sep 30, 2026, 09:00); retry it or pay it out another way',
+      'Card refund €4.52 failed (observed Sep 30, 2026, 11:15); retry it or pay it out another way',
+    ]);
+  }
+});
