@@ -34,6 +34,11 @@ export class PendingRefundReconciler {
     return this.now().getTime() - refund.createdAt.getTime() > PENDING_REFUND_ATTENTION_DAYS * 86_400_000;
   }
 
+  private isTallyStripePayment(payment: Payment) {
+    return /^pi_[A-Za-z0-9]+$/.test(payment.transactionId) && payment.metadata?.stripe?.paymentIntentId === payment.transactionId &&
+      payment.metadata?.tender?.reference === payment.transactionId;
+  }
+
   async reconcilePayment(ctx: RequestContext, paymentId: ID, deadlineAt = Date.now() + this.deadlineMs): Promise<ReconciledRefund[]> {
     const orders = this.connection.getRepository(ctx, Order);
     if (orders.manager.queryRunner?.isTransactionActive === true) {
@@ -46,10 +51,16 @@ export class PendingRefundReconciler {
       if (!payment?.order || !payment.refunds.some(refund => refund.state === 'Pending')) return [];
       const order = await orders.findOne({ where: { id: payment.order.id }, relations: ['channels'] });
       if (!order?.channels.some(channel => String(channel.id) === String(ctx.channelId))) return [];
-      const methods = (await this.connection.getRepository(ctx, PaymentMethod).findBy({ code: payment.method, channels: { id: ctx.channelId } }))
-        .filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
+      const repository = this.connection.getRepository(ctx, PaymentMethod);
+      const channels = { id: ctx.channelId };
+      const byCode = await repository.findBy({ code: payment.method, channels });
+      const candidates = !byCode.length && this.isTallyStripePayment(payment) ? await repository.findBy({ channels }) : byCode;
+      const methods = candidates.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
       if (methods.length !== 1) {
-        if (methods.length > 1) this.warn(`Multiple Stripe Terminal methods match payment ${paymentId}; not reconciling its refunds`, secretKey);
+        if (methods.length > 1) this.warn(byCode.length ? `Multiple Stripe Terminal methods match payment ${paymentId}; not reconciling its refunds` :
+          `Several Stripe Terminal methods could take payment ${paymentId}, whose method ${payment.method} no longer exists; not reconciling its refunds`, secretKey);
+        else if (byCode.length && this.isTallyStripePayment(payment)) this.warn(
+          `Payment ${paymentId} was taken by Stripe Terminal, but its method code ${payment.method} now belongs to another payment handler; not reconciling its refunds`, secretKey);
         return [];
       }
       pending = payment.refunds.filter(refund => refund.state === 'Pending');
@@ -149,12 +160,12 @@ export class PendingRefundReconciler {
 
   /** ADR 0010 decision 2, app#615 item 1: the task orders Pending Stripe Terminal refunds by last check or attempt, oldest first; payments without a shared channel take no slot. */
   async reconcileDue(maxPayments: number): Promise<{ payments: number }> {
-    const methods = (await this.connection.rawConnection.getRepository(PaymentMethod).find({ relations: ['channels'] }))
-      .filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
-    if (!methods.length) return { payments: 0 };
+    const allMethods = await this.connection.rawConnection.getRepository(PaymentMethod).find({ relations: ['channels'] });
+    const methods = allMethods.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
     const pending = (await this.connection.rawConnection.getRepository(Refund).find({
       where: { state: 'Pending' }, relations: ['payment', 'payment.order', 'payment.order.channels'],
-    })).filter(refund => refund.payment?.order && methods.some(method => method.code === refund.payment.method));
+    })).filter(({ payment }) => payment?.order && (methods.some(method => method.code === payment.method) ||
+      (!allMethods.some(method => method.code === payment.method) && this.isTallyStripePayment(payment))));
     const lastCheck = (refund: Refund) => Math.max(...[refund.metadata?.tallyCheckedAt, refund.metadata?.tallyAttemptedAt].map(Date.parse).filter(Number.isFinite));
     pending.sort((left, right) => {
       const byCheck = lastCheck(left) - lastCheck(right);
@@ -168,8 +179,11 @@ export class PendingRefundReconciler {
       if (seen.has(paymentId)) continue;
       seen.add(paymentId);
       const matching = methods.filter(method => method.code === payment.method);
-      const channel = payment.order.channels.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
-        .find(candidate => matching.some(method => method.channels.some(assigned => assigned.id === candidate.id)));
+      const candidates = matching.length ? matching : methods;
+      const channels = payment.order.channels.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+      const channel = (matching.length ? undefined : channels.find(candidate =>
+        methods.filter(method => method.channels.some(assigned => assigned.id === candidate.id)).length === 1)) ??
+        channels.find(candidate => candidates.some(method => method.channels.some(assigned => assigned.id === candidate.id)));
       if (!channel) {
         Logger.debug(`No shared channel for payment ${paymentId} and method ${payment.method}; skipping`, loggerCtx);
         continue;

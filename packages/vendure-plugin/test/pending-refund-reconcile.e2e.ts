@@ -91,20 +91,21 @@ describe('pending Stripe Terminal refund reconciliation', () => {
   }
   const notes = async (orderId: ID) => (await history(orderId)).filter(entry => entry.type === 'ORDER_NOTE');
 
-  async function cardPayment(refunds: Seed[]) {
+  async function cardPayment(refunds: Seed[], { method = 'stripe-terminal', marked = false }: { method?: string; marked?: boolean } = {}) {
     const sale = await environment.run(orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]));
     expect(sale.status).toBe('applied');
     const orderId = decode(sale.serverRefs!.orderId);
     const payments = connection.rawConnection.getRepository(Payment);
     const cash = await payments.findOneByOrFail({ order: { id: orderId } });
-    const pi = `pi_${randomUUID()}`;
-    const payment = await payments.save(new Payment({ method: 'stripe-terminal', state: 'Settled', amount: 2000,
-      transactionId: pi, metadata: {}, order: { id: orderId } }));
+    const pi = `pi_${randomUUID().replaceAll('-', '')}`;
+    const metadata: Payment['metadata'] = marked ? { stripe: { paymentIntentId: pi }, tender: { reference: pi } } : {};
+    const payment = await payments.save(new Payment({ method, state: 'Settled', amount: 2000,
+      transactionId: pi, metadata, order: { id: orderId } }));
     const ids: ID[] = [];
     const repository = connection.rawConnection.getRepository(Refund);
     for (const { total = 500, state = 'Pending', transactionId, metadata = {}, createdAt = NOW } of refunds) {
       const refund = await repository.save(new Refund({ items: total, total, shipping: 0, adjustment: 0, reason: 'test',
-        method: 'stripe-terminal', state, transactionId, metadata, paymentId: payment.id }));
+        method, state, transactionId, metadata, paymentId: payment.id }));
       await repository.update(refund.id, { createdAt });
       ids.push(refund.id);
     }
@@ -542,6 +543,74 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     } finally { reconciler.deadlineMs = deadline; fake.listRefunds.mockReset().mockImplementation(original); }
   });
 
+  it('(n1) settles a marked payment’s refund after its method code is retired', async () => {
+    const { pi, ids, orderId } = await cardPayment([{ transactionId: 're_retired' }], { method: 'stripe-terminal-retired', marked: true });
+    answer(pi, 're_retired', 'succeeded');
+    expect(await reconciler.reconcileOrder(ctx, orderId)).toEqual([{ id: ids[0], state: 'Settled', checked: true, needsAttention: false }]);
+    expect(fake.listRefunds.mock.calls).toEqual([[pi]]);
+    expect((await stored(ids[0])).state).toBe('Settled');
+  });
+
+  it('(n2) skips retired codes without both matching marker fields', async () => {
+    const payments = connection.rawConnection.getRepository(Payment);
+    for (const mismatch of ['empty', 'stripe', 'tender', 'prefix']) {
+      const { pi, ids, orderId, paymentId } = await cardPayment([{ transactionId: `re_${mismatch}` }], { method: 'stripe-terminal-retired' });
+      if (mismatch === 'prefix') {
+        const transactionId = `ch_${mismatch}${randomUUID().replaceAll('-', '')}`;
+        const metadata: Payment['metadata'] = { stripe: { paymentIntentId: transactionId }, tender: { reference: transactionId } };
+        await payments.update(paymentId, { transactionId, metadata });
+      } else if (mismatch !== 'empty') {
+        const metadata: Payment['metadata'] = {
+          stripe: { paymentIntentId: mismatch === 'stripe' ? 'pi_other' : pi }, tender: { reference: mismatch === 'tender' ? 'pi_other' : pi },
+        };
+        await payments.update(paymentId, { metadata });
+      }
+      expect(await reconciler.reconcileOrder(ctx, orderId)).toEqual([]);
+      expect((await stored(ids[0])).state).toBe('Pending');
+    }
+    expect(fake.listRefunds).not.toHaveBeenCalled();
+  });
+
+  it('(n3) warns and skips a marked payment when another handler owns its method code', async () => {
+    const code = 'reused-terminal-code';
+    const { createPaymentMethod } = await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+      code, enabled: true, translations: [{ languageCode: 'en', name: 'Reused code', description: '' }],
+      handler: { code: TALLY_PAYMENT_METHOD_CODE, arguments: [] },
+    } });
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      const { ids, orderId, paymentId } = await cardPayment([{ transactionId: 're_reused' }], { method: code, marked: true });
+      warn.mockClear();
+      expect(await reconciler.reconcileOrder(ctx, orderId)).toEqual([]);
+      expect(fake.listRefunds).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain(String(paymentId));
+      expect(warn.mock.calls[0][0]).toContain(code);
+      expect((await stored(ids[0])).state).toBe('Pending');
+    } finally { warn.mockRestore(); await connection.rawConnection.getRepository(PaymentMethod).delete(decode(createPaymentMethod.id)); }
+  });
+
+  it('(n4) warns rather than guessing between terminal methods for a retired code', async () => {
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const original = await methods.findOneByOrFail({ code: 'stripe-terminal' });
+    const { createPaymentMethod } = await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+      code: 'stripe-terminal-second', enabled: true, translations: [{ languageCode: 'en', name: 'Second terminal', description: '' }],
+      handler: { code: original.handler.code, arguments: original.handler.args },
+    } });
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      const method = 'stripe-terminal-retired';
+      const { ids, orderId, paymentId } = await cardPayment([{ transactionId: 're_retired_ambiguous' }], { method, marked: true });
+      warn.mockClear();
+      expect(await reconciler.reconcileOrder(ctx, orderId)).toEqual([]);
+      expect(fake.listRefunds).not.toHaveBeenCalled();
+      expect((await stored(ids[0])).state).toBe('Pending');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain(String(paymentId));
+      expect(warn.mock.calls[0][0]).toContain(method);
+    } finally { warn.mockRestore(); await methods.delete(decode(createPaymentMethod.id)); }
+  });
+
   async function quiesce() {
     const refunds = connection.rawConnection.getRepository(Refund);
     for (const refund of await refunds.findBy({ state: 'Pending' })) {
@@ -903,5 +972,75 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     } finally { await methods.delete(duplicateId); }
     await reconciler.reconcileDue(1);
     expect(fake.listRefunds.mock.calls).toEqual([[secondPi]]);
+  });
+
+  it('(s17) schedules a marked payment whose method code is retired', async () => {
+    await quiesce();
+    const { pi, ids } = await cardPayment([{ transactionId: 're_due_retired' }], { method: 'stripe-terminal-retired', marked: true });
+    answer(pi, 're_due_retired', 'succeeded');
+    expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+    expect(fake.listRefunds.mock.calls).toEqual([[pi]]);
+    expect((await stored(ids[0])).state).toBe('Settled');
+  });
+
+  it('(s18) the task gives no slot to a retired code it cannot reconcile', async () => {
+    await quiesce();
+    await cardPayment([{ transactionId: 're_unmarked_old', createdAt: new Date(NOW.getTime() - 86_400_000) }],
+      { method: 'stripe-terminal-retired' });
+    const normalA = await cardPayment([{ transactionId: 're_normal_a' }]);
+    answer(normalA.pi, 're_normal_a', 'succeeded');
+    fake.listRefunds.mockClear();
+    expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+    expect(fake.listRefunds.mock.calls).toEqual([[normalA.pi]]);
+
+    await quiesce();
+    const code = 'reused-task-code';
+    const { createPaymentMethod } = await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+      code, enabled: true, translations: [{ languageCode: 'en', name: 'Reused code', description: '' }],
+      handler: { code: TALLY_PAYMENT_METHOD_CODE, arguments: [] },
+    } });
+    try {
+      await cardPayment([{ transactionId: 're_reused_old', createdAt: new Date(NOW.getTime() - 86_400_000) }],
+        { method: code, marked: true });
+      const normalB = await cardPayment([{ transactionId: 're_normal_b' }]);
+      answer(normalB.pi, 're_normal_b', 'succeeded');
+      fake.listRefunds.mockClear();
+      expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+      expect(fake.listRefunds.mock.calls).toEqual([[normalB.pi]]);
+    } finally { await connection.rawConnection.getRepository(PaymentMethod).delete(decode(createPaymentMethod.id)); }
+  });
+
+  it('(s19) the task reconciles a retired code in the order channel with one Stripe Terminal method', async () => {
+    await quiesce();
+    const { activeChannel } = await adminClient.query(parse('query { activeChannel { defaultTaxZone { id } defaultShippingZone { id } } }'));
+    const { createChannel } = await adminClient.query(parse(`mutation Channel($input: CreateChannelInput!) {
+      createChannel(input: $input) { ... on Channel { id token } ... on ErrorResult { message } }
+    }`), { input: { code: 'task-fallback', token: 'task-fallback-token', defaultLanguageCode: 'en', pricesIncludeTax: false,
+      defaultCurrencyCode: 'EUR', availableCurrencyCodes: ['EUR'], defaultTaxZoneId: activeChannel.defaultTaxZone.id,
+      defaultShippingZoneId: activeChannel.defaultShippingZone.id } });
+    expect(createChannel.token).toBe('task-fallback-token');
+    const channelId = decode(createChannel.id);
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const original = await methods.findOneByOrFail({ code: 'stripe-terminal' });
+    const code = 'stripe-terminal-fallback';
+    adminClient.setChannelToken('task-fallback-token');
+    try {
+      await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+        code, enabled: true, translations: [{ languageCode: 'en', name: 'Stripe Terminal fallback', description: '' }],
+        handler: { code: original.handler.code, arguments: original.handler.args },
+      } });
+    } finally { adminClient.setChannelToken(ctx.channel.token); }
+    try {
+      const matching = (await methods.find({ relations: ['channels'] })).filter(method => method.handler.code === original.handler.code);
+      expect(matching.filter(method => method.channels.some(channel => channel.id === ctx.channelId))).toHaveLength(2);
+      expect(matching.filter(method => method.channels.some(channel => String(channel.id) === channelId))).toHaveLength(1);
+      const { pi, ids, orderId } = await cardPayment([{ transactionId: 're_fallback_channel' }], { method: 'stripe-terminal-retired', marked: true });
+      await connection.rawConnection.createQueryBuilder().relation(Order, 'channels').of(orderId).add(channelId);
+      answer(pi, 're_fallback_channel', 'succeeded');
+      fake.listRefunds.mockClear();
+      expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+      expect(fake.listRefunds.mock.calls).toEqual([[pi]]);
+      expect((await stored(ids[0])).state).toBe('Settled');
+    } finally { await methods.delete({ code }); }
   });
 });
