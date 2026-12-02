@@ -15,6 +15,7 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
   const hoursAgo = (hours: number) => new Date(now - hours * 3_600_000);
   const saleAt = hoursAgo(99).toISOString();
   const madeAt = hoursAgo(98), secondMadeAt = hoursAgo(74), observedAt = hoursAgo(50), retryAt = hoursAgo(26);
+  const retryObservedAt = hoursAgo(2);
   let base: string, till: Record<string, string>, reporter: Record<string, string>;
 
   beforeAll(async () => {
@@ -96,10 +97,11 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
     expect(refundOrder, JSON.stringify(refundOrder)).toMatchObject({ total: amount, state: 'Settled' });
     return refundOrder.id;
   }
-  async function backdate(id: string, createdAt: Date, state: 'Settled' | 'Failed', marker?: Date) {
+  async function backdate(id: string, createdAt: Date, state: 'Settled' | 'Failed', marker?: Date, rounding?: number) {
     const repo = server.app.get(TransactionalConnection).rawConnection.getRepository(Refund);
     const original = await repo.findOneByOrFail({ id: environment.decode(id) });
-    const metadata = { ...original.metadata, ...(marker ? { tallyFailedObservedAt: marker.toISOString() } : {}) };
+    const metadata = { ...original.metadata, ...(marker ? { tallyFailedObservedAt: marker.toISOString() } : {}),
+      ...(rounding === undefined ? {} : { tallyCashRoundingMinor: rounding }) };
     await repo.createQueryBuilder().update().set({
       createdAt: () => `TIMESTAMPTZ '${createdAt.toISOString()}' AT TIME ZONE current_setting('TimeZone')`, state, metadata: () => ':metadata',
     }).whereInIds(original.id).setParameter('metadata', JSON.stringify(metadata)).execute();
@@ -160,5 +162,64 @@ describe('sales report v4: inferred cash rounding across failures and retries', 
     await backdate(completing, retryAt, 'Settled');
     expect(await report(registerId, madeAt)).toMatchObject({ refundedMinor: 0, refundCount: 0 });
     expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
+  });
+
+  it('e6: a money-only retry restores a failed keyed full refund on the retry date', async () => {
+    const registerId = await openSession();
+    const order = await sellRounded(registerId);
+    await backdate(await dashboardRefund(order, 1005), madeAt, 'Failed', observedAt, 1);
+    await backdate(await dashboardRefund(order, 1005), retryAt, 'Settled');
+    expect(await report(registerId, madeAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
+    expect(await report(registerId, observedAt)).toMatchObject({ refundedMinor: -1, refundCount: 0 });
+    expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
+  });
+
+  it('e7: the retry of a keyed refund loses its credit at its own observed failure', async () => {
+    const registerId = await openSession();
+    const order = await sellRounded(registerId);
+    await backdate(await dashboardRefund(order, 1005), madeAt, 'Failed', observedAt, 1);
+    await backdate(await dashboardRefund(order, 1005), retryAt, 'Failed', retryObservedAt);
+    expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
+    expect(await report(registerId, retryObservedAt)).toMatchObject({ refundedMinor: -1, refundCount: 0 });
+  });
+
+  it('e8: the earlier unkeyed partial failing removes the completing keyed credit', async () => {
+    const registerId = await openSession();
+    const order = await sellRounded(registerId);
+    const partial = await dashboardRefund(order, 600);
+    await backdate(await dashboardRefund(order, 405), secondMadeAt, 'Settled', undefined, 1);
+    await backdate(partial, madeAt, 'Failed', observedAt);
+    expect(await report(registerId, secondMadeAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
+    expect(await report(registerId, observedAt)).toMatchObject({ refundedMinor: -1, refundCount: 0 });
+  });
+
+  it('e9: observing the keyed failure after the partial failure does not debit twice', async () => {
+    const registerId = await openSession();
+    const order = await sellRounded(registerId);
+    const partial = await dashboardRefund(order, 600);
+    await backdate(await dashboardRefund(order, 405), secondMadeAt, 'Failed', retryAt, 1);
+    await backdate(partial, madeAt, 'Failed', observedAt);
+    expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: 0, refundCount: 0 });
+  });
+
+  it('e10: a retry of negative keyed rounding counts as a credit', async () => {
+    const registerId = await openSession();
+    const order = await sellRounded(registerId);
+    await backdate(await dashboardRefund(order, 1005), madeAt, 'Failed', observedAt, -1);
+    await backdate(await dashboardRefund(order, 1005), retryAt, 'Settled');
+    expect(await report(registerId, madeAt)).toMatchObject({ refundedMinor: -1, refundCount: 1 });
+    expect(await report(registerId, observedAt)).toMatchObject({ refundedMinor: 1, refundCount: 0 });
+    expect(await report(registerId, retryAt)).toMatchObject({ refundedMinor: -1, refundCount: 1 });
+  });
+
+  it('e11: a partial observed failed before the key defers its rounding until retry', async () => {
+    const registerId = await openSession();
+    const order = await sellRounded(registerId);
+    const keyedAt = retryAt, partialRetryAt = retryObservedAt;
+    await backdate(await dashboardRefund(order, 600), madeAt, 'Failed', observedAt);
+    await backdate(await dashboardRefund(order, 405), keyedAt, 'Settled', undefined, 1);
+    await backdate(await dashboardRefund(order, 600), partialRetryAt, 'Settled');
+    expect(await report(registerId, keyedAt)).toMatchObject({ refundedMinor: 0, refundCount: 1 });
+    expect(await report(registerId, partialRetryAt)).toMatchObject({ refundedMinor: 1, refundCount: 1 });
   });
 });
