@@ -15,12 +15,17 @@ export type MovementRead = {
   id: string; type: CashMovement['type']; amountMinor: number; reason: string | null; voids: string | null; createdAt: string; createdBy: string | null;
 };
 /** The plugin's live session on GET /tally/v1/registers/:id; an older plugin sends no movements, and 4.3c omits `expected` for a blind caller. */
-type LiveSessionRead = { id: string; status: 'open' | 'counting'; openedAt: string; openedBy: string | null; countedFloatMinor: number;
+type LiveSessionRead = { id: string; deviceId: string | null; status: 'open' | 'counting'; openedAt: string; openedBy: string | null; countedFloatMinor: number;
   expected?: Record<string, number>; salesCount: number; movements?: MovementRead[];
   failedRefunds?: FailedRefund[] };
 export type RemoteXReport = { lines: string[]; sessionId: string } | { notice: string | null; retry: boolean; refresh: boolean };
 
-export async function failedRefundsAtPrint(session: Session, registerId: string, sessionId: string): Promise<FailedRefund[] | 'unchecked'> {
+/** Reads the live session's failed card refunds for the X print; never throws and gives up after FAILED_REFUNDS_READ_TIMEOUT_MS.
+ * Returns 'unchecked' when the list can't be read or the store's live session isn't this till's.
+ * The session is this till's if the ids match or the live session was opened from this device:
+ * a resumed session is stored under the store's id (ADR-078).
+ */
+export async function failedRefundsAtPrint(session: Session, registerId: string, sessionId: string, deviceId: string): Promise<FailedRefund[] | 'unchecked'> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FAILED_REFUNDS_READ_TIMEOUT_MS);
   try {
@@ -29,7 +34,7 @@ export async function failedRefundsAtPrint(session: Session, registerId: string,
     });
     if (!response.ok) return 'unchecked';
     const { session: live }: { session: LiveSessionRead | null } = await response.json();
-    if (live?.id !== sessionId) return 'unchecked';
+    if (!live || (live.id !== sessionId && !(typeof live.deviceId === 'string' && live.deviceId === deviceId))) return 'unchecked';
     return Array.isArray(live.failedRefunds) ? live.failedRefunds : [];
   } catch {
     return 'unchecked';

@@ -4,22 +4,32 @@ import { failedRefundsAtPrint, FAILED_REFUNDS_UNCHECKED_TEXT } from './remote-x-
 import type { Session } from './session';
 import { xReportLines } from './x-report';
 
+let inFlight: { sessionId: string; run: Promise<void> } | null = null;
+
 /**
  * Reads the open session's failed card refunds from the store, prints its X report and records the dispatch. v2 prints the X report
  * from the register panel's footer (parity 6.2), so this is the panel's `onPrintXReport`: a failed print rethrows and
  * records nothing, and the panel shows its "Printing failed" line. Without an open session it does nothing.
+ * A second call while a print of the same session is running joins it.
  */
-export async function printXReport(register: ReturnType<typeof useRegisterSession>, { store, storeSession, currency, timezone, actor }: {
-  store: string; storeSession: Session; currency: string; timezone: string; actor: Actor;
+export function printXReport(register: ReturnType<typeof useRegisterSession>, { store, storeSession, currency, timezone, actor, deviceId }: {
+  store: string; storeSession: Session; currency: string; timezone: string; actor: Actor; deviceId: string;
 }): Promise<void> {
   const { session } = register;
-  if (session?.status !== 'open') return;
-  const failedRefunds = await failedRefundsAtPrint(storeSession, session.register_id, session.id);
-  const lines = xReportLines({
-    session, expected: register.expected, movements: register.movements, salesCount: register.salesCount, blind: register.blind,
-    ...(failedRefunds === 'unchecked' ? {} : { failedRefunds }),
-  }, { store, currency, timezone, printedAt: new Date().toISOString() });
-  if (failedRefunds === 'unchecked') lines.push(FAILED_REFUNDS_UNCHECKED_TEXT);
-  await printLines('X report', lines);
-  recordRegisterFact({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
+  if (session?.status !== 'open') return Promise.resolve();
+  if (inFlight?.sessionId === session.id) return inFlight.run;
+  const run = (async () => {
+    const failedRefunds = await failedRefundsAtPrint(storeSession, session.register_id, session.id, deviceId);
+    const lines = xReportLines({
+      session, expected: register.expected, movements: register.movements, salesCount: register.salesCount, blind: register.blind,
+      ...(failedRefunds === 'unchecked' ? {} : { failedRefunds }),
+    }, { store, currency, timezone, printedAt: new Date().toISOString() });
+    if (failedRefunds === 'unchecked') lines.push(FAILED_REFUNDS_UNCHECKED_TEXT);
+    await printLines('X report', lines);
+    recordRegisterFact({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
+  })().finally(() => {
+    if (inFlight?.run === run) inFlight = null;
+  });
+  inFlight = { sessionId: session.id, run };
+  return run;
 }

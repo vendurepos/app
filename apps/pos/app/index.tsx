@@ -454,7 +454,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         closures={registerStore && boundRegisterId ? <ClosureList view="table" closures={registerStore.closures} session={session} registerId={boundRegisterId}
           storeKey={ordersDatabaseName(session)} store={store} currency={currency} timezone={TIMEZONE} blind={register.blind} active actor={actor} ownSession={register.session} /> : undefined}
         timezone={TIMEZONE} drawer={<ReportsDrawerCard register={register} currency={currency} cashier={identity}
-          onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, actor })}
+          onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, actor, deviceId: registerId })}
           onOpenRegister={() => setRegisterOpen(true)} />} /> : null}
       {customersOpen ? <CustomersPanel session={session} timezone={TIMEZONE} onOpenOrder={row => { setCustomersOpen(false); setOrdersOpen(true); setOpenOrder(row); }} /> : null}
       {productsOpen ? <ProductsPanel products={catalogue.products} traits={connector.traits.product} currency={currency} session={session} /> : null}
@@ -516,7 +516,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {/* Mounted only while open, so a scan that closes it closes a cash-movement sheet within it for good. */}
       {registerPanelShown ? <RegisterPanel register={register} currency={currency} open onOpenChange={setRegisterOpen} presentation="side" storeName={store} registerName={registerName}
         reapprove={storeApproves ? approvalSheet.reapprove : undefined}
-        onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, actor })} /> : null}
+        onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, actor, deviceId: registerId })} /> : null}
       {approvalSheet.dialog}
       {closureShown && register.lastClosure ? (
         <>
