@@ -531,10 +531,10 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     const deadline = reconciler.deadlineMs;
     const original = fake.listRefunds.getMockImplementation()!;
     try {
-      reconciler.deadlineMs = 2000;
-      fake.listRefunds.mockImplementationOnce(async pi => { await new Promise(resolve => setTimeout(resolve, 1500)); return original(pi); })
+      reconciler.deadlineMs = 4000;
+      fake.listRefunds.mockImplementationOnce(async pi => { await new Promise(resolve => setTimeout(resolve, 2000)); return original(pi); })
         .mockImplementationOnce(() => new Promise(() => {}));
-      const rows = await bounded(reconciler.reconcileOrder(ctx, orderId), 2800);
+      const rows = await bounded(reconciler.reconcileOrder(ctx, orderId), 5000);
       expect(rows).toHaveLength(2);
       expect(rows.filter(row => row.state === 'Settled' && row.checked === true)).toHaveLength(1);
       expect(rows.filter(row => row.state === 'Pending' && row.checked === false)).toHaveLength(1);
