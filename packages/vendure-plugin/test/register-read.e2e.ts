@@ -80,7 +80,7 @@ describe('GET /tally/v1/registers/:id', () => {
       register: { id: r, receivedAt: expect.any(String) },
       counters: { lastClosureNumber: 0, perpetualSalesTotalMinor: 0, perpetualRefundsTotalMinor: 0 },
       session: { id: s, status: 'open', openedAt: opening.payload.openedAt, openedBy: null, deviceId: 'read-till', deviceName: 'Front till',
-        openVersion: 2, countedFloatMinor: 10000, expected: { cash: 10000 }, salesCount: 0, paidInMinor: 0, paidOutMinor: 0, movements: [] },
+        openVersion: 2, countedFloatMinor: 10000, expected: { cash: 10000 }, salesCount: 0, paidInMinor: 0, paidOutMinor: 0, movements: [], failedRefunds: [] },
       closures: { items: [], totalItems: 0, skip: 0, take: 20 },
     });
     expect(isIso(body.register.receivedAt)).toBe(true);

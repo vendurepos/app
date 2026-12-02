@@ -5,7 +5,7 @@ import {
   Channel, Customer, Logger, PluginCommonModule, ProcessContext, RequestContextService, TransactionalConnection, VendurePlugin,
 } from '@vendure/core';
 import type { Middleware } from '@vendure/core';
-import { adminApiSchema, TallyAdminResolver } from './api/admin-api';
+import { adminApiSchema, TallyAdminRefundResolver, TallyAdminResolver } from './api/admin-api';
 import { TallyCommandsController } from './api/commands.controller';
 import { TallyCouponsController } from './api/coupons.controller';
 import { TallyDisplaysController } from './api/displays.controller';
@@ -16,6 +16,7 @@ import { TallyReportsController } from './api/reports.controller';
 import { TallyShopHistoryEntryResolver, TallyShopRefundResolver } from './api/shop-api';
 import { TallyStockEditController } from './api/stock-edit.controller';
 import { orderCustomFields, orderLineCustomFields, registerOrderIndexes } from './config/custom-fields';
+import { tallyReconcilePendingRefundsTask } from './config/pending-refund-task';
 import { tallyPosSell, tallyPosApproveVariance, tallyPosPairDisplay, tallyPosRefund, tallyPosResetDisplayDevice, tallyPosTaxExempt } from './config/permissions';
 import {
   TallyPriceStrategy, TallyStockLocationStrategy, tallyPaymentChecker, tallyPaymentHandler,
@@ -35,6 +36,7 @@ import { loggerCtx } from './service/errors';
 import { MovedOrderAddresses } from './service/moved-order-addresses';
 import { OrderCreateService } from './service/order-create.service';
 import { PaymentMethodsService } from './service/payment-methods.service';
+import { PendingRefundReconciler } from './service/pending-refund-reconciler';
 import { ReceiptEmailLimits } from './service/receipt-email-limits.service';
 import { RegisterApprovalService } from './service/register-approval.service';
 import { RegisterService, TALLY_PLUGIN_OPTIONS } from './service/register.service';
@@ -115,12 +117,13 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   controllers: [TallyInfoController, TallyCommandsController, TallyRegistersController, TallyReportsController, TallyDisplaysController, TallyReceiptEmailController,
     TallyStockEditController, TallyCouponsController],
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
+    PendingRefundReconciler,
     CouponPricingService,
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },
     { provide: TALLY_RECEIPT_EMAIL, useFactory: () => receiptEmailCaps(TallyPosPlugin.options.receiptEmail) }],
-  exports: [OrderCreateService, RegisterService, RefundService],
-  adminApiExtensions: { schema: adminApiSchema, resolvers: [TallyAdminResolver] },
+  exports: [OrderCreateService, RegisterService, RefundService, PendingRefundReconciler],
+  adminApiExtensions: { schema: adminApiSchema, resolvers: [TallyAdminResolver, TallyAdminRefundResolver] },
   shopApiExtensions: { resolvers: [TallyShopRefundResolver, TallyShopHistoryEntryResolver] },
   // Idempotent: Vendure's starter runs runMigrations(config) and then bootstrap(config), and both
   // run this on arrays that setConfig shares with the caller's config.
@@ -134,6 +137,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
     const byCode = (a: { code: string }, b: { code: string }) => a.code === b.code;
     config.customFields.Order = withMissing(config.customFields.Order, orderCustomFields, byName);
     config.customFields.OrderLine = withMissing(config.customFields.OrderLine, orderLineCustomFields, byName);
+    config.schedulerOptions.tasks = withMissing(config.schedulerOptions.tasks ?? [], [tallyReconcilePendingRefundsTask], (a, b) => a.id === b.id);
     config.authOptions.customPermissions = withMissing(config.authOptions.customPermissions, [tallyPosSell, tallyPosApproveVariance, tallyPosRefund, tallyPosPairDisplay, tallyPosResetDisplayDevice, tallyPosTaxExempt], (a, b) => a.Permission === b.Permission);
     registerOrderIndexes();
     const { orderOptions } = config;

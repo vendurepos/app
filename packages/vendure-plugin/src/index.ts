@@ -3,6 +3,7 @@
 export { TallyPosPlugin } from './plugin';
 export type { TallyPosPluginOptions } from './plugin';
 export { TallyReceiptEmailEvent } from './events/receipt-email.event';
+export { RECONCILE_TASK_MAX_PAYMENTS, RECONCILE_TASK_TIMEOUT_MS, tallyReconcilePendingRefundsTask } from './config/pending-refund-task';
 export { tallyPosApproveVariance, tallyPosPairDisplay, tallyPosRefund, tallyPosResetDisplayDevice, tallyPosSell, tallyPosTaxExempt } from './config/permissions';
 export { POS_TILL_ROLE_CODE, POS_TILL_PERMISSIONS } from './config/pos-till-role';
 export { TallyPriceStrategy } from './config/strategies';

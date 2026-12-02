@@ -22,6 +22,10 @@ export type TallyRegisterRead = {
     paidInMinor?: number; paidOutMinor?: number;
     movements: { id: string; type: 'paid_in' | 'paid_out' | 'no_sale' | 'void'; amountMinor: number; reason: string | null;
       voids: string | null; createdAt: string; createdBy: string | null }[];
+    /** ADR 0010 d3: the session's card refunds Stripe failed after they were counted (marked-failed), oldest observation first.
+     * `expected` still counts each one as refunded; this list is the separate line that says it failed. `observedAt` is when the
+     * plugin observed the failure, not Stripe's failure time. Shown to every caller. Additive at version 1. */
+    failedRefunds: { refundId: string; method: string; amountMinor: number; observedAt: string }[];
   };
   closures: { items: TallyClosureRead[]; totalItems: number; skip: number; take: number };
 };

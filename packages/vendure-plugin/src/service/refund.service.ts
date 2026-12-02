@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
-  Cancellation, FulfillmentLine, Order, OrderLine, OrderService, Payment, Refund, RequestContext, StockMovementService, TransactionalConnection, idsAreEqual,
+  Cancellation, FulfillmentLine, Logger, Order, OrderLine, OrderService, Payment, Refund, RequestContext, StockMovementService, TransactionalConnection, idsAreEqual,
 } from '@vendure/core';
 import type { ID } from '@vendure/core';
 import { tallyPosRefund } from '../config/permissions';
@@ -8,14 +8,15 @@ import { withTallyRefund } from '../config/strategies';
 import { TallyCommand } from '../entities/tally-command.entity';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload, OrderRefundResult } from '../vendored/commands';
 import { refundPayloadErrors } from '../vendored/refund-payload-shape';
-import { channelRefunds } from './channel-refunds';
+import { channelRefunds, isMarkedFailed } from './channel-refunds';
 import {
   CREATED_AT_SKEW_MS, Unstored, claim, clientTimeRefusal, loneSurrogateRefusal, nulRefusal, refuse, replayRead, storeRejection, transientAfterClaim, versionRefusal,
 } from './command-ledger';
 import { ORDER_REFUND_VERSIONS } from './constants';
-import { ErrorResultThrown, unwrap } from './errors';
+import { ErrorResultThrown, loggerCtx, unwrap } from './errors';
 import { OrderCreateService } from './order-create.service';
 import { PaymentMethodsService } from './payment-methods.service';
+import { PendingRefundReconciler } from './pending-refund-reconciler';
 import { RegisterService } from './register.service';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, saleCashRoundingMinor } from './refund-line-totals';
 import { jsonbOf } from './sql-json';
@@ -34,6 +35,7 @@ export class RefundService {
     private registers: RegisterService,
     private orders: OrderCreateService,
     private tenderMethods: PaymentMethodsService,
+    private reconciler: PendingRefundReconciler,
   ) {}
 
   async apply(ctx: RequestContext, command: OrderRefundEnvelope<Record<string, unknown>>, options: { requestTimeMs?: number } = {}): Promise<CommandResult> {
@@ -56,6 +58,12 @@ export class RefundService {
         (options.requestTimeMs ?? Date.now()) + CREATED_AT_SKEW_MS);
       if (timeRefusal) return timeRefusal;
       if (!ctx.userHasPermissions([tallyPosRefund.Permission])) return refuse(id, 'forbidden', 'TallyPosRefund is required to refund');
+      // ADR 0010 decision 2: a failed card refund counts as failed in Vendure's refundable-amount check; committed before this command's locks.
+      const reconcileId = this.orders.decodeId(payload.orderId);
+      if (reconcileId !== undefined) {
+        try { await this.reconciler.reconcileOrder(ctx, reconcileId); }
+        catch (error) { Logger.warn(`Could not reconcile Pending refunds before order.refund ${id}: ${error instanceof Error ? error.message : String(error)}`, loggerCtx); }
+      }
       return await this.connection.withTransaction(ctx, async tx => {
         const concurrent = await claim(this.connection, tx, command);
         if (concurrent) return concurrent;
@@ -73,7 +81,8 @@ export class RefundService {
 
         const orderId = this.orders.decodeId(payload.orderId);
         const locked = orderId === undefined ? undefined : await this.connection.getRepository(tx, Order)
-          .createQueryBuilder('order').setLock('pessimistic_write').where('order.id = :id', { id: orderId }).getOne();
+          // ADR 0010: NO KEY UPDATE still serialises refunds of one order, but lets Vendure's admin refundOrder, which holds the PaymentIntent lock, insert rows that reference this order, so the two cannot deadlock.
+          .createQueryBuilder('order').setLock('for_no_key_update').where('order.id = :id', { id: orderId }).getOne();
         const order = locked ? await this.orderService.findOne(tx, locked.id) : undefined;
         if (!order) throw new Unstored(refuse(id, 'invalid_payload', `orderId: no order ${payload.orderId} in this channel`));
         if (payload.clientOrderId !== undefined && payload.clientOrderId !== order.customFields.tallyClientOrderId) {
@@ -93,7 +102,8 @@ export class RefundService {
         const payments = await this.connection.getRepository(tx, Payment).find({
           where: { order: { id: order.id } }, relations: ['refunds', 'refunds.lines'], order: { id: 'ASC' },
         });
-        const previous = payments.flatMap(payment => payment.refunds).filter(refund => refund.state !== 'Failed');
+        // ADR 0010 d4: a marked-failed refund's lines stay refunded.
+        const previous = payments.flatMap(payment => payment.refunds).filter(refund => refund.state !== 'Failed' || isMarkedFailed(refund));
         const lines = payload.lines.map((input, index) => {
           const decoded = this.orders.decodeId(input.orderLineId);
           const line = decoded === undefined ? undefined : order.lines.find(line => idsAreEqual(line.id, decoded));
@@ -122,7 +132,8 @@ export class RefundService {
           'A refunded quantity is more than the line has left to refund', { lines: over }));
         if (!lines.length && shippingMinor === 0 && adjustmentMinor === 0) throw new Unstored(refuse(id, 'nothing_to_refund', 'Nothing to refund'));
         if ('refuse' in lineTotals && lines.length) throw new Unstored(refuse(id, 'discount_unlinked', REFUND_DISCOUNT_UNLINKED_MESSAGE));
-        const refundableShipping = order.shippingWithTax - previous.reduce((sum, refund) => sum + refund.shipping, 0);
+        // A marked-failed refund's shipping never reached the customer.
+        const refundableShipping = order.shippingWithTax - previous.filter(refund => !isMarkedFailed(refund)).reduce((sum, refund) => sum + refund.shipping, 0);
         const remainderOf = (payment: Payment) => Math.max(0, payment.amount - payment.refunds
           .filter(refund => refund.state !== 'Failed').reduce((sum, refund) => sum + refund.total, 0));
         // 3.2a: a tender is a Settled payment the Tally handler created (metadata.tender), whatever its method is now.

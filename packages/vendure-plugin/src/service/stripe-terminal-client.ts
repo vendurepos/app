@@ -8,7 +8,7 @@ export type StripePaymentIntent = {
   metadata: Record<string, string>;
   latest_charge?: string | { payment_method_details?: { card_present?: StripeCardPresent } | null } | null;
 };
-export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; amount: number; metadata?: Record<string, string> };
+export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; failure_reason?: string | null; amount: number; metadata?: Record<string, string> };
 export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string }) =>
   Promise<{ status: number; json(): Promise<unknown> }>;
 

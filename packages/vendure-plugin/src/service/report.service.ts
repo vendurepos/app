@@ -3,7 +3,7 @@ import { Collection, Order, OrderLine, Payment, ProductVariant, RequestContext, 
 import type { ID } from '@vendure/core';
 import { In } from 'typeorm';
 import type { SelectQueryBuilder } from 'typeorm';
-import { channelRefunds } from './channel-refunds';
+import { channelFailedCorrections, channelRefunds } from './channel-refunds';
 import { TALLY_CASH_ROUNDING_SKU, TALLY_DISCOUNT_SKU } from './constants';
 import { OrderCreateService } from './order-create.service';
 import { jsonbOf } from './sql-json';
@@ -16,6 +16,7 @@ export type TallySalesReport = {
   currencyCode: string;
   registerId: string | null;
   orders: { count: number; salesMinor: number; taxMinor: number; discountsMinor: number };
+  // refunds, byMethod and byDay count marked-failed originals at their own date; observed-date corrections are −total, count 0 (ADR 0010 d3).
   refunds: { count: number; totalMinor: number };
   byMethod: Array<{ method: string; salesMinor: number; refundsMinor: number }>;   // sorted by method, ascending
   byDay: Array<{ day: string; orderCount: number; salesMinor: number; refundsMinor: number }>; // 'YYYY-MM-DD' ascending, only days with an order or a refund
@@ -27,6 +28,7 @@ export type TallySalesReportV2 = Omit<TallySalesReport, 'version' | 'orders' | '
   version: 2;
   cashierId: string | null;
   orders: TallySalesReport['orders'] & { itemCount: number };       // itemCount: the sum of order-line quantities
+  // refunds, byMethod, byDay and byHour use the same original and observed-date correction (−total, count 0) as v1 (ADR 0010 d3).
   refunds: TallySalesReport['refunds'] & { orderCount: number };   // orderCount: distinct sale orders refunded in the range
   // orderCount: distinct orders with a settled payment of the method; refundCount: refunds by the method. Sorted by method.
   byMethod: Array<TallySalesReport['byMethod'][number] & { orderCount: number; refundCount: number }>;
@@ -60,7 +62,8 @@ export type TallySalesReportV4 = Omit<TallySalesReportV3, 'version'> & {
     orderCount: number;            // counted orders carrying one
     unexplainedOrderCount: number; // counted orders stored with a cash_rounding_unexplained warning (tallySnapshot.cashRoundingUnexplained),
                                    // a sale whose entries net to 0 too (it stores no surcharge), so not a subset of orderCount
-    refundedMinor: number;         // explicit rounding plus non-zero sale rounding returned by an inferred completing refund, dated by the refund
+    // ADR 0010 d3: marked-failed refunds count on their own date; at observation subtract their rounding without incrementing refundCount.
+    refundedMinor: number;         // explicit rounding plus non-zero sale rounding returned by an inferred completing refund
     refundCount: number;           // counted refunds carrying the key or completing a non-zero rounded sale with no keyed refund
     netMinor: number;              // salesMinor − refundedMinor
   };
@@ -83,13 +86,15 @@ const RAW_KEYS = {
 // Refund.createdAt holds the Postgres session's wall time (now()). Both become real instants before any comparison.
 const SALE_AT = '(o.customFields.tallySaleAt AT TIME ZONE :writerZone)';
 const REFUND_AT = "(refund.createdAt AT TIME ZONE current_setting('TimeZone'))";
+const OBSERVED_AT = `CAST(${jsonbOf('refund.metadata')} ->> 'tallyFailedObservedAt' AS timestamptz)`; // An instant written by toISOString().
+const ROUNDING = `CAST(${jsonbOf('refund.metadata')} ->> 'tallyCashRoundingMinor' AS integer)`;
 const dayKey = (instant: string) => `to_char(${instant} AT TIME ZONE :timezone, 'YYYY-MM-DD')`;
 const SALE_METHOD = `COALESCE(${jsonbOf('p.metadata')} -> 'tender' ->> 'method', p.method)`;
 const REFUND_METHOD = `COALESCE(${jsonbOf('refund.metadata')} ->> 'tallyMethod', ${jsonbOf('payment.metadata')} -> 'tender' ->> 'method', payment.method)`;
 // SUM and COUNT come back from Postgres as strings (bigint/numeric); money stays integer minor units.
 const minor = (value: string | null | undefined) => Number(value ?? 0);
 
-/** #513: In a sale's whole non-failed refund history, any keyed refund or non-positive settled payment sum rules out inference.
+/** #513: In a sale's whole counted refund history, any keyed refund or non-positive settled payment sum rules out inference.
  * Otherwise return the first id (by createdAt, then numeric id) whose running total reaches the settled sum, or null if none does. */
 export function inferredRoundingReturnId(refunds: ReadonlyArray<{ id: string; createdAt: Date; total: number; keyed: boolean }>,
   paidMinor: number): string | null {
@@ -157,6 +162,13 @@ export class ReportService {
       refundTotals.count += minor(row.count);
       refundTotals.totalMinor += minor(row.total);
     }
+    for (const row of await this.posRefunds(ctx, query, 'observed').select(dayKey(OBSERVED_AT), 'day')
+      .addSelect(REFUND_METHOD, 'method').addSelect('SUM(refund.total)', 'total').setParameters(params)
+      .groupBy(dayKey(OBSERVED_AT)).addGroupBy(REFUND_METHOD).getRawMany<{ day: string; method: string; total: string }>()) {
+      dayOf(row.day).refundsMinor -= minor(row.total);
+      methodOf(row.method).refundsMinor -= minor(row.total);
+      refundTotals.totalMinor -= minor(row.total);
+    }
     // Code-unit order, so the answer never depends on the server's locale.
     const ascending = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
     return {
@@ -189,13 +201,14 @@ export class ReportService {
       : builder.andWhere('o.customFields.tallyRegisterId = :registerId', { registerId: query.registerId });
   }
 
-  /** Non-failed refunds of the channel's POS orders, on the date each was made (which may be outside the sale's range). */
-  private posRefunds(ctx: RequestContext, query: SalesQuery) {
-    const builder = channelRefunds(this.connection, ctx)
+  /** Counted POS refunds on their own date, or corrections on the date failure was observed. */
+  private posRefunds(ctx: RequestContext, query: SalesQuery, at: 'made' | 'observed' = 'made') {
+    const instant = at === 'made' ? REFUND_AT : OBSERVED_AT;
+    const builder = (at === 'made' ? channelRefunds : channelFailedCorrections)(this.connection, ctx)
       .andWhere('sale.customFields.tallyClientOrderId IS NOT NULL')
       .andWhere('sale.currencyCode = :currency', { currency: ctx.channel.defaultCurrencyCode })
-      .andWhere(`${REFUND_AT} >= CAST(:from AS timestamptz)`, { from: query.from })
-      .andWhere(`${REFUND_AT} < CAST(:to AS timestamptz)`, { to: query.to });
+      .andWhere(`${instant} >= CAST(:from AS timestamptz)`, { from: query.from })
+      .andWhere(`${instant} < CAST(:to AS timestamptz)`, { to: query.to });
     // A dashboard refund carries no register id, so it counts under its sale's register.
     return query.registerId === undefined ? builder : builder.andWhere(
       `COALESCE(${jsonbOf('refund.metadata')} ->> 'tallyRegisterId', sale.customFields.tallyRegisterId) = :registerId`,
@@ -241,16 +254,27 @@ export class ReportService {
           && (parsed as { cashRoundingUnexplained: unknown }).cashRoundingUnexplained != null;
       } catch { return false; }
     }).length;
-    // Count explicit rounding, or for a sale with no keyed non-failed refund, its non-zero rounding on the first refund to reach the settled sum.
-    const ROUNDING = `CAST(${jsonbOf('refund.metadata')} ->> 'tallyCashRoundingMinor' AS integer)`;
-    const [refunded] = await this.posRefundsV2(ctx, query)
+    const keyed = (at: 'made' | 'observed') => this.posRefundsV2(ctx, query, at)
       .andWhere(`${ROUNDING} IS NOT NULL`)
       .select(`SUM(${ROUNDING})`, 'total').addSelect('COUNT(*)', 'count').getRawMany<{ total: string | null; count: string }>();
-    let refundedMinor = minor(refunded?.total), refundCount = minor(refunded?.count);
-    const candidates = await this.posRefundsV2(ctx, query).andWhere(`${ROUNDING} IS NULL`)
+    const candidates = (at: 'made' | 'observed') => this.posRefundsV2(ctx, query, at).andWhere(`${ROUNDING} IS NULL`)
       .andWhere(qb => `EXISTS ${qb.subQuery().select('1').from(Surcharge, 's')
         .where('s.order = sale.id AND s.sku = :roundingSku').getQuery()}`, { roundingSku: TALLY_CASH_ROUNDING_SKU })
       .select('CAST(refund.id AS text)', 'id').addSelect('sale.id', 'saleId').getRawMany<{ id: string; saleId: ID }>();
+    const [original] = await keyed('made'), [correction] = await keyed('observed');
+    const made = await this.inferredRounding(ctx, await candidates('made'));
+    const observed = await this.inferredRounding(ctx, await candidates('observed'));
+    const refundedMinor = minor(original.total) + made.minor - minor(correction.total) - observed.minor;
+    const refundCount = minor(original.count) + made.count;
+    const cashRounding = {
+      salesMinor, orderCount: new Set(surcharges.map(s => String(s.order.id))).size, unexplainedOrderCount: unexplained,
+      refundedMinor, refundCount, netMinor: salesMinor - refundedMinor,
+    };
+    return { ...report, version: 4, cashRounding };
+  }
+
+  private async inferredRounding(ctx: RequestContext, candidates: Array<{ id: string; saleId: ID }>) {
+    let refundedMinor = 0, refundCount = 0;
     if (candidates.length) {
       const candidateIds = new Set(candidates.map(row => String(row.id)));
       const saleIds = [...new Set(candidates.map(row => String(row.saleId)))];
@@ -286,11 +310,7 @@ export class ReportService {
         }
       }
     }
-    const cashRounding = {
-      salesMinor, orderCount: new Set(surcharges.map(s => String(s.order.id))).size, unexplainedOrderCount: unexplained,
-      refundedMinor, refundCount, netMinor: salesMinor - refundedMinor,
-    };
-    return { ...report, version: 4, cashRounding };
+    return { minor: refundedMinor, count: refundCount };
   }
 
   /** Sold lines by collection: each variant's quantity and amount added to every collection of it in the channel. */
@@ -377,6 +397,13 @@ export class ReportService {
       method.refundCount += minor(row.count);
       refundTotals.count += minor(row.count);
       refundTotals.totalMinor += minor(row.total);
+    }
+    for (const row of await this.posRefundsV2(ctx, query, 'observed').select(hourKey(OBSERVED_AT), 'hour')
+      .addSelect(REFUND_METHOD, 'method').addSelect('SUM(refund.total)', 'total').setParameters(params)
+      .groupBy(hourKey(OBSERVED_AT)).addGroupBy(REFUND_METHOD).getRawMany<{ hour: string; method: string; total: string }>()) {
+      hourOf(row.hour).refundsMinor -= minor(row.total);
+      methodOf(row.method).refundsMinor -= minor(row.total);
+      refundTotals.totalMinor -= minor(row.total);
     }
     // A day is its hours' date in the same zone, so the day and hour rows always add up alike.
     const byDay = new Map<string, TallySalesReport['byDay'][number]>();
@@ -514,8 +541,8 @@ export class ReportService {
    * metadata, written by withTallyRefund when the refund command carried cashierRef), else its sale's tallyCashierRef,
    * as v1's register rule.
    */
-  private posRefundsV2(ctx: RequestContext, query: SalesQueryV2) {
-    const builder = this.posRefunds(ctx, query);
+  private posRefundsV2(ctx: RequestContext, query: SalesQueryV2, at: 'made' | 'observed' = 'made') {
+    const builder = this.posRefunds(ctx, query, at);
     return query.cashierId === undefined ? builder : builder.andWhere(
       `COALESCE(${jsonbOf('refund.metadata')} ->> 'tallyCashierRef', sale.customFields.tallyCashierRef) = :cashierId`,
       { cashierId: query.cashierId });

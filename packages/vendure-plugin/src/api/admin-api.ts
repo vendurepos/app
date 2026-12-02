@@ -1,12 +1,14 @@
 import { createRequire } from 'node:module';
-import { Args, Mutation, Query, Resolver } from '@nestjs/graphql';
-import { Allow, ChannelService, Ctx, ID, Permission, RequestContext, RoleService, TransactionalConnection, UserInputError } from '@vendure/core';
+import { Args, Mutation, Parent, Query, ResolveField, Resolver } from '@nestjs/graphql';
+import { Allow, ChannelService, Ctx, ID, Logger, Payment, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, TransactionalConnection, UserInputError, idsAreEqual } from '@vendure/core';
 import { tallyPosResetDisplayDevice } from '../config/permissions';
 import { POS_TILL_PERMISSIONS, POS_TILL_ROLE_CODE } from '../config/pos-till-role';
 import { TallyCommand } from '../entities/tally-command.entity';
 import { DisplaySignallingService } from '../service/display-signalling.service';
+import { loggerCtx } from '../service/errors';
 import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
+import { PendingRefundReconciler } from '../service/pending-refund-reconciler';
 
 const { parse } = createRequire(require.resolve('@vendure/core'))('graphql') as typeof import('graphql');
 
@@ -58,7 +60,20 @@ extend type Query {
   tallyDisplayDevices: [TallyDisplayDevice!]!
 }
 
+"A refund that was Pending when tallyReconcilePendingRefunds began."
+type TallyReconciledRefund {
+  id: ID!
+  "Settled, Failed or Pending after this reconcile."
+  state: String!
+  "Still Pending more than 45 days after it was created: check it in Stripe."
+  needsAttention: Boolean!
+  "False when Stripe could not be read for it this time; its state is unchanged."
+  checked: Boolean!
+}
+
 extend type Mutation {
+  "Check the order's pending Stripe Terminal refunds against Stripe. Needs UpdateOrder."
+  tallyReconcilePendingRefunds(orderId: ID!): [TallyReconciledRefund!]!
   tallyEnsurePosTillRole: Role!
   tallyResolveNeedsAdmin(commandId: String!, resolution: TallyNeedsAdminResolution!, note: String!): TallyNeedsAdminResolved!
   """
@@ -70,12 +85,40 @@ extend type Mutation {
 }
 `);
 
+/** ADR 0010 decision 2 (read): an Admin read of a Pending refund re-reads its order's Stripe payments, one after another, once per order per request. */
+@Resolver('Refund')
+export class TallyAdminRefundResolver {
+  constructor(private connection: TransactionalConnection, private cache: RequestContextCacheService, private reconciler: PendingRefundReconciler) {}
+
+  @ResolveField()
+  async state(@Ctx() ctx: RequestContext, @Parent() refund: Refund): Promise<string> {
+    if (refund.state !== 'Pending') return refund.state;
+    try {
+      if (this.connection.getRepository(ctx, Refund).manager.queryRunner?.isTransactionActive === true) return refund.state;
+      const payment = await this.connection.getRepository(ctx, Payment).findOne({ where: { id: refund.paymentId }, relations: ['order'] });
+      if (!payment?.order) return refund.state;
+      const rows = await this.cache.get(ctx, `tally-reconcile-order:${payment.order.id}`, () => this.reconciler.reconcileOrder(ctx, payment.order.id));
+      return rows.find(row => idsAreEqual(row.id, refund.id))?.state ?? refund.state;
+    } catch (error) {
+      Logger.warn(`Could not reconcile Pending refund ${refund.id}: ${error instanceof Error ? error.message : String(error)}`, loggerCtx);
+      return refund.state;
+    }
+  }
+}
+
 @Resolver()
 export class TallyAdminResolver {
   constructor(
     private connection: TransactionalConnection, private orderCreate: OrderCreateService,
     private roles: RoleService, private channels: ChannelService, private signalling: DisplaySignallingService,
+    private reconciler: PendingRefundReconciler,
   ) {}
+
+  @Mutation()
+  @Allow(Permission.UpdateOrder)
+  tallyReconcilePendingRefunds(@Ctx() ctx: RequestContext, @Args() { orderId }: { orderId: ID }) {
+    return this.reconciler.reconcileOrder(ctx, orderId);
+  }
 
   @Mutation()
   @Allow(Permission.SuperAdmin)
