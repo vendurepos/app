@@ -17,6 +17,14 @@ export const RECONCILE_STRIPE_DEADLINE_MS = 10_000;
 
 export type ReconciledRefund = { id: ID; state: string; needsAttention: boolean; checked: boolean };
 
+/** app#615 item 5: a convergence failure that must refuse the refund. */
+export class ConvergenceAbortError extends Error {
+  constructor(message: string, readonly cause?: unknown) {
+    super(message);
+    this.name = 'ConvergenceAbortError';
+  }
+}
+
 @Injectable()
 export class PendingRefundReconciler {
   /** Replaced in tests. */
@@ -97,7 +105,8 @@ export class PendingRefundReconciler {
     const refunds = this.connection.getRepository(ctx, Refund);
     const locked = await refunds.find({ where: { paymentId, state: 'Pending' }, order: { id: 'ASC' }, lock: { mode: 'pessimistic_write' } });
     const rows: ReconciledRefund[] = [];
-    for (const refund of locked) {
+    let published = false;
+    try { for (const refund of locked) {
       const stripeId = refund.metadata?.stripeRefundId ?? refund.transactionId;
       const match = list.data.find(entry => entry.id === stripeId);
       let state = refund.state;
@@ -107,6 +116,7 @@ export class PendingRefundReconciler {
       if (match?.status === 'succeeded') {
         refund.metadata = { ...refund.metadata, stripeRefundStatus: match.status };
         await refunds.save(refund);
+        published = true;
         const result = await this.orderService.transitionRefundToState(ctx, refund.id, 'Settled', stripeId);
         if (!('state' in result)) throw new Error(result.message);
         state = result.state;
@@ -115,6 +125,7 @@ export class PendingRefundReconciler {
         const reason = match.failure_reason ? `${match.status}: ${match.failure_reason}` : match.status;
         refund.metadata = { ...refund.metadata, stripeRefundStatus: match.status, stripeRefundError: reason, tallyFailedObservedAt: observedAt };
         await refunds.save(refund);
+        published = true;
         const result = await this.orderService.transitionRefundToState(ctx, refund.id, 'Failed');
         if (!('state' in result)) throw new Error(result.message);
         state = result.state;
@@ -142,8 +153,16 @@ export class PendingRefundReconciler {
         }
         await refunds.save(refund);
       }
-      if (note) await this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: HistoryEntryType.ORDER_NOTE, data: { note } }, false);
+      if (note) {
+        published = true;
+        await this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: HistoryEntryType.ORDER_NOTE, data: { note } }, false);
+      }
       rows.push({ id: refund.id, state, checked, needsAttention: state === 'Pending' && this.overdue(refund) });
+    } } catch (error) {
+      if (published && !(error instanceof ConvergenceAbortError)) {
+        throw new ConvergenceAbortError(`convergence_incomplete: payment ${paymentId}'s Pending refunds were partly moved before convergence failed (${error instanceof Error ? error.message : String(error)})`, error);
+      }
+      throw error;
     }
     return rows;
   }
