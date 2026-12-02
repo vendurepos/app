@@ -7,8 +7,8 @@ export type Hourly = { hours: number[]; compareHours: number[] };
 export type Spread = { current: OrderSpread; comparison: OrderSpread | undefined };
 // The v2 route has no sync status: every store order is on the server.
 export const STORE_STATUS_OPTIONS: SalesOption[] = [{ value: 'all', label: 'All' }];
-// Cards TallyUI 6.6.0 added that this app has not wired yet (parity rows 8.1w, 8.1b, 8.1c): hidden in both views until each row lands.
-export const UNWIRED_CARDS: SalesCardId[] = ['where-sold', 'brands', 'cashiers'];
+// Parity rows 8.1b and 8.1c are still to wire: hide their cards in both views.
+const UNWIRED_CARDS: SalesCardId[] = ['brands', 'cashiers'];
 // Front desk ruling 3 (8.1f): the line over this till's own figures when the store's are not shown.
 export const TILL_ONLY = 'This till only';
 export const TILL_ONLY_OFFLINE = 'This till only, offline';
@@ -79,12 +79,16 @@ export function storeSalesFigures(report: Report, compareReport: Report | null, 
     const ratePpm = Math.round(row.ratePercent * PPM_PER_PERCENT);
     return { key: JSON.stringify([ratePpm, row.description]), ratePpm, label: row.description, taxMinor: row.taxMinor, netMinor: row.baseMinor };
   }).sort((a, b) => b.taxMinor - a.taxMinor || codeUnit(a.key, b.key));
+  const reportTotals = totals(report);
+  const { grossMinor, orderCount } = reportTotals;
   return {
-    range, totals: totals(report),
+    range, totals: reportTotals,
     payments: { rows, takenMinor: rows.reduce((sum, row) => sum + (row.method === 'unpaid' ? 0 : row.amountMinor), 0) },
     products, categories, taxes,
-    // The sales report carries none of these yet.
-    whereSold: { channel: [] }, cashiers: [], brands: [],
+    // The plugin counts only POS sales, so all were sold in store; Vendure's other orders are in no figure of the report.
+    whereSold: { channel: orderCount === 0 ? [] : [{ key: 'store', amountMinor: grossMinor, orders: orderCount, share: grossMinor !== 0 ? 1 : 0 }] },
+    // The sales report carries neither cashiers nor brands yet.
+    cashiers: [], brands: [],
     refunds: { count: report.refunds.count, amountMinor: report.refunds.totalMinor, orders: report.refunds.orderCount },
     series: series(report, range),
     ...(compareReport ? { comparison: { range: compare, totals: totals(compareReport), series: series(compareReport, compare) } } : {}),

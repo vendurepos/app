@@ -2116,6 +2116,16 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await page.getByTestId('detail-panel-close').click();
   await expect(panel).toHaveCount(0);
 
+  await page.getByTestId('card-where-sold-open').click();
+  await expect(panel).toContainText('Channels');
+  await expect(page.getByTestId('detail-panel-table')).toContainText('In store');
+  const [channelsDownload] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
+  expect(channelsDownload.suggestedFilename()).toMatch(/^sales-channels-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
+  const channelsCsv = fs.readFileSync(await channelsDownload.path(), 'utf8');
+  expect(channelsCsv.split('\r\n')[0]).toBe('"Channel","Orders","Amount","Share"');
+  await page.getByTestId('detail-panel-close').click();
+  await expect(panel).toHaveCount(0);
+
   // The demo-pairs size, as 10d/10e, set before the sheet opens so it lays out at that width;
   // the PNG is made docs/v2-parity/demo-pairs/10h-reports-card-panel-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
@@ -2128,6 +2138,8 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await page.getByTestId('detail-panel-close').click();
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('card-categories')).toBeVisible();
+  await expect(page.getByTestId('card-brands')).toHaveCount(0);
+  await expect(page.getByTestId('card-cashiers')).toHaveCount(0);
 
   // No panel for Orders or Refunds in TallyUI 5.0.0: both open the Orders screen (stand-in until TallyUI/tallyui#1215).
   await page.getByTestId('card-orders-open').click();
@@ -2164,6 +2176,11 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('card-categories')).not.toContainText('€8.00');
   await expect(page.getByTestId('card-products')).toContainText('€9.52');
   await expect(page.getByTestId('card-products')).not.toContainText('€8.00');
+  await expect(page.getByTestId('card-where-sold')).toBeVisible();
+  const legend = page.getByTestId('card-where-sold-legend');
+  await expect(legend).toContainText('In store');
+  await expect(legend).toContainText('€9.52');
+  await expect(legend).not.toContainText('Online');
   await page.getByTestId('sales-filter-status').click();
   await expect(page.getByTestId('sales-filter-status-option-all')).toBeVisible();
   await expect(page.getByTestId('sales-filter-status-option-applied')).toHaveCount(0);
@@ -2180,6 +2197,8 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await page.getByTestId('sales-filter-status').click();
   await expect(page.getByTestId('sales-filter-status-option-applied')).toBeVisible();
   await page.getByTestId('sales-filter-status-option-all').click();
+  await expect(page.getByTestId('card-where-sold')).toBeVisible();
+  await expect(page.getByTestId('card-where-sold')).toContainText('In store');
   // A till-only Categories panel, open when the store's figures come back.
   await page.getByTestId('card-categories-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by category');

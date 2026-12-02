@@ -40,4 +40,7 @@ it("marks a till-only panel's CSV name, and leaves the store's and unknown names
   expect(panelCsvFileName('payments', name, null)).toBe(name);
   expect(panelCsvFileName('payments', name, 'This till only')).toBe('sales-payments-this-till-2026-11-17-2026-11-17.csv');
   expect(panelCsvFileName('payments', 'sales-taxes-2026-11-17-2026-11-17.csv', 'This till only')).toBe('sales-taxes-2026-11-17-2026-11-17.csv');
+  const channels = 'sales-channels-2026-11-17-2026-11-17.csv';
+  expect(panelCsvFileName('where-sold', channels, 'This till only')).toBe('sales-channels-this-till-2026-11-17-2026-11-17.csv');
+  expect(panelCsvFileName('where-sold', channels, null)).toBe(channels);
 });
