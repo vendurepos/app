@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Collection, Order, OrderLine, Payment, ProductVariant, RequestContext, ShippingLine, Surcharge, TransactionalConnection, translateEntity } from '@vendure/core';
+import { Collection, Order, OrderLine, Payment, ProductVariant, RefundLine, RequestContext, ShippingLine, Surcharge, TransactionalConnection, translateEntity } from '@vendure/core';
 import type { ID } from '@vendure/core';
 import { In } from 'typeorm';
 import type { SelectQueryBuilder } from 'typeorm';
@@ -119,13 +119,13 @@ export function inferredRoundingEvents(refunds: ReadonlyArray<{ id: string; crea
 
 export type KeyedRoundingEvent = { id: string; at: 'made' | 'observed'; minor: number; credit: boolean };
 /** Apply all events at one instant and phase (made or observed) before emitting a correction on the group's first id.
- * The level is min(paid, sum of all refunds made through the first key's instant, including failed refunds).
+ * The level is min(paid, sum of all refunds made through the first key's instant, including failed refunds, counting only instants where some refund carries lines or shipping).
  * A correction is a credit only on the made side and only when its sign matches the first key's sign. */
-export function keyedRoundingEvents(refunds: ReadonlyArray<{ id: string; createdAt: Date; total: number; keyedMinor: number | null; observedAt: Date | null }>,
+export function keyedRoundingEvents(refunds: ReadonlyArray<{ id: string; createdAt: Date; total: number; carriesLines: boolean; keyedMinor: number | null; observedAt: Date | null }>,
   paidMinor: number): KeyedRoundingEvent[] {
   if (paidMinor <= 0 || !refunds.some(refund => refund.keyedMinor)) return [];
-  const timeline = refunds.flatMap(({ id, createdAt, observedAt, total, keyedMinor }) => [
-    { id, keyedMinor, time: createdAt.getTime(), at: 'made' as const, delta: total },
+  const timeline = refunds.flatMap(({ id, createdAt, observedAt, total, keyedMinor, carriesLines }) => [
+    { id, keyedMinor, time: createdAt.getTime(), at: 'made' as const, delta: total, carriesLines },
     ...(observedAt === null ? [] : [{ id, keyedMinor, time: observedAt.getTime(), at: 'observed' as const, delta: -total }]),
   ]).sort((left, right) => left.time - right.time || Number(left.at === 'observed') - Number(right.at === 'observed')
     || Number(left.id) - Number(right.id));
@@ -134,15 +134,22 @@ export function keyedRoundingEvents(refunds: ReadonlyArray<{ id: string; created
   for (let index = 0; index < timeline.length;) {
     const { id, at, time } = timeline[index];
     let groupKey: number | undefined;
+    let groupMade = 0, groupCarriesLines = false;
     do {
-      const { delta, keyedMinor } = timeline[index++];
+      const entry = timeline[index++];
+      const { delta, keyedMinor } = entry;
       standing += delta;
-      if (at === 'made') madeSum += delta;
+      if (entry.at === 'made') {
+        groupMade += delta;
+        groupCarriesLines ||= entry.carriesLines;
+      }
       if (keyedMinor) {
         counted += at === 'made' ? keyedMinor : -keyedMinor;
         groupKey ??= keyedMinor;
       }
     } while (timeline[index]?.time === time && timeline[index].at === at);
+    // The keyed refund's own instant always counts (ADR 0010 d3).
+    if (groupCarriesLines || groupKey !== undefined) madeSum += groupMade;
     if (unit === undefined && at === 'made' && groupKey !== undefined) {
       unit = groupKey;
       level = Math.min(paidMinor, madeSum);
@@ -329,19 +336,22 @@ export class ReportService {
     if (candidates.length) {
       const candidateIds = new Set(candidates.map(row => String(row.id)));
       const saleIds = [...new Set(candidates.map(row => String(row.saleId)))];
-      const rows = await channelRefunds(this.connection, ctx).andWhere('sale.id IN (:...saleIds)', { saleIds })
+      const qb = channelRefunds(this.connection, ctx).andWhere('sale.id IN (:...saleIds)', { saleIds });
+      const lines = qb.subQuery().select('1').from(RefundLine, 'rl').where('rl.refundId = refund.id');
+      const rows = await qb
         .select('sale.id', 'saleId').addSelect('CAST(refund.id AS text)', 'id').addSelect(REFUND_AT, 'createdAt')
+        .addSelect(`refund.shipping > 0 OR EXISTS ${lines.getQuery()}`, 'carriesLines').setParameters(lines.getParameters())
         .addSelect('refund.total', 'total').addSelect(`${ROUNDING} IS NOT NULL`, 'keyed')
         .addSelect(ROUNDING, 'keyedMinor')
         .addSelect(`CASE WHEN refund.state = 'Failed' THEN ${OBSERVED_AT} END`, 'observedAt')
-        .getRawMany<{ saleId: ID; id: string; createdAt: Date; observedAt: Date | null; total: number | string; keyed: boolean; keyedMinor: number | null }>();
+        .getRawMany<{ saleId: ID; id: string; createdAt: Date; observedAt: Date | null; total: number | string; carriesLines: boolean; keyed: boolean; keyedMinor: number | null }>();
       const paid = await this.connection.getRepository(ctx, Payment).createQueryBuilder('p').innerJoin('p.order', 'sale')
         .where('sale.id IN (:...saleIds) AND p.state = :state', { saleIds, state: 'Settled' })
         .select('sale.id', 'saleId').addSelect('SUM(p.amount)', 'total').groupBy('sale.id').getRawMany<{ saleId: ID; total: string }>();
       const rounding = await this.connection.getRepository(ctx, Surcharge).createQueryBuilder('s').innerJoin('s.order', 'sale').addSelect('sale.id')
         .where('sale.id IN (:...saleIds) AND s.sku = :sku', { saleIds, sku: TALLY_CASH_ROUNDING_SKU }).getMany();
       const history = rows.map(row => ({ ...row, saleId: String(row.saleId), id: String(row.id), total: Number(row.total),
-        keyedMinor: row.keyedMinor === null ? null : Number(row.keyedMinor),
+        keyedMinor: row.keyedMinor === null ? null : Number(row.keyedMinor), carriesLines: Boolean(row.carriesLines),
         observedAt: row.observedAt === null ? null : new Date(row.observedAt) }));
       const historyBySale = new Map<string, typeof history>();
       for (const row of history) {
