@@ -1033,7 +1033,7 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     try {
       const matching = (await methods.find({ relations: ['channels'] })).filter(method => method.handler.code === original.handler.code);
       expect(matching.filter(method => method.channels.some(channel => channel.id === ctx.channelId))).toHaveLength(2);
-      expect(matching.filter(method => method.channels.some(channel => channel.id === channelId))).toHaveLength(1);
+      expect(matching.filter(method => method.channels.some(channel => String(channel.id) === channelId))).toHaveLength(1);
       const { pi, ids, orderId } = await cardPayment([{ transactionId: 're_fallback_channel' }], { method: 'stripe-terminal-retired', marked: true });
       await connection.rawConnection.createQueryBuilder().relation(Order, 'channels').of(orderId).add(channelId);
       answer(pi, 're_fallback_channel', 'succeeded');
