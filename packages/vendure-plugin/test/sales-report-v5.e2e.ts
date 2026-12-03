@@ -171,7 +171,8 @@ describe('GET /tally/v1/reports/sales/v5 (vendurepos/app#643)', () => {
     ]);
     // cashier-1's 500 sale has two lines, so joining lines would double its row.
     expect(raw.map(order => order.lines.length)).toEqual([1, 2, 1, 1, 1]);
-    const { cashiers, ...rest } = await v5();
+    const { cashiers, brands, ...rest } = await v5();
+    expect(brands).toEqual([]); // this fixture has no brand facet (#645)
     const four = await report('reports/sales/v4', range);
     expect(four.status).toBe(200);
     expect({ ...rest, version: 4 }).toEqual(four.body);
