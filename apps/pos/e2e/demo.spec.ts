@@ -2342,6 +2342,33 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 });
 
+test("Reports' Categories card names the till's categories", async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  await expectBalanceAsEntry(page, '€9.52');
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+  await expect.poll(async () => (await demoState(page))?.orders.length).toBe(4);
+
+  await page.getByTestId('reports-open').click();
+  await expect(page.getByTestId('reports-panel')).toBeVisible();
+  await expect(page.getByTestId('reports-till-only')).toHaveCount(0);
+  const categories = page.getByTestId('card-categories');
+  await expect(categories).toContainText('Drinkware');
+  await page.context().setOffline(true);
+  await expect(page.getByTestId('reports-till-only')).toHaveText('This till only, offline');
+  await expect(categories).toContainText('Drinkware');
+  await expect(categories).toContainText('€8.00');
+  await expect(categories).not.toContainText('Uncategorised');
+  await page.context().setOffline(false);
+});
+
 test('Reports names a store cashier this till never saw by its id', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
