@@ -1932,8 +1932,9 @@ test('a discounted sale whose rounding line is inside the tolerance is not liste
   await page.getByTestId('new-sale').click();
   await orderEntries(page);
   const panel = page.getByTestId('orders-panel');
-  // Two discounted lines make T = ⌈(2 + 2)/2⌉ = 2 with the connector's discountsAreTaxedRows, against ⌈2/2⌉ = 1
-  // without it, so a bridge of 2 is a notice only when the flag reaches the panel.
+  // If both lines count as discounted, T = ⌈(2 + 2)/2⌉ = 2 with the connector's discountsAreTaxedRows, against ⌈2/2⌉ = 1
+  // without it, so a bridge of 2 is a notice only when the flag reaches the panel. This test checks the panel's verdict,
+  // not how many lines the connector counted.
   await expect(panel.getByText('Store calculated €49.95; a rounding line of +€0.02 brought it to €49.97', { exact: true })).toHaveCount(1);
   await expect(panel.getByText('Needs attention', { exact: true })).toHaveCount(0);
   await expect(page.getByTestId('orders-scope-till-count')).toHaveCount(0);
@@ -4162,17 +4163,43 @@ test('Settings › Theme sets the fonts from the bundled faces, and keeps the ch
   await page.getByTestId('font-manrope').click();
   await expect(page.getByTestId('font-manrope')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(fontOf).toContain('Manrope');
-  // The demo-pairs size, as 10e; the PNG is made docs/v2-parity/demo-pairs/11-settings-theme-vendurepos.webp (cwebp -q 80).
-  await page.setViewportSize({ width: 960, height: 600 });
-  await page.mouse.move(480, 0);
-  await page.screenshot({ path: test.info().outputPath('11-settings-theme-vendurepos.png') });
-  await page.setViewportSize(devices['Desktop Chrome'].viewport);
   await page.reload();
   await openSettings(page, 'theme');
   await expect(page.getByTestId('font-manrope')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(fontOf).toContain('Manrope');
   await page.getByTestId('font-auto').click();
   await expect.poll(fontOf).not.toContain('Manrope');
+});
+
+test('Settings › Theme sets the icons, and keeps the choice after a reload', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openSettings(page, 'theme');
+  await expect(page.getByTestId('icons-auto')).toHaveAttribute('aria-pressed', 'true');
+  const svgOf = (id: string) => page.getByTestId(id).locator('svg').first().evaluate(svg => svg.outerHTML);
+  const shellSvg = () => svgOf('settings-open');
+  const before = await shellSvg();
+  expect(await svgOf('icons-auto-samples')).toBe(await svgOf('icons-tabler-samples'));
+  await page.getByTestId('icons-tabler').click();
+  await expect(page.getByTestId('icons-tabler')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(shellSvg).toBe(before);
+  await page.getByTestId('icons-phosphor').click();
+  await expect(page.getByTestId('icons-phosphor')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(shellSvg).not.toBe(before);
+  const phosphor = await shellSvg();
+  await page.reload();
+  await openSettings(page, 'theme');
+  await expect(page.getByTestId('icons-phosphor')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(shellSvg).toBe(phosphor);
+  await page.getByTestId('icons-auto').click();
+  await expect.poll(shellSvg).toBe(before);
+  // The demo-pairs size, as 10e; the PNG is made docs/v2-parity/demo-pairs/11-settings-theme-vendurepos.webp (cwebp -q 80).
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.getByTestId('icons').scrollIntoViewIfNeeded();
+  await page.mouse.move(480, 0);
+  await page.screenshot({ path: test.info().outputPath('11-settings-theme-vendurepos.png') });
+  await page.setViewportSize(devices['Desktop Chrome'].viewport);
 });
 
 test("Settings › Tax shows the channel's tax, read-only: prices without tax and the zone's rates", async ({ page }) => {

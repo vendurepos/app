@@ -1,12 +1,14 @@
 import { useEffect, useState, type JSX } from 'react';
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 import { FONT_SETTINGS, TYPE_SETS, fontFamilyStyle } from '@tallyui/theme';
 import {
   Card, CardContent, CardHeader, CardTitle, Text, ToggleGroup, ToggleGroupItem, VStack,
+  CheckIcon, ICON_SETS, ICON_SETTINGS, IconSetProvider, resolveIconSet, SearchIcon, SettingsIcon, ShoppingCartIcon,
 } from '@tallyui/components';
 import { UI_SCALES, UI_THEMES } from '@tallyui/pos';
 import { ALL_FONT_FAMILIES, loadAppFonts } from './app-fonts';
 import { FONT_LABELS, loadFont, saveFont } from './font-setting';
+import { ICON_LABELS, loadIcons, saveIcons } from './icon-setting';
 import { loadScale, saveScale } from './scale-setting';
 import { applyTheme, loadTheme, saveTheme } from './theme-setting';
 
@@ -14,6 +16,7 @@ export function ThemeSettings(): JSX.Element {
   const [theme, setTheme] = useState(() => loadTheme());
   const [scale, setScale] = useState(() => loadScale());
   const [font, setFont] = useState(() => loadFont());
+  const [icons, setIcons] = useState(() => loadIcons());
   useEffect(() => { loadAppFonts(ALL_FONT_FAMILIES).catch(() => undefined); }, []);
   return (
     <Card className="w-full max-w-[420px]">
@@ -60,6 +63,28 @@ export function ThemeSettings(): JSX.Element {
             {FONT_SETTINGS.map((id) => (
               <ToggleGroupItem key={id} value={id} testID={`font-${id}`} className={id === font ? 'bg-secondary' : undefined}>
                 <Text style={id === 'auto' ? undefined : fontFamilyStyle(TYPE_SETS[id].body, Platform.OS === 'web')}>{FONT_LABELS[id]}</Text>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <Text testID="icons-help">{"Icons sets the icon family the app uses on this device. Match theme uses the theme's own icons, which are Tabler."}</Text>
+          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel="Icons" testID="icons"
+            value={icons} onValueChange={(value) => {
+              if (value === '') return;
+              const id = ICON_SETTINGS.find((id) => id === value)!;
+              saveIcons(id);
+              setIcons(id);
+            }}>
+            {ICON_SETTINGS.map((id) => (
+              <ToggleGroupItem key={id} value={id} testID={`icons-${id}`} className={`h-auto py-1${id === icons ? ' bg-secondary' : ''}`}>
+                <Text>{ICON_LABELS[id]}</Text>
+                <IconSetProvider set={ICON_SETS[resolveIconSet(id)]}>
+                  <View testID={`icons-${id}-samples`} className="flex-row gap-2">
+                    <ShoppingCartIcon size={16} className="text-foreground" />
+                    <SearchIcon size={16} className="text-foreground" />
+                    <SettingsIcon size={16} className="text-foreground" />
+                    <CheckIcon size={16} className="text-foreground" />
+                  </View>
+                </IconSetProvider>
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
