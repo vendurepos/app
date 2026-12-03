@@ -4,6 +4,7 @@ import {
   comparisonRange, daysOf, inRange, presetRange, reportOrderFromPosOrder, reportRefundFromPosRefund, salesFigures,
   type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures, type StoreDay,
 } from '@tallyui/pos';
+import type { StoreSales } from './store-sales';
 
 // The labels are the Orders panel's sync words.
 export const REPORT_STATUS_OPTIONS: SalesOption[] = [
@@ -28,6 +29,21 @@ export function reportOptions(orders: readonly PosOrder[]): { cashierOptions: Sa
     cashierOptions: [{ value: '', label: 'All' }, ...[...cashiers].sort().map((value) => ({ value, label: value }))],
     registerOptions: [{ value: '', label: 'All' }, ...[...registers].sort().map((value) => ({ value, label: value }))],
   };
+}
+
+/** Adds non-empty cashier ids in reportOptions order, returning the original options when nothing is added. */
+export function withCashierOptions(options: SalesOption[], ids: readonly (string | null | undefined)[]): SalesOption[] {
+  const values = new Set(options.map(({ value }) => value).filter(Boolean));
+  const originalSize = values.size;
+  for (const id of ids) if (id) values.add(id);
+  if (values.size === originalSize) return options;
+  return [options[0], ...[...values].sort().map((value) => ({ value, label: value }))];
+}
+
+/** Remembers non-empty ids from unfiltered v5 answers, none before v5; null keeps the previous list. */
+export function unfilteredStoreCashiers(store: StoreSales, cashierId: string | null): string[] | null {
+  if (store.status !== 'ok' || cashierId) return null;
+  return store.cashiers === true ? store.figures.cashiers.map((row) => row.key).filter(Boolean) : [];
 }
 
 /** The till's line join for the Categories (#647) and Brands (8.1b) cards: a product's first collection, in the

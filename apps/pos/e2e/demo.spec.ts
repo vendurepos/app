@@ -2401,6 +2401,55 @@ test('Reports names a store cashier this till never saw by its id', async ({ pag
   await expect(legend).toContainText('cashier@demo.vendurepos.com');
 });
 
+test("the store view's cashier filter lists another till's cashiers, and keeps them while one is picked", async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  for (const orderCount of [4, 5]) {
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await checkout(page);
+    await typeAmount(page, '9.52');
+    await takePayment(page);
+    await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+    await page.getByTestId('receipt').getByTestId('new-sale').click();
+    await expect.poll(async () => (await demoState(page))?.orders.length).toBe(orderCount);
+  }
+  await page.evaluate((key) => {
+    const state = JSON.parse(localStorage.getItem(key)!);
+    state.orders[3].cashierRef = 'till-2@demo.vendurepos.com';
+    state.orders[4].cashierRef = 'till-3@demo.vendurepos.com';
+    localStorage.setItem(key, JSON.stringify(state));
+  }, DEMO_STORAGE_KEY);
+  await page.reload();
+  await expectSignedIn(page);
+  await page.getByTestId('reports-open').click();
+  const secondRow = page.getByTestId('card-cashiers-legend-1');
+  await expect(secondRow).toBeVisible();
+
+  const filter = page.getByTestId('sales-filter-cashier');
+  const tillThree = page.getByTestId('sales-filter-cashier-option-till-3@demo.vendurepos.com');
+  const localCashier = page.getByTestId('sales-filter-cashier-option-cashier@demo.vendurepos.com');
+  await filter.click();
+  await expect(tillThree).toBeVisible();
+  await expect(localCashier).toBeVisible();
+  await tillThree.click();
+  const firstRow = page.getByTestId('card-cashiers-legend-0');
+  await expect(firstRow).toContainText('till-3@demo.vendurepos.com');
+  await expect(firstRow).toContainText('€9.52');
+  await expect(secondRow).toHaveCount(0);
+
+  await filter.click();
+  await expect(page.getByTestId('sales-filter-cashier-option-till-2@demo.vendurepos.com')).toBeVisible();
+  await page.getByTestId('sales-filter-cashier-option-all').click();
+  await expect(secondRow).toBeVisible();
+  await page.context().setOffline(true);
+  await expect(page.getByTestId('reports-till-only')).toBeVisible();
+  await filter.click();
+  await expect(localCashier).toBeVisible();
+  await expect(tillThree).toHaveCount(0);
+});
+
 test("Reports shows this till's figures only when the store refuses the report", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('vendurepos.demo.report_forbidden', '1'));
   await page.goto('/demo');

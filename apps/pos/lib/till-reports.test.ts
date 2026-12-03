@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { SalesFilters } from '@tallyui/components';
 import type { ProductTraits } from '@tallyui/core';
-import { presetRange, type LineJoin, type PosOrder, type PosRefund, type ReportOrder } from '@tallyui/pos';
-import { catalogueJoin, cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
+import { presetRange, type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures } from '@tallyui/pos';
+import { catalogueJoin, cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
 
 it('runningTotal sums each value with every value before it', () => {
   expect(runningTotal([])).toStrictEqual([]);
@@ -96,6 +96,32 @@ it('storeCashierNameOf names a known id by its label, an unknown one by itself, 
   expect(name('a@x')).toBe('Ada');
   expect(name('other-till@x')).toBe('other-till@x');
   expect(name('')).toBeUndefined();
+});
+
+describe('the store view’s cashier filter (#650)', () => {
+  const { cashierOptions } = reportOptions([order('b', { cashierRef: 'b@x' }), order('d', { cashierRef: 'd@x' })]);
+
+  it('returns the original options when no new ids are supplied', () => {
+    expect(withCashierOptions(cashierOptions, [])).toBe(cashierOptions);
+    expect(withCashierOptions(cashierOptions, ['', null, undefined])).toBe(cashierOptions);
+    expect(withCashierOptions(cashierOptions, ['d@x', 'b@x'])).toBe(cashierOptions);
+  });
+
+  it('sorts new and local cashier ids together, once per id, after All', () => {
+    expect(withCashierOptions(cashierOptions, ['c@x', 'a@x', 'c@x', '', null, 'b@x'])).toEqual([
+      { value: '', label: 'All' }, ...['a@x', 'b@x', 'c@x', 'd@x'].map((value) => ({ value, label: value })),
+    ]);
+  });
+
+  it('reads cashier ids only from an unfiltered store answer', () => {
+    const store = { status: 'ok', hourly: null, figures: { cashiers: ['t2', '', 't3'].map((key) => ({ key })) } as SalesFigures } as const;
+    const v5 = { ...store, cashiers: true } as const;
+    expect(unfilteredStoreCashiers(v5, null)).toEqual(['t2', 't3']);
+    expect(unfilteredStoreCashiers(v5, 't2')).toBeNull();
+    expect(unfilteredStoreCashiers(store, null)).toEqual([]);
+    expect(unfilteredStoreCashiers({ status: 'loading' }, null)).toBeNull();
+    expect(unfilteredStoreCashiers({ status: 'error' }, null)).toBeNull();
+  });
 });
 
 describe('tillSalesFigures', () => {
