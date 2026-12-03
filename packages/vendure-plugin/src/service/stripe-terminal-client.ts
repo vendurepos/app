@@ -5,8 +5,18 @@ export type StripeCardPresent = { brand?: string | null; last4?: string | null }
 export type StripePaymentIntent = {
   object: 'payment_intent';
   id: string; status: string; amount: number; amount_capturable: number; amount_received: number; currency: string;
+  capture_method?: string;
   metadata: Record<string, string>;
+  last_payment_error?: { code?: string | null; decline_code?: string | null; message?: string | null } | null;
   latest_charge?: string | { payment_method_details?: { card_present?: StripeCardPresent } | null } | null;
+};
+export type StripeReaderAction = {
+  type: string; status: string; failure_code?: string | null; failure_message?: string | null;
+  process_payment_intent?: { payment_intent?: string | null } | null;
+};
+export type StripeReader = {
+  object: 'terminal.reader'; id: string; label?: string | null; status?: string | null; device_type?: string | null;
+  location?: string | null; action?: StripeReaderAction | null;
 };
 export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; failure_reason?: string | null; amount: number; metadata?: Record<string, string> };
 export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string }) =>
@@ -51,6 +61,36 @@ export class StripeTerminalClient {
     return this.request('POST', '/refunds', body => body?.object === 'refund' && body.payment_intent === paymentIntentId, idempotencyKey, fields);
   }
 
+  listReaders(locationId: string): Promise<{ object: 'list'; data: StripeReader[]; has_more: boolean }> {
+    return this.request('GET', `/terminal/readers?location=${encodeURIComponent(locationId)}&limit=100`, body =>
+      body?.object === 'list' && Array.isArray(body.data) && typeof body.has_more === 'boolean' &&
+      body.data.every(reader => reader?.object === 'terminal.reader' && typeof reader.id === 'string' && reader.location === locationId));
+  }
+
+  retrieveReader(id: string): Promise<StripeReader> {
+    return this.request('GET', `/terminal/readers/${encodeURIComponent(id)}`, body => body?.object === 'terminal.reader' && body.id === id);
+  }
+
+  createPaymentIntent(input: { amount: number; currency: string; metadata: Record<string, string> }, idempotencyKey: string): Promise<StripePaymentIntent> {
+    const currency = input.currency.toLowerCase();
+    const fields: Record<string, string> = { amount: String(input.amount), currency,
+      capture_method: 'manual', 'payment_method_types[0]': 'card_present' };
+    const entries = Object.entries(input.metadata);
+    for (const [key, value] of entries) fields[`metadata[${key}]`] = value;
+    return this.request('POST', '/payment_intents', body => body?.object === 'payment_intent' && typeof body.id === 'string' &&
+      body.amount === input.amount && body.currency === currency && body.capture_method === 'manual' &&
+      entries.every(([key, value]) => body.metadata?.[key] === value), idempotencyKey, fields);
+  }
+
+  processPaymentIntent(readerId: string, paymentIntentId: string, idempotencyKey: string): Promise<StripeReader> {
+    return this.request('POST', `/terminal/readers/${encodeURIComponent(readerId)}/process_payment_intent`, body =>
+      body?.object === 'terminal.reader' && body.id === readerId, idempotencyKey, { payment_intent: paymentIntentId });
+  }
+
+  cancelReaderAction(readerId: string): Promise<StripeReader> {
+    return this.request('POST', `/terminal/readers/${encodeURIComponent(readerId)}/cancel_action`, body => body?.object === 'terminal.reader' && body.id === readerId);
+  }
+
   private async request<T>(method: 'GET' | 'POST', path: string, matches?: (body: T) => boolean, key?: string, fields?: Record<string, string>): Promise<T> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.secretKey}`, 'Stripe-Version': STRIPE_API_VERSION };
     if (key !== undefined) headers['Idempotency-Key'] = key;
@@ -73,6 +113,6 @@ export class StripeTerminalClient {
     }
     const body = await response.json().catch(() => undefined) as { error?: { message?: string; code?: string } } | undefined;
     throw new StripeRequestError(typeof body?.error?.message === 'string' ? redact(body.error.message) : `Stripe answered ${status}`, status,
-      typeof body?.error?.code === 'string' ? redact(body.error.code) : undefined, status === 409 || status === 429 || status >= 500);
+      typeof body?.error?.code === 'string' ? redact(body.error.code) : undefined, status === 409 || status === 429 || status >= 500 || body?.error?.code === 'terminal_reader_timeout');
   }
 }
