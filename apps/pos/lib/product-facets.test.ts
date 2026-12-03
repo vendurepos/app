@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ProductTraits, SyncContext } from '@tallyui/core';
 import { CATALOGUE } from './demo/catalogue';
 import { DEMO_FACETS, demoFacetValues } from './demo/facets';
-import { brandFacetIds, listPublicFacets, productFacets, PUBLIC_FACET_OPTIONS, shownFacetIds, withBrands, withFacetTerms } from './product-facets';
+import { brandFacetIds, cachedPublicFacets, listPublicFacets, productFacets, PUBLIC_FACET_OPTIONS, readPublicFacets, shownFacetIds, withBrands, withFacetTerms } from './product-facets';
 
 describe('product facets', () => {
   it('picks only brand-coded facet ids', () => {
@@ -67,5 +67,30 @@ describe('product facets', () => {
     expect(traits.getTerms!({ id: 'bare' })).toEqual([]);
     expect(withFacetTerms(traits, null).getTerms!(mug)).toEqual([]);
     expect(traits.getId({ id: 'm' })).toBe('m');
+  });
+
+  // Each test uses its own session keys: the cache lives for the whole app run.
+  const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
+
+  it('keeps the last good facet list for the session when a read fails', async () => {
+    const good = [{ id: '2', code: 'brand' }];
+    expect(await readPublicFacets('keep', context, async () => good)).toEqual(good);
+    expect(await readPublicFacets('keep', context, async () => { throw new Error('offline'); })).toEqual(good);
+    expect(cachedPublicFacets('keep')).toEqual(good);
+  });
+
+  it("rethrows a failed read with nothing cached, and never shares one session's list with another", async () => {
+    await expect(readPublicFacets('fresh', context, async () => { throw new Error('offline'); })).rejects.toThrow('offline');
+    expect(cachedPublicFacets('fresh')).toBeNull();
+    await readPublicFacets('store-a', context, async () => [{ id: '2', code: 'brand' }]);
+    expect(cachedPublicFacets('store-a')).toEqual([{ id: '2', code: 'brand' }]);
+    expect(cachedPublicFacets('store-b')).toBeNull();
+  });
+
+  it('brand ids are only the brand-coded facets of the cached list', async () => {
+    await readPublicFacets('mapped', context, async () => [{ id: '1', code: 'category' }, { id: '2', code: 'brand' }, { id: '4', code: 'colour' }]);
+    const cached = cachedPublicFacets('mapped')!;
+    expect(brandFacetIds(cached)).toEqual(new Set(['2']));
+    expect(shownFacetIds(cached)).toEqual(new Set(['2', '4']));
   });
 });
