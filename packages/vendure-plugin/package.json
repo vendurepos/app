@@ -40,21 +40,14 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@nestjs/common": "^11.0.12",
-    "@nestjs/core": "^11.0.12",
-    "@nestjs/graphql": "^13.1.0",
     "@vendure/core": "^3.6.0",
-    "@vendure/dashboard": "^3.6.0",
     "@vendure/email-plugin": "^3.6.0",
-    "react": "^19.0.0",
     "typeorm": "^0.3.21"
   },
   "peerDependenciesMeta": {
-    "@vendure/dashboard": { "optional": true },
     "@vendure/email-plugin": {
       "optional": true
-    },
-    "react": { "optional": true }
+    }
   },
   "devDependencies": {
     "@swc/core": "1.16.2",
