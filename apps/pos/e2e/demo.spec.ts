@@ -4196,6 +4196,7 @@ test('Settings › Theme sets the icons, and keeps the choice after a reload', a
   await expect.poll(shellSvg).toBe(before);
   // The demo-pairs size, as 10e; the PNG is made docs/v2-parity/demo-pairs/11-settings-theme-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
+  await page.getByTestId('icons').scrollIntoViewIfNeeded();
   await page.mouse.move(480, 0);
   await page.screenshot({ path: test.info().outputPath('11-settings-theme-vendurepos.png') });
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
