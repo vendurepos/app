@@ -2278,6 +2278,38 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('card-brands')).toHaveCount(0);
 });
 
+test('Reports names a store cashier this till never saw by its id', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+  await expect.poll(async () => (await demoState(page))?.orders.length).toBe(4);
+  // The store's copy of the sale now names another till's cashier; this till's own order keeps its cashier.
+  await page.evaluate((key) => {
+    const state = JSON.parse(localStorage.getItem(key)!);
+    state.orders[state.orders.length - 1].cashierRef = 'till-2@demo.vendurepos.com';
+    localStorage.setItem(key, JSON.stringify(state));
+  }, DEMO_STORAGE_KEY);
+  await page.reload();
+  await expectSignedIn(page);
+  await page.getByTestId('reports-open').click();
+  const legend = page.getByTestId('card-cashiers-legend-0');
+  await expect(legend).toContainText('till-2@demo.vendurepos.com');
+  await expect(legend).toContainText('€9.52');
+  await expect(legend).not.toContainText('Unknown');
+
+  // Offline: the till's own figures never take the store's cashier.
+  await page.context().setOffline(true);
+  await expect(page.getByTestId('reports-till-only')).toBeVisible();
+  await expect(legend).toContainText('cashier@demo.vendurepos.com');
+});
+
 test("Reports shows this till's figures only when the store refuses the report", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('vendurepos.demo.report_forbidden', '1'));
   await page.goto('/demo');
