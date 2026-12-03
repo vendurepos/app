@@ -17,6 +17,7 @@ describe('the till’s Stripe Terminal routes', () => {
     listReaders: vi.fn<StripeTerminalClient['listReaders']>(), retrieveReader: vi.fn<StripeTerminalClient['retrieveReader']>(),
     createPaymentIntent: vi.fn<StripeTerminalClient['createPaymentIntent']>(), retrievePaymentIntent: vi.fn<StripeTerminalClient['retrievePaymentIntent']>(),
     processPaymentIntent: vi.fn<StripeTerminalClient['processPaymentIntent']>(),
+    cancelReaderAction: vi.fn<StripeTerminalClient['cancelReaderAction']>(), cancelPaymentIntent: vi.fn<StripeTerminalClient['cancelPaymentIntent']>(),
   };
   let base: string, methodEntityId: string, cur: string;
   let channel: { id: string; defaultCurrencyCode: string; availableCurrencyCodes: string[] };
@@ -52,6 +53,13 @@ describe('the till’s Stripe Terminal routes', () => {
   const noStripe = () => { for (const mock of Object.values(fake)) expect(mock).not.toHaveBeenCalled(); };
   const action = (status: string, payment_intent: string) => ({ ...reader,
     action: { type: 'process_payment_intent', status, process_payment_intent: { payment_intent } } });
+  function mockIntent(overrides: Partial<StripePaymentIntent> = {}) {
+    intent = { object: 'payment_intent', id: 'pi_route1', status: 'requires_payment_method', amount: 1500, currency: cur.toLowerCase(),
+      amount_capturable: 0, amount_received: 0, metadata: { tally_client_payment_id: randomUUID() }, ...overrides };
+    fake.retrievePaymentIntent.mockImplementation(async () => intent);
+  }
+  const ask = (path: string, overrides = {}) => post(path, { methodId, readerId: 'tmr_A1', paymentIntentId: 'pi_route1',
+    clientPaymentId: intent.metadata.tally_client_payment_id, ...overrides });
 
   beforeAll(async () => {
     await environment.init();
@@ -67,6 +75,8 @@ describe('the till’s Stripe Terminal routes', () => {
   beforeEach(() => {
     for (const mock of Object.values(fake)) mock.mockReset();
     service.moneyPrecision = () => 2;
+    service.pollDelayMs = 0;
+    fake.cancelPaymentIntent.mockImplementation(async () => ({ ...intent, status: 'canceled' }));
     fake.retrieveReader.mockResolvedValue(reader);
     fake.processPaymentIntent.mockResolvedValue(reader);
     fake.createPaymentIntent.mockImplementation(async ({ amount, currency, metadata }) => {
@@ -248,5 +258,146 @@ describe('the till’s Stripe Terminal routes', () => {
         expect(result.text).not.toContain('sk_');
       }
     } finally { service.clientFor = clientFor; }
+  });
+
+  it('rejects a malformed status or cancel without calling Stripe', async () => {
+    mockIntent();
+    for (const route of ['status', 'cancel']) {
+      for (const overrides of [{ extra: true }, { paymentIntentId: undefined }, { paymentIntentId: 'ch_1' }, { readerId: 'rdr_1' }]) {
+        expect(await ask(route, overrides)).toMatchObject({ status: 400, body: { code: 'invalid_payload' } });
+      }
+    }
+    noStripe();
+  });
+
+  it('refuses a reader at another location', async () => {
+    mockIntent();
+    fake.retrieveReader.mockResolvedValue({ ...action('in_progress', 'pi_route1'), location: 'tml_other' });
+    const refused = { status: 404, body: { code: 'unknown_reader' } };
+    expect(await post('collect', { ...leg(), clientPaymentId: intent.metadata.tally_client_payment_id })).toMatchObject(refused);
+    expect(await ask('status')).toMatchObject(refused);
+    expect(await ask('cancel')).toMatchObject(refused);
+    expect(fake.processPaymentIntent).not.toHaveBeenCalled();
+    expect(fake.cancelReaderAction).not.toHaveBeenCalled();
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("never reads out or cancels another leg's PaymentIntent", async () => {
+    mockIntent();
+    for (const route of ['status', 'cancel']) {
+      const refused = { status: 404, body: { code: 'unknown_payment' } };
+      expect(await ask(route, { clientPaymentId: randomUUID() })).toMatchObject(refused);
+      fake.retrievePaymentIntent.mockRejectedValueOnce(new StripeRequestError('No such payment_intent', 404, 'resource_missing', false));
+      expect(await ask(route)).toMatchObject(refused);
+    }
+    expect(fake.retrieveReader).not.toHaveBeenCalled();
+    expect(fake.cancelReaderAction).not.toHaveBeenCalled();
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('reports an approved card with its brand and last 4', async () => {
+    mockIntent({ status: 'requires_capture', amount_capturable: 1250,
+      latest_charge: { payment_method_details: { card_present: { brand: 'visa', last4: '4242' } } } });
+    const { status, body } = await ask('status');
+    expect({ status, body }).toEqual({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'authorized', amountMinor: 1250,
+      currency: cur, brand: 'visa', last4: '4242' } });
+    intent.latest_charge = 'ch_1';
+    expect(await ask('status')).toMatchObject({ status: 200, body: { ...body, brand: null, last4: null } });
+    expect(fake.retrieveReader).not.toHaveBeenCalled();
+  });
+
+  it('reports a decline, and a retry in progress as pending', async () => {
+    mockIntent();
+    const failed = action('failed', 'pi_route1');
+    fake.retrieveReader.mockResolvedValueOnce({ ...failed, action: { ...failed.action, failure_code: 'card_declined' } });
+    intent.last_payment_error = { code: 'card_declined', decline_code: 'insufficient_funds' };
+    expect(await ask('status')).toMatchObject({ status: 200, body: { state: 'declined', failureReason: 'card_declined' } });
+    expect(await ask('status')).toMatchObject({ status: 200, body: { state: 'declined', failureReason: 'insufficient_funds' } });
+    fake.retrieveReader.mockResolvedValueOnce(action('in_progress', 'pi_route1'));
+    expect(await ask('status')).toMatchObject({ status: 200, body: { ...pending, amountMinor: intent.amount, currency: cur } });
+    intent.last_payment_error = null;
+    expect(await ask('status')).toMatchObject({ status: 200, body: { ...pending, amountMinor: intent.amount, currency: cur } });
+  });
+
+  it('reports captured, cancelled and processing PaymentIntents without the reader', async () => {
+    mockIntent({ status: 'succeeded', amount_received: 1250 });
+    expect(await ask('status')).toMatchObject({ status: 200, body: { state: 'captured', amountMinor: 1250, currency: cur } });
+    for (const [status, state] of [['canceled', 'cancelled'], ['processing', 'pending']]) {
+      intent.status = status;
+      expect(await ask('status')).toMatchObject({ status: 200, body: { state, amountMinor: intent.amount, currency: cur } });
+    }
+    expect(fake.retrieveReader).not.toHaveBeenCalled();
+  });
+
+  it('stops the reader, then cancels the PaymentIntent', async () => {
+    mockIntent();
+    fake.retrieveReader.mockResolvedValue(action('in_progress', 'pi_route1'));
+    fake.cancelReaderAction.mockResolvedValue(reader);
+    const { status, body } = await ask('cancel');
+    expect({ status, body }).toEqual({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
+    expect(fake.cancelReaderAction.mock.calls).toEqual([['tmr_A1']]);
+    expect(fake.cancelPaymentIntent.mock.calls).toEqual([['pi_route1', expect.stringMatching(/^tally-cancel-pi_route1-[0-9a-f-]{36}$/)]]);
+    expect(fake.cancelReaderAction.mock.invocationCallOrder[0]).toBeLessThan(fake.cancelPaymentIntent.mock.invocationCallOrder[0]);
+    expect(await ask('cancel')).toMatchObject({ status, body });
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(2);
+    expect(fake.cancelPaymentIntent.mock.calls[1][1]).not.toBe(fake.cancelPaymentIntent.mock.calls[0][1]);
+  });
+
+  it('waits out an authorisation before cancelling, and asks for a retry if it does not end', async () => {
+    mockIntent();
+    const working = action('in_progress', 'pi_route1');
+    fake.cancelReaderAction.mockRejectedValue(new StripeRequestError('busy', 400, 'terminal_reader_busy', false));
+    fake.retrieveReader.mockResolvedValueOnce(working).mockResolvedValueOnce(working).mockResolvedValueOnce(working).mockResolvedValueOnce(reader);
+    expect(await ask('cancel')).toMatchObject({ status: 200, body: { state: 'cancelled' } });
+    expect(fake.retrieveReader).toHaveBeenCalledTimes(4);
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+    expect(fake.retrieveReader.mock.invocationCallOrder[3]).toBeLessThan(fake.cancelPaymentIntent.mock.invocationCallOrder[0]);
+    fake.retrieveReader.mockClear().mockResolvedValue(working);
+    fake.cancelPaymentIntent.mockClear();
+    expect(await ask('cancel')).toMatchObject({ status: 503, body: { code: 'stripe_uncertain', retryable: true, paymentIntentId: 'pi_route1' } });
+    expect(fake.retrieveReader).toHaveBeenCalledTimes(1 + 5);
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("releases an approved card's hold", async () => {
+    mockIntent({ status: 'requires_capture', amount_capturable: 1250 });
+    expect(await ask('cancel')).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+    expect(fake.cancelReaderAction).not.toHaveBeenCalled();
+  });
+
+  it('does not cancel a captured or already cancelled payment', async () => {
+    mockIntent({ status: 'succeeded' });
+    expect(await ask('cancel')).toMatchObject({ status: 409, body: { code: 'already_captured' } });
+    intent.status = 'canceled';
+    expect(await ask('cancel')).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
+    expect(fake.retrieveReader).not.toHaveBeenCalled();
+    expect(fake.cancelReaderAction).not.toHaveBeenCalled();
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("lets Stripe's state decide when the cancel fails", async () => {
+    mockIntent();
+    const unexpected = new StripeRequestError('unexpected', 400, 'payment_intent_unexpected_state', false);
+    for (const [error, reread, expected] of [
+      [unexpected, 'canceled', { status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } }],
+      [unexpected, 'succeeded', { status: 409, body: { code: 'already_captured' } }],
+      [new StripeRequestError('lost', undefined, undefined, true), 'requires_payment_method',
+        { status: 503, body: { code: 'stripe_uncertain', retryable: true, paymentIntentId: 'pi_route1' } }],
+      [new StripeRequestError('invalid', 400, 'parameter_invalid', false), 'requires_payment_method',
+        { status: 502, body: { code: 'stripe_refused', stripeCode: 'parameter_invalid' } }],
+    ] as const) {
+      fake.cancelPaymentIntent.mockRejectedValueOnce(error);
+      fake.retrievePaymentIntent.mockResolvedValueOnce(intent).mockResolvedValueOnce({ ...intent, status: reread });
+      expect(await ask('cancel')).toMatchObject(expected);
+    }
+  });
+
+  it('leaves a reader busy with another payment alone', async () => {
+    mockIntent();
+    fake.retrieveReader.mockResolvedValue(action('in_progress', 'pi_other'));
+    expect(await ask('cancel')).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
+    expect(fake.cancelReaderAction).not.toHaveBeenCalled();
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
   });
 });
