@@ -81,6 +81,18 @@ describe('the till catalogue join', () => {
     it('falls back to Mugs before the collections read lands', () => {
       expect(catalogueJoin([product], traits, null)({ productId, variantId: variantB })).toEqual({ category: mugs });
     });
+
+    it("keeps the product's first brand when the sold variant's collection names the category", () => {
+      const join = catalogueJoin([{ ...product, brands: [tally] }], { ...traits, getBrands: p => p.brands },
+        [collection(mugs, variantA), collection(gifts, variantB)]);
+      expect(join({ productId, variantId: variantB })).toStrictEqual({ category: gifts, brand: tally });
+      expect(join({ productId, variantId: variantA })).toStrictEqual({ category: mugs, brand: tally });
+    });
+
+    it('falls back to Mugs when the landed collections carry no variant ids', () => {
+      const collections = [mugs, gifts].map(category => ({ ...category, featuredAsset: null, isPrivate: false }));
+      expect(catalogueJoin([product], traits, collections)({ productId, variantId: variantB })).toEqual({ category: mugs });
+    });
   });
 
   it('groups net sales by first collection, combines uncategorised lines and leaves the rows unchanged by refunds', () => {
