@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { HistoryEntryType } from '@vendure/common/lib/generated-types';
 import { EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { In, Like } from 'typeorm';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
 import { loggerCtx } from './errors';
 import { isTallyStripePayment } from './stripe-marker';
@@ -181,8 +182,12 @@ export class PendingRefundReconciler {
   async reconcileDue(maxPayments: number): Promise<{ payments: number }> {
     const allMethods = await this.connection.rawConnection.getRepository(PaymentMethod).find({ relations: ['channels'] });
     const methods = allMethods.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
+    if (!methods.length) return { payments: 0 };
     const pending = (await this.connection.rawConnection.getRepository(Refund).find({
-      where: { state: 'Pending' }, relations: ['payment', 'payment.order', 'payment.order.channels'],
+      where: [
+        { state: 'Pending', payment: { method: In(methods.map(method => method.code)) } },
+        { state: 'Pending', payment: { transactionId: Like('pi\\_%') } },
+      ], relations: ['payment', 'payment.order', 'payment.order.channels'],
     })).filter(({ payment }) => payment?.order && (methods.some(method => method.code === payment.method) ||
       (!allMethods.some(method => method.code === payment.method) && isTallyStripePayment(payment))));
     const lastCheck = (refund: Refund) => Math.max(...[refund.metadata?.tallyCheckedAt, refund.metadata?.tallyAttemptedAt].map(Date.parse).filter(Number.isFinite));
