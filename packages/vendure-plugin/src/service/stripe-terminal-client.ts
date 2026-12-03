@@ -23,7 +23,7 @@ export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: R
   Promise<{ status: number; json(): Promise<unknown> }>;
 
 export class StripeRequestError extends Error {
-  constructor(message: string, readonly status: number | undefined, readonly code: string | undefined, readonly uncertain: boolean) {
+  constructor(message: string, readonly status: number | undefined, readonly code: string | undefined, readonly uncertain: boolean, readonly type?: string) {
     super(message);
   }
 }
@@ -111,8 +111,9 @@ export class StripeTerminalClient {
       }
       throw new StripeRequestError(`Stripe answered ${status} with an unexpected body`, status, undefined, true);
     }
-    const body = await response.json().catch(() => undefined) as { error?: { message?: string; code?: string } } | undefined;
+    const body = await response.json().catch(() => undefined) as { error?: { message?: string; code?: string; type?: string } } | undefined;
     throw new StripeRequestError(typeof body?.error?.message === 'string' ? redact(body.error.message) : `Stripe answered ${status}`, status,
-      typeof body?.error?.code === 'string' ? redact(body.error.code) : undefined, status === 409 || status === 429 || status >= 500 || body?.error?.code === 'terminal_reader_timeout');
+      typeof body?.error?.code === 'string' ? redact(body.error.code) : undefined, status === 409 || status === 429 || status >= 500 || body?.error?.code === 'terminal_reader_timeout',
+      typeof body?.error?.type === 'string' ? body.error.type : undefined);
   }
 }
