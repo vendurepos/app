@@ -5,7 +5,7 @@ import {
   StockLocationService, StockMovementService, Surcharge, TaxCategory, TaxRate, TaxRateService, TransactionalConnection, ZoneService,
   idsAreEqual, isGraphQlErrorResult, manualFulfillmentHandler, normalizeEmailAddress,
 } from '@vendure/core';
-import type { CurrencyCode } from '@vendure/core';
+import type { CurrencyCode, Payment } from '@vendure/core';
 import { In, IsNull } from 'typeorm';
 import { tallyPosTaxExempt } from '../config/permissions';
 import {
@@ -21,7 +21,7 @@ import { payloadShapeErrors } from '../vendored/payload-shape';
 import { ratePpmFromPercent } from '../vendored/tax-exact';
 import {
   IN_STORE_COLLECTION, CUSTOMER_LOCK_NAMESPACE, ORDER_CREATE_VERSIONS, TALLY_CUSTOM_ITEM_SKU, TALLY_DISCOUNT_SKU, TALLY_FEE_SKU,
-  TALLY_NO_TAX_CATEGORY, TALLY_CASH_ROUNDING_SKU, TALLY_ROUNDING_SKU, TAX_EXEMPT_SUPPORT, WALK_IN_EMAIL, SHOP_CANCEL_REASON,
+  TALLY_NO_TAX_CATEGORY, TALLY_CASH_ROUNDING_SKU, TALLY_ROUNDING_SKU, TALLY_STRIPE_TERMINAL_HANDLER_CODE, TAX_EXEMPT_SUPPORT, WALK_IN_EMAIL, SHOP_CANCEL_REASON,
 } from './constants';
 import { cashRoundingPayloadErrors, cashRoundingRefusal, cashRoundingSum, cashRoundingUnexplained, withoutCashRounding } from './cash-rounding';
 import { classify } from './classification';
@@ -34,7 +34,7 @@ import {
   transientKind, unwrap,
 } from './errors';
 import { PaymentMethodsService, handlerLabel } from './payment-methods.service';
-import type { MethodFallback } from './payment-methods.service';
+import type { MethodFallback, TenderPayment } from './payment-methods.service';
 import { StoreSetupService } from './store-setup.service';
 import { strictShapeErrors } from './strict-shape';
 import { isTallyStripePayment } from './stripe-marker';
@@ -64,8 +64,10 @@ type SessionUnknown = Extract<CommandWarning, { code: 'register_session_unknown'
 export type CashRoundingUnexplained = { code: 'cash_rounding_unexplained'; paymentId: string; minor: number; maxMinor: number };
 type Unexplained = Omit<CashRoundingUnexplained, 'code'> & { sumMinor: number; lowMinor: number; highMinor: number };
 
+type PaymentCaptureWarning = { clientPaymentId: string; paymentIntentId: string } & (
+  { code: 'payment_capture_uncertain' } | { code: 'payment_capture_failed'; holdReleased: boolean });
 export type OrderCreateResult = Omit<CommandResult, 'warnings'>
-  & { warnings?: Array<CommandWarning | CustomerIgnored | FiguresMismatch | SessionUnknown | MethodFallback | CashRoundingUnexplained>;
+  & { warnings?: Array<CommandWarning | CustomerIgnored | FiguresMismatch | SessionUnknown | MethodFallback | PaymentCaptureWarning | CashRoundingUnexplained>;
     /** @deprecated see TotalWarning. */
     totalWarnings?: TotalWarning[] };
 
@@ -196,15 +198,16 @@ export class OrderCreateService {
         if (recorded) throw new Rerun();
         // 6. The stored and unstored checks: nothing of the sale is written, no event fires.
         const codes: string[] = []; // 3.2a: each payment's resolved method code, filled by the checks.
+        const stripe: Array<PaymentMethod | undefined> = [];
         const unexplained: Unexplained[] = []; // TallyUI ADR-094: filled by the checks, from the same resolve.
-        const refusal = await this.deterministicRefusal(txCtx, command, codes, unexplained);
+        const refusal = await this.deterministicRefusal(txCtx, command, codes, stripe, unexplained);
         if (refusal) {
           await this.runTestHook('beforeStoringRejection', command.id);
           await this.connection.getRepository(txCtx, TallyCommand).update(command.id, { status: 'rejected', result: { ...refusal } });
           return { result: refusal };
         }
         // 7. The recipe.
-        return await this.runSale(txCtx, command, codes, unexplained);
+        return await this.runSale(txCtx, command, codes, stripe, unexplained);
       });
     } catch (error) {
       // A collision after the recipe's first event: everything rolled back (its events with it), so start again.
@@ -240,10 +243,10 @@ export class OrderCreateService {
    * then dropped), a clientOrderId collision starts the command again, and a plugin bug with part of
    * the sale written is kept for an admin (needs_admin).
    */
-  private async runSale(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, codes: string[], unexplained: Unexplained[]): Promise<SaleOutcome> {
+  private async runSale(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, codes: string[], stripe: Array<PaymentMethod | undefined>, unexplained: Unexplained[]): Promise<SaleOutcome> {
     const progress: SaleProgress = { topUps: [] };
     try {
-      return await this.recipe(ctx, command, progress, codes, unexplained);
+      return await this.recipe(ctx, command, progress, codes, stripe, unexplained);
     } catch (error) {
       if (error instanceof TransientCommandError || error instanceof RepairStoreSetup || error instanceof SetupRefusal) throw error;
       const verdict = classify(error, this.clientOrderIdIndex());
@@ -455,7 +458,7 @@ export class OrderCreateService {
    * (currency, configuration, order limits) rolls the claim back unstored; the state-dependent per-sale
    * facts (unknown_variant, underpaid) are stored on the claim. The recipe keeps the checks for races.
    */
-  private async deterministicRefusal(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, codes: string[], unexplained: Unexplained[]) {
+  private async deterministicRefusal(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, codes: string[], stripe: Array<PaymentMethod | undefined>, unexplained: Unexplained[]) {
     const { lines, payments, totalMinor, currency } = command.payload;
     // TallyUI #219: store-wide setup is never stored; the caller rolls the claim back (SetupRefusal).
     if (!ctx.channel.availableCurrencyCodes.includes(currency as CurrencyCode)) {
@@ -473,6 +476,11 @@ export class OrderCreateService {
     // 3.2a R4: Vendure would pick either of two enabled methods coded tally-pos, as misconfigured as tally-pos disabled.
     const resolved = await this.tenderMethods.resolve(ctx, payments);
     if (resolved.shared.has(TALLY_PAYMENT_METHOD_CODE)) throw new SetupRefusal(storeConfiguration(command.id));
+    for (const [index, method] of (await this.tenderMethods.stripeLegs(ctx, payments)).entries()) {
+      if (method === 'unusable') throw new SetupRefusal(refuse(command.id, 'store_configuration',
+        `payments[${index}].methodId: ${resolved.codes[index]} names a Stripe Terminal payment method that is disabled or shares its code with another enabled payment method in this channel; keep exactly one enabled payment method with this code`));
+      stripe.push(method);
+    }
     codes.push(...resolved.codes);
     // TallyUI ADR-094: the cash rounding against the channel's own rounding methods (store configuration: unstored).
     const cash = cashRoundingRefusal(command.payload, resolved.codes, resolved.listed);
@@ -520,6 +528,21 @@ export class OrderCreateService {
         return refuse(command.id, 'invalid_payload', `customer.${field}.country: country_unknown: no country "${address.country}" in this store`,
           { reason: 'country_unknown', path: `customer.${field}.country` });
       }
+    }
+    let remaining = totalMinor;
+    for (const [index, payment] of payments.entries()) {
+      const amount = Math.min(payment.amountMinor, remaining);
+      remaining -= amount;
+      const method = stripe[index];
+      if (!method) continue;
+      const data = { path: `payments[${index}]`, clientPaymentId: payment.clientPaymentId };
+      if (!amount) return refuse(command.id, 'payment_unverified', `${data.path}: the payments before this Stripe Terminal payment cover the total, so its PaymentIntent would not be captured`, data);
+      const handler = this.config.paymentOptions.paymentMethodHandlers.find(handler => handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
+      if (!handler) throw new SetupRefusal(storeConfiguration(command.id));
+      const answer = await handler.createPayment(ctx, { currencyCode: currency } as Order, amount, method.handler.args, { tender: payment }, method);
+      if (answer.state === 'Authorized' || answer.state === 'Settled') continue;
+      if (answer.state === 'Error') throw new TransientCommandError(command.id, 'unclassified', new Error(answer.errorMessage));
+      return refuse(command.id, 'payment_unverified', answer.errorMessage!.replace(/^payment_unverified: /, ''), data);
     }
     return undefined;
   }
@@ -626,7 +649,7 @@ export class OrderCreateService {
 
   // The S1 recipe (docs/spikes/s1-order-recipe.md). Its money and tax logic is unchanged; VP1 adds
   // the refused-PaymentSettled mapping, id decoding and the live-shipping-method lookup.
-  private async recipe(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, progress: SaleProgress, codes: string[], unexplained: Unexplained[]): Promise<SaleOutcome> {
+  private async recipe(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, progress: SaleProgress, codes: string[], stripe: Array<PaymentMethod | undefined>, unexplained: Unexplained[]): Promise<SaleOutcome> {
     const payload = command.payload;
     const exempt = (payload as { taxExempt?: unknown }).taxExempt === true;
     // ADR 0002 "Customer": a customerId unknown here is treated as absent, with a warning.
@@ -944,28 +967,33 @@ export class OrderCreateService {
     let remaining = payload.totalMinor;
     // 3.2a R3: a method disabled or ineligible since the till listed it falls back to tally-pos, decided before createPayment.
     const fallbacks: MethodFallback[] = [];
+    const authorized: Array<{ payment: Payment; tender: TenderPayment }> = [];
     const reasons = await this.tenderMethods.fallbacks(ctx, order, codes);
     for (const [index, tender] of payload.payments.entries()) {
       if (remaining === 0) break;
       const amount = Math.min(tender.amountMinor, remaining);
-      const reason = reasons.get(codes[index]);
+      const reason = stripe[index] ? undefined : reasons.get(codes[index]);
       if (reason) fallbacks.push({ code: 'payment_method_fallback', clientPaymentId: tender.clientPaymentId, methodId: codes[index], reason });
       const method = reason ? TALLY_PAYMENT_METHOD_CODE : codes[index];
       const payment = unwrap(await this.payments.createPayment(ctx, order, amount, method, { tender }));
       // N1: the payload covers the total (pre-claim), so any Tally payment not Settled is the store's
       // configuration (a replaced handler, a missing route mark), never underpaid.
-      if (payment.state !== 'Settled') throw new StoreConfigurationRefusal();
+      if (stripe[index]) {
+        if (payment.state === 'Authorized') authorized.push({ payment, tender });
+        else if (payment.state !== 'Settled') throw new BusinessRejection('payment_unverified', payment.errorMessage ?? `Stripe Terminal payment ${tender.clientPaymentId} was not verified`);
+      } else if (payment.state !== 'Settled') throw new StoreConfigurationRefusal();
       remaining -= amount;
     }
     order = await this.orders.findOne(ctx, order.id) ?? pluginBug(`Order ${order.id} vanished inside its own transaction`);
     progress.order = order;
     await this.testObserver?.('payments', ctx, order);
-    if (order.state !== 'PaymentSettled') {
-      const settled = await this.orders.transitionToState(ctx, order.id, 'PaymentSettled');
+    const target = authorized.length ? 'PaymentAuthorized' : 'PaymentSettled';
+    if (order.state !== target) {
+      const settled = await this.orders.transitionToState(ctx, order.id, target);
       // ADR 0002 §2: `underpaid` only when the payments really are below the bridged total.
       if (isGraphQlErrorResult(settled)) {
         const paidMinor = (await this.orders.getOrderPayments(ctx, order.id))
-          .filter(payment => payment.state === 'Settled').reduce((sum, payment) => sum + payment.amount, 0);
+          .filter(payment => payment.state === 'Settled' || (target === 'PaymentAuthorized' && payment.state === 'Authorized')).reduce((sum, payment) => sum + payment.amount, 0);
         if (paidMinor < order.totalWithTax) {
           throw new BusinessRejection('underpaid', `Payments of ${paidMinor} are below the total of ${order.totalWithTax}`);
         }
@@ -1003,14 +1031,26 @@ export class OrderCreateService {
       + unexplained.map(({ sumMinor, paymentId, lowMinor, highMinor }) => `${sumMinor} at payment ${paymentId}, outside the allowed ${lowMinor} to ${highMinor}`).join('; ')
       + ". Check this sale's payments before relying on its total." });
 
-    const fulfillment = unwrap(await this.orders.createFulfillment(ctx, {
-      lines: order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity })),
-      handler: {
-        code: manualFulfillmentHandler.code,
-        arguments: [{ name: 'method', value: IN_STORE_COLLECTION }, { name: 'trackingCode', value: '' }],
-      },
-    }));
-    unwrap(await this.orders.transitionFulfillmentToState(ctx, fulfillment.id, 'Delivered'));
+    const captures: PaymentCaptureWarning[] = [];
+    for (const { payment, tender } of authorized) {
+      const settled = unwrap(await this.payments.settlePayment(ctx, payment.id));
+      if (settled.state === 'Settled') continue;
+      const refs = { clientPaymentId: tender.clientPaymentId, paymentIntentId: payment.transactionId };
+      captures.push(settled.state === 'Authorized' ? { code: 'payment_capture_uncertain', ...refs }
+        : { code: 'payment_capture_failed', ...refs, holdReleased: settled.metadata?.stripeHold === 'released' });
+    }
+    if (!captures.length) {
+      order = await this.orders.findOne(ctx, order.id) ?? pluginBug(`Order ${order.id} vanished inside its own transaction`);
+      if (order.state !== 'PaymentSettled') order = unwrap(await this.orders.transitionToState(ctx, order.id, 'PaymentSettled'));
+      const fulfillment = unwrap(await this.orders.createFulfillment(ctx, {
+        lines: order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity })),
+        handler: {
+          code: manualFulfillmentHandler.code,
+          arguments: [{ name: 'method', value: IN_STORE_COLLECTION }, { name: 'trackingCode', value: '' }],
+        },
+      }));
+      unwrap(await this.orders.transitionFulfillmentToState(ctx, fulfillment.id, 'Delivered'));
+    }
     // The take-back is the one compensating write (the amendment). It runs in a savepoint of its own:
     // if it fails, the sale stays committed, the claim stays as needs_admin, and an admin resolves it.
     let compensation: { error: unknown } | undefined;
@@ -1026,7 +1066,7 @@ export class OrderCreateService {
     const warnings: NonNullable<OrderCreateResult['warnings']> = [
       ...stockWarnings, ...ignored, ...figureWarnings,
       ...totalWarnings,
-      ...fallbacks,
+      ...fallbacks, ...captures,
       ...wireEntries.map(entry => ({ code: 'cash_rounding_unexplained' as const, ...entry })),
     ];
     if (command.version >= 3 && payload.sessionId !== undefined) {

@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Channel, ConfigService, CurrencyCode, Logger, Order, Payment, PaymentMethod, RequestContext } from '@vendure/core';
 import type { Injector } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { expect, it, vi } from 'vitest';
 import { markTallyRoute, withTallyRefund } from '../src/config/strategies';
-import { createStripeTerminalHandler, type StripeTerminalDeps } from '../src/config/stripe-terminal-handler';
+import { createStripeTerminalHandler, tallyStripeTerminalHandler, type StripeTerminalDeps } from '../src/config/stripe-terminal-handler';
+import { TallyPosPlugin } from '../src/plugin';
+import { pluginTestConfig } from './env';
 import { ConvergenceAbortError } from '../src/service/pending-refund-reconciler';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient, type FetchLike, type StripePaymentIntent } from '../src/service/stripe-terminal-client';
 
@@ -710,11 +710,14 @@ it('the client refuses a secret key with nothing or whitespace after the prefix'
   }
 });
 
-it('the plugin does not register the handler', () => {
-  for (const file of ['../src/plugin.ts', '../src/index.ts']) {
-    const text = readFileSync(join(__dirname, file), 'utf8');
-    expect(text).not.toContain('stripe-terminal');
-    expect(text).not.toContain('StripeTerminal');
+it("the plugin registers the Stripe Terminal handler once, keeping a store's own", () => {
+  const configure = Reflect.getMetadata('configuration', TallyPosPlugin);
+  for (const own of [undefined, createStripeTerminalHandler()]) {
+    const config = pluginTestConfig({ paymentOptions: { paymentMethodHandlers: own ? [own] : [] } });
+    configure(config);
+    const handlers = config.paymentOptions.paymentMethodHandlers.filter(handler => handler.code === 'tally-stripe-terminal');
+    expect(handlers).toHaveLength(1);
+    expect(handlers[0]).toBe(own ?? tallyStripeTerminalHandler);
   }
 });
 

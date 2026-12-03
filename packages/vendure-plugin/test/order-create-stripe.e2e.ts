@@ -1,0 +1,257 @@
+import { randomUUID } from 'node:crypto';
+import { Order, TransactionalConnection } from '@vendure/core';
+import { parse } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TallyCommand } from '../src';
+import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import type { OrderCreateResult } from '../src/service/order-create.service';
+import type { TenderPayment } from '../src/service/payment-methods.service';
+import { isTallyStripePayment } from '../src/service/stripe-marker';
+import { StripeRequestError, type StripePaymentIntent, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
+import { createPluginTestEnvironment } from './env';
+import { orderCommand } from './payloads';
+
+describe('order.create on Stripe Terminal tenders', () => {
+  const code = 'stripe-terminal';
+  const intents = new Map<string, StripePaymentIntent>();
+  const fake = {
+    retrievePaymentIntent: vi.fn(async (id: string) => intents.get(id)!),
+    capturePaymentIntent: vi.fn(async (id: string, amount: number, _key: string) =>
+      Object.assign(intents.get(id)!, { status: 'succeeded', amount_received: amount, amount_capturable: 0 })),
+    cancelPaymentIntent: vi.fn(async (id: string) => Object.assign(intents.get(id)!, { status: 'canceled', amount_capturable: 0 })),
+  };
+  const clientFor = vi.fn(() => fake as unknown as StripeTerminalClient);
+  const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [createStripeTerminalHandler({ clientFor })] } });
+  const { server, adminClient, variantIds, decode } = environment;
+  let connection: TransactionalConnection;
+  let base: string;
+  let seller: Record<string, string>;
+  let methodId: string;
+
+  async function createMethod(handler = 'tally-stripe-terminal') {
+    const { createPaymentMethod } = await adminClient.query<{ createPaymentMethod: { id: string } }>(parse(`mutation Create($input: CreatePaymentMethodInput!) {
+      createPaymentMethod(input: $input) { id }
+    }`), { input: { code, enabled: true, checker: { code: 'tally-pos', arguments: [] }, handler: { code: handler,
+      arguments: handler === 'tally-pos' ? [] : [{ name: 'secretKey', value: 'sk_test_order' }, { name: 'locationId', value: 'tml_test' }] },
+      translations: [{ languageCode: 'en', name: 'Reader', description: '' }] } });
+    return createPaymentMethod.id;
+  }
+  async function removeMethod(id: string) {
+    const { deletePaymentMethod } = await adminClient.query(parse('mutation Delete($id: ID!) { deletePaymentMethod(id: $id, force: true) { result } }'), { id });
+    expect(deletePaymentMethod.result).toBe('DELETED');
+  }
+  const enable = (enabled: boolean) => adminClient.query(parse(`mutation Update($input: UpdatePaymentMethodInput!) {
+    updatePaymentMethod(input: $input) { id }
+  }`), { input: { id: methodId, enabled } });
+  async function tokenWith(permissions: string[]) {
+    const { activeChannel } = await adminClient.query<{ activeChannel: { id: string } }>(parse('query { activeChannel { id } }'));
+    const { createRole } = await adminClient.query<{ createRole: { id: string } }>(parse(`mutation Role($input: CreateRoleInput!) {
+      createRole(input: $input) { id }
+    }`), { input: { code: `sell-${randomUUID()}`, description: 'Till sale test', permissions, channelIds: [activeChannel.id] } });
+    const emailAddress = `${randomUUID()}@till.example`;
+    await adminClient.query(parse('mutation Admin($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }'),
+      { input: { firstName: 'Till', lastName: 'Seller', emailAddress, password: 'till-password', roleIds: [createRole.id] } });
+    const response = await fetch(`${base}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: `mutation { login(username: "${emailAddress}", password: "till-password") {
+        ... on CurrentUser { id } ... on ErrorResult { errorCode } } }` }) });
+    expect((await response.json()).data.login).toMatchObject({ id: expect.any(String) });
+    const token = response.headers.get('vendure-auth-token');
+    expect(token).toBeTruthy();
+    return { Authorization: `Bearer ${token}` };
+  }
+  beforeAll(async () => {
+    await environment.init();
+    methodId = await createMethod();
+    await adminClient.query(parse(`mutation Stock($input: [UpdateProductVariantInput!]!) { updateProductVariants(input: $input) { id } }`),
+      { input: [{ id: variantIds.mug[0], stockOnHand: 1000 }] });
+    connection = server.app.get(TransactionalConnection);
+    base = await server.app.getUrl();
+    seller = await tokenWith(['TallyPosSell']);
+  });
+  afterAll(() => server.destroy());
+  beforeEach(() => { intents.clear(); vi.clearAllMocks(); });
+
+  function sale(...payments: TenderPayment[]) {
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]);
+    return { ...command, version: 10, payload: { ...command.payload, payments } };
+  }
+  function card(amountMinor = 1000) {
+    const clientPaymentId = orderCommand([]).id;
+    const reference = `pi_${randomUUID().replaceAll('-', '')}`;
+    intents.set(reference, { object: 'payment_intent', id: reference, status: 'requires_capture', amount: amountMinor,
+      amount_capturable: amountMinor, amount_received: 0, currency: 'eur', metadata: { tally_client_payment_id: clientPaymentId },
+      latest_charge: { payment_method_details: { card_present: { brand: 'visa', last4: '4242' } } } });
+    return { method: 'external' as const, methodId: code, clientPaymentId, amountMinor, reference };
+  }
+  const cash = (amountMinor: number): TenderPayment => ({ method: 'cash', clientPaymentId: orderCommand([]).id, amountMinor });
+  async function request(command: ReturnType<typeof sale>) {
+    return fetch(`${base}/tally/v1/commands`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Tally-Protocol': '1', ...seller },
+      body: JSON.stringify({ commands: [command] }) });
+  }
+  async function post(command: ReturnType<typeof sale>): Promise<OrderCreateResult> {
+    const response = await request(command);
+    expect(response.status).toBe(200);
+    return (await response.json()).results[0];
+  }
+  const stored = (id: string) => connection.rawConnection.getRepository(TallyCommand).findOneBy({ id });
+  const orderOf = (result: OrderCreateResult) => connection.rawConnection.getRepository(Order).findOneOrFail({
+    where: { id: decode(result.serverRefs!.orderId) }, relations: ['payments', 'fulfillments'],
+  });
+  async function transient(command: ReturnType<typeof sale>) {
+    const response = await request(command);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: 'transient', id: command.id });
+    expect(await stored(command.id)).toBeNull();
+  }
+  const uncertain = () => new StripeRequestError('connection lost', undefined, undefined, true);
+
+  it('(c1) captures a reader authorization and delivers the sale', async () => {
+    const leg = card();
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    expect(result).not.toHaveProperty('warnings');
+    expect(fake.capturePaymentIntent.mock.calls).toEqual([[leg.reference, leg.amountMinor, `tally-capture-${leg.reference}`]]);
+    const order = await orderOf(result);
+    expect(order.state).toBe('Delivered');
+    expect(order.payments).toMatchObject([{ method: code, state: 'Settled', transactionId: leg.reference,
+      metadata: { stripe: { paymentIntentId: leg.reference }, tender: { reference: leg.reference } } }]);
+    expect(isTallyStripePayment(order.payments[0])).toBe(true);
+  });
+
+  it('(c2) settles cash first and captures only the Stripe leg', async () => {
+    const leg = card(650);
+    const result = await post(sale(cash(350), leg));
+    expect(result.status).toBe('applied');
+    const order = await orderOf(result);
+    expect(order.state).toBe('Delivered');
+    expect(order.payments.sort((first, second) => Number(first.id) - Number(second.id))).toMatchObject([
+      { method: 'tally-pos', state: 'Settled', amount: 350 }, { method: code, state: 'Settled', amount: 650 },
+    ]);
+    expect(fake.capturePaymentIntent.mock.calls).toEqual([[leg.reference, 650, `tally-capture-${leg.reference}`]]);
+  });
+
+  it('(c3) keeps cash and unknown-method fallback unchanged without a Stripe method', async () => {
+    await removeMethod(methodId);
+    try {
+      const missing = { ...cash(1000), method: 'external' as const, methodId: 'missing' };
+      for (const leg of [cash(1000), missing]) {
+        const result = await post(sale(leg));
+        expect(result.status).toBe('applied');
+        expect(result.warnings).toEqual(leg === missing ? [{ code: 'payment_method_fallback', clientPaymentId: leg.clientPaymentId,
+          methodId: 'missing', reason: 'unknown' }] : undefined);
+        const order = await orderOf(result);
+        expect(order.state).toBe('Delivered');
+        expect(order.payments).toMatchObject([{ method: 'tally-pos', state: 'Settled' }]);
+      }
+      for (const spy of [clientFor, ...Object.values(fake)]) expect(spy).not.toHaveBeenCalled();
+    } finally { methodId = await createMethod(); }
+  });
+
+  it('(c4) stores rejection of a PaymentIntent already used on another sale', async () => {
+    const leg = card();
+    expect((await post(sale(leg))).status).toBe('applied');
+    const second = sale(leg);
+    const result = await post(second);
+    expect(result).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified' } });
+    expect(await stored(second.id)).toMatchObject({ status: 'rejected' });
+    expect(await post(second)).toEqual(result);
+    expect(fake.capturePaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['wrong amount', { amount_capturable: 999 }], ['wrong currency', { currency: 'usd' }],
+    ['another client payment', { metadata: { tally_client_payment_id: 'another' } }], ['canceled PI', { status: 'canceled' }],
+  ] as const)('(c5) rejects %s without creating an order or capturing', async (_label, change) => {
+    const leg = card();
+    Object.assign(intents.get(leg.reference)!, change);
+    const command = sale(leg);
+    const result = await post(command);
+    expect(result).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified', data: { path: 'payments[0]', clientPaymentId: leg.clientPaymentId } } });
+    expect(result.error!.message).not.toMatch(/^payment_unverified: /);
+    expect(await connection.rawConnection.getRepository(Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } })).toBe(0);
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(c6) replays the applied command without capturing again', async () => {
+    const command = sale(card());
+    const first = await post(command);
+    expect(first.status).toBe('applied');
+    expect(await post(command)).toEqual({ ...first, status: 'duplicate' });
+    expect(fake.capturePaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
+  it('(c7) releases the hold and leaves a refused capture unfulfilled', async () => {
+    const leg = card();
+    fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    expect(result.warnings).toEqual([{ code: 'payment_capture_failed', clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference, holdReleased: true }]);
+    expect(await orderOf(result)).toMatchObject({ state: 'PaymentAuthorized', fulfillments: [], payments: [{ state: 'Error' }] });
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
+  it('(c8) leaves an uncertain capture authorized, unfulfilled and uncanceled', async () => {
+    const leg = card();
+    fake.capturePaymentIntent.mockImplementationOnce(async () => {
+      fake.retrievePaymentIntent.mockRejectedValueOnce(uncertain());
+      throw uncertain();
+    });
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    expect(result.warnings).toEqual([{ code: 'payment_capture_uncertain', clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference }]);
+    expect(await orderOf(result)).toMatchObject({ state: 'PaymentAuthorized', fulfillments: [], payments: [{ state: 'Authorized' }] });
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(c9) delivers an already captured payment without a second capture', async () => {
+    const leg = card();
+    Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_received: leg.amountMinor, amount_capturable: 0 });
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    expect(await orderOf(result)).toMatchObject({ state: 'Delivered', payments: [{ method: code, state: 'Settled' }] });
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it.each(['disabled', 'shared'])('(c10) refuses a %s method until configuration is fixed', async problem => {
+    const command = sale(card());
+    const other = problem === 'shared' ? await createMethod('tally-pos') : undefined;
+    if (!other) await enable(false);
+    try {
+      expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'store_configuration' } });
+      expect(await stored(command.id)).toBeNull();
+      expect(clientFor).not.toHaveBeenCalled();
+    } finally { if (other) await removeMethod(other); else await enable(true); }
+    const result = await post(command);
+    expect(result.status).toBe('applied');
+    expect((await orderOf(result)).payments).toMatchObject([{ method: code, state: 'Settled' }]);
+  });
+
+  it('(c11) stores rejection of a Stripe leg after cash covers the total', async () => {
+    const leg = card();
+    const command = sale(cash(1000), leg);
+    expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified', data: { path: 'payments[1]', clientPaymentId: leg.clientPaymentId } } });
+    expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(c12) leaves an uncertain pre-sale read retryable', async () => {
+    const command = sale(card());
+    fake.retrievePaymentIntent.mockRejectedValueOnce(uncertain());
+    await transient(command);
+    expect((await post(command)).status).toBe('applied');
+  });
+
+  it('(c13) rolls back a verification race, then stores the refusal on resend', async () => {
+    const leg = card();
+    const command = sale(leg);
+    const intent = intents.get(leg.reference)!;
+    fake.retrievePaymentIntent.mockResolvedValueOnce({ ...intent });
+    intent.status = 'canceled';
+    await transient(command);
+    const result = await post(command);
+    expect(result).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified' } });
+    expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    expect(await post(command)).toEqual(result);
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+});

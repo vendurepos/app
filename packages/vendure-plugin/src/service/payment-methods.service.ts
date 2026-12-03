@@ -36,6 +36,15 @@ export class PaymentMethodsService {
     return this.methodsFor(ctx, method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
   }
 
+  async stripeLegs(ctx: RequestContext, payments: TenderPayment[]): Promise<Array<PaymentMethod | 'unusable' | undefined>> {
+    if (!payments.some(payment => payment.methodId !== undefined)) return payments.map(() => undefined);
+    const methods = await this.stripeTerminalMethods(ctx);
+    return payments.map(({ methodId }) => {
+      if (!methods.some(method => method.code === methodId)) return undefined;
+      return methods.shared.has(methodId!) ? 'unusable' : methods.find(method => method.code === methodId && method.enabled) ?? 'unusable';
+    });
+  }
+
   private async methodsFor(ctx: RequestContext, filter: (method: PaymentMethod) => boolean): Promise<TallyMethods> {
     const methods = await this.connection.getRepository(ctx, PaymentMethod).find({
       where: { channels: { id: ctx.channelId } }, relations: ['translations'], order: { id: 'ASC' },
