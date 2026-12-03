@@ -412,7 +412,7 @@ The active channel's POS sales and refunds in a time range, every figure but dis
 
   Refunds are not netted. Rows are sorted by sales, highest first, then by cashier id, the null cashier last.
 
-  And `brands` (vendurepos/app#645), one row per brand with a sold line in the range: `facetValueId` and `name` of the product's value in the public facet coded `brand` (the lowest id when a product has several); `quantity`; `salesMinor`, the products' line basis, so a brand's row is the sum of its products' rows. A product with no brand value counts in no row. Rows are sorted by sales, then name.
+  And `brands` (vendurepos/app#645), one row per brand with a sold line in the range: `facetValueId` and `name` of the product's value in the public facet coded `brand` (the lowest id when a product has several); `quantity`; `salesMinor`, the products' line basis, so a brand's row is the sum of its products' rows. A product with no brand value counts in no row. Rows are sorted by sales, then name, then facet value id.
 
 ### Receipt email: POST /tally/v1/orders/:code/receipt-email
 
