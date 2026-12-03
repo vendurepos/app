@@ -22,6 +22,7 @@ import { barcodeOf, CATALOGUE } from './catalogue';
 import { CATALOGUE as DEV_CATALOGUE } from '../../../../dev/vendure-store/src/catalogue';
 import { registerBlind } from '../register-blind';
 import { fetchSalesReport } from '../sales-report';
+import { catalogueJoin } from '../till-reports';
 import { DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_REPORT_FORBIDDEN_KEY, DEMO_STORE_ORIGIN, DEMO_TILL_ROLE_KEY, installDemoStore } from './fetch';
 import { demoCategoryImage, demoProductImage } from './product-images';
 import { DEMO_CUSTOMER_NOTE, DEMO_INFO, DEMO_INFO_NO_REFUND_KEY, DEMO_STORAGE_KEY, DemoStore, largestRemainder, type DemoStorage } from './store';
@@ -179,6 +180,37 @@ it('answers the v5 sales report from the seeded till sales in exact cents, witho
     { facetValueId: '7', name: 'House', quantity: 3, salesMinor: 4136 },
   ]);
   expect(original).not.toHaveBeenCalled();
+});
+
+it("the till's catalogue join names the same category as the store's v5 report for each seeded till sale", async () => {
+  const session = await signedIn();
+  const context = sessionContext(session);
+  const connector = createVendureConnector({ barcodeField: 'barcode' });
+  const pull = connector.replication!.products!.pull;
+  const products = [];
+  let checkpoint;
+  for (;;) {
+    const result = await pull.handler(checkpoint, 3, context);
+    products.push(...result.documents);
+    if (result.documents.length < 3) break;
+    checkpoint = result.checkpoint;
+  }
+  const traits = connector.traits.product!;
+  const join = catalogueJoin(products, traits);
+  const outcome = await fetchSalesReport(session, SEED_DAYS);
+  if (outcome.status !== 'ok' || outcome.report.version !== 5) throw new Error('Expected the v5 sales report');
+  const { report } = outcome;
+  const storeCategories = report.categories.map(({ collectionId, name }) => ({ id: collectionId, name }));
+  const tillCategories = new Map<string, { id: string; name: string }>();
+  for (const { sku } of report.products) {
+    const product = products.find(doc => traits.getVariants!(doc).some(variant => variant.sku === sku))!;
+    const category = join({ productId: traits.getId(product) })!.category!;
+    expect(storeCategories).toContainEqual(category);
+    tillCategories.set(category.id, category);
+  }
+  expect(tillCategories.size).toBeGreaterThan(0);
+  expect(tillCategories.size).toBe(report.categories.length);
+  expect(new Set(tillCategories.values())).toEqual(new Set(storeCategories));
 });
 
 it('filters the v5 report by register and cashier, and answers 403 under the report_forbidden key', async () => {

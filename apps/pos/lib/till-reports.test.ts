@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { SalesFilters } from '@tallyui/components';
 import type { ProductTraits } from '@tallyui/core';
-import { presetRange, type PosOrder, type PosRefund, type ReportOrder } from '@tallyui/pos';
-import { brandJoin, cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
+import { presetRange, type LineJoin, type PosOrder, type PosRefund, type ReportOrder } from '@tallyui/pos';
+import { catalogueJoin, cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
 
 it('runningTotal sums each value with every value before it', () => {
   expect(runningTotal([])).toStrictEqual([]);
@@ -21,20 +21,53 @@ const refund = (id: string, orderId: string, overrides: Partial<PosRefund> = {})
   id, orderId, createdAt: today, status: 'applied', registerId: 'register-a',
   envelope: { payload: { createdAt: today, totalMinor: 100 } }, ...overrides,
 }) as unknown as PosRefund;
-const figures = (orders: PosOrder[], refunds: PosRefund[] = [], selected: Partial<SalesFilters> = {}) =>
-  tillSalesFigures({ orders, refunds, filters: { ...filters, ...selected }, timezone });
+const figures = (orders: PosOrder[], refunds: PosRefund[] = [], selected: Partial<SalesFilters> = {}, join?: LineJoin) =>
+  tillSalesFigures({ orders, refunds, filters: { ...filters, ...selected }, timezone, join });
 
-describe('the till brand join', () => {
+describe('the till catalogue join', () => {
   const tally = { id: '6', name: 'Tally' }, house = { id: '7', name: 'House' };
-  const products = [{ id: 'mug', brands: [tally, house] }, { id: 'beans', brands: [house] }, { id: 'bare', brands: [] }];
-  const traits = { getId: product => product.id } as ProductTraits<typeof products[number]>;
-  const join = brandJoin(products, { ...traits, getBrands: product => product.brands });
+  const gifts = { id: '3', name: 'Gifts', slug: 'gifts' };
+  const staff = { id: '90', name: 'Staff picks', isPrivate: true };
+  const products = [
+    { id: 'mug', brands: [tally, house], categories: [] }, { id: 'beans', brands: [house], categories: [] },
+    { id: 'bare', brands: [], categories: [] }, { id: 'tote', brands: [], categories: [gifts] },
+    { id: 'pack', brands: [tally], categories: [staff, { id: '2', name: 'Coffee' }] },
+  ];
+  const traits = { getId: product => product.id, getCategories: product => product.categories } as ProductTraits<typeof products[number]>;
+  const join = catalogueJoin(products, { ...traits, getBrands: product => product.brands });
 
   it('joins the first brand by product id and leaves unbranded or unknown products out', () => {
     expect(join({ productId: 'mug' })).toEqual({ brand: tally });
     expect(join({ productId: 'bare' })).toBeUndefined();
     expect(join({ productId: 'unknown' })).toBeUndefined();
-    expect(brandJoin(products, traits)({ productId: 'mug' })).toBeUndefined();
+    expect(catalogueJoin(products, traits)({ productId: 'mug' })).toBeUndefined();
+  });
+
+  it('returns only the available brand and first collection, including a private first collection', () => {
+    expect(join({ productId: 'beans' })).toStrictEqual({ brand: house });
+    expect(join({ productId: 'tote' })).toStrictEqual({ category: { id: '3', name: 'Gifts' } });
+    expect(join({ productId: 'pack' })).toStrictEqual({ category: { id: '90', name: 'Staff picks' }, brand: tally });
+    expect(join({ productId: undefined })).toBeUndefined();
+    const withoutCategories = catalogueJoin(products, { ...traits, getCategories: undefined, getBrands: product => product.brands });
+    expect(withoutCategories({ productId: 'pack' })).toStrictEqual({ brand: tally });
+  });
+
+  it('groups net sales by first collection, combines uncategorised lines and leaves the rows unchanged by refunds', () => {
+    const line = (productId: string, quantity: number, unitPriceMinor: number) => ({
+      id: productId, productId, name: productId, sku: productId, quantity, unitPriceMinor,
+      discountMinor: 0, netMinor: quantity * unitPriceMinor, taxLines: [],
+    });
+    const taxRounding = { granularity: 'per_line_items', mode: 'half_up' } as const;
+    const orders = [
+      order('one', { taxRounding, totalMinor: 1000, taxMinor: 0, lines: [line('tote', 2, 400), line('beans', 1, 200)] }),
+      order('two', { taxRounding, totalMinor: 700, taxMinor: 0, lines: [line('pack', 1, 600), line('missing', 1, 100)] }),
+    ];
+    const { categories, brands } = figures(orders, [], {}, join);
+    expect(categories.map(({ key, name, quantity, netMinor }) => [key, name, quantity, netMinor])).toEqual([
+      ['3', 'Gifts', 2, 800], ['90', 'Staff picks', 1, 600], ['', '', 2, 300],
+    ]);
+    expect(brands.map(({ key, quantity, netMinor }) => [key, quantity, netMinor])).toEqual([['6', 1, 600], ['7', 1, 200]]);
+    expect(figures(orders, [refund('refund-one', 'one')], {}, join).categories).toEqual(categories);
   });
 
   it('reports each brand’s own net, omitting unbranded lines and reporting no brands without a join', () => {

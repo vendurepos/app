@@ -37,6 +37,18 @@ it('writes the summary, payments, products, categories and taxes as plain decima
   ].join('\r\n'));
 });
 
+it('writes the uncategorised category row as Uncategorised', () => {
+  const categories = [
+    { key: '3', name: 'Gifts', quantity: 2, netMinor: 800, margin },
+    { key: '', name: '', quantity: 1, netMinor: 300, margin },
+  ];
+  const lines = salesCsv({ ...figures, categories }, 'EUR').split('\r\n');
+  expect(lines.filter((line) => line.startsWith('"Categories"'))).toEqual([
+    '"Categories","Gifts","2","8.00"',
+    '"Categories","Uncategorised","1","3.00"',
+  ]);
+});
+
 it('names the file sales-summary-<from>-<to>.csv', () => {
   expect(salesCsvFileName(figures)).toBe('sales-summary-2026-11-18-2026-11-19.csv');
 });

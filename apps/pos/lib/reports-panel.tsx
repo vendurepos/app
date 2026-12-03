@@ -9,7 +9,7 @@ import { useBrandFacetIds, withBrands } from './product-facets';
 import { cardPanel, panelCsvFileName, panelScope } from './reports-card-panels';
 import { salesCsv, salesCsvFileName } from './sales-csv';
 import { salesSummaryLines } from './sales-summary-lines';
-import { brandJoin, cashierNameOf, initialSalesFilters, storeCashierNameOf, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
+import { catalogueJoin, cashierNameOf, initialSalesFilters, storeCashierNameOf, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
 import type { Session } from './session';
 import { reportsView, type ReportsView } from './store-sales';
 import { TillSalesHero } from './till-sales-hero';
@@ -34,7 +34,7 @@ export function ReportsPanel({ session, orders, refunds, products, traits, curre
   const [openCard, setOpenCard] = useState<SalesPanelId | null>(null);
   const orderList = useFreshList(orders);
   const brandIds = useBrandFacetIds(session);
-  const join = useMemo(() => brandJoin(products, withBrands(traits, brandIds)), [products, traits, brandIds]);
+  const join = useMemo(() => catalogueJoin(products, withBrands(traits, brandIds)), [products, traits, brandIds]);
   const options = useMemo(() => reportOptions(orderList), [orderList]);
   const cashierName = useMemo(() => cashierNameOf(options.cashierOptions), [options.cashierOptions]);
   const refundList = useFreshList(refunds);
