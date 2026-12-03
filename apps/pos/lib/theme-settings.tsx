@@ -75,7 +75,7 @@ export function ThemeSettings(): JSX.Element {
               setIcons(id);
             }}>
             {ICON_SETTINGS.map((id) => (
-              <ToggleGroupItem key={id} value={id} testID={`icons-${id}`} className={id === icons ? 'bg-secondary' : undefined}>
+              <ToggleGroupItem key={id} value={id} testID={`icons-${id}`} className={`h-auto py-1${id === icons ? ' bg-secondary' : ''}`}>
                 <Text>{ICON_LABELS[id]}</Text>
                 <IconSetProvider set={ICON_SETS[resolveIconSet(id)]}>
                   <View testID={`icons-${id}-samples`} className="flex-row gap-2">
