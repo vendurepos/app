@@ -5668,6 +5668,39 @@ test("the category tiles show each Vendure collection's featured image, and stay
   await expect(images).toHaveCount(0);
 });
 
+test('a private Vendure collection is never a category the cashier browses, and its product still sells', async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  await page.goto('/demo');
+  await page.evaluate(() => localStorage.setItem('vendurepos.demo.private_collection', '1'));
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await expect(page.getByTestId('category-tile-cat1-image')).toBeVisible();
+  await expect(page.getByTestId('category-tile-cat5')).toHaveCount(0);
+  await expect(page.getByTestId('category-tile-cat2')).toBeVisible();
+  const images = page.getByTestId('category-browse').locator('[data-testid^="category-tile-"][data-testid$="-image"]');
+  await expect(images).toHaveCount(new Set(CATALOGUE.map(product => product.category)).size - 1);
+
+  await wedgeScan(page, 'TOTE');
+  await expect(page.getByTestId('cart-line-TOTE')).toBeVisible();
+
+  await openSettings(page, 'general');
+  await page.getByTestId('category-browse-setting-chips').click();
+  await page.getByTestId('settings-back').click();
+  await expect(page.getByTestId('category-nav-cat1')).toBeVisible();
+  await expect(page.getByTestId('category-nav-cat5')).toHaveCount(0);
+  await page.getByTestId('products-open').click();
+  await page.getByTestId('products-search').fill('TOTE');
+  const toteVariantId = String(CATALOGUE.flatMap(product => product.variants).findIndex(variant => variant.sku === 'TOTE') + 1);
+  const panel = page.getByTestId('products-panel');
+  await expect(panel.getByTestId(`product-categories-${toteVariantId}`)).toHaveText('—');
+  await panel.getByTestId('filter-chip-category').click();
+  const picker = panel.getByTestId('products-category-picker');
+  await expect(picker).not.toContainText('Gifts');
+  await expect(picker).toContainText('Coffee');
+  expect(consoleErrors).toEqual([]);
+});
+
 test('The till opens on v2\'s category tiles, with All products first and a search from the root', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();

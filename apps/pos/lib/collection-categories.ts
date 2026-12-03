@@ -8,12 +8,12 @@ import { sessionContext, type Session } from './session';
 const COLLECTIONS_PAGE = 100;
 
 /** A Vendure collection's featured image (CHECKLIST 1.5b): its preview URL, the same form the product images use. */
-export interface CollectionImage { id: string; name: string; featuredAsset: { preview: string } | null }
+export interface CollectionImage { id: string; name: string; isPrivate: boolean; featuredAsset: { preview: string } | null }
 
 /** The channel's collections with their featured asset. Any failure (offline, a refusal, a store error) throws. */
 export async function listCollectionImages(context: SyncContext): Promise<CollectionImage[]> {
   const query = `query CollectionImages($options: CollectionListOptions) {
-    collections(options: $options) { totalItems items { id name featuredAsset { preview } } }
+    collections(options: $options) { totalItems items { id name isPrivate featuredAsset { preview } } }
   }`;
   const items: CollectionImage[] = [];
   for (;;) {
@@ -43,11 +43,24 @@ export function withCollectionImages(categories: readonly ProductCategory[], col
   });
 }
 
+/** The ids of the private collections, or null while the read has not landed. */
+export function privateCollectionIds(collections: readonly CollectionImage[] | null): ReadonlySet<string> | null {
+  return collections && new Set(collections.filter(collection => collection.isPrivate === true).map(collection => String(collection.id)));
+}
+
+/** What the cashier browses shows public collections only (desk 2026-12-03, as for facets on 2026-11-21); the report keeps private ones (app#665). */
+export function withPublicCollections<Doc>(traits: ProductTraits<Doc>, privateIds: ReadonlySet<string> | null): ProductTraits<Doc> {
+  const categories = traits.getCategories;
+  if (!privateIds?.size || !categories) return traits;
+  const getCategories = (doc: Doc) => categories(doc).filter(category => !privateIds.has(category.id));
+  return { ...traits, getCategories, getCategoryNames: doc => getCategories(doc).map(category => category.name) };
+}
+
 /**
- * Catalogue's `categories` with the collection images: read once per session and again on Sync now, kept in memory
- * only. A 401 or 403 is a failure here, as for the till's other side reads: the catalogue's own sync signs the till out.
+ * Read the channel's collections once per session and again on Sync now, keeping them in memory only.
+ * A 401 or 403 is a failure here, as for the till's other side reads: the catalogue's own sync signs the till out.
  */
-export function useCollectionCategories(session: Session, products: readonly unknown[], traits: ProductTraits<any>): ProductCategory[] | undefined {
+export function useCollections(session: Session): CollectionImage[] | null {
   const [collections, setCollections] = useState<CollectionImage[] | null>(null);
   const [generation, setGeneration] = useState(0);
   useEffect(() => onCatalogueRefresh(() => setGeneration(current => current + 1)), []);
@@ -56,9 +69,19 @@ export function useCollectionCategories(session: Session, products: readonly unk
     let cancelled = false;
     listCollectionImages(sessionContext(session)).then(
       items => { if (!cancelled) setCollections(items); },
-      // A failed re-read keeps the last images; only a session change (above) clears them.
+      // A failed re-read keeps the last collections; only a session change (above) clears them.
       () => {});
     return () => { cancelled = true; };
   }, [session, generation]);
+  return collections;
+}
+
+/** The traits the Catalogue and the Products panel browse with, sharing the one collections read. */
+export function usePublicCollectionTraits<Doc>(traits: ProductTraits<Doc>, collections: readonly CollectionImage[] | null): ProductTraits<Doc> {
+  return useMemo(() => withPublicCollections(traits, privateCollectionIds(collections)), [traits, collections]);
+}
+
+/** Catalogue's `categories` with each collection's featured image (1.5b); the caller passes the public traits (1.5c), and undefined keeps Catalogue's own list. */
+export function useCollectionCategories<Doc>(products: readonly Doc[], traits: ProductTraits<Doc>, collections: readonly CollectionImage[] | null): ProductCategory[] | undefined {
   return useMemo(() => withCollectionImages(listCategories(products, traits), collections), [products, traits, collections]);
 }
