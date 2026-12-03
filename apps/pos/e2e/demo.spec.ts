@@ -5818,6 +5818,32 @@ test('the grid foot shows "Showing n of N", as v2: n follows the search and filt
   await expect(count).toHaveText(`Showing ${CATALOGUE.length} of ${CATALOGUE.length}`);
 });
 
+test('the product search waits 250 ms after the last keystroke, as v2 (1.10)', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+
+  const count = page.getByTestId('catalogue-count');
+  const fullCount = `Showing ${CATALOGUE.length} of ${CATALOGUE.length}`;
+  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  await page.getByTestId('filter-chip-inStock').click();
+  await expect(count).toHaveText(fullCount);
+
+  const countAfter100Ms = await page.evaluate(async () => {
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="Search or scan barcode / SKU"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Tally Fixture Mug');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(resolve => window.setTimeout(resolve, 100));
+    return document.querySelector('[data-testid="catalogue-count"]')!.textContent;
+  });
+  expect(countAfter100Ms).toBe(fullCount);
+  await expect(count).toHaveText(`Showing 1 of ${CATALOGUE.length}`);
+  await search.fill('');
+  await expect(count).toHaveText(fullCount);
+});
+
 test('A product with variants opens its variant tiles in place, with option chips and the product as Back', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/demo');
