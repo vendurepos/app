@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
-import { Button, HStack, OrderDetail, Text, VStack, type OrderHistoryRow } from '@tallyui/components';
+import { Platform } from 'react-native';
+import { Button, HStack, OrderDetail, RecordTabs, Text, VStack, type OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { PosOrder } from '@tallyui/pos';
 import { ORDER_LOADING_TEXT, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
@@ -8,6 +9,10 @@ import { fetchRegisters, type ListedRegister } from './register-choice';
 import { canReopen, reopenRefusedText } from './reopen-refused';
 import type { Session } from './session';
 import { attentionReason, canSendAgain, canSendWithoutAddress } from './store-health';
+
+// v2's JSON view copies a node's JSON; web only, where the browser offers a clipboard (as the sync log's Copy).
+const ORDER_JSON_COPY = Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard
+  ? (text: string) => { void navigator.clipboard.writeText(text).catch(() => {}); } : undefined;
 
 /** One order's read-only detail from the store, opened from the Orders panel. */
 export function OrderSheet({ session, row, timezone, onClose, onRetry, onReopen, footer, receipt }: {
@@ -87,6 +92,8 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onReopen,
         </HStack>
       ) : null}
       {order && receipt && showReceipt ? receipt(order, () => setShowReceipt(false)) : order && view ? (
+        <RecordTabs testID="order-sheet-tabs" json={order} copyText={ORDER_JSON_COPY}
+          tabs={[{ value: 'view', label: 'View', content: (
         <OrderDetail testID="order-sheet-detail" orderNumber={view.orderNumber} status={view.status} lineItems={view.lineItems}
           subtotal={view.subtotal} tax={view.tax} total={view.total}
           customerSlot={(
@@ -138,6 +145,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onReopen,
             </VStack>
           )}
           footerSlot={footer?.(order, reload)} />
+          ) }]} />
       ) : null}
     </VStack>
   );
