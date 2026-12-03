@@ -1932,8 +1932,9 @@ test('a discounted sale whose rounding line is inside the tolerance is not liste
   await page.getByTestId('new-sale').click();
   await orderEntries(page);
   const panel = page.getByTestId('orders-panel');
-  // Two discounted lines make T = ⌈(2 + 2)/2⌉ = 2 with the connector's discountsAreTaxedRows, against ⌈2/2⌉ = 1
-  // without it, so a bridge of 2 is a notice only when the flag reaches the panel.
+  // If both lines count as discounted, T = ⌈(2 + 2)/2⌉ = 2 with the connector's discountsAreTaxedRows, against ⌈2/2⌉ = 1
+  // without it, so a bridge of 2 is a notice only when the flag reaches the panel. This test checks the panel's verdict,
+  // not how many lines the connector counted.
   await expect(panel.getByText('Store calculated €49.95; a rounding line of +€0.02 brought it to €49.97', { exact: true })).toHaveCount(1);
   await expect(panel.getByText('Needs attention', { exact: true })).toHaveCount(0);
   await expect(page.getByTestId('orders-scope-till-count')).toHaveCount(0);
