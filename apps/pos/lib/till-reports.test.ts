@@ -34,13 +34,13 @@ describe('the till catalogue join', () => {
     { id: 'pack', brands: [tally], categories: [staff, { id: '2', name: 'Coffee' }] },
   ];
   const traits = { getId: product => product.id, getCategories: product => product.categories } as ProductTraits<typeof products[number]>;
-  const join = catalogueJoin(products, { ...traits, getBrands: product => product.brands });
+  const join = catalogueJoin(products, { ...traits, getBrands: product => product.brands }, null);
 
   it('joins the first brand by product id and leaves unbranded or unknown products out', () => {
     expect(join({ productId: 'mug' })).toEqual({ brand: tally });
     expect(join({ productId: 'bare' })).toBeUndefined();
     expect(join({ productId: 'unknown' })).toBeUndefined();
-    expect(catalogueJoin(products, traits)({ productId: 'mug' })).toBeUndefined();
+    expect(catalogueJoin(products, traits, null)({ productId: 'mug' })).toBeUndefined();
   });
 
   it('returns only the available brand and first collection, including a private first collection', () => {
@@ -48,8 +48,39 @@ describe('the till catalogue join', () => {
     expect(join({ productId: 'tote' })).toStrictEqual({ category: { id: '3', name: 'Gifts' } });
     expect(join({ productId: 'pack' })).toStrictEqual({ category: { id: '90', name: 'Staff picks' }, brand: tally });
     expect(join({ productId: undefined })).toBeUndefined();
-    const withoutCategories = catalogueJoin(products, { ...traits, getCategories: undefined, getBrands: product => product.brands });
+    const withoutCategories = catalogueJoin(products, { ...traits, getCategories: undefined, getBrands: product => product.brands }, null);
     expect(withoutCategories({ productId: 'pack' })).toStrictEqual({ brand: tally });
+  });
+
+  describe('sold variant collections (#666)', () => {
+    const mugs = { id: '1', name: 'Mugs' }, gifts = { id: '2', name: 'Gifts' };
+    const productId = 'mug', [variantA, variantB] = ['A', 'B'];
+    const product = { id: productId, brands: [], categories: [mugs, gifts], variants: [{ id: variantA }, { id: variantB }] };
+    const collection = (category: typeof mugs, ...ids: string[]) => ({ ...category, featuredAsset: null, isPrivate: false,
+      productVariants: { totalItems: ids.length, items: ids.map(id => ({ id })) } });
+
+    it('names each sold variant by the collection that holds it', () => {
+      const join = catalogueJoin([product], traits, [collection(mugs, variantA), collection(gifts, variantB)]);
+      expect(join({ productId, variantId: variantB })).toEqual({ category: gifts });
+      expect(join({ productId, variantId: variantA })).toEqual({ category: mugs });
+    });
+
+    it('chooses by product order when both collections hold the variant, regardless of read order', () => {
+      const collections = [collection(mugs, variantA), collection(gifts, variantA)];
+      for (const order of [collections, [...collections].reverse()]) {
+        expect(catalogueJoin([product], traits, order)({ productId, variantId: variantA })).toEqual({ category: mugs });
+      }
+    });
+
+    it('falls back to Mugs when no collection holds the sold variant or the line has no variant id', () => {
+      const join = catalogueJoin([product], traits, [collection(mugs), collection(gifts, variantA)]);
+      expect(join({ productId, variantId: variantB })).toEqual({ category: mugs });
+      expect(join({ productId })).toEqual({ category: mugs });
+    });
+
+    it('falls back to Mugs before the collections read lands', () => {
+      expect(catalogueJoin([product], traits, null)({ productId, variantId: variantB })).toEqual({ category: mugs });
+    });
   });
 
   it('groups net sales by first collection, combines uncategorised lines and leaves the rows unchanged by refunds', () => {

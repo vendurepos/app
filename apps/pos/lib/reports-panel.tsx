@@ -11,6 +11,7 @@ import { salesCsv, salesCsvFileName } from './sales-csv';
 import { salesSummaryLines } from './sales-summary-lines';
 import { catalogueJoin, cashierNameOf, initialSalesFilters, storeCashierNameOf, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
 import type { Session } from './session';
+import type { CollectionImage } from './collection-categories';
 import { reportsView, type ReportsView } from './store-sales';
 import { TillSalesHero } from './till-sales-hero';
 import { useFreshList } from './use-fresh-list';
@@ -25,7 +26,8 @@ export function categoriesHelp(view: Pick<ReportsView, 'storeWide' | 'hide'>): s
   return view.storeWide && !view.hide.includes('categories') ? CATEGORIES_HELP_TEXT : null;
 }
 
-export function ReportsPanel({ session, orders, refunds, products, traits, currency, timezone, drawer, closures, onOpenOrders }: {
+export function ReportsPanel({ session, orders, refunds, products, traits, collections, currency, timezone, drawer, closures, onOpenOrders }: {
+  collections: readonly CollectionImage[] | null;
   products: readonly unknown[]; traits: ProductTraits<any>;
   session: Session | null; orders: RxCollection<PosOrder> | null; refunds: PosRefundCollection | null; currency: string; timezone: string; drawer?: ReactNode; closures?: ReactNode;
   onOpenOrders: () => void;
@@ -34,7 +36,7 @@ export function ReportsPanel({ session, orders, refunds, products, traits, curre
   const [openCard, setOpenCard] = useState<SalesPanelId | null>(null);
   const orderList = useFreshList(orders);
   const brandIds = useBrandFacetIds(session);
-  const join = useMemo(() => catalogueJoin(products, withBrands(traits, brandIds)), [products, traits, brandIds]);
+  const join = useMemo(() => catalogueJoin(products, withBrands(traits, brandIds), collections), [products, traits, brandIds, collections]);
   const options = useMemo(() => reportOptions(orderList), [orderList]);
   const cashierName = useMemo(() => cashierNameOf(options.cashierOptions), [options.cashierOptions]);
   const refundList = useFreshList(refunds);

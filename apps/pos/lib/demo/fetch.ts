@@ -264,9 +264,13 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
           counter.__demoCollectionsRefused = (counter.__demoCollectionsRefused ?? 0) + 1;
           return reply({ errors: [{ message: 'Forbidden' }] }, undefined, 403);
         }
-        data = { collections: page(storage.getItem(DEMO_PRIVATE_COLLECTION_KEY) === '1'
+        data = { collections: page((storage.getItem(DEMO_PRIVATE_COLLECTION_KEY) === '1'
           ? DEMO_COLLECTION_IMAGES.map(collection => collection.id === 'cat5' ? { ...collection, isPrivate: true } : collection)
-          : DEMO_COLLECTION_IMAGES, variables.options) }; break;
+          : DEMO_COLLECTION_IMAGES).map(collection => {
+            const items = store.products().filter(product => product.collections.some(({ id }) => id === collection.id))
+              .flatMap(product => product.variants.map(({ id }) => ({ id })));
+            return { ...collection, productVariants: { totalItems: items.length, items } };
+          }), variables.options) }; break;
       case 'StoreSettingsTaxRates': data = { taxRates: { items: DEMO_RATES.filter(rate => rate.zoneId === variables.zoneId) } }; break;
       case 'GlobalStockSettings': case 'globalSettings': case 'AddressCustomFields': data = { globalSettings: {
         trackInventory: true, outOfStockThreshold: 0,

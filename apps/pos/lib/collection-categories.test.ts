@@ -1,9 +1,54 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProductTraits, SyncContext } from '@tallyui/core';
 import { listCategories } from '@tallyui/pos';
 import { listCollectionImages, privateCollectionIds, withCollectionImages, withPublicCollections } from './collection-categories';
 
 const derived = [{ id: '3', name: 'Apparel' }, { id: '1', name: 'Coffee' }, { id: '2', name: 'Drinkware' }];
+
+describe('collection variant pages', () => {
+  const context: SyncContext = { connectorId: 'vendure', baseUrl: 'https://store.test', headers: { Authorization: 'Bearer till' }, signal: new AbortController().signal };
+  const reply = (data: unknown) => ({ ok: true, json: async () => ({ data }) });
+  const variants = (start: number, count: number) => Array.from({ length: count }, (_, index) => ({ id: String(start + index) }));
+  const collection = (id: string, totalItems: number, items: { id: string }[]) => ({ id, name: `C${id}`, isPrivate: false, featuredAsset: null, productVariants: { totalItems, items } });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('returns each collection’s variant ids in one request per collections page when they fit', async () => {
+    const collections = Array.from({ length: 101 }, (_, index) => collection(String(index + 1), 2, variants(index * 2, 2)));
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(reply({ collections: { totalItems: 101, items: collections.slice(0, 100) } }))
+      .mockResolvedValueOnce(reply({ collections: { totalItems: 101, items: collections.slice(100) } }));
+    vi.stubGlobal('fetch', fetch);
+    expect(await listCollectionImages(context)).toEqual(collections);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetch.mock.calls) {
+      expect(JSON.parse(init.body).query).toMatch(/productVariants\(options: \{ take: 100 \}\) \{ totalItems items \{ id \}/);
+    }
+  });
+
+  it('fetches just the missing page of the spanning collection and preserves id order', async () => {
+    const other = collection('2', 1, variants(200, 1));
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(reply({ collections: { totalItems: 2, items: [collection('1', 150, variants(1, 100)), other] } }))
+      .mockResolvedValueOnce(reply({ collection: { productVariants: { totalItems: 150, items: variants(101, 50) } } }));
+    vi.stubGlobal('fetch', fetch);
+    expect(await listCollectionImages(context)).toEqual([collection('1', 150, variants(1, 150)), other]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const [url, init] = fetch.mock.calls[1];
+    expect(url).toBe('https://store.test/admin-api');
+    expect(init).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'application/json', ...context.headers } });
+    expect(init.signal).toBe(context.signal);
+    expect(JSON.parse(init.body)).toEqual({ query: expect.stringContaining('query CollectionVariants('), variables: { id: '1', options: { skip: 100, take: 100 } } });
+  });
+
+  it('throws when the variant follow-up is refused', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(reply({ collections: { totalItems: 1, items: [collection('1', 150, variants(1, 100))] } }))
+      .mockResolvedValueOnce({ ok: false, status: 403 });
+    vi.stubGlobal('fetch', fetch);
+    await expect(listCollectionImages(context)).rejects.toThrow('Vendure API error: 403');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('collection categories', () => {
   it('adds each collection image by id, keeps a collection without one bare, ignores other ids and keeps the order', () => {

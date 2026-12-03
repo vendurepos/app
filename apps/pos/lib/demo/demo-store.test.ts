@@ -23,6 +23,7 @@ import { CATALOGUE as DEV_CATALOGUE } from '../../../../dev/vendure-store/src/ca
 import { registerBlind } from '../register-blind';
 import { fetchSalesReport } from '../sales-report';
 import { catalogueJoin } from '../till-reports';
+import { listCollectionImages } from '../collection-categories';
 import { DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_REPORT_FORBIDDEN_KEY, DEMO_STORE_ORIGIN, DEMO_TILL_ROLE_KEY, installDemoStore } from './fetch';
 import { demoCategoryImage, demoProductImage } from './product-images';
 import { DEMO_CUSTOMER_NOTE, DEMO_INFO, DEMO_INFO_NO_REFUND_KEY, DEMO_STORAGE_KEY, DemoStore, largestRemainder, type DemoStorage } from './store';
@@ -196,7 +197,8 @@ it("the till's catalogue join names the same category as the store's v5 report f
     checkpoint = result.checkpoint;
   }
   const traits = connector.traits.product!;
-  const join = catalogueJoin(products, traits);
+  const collections = await listCollectionImages(context);
+  const join = catalogueJoin(products, traits, collections);
   const outcome = await fetchSalesReport(session, SEED_DAYS);
   if (outcome.status !== 'ok' || outcome.report.version !== 5) throw new Error('Expected the v5 sales report');
   const { report } = outcome;
@@ -204,7 +206,8 @@ it("the till's catalogue join names the same category as the store's v5 report f
   const tillCategories = new Map<string, { id: string; name: string }>();
   for (const { sku } of report.products) {
     const product = products.find(doc => traits.getVariants!(doc).some(variant => variant.sku === sku))!;
-    const category = join({ productId: traits.getId(product) })!.category!;
+    const variantId = traits.getVariants!(product).find(variant => variant.sku === sku)!.id;
+    const category = join({ productId: traits.getId(product), variantId })!.category!;
     expect(storeCategories).toContainEqual(category);
     tillCategories.set(category.id, category);
   }
