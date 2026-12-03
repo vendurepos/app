@@ -24,7 +24,8 @@ const MINUTE = 60_000;
 /**
  * vendurepos/app#645: the v5 sales report's sold lines by brand (the product's value in the public facet coded 'brand').
  * Products: A (the mug) in Acme, B (the print) in Zenith, C (the beans, both variants) in Acme and Zenith, D (tea, made
- * here) in none. A also carries Elsewhere, the lowest-id value, which is in a second channel only. Five sales over two
+ * here) in none. A also carries Elsewhere, the lowest-id brand value, which is in a second channel only, and A and D
+ * carry Red, a public 'colour' value with the lowest id of all. Five sales over two
  * registers; cashier-3's mug carries a till discount, and cashier-1's first mug sale is refunded inside the range.
  */
 describe('GET /tally/v1/reports/sales/v5 brands (vendurepos/app#645)', () => {
@@ -38,6 +39,8 @@ describe('GET /tally/v1/reports/sales/v5 brands (vendurepos/app#645)', () => {
   let empty: { from: string; to: string };
   let raw: RawOrder[];
   let facetId: string;
+  // Red, the one value of a public facet coded 'colour': not a brand.
+  let red: string;
   const values: Record<'acme' | 'zenith' | 'elsewhere', string> = { acme: '', zenith: '', elsewhere: '' };
   const products: Record<'a' | 'b' | 'c' | 'd', string> = { a: '', b: '', c: '', d: '' };
   // The values each product carries in the active channel (Elsewhere is not in it).
@@ -60,7 +63,13 @@ describe('GET /tally/v1/reports/sales/v5 brands (vendurepos/app#645)', () => {
       parse('query { products { items { id slug } } }'))).products;
     const slug = (name: string) => items.find(item => item.slug === name)!.id;
     Object.assign(products, { a: slug('mug'), b: slug('print'), c: slug('beans'), d: createProduct.id });
-    // Elsewhere first, so it has the lowest id: without the channel rule product A would count under it.
+    // Colour first, so Red has the lowest id of all: without the code rule products A and D would count under it.
+    const { createFacet: colour } = await adminClient.query<{ createFacet: { values: Array<{ id: string }> } }>(parse(`mutation F($input: CreateFacetInput!) {
+      createFacet(input: $input) { values { id } }
+    }`), { input: { code: 'colour', isPrivate: false, translations: [{ languageCode: 'en', name: 'Colour' }],
+      values: [{ code: 'red', translations: [{ languageCode: 'en', name: 'Red' }] }] } });
+    red = colour.values[0].id;
+    // Elsewhere next, so it is the lowest brand id: without the channel rule product A would count under it.
     const { createFacet } = await adminClient.query<{ createFacet: { id: string; values: Array<{ id: string }> } }>(parse(`mutation F($input: CreateFacetInput!) {
       createFacet(input: $input) { id values { id } }
     }`), { input: { code: 'brand', isPrivate: false, translations: [{ languageCode: 'en', name: 'Brand' }],
@@ -74,8 +83,8 @@ describe('GET /tally/v1/reports/sales/v5 brands (vendurepos/app#645)', () => {
       values[name === 'Acme' ? 'acme' : 'zenith'] = createFacetValues[0].id;
     }
     assigned = new Map([[products.a, [values.acme]], [products.b, [values.zenith]], [products.c, [values.acme, values.zenith]], [products.d, []]]);
-    for (const [id, facetValueIds] of [[products.a, [values.acme, values.elsewhere]], [products.b, [values.zenith]],
-      [products.c, [values.zenith, values.acme]]] as const) {
+    for (const [id, facetValueIds] of [[products.a, [values.acme, values.elsewhere, red]], [products.b, [values.zenith]],
+      [products.c, [values.zenith, values.acme]], [products.d, [red]]] as const) {
       await adminClient.query(parse('mutation U($input: UpdateProductInput!) { updateProduct(input: $input) { id } }'), { input: { id, facetValueIds } });
     }
     // As v3's Elsewhere collection: the value moves to a second channel in the database, after it is on product A.
@@ -201,10 +210,11 @@ describe('GET /tally/v1/reports/sales/v5 brands (vendurepos/app#645)', () => {
     const stored = await server.app.get(TransactionalConnection).rawConnection.getRepository(Product).find({
       where: { id: In(Object.values(products).map(decode)) }, relations: { facetValues: true } });
     const carried = (id: string) => stored.find(product => String(product.id) === decode(id))!.facetValues.map(value => String(value.id)).sort();
-    expect(carried(products.a)).toEqual([values.acme, values.elsewhere].map(decode).sort());
+    expect(carried(products.a)).toEqual([values.acme, values.elsewhere, red].map(decode).sort());
     expect(carried(products.b)).toEqual([decode(values.zenith)]);
     expect(carried(products.c)).toEqual([values.acme, values.zenith].map(decode).sort());
-    expect(carried(products.d)).toEqual([]);
+    expect(carried(products.d)).toEqual([decode(red)]);
+    expect([values.elsewhere, values.acme, values.zenith, red].sort(byId)[0]).toBe(red);
     expect(raw.map(order => order.subTotalWithTax + order.shippingWithTax)).toEqual([1000, 875, 1000, 1875, 2125]);
     // The till discount is not in the line: lines are before the order discount, as products count them.
     expect(raw[1].lines[0].proratedLinePriceWithTax).toBe(1000);
@@ -227,6 +237,8 @@ describe('GET /tally/v1/reports/sales/v5 brands (vendurepos/app#645)', () => {
     expect(brands.find(row => row.facetValueId === low)).toMatchObject({
       quantity: own(low).quantity + c.quantity, salesMinor: own(low).salesMinor + c.salesMinor });
     expect(brands.find(row => row.facetValueId === high)).toMatchObject(own(high));
+    // Red, a lower id than any brand value on A and D, is not a brand.
+    expect(brands.map(row => row.facetValueId)).not.toContain(red);
     expect(d).toEqual({ quantity: 2, salesMinor: 750 });
     expect(brands.reduce((sum, row) => sum + row.salesMinor, 0)).toBe(a.salesMinor + b.salesMinor + c.salesMinor);
     expect(rows.reduce((sum, row) => sum + row.salesMinor, 0) - d.salesMinor).toBe(a.salesMinor + b.salesMinor + c.salesMinor);
@@ -274,7 +286,7 @@ describe('GET /tally/v1/reports/sales/v5 brands (vendurepos/app#645)', () => {
     const elsewhere = await server.app.get(TransactionalConnection).rawConnection.getRepository(FacetValue).findOneOrFail({
       where: { id: decode(values.elsewhere) }, relations: { channels: true } });
     expect(elsewhere.channels.map(channel => channel.code)).toEqual(['v5-brands-second']);
-    // The lowest id of all three, so only the channel rule keeps product A out of it.
+    // The lowest id of the three brand values, so only the channel rule keeps product A out of it.
     expect([values.elsewhere, values.acme, values.zenith].sort(byId)[0]).toBe(values.elsewhere);
     for (const filter of [{}, { registerId: registerA }, { cashierId: 'cashier-1' }] as Filter[]) {
       const { brands } = await v5(filter);
