@@ -245,6 +245,24 @@ describe('the till’s Stripe Terminal routes', () => {
     }
   });
 
+  it('names the PaymentIntent on every Stripe refusal once it exists', async () => {
+    fake.processPaymentIntent.mockRejectedValueOnce(new StripeRequestError('offline', 400, 'terminal_reader_offline', false));
+    expect(await post('collect', leg())).toMatchObject({
+      status: 409, body: { code: 'reader_offline', paymentIntentId: 'pi_route1' },
+    });
+
+    fake.processPaymentIntent.mockRejectedValueOnce(new StripeRequestError('invalid', 400, 'parameter_invalid', false));
+    expect(await post('collect', leg())).toMatchObject({
+      status: 502, body: { code: 'stripe_refused', stripeCode: 'parameter_invalid', paymentIntentId: 'pi_route1' },
+    });
+
+    mockIntent();
+    fake.retrieveReader.mockRejectedValueOnce(new StripeRequestError('busy', 400, 'terminal_reader_busy', false));
+    expect(await ask('status')).toMatchObject({
+      status: 409, body: { code: 'reader_busy', paymentIntentId: 'pi_route1' },
+    });
+  });
+
   it("answers uncertain when Stripe's answer is lost, and the retry converges", async () => {
     const input = leg();
     const uncertain = { code: 'stripe_uncertain', retryable: true,
