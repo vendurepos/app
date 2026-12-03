@@ -75,13 +75,13 @@ export class TallyTerminalService {
   }
 
   stripeFailure(error: unknown, extra: Record<string, unknown> = {}): Answer {
-    if (error instanceof StripeConfigurationError) return refusal(409, 'store_configuration', MESSAGES.store_configuration);
+    if (error instanceof StripeConfigurationError) return refusal(409, 'store_configuration', MESSAGES.store_configuration, extra);
     if (!(error instanceof StripeRequestError)) throw error;
     if (error.uncertain) return refusal(503, 'stripe_uncertain', MESSAGES.stripe_uncertain, { retryable: true, ...extra });
-    if (error.type === 'idempotency_error') return refusal(409, 'client_payment_id_reused', MESSAGES.client_payment_id_reused);
-    if (error.code === 'terminal_reader_busy') return refusal(409, 'reader_busy', MESSAGES.reader_busy);
-    if (error.code === 'terminal_reader_offline') return refusal(409, 'reader_offline', MESSAGES.reader_offline);
-    return refusal(502, 'stripe_refused', MESSAGES.stripe_refused, { stripeCode: error.code ?? null });
+    if (error.type === 'idempotency_error') return refusal(409, 'client_payment_id_reused', MESSAGES.client_payment_id_reused, extra);
+    if (error.code === 'terminal_reader_busy') return refusal(409, 'reader_busy', MESSAGES.reader_busy, extra);
+    if (error.code === 'terminal_reader_offline') return refusal(409, 'reader_offline', MESSAGES.reader_offline, extra);
+    return refusal(502, 'stripe_refused', MESSAGES.stripe_refused, { stripeCode: error.code ?? null, ...extra });
   }
 
   async readers(ctx: RequestContext, body: unknown): Promise<Answer> {
@@ -116,15 +116,23 @@ export class TallyTerminalService {
       const live = await client.retrievePaymentIntent(pi.id);
       const pending = { status: 200, body: { paymentIntentId, state: 'pending' } };
       if (live.status === 'requires_capture') return { status: 200, body: { paymentIntentId, state: 'authorized' } };
-      if (live.status === 'succeeded') return refusal(409, 'already_captured', MESSAGES.already_captured);
-      if (live.status === 'canceled') return refusal(409, 'payment_cancelled', MESSAGES.payment_cancelled);
+      if (live.status === 'succeeded') return refusal(409, 'already_captured', MESSAGES.already_captured, { paymentIntentId });
+      if (live.status === 'canceled') return refusal(409, 'payment_cancelled', MESSAGES.payment_cancelled, { paymentIntentId });
       if (live.status !== 'requires_payment_method') return pending;
       const reader = await client.retrieveReader(readerId);
-      if (reader.location !== method.locationId) return refusal(404, 'unknown_reader', MESSAGES.unknown_reader);
+      if (reader.location !== method.locationId) return refusal(404, 'unknown_reader', MESSAGES.unknown_reader, { paymentIntentId });
+      // The card was approved after the PaymentIntent read.
+      if (thisLeg(reader, pi)?.status === 'succeeded') return pending;
       if (reader.action?.status === 'in_progress') return reader.action.process_payment_intent?.payment_intent === pi.id
-        ? pending : refusal(409, 'reader_busy', MESSAGES.reader_busy);
-      // Nothing is in flight: use a fresh attempt key because Stripe stores even a busy or declined attempt's answer for 24 hours.
-      await client.processPaymentIntent(readerId, pi.id, `tally-process-${clientPaymentId}-${randomUUID()}`);
+        ? pending : refusal(409, 'reader_busy', MESSAGES.reader_busy, { paymentIntentId });
+      try {
+        // Nothing is in flight: use a fresh attempt key because Stripe stores even a busy or declined attempt's answer for 24 hours.
+        await client.processPaymentIntent(readerId, pi.id, `tally-process-${clientPaymentId}-${randomUUID()}`);
+      } catch (error) {
+        if (!(error instanceof StripeRequestError && error.code === 'terminal_reader_busy')) throw error;
+        const status = thisLeg(await client.retrieveReader(readerId), pi)?.status;
+        if (status !== 'in_progress' && status !== 'succeeded') return refusal(409, 'reader_busy', MESSAGES.reader_busy, { paymentIntentId });
+      }
       return pending;
     } catch (error) { return this.stripeFailure(error, paymentIntentId === undefined ? {} : { paymentIntentId }); }
   }
@@ -163,6 +171,8 @@ export class TallyTerminalService {
     const reader = await this.readerAt(client, readerId, locationId).catch(error => this.stripeFailure(error, { paymentIntentId: pi.id }));
     if ('body' in reader) return reader;
     const action = thisLeg(reader, pi), error = pi.last_payment_error;
+    // The card was approved after the PaymentIntent read; the next read shows requires_capture.
+    if (action?.status === 'succeeded') return answer('pending');
     // A retry in progress keeps the earlier decline on the PaymentIntent, so check the reader first.
     if (action?.status === 'in_progress') return answer('pending');
     if (action?.status === 'failed' || error) return answer('declined', pi.amount, { failureReason: (action?.status === 'failed' ? action.failure_code : undefined) ?? error?.decline_code ?? error?.code ?? 'declined' });
@@ -179,10 +189,10 @@ export class TallyTerminalService {
     const uncertain = refusal(503, 'stripe_uncertain', MESSAGES.stripe_uncertain, { retryable: true, paymentIntentId });
     try {
       let reader = await this.readerAt(client, readerId, locationId);
-      if ('body' in reader) return reader;
-      if (thisLeg(reader, pi)?.status === 'in_progress') {
+      if (!('body' in reader) && thisLeg(reader, pi)?.status === 'in_progress') {
         try {
-          // Reader-only cancel acts on our last read: a new leg may be stopped before a hold and recollect; authorising cards answer busy.
+          // The PaymentIntent cancel releases the hold; a reader we cannot read or stop must not block it.
+          // cancel_action acts on the last reader read: a leg started since then stops before any hold and its till collects again.
           await client.cancelReaderAction(readerId);
         } catch (error) {
           if (!(error instanceof StripeRequestError && error.code === 'terminal_reader_busy')) throw error;
@@ -190,10 +200,14 @@ export class TallyTerminalService {
             if (attempt === CANCEL_POLL_ATTEMPTS) return uncertain;
             await new Promise(resolve => setTimeout(resolve, this.pollDelayMs));
             reader = await this.readerAt(client, readerId, locationId);
-            if ('body' in reader) return reader;
+            if ('body' in reader) break;
           }
         }
       }
+    } catch (error) {
+      if (!(error instanceof StripeRequestError)) throw error;
+    }
+    try {
       try {
         // Use a fresh attempt key because Stripe stores even a failed cancel's answer for 24 hours.
         return (await client.cancelPaymentIntent(pi.id, `tally-cancel-${pi.id}-${randomUUID()}`)).status === 'canceled' ? cancelled : uncertain;

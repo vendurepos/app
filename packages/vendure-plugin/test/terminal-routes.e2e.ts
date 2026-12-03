@@ -126,6 +126,17 @@ describe('the till’s Stripe Terminal routes', () => {
     noStripe();
   });
 
+  it('lets a CreateOrder role use the routes, and refuses status and cancel without a till permission', async () => {
+    mockIntent();
+    const body = { methodId, readerId: reader.id, paymentIntentId: intent.id, clientPaymentId: intent.metadata.tally_client_payment_id };
+    const headers = await tokenWith(['ReadCatalog']);
+    expect((await post('status', body, headers)).status).toBe(403);
+    expect((await post('cancel', body, headers)).status).toBe(403);
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    fake.listReaders.mockResolvedValueOnce({ object: 'list', has_more: false, data: [] });
+    expect((await post('readers', { methodId }, await tokenWith(['CreateOrder']))).status).toBe(200);
+  });
+
   it('rejects a malformed collect without calling Stripe', async () => {
     const valid = leg(), { readerId, ...missing } = valid;
     for (const [input, message] of [
@@ -169,6 +180,22 @@ describe('the till’s Stripe Terminal routes', () => {
   it('does not send the payment again while the reader works on it', async () => {
     fake.retrieveReader.mockResolvedValueOnce(action('in_progress', 'pi_route1'));
     expect(await post('collect', leg())).toMatchObject({ status: 200, body: pending });
+    expect(fake.processPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('answers pending when another request for the leg sent it first', async () => {
+    const input = leg(), busy = new StripeRequestError('busy', 400, 'terminal_reader_busy', false);
+    fake.processPaymentIntent.mockRejectedValueOnce(busy);
+    fake.retrieveReader.mockResolvedValueOnce(reader).mockResolvedValueOnce(action('in_progress', 'pi_route1'));
+    expect(await post('collect', input)).toMatchObject({ status: 200, body: pending });
+    expect(fake.retrieveReader).toHaveBeenCalledTimes(2);
+
+    const refused = { status: 409, body: { code: 'reader_busy', paymentIntentId: 'pi_route1' } };
+    fake.processPaymentIntent.mockRejectedValueOnce(busy);
+    expect(await post('collect', input)).toMatchObject(refused);
+    fake.processPaymentIntent.mockClear();
+    fake.retrieveReader.mockResolvedValueOnce(action('in_progress', 'pi_other'));
+    expect(await post('collect', input)).toMatchObject(refused);
     expect(fake.processPaymentIntent).not.toHaveBeenCalled();
   });
 
@@ -270,16 +297,17 @@ describe('the till’s Stripe Terminal routes', () => {
     noStripe();
   });
 
-  it('refuses a reader at another location', async () => {
+  it('refuses a reader at another location, but still cancels the payment', async () => {
     mockIntent();
     fake.retrieveReader.mockResolvedValue({ ...action('in_progress', 'pi_route1'), location: 'tml_other' });
     const refused = { status: 404, body: { code: 'unknown_reader' } };
-    expect(await post('collect', { ...leg(), clientPaymentId: intent.metadata.tally_client_payment_id })).toMatchObject(refused);
+    expect(await post('collect', { ...leg(), clientPaymentId: intent.metadata.tally_client_payment_id }))
+      .toMatchObject({ ...refused, body: { ...refused.body, paymentIntentId: 'pi_route1' } });
     expect(await ask('status')).toMatchObject(refused);
-    expect(await ask('cancel')).toMatchObject(refused);
+    expect(await ask('cancel')).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
     expect(fake.processPaymentIntent).not.toHaveBeenCalled();
     expect(fake.cancelReaderAction).not.toHaveBeenCalled();
-    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
   });
 
   it("never reads out or cancels another leg's PaymentIntent", async () => {
@@ -317,6 +345,20 @@ describe('the till’s Stripe Terminal routes', () => {
     expect(await ask('status')).toMatchObject({ status: 200, body: { ...pending, amountMinor: intent.amount, currency: cur } });
     intent.last_payment_error = null;
     expect(await ask('status')).toMatchObject({ status: 200, body: { ...pending, amountMinor: intent.amount, currency: cur } });
+  });
+
+  it('does not report an approval in flight as a decline, or send it again', async () => {
+    mockIntent({ last_payment_error: { code: 'card_declined' } });
+    fake.retrieveReader.mockResolvedValue(action('succeeded', 'pi_route1'));
+    expect(await ask('status')).toMatchObject({ status: 200, body: pending });
+    fake.createPaymentIntent.mockResolvedValueOnce(intent);
+    expect(await post('collect', { ...leg(), clientPaymentId: intent.metadata.tally_client_payment_id })).toMatchObject({ status: 200, body: pending });
+    expect(fake.processPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the decline code Stripe gives', async () => {
+    mockIntent({ last_payment_error: { code: 'expired_card' } });
+    expect(await ask('status')).toMatchObject({ status: 200, body: { state: 'declined', failureReason: 'expired_card' } });
   });
 
   it('reports captured, cancelled and processing PaymentIntents without the reader', async () => {
@@ -364,6 +406,37 @@ describe('the till’s Stripe Terminal routes', () => {
     expect(await ask('cancel')).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
     expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
     expect(fake.cancelReaderAction).not.toHaveBeenCalled();
+  });
+
+  it('releases a hold when the reader moved, vanished or cannot be read', async () => {
+    fake.retrieveReader.mockResolvedValueOnce({ ...reader, location: 'tml_other' })
+      .mockRejectedValueOnce(new StripeRequestError('No such reader', 404, 'resource_missing', false))
+      .mockRejectedValueOnce(new StripeRequestError('lost', undefined, undefined, true));
+    for (let attempt = 0; attempt < 3; attempt++) {
+      mockIntent({ status: 'requires_capture', amount_capturable: 1250 });
+      expect(await ask('cancel')).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
+    }
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(3);
+    expect(fake.cancelReaderAction).not.toHaveBeenCalled();
+  });
+
+  it('goes on to the cancel when the reader moves mid-authorisation', async () => {
+    mockIntent();
+    const working = action('in_progress', 'pi_route1');
+    fake.retrieveReader.mockResolvedValueOnce(working).mockResolvedValueOnce({ ...working, location: 'tml_other' });
+    fake.cancelReaderAction.mockRejectedValueOnce(new StripeRequestError('busy', 400, 'terminal_reader_busy', false));
+    expect(await ask('cancel')).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
+    expect(fake.retrieveReader).toHaveBeenCalledTimes(2);
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels the payment when the reader cannot be stopped', async () => {
+    mockIntent();
+    fake.retrieveReader.mockResolvedValue(action('in_progress', 'pi_route1'));
+    fake.cancelReaderAction.mockRejectedValueOnce(new StripeRequestError('offline', 400, 'terminal_reader_offline', false));
+    expect(await ask('cancel')).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
+    expect(fake.retrieveReader).toHaveBeenCalledTimes(1);
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
   });
 
   it('does not cancel a captured or already cancelled payment', async () => {
