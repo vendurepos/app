@@ -557,7 +557,14 @@ export class DemoStore {
     const categories = new Map<string, SalesReportV3['categories'][number]>();
     // Keyed by cashierRef; '' (no cashier, or an empty one) is the plugin's null row.
     const cashiers = new Map<string, SalesReportV5['cashiers'][number]>();
-    const collectionsOf = new Map(this.products().flatMap(product => product.variants.map(variant => [variant.id, product.collections])));
+    const brands = new Map<string, SalesReportV5['brands'][number]>();
+    const syncedProducts = this.products();
+    const collectionsOf = new Map(syncedProducts.flatMap(product => product.variants.map(variant => [variant.id, product.collections])));
+    const brandOf = new Map<string, { id: string; name: string }>();
+    for (const product of syncedProducts) {
+      const brand = product.facetValues.find(value => value.facet.id === '2');
+      if (brand) for (const variant of product.variants) brandOf.set(variant.id, { id: brand.id, name: brand.name });
+    }
     // A till sale the register filter keeps: the refunds' test, before their own cashier filter.
     const tillSale = (payload: OrderCreatePayload) => payload.clientOrderId !== DEMO_WEB_ORDER.clientOrderId
       && (query.registerId === undefined || payload.registerId === query.registerId);
@@ -586,6 +593,12 @@ export class DemoStore {
         product.salesMinor += line.proratedLinePriceWithTax;
         for (const { id: collectionId, name: collection } of collectionsOf.get(productVariantId) ?? []) {
           const row = bucket(categories, collectionId, () => ({ collectionId, name: collection, quantity: 0, salesMinor: 0 }));
+          row.quantity += line.quantity;
+          row.salesMinor += line.proratedLinePriceWithTax;
+        }
+        const brand = brandOf.get(productVariantId);
+        if (brand) {
+          const row = bucket(brands, brand.id, () => ({ facetValueId: brand.id, name: brand.name, quantity: 0, salesMinor: 0 }));
           row.quantity += line.quantity;
           row.salesMinor += line.proratedLinePriceWithTax;
         }
@@ -645,6 +658,8 @@ export class DemoStore {
       // The plugin's order: sales descending, then cashier id in code-unit order, no cashier last.
       cashiers: [...cashiers.values()].sort((a, b) => b.salesMinor - a.salesMinor || Number(a.cashierId === null) - Number(b.cashierId === null)
         || ascending(a.cashierId ?? '', b.cashierId ?? '')),
+      // The plugin's brands: each line under its product's public brand facet value, sales descending, then name, then id.
+      brands: [...brands.values()].sort((a, b) => b.salesMinor - a.salesMinor || ascending(a.name, b.name) || ascending(a.facetValueId, b.facetValueId)),
     };
   }
 

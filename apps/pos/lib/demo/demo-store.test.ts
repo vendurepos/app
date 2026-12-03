@@ -151,6 +151,7 @@ it('answers the v5 sales report from the seeded till sales in exact cents, witho
   // 2352 shared over 899 and 1299 by largest remainder: 962 and 1390.
   expect(report.products.map(row => row.sku)).toEqual(['TOTE', 'FIL-500', 'ESP-250']);
   expect(report.products.map(row => row.salesMinor)).toEqual([1784, 1390, 962]);
+  expect('brands' in report ? report.brands : null).toEqual([{ facetValueId: '7', name: 'House', quantity: 3, salesMinor: 4136 }]);
   expect(report.taxes).toEqual([
     { description: '7%', ratePercent: 7, baseMinor: 2198, taxMinor: 154 },
     { description: '19%', ratePercent: 19, baseMinor: 1499, taxMinor: 285 },
@@ -165,6 +166,10 @@ it('answers the v5 sales report from the seeded till sales in exact cents, witho
     { cashierId: 'cashier@demo.vendurepos.com', orderCount: 2, salesMinor: 4136 },
     { cashierId: 'till-2@demo.vendurepos.com', orderCount: 1, salesMinor: 1904 },
     { cashierId: null, orderCount: 1, salesMinor: 1904 },
+  ]);
+  expect(both.status === 'ok' && 'brands' in both.report ? both.report.brands : null).toEqual([
+    { facetValueId: '7', name: 'House', quantity: 3, salesMinor: 4136 },
+    { facetValueId: '6', name: 'Tally', quantity: 4, salesMinor: 3808 },
   ]);
   expect(original).not.toHaveBeenCalled();
 });

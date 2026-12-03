@@ -2138,7 +2138,7 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await page.getByTestId('detail-panel-close').click();
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('card-categories')).toBeVisible();
-  await expect(page.getByTestId('card-brands')).toHaveCount(0);
+  await expect(page.getByTestId('card-brands')).toBeVisible();
   await expect(page.getByTestId('card-cashiers')).toBeVisible();
 
   // No panel for Orders or Refunds in TallyUI 5.0.0: both open the Orders screen (stand-in until TallyUI/tallyui#1215).
@@ -2191,7 +2191,17 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('detail-panel-table')).toContainText('cashier@demo.vendurepos.com');
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
-  await expect(page.getByTestId('card-brands')).toHaveCount(0);
+  const storeBrandLegend = page.getByTestId('card-brands-legend-0');
+  await expect(storeBrandLegend).toContainText('Tally');
+  await expect(storeBrandLegend).toContainText('€9.52');
+  await expect(page.getByTestId('card-brands-legend-1')).toHaveCount(0);
+  await page.getByTestId('card-brands-open').click();
+  await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
+  await expect(page.getByTestId('detail-panel-scope')).not.toContainText('This till only');
+  await expect(page.getByTestId('detail-panel-table')).toContainText('€9.52');
+  await expect(page.getByTestId('detail-panel-table')).not.toContainText('€8.00');
+  await page.getByTestId('detail-panel-close').click();
+  await expect(page.getByTestId('detail-panel')).toHaveCount(0);
   await page.getByTestId('sales-filter-status').click();
   await expect(page.getByTestId('sales-filter-status-option-all')).toBeVisible();
   await expect(page.getByTestId('sales-filter-status-option-applied')).toHaveCount(0);
@@ -2263,7 +2273,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('detail-panel-table')).toContainText('€9.52');
   await expect(page.getByTestId('detail-panel-table')).not.toContainText('€8.00');
   await expect(page.getByTestId('card-cashiers-legend-0')).toContainText('cashier@demo.vendurepos.com');
-  await expect(page.getByTestId('card-brands')).toHaveCount(0);
+  await expect(storeBrandLegend).toContainText('€9.52');
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 
@@ -2272,10 +2282,14 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await page.getByTestId('card-brands-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
   await page.context().setOffline(false);
-  // The store's figures are back: its Categories card shows the gross (€9.52), the till's the net (€8.00).
+  // The Brands panel stays open and switches to the store's gross (€9.52), not the till's net (€8.00).
   await expect(page.getByTestId('card-categories')).toContainText('€9.52');
+  await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
+  await expect(page.getByTestId('detail-panel-scope')).not.toContainText('This till only');
+  await expect(page.getByTestId('detail-panel-table')).toContainText('€9.52');
+  await expect(page.getByTestId('detail-panel-table')).not.toContainText('€8.00');
+  await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
-  await expect(page.getByTestId('card-brands')).toHaveCount(0);
 });
 
 test('Reports names a store cashier this till never saw by its id', async ({ page }) => {

@@ -7,8 +7,6 @@ export type Hourly = { hours: number[]; compareHours: number[] };
 export type Spread = { current: OrderSpread; comparison: OrderSpread | undefined };
 // The v2 route has no sync status: every store order is on the server.
 export const STORE_STATUS_OPTIONS: SalesOption[] = [{ value: 'all', label: 'All' }];
-// The plugin's sales report has no per-brand figure (#645), and the till's are never shown here.
-const STORE_ONLY_HIDDEN_CARDS: SalesCardId[] = ['brands'];
 // Front desk ruling 3 (8.1f): the line over this till's own figures when the store's are not shown.
 export const TILL_ONLY = 'This till only';
 export const TILL_ONLY_OFFLINE = 'This till only, offline';
@@ -16,7 +14,8 @@ export type StoreSales =
   | { status: 'loading' | 'offline' | 'forbidden' | 'unsupported' | 'error' }
   // categories: the report was v3 or later, so the Categories card has the store's figures (v2 has none, and hides it).
   // cashiers: the report was v5, so the Cashiers card has the store's figures (before v5 it is hidden, #643).
-  | { status: 'ok'; figures: SalesFigures; hourly: Hourly | null; categories?: true; cashiers?: true };
+  // brands: the report was v5, so the Brands card has the store's figures (before v5 it is hidden, #645).
+  | { status: 'ok'; figures: SalesFigures; hourly: Hourly | null; categories?: true; cashiers?: true; brands?: true };
 type Report = SalesReport;
 // v3 and later carry the median, largest and categories.
 const fromV3 = (r: Report): r is Exclude<Report, { version: 2 }> => r.version >= 3;
@@ -89,7 +88,7 @@ function cashierRows(r: Report, grossMinor: number): SalesFigures['cashiers'] {
 
 /**
  * The sales report (and its comparison period's) as the SalesFigures the hero and cards read. Categories are v3's and
- * later, cashiers v5's, else empty.
+ * later; brands and cashiers come from v5 and are empty before it.
  */
 export function storeSalesFigures(report: Report, compareReport: Report | null, range: DayRange, compare: DayRange): SalesFigures {
   // A refund-only method (orderCount 0) took no sale money, so it is not a payment row.
@@ -110,8 +109,9 @@ export function storeSalesFigures(report: Report, compareReport: Report | null, 
     products, categories, taxes,
     // The plugin counts only POS sales, so all were sold in store; Vendure's other orders are in no figure of the report.
     whereSold: { channel: orderCount === 0 ? [] : [{ key: 'store', amountMinor: grossMinor, orders: orderCount, share: grossMinor !== 0 ? 1 : 0 }] },
-    // The sales report never carries brands; cashiers come from v5 and are empty before it.
-    cashiers: cashierRows(report, grossMinor), brands: [],
+    // Brands and cashiers come from v5 and are empty before it.
+    cashiers: cashierRows(report, grossMinor),
+    brands: fromV5(report) ? groupRows(report.brands.map((row) => ({ ...row, key: row.facetValueId || row.name }))) : [],
     refunds: { count: report.refunds.count, amountMinor: report.refunds.totalMinor, orders: report.refunds.orderCount },
     series: series(report, range),
     ...(compareReport ? { comparison: { range: compare, totals: totals(compareReport), series: series(compareReport, compare) } } : {}),
@@ -141,7 +141,7 @@ export function reportsView(
   tillStatusOptions: SalesOption[],
 ): ReportsView {
   if (store.status === 'ok') {
-    const hide: SalesCardId[] = [...STORE_ONLY_HIDDEN_CARDS, ...(store.cashiers ? [] : ['cashiers' as const]), ...(store.categories ? [] : ['categories' as const])];
+    const hide: SalesCardId[] = [...(store.brands ? [] : ['brands' as const]), ...(store.cashiers ? [] : ['cashiers' as const]), ...(store.categories ? [] : ['categories' as const])];
     return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide, statusOptions: STORE_STATUS_OPTIONS, tillOnly: null };
   }
   const local = till();
@@ -163,7 +163,7 @@ export function storeAnswer(a: SalesReportOutcome, b: SalesReportOutcome, range:
     // fetchSalesReport accepts any JSON object, so a report missing a field throws here: that is a failed answer.
     try {
       return { status: 'ok', figures: storeSalesFigures(a.report, b.report, range, compare), hourly: storeHourly(a.report, b.report, range, compare, oneDay),
-        ...(fromV3(a.report) ? { categories: true as const } : {}), ...(fromV5(a.report) ? { cashiers: true as const } : {}) };
+        ...(fromV3(a.report) ? { categories: true as const } : {}), ...(fromV5(a.report) ? { cashiers: true as const, brands: true as const } : {}) };
     } catch {
       return { status: 'error' };
     }

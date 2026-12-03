@@ -108,6 +108,10 @@ describe('fetchSalesReport', () => {
       { cashierId: 'a@x', orderCount: 1, salesMinor: 500 },
       { cashierId: null, orderCount: 2, salesMinor: 500 },
     ],
+    brands: [
+      { facetValueId: '7', name: 'House', quantity: 2, salesMinor: 900 },
+      { facetValueId: '6', name: 'Tally', quantity: 1, salesMinor: 600 },
+    ],
   };
 
   it('P0: asks v5 first, and maps its cashiers as TallyUI keys and sorts them, with no cashier as ""', async () => {
@@ -135,6 +139,14 @@ describe('fetchSalesReport', () => {
     const figures = storeSalesFigures(v5, null, day, day);
     expect(figures.totals.roundingMinor).toBe(v5.cashRounding.salesMinor);
     expect(figures.totals).toMatchObject({ grossMinor: 1500, taxMinor: 100, roundingMinor: -2, netMinor: 1500 - 100 + 2 });
+  });
+
+  it("P0d: maps v5's brands as group rows, keyed by facet value id", () => {
+    expect(storeSalesFigures(v5, null, day, day).brands).toEqual([
+      { key: '7', name: 'House', quantity: 2, netMinor: 900, margin: NO_MARGIN },
+      { key: '6', name: 'Tally', quantity: 1, netMinor: 600, margin: NO_MARGIN },
+    ]);
+    expect(storeSalesFigures(v4, null, day, day).brands).toEqual([]);
   });
 
   it('P0d: never falls back from a v5 refusal (403): no v4, v3 or v2 request', async () => {
