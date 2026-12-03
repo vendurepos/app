@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Collection, Order, OrderLine, Payment, ProductVariant, RefundLine, RequestContext, ShippingLine, Surcharge, TransactionalConnection, translateEntity } from '@vendure/core';
+import { Collection, FacetValue, Order, OrderLine, Payment, ProductVariant, RefundLine, RequestContext, ShippingLine, Surcharge, TransactionalConnection, translateEntity } from '@vendure/core';
 import type { ID } from '@vendure/core';
 import { In } from 'typeorm';
 import type { SelectQueryBuilder } from 'typeorm';
@@ -77,7 +77,16 @@ export type TallySalesReportV5 = Omit<TallySalesReportV4, 'version'> & {
   // orders.salesMinor and orders.count, so the rows add up to them. Refunds are not netted (TallyUI's Cashiers card is gross).
   // salesMinor descending, then cashierId ascending, null last. Only cashiers with a sale in the range.
   cashiers: Array<{ cashierId: string | null; orderCount: number; salesMinor: number }>;
+  // Sold lines by brand: a product's brand is its value in the channel's public facet coded 'brand' (BRAND_FACET_CODE);
+  // a product with several takes the one with the lowest id, one with none counts in no row. Products' line basis
+  // (quantity, and the line total with tax before the till's order discount, as products and categories), so a brand's
+  // row is the sum of its products' rows. salesMinor descending, then name, then facetValueId, code-unit ascending.
+  brands: Array<{ facetValueId: string; name: string; quantity: number; salesMinor: number }>;
 };
+// Vendure has no brand field, so a store labels brands with a facet of this code; the app's till side reads the same code.
+const BRAND_FACET_CODE = 'brand';
+// loadV2's sold variants: every sold variant of the counted orders, unsliced, on the products' line basis.
+type SoldVariant = { id: ID; quantity: number; salesMinor: number };
 const hourKey = (instant: string) => `to_char(${instant} AT TIME ZONE :timezone, 'YYYY-MM-DD"T"HH24')`;
 const MAX_PRODUCTS = 100;
 // Orders are loaded for products and taxes (OrderLine prices and Order.taxSummary are getters, not columns) this many at a time.
@@ -289,20 +298,30 @@ export class ReportService {
 
   /** GET /tally/v1/reports/sales/v3: v2's report from the same loader, so the two cannot drift. */
   async salesV3(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV3> {
+    return (await this.v3(ctx, query)).report;
+  }
+
+  /** v3's report and loadV2's sold variants, so v5's brands reuse them without loading twice. */
+  private async v3(ctx: RequestContext, query: SalesQueryV2): Promise<{ report: TallySalesReportV3; sold: SoldVariant[] }> {
     const { report, orderTotals, sold } = await this.loadV2(ctx, query);
     const totals = [...orderTotals].sort((a, b) => a - b);
     const mid = totals.length >> 1;
     const medianMinor = !totals.length ? 0 : totals.length % 2 ? totals[mid] : Math.round((totals[mid - 1] + totals[mid]) / 2);
     const largestMinor = totals.length ? totals[totals.length - 1] : null;
-    return {
+    return { report: {
       ...report, version: 3, orders: { ...report.orders, medianMinor, largestMinor },
       categories: await this.categories(ctx, sold),
-    };
+    }, sold };
   }
 
   /** GET /tally/v1/reports/sales/v4: v3's report unchanged, plus its cash rounding through v3's own builders, so every filter applies. */
   async salesV4(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV4> {
-    const report = await this.salesV3(ctx, query);
+    return (await this.v4(ctx, query)).report;
+  }
+
+  /** v4's report and v3's sold variants. */
+  private async v4(ctx: RequestContext, query: SalesQueryV2): Promise<{ report: TallySalesReportV4; sold: SoldVariant[] }> {
+    const { report, sold } = await this.v3(ctx, query);
     // As discountsOf: the surcharges of the orders v3 counts, summed by Vendure's priceWithTax getter (the surcharge is untaxed).
     const orders = this.posOrdersV2(ctx, query).select('o.id');
     const surcharges = await this.connection.getRepository(ctx, Surcharge).createQueryBuilder('s').innerJoin('s.order', 'roundingOrder').addSelect('roundingOrder.id')
@@ -337,12 +356,13 @@ export class ReportService {
       salesMinor, orderCount: new Set(surcharges.map(s => String(s.order.id))).size, unexplainedOrderCount: unexplained,
       refundedMinor, refundCount, netMinor: salesMinor - refundedMinor,
     };
-    return { ...report, version: 4, cashRounding };
+    return { report: { ...report, version: 4, cashRounding }, sold };
   }
 
-  /** GET /tally/v1/reports/sales/v5: v4's report unchanged, plus its sales by till cashier over posOrdersV2, so every filter applies. */
+  /** GET /tally/v1/reports/sales/v5: v4's report unchanged, plus its sales by till cashier over posOrdersV2, so every filter applies,
+   * and v3's sold lines by brand. */
   async salesV5(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV5> {
-    const report = await this.salesV4(ctx, query);
+    const { report, sold } = await this.v4(ctx, query);
     // loadV2's COUNT and per-order total, so the rows add up to orders.count and orders.salesMinor.
     // order.create accepts cashierRef '', which also means no cashier, so it counts in the null row.
     const cashier = "NULLIF(o.customFields.tallyCashierRef, '')";
@@ -357,7 +377,7 @@ export class ReportService {
     const cashiers = rows.map(row => ({ cashierId: row.cashierId, orderCount: minor(row.count), salesMinor: minor(row.sales) }))
       .sort((a, b) => b.salesMinor - a.salesMinor || Number(a.cashierId === null) - Number(b.cashierId === null)
         || ascending(a.cashierId ?? '', b.cashierId ?? ''));
-    return { ...report, version: 5, cashiers };
+    return { ...report, version: 5, cashiers, brands: await this.brands(ctx, sold) };
   }
 
   /** Returns the inferred walk and the keyed walk's changes for the candidate refunds on this side. */
@@ -439,6 +459,41 @@ export class ReportService {
     const ascending = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
     return [...rows.values()].map(({ id, ...row }) => ({ ...row, name: names.get(String(id)) ?? '' }))
       .sort((a, b) => b.salesMinor - a.salesMinor || ascending(a.name, b.name) || ascending(a.collectionId, b.collectionId));
+  }
+
+  /** Sold lines by brand: each variant's quantity and amount added to its product's lowest-id public brand value in the channel. */
+  private async brands(ctx: RequestContext, sold: SoldVariant[]) {
+    const pairs = sold.length ? await this.connection.getRepository(ctx, ProductVariant).createQueryBuilder('v')
+      .innerJoin('v.product', 'p')
+      .innerJoin('p.facetValues', 'fv')
+      .innerJoin('fv.facet', 'f')
+      .innerJoin('fv.channels', 'ch', 'ch.id = :channelId', { channelId: ctx.channelId })
+      .where('v.id = ANY(:variantIds)', { variantIds: sold.map(row => row.id) })
+      .andWhere('f.code = :brandCode AND f.isPrivate = :isPrivate', { brandCode: BRAND_FACET_CODE, isPrivate: false })
+      .select('v.id', 'variantId').addSelect('fv.id', 'facetValueId')
+      .orderBy('fv.id', 'ASC')
+      .getRawMany<{ variantId: ID; facetValueId: ID }>() : [];
+    // Ordered by facet value id, so the first pair of a variant is its product's lowest-id brand value.
+    const brandOf = new Map<string, ID>();
+    for (const { variantId, facetValueId } of pairs) if (!brandOf.has(String(variantId))) brandOf.set(String(variantId), facetValueId);
+    const rows = new Map<string, TallySalesReportV5['brands'][number] & { id: ID }>();
+    for (const line of sold) {
+      const facetValueId = brandOf.get(String(line.id));
+      if (facetValueId === undefined) continue;
+      const row = rows.get(String(facetValueId)) ?? rows.set(String(facetValueId), {
+        id: facetValueId, facetValueId: this.ids.encodeId(facetValueId), name: '', quantity: 0, salesMinor: 0,
+      }).get(String(facetValueId))!;
+      row.quantity += line.quantity;
+      row.salesMinor += line.salesMinor;
+    }
+    const values = rows.size ? await this.connection.getRepository(ctx, FacetValue).find({
+      where: { id: In([...rows.values()].map(row => row.id)) }, relations: { translations: true },
+    }) : [];
+    const names = new Map(values.map(value => [String(value.id),
+      translateEntity(value, [ctx.languageCode, ctx.channel.defaultLanguageCode]).name]));
+    const ascending = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    return [...rows.values()].map(({ id, ...row }) => ({ ...row, name: names.get(String(id)) ?? '' }))
+      .sort((a, b) => b.salesMinor - a.salesMinor || ascending(a.name, b.name) || ascending(a.facetValueId, b.facetValueId));
   }
 
   /** v2's report, plus each counted order's total and every sold variant (unsliced) for v3. */

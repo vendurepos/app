@@ -4,7 +4,7 @@
 
 ### Added
 
-- `GET /tally/v1/reports/sales/v5`: v4's report plus `cashiers`, the range's sales by till cashier (vendurepos/app#643). v1 to v4 are unchanged. No migration, no new options or permissions.
+- `GET /tally/v1/reports/sales/v5`: v4's report plus `cashiers`, the range's sales by till cashier (vendurepos/app#643), and `brands`, its sold lines by the product's public `brand` facet value (vendurepos/app#645). v1 to v4 are unchanged. No migration, no new options or permissions.
 
 ## 0.9.0 (2026-11-30)
 
