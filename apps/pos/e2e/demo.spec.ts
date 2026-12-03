@@ -1609,6 +1609,38 @@ test("the demo opens a seeded order and the till's own sale from the Orders pane
   await page.screenshot({ path: test.info().outputPath('07j-order-payment-vendurepos.png') });
 });
 
+test("the order sheet ends in a JSON tab, as v2's order dialog (7.5)", async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('orders-open').click();
+  await (await storeRows(page)).filter({ hasText: 'DEMO-000002' }).click();
+  const viewTab = page.getByTestId('order-sheet-tabs-tab-view');
+  const jsonTab = page.getByTestId('order-sheet-tabs-tab-json');
+  const detail = page.getByTestId('order-sheet-detail');
+  const json = page.getByTestId('order-sheet-tabs-json');
+  await expect(viewTab).toBeVisible();
+  await expect(jsonTab).toBeVisible();
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText('DEMO-000002');
+  await expect(json).toBeHidden();
+
+  await jsonTab.click();
+  await expect(json).toBeVisible();
+  await expect(json).toContainText('DEMO-000002');
+  await expect(page.getByTestId('order-sheet-tabs-json-copy-root')).toBeVisible();
+  await expect(detail).toBeHidden();
+  await page.screenshot({ path: test.info().outputPath('07k-order-json-vendurepos.png') });
+
+  await viewTab.click();
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText('DEMO-000002');
+  await expect(json).toBeHidden();
+  await page.getByTestId('order-sheet-close').click();
+  await expect(detail).toHaveCount(0);
+});
+
 test("the order sheet shows Vendure's state, and a storefront order's fulfilment; a till order lists none", async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
