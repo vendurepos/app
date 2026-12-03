@@ -71,6 +71,7 @@ export const DEMO_TILL_ROLE_KEY = 'vendurepos.demo.till_role';
 export const DEMO_REPORT_FORBIDDEN_KEY = 'vendurepos.demo.report_forbidden';
 // e2e only: the collections read refused with 403, so the category tiles keep no image (CHECKLIST 1.5b).
 export const DEMO_COLLECTIONS_REFUSED_KEY = 'vendurepos.demo.collections_refused';
+export const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
 // The plugin's v5 sales report route (reports.controller.ts).
 const SALES_REPORT_PATH = '/tally/v1/reports/sales/v5';
 // Vendure's Admin GraphQL route.
@@ -246,7 +247,14 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
       case 'Update': case 'updateCustomer': data = { updateCustomer: store.updateCustomer(variables.input) }; break;
       case 'One': case 'customer': data = { customer: store.customer(variables.id) }; break;
       case 'StoreSettingsChannel': data = { activeChannel: DEMO_CHANNEL, taxCategories: { items: DEMO_CATEGORIES } }; break;
-      case 'PublicFacets': case 'facets': data = { facets: page(DEMO_FACETS, variables.options) }; break;
+      case 'PublicFacets': case 'facets':
+        if (storage.getItem(DEMO_FACETS_REFUSED_KEY) === '1') {
+          // e2e only: counts the refusals, so a test can tell the refused read ran.
+          const counter = globalThis as { __demoFacetsRefused?: number };
+          counter.__demoFacetsRefused = (counter.__demoFacetsRefused ?? 0) + 1;
+          return reply({ errors: [{ message: 'Forbidden' }] }, undefined, 403);
+        }
+        data = { facets: page(DEMO_FACETS, variables.options) }; break;
       case 'CollectionImages': case 'collections':
         if (storage.getItem(DEMO_COLLECTIONS_REFUSED_KEY) === '1') {
           // e2e only: counts the refusals, so a test can tell the refused read ran.

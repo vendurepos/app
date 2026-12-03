@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ProductTraits, SyncContext } from '@tallyui/core';
-import { sessionContext, sessionKey, type Session } from './session';
+import { defaultStore, sessionContext, sessionKey, type KeyValueStore, type Session } from './session';
 
 // The collection-mirroring facet: Vendure's CSV import (and the dev store) put each product's collection in a `category`
 // facet; the Category pill already lists collections, so a second pill would repeat it (Front desk ruling, 2026-11-21).
@@ -31,18 +31,48 @@ export async function listPublicFacets(context: SyncContext): Promise<{ id: stri
 // Only a successful answer goes in, so a facet the store has not said is public never counts (app#646 review, S1).
 const publicFacetCache = new Map<string, { id: string; code: string }[]>();
 
-/** The last good public-facet list per sessionKey, for this app run only (memory, never persisted). */
+/** Device-store key prefix for the last good public-facet list (8.1p): ids and codes only. */
+export const STORED_FACETS_PREFIX = 'vendurepos.facets.public:';
+/** The device-store key for a store and channel. */
+export function storedFacetsKey(session: Pick<Session, 'url' | 'channelToken'>): string {
+  return STORED_FACETS_PREFIX + JSON.stringify([session.url, session.channelToken ?? '']);
+}
+/** The stored list, or null when there is none or it is not an array of { id: string; code: string }. */
+export function loadStoredFacets(key: string, store: KeyValueStore = defaultStore()): { id: string; code: string }[] | null {
+  try {
+    const items: unknown = JSON.parse(store.getItem(key) ?? 'null');
+    return Array.isArray(items) && items.every(item => item && typeof item.id === 'string' && typeof item.code === 'string') ? items : null;
+  } catch { return null; }
+}
+/** Stores only id and code of each item, as JSON. A throwing setItem is swallowed. */
+export function saveStoredFacets(key: string, items: readonly { id: string; code: string }[], store: KeyValueStore = defaultStore()): void {
+  try { store.setItem(key, JSON.stringify(items.map(({ id, code }) => ({ id, code })))); }
+  catch { return; }
+}
+
+/** The last good public-facet list in memory for this sessionKey. */
 export function cachedPublicFacets(key: string): { id: string; code: string }[] | null {
   return publicFacetCache.get(key) ?? null;
 }
 
 /**
  * Reads the public facets through `read` (default listPublicFacets) and caches a success under `key`.
- * On failure it answers the cached list for `key` when there is one, and otherwise rethrows.
+ * On failure it uses memory first, then the saved list when supplied, and otherwise rethrows.
  */
-export async function readPublicFacets(key: string, context: SyncContext, read = listPublicFacets): Promise<{ id: string; code: string }[]> {
-  try { const items = await read(context); publicFacetCache.set(key, items); return items; }
-  catch (error) { const cached = cachedPublicFacets(key); if (cached) return cached; throw error; }
+export async function readPublicFacets(key: string, context: SyncContext, read = listPublicFacets,
+  stored?: { key: string; store?: KeyValueStore }): Promise<{ id: string; code: string }[]> {
+  try {
+    const items = await read(context);
+    publicFacetCache.set(key, items);
+    if (stored) saveStoredFacets(stored.key, items, stored.store);
+    return items;
+  } catch (error) {
+    const cached = cachedPublicFacets(key);
+    if (cached) return cached;
+    const saved = stored && loadStoredFacets(stored.key, stored.store);
+    if (saved) { publicFacetCache.set(key, saved); return saved; }
+    throw error;
+  }
 }
 
 /** The session's cached public facets mapped through `map`; null with no session or nothing cached. */
@@ -98,7 +128,8 @@ export function usePublicFacetIds(session: Session): ReadonlySet<string> | null 
   useEffect(() => {
     setIds(cachedFacetIds(session, shownFacetIds));
     let cancelled = false;
-    readPublicFacets(sessionKey(session), sessionContext(session)).then(items => { if (!cancelled) setIds(shownFacetIds(items)); }, () => {});
+    readPublicFacets(sessionKey(session), sessionContext(session), undefined, { key: storedFacetsKey(session) })
+      .then(items => { if (!cancelled) setIds(shownFacetIds(items)); }, () => {});
     return () => { cancelled = true; };
   }, [session]);
   return ids;
@@ -111,7 +142,8 @@ export function useBrandFacetIds(session: Session | null): ReadonlySet<string> |
     setIds(cachedFacetIds(session, brandFacetIds));
     if (!session) return;
     let cancelled = false;
-    readPublicFacets(sessionKey(session), sessionContext(session)).then(items => { if (!cancelled) setIds(brandFacetIds(items)); }, () => {});
+    readPublicFacets(sessionKey(session), sessionContext(session), undefined, { key: storedFacetsKey(session) })
+      .then(items => { if (!cancelled) setIds(brandFacetIds(items)); }, () => {});
     return () => { cancelled = true; };
   }, [session]);
   return session ? ids : null;

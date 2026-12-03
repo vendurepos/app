@@ -23,6 +23,7 @@ declare global {
   interface Window {
     printCalls: number; printsWithSheet: number; scanTones: number[];
     __demoCollectionsRefused?: number;
+    __demoFacetsRefused?: number;
     cameraStreams: MediaStream[];
     cameraSees: { code: string; format: string } | null;
     chooserCalls: { kind: string; options: unknown }[];
@@ -38,6 +39,7 @@ declare global {
 
 // lib/demo/fetch.ts's DEMO_STORE_ORIGIN, copied because fetch.ts imports a value from @tallyui/core, which Playwright's CommonJS loader cannot require.
 const DEMO_STORE_ORIGIN = 'https://demo-store.vendurepos.invalid';
+const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
 
 // The demo build (VA9), run by pnpm e2e:demo (scripts/e2e-demo.sh) against the demo export on :8098, with no Vendure
 // store running: the simulated store answers in the page (lib/demo/install.ts).
@@ -1194,6 +1196,53 @@ test("the sell screen filters by each public facet, as v2's Tag and Brand pills,
   await openAllProducts(page);
   await expect(brand).toHaveText('Brand');
   await expect(till.getByTestId('product-tile-Canvas Apron')).toBeVisible();
+});
+
+test('a till that starts offline still shows its facet pills and the Brands card after one online run', async ({ page }) => {
+  const brandId = DEMO_FACETS.find(f => f.code === 'brand')!.id;
+  const till = page.getByTestId('till-catalogue');
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  await expectBalanceAsEntry(page, '€9.52');
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+  await expect.poll(async () => (await demoState(page))?.orders.length).toBe(4);
+  await openAllProducts(page);
+  await expect(till.getByTestId(`filter-chip-group-${brandId}`)).toHaveText('Brand');
+
+  await page.evaluate(key => localStorage.setItem(key, '1'), DEMO_FACETS_REFUSED_KEY);
+  await page.reload();
+  await expectSignedIn(page);
+  await expect.poll(() => page.evaluate(() => window.__demoFacetsRefused ?? 0)).toBeGreaterThanOrEqual(1);
+  await openAllProducts(page);
+  await expect(till.getByTestId(`filter-chip-group-${brandId}`)).toHaveText('Brand');
+  await expect(till.getByTestId(`filter-chip-group-${DEMO_FACETS.find(f => f.isPrivate)!.id}`)).toHaveCount(0);
+  await page.getByTestId('reports-open').click();
+  await page.context().setOffline(true);
+  await expect(page.getByTestId('reports-till-only')).toHaveText('This till only, offline');
+  await expect(page.getByTestId('card-brands-legend-0')).toContainText('Tally');
+  await page.context().setOffline(false);
+});
+
+test('with nothing stored, a till that starts with the facet read refused shows no facet pills', async ({ page }) => {
+  const brandId = DEMO_FACETS.find(f => f.code === 'brand')!.id;
+  const till = page.getByTestId('till-catalogue');
+  await page.addInitScript(key => localStorage.setItem(key, '1'), DEMO_FACETS_REFUSED_KEY);
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await openAllProducts(page);
+  await expect.poll(() => page.evaluate(() => window.__demoFacetsRefused ?? 0)).toBeGreaterThanOrEqual(1);
+  await expect(till.locator('[data-testid^="product-tile-"]').first()).toBeVisible();
+  await expect(till.getByTestId(`filter-chip-group-${brandId}`)).toHaveCount(0);
 });
 
 test("the Products panel sorts by its headers, across every page, as v2's products table", async ({ page }) => {

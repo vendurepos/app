@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProductTraits, SyncContext } from '@tallyui/core';
 import { createElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
@@ -7,9 +7,9 @@ import { CATALOGUE } from './demo/catalogue';
 import { DEMO_FACETS, demoFacetValues } from './demo/facets';
 import {
   brandFacetIds, cachedPublicFacets, listPublicFacets, productFacets, PUBLIC_FACET_OPTIONS, readPublicFacets, shownFacetIds,
-  useBrandFacetIds, usePublicFacetIds, withBrands, withFacetTerms,
+  storedFacetsKey, useBrandFacetIds, usePublicFacetIds, withBrands, withFacetTerms,
 } from './product-facets';
-import { sessionContext, sessionKey, type Session } from './session';
+import { sessionContext, sessionKey, type KeyValueStore, type Session } from './session';
 
 describe('product facets', () => {
   it('picks only brand-coded facet ids', () => {
@@ -78,6 +78,57 @@ describe('product facets', () => {
 
   // Each test uses its own session keys: the cache lives for the whole app run.
   const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
+
+  describe('device-stored public facets', () => {
+    let store: KeyValueStore;
+    const key = storedFacetsKey({ url: 'https://store.test' });
+    const facets = [{ id: '2', code: 'brand' }];
+    const error = new Error('offline');
+    const refused = async () => { throw error; };
+
+    beforeEach(() => {
+      const data = new Map<string, string>();
+      store = {
+        getItem: key => data.get(key) ?? null,
+        setItem: (key, value) => { data.set(key, value); },
+        removeItem: key => { data.delete(key); },
+      };
+    });
+
+    it('stores only the id and code from a successful read', async () => {
+      await readPublicFacets('save-facets', context, async () => [{ ...facets[0], name: 'Brand' }], { key, store });
+      expect(JSON.parse(store.getItem(key)!)).toEqual(facets);
+    });
+
+    it('restores a saved list on a cold failure and keeps it in memory', async () => {
+      store.setItem(key, JSON.stringify(facets));
+      expect(await readPublicFacets('cold-facets', context, refused, { key, store })).toEqual(facets);
+      store.removeItem(key);
+      expect(await readPublicFacets('cold-facets', context, refused, { key, store })).toEqual(facets);
+    });
+
+    it('prefers the list in memory to the saved list', async () => {
+      await readPublicFacets('warm-facets', context, async () => facets, { key, store });
+      store.setItem(key, JSON.stringify([{ id: '4', code: 'colour' }]));
+      expect(await readPublicFacets('warm-facets', context, refused, { key, store })).toEqual(facets);
+    });
+
+    it('rethrows the read error with nothing stored', async () => {
+      await expect(readPublicFacets('no-facets', context, refused, { key, store })).rejects.toBe(error);
+    });
+
+    it.each(['{', '{}', '[null]', '[{"id":2,"code":"brand"}]', '[{"id":"2"}]'])('rethrows the read error for invalid stored data: %s', async value => {
+      store.setItem(key, value);
+      await expect(readPublicFacets(`invalid-facets:${value}`, context, refused, { key, store })).rejects.toBe(error);
+    });
+
+    it('does not answer with facets saved for a different channel at the same url', async () => {
+      const other = storedFacetsKey({ url: 'https://store.test', channelToken: 'other' });
+      expect(other).not.toBe(key);
+      await readPublicFacets('channel-default', context, async () => facets, { key, store });
+      await expect(readPublicFacets('channel-other', context, refused, { key: other, store })).rejects.toBe(error);
+    });
+  });
 
   it('keeps the last good facet list for the session when a read fails', async () => {
     const good = [{ id: '2', code: 'brand' }];
