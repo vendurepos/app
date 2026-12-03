@@ -5750,6 +5750,31 @@ test('a private Vendure collection is never a category the cashier browses, and 
   expect(consoleErrors).toEqual([]);
 });
 
+test("the catalogue's table view leaves a private collection out of its Category column (#667)", async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  await page.goto('/demo');
+  await page.evaluate(() => localStorage.setItem('vendurepos.demo.private_collection', '1'));
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await expect(page.getByTestId('category-tile-cat1-image')).toBeVisible();
+  await expect(page.getByTestId('category-tile-cat5')).toHaveCount(0);
+
+  await page.getByTestId('view-toggle-table').click();
+  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const rows = page.locator('[data-testid^="product-row-"]');
+  const tote = CATALOGUE.find(product => product.slug === 'tote-bag')!;
+  await search.fill(tote.variants[0].sku);
+  const toteRow = rows.filter({ hasText: tote.name });
+  await expect(toteRow).toContainText('—');
+  await expect(toteRow).not.toContainText(tote.category);
+
+  const biscuits = CATALOGUE.find(product => product.slug === 'chocolate-biscuits')!;
+  await search.fill(biscuits.variants[0].sku);
+  await expect(rows.filter({ hasText: biscuits.name })).toContainText(biscuits.category);
+  expect(consoleErrors).toEqual([]);
+});
+
 test('The till opens on v2\'s category tiles, with All products first and a search from the root', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
