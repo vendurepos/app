@@ -49,6 +49,12 @@ export function cashierNameOf(options: SalesOption[]): (id: string) => string | 
   return (id) => id ? options.find((option) => option.value === id)?.label : undefined;
 }
 
+/** The store view's cashier names: a store cashier may never have sold on this till, so an id the filter does not list
+ * names itself (it is the till's identity, an email or a device name); `''` stays unnamed, so TallyUI shows "Unknown". */
+export function storeCashierNameOf(name: (id: string) => string | undefined): (id: string) => string | undefined {
+  return (id) => id ? name(id) ?? id : undefined;
+}
+
 export function keptTillOrders(orders: readonly PosOrder[], filters: SalesFilters): PosOrder[] {
   return orders.filter((order) => order.syncStatus !== 'rejected'
     && (filters.status === 'all' || order.syncStatus === filters.status)

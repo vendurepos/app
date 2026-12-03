@@ -10,9 +10,9 @@ import { isOneDay } from './till-reports';
 const isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;
 
 /**
- * The store's figures for the Reports filters (8.1f): the sales report (v3, else v2) for the range and again for its
- * comparison range. The route has no sync status, so the status filter is not sent. `refreshKey` refetches when it
- * changes (a sale or refund reaching the store).
+ * The store's figures for the Reports filters (8.1f): the sales report (asked v5 first, falling back to v4, v3, v2 on
+ * a 404) for the range and again for its comparison range. The route has no sync status, so the status filter is not
+ * sent. `refreshKey` refetches when it changes (a sale or refund reaching the store).
  */
 export function useStoreSales({ session, filters, timezone, refreshKey }: {
   session: Session | null; filters: SalesFilters; timezone: string; refreshKey: string;

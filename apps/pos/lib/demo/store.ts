@@ -5,7 +5,7 @@ import { barcodeOf, CATALOGUE, type CatalogueProduct } from './catalogue';
 import { demoFacetValues } from './facets';
 import { demoCategoryImage, demoProductImage } from './product-images';
 import type { TallyClosureRead } from '../closure-history';
-import type { SalesReportV2, SalesReportV3 } from '../sales-report';
+import type { SalesReportV2, SalesReportV3, SalesReportV5 } from '../sales-report';
 import type { ListedRegister } from '../register-choice';
 
 // All mutable demo data is saved together, including the command ledger.
@@ -531,10 +531,10 @@ export class DemoStore {
   }
 
   /**
-   * GET /tally/v1/reports/sales/v3, aggregated as the plugin's salesV3 (report.service.ts) does: till sales only (not the
+   * GET /tally/v1/reports/sales/v5, aggregated as the plugin's salesV5 (report.service.ts) does: till sales only (not the
    * storefront order), sale time in [from, to), the register and cashier filters, and each order's amounts from order().
    */
-  salesReport(query: { from: string; to: string; timezone: string; registerId?: string; cashierId?: string }): SalesReportV3 {
+  salesReport(query: { from: string; to: string; timezone: string; registerId?: string; cashierId?: string }): SalesReportV5 {
     type Detail = { subTotal: number; subTotalWithTax: number; shipping: number; shippingWithTax: number;
       lines: { quantity: number; proratedLinePriceWithTax: number; productVariant: { id: string; name: string; sku: string } }[];
       taxSummary: { description: string; taxRate: number; taxBase: number; taxTotal: number }[] };
@@ -555,6 +555,8 @@ export class DemoStore {
     const orders = { count: 0, salesMinor: 0, taxMinor: 0, discountsMinor: 0, itemCount: 0 };
     const totals: number[] = [];
     const categories = new Map<string, SalesReportV3['categories'][number]>();
+    // Keyed by cashierRef; '' (no cashier, or an empty one) is the plugin's null row.
+    const cashiers = new Map<string, SalesReportV5['cashiers'][number]>();
     const collectionsOf = new Map(this.products().flatMap(product => product.variants.map(variant => [variant.id, product.collections])));
     // A till sale the register filter keeps: the refunds' test, before their own cashier filter.
     const tillSale = (payload: OrderCreatePayload) => payload.clientOrderId !== DEMO_WEB_ORDER.clientOrderId
@@ -571,6 +573,9 @@ export class DemoStore {
       orders.count++;
       orders.salesMinor += sales;
       totals.push(sales);
+      const cashier = bucket(cashiers, payload.cashierRef || '', () => ({ cashierId: payload.cashierRef || null, orderCount: 0, salesMinor: 0 }));
+      cashier.orderCount++;
+      cashier.salesMinor += sales;
       orders.taxMinor += detail.subTotalWithTax - detail.subTotal + detail.shippingWithTax - detail.shipping;
       orders.discountsMinor += payload.discountMinor ?? 0;
       for (const line of detail.lines) {
@@ -626,7 +631,7 @@ export class DemoStore {
     const mid = totals.length >> 1;
     const medianMinor = !totals.length ? 0 : totals.length % 2 ? totals[mid] : Math.round((totals[mid - 1] + totals[mid]) / 2);
     return {
-      version: 3, from: query.from, to: query.to, timezone: query.timezone, currencyCode: 'EUR',
+      version: 5, from: query.from, to: query.to, timezone: query.timezone, currencyCode: 'EUR',
       registerId: query.registerId ?? null, cashierId: query.cashierId ?? null,
       orders: { ...orders, medianMinor, largestMinor: totals.length ? totals[totals.length - 1] : null }, refunds,
       categories: [...categories.values()].sort((a, b) => b.salesMinor - a.salesMinor || ascending(a.name, b.name)),
@@ -635,6 +640,11 @@ export class DemoStore {
       byHour: [...byHour.values()].sort((a, b) => ascending(a.hour, b.hour)),
       products: sortedProducts.slice(0, DEMO_REPORT_MAX_PRODUCTS), productsTruncated: sortedProducts.length > DEMO_REPORT_MAX_PRODUCTS,
       taxes: [...taxes.values()].sort((a, b) => a.ratePercent - b.ratePercent),
+      // The demo has no cash rounding.
+      cashRounding: { salesMinor: 0, orderCount: 0, unexplainedOrderCount: 0, refundedMinor: 0, refundCount: 0, netMinor: 0 },
+      // The plugin's order: sales descending, then cashier id in code-unit order, no cashier last.
+      cashiers: [...cashiers.values()].sort((a, b) => b.salesMinor - a.salesMinor || Number(a.cashierId === null) - Number(b.cashierId === null)
+        || ascending(a.cashierId ?? '', b.cashierId ?? '')),
     };
   }
 

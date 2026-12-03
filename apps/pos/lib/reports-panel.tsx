@@ -9,7 +9,7 @@ import { useBrandFacetIds, withBrands } from './product-facets';
 import { cardPanel, panelCsvFileName, panelScope } from './reports-card-panels';
 import { salesCsv, salesCsvFileName } from './sales-csv';
 import { salesSummaryLines } from './sales-summary-lines';
-import { brandJoin, cashierNameOf, initialSalesFilters, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
+import { brandJoin, cashierNameOf, initialSalesFilters, storeCashierNameOf, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
 import type { Session } from './session';
 import { reportsView, type ReportsView } from './store-sales';
 import { TillSalesHero } from './till-sales-hero';
@@ -50,6 +50,9 @@ export function ReportsPanel({ session, orders, refunds, products, traits, curre
     hourly: tillHourly({ orders: orderList, filters, timezone }),
     spread: tillOrderSpread({ orders: orderList, filters, timezone }),
   }), REPORT_STATUS_OPTIONS), [store, orderList, refundList, filters, timezone, join]);
+  // The store's cashiers may never have sold on this till, so an id the filter does not list names itself.
+  const storeCashierName = useMemo(() => storeCashierNameOf(cashierName), [cashierName]);
+  const shownCashierName = view.storeWide ? storeCashierName : cashierName;
   const categoriesHelpText = categoriesHelp(view);
   useEffect(() => { if (openCard && view.hide.includes(openCard)) setOpenCard(null); }, [openCard, view.hide]);
   // The web downloads the period's figures as the closures sheet does: a Blob URL on an <a download>.
@@ -108,7 +111,7 @@ export function ReportsPanel({ session, orders, refunds, products, traits, curre
             {printFailed ? <Text testID="reports-print-error" className="text-sm text-destructive">Printing failed. Try again.</Text> : null}
             {exportFailed ? <Text testID="reports-export-error" className="text-sm text-destructive">Export failed. Try again.</Text> : null}
           </View>
-          <SalesCards figures={view.figures} currency={currency} hide={view.hide} cashierName={cashierName} onOpenCard={(card) => {
+          <SalesCards figures={view.figures} currency={currency} hide={view.hide} cashierName={shownCashierName} onOpenCard={(card) => {
             const panel = cardPanel(card);
             if (panel) setOpenCard(panel);
             else onOpenOrders();
@@ -117,7 +120,7 @@ export function ReportsPanel({ session, orders, refunds, products, traits, curre
       </ScrollView>
       {/* v2's card panels; a card the view hides closes its panel, and it stays closed, so the store's figures never show under a till-only one. */}
       <SalesCardPanel card={openCard !== null && !view.hide.includes(openCard) ? openCard : null}
-        figures={view.figures} currency={currency} scope={panelScope(view.figures, view.tillOnly)} cashierName={cashierName}
+        figures={view.figures} currency={currency} scope={panelScope(view.figures, view.tillOnly)} cashierName={shownCashierName}
         onClose={() => setOpenCard(null)}
         onExportCsv={Platform.OS === 'web' ? (csv, filename) => {
           setExportFailed(false);

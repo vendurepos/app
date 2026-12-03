@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchSalesReport, fetchSalesReportV2, type SalesReportV2, type SalesReportV3, type SalesReportV4 } from './sales-report';
+import { fetchSalesReport, fetchSalesReportV2, type SalesReportV2, type SalesReportV3, type SalesReportV4, type SalesReportV5 } from './sales-report';
 import type { Session } from './session';
 import { NO_MARGIN, reportsView, storeAnswer, storeSalesFigures } from './store-sales';
 
@@ -99,28 +99,77 @@ describe('fetchSalesReport', () => {
   };
   const notFound = () => new Response('Not Found', { status: 404 });
 
-  it('P1: asks v4 first, and maps its rounding into net, with median, largest and categories as for v3', async () => {
+  // v4's figures plus the sales by till cashier: a null cashier (two orders) and two others, 500 each over a 1500 gross.
+  // The three tie, so TallyUI's code-unit order decides: '' before 'a@x' before 'b@x'.
+  const v5: SalesReportV5 = {
+    ...v4, version: 5, orders: { ...v4.orders, count: 4, salesMinor: 1500 },
+    cashiers: [
+      { cashierId: 'b@x', orderCount: 1, salesMinor: 500 },
+      { cashierId: 'a@x', orderCount: 1, salesMinor: 500 },
+      { cashierId: null, orderCount: 2, salesMinor: 500 },
+    ],
+  };
+
+  it('P0: asks v5 first, and maps its cashiers as TallyUI keys and sorts them, with no cashier as ""', async () => {
+    fetchMock.mockResolvedValue(Response.json(v5));
+    const outcome = await fetchSalesReport(session, query);
+    expect(outcome).toEqual({ status: 'ok', report: v5 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(path(0)).toBe('/tally/v1/reports/sales/v5');
+    expect(storeSalesFigures(v5, null, day, day).cashiers).toEqual([
+      { key: '', amountMinor: 500, orders: 2, share: 500 / 1500 },
+      { key: 'a@x', amountMinor: 500, orders: 1, share: 500 / 1500 },
+      { key: 'b@x', amountMinor: 500, orders: 1, share: 500 / 1500 },
+    ]);
+  });
+
+  it('P0b: merges a null and an empty cashier into one "" row', () => {
+    const merged: SalesReportV5 = {
+      ...v5, orders: { ...v5.orders, count: 2, salesMinor: 500 },
+      cashiers: [{ cashierId: null, orderCount: 1, salesMinor: 300 }, { cashierId: '', orderCount: 1, salesMinor: 200 }],
+    };
+    expect(storeSalesFigures(merged, null, day, day).cashiers).toEqual([{ key: '', amountMinor: 500, orders: 2, share: 1 }]);
+  });
+
+  it('P0c: maps a v5 rounding into net, as v4', () => {
+    const figures = storeSalesFigures(v5, null, day, day);
+    expect(figures.totals.roundingMinor).toBe(v5.cashRounding.salesMinor);
+    expect(figures.totals).toMatchObject({ grossMinor: 1500, taxMinor: 100, roundingMinor: -2, netMinor: 1500 - 100 + 2 });
+  });
+
+  it('P0d: never falls back from a v5 refusal (403): no v4, v3 or v2 request', async () => {
+    fetchMock.mockResolvedValue(Response.json({ code: 'forbidden', message: 'The sales report needs TallyPosSell and ReadOrder' }, { status: 403 }));
+    expect(await fetchSalesReport(session, query)).toEqual({ status: 'forbidden' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(path(0)).toBe('/tally/v1/reports/sales/v5');
+  });
+
+  it('P1: falls back to v4 on a v5 404, and maps its rounding into net, with median, largest and categories as for v3', async () => {
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(v4));
     const outcome = await fetchSalesReport(session, query);
     expect(outcome).toEqual({ status: 'ok', report: v4 });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(path(0)).toBe('/tally/v1/reports/sales/v4');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect([path(0), path(1)]).toEqual(['/tally/v1/reports/sales/v5', '/tally/v1/reports/sales/v4']);
     const figures = storeSalesFigures(v4, null, day, day);
     expect(figures.totals.items).toBe(3);
     expect(figures.whereSold.channel).toEqual([{ key: 'store', amountMinor: 1000, orders: 2, share: 1 }]);
     expect(figures.totals).toMatchObject({ grossMinor: 1000, taxMinor: 100, roundingMinor: -2, netMinor: 902, medianMinor: 500, largestMinor: 600 });
     expect(figures.categories).toEqual(storeSalesFigures(v3, null, day, day).categories);
     expect(figures.categories).toHaveLength(2);
+    // Before v5 the report has no cashier figure.
+    expect(figures.cashiers).toEqual([]);
     expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(['brands', 'cashiers']);
   });
 
-  it('P2: falls back to v3 on a v4 404, and maps its median, largest and categories as products map, with no rounding', async () => {
+  it('P2: falls back to v3 on a v5 and v4 404, and maps its median, largest and categories as products map, with no rounding', async () => {
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(v3));
     const outcome = await fetchSalesReport(session, query);
     expect(outcome).toEqual({ status: 'ok', report: v3 });
-    expect([path(0), path(1)]).toEqual(['/tally/v1/reports/sales/v4', '/tally/v1/reports/sales/v3']);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect([path(0), path(1), path(2)]).toEqual(['/tally/v1/reports/sales/v5', '/tally/v1/reports/sales/v4', '/tally/v1/reports/sales/v3']);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     const figures = storeSalesFigures(v3, null, day, day);
     expect(figures.totals).toMatchObject({ medianMinor: 500, largestMinor: 600, roundingMinor: 0, grossMinor: 1000, netMinor: 1000 - 200 });
     // Equal sales and quantity fall back to the name, as products do.
@@ -133,18 +182,19 @@ describe('fetchSalesReport', () => {
     expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(['brands', 'cashiers']);
   });
 
-  it('P3: falls back to v2 on a v4 and v3 404, without median, largest or categories', async () => {
+  it('P3: falls back to v2 on a v5, v4 and v3 404, without median, largest or categories', async () => {
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(Response.json(report));
     const signal = new AbortController().signal;
     const outcome = await fetchSalesReport(session, { ...query, cashierId: 'cashier-1' }, { signal });
     expect(outcome).toEqual({ status: 'ok', report });
-    expect([path(0), path(1), path(2)]).toEqual(['/tally/v1/reports/sales/v4', '/tally/v1/reports/sales/v3', '/tally/v1/reports/sales/v2']);
+    expect([path(0), path(1), path(2), path(3)]).toEqual(['/tally/v1/reports/sales/v5', '/tally/v1/reports/sales/v4', '/tally/v1/reports/sales/v3', '/tally/v1/reports/sales/v2']);
     expect(params(0)).toEqual({ ...query, cashierId: 'cashier-1' });
-    expect(params(2)).toEqual({ ...query, cashierId: 'cashier-1' });
+    expect(params(3)).toEqual({ ...query, cashierId: 'cashier-1' });
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ signal });
-    expect(fetchMock.mock.calls[2][1]).toMatchObject({ signal });
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({ signal });
     const figures = storeSalesFigures(report, null, day, day);
     expect(figures.totals.medianMinor).toBeUndefined();
     expect(figures.totals.largestMinor).toBeUndefined();
@@ -153,21 +203,23 @@ describe('fetchSalesReport', () => {
     expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(['brands', 'cashiers', 'categories']);
   });
 
-  it('P4: answers unsupported when v4, v3 and v2 are all missing', async () => {
+  it('P4: answers unsupported when v5, v4, v3 and v2 are all missing', async () => {
     fetchMock.mockImplementation(async () => notFound());
     expect(await fetchSalesReport(session, query)).toEqual({ status: 'unsupported' });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it('P5: never falls back from a v4 refusal (403): no v3 or v2 request', async () => {
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json({ code: 'forbidden', message: 'The sales report needs TallyPosSell and ReadOrder' }, { status: 403 }));
     expect(await fetchSalesReport(session, query)).toEqual({ status: 'forbidden' });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(path(0)).toBe('/tally/v1/reports/sales/v4');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(path(1)).toBe('/tally/v1/reports/sales/v4');
   });
 
   it('P6: a v4 body without cashRounding is a failed answer', async () => {
     const { cashRounding: _missing, ...broken } = v4;
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(broken));
     const outcome = await fetchSalesReport(session, query);
     expect(outcome).toEqual({ status: 'ok', report: broken });

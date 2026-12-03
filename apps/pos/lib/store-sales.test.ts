@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SalesFigures } from '@tallyui/pos';
-import type { SalesReportOutcome, SalesReportV2 } from './sales-report';
+import type { SalesReportOutcome, SalesReportV2, SalesReportV4, SalesReportV5 } from './sales-report';
 import { NO_MARGIN, reportsView, shownStore, storeAnswer, storeHourly, storeSalesFigures, type Spread, type StoreSales } from './store-sales';
 
 const DAY = { from: '2026-11-20', to: '2026-11-20' };
@@ -147,6 +147,11 @@ describe('reportsView', () => {
     for (const sentinel of ['999999', '333333', '666666']) expect(text).not.toContain(sentinel);
   });
 
+  it('store mode shows the Cashiers card only for a v5 answer', () => {
+    expect(reportsView({ status: 'ok', figures: STORE, hourly: null, categories: true, cashiers: true }, tillFn(), TILL_OPTIONS).hide).toEqual(['brands']);
+    expect(reportsView({ status: 'ok', figures: STORE, hourly: null, categories: true }, tillFn(), TILL_OPTIONS).hide).toEqual(['brands', 'cashiers']);
+  });
+
   it('offline and failed answers show the till with This till only, offline', () => {
     for (const status of ['offline', 'error'] as const) {
       const view = reportsView({ status } as StoreSales, tillFn(), TILL_OPTIONS);
@@ -193,6 +198,16 @@ describe('storeAnswer', () => {
     expect(answer({ status: 'forbidden' }, failed)).toEqual({ status: 'forbidden' });
     expect(answer({ status: 'unsupported' }, failed)).toEqual({ status: 'unsupported' });
     expect(answer(okReport, failed)).toEqual({ status: 'error' });
+  });
+
+  it('marks cashiers for a v5 answer and not for a v4 one', () => {
+    const v4: SalesReportV4 = { ...REPORT, version: 4, orders: { ...REPORT.orders, medianMinor: 0, largestMinor: null }, categories: [],
+      cashRounding: { salesMinor: 0, orderCount: 0, unexplainedOrderCount: 0, refundedMinor: 0, refundCount: 0, netMinor: 0 } };
+    const v5: SalesReportV5 = { ...v4, version: 5, cashiers: [] };
+    expect(answer({ status: 'ok', report: v5 }, okCompare)).toMatchObject({ status: 'ok', categories: true, cashiers: true });
+    const fromV4 = answer({ status: 'ok', report: v4 }, okCompare);
+    expect(fromV4).toMatchObject({ status: 'ok', categories: true });
+    expect(fromV4).not.toHaveProperty('cashiers');
   });
 
   it('a report it cannot read is an error, not a crash', () => {

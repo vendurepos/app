@@ -31,7 +31,12 @@ export type SalesReportV4 = Omit<SalesReportV3, 'version'> & {
   version: 4;
   cashRounding: { salesMinor: number; orderCount: number; unexplainedOrderCount: number; refundedMinor: number; refundCount: number; netMinor: number };
 };
-export type SalesReport = SalesReportV2 | SalesReportV3 | SalesReportV4;
+/** The plugin's `TallySalesReportV5`: v4 plus the range's sales by till cashier, where a null `cashierId` is no cashier. */
+export type SalesReportV5 = Omit<SalesReportV4, 'version'> & {
+  version: 5;
+  cashiers: { cashierId: string | null; orderCount: number; salesMinor: number }[];
+};
+export type SalesReport = SalesReportV2 | SalesReportV3 | SalesReportV4 | SalesReportV5;
 export type SalesReportQuery = { from: string; to: string; timezone: string; registerId?: string; cashierId?: string };
 export type SalesReportOutcome =
   | { status: 'ok'; report: SalesReport }
@@ -44,17 +49,19 @@ type Init = { signal?: AbortSignal };
 export const fetchSalesReportV2 = (session: Session, query: SalesReportQuery, init?: Init) => fetchReport('v2', session, query, init);
 
 /**
- * v4 first; a plugin older than v4 (404) answers v3, one older than v3 answers v2, and one older than v2 is unsupported,
- * as v2 alone answers. Any other answer (a refusal, an error) is final: it never falls back.
+ * v5 first; a plugin older than v5 (404) answers v4, one older than v4 answers v3, one older than v3 answers v2, and one
+ * older than v2 is unsupported, as v2 alone answers. Any other answer (a refusal, an error) is final: it never falls back.
  */
 export async function fetchSalesReport(session: Session, query: SalesReportQuery, init?: Init): Promise<SalesReportOutcome> {
+  const v5 = await fetchReport('v5', session, query, init);
+  if (v5.status !== 'unsupported') return v5;
   const v4 = await fetchReport('v4', session, query, init);
   if (v4.status !== 'unsupported') return v4;
   const v3 = await fetchReport('v3', session, query, init);
   return v3.status === 'unsupported' ? fetchSalesReportV2(session, query, init) : v3;
 }
 
-async function fetchReport(version: 'v2' | 'v3' | 'v4', session: Session, query: SalesReportQuery, init?: Init): Promise<SalesReportOutcome> {
+async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5', session: Session, query: SalesReportQuery, init?: Init): Promise<SalesReportOutcome> {
   const params = new URLSearchParams({ from: query.from, to: query.to, timezone: query.timezone });
   if (query.registerId !== undefined) params.set('registerId', query.registerId);
   if (query.cashierId !== undefined) params.set('cashierId', query.cashierId);

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SalesFilters } from '@tallyui/components';
 import type { ProductTraits } from '@tallyui/core';
 import { presetRange, type PosOrder, type PosRefund, type ReportOrder } from '@tallyui/pos';
-import { brandJoin, cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
+import { brandJoin, cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
 
 it('runningTotal sums each value with every value before it', () => {
   expect(runningTotal([])).toStrictEqual([]);
@@ -56,6 +56,13 @@ it('cashierNameOf uses the cashier filter label, except for All and unknown cash
   expect(name('b@x')).toBe('b@x');
   expect(name('')).toBeUndefined();
   expect(name('unknown')).toBeUndefined();
+});
+
+it('storeCashierNameOf names a known id by its label, an unknown one by itself, and no cashier not at all', () => {
+  const name = storeCashierNameOf(cashierNameOf([{ value: 'a@x', label: 'Ada' }]));
+  expect(name('a@x')).toBe('Ada');
+  expect(name('other-till@x')).toBe('other-till@x');
+  expect(name('')).toBeUndefined();
 });
 
 describe('tillSalesFigures', () => {
