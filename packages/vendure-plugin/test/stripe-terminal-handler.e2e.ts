@@ -52,7 +52,7 @@ function fixture(...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
     fetch, ctx, lockPaymentIntent, transactionIdInUse, convergePendingRefunds, recordedRefunds, moneyPrecision,
     create: (metadata: { tender: Partial<typeof tender> } = { tender }, route = ctx, orderFor = order) =>
       handler.createPayment(route, orderFor, payment.amount, args, metadata, method),
-    settle: () => handler.settlePayment(ctx, order, payment, args, method),
+    settle: (paymentFor = payment) => handler.settlePayment(ctx, order, paymentFor, args, method),
     cancel: () => handler.cancelPayment(ctx, order, payment, args, method),
     refund: (route = ctx, paymentFor = payment, amount = 450) => handler.createRefund(route, { paymentId: paymentFor.id }, amount, order, paymentFor, args, method),
   };
@@ -164,9 +164,31 @@ it('createPayment declines a missing or malformed PaymentIntent id', async () =>
 });
 
 it('createPayment declines a PaymentIntent that is not awaiting capture', async () => {
-  for (const status of ['succeeded', 'canceled', 'requires_payment_method']) {
+  for (const status of ['canceled', 'requires_payment_method']) {
     expect(await fixture(response({ ...intent, status })).create()).toMatchObject({ ...declined,
       errorMessage: `payment_unverified: PaymentIntent ${intent.id} is ${status}` });
+  }
+});
+
+it('(s2) createPayment settles a PaymentIntent this till payment already captured', async () => {
+  const run = fixture(response(captured));
+  expect(await run.create()).toEqual({ amount: 1250, method: 'tally-stripe-terminal', state: 'Settled',
+    transactionId: 'pi_A123', metadata: { tender, stripe: { paymentIntentId: 'pi_A123', brand: 'visa', last4: '1234' } } });
+  expect(run.lockPaymentIntent.mock.calls).toEqual([[run.ctx, 'pi_A123']]);
+  expect(run.transactionIdInUse.mock.calls).toEqual([[run.ctx, 'pi_A123']]);
+  expect(run.fetch.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+});
+
+it('(s3) createPayment declines a captured PaymentIntent that is short, for another payment, in another currency or already recorded', async () => {
+  for (const [pi, recorded, reason] of [
+    [{ ...captured, amount_received: 1249 }, false, 'has 1249 captured, expected 1250'],
+    [{ ...captured, metadata: { tally_client_payment_id: 'another' } }, false, 'is for another payment'],
+    [{ ...captured, currency: 'eur' }, false, 'has currency eur, expected USD'],
+    [captured, true, 'is already recorded'],
+  ] as const) {
+    const run = fixture(response(pi));
+    run.transactionIdInUse.mockResolvedValue(recorded);
+    expect(await run.create()).toMatchObject({ ...declined, errorMessage: `payment_unverified: PaymentIntent pi_A123 ${reason}` });
   }
 });
 
@@ -200,13 +222,21 @@ it('createPayment separates a definite Stripe refusal from an uncertain one', as
   }
 });
 
-it('settlePayment captures once with an idempotency key per payment', async () => {
+it('settlePayment captures once with one idempotency key per PaymentIntent', async () => {
   const run = fixture(response(captured));
   expect(await run.settle()).toEqual({ success: true });
   expect(run.fetch).toHaveBeenCalledTimes(1);
   const [url, init] = run.fetch.mock.calls[0];
   expect(decodeURIComponent(url)).toBe(`${piPath}/capture?expand[]=latest_charge`);
-  expect(init).toEqual({ method: 'POST', headers: { ...postHeaders, 'Idempotency-Key': 'tally-capture-pi_A123-37' }, body: 'amount_to_capture=1250' });
+  expect(init).toEqual({ method: 'POST', headers: { ...postHeaders, 'Idempotency-Key': 'tally-capture-pi_A123' }, body: 'amount_to_capture=1250' });
+});
+
+it('(s1) settlePayment sends the same capture key for two Payment rows of one PaymentIntent', async () => {
+  const run = fixture(response(captured), response(captured));
+  for (const id of [37, 38]) expect(await run.settle(new Payment({ ...payment, id }))).toEqual({ success: true });
+  const capturePost = ['POST', `${piPath}/capture?expand[]=latest_charge`, 'tally-capture-pi_A123'];
+  expect(run.fetch.mock.calls.map(([url, init]) => [init.method, decodeURIComponent(url), init.headers['Idempotency-Key']]))
+    .toEqual([capturePost, capturePost]);
 });
 
 it('settlePayment counts a capture the read shows for the full amount', async () => {
@@ -219,11 +249,41 @@ it('settlePayment counts a capture the read shows for the full amount', async ()
 });
 
 it('settlePayment reports a definite capture failure', async () => {
-  for (const replay of [response(intent), response({ ...captured, amount_received: 1249 }), response({ ...intent, status: 'canceled' })]) {
-    const run = fixture(refusal(400), replay);
+  const canceled = response({ ...intent, status: 'canceled' });
+  for (const [replay, release] of [[response(intent), [canceled]], [response({ ...captured, amount_received: 1249 }), []], [canceled, []]] as const) {
+    const run = fixture(refusal(400), replay, ...release);
     expect(await run.settle()).toEqual({ success: false, state: 'Error', errorMessage: 'capture_failed: refused 400',
-      metadata: { stripeCapture: 'failed' } });
-    expect(run.fetch).toHaveBeenCalledTimes(2);
+      metadata: { stripeCapture: 'failed', ...(release.length ? { stripeHold: 'released' } : {}) } });
+    expect(run.fetch).toHaveBeenCalledTimes(2 + release.length);
+  }
+});
+
+it('(s4) settlePayment releases the hold after a definite capture failure', async () => {
+  const run = fixture(refusal(400), response(intent), response({ ...intent, status: 'canceled' }));
+  expect(await run.settle()).toEqual({ success: false, state: 'Error', errorMessage: 'capture_failed: refused 400',
+    metadata: { stripeCapture: 'failed', stripeHold: 'released' } });
+  expect(run.fetch.mock.calls[2]).toEqual([`${piPath}/cancel`, { method: 'POST', body: '',
+    headers: { ...postHeaders, 'Idempotency-Key': 'tally-release-pi_A123' } }]);
+});
+
+it('(s5) settlePayment reports a hold it could not release, and never throws', async () => {
+  for (const cancel of [refusal(400), new Error('offline'), response(intent)]) {
+    const run = fixture(refusal(400), response(intent), cancel);
+    expect(await run.settle()).toEqual({ success: false, state: 'Error', metadata: { stripeCapture: 'failed', stripeHold: 'release_failed' },
+      errorMessage: 'capture_failed: refused 400; the card hold was not released, cancel PaymentIntent pi_A123 in Stripe' });
+  }
+});
+
+it('(s6) settlePayment never releases a hold after an uncertain capture, a partial capture or a canceled PaymentIntent', async () => {
+  for (const answers of [
+    ...uncertain.map(answer => [answer, response(intent)]),
+    [response({ ...captured, amount_received: 740 })],
+    [refusal(400), response({ ...intent, status: 'canceled' })],
+  ]) {
+    const run = fixture(...answers);
+    const result = await run.settle();
+    expect(result.metadata ?? {}).not.toHaveProperty('stripeHold');
+    expect(run.fetch.mock.calls.some(([url, init]) => init.method === 'POST' && url.endsWith('/cancel'))).toBe(false);
   }
 });
 
