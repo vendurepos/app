@@ -150,7 +150,7 @@ describe('Stripe Terminal PaymentIntent transactions', () => {
       await connection.getRepository(tx, Payment).query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       return create(tx, 'pi_RepeatablePay');
     })).toMatchObject({ state: 'Declined',
-      errorMessage: 'payment_unverified: stripe_isolation_unsupported: PaymentIntent pi_RepeatablePay needs READ COMMITTED; this transaction is repeatable read' });
+      errorMessage: 'store_configuration: stripe_isolation_unsupported: PaymentIntent pi_RepeatablePay needs READ COMMITTED; this transaction is repeatable read' });
   });
 
   it('two identical admin refunds record one Stripe refund', async () => {
