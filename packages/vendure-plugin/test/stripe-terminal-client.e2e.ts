@@ -64,10 +64,12 @@ it('sends a PaymentIntent to a reader with its idempotency key', async () => {
 
 it("cancels a reader's action without an idempotency key", async () => {
   const body = { ...reader, id: 'tmr_A', action: null };
-  const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response(body));
-  expect(await new StripeTerminalClient(secret, fetch).cancelReaderAction('tmr_A')).toEqual(body);
+  const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response(body)).mockResolvedValueOnce(response({ ...body, id: 'tmr_B' }));
+  const client = new StripeTerminalClient(secret, fetch);
+  expect(await client.cancelReaderAction('tmr_A')).toEqual(body);
   expect(fetch.mock.calls).toEqual([[`${base}/terminal/readers/tmr_A/cancel_action`, { method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' }, body: '' }]]);
+  await expect(client.cancelReaderAction('tmr_A')).rejects.toMatchObject(unexpected);
 });
 
 it('classes reader-call errors and never exposes the secret', async () => {
