@@ -21,7 +21,8 @@ const MINUTE = 60_000;
 /**
  * vendurepos/app#643: the v5 sales report's sales by till cashier.
  * Five sales over two registers: cashier-1 two on A (1000, 500), cashier-2 one on A (1000) and one on B (250 of goods
- * plus 500 of shipping), and one on B with no cashierRef (1500). The whole range ties cashier-1 and the null cashier at
+ * plus 500 of shipping), and one on B with no cashierRef (1500). cashier-1's 500 is two lines (a mug and beans, 250 each),
+ * so a line fan-out would change the counts and sums. The whole range ties cashier-1 and the null cashier at
  * 1500 behind cashier-2's 1750. One full refund of cashier-1's 1000 sale, inside the range.
  */
 describe('GET /tally/v1/reports/sales/v5 (vendurepos/app#643)', () => {
@@ -49,10 +50,10 @@ describe('GET /tally/v1/reports/sales/v5 (vendurepos/app#643)', () => {
     range = { from: new Date(now - 3 * HOUR).toISOString(), to: new Date(now + HOUR).toISOString() };
     empty = { from: new Date(now - 31 * HOUR).toISOString(), to: new Date(now - 29 * HOUR).toISOString() };
     const at = (minutes: number) => new Date(now - 2 * HOUR + minutes * MINUTE).toISOString();
-    // A mug at these net prices, plus 25 %: 1000, 500, 1000, 250 (+ 500 shipping) and 1500.
+    // A mug at these net prices (the second sale with beans too), plus 25 %: 1000, 250 + 250, 1000, 250 (+ 500 shipping) and 1500.
     const ids = [
       await sell(at(0), registerA, 'cashier-1', 800),
-      await sell(at(1), registerA, 'cashier-1', 400),
+      await sell(at(1), registerA, 'cashier-1', 200, false, 200),
       await sell(at(2), registerA, 'cashier-2', 800),
       await sell(at(3), registerB, 'cashier-2', 200, true),
       await sell(at(4), registerB, undefined, 1200),
@@ -95,9 +96,13 @@ describe('GET /tally/v1/reports/sales/v5 (vendurepos/app#643)', () => {
     expect(token).toBeTruthy();
     return { Authorization: `Bearer ${token}` };
   }
-  /** One mug at `unitPriceMinor` net; `cashierRef` undefined leaves the field out. `shipping` adds 400 net + 100 tax (version 5). */
-  async function sell(at: string, registerId: string, cashierRef: string | undefined, unitPriceMinor: number, shipping = false) {
-    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor }]);
+  /**
+   * One mug at `unitPriceMinor` net, and a beans line at `beansMinor` net when given (Reduced, also 25 % in Denmark);
+   * `cashierRef` undefined leaves the field out. `shipping` adds 400 net + 100 tax (version 5).
+   */
+  async function sell(at: string, registerId: string, cashierRef: string | undefined, unitPriceMinor: number, shipping = false, beansMinor = 0) {
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor },
+      ...(beansMinor ? [{ variantId: variantIds.beans[0], quantity: 1, unitPriceMinor: beansMinor }] : [])]);
     Object.assign(command, { createdAt: at });
     Object.assign(command.payload, { createdAt: at, registerId });
     if (cashierRef === undefined) delete command.payload.cashierRef;
@@ -157,6 +162,8 @@ describe('GET /tally/v1/reports/sales/v5 (vendurepos/app#643)', () => {
     expect(raw.map(order => [order.subTotalWithTax, order.shippingWithTax, order.customFields.tallyCashierRef])).toEqual([
       [1000, 0, 'cashier-1'], [500, 0, 'cashier-1'], [1000, 0, 'cashier-2'], [250, 500, 'cashier-2'], [1500, 0, null],
     ]);
+    // cashier-1's 500 sale has two lines, so joining lines would double its row.
+    expect(raw.map(order => order.lines.length)).toEqual([1, 2, 1, 1, 1]);
     const { cashiers, ...rest } = await v5();
     const four = await report('reports/sales/v4', range);
     expect(four.status).toBe(200);
