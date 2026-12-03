@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import { Button, SalesCardPanel, SalesCards, SalesFiltersBar, Tabs, TabsList, TabsTrigger, Text, VStack, type SalesPanelId } from '@tallyui/components';
 import type { PosOrder, PosRefundCollection } from '@tallyui/pos';
+import type { ProductTraits } from '@tallyui/core';
 import type { RxCollection } from 'rxdb';
 import { printLines } from './print-lines';
+import { useBrandFacetIds, withBrands } from './product-facets';
 import { cardPanel, panelCsvFileName, panelScope } from './reports-card-panels';
 import { salesCsv, salesCsvFileName } from './sales-csv';
 import { salesSummaryLines } from './sales-summary-lines';
-import { cashierNameOf, initialSalesFilters, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
+import { brandJoin, cashierNameOf, initialSalesFilters, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
 import type { Session } from './session';
 import { reportsView, type ReportsView } from './store-sales';
 import { TillSalesHero } from './till-sales-hero';
@@ -23,13 +25,16 @@ export function categoriesHelp(view: Pick<ReportsView, 'storeWide' | 'hide'>): s
   return view.storeWide && !view.hide.includes('categories') ? CATEGORIES_HELP_TEXT : null;
 }
 
-export function ReportsPanel({ session, orders, refunds, currency, timezone, drawer, closures, onOpenOrders }: {
+export function ReportsPanel({ session, orders, refunds, products, traits, currency, timezone, drawer, closures, onOpenOrders }: {
+  products: readonly unknown[]; traits: ProductTraits<any>;
   session: Session | null; orders: RxCollection<PosOrder> | null; refunds: PosRefundCollection | null; currency: string; timezone: string; drawer?: ReactNode; closures?: ReactNode;
   onOpenOrders: () => void;
 }) {
   const [tab, setTab] = useState('sales');
   const [openCard, setOpenCard] = useState<SalesPanelId | null>(null);
   const orderList = useFreshList(orders);
+  const brandIds = useBrandFacetIds(session);
+  const join = useMemo(() => brandJoin(products, withBrands(traits, brandIds)), [products, traits, brandIds]);
   const options = useMemo(() => reportOptions(orderList), [orderList]);
   const cashierName = useMemo(() => cashierNameOf(options.cashierOptions), [options.cashierOptions]);
   const refundList = useFreshList(refunds);
@@ -41,10 +46,10 @@ export function ReportsPanel({ session, orders, refunds, currency, timezone, dra
   const store = useStoreSales({ session, filters, timezone, refreshKey });
   // The store's figures when they came (8.1f), else this till's own: never a mix of the two.
   const view = useMemo(() => reportsView(store, () => ({
-    figures: tillSalesFigures({ orders: orderList, refunds: refundList, filters, timezone }),
+    figures: tillSalesFigures({ orders: orderList, refunds: refundList, filters, timezone, join }),
     hourly: tillHourly({ orders: orderList, filters, timezone }),
     spread: tillOrderSpread({ orders: orderList, filters, timezone }),
-  }), REPORT_STATUS_OPTIONS), [store, orderList, refundList, filters, timezone]);
+  }), REPORT_STATUS_OPTIONS), [store, orderList, refundList, filters, timezone, join]);
   const categoriesHelpText = categoriesHelp(view);
   useEffect(() => { if (openCard && view.hide.includes(openCard)) setOpenCard(null); }, [openCard, view.hide]);
   // The web downloads the period's figures as the closures sheet does: a Blob URL on an <a download>.

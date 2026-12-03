@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ProductTraits, SyncContext } from '@tallyui/core';
-import { sessionContext, type Session } from './session';
+import { sessionContext, sessionKey, type Session } from './session';
 
 // The collection-mirroring facet: Vendure's CSV import (and the dev store) put each product's collection in a `category`
 // facet; the Category pill already lists collections, so a second pill would repeat it (Front desk ruling, 2026-11-21).
 export const HIDDEN_FACET_CODES = ['category'];
+// Vendure has no brand field, so a store labels brands with a facet of this code (parity 8.1b).
+export const BRAND_FACET_CODE = 'brand';
 // Only public facets are read (Vendure isPrivate; Front desk ruling, 2026-11-21). 100 is far above any till's facet count.
 export const PUBLIC_FACET_OPTIONS = { take: 100, filter: { isPrivate: { eq: false } } };
 
@@ -26,15 +28,45 @@ export async function listPublicFacets(context: SyncContext): Promise<{ id: stri
   return body.data.facets.items;
 }
 
+// Only a successful answer goes in, so a facet the store has not said is public never counts (app#646 review, S1).
+const publicFacetCache = new Map<string, { id: string; code: string }[]>();
+
+/** The last good public-facet list per sessionKey, for this app run only (memory, never persisted). */
+export function cachedPublicFacets(key: string): { id: string; code: string }[] | null {
+  return publicFacetCache.get(key) ?? null;
+}
+
+/**
+ * Reads the public facets through `read` (default listPublicFacets) and caches a success under `key`.
+ * On failure it answers the cached list for `key` when there is one, and otherwise rethrows.
+ */
+export async function readPublicFacets(key: string, context: SyncContext, read = listPublicFacets): Promise<{ id: string; code: string }[]> {
+  try { const items = await read(context); publicFacetCache.set(key, items); return items; }
+  catch (error) { const cached = cachedPublicFacets(key); if (cached) return cached; throw error; }
+}
+
+/** The session's cached public facets mapped through `map`; null with no session or nothing cached. */
+function cachedFacetIds(session: Session | null, map: (items: { id: string; code: string }[]) => ReadonlySet<string>): ReadonlySet<string> | null {
+  const items = session && cachedPublicFacets(sessionKey(session)); return items ? map(items) : null;
+}
+
 /** The facet ids that get a pill: the public ones, less the hidden codes. */
 export function shownFacetIds(items: { id: string; code: string }[]): ReadonlySet<string> {
   return new Set(items.filter(item => !HIDDEN_FACET_CODES.includes(item.code)).map(item => item.id));
+}
+
+export function brandFacetIds(items: { id: string; code: string }[]): ReadonlySet<string> {
+  return new Set(items.filter(item => item.code === BRAND_FACET_CODE).map(item => item.id));
 }
 
 /** The product's values in the shown facets; none while `shown` is null. */
 function shownFacetValues(product: unknown, shown: ReadonlySet<string> | null): FacetValueDoc[] {
   if (!shown) return [];
   return ((product as { facetValues?: FacetValueDoc[] }).facetValues ?? []).filter(value => shown.has(value.facet.id));
+}
+
+export function withBrands<Doc>(traits: ProductTraits<Doc>, brandIds: ReadonlySet<string> | null): ProductTraits<Doc> {
+  return { ...traits, getBrands: doc => shownFacetValues(doc, brandIds).filter(value => value.name).map(({ id, name }) => ({ id, name })) };
 }
 
 /** The traits with `getTerms`: the product's shown facet values, each in its facet (the sell screen's pills, 1.6c). */
@@ -60,16 +92,29 @@ export function productFacets(products: readonly unknown[], shown: ReadonlySet<s
     .map(facet => ({ ...facet, values: [...facet.values].sort((a, b) => a.name.localeCompare(b.name)) }));
 }
 
-/** `shownFacetIds` for the signed-in session; null until the store answers, and null when it refuses or fails. */
+/** `shownFacetIds` for the signed-in session: the last good list at once, then the store's; null until one succeeds. */
 export function usePublicFacetIds(session: Session): ReadonlySet<string> | null {
-  const [ids, setIds] = useState<ReadonlySet<string> | null>(null);
+  const [ids, setIds] = useState(() => cachedFacetIds(session, shownFacetIds));
   useEffect(() => {
-    setIds(null);
+    setIds(cachedFacetIds(session, shownFacetIds));
     let cancelled = false;
-    listPublicFacets(sessionContext(session)).then(items => { if (!cancelled) setIds(shownFacetIds(items)); }, () => {});
+    readPublicFacets(sessionKey(session), sessionContext(session)).then(items => { if (!cancelled) setIds(shownFacetIds(items)); }, () => {});
     return () => { cancelled = true; };
   }, [session]);
   return ids;
+}
+
+/** `brandFacetIds` for the signed-in session, kept like usePublicFacetIds; null with no session or until a read succeeds. */
+export function useBrandFacetIds(session: Session | null): ReadonlySet<string> | null {
+  const [ids, setIds] = useState(() => cachedFacetIds(session, brandFacetIds));
+  useEffect(() => {
+    setIds(cachedFacetIds(session, brandFacetIds));
+    if (!session) return;
+    let cancelled = false;
+    readPublicFacets(sessionKey(session), sessionContext(session)).then(items => { if (!cancelled) setIds(brandFacetIds(items)); }, () => {});
+    return () => { cancelled = true; };
+  }, [session]);
+  return session ? ids : null;
 }
 
 /**

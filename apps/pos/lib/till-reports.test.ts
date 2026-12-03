@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { SalesFilters } from '@tallyui/components';
+import type { ProductTraits } from '@tallyui/core';
 import { presetRange, type PosOrder, type PosRefund, type ReportOrder } from '@tallyui/pos';
-import { cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
+import { brandJoin, cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
 
 it('runningTotal sums each value with every value before it', () => {
   expect(runningTotal([])).toStrictEqual([]);
@@ -22,6 +23,32 @@ const refund = (id: string, orderId: string, overrides: Partial<PosRefund> = {})
 }) as unknown as PosRefund;
 const figures = (orders: PosOrder[], refunds: PosRefund[] = [], selected: Partial<SalesFilters> = {}) =>
   tillSalesFigures({ orders, refunds, filters: { ...filters, ...selected }, timezone });
+
+describe('the till brand join', () => {
+  const tally = { id: '6', name: 'Tally' }, house = { id: '7', name: 'House' };
+  const products = [{ id: 'mug', brands: [tally, house] }, { id: 'beans', brands: [house] }, { id: 'bare', brands: [] }];
+  const traits = { getId: product => product.id } as ProductTraits<typeof products[number]>;
+  const join = brandJoin(products, { ...traits, getBrands: product => product.brands });
+
+  it('joins the first brand by product id and leaves unbranded or unknown products out', () => {
+    expect(join({ productId: 'mug' })).toEqual({ brand: tally });
+    expect(join({ productId: 'bare' })).toBeUndefined();
+    expect(join({ productId: 'unknown' })).toBeUndefined();
+    expect(brandJoin(products, traits)({ productId: 'mug' })).toBeUndefined();
+  });
+
+  it('reports each brand’s own net, omitting unbranded lines and reporting no brands without a join', () => {
+    const sale = (productId: string, netMinor: number) => order(productId, {
+      pricesIncludeTax: false, taxRounding: { granularity: 'per_line_items', mode: 'half_up' }, totalMinor: netMinor + 152,
+      lines: [{ id: productId, productId, name: productId, sku: productId, quantity: 1, unitPriceMinor: netMinor,
+        discountMinor: 0, netMinor, taxLines: [{ ratePpm: 190000, taxMicros: '1520000' }] }],
+    });
+    const orders = [sale('mug', 800), sale('beans', 600), sale('bare', 400)];
+    const { brands } = tillSalesFigures({ orders, refunds: [], filters, timezone, join });
+    expect(brands.map(({ key, name, netMinor }) => [key, name, netMinor])).toEqual([['6', 'Tally', 800], ['7', 'House', 600]]);
+    expect(figures(orders).brands).toEqual([]);
+  });
+});
 
 it('cashierNameOf uses the cashier filter label, except for All and unknown cashiers', () => {
   const { cashierOptions } = reportOptions([order('a', { cashierRef: 'a@x' }), order('b', { cashierRef: 'b@x' })]);

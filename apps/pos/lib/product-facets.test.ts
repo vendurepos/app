@@ -1,8 +1,30 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ProductTraits, SyncContext } from '@tallyui/core';
-import { listPublicFacets, productFacets, PUBLIC_FACET_OPTIONS, shownFacetIds, withFacetTerms } from './product-facets';
+import { createElement } from 'react';
+// @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
+import { renderToString } from 'react-dom/server';
+import { CATALOGUE } from './demo/catalogue';
+import { DEMO_FACETS, demoFacetValues } from './demo/facets';
+import {
+  brandFacetIds, cachedPublicFacets, listPublicFacets, productFacets, PUBLIC_FACET_OPTIONS, readPublicFacets, shownFacetIds,
+  useBrandFacetIds, usePublicFacetIds, withBrands, withFacetTerms,
+} from './product-facets';
+import { sessionContext, sessionKey, type Session } from './session';
 
 describe('product facets', () => {
+  it('picks only brand-coded facet ids', () => {
+    expect(brandFacetIds([...DEMO_FACETS, { id: '4', code: 'brand' }])).toEqual(new Set(['2', '4']));
+  });
+
+  it('gives named brand values in document order, and none without brand ids or facet values', () => {
+    const [category, tally] = demoFacetValues(CATALOGUE[0]);
+    const product = { facetValues: [category, tally, { ...tally, name: '' }, { ...tally, id: '7', name: 'House' }] };
+    const traits = withBrands({} as ProductTraits<unknown>, brandFacetIds(DEMO_FACETS));
+    expect(traits.getBrands!(product)).toEqual([{ id: '6', name: 'Tally' }, { id: '7', name: 'House' }]);
+    expect(traits.getBrands!({})).toEqual([]);
+    expect(withBrands(traits, null).getBrands!(product)).toEqual([]);
+  });
+
   it('shows only the public facets the store returns, less the collection-mirroring category facet', () => {
     expect(shownFacetIds([{ id: '1', code: 'category' }, { id: '2', code: 'brand' }])).toEqual(new Set(['2']));
     expect(PUBLIC_FACET_OPTIONS).toEqual({ take: 100, filter: { isPrivate: { eq: false } } });
@@ -52,5 +74,42 @@ describe('product facets', () => {
     expect(traits.getTerms!({ id: 'bare' })).toEqual([]);
     expect(withFacetTerms(traits, null).getTerms!(mug)).toEqual([]);
     expect(traits.getId({ id: 'm' })).toBe('m');
+  });
+
+  // Each test uses its own session keys: the cache lives for the whole app run.
+  const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
+
+  it('keeps the last good facet list for the session when a read fails', async () => {
+    const good = [{ id: '2', code: 'brand' }];
+    expect(await readPublicFacets('keep', context, async () => good)).toEqual(good);
+    expect(await readPublicFacets('keep', context, async () => { throw new Error('offline'); })).toEqual(good);
+    expect(cachedPublicFacets('keep')).toEqual(good);
+  });
+
+  it("rethrows a failed read with nothing cached, and never shares one session's list with another", async () => {
+    await expect(readPublicFacets('fresh', context, async () => { throw new Error('offline'); })).rejects.toThrow('offline');
+    expect(cachedPublicFacets('fresh')).toBeNull();
+    await readPublicFacets('store-a', context, async () => [{ id: '2', code: 'brand' }]);
+    expect(cachedPublicFacets('store-a')).toEqual([{ id: '2', code: 'brand' }]);
+    expect(cachedPublicFacets('store-b')).toBeNull();
+  });
+
+  it('brand ids are only the brand-coded facets of the cached list', async () => {
+    await readPublicFacets('mapped', context, async () => [{ id: '1', code: 'category' }, { id: '2', code: 'brand' }, { id: '4', code: 'colour' }]);
+    const cached = cachedPublicFacets('mapped')!;
+    expect(brandFacetIds(cached)).toEqual(new Set(['2']));
+    expect(shownFacetIds(cached)).toEqual(new Set(['2', '4']));
+  });
+
+  it('both hooks answer the cached facet ids at first render (offline after one good read)', async () => {
+    const session = { url: 'https://facet-hooks.example', email: 'till@example.com', token: 't', settings: {}, stock: { trackInventory: true, outOfStockThreshold: 0 } } as Session;
+    await readPublicFacets(sessionKey(session), sessionContext(session), async () => [{ id: '1', code: 'category' }, { id: '2', code: 'brand' }, { id: '4', code: 'colour' }]);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    try {
+      const seen: Record<string, ReadonlySet<string> | null> = {};
+      const Probe = () => { seen.brand = useBrandFacetIds(session); seen.shown = usePublicFacetIds(session); seen.none = useBrandFacetIds(null); return null; };
+      renderToString(createElement(Probe));
+      expect(seen).toEqual({ brand: new Set(['2']), shown: new Set(['2', '4']), none: null });
+    } finally { vi.unstubAllGlobals(); }
   });
 });
