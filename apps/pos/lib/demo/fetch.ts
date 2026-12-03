@@ -32,7 +32,7 @@
  * POST /tally/v1/commands (register.closure.submit) — apps/pos/lib/closure-hold.ts via order-transport.ts.
  * POST /tally/v1/commands (order.refund) — apps/pos/lib/refund-sheet.tsx via till-refund.ts and order-transport.ts.
  * POST /tally/v1/orders/:code/receipt-email — apps/pos/lib/receipt-email.ts.
- * GET /tally/v1/reports/sales/v3 — apps/pos/lib/sales-report.ts via lib/use-store-sales.ts.
+ * GET /tally/v1/reports/sales/v5 — apps/pos/lib/sales-report.ts via lib/use-store-sales.ts.
  */
 import { COMMANDS_PATH } from '@tallyui/core';
 import { DEMO_FACETS } from './facets';
@@ -71,8 +71,8 @@ export const DEMO_TILL_ROLE_KEY = 'vendurepos.demo.till_role';
 export const DEMO_REPORT_FORBIDDEN_KEY = 'vendurepos.demo.report_forbidden';
 // e2e only: the collections read refused with 403, so the category tiles keep no image (CHECKLIST 1.5b).
 export const DEMO_COLLECTIONS_REFUSED_KEY = 'vendurepos.demo.collections_refused';
-// The plugin's v3 sales report route (reports.controller.ts).
-const SALES_REPORT_PATH = '/tally/v1/reports/sales/v3';
+// The plugin's v5 sales report route (reports.controller.ts).
+const SALES_REPORT_PATH = '/tally/v1/reports/sales/v5';
 // Vendure's Admin GraphQL route.
 const ADMIN_PATH = '/admin-api';
 // The plugin's capability discovery route.

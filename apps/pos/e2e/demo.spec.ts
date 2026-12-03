@@ -2139,7 +2139,7 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('card-categories')).toBeVisible();
   await expect(page.getByTestId('card-brands')).toHaveCount(0);
-  await expect(page.getByTestId('card-cashiers')).toHaveCount(0);
+  await expect(page.getByTestId('card-cashiers')).toBeVisible();
 
   // No panel for Orders or Refunds in TallyUI 5.0.0: both open the Orders screen (stand-in until TallyUI/tallyui#1215).
   await page.getByTestId('card-orders-open').click();
@@ -2181,7 +2181,16 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(legend).toContainText('In store');
   await expect(legend).toContainText('€9.52');
   await expect(page.getByTestId('card-where-sold-legend-1')).toHaveCount(0);
-  await expect(page.getByTestId('card-cashiers')).toHaveCount(0);
+  const storeCashierLegend = page.getByTestId('card-cashiers-legend-0');
+  await expect(storeCashierLegend).toContainText('cashier@demo.vendurepos.com');
+  await expect(storeCashierLegend).toContainText('€9.52');
+  await expect(page.getByTestId('card-cashiers-legend-1')).toHaveCount(0);
+  await page.getByTestId('card-cashiers-open').click();
+  await expect(page.getByTestId('detail-panel')).toContainText('Sales by cashier');
+  await expect(page.getByTestId('detail-panel-scope')).not.toContainText('This till only');
+  await expect(page.getByTestId('detail-panel-table')).toContainText('cashier@demo.vendurepos.com');
+  await page.getByTestId('detail-panel-close').click();
+  await expect(page.getByTestId('detail-panel')).toHaveCount(0);
   await expect(page.getByTestId('card-brands')).toHaveCount(0);
   await page.getByTestId('sales-filter-status').click();
   await expect(page.getByTestId('sales-filter-status-option-all')).toBeVisible();
@@ -2253,7 +2262,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/^\d{4}-\d{2}-\d{2}$/);
   await expect(page.getByTestId('detail-panel-table')).toContainText('€9.52');
   await expect(page.getByTestId('detail-panel-table')).not.toContainText('€8.00');
-  await expect(page.getByTestId('card-cashiers')).toHaveCount(0);
+  await expect(page.getByTestId('card-cashiers-legend-0')).toContainText('cashier@demo.vendurepos.com');
   await expect(page.getByTestId('card-brands')).toHaveCount(0);
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);

@@ -1,24 +1,29 @@
 import type { SalesCardId, SalesOption } from '@tallyui/components';
 import { daysOf, type DayRange, type SalesFigures } from '@tallyui/pos';
-import type { SalesReport, SalesReportOutcome } from './sales-report';
+import type { SalesReport, SalesReportOutcome, SalesReportV4, SalesReportV5 } from './sales-report';
 import type { OrderSpread } from './till-reports';
 
 export type Hourly = { hours: number[]; compareHours: number[] };
 export type Spread = { current: OrderSpread; comparison: OrderSpread | undefined };
 // The v2 route has no sync status: every store order is on the server.
 export const STORE_STATUS_OPTIONS: SalesOption[] = [{ value: 'all', label: 'All' }];
-// The plugin's sales report has no per-brand (#645) or per-cashier (#643) figure, and the till's are never shown here.
-const STORE_ONLY_HIDDEN_CARDS: SalesCardId[] = ['brands', 'cashiers'];
+// The plugin's sales report has no per-brand figure (#645), and the till's are never shown here.
+const STORE_ONLY_HIDDEN_CARDS: SalesCardId[] = ['brands'];
 // Front desk ruling 3 (8.1f): the line over this till's own figures when the store's are not shown.
 export const TILL_ONLY = 'This till only';
 export const TILL_ONLY_OFFLINE = 'This till only, offline';
 export type StoreSales =
   | { status: 'loading' | 'offline' | 'forbidden' | 'unsupported' | 'error' }
   // categories: the report was v3 or later, so the Categories card has the store's figures (v2 has none, and hides it).
-  | { status: 'ok'; figures: SalesFigures; hourly: Hourly | null; categories?: true };
+  // cashiers: the report was v5, so the Cashiers card has the store's figures (before v5 it is hidden, #643).
+  | { status: 'ok'; figures: SalesFigures; hourly: Hourly | null; categories?: true; cashiers?: true };
 type Report = SalesReport;
 // v3 and later carry the median, largest and categories.
 const fromV3 = (r: Report): r is Exclude<Report, { version: 2 }> => r.version >= 3;
+// v4 and later carry the cash rounding.
+const fromV4 = (r: Report): r is SalesReportV4 | SalesReportV5 => r.version >= 4;
+// v5 carries the sales by till cashier.
+const fromV5 = (r: Report): r is SalesReportV5 => r.version >= 5;
 export type ReportsView = {
   storeWide: boolean; figures: SalesFigures; hourly: Hourly | null; spread: Spread | null;
   hide: SalesCardId[]; statusOptions: SalesOption[]; tillOnly: string | null;
@@ -35,14 +40,14 @@ const codeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /**
  * The report's totals on salesFigures' basis. The tax headline is the sum of the tax rows (the #289 ruling), never
  * orders.taxMinor. Median and largest come from v3 and later; v2 has no per-order totals, so they stay out and TallyUI hides them.
- * Rounding is v4's sales' cash rounding, inside gross, so net is gross − tax − rounding (SalesTotals.roundingMinor).
+ * Rounding is v4's (and later) sales' cash rounding, inside gross, so net is gross − tax − rounding (SalesTotals.roundingMinor).
  */
 function totals(r: Report): SalesFigures['totals'] {
   const grossMinor = r.orders.salesMinor;
   const taxMinor = r.taxes.reduce((sum, row) => sum + row.taxMinor, 0);
   const count = r.orders.count;
   // Below v4 the report has no rounding figure. A refund's returned rounding stays in refundsMinor, as TallyUI's local figures.
-  const roundingMinor = r.version === 4 ? r.cashRounding.salesMinor : 0;
+  const roundingMinor = fromV4(r) ? r.cashRounding.salesMinor : 0;
   // The plugin's report dates refunds by their own date.
   return {
     grossMinor, netMinor: grossMinor - taxMinor - roundingMinor, taxMinor, discountMinor: r.orders.discountsMinor,
@@ -67,7 +72,25 @@ function series(r: Report, range: DayRange): SalesFigures['series'] {
   });
 }
 
-/** The sales report (and its comparison period's) as the SalesFigures the hero and cards read. Categories are v3's and later, else empty. */
+// v5's sales by till cashier as TallyUI's salesFigures keys and sorts them: no cashier is '', the largest first, then code-unit key.
+function cashierRows(r: Report, grossMinor: number): SalesFigures['cashiers'] {
+  if (!fromV5(r)) return [];
+  const byKey = new Map<string, { amountMinor: number; orders: number }>();
+  for (const row of r.cashiers) {
+    // v5 already merges null and '', so summing a key is only defensive.
+    const sum = byKey.get(row.cashierId ?? '') ?? { amountMinor: 0, orders: 0 };
+    sum.amountMinor += row.salesMinor;
+    sum.orders += row.orderCount;
+    byKey.set(row.cashierId ?? '', sum);
+  }
+  return [...byKey].map(([key, row]) => ({ key, ...row, share: grossMinor !== 0 ? row.amountMinor / grossMinor : 0 }))
+    .sort((a, b) => b.amountMinor - a.amountMinor || codeUnit(a.key, b.key));
+}
+
+/**
+ * The sales report (and its comparison period's) as the SalesFigures the hero and cards read. Categories are v3's and
+ * later, cashiers v5's, else empty.
+ */
 export function storeSalesFigures(report: Report, compareReport: Report | null, range: DayRange, compare: DayRange): SalesFigures {
   // A refund-only method (orderCount 0) took no sale money, so it is not a payment row.
   const rows = report.byMethod.filter((row) => row.orderCount > 0)
@@ -87,8 +110,8 @@ export function storeSalesFigures(report: Report, compareReport: Report | null, 
     products, categories, taxes,
     // The plugin counts only POS sales, so all were sold in store; Vendure's other orders are in no figure of the report.
     whereSold: { channel: orderCount === 0 ? [] : [{ key: 'store', amountMinor: grossMinor, orders: orderCount, share: grossMinor !== 0 ? 1 : 0 }] },
-    // The sales report carries neither cashiers nor brands yet.
-    cashiers: [], brands: [],
+    // The sales report never carries brands; cashiers come from v5 and are empty before it.
+    cashiers: cashierRows(report, grossMinor), brands: [],
     refunds: { count: report.refunds.count, amountMinor: report.refunds.totalMinor, orders: report.refunds.orderCount },
     series: series(report, range),
     ...(compareReport ? { comparison: { range: compare, totals: totals(compareReport), series: series(compareReport, compare) } } : {}),
@@ -118,7 +141,8 @@ export function reportsView(
   tillStatusOptions: SalesOption[],
 ): ReportsView {
   if (store.status === 'ok') {
-    return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide: [...STORE_ONLY_HIDDEN_CARDS, ...(store.categories ? [] : ['categories' as const])], statusOptions: STORE_STATUS_OPTIONS, tillOnly: null };
+    const hide: SalesCardId[] = [...STORE_ONLY_HIDDEN_CARDS, ...(store.cashiers ? [] : ['cashiers' as const]), ...(store.categories ? [] : ['categories' as const])];
+    return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide, statusOptions: STORE_STATUS_OPTIONS, tillOnly: null };
   }
   const local = till();
   return {
@@ -139,7 +163,7 @@ export function storeAnswer(a: SalesReportOutcome, b: SalesReportOutcome, range:
     // fetchSalesReport accepts any JSON object, so a report missing a field throws here: that is a failed answer.
     try {
       return { status: 'ok', figures: storeSalesFigures(a.report, b.report, range, compare), hourly: storeHourly(a.report, b.report, range, compare, oneDay),
-        ...(fromV3(a.report) ? { categories: true as const } : {}) };
+        ...(fromV3(a.report) ? { categories: true as const } : {}), ...(fromV5(a.report) ? { cashiers: true as const } : {}) };
     } catch {
       return { status: 'error' };
     }

@@ -135,12 +135,13 @@ it("answers /info's permissions with the approve permission, and without it for 
 // The seeded till sales' days (seeds 2 and 3); the storefront order (seed 1) is on 2025-12-28.
 const SEED_DAYS = { from: '2025-12-28T00:00:00.000Z', to: '2025-12-31T00:00:00.000Z', timezone: 'UTC' };
 
-it('answers the v3 sales report from the seeded till sales in exact cents, without the storefront order', async () => {
-  const outcome = await fetchSalesReport(await signedIn(), SEED_DAYS);
+it('answers the v5 sales report from the seeded till sales in exact cents, without the storefront order', async () => {
+  const session = await signedIn();
+  const outcome = await fetchSalesReport(session, SEED_DAYS);
   expect(outcome.status).toBe('ok');
   if (outcome.status !== 'ok') throw new Error(outcome.status);
   const { report } = outcome;
-  expect(report).toMatchObject({ version: 3, ...SEED_DAYS, currencyCode: 'EUR', registerId: null, cashierId: null, productsTruncated: false });
+  expect(report).toMatchObject({ version: 5, ...SEED_DAYS, currencyCode: 'EUR', registerId: null, cashierId: null, productsTruncated: false });
   // ESP-250 €8.99 + FIL-500 €12.99 at 7% (tax 154, total 23.52), and TOTE €14.99 at 19% (tax 285, total 17.84).
   expect(report.orders).toEqual({ count: 2, salesMinor: 4136, taxMinor: 439, discountsMinor: 0, itemCount: 3, medianMinor: 2068, largestMinor: 2352 });
   expect(report.byMethod).toEqual([{ method: 'cash', salesMinor: 4136, refundsMinor: 0, orderCount: 2, refundCount: 0 }]);
@@ -155,10 +156,17 @@ it('answers the v3 sales report from the seeded till sales in exact cents, witho
     { description: '19%', ratePercent: 19, baseMinor: 1499, taxMinor: 285 },
   ]);
   expect(report.refunds).toEqual({ count: 0, totalMinor: 0, orderCount: 0 });
+  // A sale by another cashier is its own row, as the plugin's salesV5 groups by cashierRef.
+  await send(session, { ...ORDER, payload: { ...ORDER.payload, cashierRef: 'till-2@demo.vendurepos.com' } });
+  const both = await fetchSalesReport(session, { ...SEED_DAYS, to: '2026-10-02T00:00:00.000Z' });
+  expect(both.status === 'ok' && 'cashiers' in both.report ? both.report.cashiers : null).toEqual([
+    { cashierId: 'cashier@demo.vendurepos.com', orderCount: 2, salesMinor: 4136 },
+    { cashierId: 'till-2@demo.vendurepos.com', orderCount: 1, salesMinor: 1904 },
+  ]);
   expect(original).not.toHaveBeenCalled();
 });
 
-it('filters the v3 report by register and cashier, and answers 403 under the report_forbidden key', async () => {
+it('filters the v5 report by register and cashier, and answers 403 under the report_forbidden key', async () => {
   const session = await signedIn();
   const report = async (filter: { registerId?: string; cashierId?: string }) => {
     const outcome = await fetchSalesReport(session, { ...SEED_DAYS, ...filter });
@@ -177,13 +185,15 @@ it('filters the v3 report by register and cashier, and answers 403 under the rep
   expect(await fetchSalesReport(session, SEED_DAYS)).toEqual({ status: 'forbidden' });
 });
 
-it('P7: answers 404 for the v4 report and advertises no cashRounding, so the app reads its v3 report', async () => {
+it('P7: answers only the v5 report, with no cash rounding, and advertises no cashRounding', async () => {
   const session = await signedIn();
-  const v4 = await fetch(`${session.url}/tally/v1/reports/sales/v4?${new URLSearchParams(SEED_DAYS)}`, { headers: sessionContext(session).headers });
-  expect(v4.status).toBe(404);
+  for (const version of ['v4', 'v3']) {
+    const older = await fetch(`${session.url}/tally/v1/reports/sales/${version}?${new URLSearchParams(SEED_DAYS)}`, { headers: sessionContext(session).headers });
+    expect(older.status).toBe(404);
+  }
   const outcome = await fetchSalesReport(session, SEED_DAYS);
-  expect(outcome).toMatchObject({ status: 'ok', report: { version: 3 } });
-  expect(outcome.status === 'ok' && 'cashRounding' in outcome.report).toBe(false);
+  expect(outcome).toMatchObject({ status: 'ok', report: { version: 5,
+    cashRounding: { salesMinor: 0, orderCount: 0, unexplainedOrderCount: 0, refundedMinor: 0, refundCount: 0, netMinor: 0 } } });
   expect(DEMO_INFO).not.toHaveProperty('cashRounding');
   expect(original).not.toHaveBeenCalled();
 });
