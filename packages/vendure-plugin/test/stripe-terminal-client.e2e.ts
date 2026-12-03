@@ -8,7 +8,7 @@ const response = (body: unknown, status = 200) => ({ status, json: async () => b
 const reader = { object: 'terminal.reader', id: 'tmr_A/?', location: 'tml_A/?' };
 const input = { amount: 1250, currency: 'AUD', metadata: { tally_client_payment_id: 'pay-1', tally_client_order_id: 'ord-1' } };
 const intent = { object: 'payment_intent', id: 'pi_A', status: 'requires_payment_method', amount: 1250,
-  amount_capturable: 0, amount_received: 0, currency: 'aud', metadata: input.metadata };
+  amount_capturable: 0, amount_received: 0, currency: 'aud', capture_method: 'manual', metadata: input.metadata };
 const unexpected = { message: 'Stripe answered 200 with an unexpected body', uncertain: true };
 
 it("lists a location's readers", async () => {
@@ -45,8 +45,9 @@ it('creates a manual card-present PaymentIntent with its idempotency key', async
     body: 'amount=1250&currency=aud&capture_method=manual&payment_method_types%5B0%5D=card_present&metadata%5Btally_client_payment_id%5D=pay-1&metadata%5Btally_client_order_id%5D=ord-1' }]]);
 });
 
-it('treats a PaymentIntent with other metadata as uncertain', async () => {
-  for (const body of [{ ...intent, metadata: { ...input.metadata, tally_client_payment_id: 'pay-2' } }, { ...intent, object: 'refund' }]) {
+it('treats a PaymentIntent that is not the one asked for as uncertain', async () => {
+  for (const body of [{ ...intent, metadata: { ...input.metadata, tally_client_payment_id: 'pay-2' } }, { ...intent, object: 'refund' },
+    { ...intent, amount: 1251 }, { ...intent, currency: 'usd' }, { ...intent, capture_method: 'automatic' }]) {
     const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response(body));
     await expect(new StripeTerminalClient(secret, fetch).createPaymentIntent(input, 'tally-collect-pay-1')).rejects.toMatchObject(unexpected);
   }
@@ -85,4 +86,11 @@ it('classes reader-call errors and never exposes the secret', async () => {
   await expect(client.createPaymentIntent(input, 'tally-collect-pay-1')).rejects.toMatchObject({ status: 429, uncertain: true });
   await expect(client.cancelReaderAction('tmr_A')).rejects.toMatchObject({ status: undefined, uncertain: true,
     message: expect.not.stringContaining(secret) });
+});
+
+it('treats a reader timeout as uncertain, since the reader may have taken the command', async () => {
+  const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response({ error: { type: 'invalid_request_error', code: 'terminal_reader_timeout', message: 'timed out' } }, 400));
+  const client = new StripeTerminalClient(secret, fetch);
+  await expect(client.processPaymentIntent('tmr_A/?', 'pi_A', 'tally-process-pay-1')).rejects.toMatchObject({
+    status: 400, code: 'terminal_reader_timeout', uncertain: true });
 });
