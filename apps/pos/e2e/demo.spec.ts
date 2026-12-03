@@ -4162,17 +4162,43 @@ test('Settings › Theme sets the fonts from the bundled faces, and keeps the ch
   await page.getByTestId('font-manrope').click();
   await expect(page.getByTestId('font-manrope')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(fontOf).toContain('Manrope');
-  // The demo-pairs size, as 10e; the PNG is made docs/v2-parity/demo-pairs/11-settings-theme-vendurepos.webp (cwebp -q 80).
-  await page.setViewportSize({ width: 960, height: 600 });
-  await page.mouse.move(480, 0);
-  await page.screenshot({ path: test.info().outputPath('11-settings-theme-vendurepos.png') });
-  await page.setViewportSize(devices['Desktop Chrome'].viewport);
   await page.reload();
   await openSettings(page, 'theme');
   await expect(page.getByTestId('font-manrope')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(fontOf).toContain('Manrope');
   await page.getByTestId('font-auto').click();
   await expect.poll(fontOf).not.toContain('Manrope');
+});
+
+test('Settings › Theme sets the icons, and keeps the choice after a reload', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openSettings(page, 'theme');
+  await expect(page.getByTestId('icons-auto')).toHaveAttribute('aria-pressed', 'true');
+  const drawerViewport = { width: 960, height: 460 };
+  await page.setViewportSize(drawerViewport);
+  const svgOf = (id: string) => page.getByTestId(id).locator('svg').first().evaluate(svg => svg.outerHTML);
+  const shellSvg = () => svgOf('register-bar-menu');
+  const before = await shellSvg();
+  expect(await svgOf('icons-auto-samples')).toBe(await svgOf('icons-tabler-samples'));
+  await page.getByTestId('icons-phosphor').click();
+  await expect(page.getByTestId('icons-phosphor')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(shellSvg).not.toBe(before);
+  const phosphor = await shellSvg();
+  await page.setViewportSize(devices['Desktop Chrome'].viewport);
+  await page.reload();
+  await openSettings(page, 'theme');
+  await expect(page.getByTestId('icons-phosphor')).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize(drawerViewport);
+  await expect.poll(shellSvg).toBe(phosphor);
+  await page.getByTestId('icons-auto').click();
+  await expect.poll(shellSvg).toBe(before);
+  // The demo-pairs size, as 10e; the PNG is made docs/v2-parity/demo-pairs/11-settings-theme-vendurepos.webp (cwebp -q 80).
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.mouse.move(480, 0);
+  await page.screenshot({ path: test.info().outputPath('11-settings-theme-vendurepos.png') });
+  await page.setViewportSize(devices['Desktop Chrome'].viewport);
 });
 
 test("Settings › Tax shows the channel's tax, read-only: prices without tax and the zone's rates", async ({ page }) => {

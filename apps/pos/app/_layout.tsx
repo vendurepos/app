@@ -2,7 +2,7 @@
 import '../lib/demo/install';
 import { installLogSinks } from '../lib/logging';
 import '../global.css';
-import { FontProvider, ScaleProvider } from '@tallyui/components';
+import { FontProvider, ICON_SETS, IconSetProvider, resolveIconSet, ScaleProvider } from '@tallyui/components';
 import { PortalHost } from '@tallyui/primitives';
 import { ScanHubProvider } from '@tallyui/pos';
 import { Stack } from 'expo-router';
@@ -12,6 +12,7 @@ import { Platform } from 'react-native';
 import { ScopedVariables, useUniwind } from 'uniwind';
 import { loadAppFonts } from '../lib/app-fonts';
 import { useStoredFont } from '../lib/font-setting';
+import { useStoredIcons } from '../lib/icon-setting';
 import { printInLightScheme } from '../lib/print-light';
 import { useStoredScale } from '../lib/scale-setting';
 import { SessionProvider } from '../lib/session-context';
@@ -32,6 +33,7 @@ if (startTheme !== 'system') applyTheme(startTheme);
 
 export default function RootLayout() {
   const font = useStoredFont();
+  const icons = useStoredIcons();
   const scale = useStoredScale();
   const stackColors = useStackColors();
   const { theme } = useUniwind();
@@ -41,14 +43,16 @@ export default function RootLayout() {
     // The web uses TallyUI's root mirror.
     <ScaleProvider scale={scale} scope={Platform.OS === 'web' ? undefined : ScopedVariables}>
       <FontProvider font={font} loadFonts={loadAppFonts}>
-        <SessionProvider>
-          <ScanHubProvider profiles={scannerProfiles} settings={scannerSettings} onError={reportScannerError}>
-            <StatusBar style={statusBarStyle(theme)} />
-            <Stack screenOptions={stackColors} />
-            {/* The one root host, after navigation: the register's panel, sheets and dialogs draw above every screen. */}
-            <PortalHost />
-          </ScanHubProvider>
-        </SessionProvider>
+        <IconSetProvider set={ICON_SETS[resolveIconSet(icons)]}>
+          <SessionProvider>
+            <ScanHubProvider profiles={scannerProfiles} settings={scannerSettings} onError={reportScannerError}>
+              <StatusBar style={statusBarStyle(theme)} />
+              <Stack screenOptions={stackColors} />
+              {/* The one root host, after navigation: the register's panel, sheets and dialogs draw above every screen. */}
+              <PortalHost />
+            </ScanHubProvider>
+          </SessionProvider>
+        </IconSetProvider>
       </FontProvider>
     </ScaleProvider>
   );
