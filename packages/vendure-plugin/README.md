@@ -394,7 +394,7 @@ A card processor can accept a refund and pay it out later (ADR 0010). The plugin
 
 Stripe Terminal refunds are the only ones the plugin itself leaves `Pending`, and that handler is not registered yet. For them:
 
-- The Admin mutation `tallyReconcilePendingRefunds(orderId: ID!)` (`UpdateOrder`) reads the order's `Pending` refunds at Stripe and settles or fails them. It answers one row per refund with `id`, `state`, `needsAttention` (still `Pending` after 45 days) and `checked` (false when Stripe could not be read).
+- The Admin mutation `tallyReconcilePendingRefunds(orderId: ID!)` (`UpdateOrder`) reads the order's `Pending` refunds at Stripe and settles or fails them. It answers one row per refund with `id`, `state`, `needsAttention` (still `Pending` after 45 days) and `checked` (false when Stripe could not be read, or its refund list lacks the refund or shows a status the plugin does not handle).
 - An Admin read of a `Pending` refund's `state` does the same for its order first, once per order per request.
 - The ScheduledTask `tally-reconcile-pending-refunds` does it hourly for at most 25 payments, oldest check first. Vendure runs scheduled tasks only with a scheduler such as `DefaultSchedulerPlugin`, and by default in the worker.
 

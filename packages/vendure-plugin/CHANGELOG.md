@@ -18,7 +18,7 @@
 ### Added
 
 - `GET /tally/v1/reports/sales/v5`: v4's report plus `cashiers`, the range's sales by till cashier (vendurepos/app#643), and `brands`, its sold lines by the product's public `brand` facet value (vendurepos/app#645). v1 to v4 are unchanged. It needs the same permissions as v4.
-- Admin API mutation `tallyReconcilePendingRefunds(orderId: ID!): [TallyReconciledRefund!]!`, which needs `UpdateOrder` (vendurepos/app#598). It reads the order's `Pending` Stripe Terminal refunds at Stripe, then settles or fails them. It answers one row per refund that was `Pending`, with `id`, `state`, `needsAttention` (still `Pending` more than 45 days) and `checked` (false when Stripe could not be read; the state is unchanged). An order with none answers `[]`.
+- Admin API mutation `tallyReconcilePendingRefunds(orderId: ID!): [TallyReconciledRefund!]!`, which needs `UpdateOrder` (vendurepos/app#598). It reads the order's `Pending` Stripe Terminal refunds at Stripe, then settles or fails them. It answers one row per refund that was `Pending`, with `id`, `state`, `needsAttention` (still `Pending` more than 45 days) and `checked` (false when Stripe could not be read, or Stripe's refund list lacks the refund or shows a status the plugin does not handle; the state is then unchanged). An order with none answers `[]`.
 - Admin API `Refund.state`: an Admin read of a `Pending` refund outside a transaction first reconciles that order's Stripe Terminal payments, once per order per request, and answers the state that results. Settled and Failed refunds read as stored. If the reconcile fails, the refund reads `Pending` and a warning is logged.
 - The ScheduledTask `tally-reconcile-pending-refunds` runs hourly, takes at most 25 payments a run and times out after 600 s (vendurepos/app#598). It is exported as `tallyReconcilePendingRefundsTask`, with `RECONCILE_TASK_MAX_PAYMENTS` and `RECONCILE_TASK_TIMEOUT_MS`. With no `Pending` Stripe Terminal refund it changes nothing and returns `{ payments: 0 }`.
 - `GET /tally/v1/registers/:id`: the live session carries `failedRefunds: [{ refundId, method, amountMinor, observedAt }]` (vendurepos/app#598), card refunds that Stripe failed after the session counted them, oldest first. `expected` still counts them as refunded. `observedAt` is when the plugin saw the failure. Today it is always `[]`. Additive at version 1; not on `GET /tally/v1/registers`.
@@ -26,12 +26,12 @@
 ### Changed
 
 - **Every refund transition, under every payment handler, re-reads its refund row under a row lock** and refuses if the stored state is no longer the one Vendure loaded (vendurepos/app#615 item 6). Two admins settling one `Pending` refund used to both write Settled and publish two events. Now the second gets an `IllegalOperationError`: `Refund <id> is Settled now, not Pending; reload the order before changing it`. In `refundOrder` the same refusal is a `RefundStateTransitionError` carrying that message.
-- **A refund can stay `Pending`**: the refund process adds Pending → Pending (vendurepos/app#598). A handler of your own whose `createRefund` returns `state: 'Pending'` now gets a `Pending` refund with no error. Before, Vendure refused the transition with `RefundStateTransitionError` and still saved the row as `Pending`.
+- **A refund can stay `Pending`**: the refund process adds Pending → Pending (vendurepos/app#598). A handler of your own whose `createRefund` returns `state: 'Pending'` now gets a `Pending` refund with no error, and Vendure publishes a `RefundStateTransitionEvent` from `Pending` to `Pending`; a subscriber of your own should not assume the two states differ. Before, Vendure refused the transition with `RefundStateTransitionError` and still saved the row as `Pending`.
 - `order.refund` first reconciles the order's `Pending` Stripe Terminal refunds in a transaction of its own; if that fails, it logs a warning and continues. Without Stripe Terminal methods it changes nothing. Its order-row lock is now `FOR NO KEY UPDATE`, which still serialises the refunds of one order.
 - `order.refund` checks every tender that takes a share before it refunds any of them (vendurepos/app#601). The refusal and the tender it names are as in 0.9.0.
 - When a Tally POS tender's code has no enabled Tally POS method in the channel but does have an enabled method under another handler, refusals now name that handler (vendurepos/app#625):
   - `order.refund` is refused, unstored, as `payment_method_unavailable` with `{ paymentId, method }`: `Payment method <code> is the code of an enabled <handler> payment method in this channel, but this payment needs a Tally POS one; give that <handler> method another code, make sure an enabled Tally POS payment method has the code <code>, then refund again`. In 0.9.0 it got `payment_method_disabled` when a disabled Tally POS method had the code, and otherwise `payment_method_unavailable` with "… no longer exists in this channel …".
-  - Rejecting a `needs_admin` sale (`tallyResolveNeedsAdmin`) fails with the same text, ending `then reject again`.
+  - Rejecting a `needs_admin` sale (`tallyResolveNeedsAdmin`) fails with the same advice, worded for the payment: `payment <id> cannot be cancelled: its method <code> is the code of an enabled <handler> payment method in this channel, …`, ending `then reject again`.
 - Sales reports for a card refund that Stripe failed after it was counted (no store can have one yet; vendurepos/app#615 items 4 and 10, #618, #619): v1 to v5 take its total back out of `refunds.totalMinor`, `byMethod`, `byDay` and `byHour` on the date the failure was observed, without changing the refund count. v4 and v5 `cashRounding` withdraw the sale's rounding on that date and credit it again on the date a retry restores it.
 
 ### Unchanged
@@ -41,7 +41,7 @@
 
 ### Known gaps
 
-- The hourly task and the Admin `Refund.state` read load `Pending` refunds of every payment handler before they keep only Stripe Terminal ones. That costs reads, never a figure or a state (vendurepos/app#653).
+- The hourly task and the Admin `Refund.state` read load `Pending` refunds of every payment handler before they keep only Stripe Terminal ones, and `order.refund` reads the order and each of its payments before it takes the command, on every store. That costs reads, never a figure or a state (vendurepos/app#653).
 
 ## 0.9.0 (2026-11-30)
 
