@@ -102,7 +102,7 @@ it("createPayment declines every payment when Vendure's money precision is not 2
     const run = fixture();
     run.moneyPrecision.mockReturnValue(precision);
     expect(await run.create()).toMatchObject({ amount: payment.amount, state: 'Declined', metadata: { tender },
-      errorMessage: `payment_unverified: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}` });
+      errorMessage: `store_configuration: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}` });
     expect(run.fetch).not.toHaveBeenCalled();
     expect(run.lockPaymentIntent).not.toHaveBeenCalled();
   }
@@ -149,7 +149,7 @@ it("createPayment declines a currency whose minor unit differs from Vendure's", 
   for (const currencyCode of [CurrencyCode.JPY, CurrencyCode.KWD]) {
     const run = fixture();
     expect(await run.create({ tender }, run.ctx, new Order({ currencyCode }))).toMatchObject({ ...declined,
-      errorMessage: `payment_unverified: Stripe Terminal cannot take ${currencyCode}: its minor unit differs from Vendure's` });
+      errorMessage: `store_configuration: Stripe Terminal cannot take ${currencyCode}: its minor unit differs from Vendure's` });
     expect(run.fetch).not.toHaveBeenCalled();
   }
 });
@@ -220,6 +220,22 @@ it('createPayment separates a definite Stripe refusal from an uncertain one', as
     expect(await fixture(answer).create()).toMatchObject({ amount: 1250, metadata: { tender }, state: 'Error',
       errorMessage: expect.stringMatching(/^payment_uncertain: /) });
   }
+});
+
+it('(s7) createPayment answers store_configuration for store-wide Stripe setup', async () => {
+  const misconfigured = { ...declined, errorMessage: expect.stringMatching(/^store_configuration: /) };
+  for (const status of [401, 403]) expect(await fixture(refusal(status)).create()).toMatchObject(misconfigured);
+  expect(await fixture(refusal(404)).create()).toMatchObject(declined);
+
+  const run = fixture(response(intent));
+  const handler = createStripeTerminalHandler({ moneyPrecision: run.moneyPrecision, clientFor: key => new StripeTerminalClient(key, run.fetch) });
+  const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'repeatable read' }] : []);
+  const connection = { getRepository: () => ({ query, manager: { queryRunner: { isTransactionActive: true } } }) };
+  await handler.init({ get: () => connection } as unknown as Injector);
+  const badArgs = [{ name: 'secretKey', value: 'pk_test_1' }, args[1]];
+  expect(await handler.createPayment(run.ctx, order, payment.amount, badArgs, { tender }, method)).toMatchObject(misconfigured);
+  expect(await handler.createPayment(run.ctx, order, payment.amount, args, { tender }, method)).toMatchObject(misconfigured);
+  expect(query).toHaveBeenCalledWith('SHOW transaction_isolation');
 });
 
 it('settlePayment captures once with one idempotency key per PaymentIntent', async () => {
@@ -756,7 +772,7 @@ it("the default money precision reads Vendure's money strategy", async () => {
     const result = await handler.createPayment(ctx, order, payment.amount, args, { tender }, method);
     if (moneyStrategy.precision === 3) {
       expect(result).toMatchObject({ state: 'Declined',
-        errorMessage: "payment_unverified: Stripe Terminal needs Vendure's money precision of 2; this server uses 3" });
+        errorMessage: "store_configuration: Stripe Terminal needs Vendure's money precision of 2; this server uses 3" });
       expect(fetch).not.toHaveBeenCalled();
     } else {
       expect(result.state).toBe('Authorized');
@@ -810,7 +826,7 @@ it('the default lock refuses a transaction that is not READ COMMITTED', async ()
     await handler.init({ get: (token: unknown) => token === ConfigService ? { entityOptions: { moneyStrategy: { precision: 2 } } } : connection } as unknown as Injector);
     const ctx = markTallyRoute(context());
     expect(await handler.createPayment(ctx, order, payment.amount, args, { tender }, method)).toMatchObject({ state: 'Declined',
-      errorMessage: `payment_unverified: stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is ${isolation}` });
+      errorMessage: `store_configuration: stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is ${isolation}` });
     expect(query).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenCalledWith('SHOW transaction_isolation');
     expect(count).not.toHaveBeenCalled();
@@ -855,7 +871,7 @@ it('the client refuses a key that is not a Stripe secret key', async () => {
   const ctx = markTallyRoute(context());
   const emptyKeyArgs = [{ name: 'secretKey', value: '' }, args[1]];
   expect(await handler.createPayment(ctx, order, payment.amount, emptyKeyArgs, { tender }, method)).toMatchObject(
-    { state: 'Declined', errorMessage: 'payment_unverified: Stripe secret key must start with sk_ or rk_' });
+    { state: 'Declined', errorMessage: 'store_configuration: Stripe secret key must start with sk_ or rk_' });
   await expect(handler.settlePayment(ctx, order, payment, emptyKeyArgs, method)).rejects.toThrow(expected);
   expect(fetch).not.toHaveBeenCalled();
 });

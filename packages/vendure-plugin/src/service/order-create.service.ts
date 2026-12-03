@@ -202,6 +202,11 @@ export class OrderCreateService {
         const unexplained: Unexplained[] = []; // TallyUI ADR-094: filled by the checks, from the same resolve.
         const refusal = await this.deterministicRefusal(txCtx, command, codes, stripe, unexplained);
         if (refusal) {
+          // A Stripe leg waits on its PaymentIntent lock, so the same sale under another command id may have committed meanwhile.
+          if (stripe.some(Boolean)) {
+            const requeued = await this.requeueResult(txCtx, command);
+            if (requeued) return { result: requeued };
+          }
           await this.runTestHook('beforeStoringRejection', command.id);
           await this.connection.getRepository(txCtx, TallyCommand).update(command.id, { status: 'rejected', result: { ...refusal } });
           return { result: refusal };
@@ -542,6 +547,7 @@ export class OrderCreateService {
       const answer = await handler.createPayment(ctx, { currencyCode: currency } as Order, amount, method.handler.args, { tender: payment }, method);
       if (answer.state === 'Authorized' || answer.state === 'Settled') continue;
       if (answer.state === 'Error') throw new TransientCommandError(command.id, 'unclassified', new Error(answer.errorMessage));
+      if (answer.errorMessage?.startsWith('store_configuration: ')) throw new SetupRefusal(storeConfiguration(command.id));
       return refuse(command.id, 'payment_unverified', answer.errorMessage!.replace(/^payment_unverified: /, ''), data);
     }
     return undefined;

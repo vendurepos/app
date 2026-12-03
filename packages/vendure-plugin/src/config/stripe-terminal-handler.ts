@@ -78,10 +78,12 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         return { amount, state: 'Declined', errorMessage: 'Stripe Terminal tender is only available to the POS route', metadata };
       }
       const decline = (message: string) => ({ amount, state: 'Declined' as const, errorMessage: 'payment_unverified: ' + message, metadata });
+      // These causes are store-wide, so the sale is not refused for them (TallyUI #219).
+      const misconfigured = (message: string) => ({ amount, state: 'Declined' as const, errorMessage: 'store_configuration: ' + message, metadata });
       const precision = moneyPrecision();
-      if (precision !== 2) return decline(`Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}`);
+      if (precision !== 2) return misconfigured(`Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}`);
       const code = order.currencyCode.toUpperCase();
-      if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(code)) return decline(`Stripe Terminal cannot take ${code}: its minor unit differs from Vendure's`);
+      if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(code)) return misconfigured(`Stripe Terminal cannot take ${code}: its minor unit differs from Vendure's`);
       const tender = metadata.tender;
       const id = tender?.reference;
       if (typeof id !== 'string' || !/^pi_[A-Za-z0-9]{1,255}$/.test(id)) return decline('no Stripe PaymentIntent id on the payment');
@@ -89,9 +91,10 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       try {
         pi = await clientFor(args.secretKey).retrievePaymentIntent(id);
       } catch (error) {
-        if (error instanceof StripeConfigurationError) return decline(error.message);
+        if (error instanceof StripeConfigurationError) return misconfigured(error.message);
         if (!(error instanceof StripeRequestError)) throw error;
         if (error.uncertain) return { amount, state: 'Error', errorMessage: 'payment_uncertain: ' + error.message, metadata };
+        if (error.status === 401 || error.status === 403) return misconfigured(error.message);
         return decline(error.message);
       }
       if (pi.status !== 'requires_capture' && pi.status !== 'succeeded') return decline(`PaymentIntent ${id} is ${pi.status}`);
@@ -102,7 +105,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       try {
         await lockPaymentIntent(ctx, id);
       } catch (error) {
-        if (error instanceof StripeConfigurationError) return decline(error.message);
+        if (error instanceof StripeConfigurationError) return misconfigured(error.message);
         throw error;
       }
       if (await transactionIdInUse(ctx, id)) return decline(`PaymentIntent ${id} is already recorded`);

@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { Order, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TallyCommand } from '../src';
+import { OrderCreateService, TallyCommand } from '../src';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
-import type { OrderCreateResult } from '../src/service/order-create.service';
+import { TEST_HOOKS_ENV, type OrderCreateResult } from '../src/service/order-create.service';
 import type { TenderPayment } from '../src/service/payment-methods.service';
 import { isTallyStripePayment } from '../src/service/stripe-marker';
 import { StripeRequestError, type StripePaymentIntent, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
@@ -253,5 +253,51 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
     expect(await post(command)).toEqual(result);
     expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(c14) answers store_configuration, unstored, when Stripe refuses the key, and applies once it is fixed', async () => {
+    const command = sale(card());
+    fake.retrievePaymentIntent.mockRejectedValueOnce(new StripeRequestError('Invalid API Key provided', 401, 'invalid_key', false));
+    expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'store_configuration' } });
+    expect(await stored(command.id)).toBeNull();
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+    expect((await post(command)).status).toBe('applied');
+  });
+
+  it("(c15) answers a re-queued sale with the first command's result after waiting on its PaymentIntent lock", async () => {
+    const first = sale(card());
+    const second = { ...first, id: orderCommand([]).id };
+    const recipe = server.app.get(OrderCreateService);
+    let release!: () => void, reached!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const atHook = new Promise<void>(resolve => { reached = resolve; });
+    recipe.testHooks.beforeFirstWrite = async id => {
+      if (id === first.id) { reached(); await hold; }
+    };
+    process.env[TEST_HOOKS_ENV] = '1';
+    const firstPost = post(first);
+    let secondPost: Promise<OrderCreateResult> | undefined;
+    try {
+      await atHook;
+      secondPost = post(second);
+      let waiting = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const [{ n }] = await connection.rawConnection.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted");
+        if (n >= 1) { waiting = true; break; }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      expect(waiting).toBe(true);
+      release();
+      const [applied, requeued] = await Promise.all([firstPost, secondPost]);
+      expect(applied.status).toBe('applied');
+      expect(requeued).toMatchObject({ status: 'applied', serverRefs: { orderId: applied.serverRefs!.orderId } });
+      expect(await stored(second.id)).toMatchObject({ status: 'applied' });
+      expect(fake.capturePaymentIntent).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+      delete process.env[TEST_HOOKS_ENV];
+      recipe.testHooks = {};
+      await Promise.allSettled([firstPost, secondPost]);
+    }
   });
 });
