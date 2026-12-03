@@ -386,6 +386,17 @@ A till or back office reads one register of the active channel, to show or repri
 - `skip` (default 0) and `take` (default 20, at most 100) page the closures. Any other value answers 400 `invalid_query`.
 - A register the channel does not hold, including another channel's, answers 404 `register_not_found`.
 - `/tally/v1/info` does not list the route. A plugin without it answers 404 with Vendure's own body.
+- A live `session` also carries `failedRefunds`: card refunds that Stripe failed after the session counted them, oldest first, as `{ refundId, method, amountMinor, observedAt }`. `expected` still counts them as refunded, and `observedAt` is the time the plugin saw the failure. It is additive at version 1 and is not on `GET /tally/v1/registers`.
+
+### Refunds that stay Pending
+
+A card processor can accept a refund and pay it out later (ADR 0010). The plugin adds a refund process to `paymentOptions.refundProcess` that allows Pending → Pending, so such a refund stays `Pending` until it is known. If you set your own list, keep `defaultRefundProcess` in it. The process also re-reads each refund row under a lock on every transition, under any payment handler. A transition whose stored state has moved on, such as a second admin settling a refund already settled, is refused: `Refund <id> is Settled now, not Pending; reload the order before changing it`.
+
+Stripe Terminal refunds are the only ones the plugin itself leaves `Pending`, and that handler is not registered yet. For them:
+
+- The Admin mutation `tallyReconcilePendingRefunds(orderId: ID!)` (`UpdateOrder`) reads the order's `Pending` refunds at Stripe and settles or fails them. It answers one row per refund with `id`, `state`, `needsAttention` (still `Pending` after 45 days) and `checked` (false when Stripe could not be read).
+- An Admin read of a `Pending` refund's `state` does the same for its order first, once per order per request.
+- The ScheduledTask `tally-reconcile-pending-refunds` does it hourly for at most 25 payments, oldest check first. Vendure runs scheduled tasks only with a scheduler such as `DefaultSchedulerPlugin`, and by default in the worker.
 
 ### Sales report: GET /tally/v1/reports/sales
 
