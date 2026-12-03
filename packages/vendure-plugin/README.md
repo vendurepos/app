@@ -65,7 +65,15 @@ mutation {
 
 Follow the [quick-start](https://github.com/vendurepos/app/blob/main/docs/QUICKSTART.md) for migration generation, bearer
 auth, CORS, tax strategy and a first sale. Install it with
-`npm install @vendurepos/plugin@0.3.0`.
+`npm install @vendurepos/plugin`.
+
+With a strict installer (pnpm with `hoist=false`, Yarn PnP), the plugin must be able to resolve
+`@nestjs/common`, `@nestjs/core` and `@nestjs/graphql` at the versions your `@vendure/core` depends on.
+In a single-package project, add them to its dependencies. In a pnpm or Yarn workspace, an app package's own
+dependencies are not visible to the plugin, so add them for `@vendurepos/plugin` with `packageExtensions`
+instead. The plugin imports them from the host, as Vendure's own plugins do, and does not declare them:
+Vendure 3.6 and 3.7 use NestJS 11, 3.8 uses NestJS 12, and a range covering one major would install a
+second copy on the other.
 
 1. Add the plugin to your Vendure config. If using the bundled migrations instead
    of generating a migration for your store, register all eleven below; do not run

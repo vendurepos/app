@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The plugin no longer imports `@vendure/common` at runtime (vendurepos/app#657). 0.10.0 began importing it, and a strict install (pnpm with `hoist=false`, Yarn PnP) could not resolve it, because the plugin does not declare it. No manifest change: like Vendure's own plugins, the plugin uses the `@nestjs/*` packages that `@vendure/core` installs (NestJS 11 on Vendure 3.6 and 3.7, NestJS 12 on 3.8) and does not declare them, since a peer range covering one NestJS major would pull a second copy on the other line. See the README's note on strict installs.
+
 ## 0.10.0 (2026-12-03)
 
 **The sales report gains v5, with sales by cashier and by brand.** The release also carries the server half of card refunds that stay `Pending` (ADR 0010). The Stripe Terminal handler that makes such refunds is not registered yet, so no store can take a Stripe Terminal payment. Two refund changes reach every store: each refund transition is re-checked under a row lock, and a payment handler may now leave a refund `Pending`. No migration.

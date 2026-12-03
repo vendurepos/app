@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { HistoryEntryType } from '@vendure/common/lib/generated-types';
+import type { HistoryEntryType } from '@vendure/common/lib/generated-types';
 import { EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
 import { loggerCtx } from './errors';
@@ -155,7 +155,8 @@ export class PendingRefundReconciler {
       }
       if (note) {
         published = true;
-        await this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: HistoryEntryType.ORDER_NOTE, data: { note } }, false);
+        // HistoryEntryType.ORDER_NOTE's value as a literal: the import above is type-only, because the plugin does not depend on @vendure/common at runtime.
+        await this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: 'ORDER_NOTE' as HistoryEntryType.ORDER_NOTE, data: { note } }, false);
       }
       rows.push({ id: refund.id, state, checked, needsAttention: state === 'Pending' && this.overdue(refund) });
     } } catch (error) {
