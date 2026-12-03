@@ -1,14 +1,16 @@
 import { createRequire } from 'node:module';
 import { Args, Mutation, Parent, Query, ResolveField, Resolver } from '@nestjs/graphql';
-import { Allow, ChannelService, Ctx, ID, Logger, Payment, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, TransactionalConnection, UserInputError, idsAreEqual } from '@vendure/core';
+import { Allow, ChannelService, Ctx, ID, Logger, Payment, PaymentMethod, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, TransactionalConnection, UserInputError, idsAreEqual } from '@vendure/core';
 import { tallyPosResetDisplayDevice } from '../config/permissions';
 import { POS_TILL_PERMISSIONS, POS_TILL_ROLE_CODE } from '../config/pos-till-role';
 import { TallyCommand } from '../entities/tally-command.entity';
+import { TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
 import { DisplaySignallingService } from '../service/display-signalling.service';
 import { loggerCtx } from '../service/errors';
 import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
 import { PendingRefundReconciler } from '../service/pending-refund-reconciler';
+import { isTallyStripePayment } from '../service/stripe-marker';
 
 const { parse } = createRequire(require.resolve('@vendure/core'))('graphql') as typeof import('graphql');
 
@@ -97,6 +99,10 @@ export class TallyAdminRefundResolver {
       if (this.connection.getRepository(ctx, Refund).manager.queryRunner?.isTransactionActive === true) return refund.state;
       const payment = await this.connection.getRepository(ctx, Payment).findOne({ where: { id: refund.paymentId }, relations: ['order'] });
       if (!payment?.order) return refund.state;
+      if (!isTallyStripePayment(payment)) {
+        const methods = await this.connection.getRepository(ctx, PaymentMethod).findBy({ code: payment.method, channels: { id: ctx.channelId } });
+        if (!methods.some(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE)) return refund.state;
+      }
       const rows = await this.cache.get(ctx, `tally-reconcile-order:${payment.order.id}`, () => this.reconciler.reconcileOrder(ctx, payment.order.id));
       return rows.find(row => idsAreEqual(row.id, refund.id))?.state ?? refund.state;
     } catch (error) {

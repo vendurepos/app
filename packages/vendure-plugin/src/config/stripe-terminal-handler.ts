@@ -78,10 +78,12 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         return { amount, state: 'Declined', errorMessage: 'Stripe Terminal tender is only available to the POS route', metadata };
       }
       const decline = (message: string) => ({ amount, state: 'Declined' as const, errorMessage: 'payment_unverified: ' + message, metadata });
+      // These causes are store-wide, so the sale is not refused for them (TallyUI #219).
+      const misconfigured = (message: string) => ({ amount, state: 'Declined' as const, errorMessage: 'store_configuration: ' + message, metadata });
       const precision = moneyPrecision();
-      if (precision !== 2) return decline(`Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}`);
+      if (precision !== 2) return misconfigured(`Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}`);
       const code = order.currencyCode.toUpperCase();
-      if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(code)) return decline(`Stripe Terminal cannot take ${code}: its minor unit differs from Vendure's`);
+      if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(code)) return misconfigured(`Stripe Terminal cannot take ${code}: its minor unit differs from Vendure's`);
       const tender = metadata.tender;
       const id = tender?.reference;
       if (typeof id !== 'string' || !/^pi_[A-Za-z0-9]{1,255}$/.test(id)) return decline('no Stripe PaymentIntent id on the payment');
@@ -89,24 +91,26 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       try {
         pi = await clientFor(args.secretKey).retrievePaymentIntent(id);
       } catch (error) {
-        if (error instanceof StripeConfigurationError) return decline(error.message);
+        if (error instanceof StripeConfigurationError) return misconfigured(error.message);
         if (!(error instanceof StripeRequestError)) throw error;
         if (error.uncertain) return { amount, state: 'Error', errorMessage: 'payment_uncertain: ' + error.message, metadata };
+        if (error.status === 401 || error.status === 403) return misconfigured(error.message);
         return decline(error.message);
       }
-      if (pi.status !== 'requires_capture') return decline(`PaymentIntent ${id} is ${pi.status}`);
-      if (pi.amount_capturable !== amount) return decline(`PaymentIntent ${id} has ${pi.amount_capturable} capturable, expected ${amount}`);
+      if (pi.status !== 'requires_capture' && pi.status !== 'succeeded') return decline(`PaymentIntent ${id} is ${pi.status}`);
+      if (pi.status === 'requires_capture' && pi.amount_capturable !== amount) return decline(`PaymentIntent ${id} has ${pi.amount_capturable} capturable, expected ${amount}`);
+      if (pi.status === 'succeeded' && pi.amount_received !== amount) return decline(`PaymentIntent ${id} has ${pi.amount_received} captured, expected ${amount}`);
       if (pi.currency.toLowerCase() !== order.currencyCode.toLowerCase()) return decline(`PaymentIntent ${id} has currency ${pi.currency}, expected ${order.currencyCode}`);
       if (!pi.metadata.tally_client_payment_id || pi.metadata.tally_client_payment_id !== tender.clientPaymentId) return decline(`PaymentIntent ${id} is for another payment`);
       try {
         await lockPaymentIntent(ctx, id);
       } catch (error) {
-        if (error instanceof StripeConfigurationError) return decline(error.message);
+        if (error instanceof StripeConfigurationError) return misconfigured(error.message);
         throw error;
       }
       if (await transactionIdInUse(ctx, id)) return decline(`PaymentIntent ${id} is already recorded`);
       const card = typeof pi.latest_charge === 'object' ? pi.latest_charge?.payment_method_details?.card_present : undefined;
-      return { amount, state: 'Authorized', transactionId: pi.id, metadata: { ...metadata, stripe: {
+      return { amount, state: pi.status === 'succeeded' ? 'Settled' : 'Authorized', transactionId: pi.id, metadata: { ...metadata, stripe: {
         paymentIntentId: pi.id, ...(card?.brand != null ? { brand: card.brand } : {}), ...(card?.last4 != null ? { last4: card.last4 } : {}),
       } } };
     },
@@ -117,18 +121,28 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       const client = clientFor(args.secretKey);
       const id = payment.transactionId;
       const settled = (pi: StripePaymentIntent) => pi.status === 'succeeded' && pi.amount_received === payment.amount;
-      const failed = (message: string) => ({ success: false as const, state: 'Error' as const,
-        errorMessage: 'capture_failed: ' + message, metadata: { stripeCapture: 'failed' } });
+      const failed = async (pi: StripePaymentIntent, message: string) => {
+        let stripeHold: 'released' | 'release_failed' | undefined;
+        if (pi.status === 'requires_capture') {
+          try {
+            const release = await client.cancelPaymentIntent(id, `tally-release-${id}`);
+            stripeHold = release.status === 'canceled' ? 'released' : 'release_failed';
+          } catch { stripeHold = 'release_failed'; }
+          if (stripeHold === 'release_failed') message += `; the card hold was not released, cancel PaymentIntent ${id} in Stripe`;
+        }
+        return { success: false as const, state: 'Error' as const, errorMessage: 'capture_failed: ' + message,
+          metadata: { stripeCapture: 'failed', ...(stripeHold && { stripeHold }) } };
+      };
       try {
-        const pi = await client.capturePaymentIntent(id, payment.amount, `tally-capture-${id}-${payment.id}`);
-        return settled(pi) ? { success: true } : failed(`PaymentIntent ${id} is ${pi.status}, received ${pi.amount_received} of ${payment.amount}`);
+        const pi = await client.capturePaymentIntent(id, payment.amount, `tally-capture-${id}`);
+        return settled(pi) ? { success: true } : failed(pi, `PaymentIntent ${id} is ${pi.status}, received ${pi.amount_received} of ${payment.amount}`);
       } catch (error) {
         if (!(error instanceof StripeRequestError)) throw error;
         const pi = await client.retrievePaymentIntent(id).catch(() => undefined);
         if (pi && settled(pi)) return { success: true };
         if (!pi || (error.uncertain && pi.status !== 'canceled')) return { success: false, state: 'Authorized', errorMessage: 'capture_uncertain: ' + error.message,
           metadata: { stripeCapture: 'uncertain' } };
-        return failed(error.message);
+        return failed(pi, error.message);
       }
     },
     async cancelPayment(ctx, order, payment, args) {

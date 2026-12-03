@@ -217,6 +217,66 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(fake.listRefunds).not.toHaveBeenCalled();
   });
 
+  it('(r10b) the hourly task makes no Refund query and no Stripe call when no channel has a Stripe Terminal method', async () => {
+    await cardPayment([{ transactionId: 'cash-refund-no-terminal' }], { method: TALLY_PAYMENT_METHOD_CODE });
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const terminal = await methods.findOneByOrFail({ code: 'stripe-terminal' });
+    await methods.update(terminal.id, { handler: { code: TALLY_PAYMENT_METHOD_CODE, args: [] } });
+    const find = vi.spyOn(connection.rawConnection.getRepository(Refund), 'find');
+    try {
+      expect(await reconciler.reconcileDue(1)).toEqual({ payments: 0 });
+      expect(fake.listRefunds).not.toHaveBeenCalled();
+      expect(find).not.toHaveBeenCalled();
+    } finally {
+      find.mockRestore();
+      await methods.update(terminal.id, { handler: terminal.handler });
+    }
+  });
+
+  it("(r10c) the hourly task's query loads only Pending refunds on Stripe Terminal payments", async () => {
+    const { ids, cashId, paymentId } = await cardPayment([{ transactionId: 're_task_card' }, { transactionId: 'cash-refund-query' }]);
+    const refunds = connection.rawConnection.getRepository(Refund);
+    await refunds.update(ids[1], { paymentId: cashId, method: TALLY_PAYMENT_METHOD_CODE });
+    const payments = connection.rawConnection.getRepository(Payment);
+    await payments.update(cashId, { transactionId: 'pix_cash' });
+    await payments.update(paymentId, { transactionId: 'terminal-by-method' });
+    const before = await stored(ids[1]);
+    const find = vi.spyOn(refunds, 'find');
+    try {
+      await reconciler.reconcileDue(1);
+      expect(find).toHaveBeenCalledTimes(1);
+      const rows: Refund[] = await find.mock.results[0].value;
+      const loaded = rows.map(refund => refund.id);
+      expect(loaded).toContain(ids[0]);
+      expect(loaded).not.toContain(ids[1]);
+      expect(before.state).toBe('Pending');
+      expect(await stored(ids[1])).toEqual(before);
+    } finally { find.mockRestore(); }
+  });
+
+  it('(r10d) an Admin read of a non-Stripe Pending refund never reconciles its order', async () => {
+    const { ids, cashId, orderId } = await cardPayment([{ transactionId: 'cash-refund-admin' }]);
+    await connection.rawConnection.getRepository(Refund).update(ids[0], { paymentId: cashId, method: TALLY_PAYMENT_METHOD_CODE });
+    const reconcile = vi.spyOn(reconciler, 'reconcileOrder');
+    try {
+      const { order } = await adminClient.query<RefundStates>(statesQuery, { id: encode(orderId) });
+      expect(order.payments.flatMap(payment => payment.refunds)).toContainEqual({ id: encode(ids[0]), state: 'Pending' });
+      expect(reconcile).not.toHaveBeenCalled();
+      expect(fake.listRefunds).not.toHaveBeenCalled();
+    } finally { reconcile.mockRestore(); }
+  });
+
+  it('(r10e) an Admin read of a Pending refund on a renamed-code Stripe payment still reconciles', async () => {
+    const { pi, ids, orderId } = await cardPayment([{ transactionId: 're_admin_retired' }], { method: 'stripe-terminal-retired', marked: true });
+    answer(pi, 're_admin_retired', 'succeeded');
+    const reconcile = vi.spyOn(reconciler, 'reconcileOrder');
+    try {
+      const { order } = await adminClient.query<RefundStates>(statesQuery, { id: encode(orderId) });
+      expect(reconcile).toHaveBeenCalled();
+      expect(order.payments.flatMap(payment => payment.refunds)).toContainEqual({ id: encode(ids[0]), state: 'Settled' });
+    } finally { reconcile.mockRestore(); }
+  });
+
   async function skipsWhile(lock: 'order' | 'intent') {
     const { ids, paymentId, orderId, pi } = await cardPayment([{ transactionId: 're_lock' }]);
     answer(pi, 're_lock', 'succeeded');

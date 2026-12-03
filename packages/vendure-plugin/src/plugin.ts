@@ -23,6 +23,7 @@ import {
   tallyPendingRefundProcess,
   tallyShippingCalculator, tallyShippingChecker,
 } from './config/strategies';
+import { tallyStripeTerminalHandler } from './config/stripe-terminal-handler';
 import { DISPLAY_ENTITIES } from './entities/display.entities';
 import { TallyReceiptEmailWindow } from './entities/receipt-email.entities';
 import { REGISTER_ENTITIES } from './entities/register.entities';
@@ -149,7 +150,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
       catalogOptions.stockLocationStrategy = new TallyStockLocationStrategy(catalogOptions.stockLocationStrategy);
     }
     const { paymentOptions: payment, shippingOptions: shipping } = config;
-    payment.paymentMethodHandlers = withMissing(payment.paymentMethodHandlers, [tallyPaymentHandler], byCode);
+    payment.paymentMethodHandlers = withMissing(payment.paymentMethodHandlers, [tallyPaymentHandler, tallyStripeTerminalHandler], byCode);
     payment.paymentMethodEligibilityCheckers = withMissing(payment.paymentMethodEligibilityCheckers ?? [], [tallyPaymentChecker], byCode);
     payment.refundProcess = withMissing(payment.refundProcess ?? [defaultRefundProcess], [tallyPendingRefundProcess], (a, b) => a === b);
     shipping.shippingEligibilityCheckers = withMissing(shipping.shippingEligibilityCheckers, [tallyShippingChecker], byCode);

@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Channel, ConfigService, CurrencyCode, Logger, Order, Payment, PaymentMethod, RequestContext } from '@vendure/core';
 import type { Injector } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { expect, it, vi } from 'vitest';
 import { markTallyRoute, withTallyRefund } from '../src/config/strategies';
-import { createStripeTerminalHandler, type StripeTerminalDeps } from '../src/config/stripe-terminal-handler';
+import { createStripeTerminalHandler, tallyStripeTerminalHandler, type StripeTerminalDeps } from '../src/config/stripe-terminal-handler';
+import { TallyPosPlugin } from '../src/plugin';
+import { pluginTestConfig } from './env';
 import { ConvergenceAbortError } from '../src/service/pending-refund-reconciler';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient, type FetchLike, type StripePaymentIntent } from '../src/service/stripe-terminal-client';
 
@@ -52,7 +52,7 @@ function fixture(...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
     fetch, ctx, lockPaymentIntent, transactionIdInUse, convergePendingRefunds, recordedRefunds, moneyPrecision,
     create: (metadata: { tender: Partial<typeof tender> } = { tender }, route = ctx, orderFor = order) =>
       handler.createPayment(route, orderFor, payment.amount, args, metadata, method),
-    settle: () => handler.settlePayment(ctx, order, payment, args, method),
+    settle: (paymentFor = payment) => handler.settlePayment(ctx, order, paymentFor, args, method),
     cancel: () => handler.cancelPayment(ctx, order, payment, args, method),
     refund: (route = ctx, paymentFor = payment, amount = 450) => handler.createRefund(route, { paymentId: paymentFor.id }, amount, order, paymentFor, args, method),
   };
@@ -102,7 +102,7 @@ it("createPayment declines every payment when Vendure's money precision is not 2
     const run = fixture();
     run.moneyPrecision.mockReturnValue(precision);
     expect(await run.create()).toMatchObject({ amount: payment.amount, state: 'Declined', metadata: { tender },
-      errorMessage: `payment_unverified: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}` });
+      errorMessage: `store_configuration: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}` });
     expect(run.fetch).not.toHaveBeenCalled();
     expect(run.lockPaymentIntent).not.toHaveBeenCalled();
   }
@@ -149,7 +149,7 @@ it("createPayment declines a currency whose minor unit differs from Vendure's", 
   for (const currencyCode of [CurrencyCode.JPY, CurrencyCode.KWD]) {
     const run = fixture();
     expect(await run.create({ tender }, run.ctx, new Order({ currencyCode }))).toMatchObject({ ...declined,
-      errorMessage: `payment_unverified: Stripe Terminal cannot take ${currencyCode}: its minor unit differs from Vendure's` });
+      errorMessage: `store_configuration: Stripe Terminal cannot take ${currencyCode}: its minor unit differs from Vendure's` });
     expect(run.fetch).not.toHaveBeenCalled();
   }
 });
@@ -164,9 +164,31 @@ it('createPayment declines a missing or malformed PaymentIntent id', async () =>
 });
 
 it('createPayment declines a PaymentIntent that is not awaiting capture', async () => {
-  for (const status of ['succeeded', 'canceled', 'requires_payment_method']) {
+  for (const status of ['canceled', 'requires_payment_method']) {
     expect(await fixture(response({ ...intent, status })).create()).toMatchObject({ ...declined,
       errorMessage: `payment_unverified: PaymentIntent ${intent.id} is ${status}` });
+  }
+});
+
+it('(s2) createPayment settles a PaymentIntent this till payment already captured', async () => {
+  const run = fixture(response(captured));
+  expect(await run.create()).toEqual({ amount: 1250, method: 'tally-stripe-terminal', state: 'Settled',
+    transactionId: 'pi_A123', metadata: { tender, stripe: { paymentIntentId: 'pi_A123', brand: 'visa', last4: '1234' } } });
+  expect(run.lockPaymentIntent.mock.calls).toEqual([[run.ctx, 'pi_A123']]);
+  expect(run.transactionIdInUse.mock.calls).toEqual([[run.ctx, 'pi_A123']]);
+  expect(run.fetch.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+});
+
+it('(s3) createPayment declines a captured PaymentIntent that is short, for another payment, in another currency or already recorded', async () => {
+  for (const [pi, recorded, reason] of [
+    [{ ...captured, amount_received: 1249 }, false, 'has 1249 captured, expected 1250'],
+    [{ ...captured, metadata: { tally_client_payment_id: 'another' } }, false, 'is for another payment'],
+    [{ ...captured, currency: 'eur' }, false, 'has currency eur, expected USD'],
+    [captured, true, 'is already recorded'],
+  ] as const) {
+    const run = fixture(response(pi));
+    run.transactionIdInUse.mockResolvedValue(recorded);
+    expect(await run.create()).toMatchObject({ ...declined, errorMessage: `payment_unverified: PaymentIntent pi_A123 ${reason}` });
   }
 });
 
@@ -200,13 +222,37 @@ it('createPayment separates a definite Stripe refusal from an uncertain one', as
   }
 });
 
-it('settlePayment captures once with an idempotency key per payment', async () => {
+it('(s7) createPayment answers store_configuration for store-wide Stripe setup', async () => {
+  const misconfigured = { ...declined, errorMessage: expect.stringMatching(/^store_configuration: /) };
+  for (const status of [401, 403]) expect(await fixture(refusal(status)).create()).toMatchObject(misconfigured);
+  expect(await fixture(refusal(404)).create()).toMatchObject(declined);
+
+  const run = fixture(response(intent));
+  const handler = createStripeTerminalHandler({ moneyPrecision: run.moneyPrecision, clientFor: key => new StripeTerminalClient(key, run.fetch) });
+  const query = vi.fn(async (sql: string) => sql === 'SHOW transaction_isolation' ? [{ transaction_isolation: 'repeatable read' }] : []);
+  const connection = { getRepository: () => ({ query, manager: { queryRunner: { isTransactionActive: true } } }) };
+  await handler.init({ get: () => connection } as unknown as Injector);
+  const badArgs = [{ name: 'secretKey', value: 'pk_test_1' }, args[1]];
+  expect(await handler.createPayment(run.ctx, order, payment.amount, badArgs, { tender }, method)).toMatchObject(misconfigured);
+  expect(await handler.createPayment(run.ctx, order, payment.amount, args, { tender }, method)).toMatchObject(misconfigured);
+  expect(query).toHaveBeenCalledWith('SHOW transaction_isolation');
+});
+
+it('settlePayment captures once with one idempotency key per PaymentIntent', async () => {
   const run = fixture(response(captured));
   expect(await run.settle()).toEqual({ success: true });
   expect(run.fetch).toHaveBeenCalledTimes(1);
   const [url, init] = run.fetch.mock.calls[0];
   expect(decodeURIComponent(url)).toBe(`${piPath}/capture?expand[]=latest_charge`);
-  expect(init).toEqual({ method: 'POST', headers: { ...postHeaders, 'Idempotency-Key': 'tally-capture-pi_A123-37' }, body: 'amount_to_capture=1250' });
+  expect(init).toEqual({ method: 'POST', headers: { ...postHeaders, 'Idempotency-Key': 'tally-capture-pi_A123' }, body: 'amount_to_capture=1250' });
+});
+
+it('(s1) settlePayment sends the same capture key for two Payment rows of one PaymentIntent', async () => {
+  const run = fixture(response(captured), response(captured));
+  for (const id of [37, 38]) expect(await run.settle(new Payment({ ...payment, id }))).toEqual({ success: true });
+  const capturePost = ['POST', `${piPath}/capture?expand[]=latest_charge`, 'tally-capture-pi_A123'];
+  expect(run.fetch.mock.calls.map(([url, init]) => [init.method, decodeURIComponent(url), init.headers['Idempotency-Key']]))
+    .toEqual([capturePost, capturePost]);
 });
 
 it('settlePayment counts a capture the read shows for the full amount', async () => {
@@ -219,11 +265,41 @@ it('settlePayment counts a capture the read shows for the full amount', async ()
 });
 
 it('settlePayment reports a definite capture failure', async () => {
-  for (const replay of [response(intent), response({ ...captured, amount_received: 1249 }), response({ ...intent, status: 'canceled' })]) {
-    const run = fixture(refusal(400), replay);
+  const canceled = response({ ...intent, status: 'canceled' });
+  for (const [replay, release] of [[response(intent), [canceled]], [response({ ...captured, amount_received: 1249 }), []], [canceled, []]] as const) {
+    const run = fixture(refusal(400), replay, ...release);
     expect(await run.settle()).toEqual({ success: false, state: 'Error', errorMessage: 'capture_failed: refused 400',
-      metadata: { stripeCapture: 'failed' } });
-    expect(run.fetch).toHaveBeenCalledTimes(2);
+      metadata: { stripeCapture: 'failed', ...(release.length ? { stripeHold: 'released' } : {}) } });
+    expect(run.fetch).toHaveBeenCalledTimes(2 + release.length);
+  }
+});
+
+it('(s4) settlePayment releases the hold after a definite capture failure', async () => {
+  const run = fixture(refusal(400), response(intent), response({ ...intent, status: 'canceled' }));
+  expect(await run.settle()).toEqual({ success: false, state: 'Error', errorMessage: 'capture_failed: refused 400',
+    metadata: { stripeCapture: 'failed', stripeHold: 'released' } });
+  expect(run.fetch.mock.calls[2]).toEqual([`${piPath}/cancel`, { method: 'POST', body: '',
+    headers: { ...postHeaders, 'Idempotency-Key': 'tally-release-pi_A123' } }]);
+});
+
+it('(s5) settlePayment reports a hold it could not release, and never throws', async () => {
+  for (const cancel of [refusal(400), new Error('offline'), response(intent)]) {
+    const run = fixture(refusal(400), response(intent), cancel);
+    expect(await run.settle()).toEqual({ success: false, state: 'Error', metadata: { stripeCapture: 'failed', stripeHold: 'release_failed' },
+      errorMessage: 'capture_failed: refused 400; the card hold was not released, cancel PaymentIntent pi_A123 in Stripe' });
+  }
+});
+
+it('(s6) settlePayment never releases a hold after an uncertain capture, a partial capture or a canceled PaymentIntent', async () => {
+  for (const answers of [
+    ...uncertain.map(answer => [answer, response(intent)]),
+    [response({ ...captured, amount_received: 740 })],
+    [refusal(400), response({ ...intent, status: 'canceled' })],
+  ]) {
+    const run = fixture(...answers);
+    const result = await run.settle();
+    expect(result.metadata ?? {}).not.toHaveProperty('stripeHold');
+    expect(run.fetch.mock.calls.some(([url, init]) => init.method === 'POST' && url.endsWith('/cancel'))).toBe(false);
   }
 });
 
@@ -650,11 +726,14 @@ it('the client refuses a secret key with nothing or whitespace after the prefix'
   }
 });
 
-it('the plugin does not register the handler', () => {
-  for (const file of ['../src/plugin.ts', '../src/index.ts']) {
-    const text = readFileSync(join(__dirname, file), 'utf8');
-    expect(text).not.toContain('stripe-terminal');
-    expect(text).not.toContain('StripeTerminal');
+it("the plugin registers the Stripe Terminal handler once, keeping a store's own", () => {
+  const configure = Reflect.getMetadata('configuration', TallyPosPlugin);
+  for (const own of [undefined, createStripeTerminalHandler()]) {
+    const config = pluginTestConfig({ paymentOptions: { paymentMethodHandlers: own ? [own] : [] } });
+    configure(config);
+    const handlers = config.paymentOptions.paymentMethodHandlers.filter(handler => handler.code === 'tally-stripe-terminal');
+    expect(handlers).toHaveLength(1);
+    expect(handlers[0]).toBe(own ?? tallyStripeTerminalHandler);
   }
 });
 
@@ -693,7 +772,7 @@ it("the default money precision reads Vendure's money strategy", async () => {
     const result = await handler.createPayment(ctx, order, payment.amount, args, { tender }, method);
     if (moneyStrategy.precision === 3) {
       expect(result).toMatchObject({ state: 'Declined',
-        errorMessage: "payment_unverified: Stripe Terminal needs Vendure's money precision of 2; this server uses 3" });
+        errorMessage: "store_configuration: Stripe Terminal needs Vendure's money precision of 2; this server uses 3" });
       expect(fetch).not.toHaveBeenCalled();
     } else {
       expect(result.state).toBe('Authorized');
@@ -747,7 +826,7 @@ it('the default lock refuses a transaction that is not READ COMMITTED', async ()
     await handler.init({ get: (token: unknown) => token === ConfigService ? { entityOptions: { moneyStrategy: { precision: 2 } } } : connection } as unknown as Injector);
     const ctx = markTallyRoute(context());
     expect(await handler.createPayment(ctx, order, payment.amount, args, { tender }, method)).toMatchObject({ state: 'Declined',
-      errorMessage: `payment_unverified: stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is ${isolation}` });
+      errorMessage: `store_configuration: stripe_isolation_unsupported: PaymentIntent pi_A123 needs READ COMMITTED; this transaction is ${isolation}` });
     expect(query).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenCalledWith('SHOW transaction_isolation');
     expect(count).not.toHaveBeenCalled();
@@ -792,7 +871,7 @@ it('the client refuses a key that is not a Stripe secret key', async () => {
   const ctx = markTallyRoute(context());
   const emptyKeyArgs = [{ name: 'secretKey', value: '' }, args[1]];
   expect(await handler.createPayment(ctx, order, payment.amount, emptyKeyArgs, { tender }, method)).toMatchObject(
-    { state: 'Declined', errorMessage: 'payment_unverified: Stripe secret key must start with sk_ or rk_' });
+    { state: 'Declined', errorMessage: 'store_configuration: Stripe secret key must start with sk_ or rk_' });
   await expect(handler.settlePayment(ctx, order, payment, emptyKeyArgs, method)).rejects.toThrow(expected);
   expect(fetch).not.toHaveBeenCalled();
 });
