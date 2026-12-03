@@ -400,4 +400,15 @@ describe('the till’s Stripe Terminal routes', () => {
     expect(fake.cancelReaderAction).not.toHaveBeenCalled();
     expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
   });
+
+  it('asks for a retry when Stripe does not report the cancel', async () => {
+    mockIntent();
+    fake.cancelPaymentIntent.mockResolvedValueOnce({ ...intent, status: 'requires_payment_method' });
+    const { status, body } = await ask('cancel');
+    expect({ status, body }).toEqual({ status: 503, body: {
+      code: 'stripe_uncertain', message: "Stripe's answer was lost, so the payment may or may not have reached the reader; send the same request again",
+      retryable: true, paymentIntentId: 'pi_route1',
+    } });
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+  });
 });

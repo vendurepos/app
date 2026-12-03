@@ -18,22 +18,22 @@ const PAYMENT_INTENT_ID = /^pi_[A-Za-z0-9]{1,255}$/;
 const CANCEL_POLL_ATTEMPTS = 5;
 
 function invalidPayload(body: unknown, fields: string[]): string | undefined {
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return 'body: expected an object';
-    const keys = Object.keys(body);
-    const extra = keys.find(key => !fields.includes(key));
-    if (extra !== undefined) return `unexpected key ${extra}`;
-    for (const field of fields) {
-      if (!keys.includes(field)) return `missing key ${field}`;
-      const value = (body as Record<string, unknown>)[field];
-      if (field === 'methodId' && (typeof value !== 'string' || !value.length || value.length > 255)) return 'methodId: expected a string of 1–255 characters';
-      if (field === 'readerId' && (typeof value !== 'string' || !READER_ID.test(value))) return 'readerId: expected a Stripe Terminal reader id';
-      if (field === 'paymentIntentId' && (typeof value !== 'string' || !PAYMENT_INTENT_ID.test(value))) return 'paymentIntentId: expected a Stripe PaymentIntent id';
-      if (field === 'amountMinor' && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > STRIPE_MAX_AMOUNT_MINOR))
-        return `amountMinor: expected an integer from 1 to ${STRIPE_MAX_AMOUNT_MINOR}`;
-      if (field === 'currency' && (typeof value !== 'string' || !/^[A-Z]{3}$/.test(value))) return 'currency: expected three uppercase letters';
-      if ((field === 'clientOrderId' || field === 'clientPaymentId') && (typeof value !== 'string' || !CLIENT_ID.test(value)))
-        return `${field}: expected 1–128 letters, digits, underscores or hyphens`;
-    }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'body: expected an object';
+  const keys = Object.keys(body);
+  const extra = keys.find(key => !fields.includes(key));
+  if (extra !== undefined) return `unexpected key ${extra}`;
+  for (const field of fields) {
+    if (!keys.includes(field)) return `missing key ${field}`;
+    const value = (body as Record<string, unknown>)[field];
+    if (field === 'methodId' && (typeof value !== 'string' || !value.length || value.length > 255)) return 'methodId: expected a string of 1–255 characters';
+    if (field === 'readerId' && (typeof value !== 'string' || !READER_ID.test(value))) return 'readerId: expected a Stripe Terminal reader id';
+    if (field === 'paymentIntentId' && (typeof value !== 'string' || !PAYMENT_INTENT_ID.test(value))) return 'paymentIntentId: expected a Stripe PaymentIntent id';
+    if (field === 'amountMinor' && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > STRIPE_MAX_AMOUNT_MINOR))
+      return `amountMinor: expected an integer from 1 to ${STRIPE_MAX_AMOUNT_MINOR}`;
+    if (field === 'currency' && (typeof value !== 'string' || !/^[A-Z]{3}$/.test(value))) return 'currency: expected three uppercase letters';
+    if ((field === 'clientOrderId' || field === 'clientPaymentId') && (typeof value !== 'string' || !CLIENT_ID.test(value)))
+      return `${field}: expected 1–128 letters, digits, underscores or hyphens`;
+  }
 }
 const thisLeg = (reader: StripeReader, pi: StripePaymentIntent) => reader.action?.process_payment_intent?.payment_intent === pi.id ? reader.action : undefined;
 const MESSAGES = {
