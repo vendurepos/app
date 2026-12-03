@@ -6,14 +6,16 @@ import { sessionContext, type Session } from './session';
 
 // One page of the channel's collections; a store with more is read page by page, well under Vendure's list limit.
 const COLLECTIONS_PAGE = 100;
+// One page of a collection's variants, well under Vendure's list limit.
+const VARIANTS_PAGE = 100;
 
 /** A Vendure collection's featured image (CHECKLIST 1.5b): its preview URL, the same form the product images use. */
-export interface CollectionImage { id: string; name: string; isPrivate: boolean; featuredAsset: { preview: string } | null }
+export interface CollectionImage { id: string; name: string; isPrivate: boolean; featuredAsset: { preview: string } | null; productVariants?: { totalItems: number; items: { id: string }[] } }
 
 /** The channel's collections with their featured asset. Any failure (offline, a refusal, a store error) throws. */
 export async function listCollectionImages(context: SyncContext): Promise<CollectionImage[]> {
   const query = `query CollectionImages($options: CollectionListOptions) {
-    collections(options: $options) { totalItems items { id name isPrivate featuredAsset { preview } } }
+    collections(options: $options) { totalItems items { id name isPrivate featuredAsset { preview } productVariants(options: { take: ${VARIANTS_PAGE} }) { totalItems items { id } } } }
   }`;
   const items: CollectionImage[] = [];
   for (;;) {
@@ -25,6 +27,19 @@ export async function listCollectionImages(context: SyncContext): Promise<Collec
     const body = await response.json();
     if (body.errors?.length) throw new Error(body.errors[0].message);
     const page: { totalItems: number; items: CollectionImage[] } = body.data.collections;
+    for (const { id, productVariants } of page.items) while (productVariants && productVariants.items.length < productVariants.totalItems) {
+      const query = `query CollectionVariants($id: ID!, $options: ProductVariantListOptions) { collection(id: $id) { productVariants(options: $options) { totalItems items { id } } } }`;
+      const variables = { id, options: { skip: productVariants.items.length, take: VARIANTS_PAGE } };
+      const response = await fetch(`${context.baseUrl}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...context.headers },
+        signal: context.signal, body: JSON.stringify({ query, variables }) });
+      if (!response.ok) throw new Error(`Vendure API error: ${response.status}`);
+      const body = await response.json();
+      if (body.errors?.length) throw new Error(body.errors[0].message);
+      const next = body.data.collection.productVariants;
+      productVariants.totalItems = next.totalItems;
+      if (!next.items.length) break;
+      productVariants.items.push(...next.items);
+    }
     items.push(...page.items);
     if (!page.items.length || items.length >= page.totalItems) return items;
   }

@@ -5,6 +5,7 @@ import {
   type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures, type StoreDay,
 } from '@tallyui/pos';
 import type { StoreSales } from './store-sales';
+import type { CollectionImage } from './collection-categories';
 
 // The labels are the Orders panel's sync words.
 export const REPORT_STATUS_OPTIONS: SalesOption[] = [
@@ -46,21 +47,31 @@ export function unfilteredStoreCashiers(store: StoreSales, cashierId: string | n
   return store.cashiers === true ? store.figures.cashiers.map((row) => row.key).filter(Boolean) : [];
 }
 
-/** The till's line join for the Categories (#647) and Brands (8.1b) cards: a product's first collection, in the
- * catalogue document's order and private ones included (desk 2026-12-03), and its first brand, as TallyUI's
- * `LineJoin` asks. The store view counts every collection of the sold variant, so the two agree for a product in one
- * collection; when a product's variants sit in different collections they can differ (#666). */
-export function catalogueJoin<Doc>(products: readonly Doc[], traits: ProductTraits<Doc>): LineJoin {
+/** A sold variant's category is the first of its product's collections, in the catalogue document's order (`traits.getCategories(product)`, private ones included as today), that holds the variant.
+ * When none does, the join falls back to the product's first collection, as today. That covers a variant in no collection, a line with no `variantId`, and a collections read that has not landed, failed, or carried no variant ids.
+ * The store counts a variant in each of its collections, while the till names one. For a variant in no collection the store counts none; the till keeps the first-collection fallback (desk 2026-12-03). */
+export function catalogueJoin<Doc>(products: readonly Doc[], traits: ProductTraits<Doc>, collections: readonly CollectionImage[] | null): LineJoin {
+  const memberships = new Map<string, Set<string>>();
+  for (const collection of collections ?? []) for (const variant of collection.productVariants?.items ?? []) {
+    const key = String(variant.id), ids = memberships.get(key) ?? new Set<string>();
+    memberships.set(key, ids.add(String(collection.id)));
+  }
+  const categories = new Map(products.map(product => [traits.getId(product), traits.getCategories?.(product)]));
   const rows = new Map<string, ReturnType<LineJoin>>();
   for (const product of products) {
-    const category = traits.getCategories?.(product)[0];
+    const category = categories.get(traits.getId(product))?.[0];
     const brand = traits.getBrands?.(product)[0];
     if (category || brand) rows.set(traits.getId(product), {
       ...(category && { category: { id: category.id, name: category.name } }),
       ...(brand && { brand: { id: brand.id, name: brand.name } }),
     });
   }
-  return ({ productId }) => productId === undefined ? undefined : rows.get(productId);
+  return ({ productId, variantId }) => {
+    if (productId === undefined) return undefined;
+    const ids = variantId === undefined ? undefined : memberships.get(String(variantId));
+    const category = ids && categories.get(productId)?.find(({ id }) => ids.has(String(id)));
+    return category ? { ...rows.get(productId), category: { id: category.id, name: category.name } } : rows.get(productId);
+  };
 }
 
 /** Names a cashier as the cashier filter does, as TallyUI's `SalesRoom` default does, except that `''` (the "All" option)
