@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The plugin now declares every package it imports at runtime (vendurepos/app#657). Before this, a strict install (pnpm with `hoist=false`, Yarn PnP) failed at boot with `Cannot find module`. `@nestjs/common` and `@nestjs/core` (`^11.0.12`) and `@nestjs/graphql` (`^13.1.0`) are now required peer dependencies. `@vendure/core` already installs all three, so npm and default pnpm installs change nothing. `@vendure/dashboard` (`^3.6.0`) and `react` (`^19.0.0`) are optional peers, for the dashboard extension, which the host's dashboard build compiles. The plugin no longer imports `@vendure/common` at runtime.
+
 ## 0.10.0 (2026-12-03)
 
 **The sales report gains v5, with sales by cashier and by brand.** The release also carries the server half of card refunds that stay `Pending` (ADR 0010). The Stripe Terminal handler that makes such refunds is not registered yet, so no store can take a Stripe Terminal payment. Two refund changes reach every store: each refund transition is re-checked under a row lock, and a payment handler may now leave a refund `Pending`. No migration.
