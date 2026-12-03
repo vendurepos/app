@@ -171,6 +171,13 @@ it('answers the v5 sales report from the seeded till sales in exact cents, witho
     { facetValueId: '7', name: 'House', quantity: 3, salesMinor: 4136 },
     { facetValueId: '6', name: 'Tally', quantity: 4, salesMinor: 3808 },
   ]);
+  // Tally now outsells House although House's lines are bucketed first, so the sort determines the row order.
+  await send(session, { ...ORDER, id: 'third-mug-command', payload: { ...ORDER.payload, clientOrderId: 'third-mug' } });
+  const third = await fetchSalesReport(session, { ...SEED_DAYS, to: '2026-10-02T00:00:00.000Z' });
+  expect(third.status === 'ok' && 'brands' in third.report ? third.report.brands : null).toEqual([
+    { facetValueId: '6', name: 'Tally', quantity: 6, salesMinor: 5712 },
+    { facetValueId: '7', name: 'House', quantity: 3, salesMinor: 4136 },
+  ]);
   expect(original).not.toHaveBeenCalled();
 });
 
