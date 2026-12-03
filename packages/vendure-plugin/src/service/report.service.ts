@@ -73,7 +73,7 @@ export type TallySalesReportV4 = Omit<TallySalesReportV3, 'version'> & {
 export type TallySalesReportV5 = Omit<TallySalesReportV4, 'version'> & {
   version: 5;
   // The counted orders (v2's posOrdersV2, so every filter applies) grouped by Order.customFields.tallyCashierRef;
-  // cashierId null for sales rung with no cashierRef. salesMinor and orderCount use the same per-order total as
+  // cashierId null for sales rung with no cashier or an empty cashierRef. salesMinor and orderCount use the same per-order total as
   // orders.salesMinor and orders.count, so the rows add up to them. Refunds are not netted (TallyUI's Cashiers card is gross).
   // salesMinor descending, then cashierId ascending, null last. Only cashiers with a sale in the range.
   cashiers: Array<{ cashierId: string | null; orderCount: number; salesMinor: number }>;
@@ -344,11 +344,13 @@ export class ReportService {
   async salesV5(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV5> {
     const report = await this.salesV4(ctx, query);
     // loadV2's COUNT and per-order total, so the rows add up to orders.count and orders.salesMinor.
+    // order.create accepts cashierRef '', which also means no cashier, so it counts in the null row.
+    const cashier = "NULLIF(o.customFields.tallyCashierRef, '')";
     const rows = await this.posOrdersV2(ctx, query)
-      .select('o.customFields.tallyCashierRef', 'cashierId')
+      .select(cashier, 'cashierId')
       .addSelect('COUNT(*)', 'count')
       .addSelect('SUM(o.subTotalWithTax + o.shippingWithTax)', 'sales')
-      .groupBy('o.customFields.tallyCashierRef')
+      .groupBy(cashier)
       .getRawMany<{ cashierId: string | null; count: string; sales: string | null }>();
     // Code-unit order, so the answer never depends on the server's locale; the null cashier last among equal sales.
     const ascending = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

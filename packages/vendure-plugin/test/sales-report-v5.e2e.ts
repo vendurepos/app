@@ -34,6 +34,7 @@ describe('GET /tally/v1/reports/sales/v5 (vendurepos/app#643)', () => {
   const [registerA, registerB] = [randomUUID(), randomUUID()];
   let range: { from: string; to: string };
   let empty: { from: string; to: string };
+  let tie: { from: string; to: string };
   let raw: RawOrder[];
 
   beforeAll(async () => {
@@ -67,6 +68,12 @@ describe('GET /tally/v1/reports/sales/v5 (vendurepos/app#643)', () => {
       shippingMinor: 0, adjustmentMinor: 0, destination: 'original_method', reason: 'Returned at till', totalMinor: 1000,
     } satisfies OrderRefundPayload });
     expect(result, JSON.stringify(result.error)).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+    // Outside every other range: b and a at 500 gross, then cashierRef '' and no cashierRef at 300 gross each.
+    tie = { from: new Date(now - 11 * HOUR).toISOString(), to: new Date(now - 9 * HOUR).toISOString() };
+    const early = (minutes: number) => new Date(now - 10 * HOUR + minutes * MINUTE).toISOString();
+    for (const [minutes, cashierRef, net] of [[0, 'b', 400], [1, 'a', 400], [2, '', 240], [3, undefined, 240]] as const) {
+      await sell(early(minutes), registerA, cashierRef, net);
+    }
   });
   afterAll(() => server.destroy());
 
@@ -215,6 +222,19 @@ describe('GET /tally/v1/reports/sales/v5 (vendurepos/app#643)', () => {
     expect(bad.body).toMatchObject({ code: 'invalid_query' });
     expect(await report('reports/sales/v5', { ...range, cashierId: '' })).toEqual({ status: 400,
       body: { code: 'invalid_query', message: 'cashierId must be 1 to 64 characters' } });
+  });
+
+  it('merges an empty cashierRef into the null row, and breaks equal sales by cashier id', async () => {
+    const body = await v5({}, tie);
+    // Sorted by sales first, so the merged null row (300 + 300) leads; a and b tie at 500 and sort by id.
+    expect(body.cashiers).toEqual([
+      { cashierId: null, orderCount: 2, salesMinor: 600 },
+      { cashierId: 'a', orderCount: 1, salesMinor: 500 },
+      { cashierId: 'b', orderCount: 1, salesMinor: 500 },
+    ]);
+    expect(body.orders).toMatchObject({ count: 4, salesMinor: 1600 });
+    expect(body.cashiers.reduce((sum, row) => sum + row.salesMinor, 0)).toBe(body.orders.salesMinor);
+    expect(body.cashiers.reduce((sum, row) => sum + row.orderCount, 0)).toBe(body.orders.count);
   });
 
   it('leaves v4 without a cashiers key', async () => {
