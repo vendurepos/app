@@ -9,7 +9,7 @@ import { useBrandFacetIds, withBrands } from './product-facets';
 import { cardPanel, panelCsvFileName, panelScope } from './reports-card-panels';
 import { salesCsv, salesCsvFileName } from './sales-csv';
 import { salesSummaryLines } from './sales-summary-lines';
-import { catalogueJoin, cashierNameOf, initialSalesFilters, storeCashierNameOf, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures } from './till-reports';
+import { catalogueJoin, cashierNameOf, initialSalesFilters, storeCashierNameOf, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
 import type { Session } from './session';
 import { reportsView, type ReportsView } from './store-sales';
 import { TillSalesHero } from './till-sales-hero';
@@ -44,6 +44,17 @@ export function ReportsPanel({ session, orders, refunds, products, traits, curre
   // A sale or refund reaching the store changes the key, so the store's figures are fetched again.
   const refreshKey = `${orderList.filter((order) => order.syncStatus === 'applied').length}:${refundList.filter((refund) => refund.status === 'applied').length}`;
   const store = useStoreSales({ session, filters, timezone, refreshKey });
+  // A filtered store answer names only the picked cashier (#650).
+  // Remember the unfiltered ids so the other cashiers stay available.
+  const [storeCashierIds, setStoreCashierIds] = useState<string[]>([]);
+  useEffect(() => { setStoreCashierIds([]); }, [session]);
+  useEffect(() => {
+    const ids = unfilteredStoreCashiers(store, filters.cashierId);
+    if (ids !== null) setStoreCashierIds(ids);
+  }, [store, filters.cashierId]);
+  const cashierOptions = useMemo(() => withCashierOptions(options.cashierOptions,
+    [...(store.status === 'ok' || store.status === 'loading' ? storeCashierIds : []), filters.cashierId]),
+    [options.cashierOptions, store.status, storeCashierIds, filters.cashierId]);
   // The store's figures when they came (8.1f), else this till's own: never a mix of the two.
   const view = useMemo(() => reportsView(store, () => ({
     figures: tillSalesFigures({ orders: orderList, refunds: refundList, filters, timezone, join }),
@@ -87,7 +98,7 @@ export function ReportsPanel({ session, orders, refunds, products, traits, curre
         <View testID="sales-room" className="gap-4">
           {drawer}
           <SalesFiltersBar filters={view.storeWide ? { ...filters, status: 'all' } : filters} onFiltersChange={setFilters} timezone={timezone}
-            statusOptions={view.statusOptions} {...options} />
+            statusOptions={view.statusOptions} {...options} cashierOptions={cashierOptions} />
           {/* data-status tells loading from a refusal, which read the same line; TallyUI's Text takes no dataSet. */}
           {view.tillOnly ? (
             <View testID="reports-till-only" dataSet={{ status: store.status }}>
