@@ -31,10 +31,12 @@ export type SalesReportV4 = Omit<SalesReportV3, 'version'> & {
   version: 4;
   cashRounding: { salesMinor: number; orderCount: number; unexplainedOrderCount: number; refundedMinor: number; refundCount: number; netMinor: number };
 };
-/** The plugin's `TallySalesReportV5`: v4 plus the range's sales by till cashier, where a null `cashierId` is no cashier. */
+/** The plugin's `TallySalesReportV5`: v4 plus the range's sales by till cashier (a null `cashierId` is no cashier)
+ * and its sold lines by the product's public `brand` facet value, on the products' basis. */
 export type SalesReportV5 = Omit<SalesReportV4, 'version'> & {
   version: 5;
   cashiers: { cashierId: string | null; orderCount: number; salesMinor: number }[];
+  brands: { facetValueId: string; name: string; quantity: number; salesMinor: number }[];
 };
 export type SalesReport = SalesReportV2 | SalesReportV3 | SalesReportV4 | SalesReportV5;
 export type SalesReportQuery = { from: string; to: string; timezone: string; registerId?: string; cashierId?: string };
