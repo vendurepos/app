@@ -158,10 +158,13 @@ it('answers the v5 sales report from the seeded till sales in exact cents, witho
   expect(report.refunds).toEqual({ count: 0, totalMinor: 0, orderCount: 0 });
   // A sale by another cashier is its own row, as the plugin's salesV5 groups by cashierRef.
   await send(session, { ...ORDER, payload: { ...ORDER.payload, cashierRef: 'till-2@demo.vendurepos.com' } });
+  // An empty cashierRef is the plugin's null cashier (NULLIF), sorted last on a tie.
+  await send(session, { ...ORDER, id: 'no-cashier-command', payload: { ...ORDER.payload, clientOrderId: 'no-cashier', cashierRef: '' } });
   const both = await fetchSalesReport(session, { ...SEED_DAYS, to: '2026-10-02T00:00:00.000Z' });
   expect(both.status === 'ok' && 'cashiers' in both.report ? both.report.cashiers : null).toEqual([
     { cashierId: 'cashier@demo.vendurepos.com', orderCount: 2, salesMinor: 4136 },
     { cashierId: 'till-2@demo.vendurepos.com', orderCount: 1, salesMinor: 1904 },
+    { cashierId: null, orderCount: 1, salesMinor: 1904 },
   ]);
   expect(original).not.toHaveBeenCalled();
 });

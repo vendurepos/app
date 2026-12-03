@@ -99,13 +99,14 @@ describe('fetchSalesReport', () => {
   };
   const notFound = () => new Response('Not Found', { status: 404 });
 
-  // v4's figures plus the sales by till cashier: a null cashier (two orders, 600) and two of 500 each, over a 1600 gross.
+  // v4's figures plus the sales by till cashier: a null cashier (two orders) and two others, 500 each over a 1500 gross.
+  // The three tie, so TallyUI's code-unit order decides: '' before 'a@x' before 'b@x'.
   const v5: SalesReportV5 = {
-    ...v4, version: 5, orders: { ...v4.orders, count: 4, salesMinor: 1600 },
+    ...v4, version: 5, orders: { ...v4.orders, count: 4, salesMinor: 1500 },
     cashiers: [
       { cashierId: 'b@x', orderCount: 1, salesMinor: 500 },
       { cashierId: 'a@x', orderCount: 1, salesMinor: 500 },
-      { cashierId: null, orderCount: 2, salesMinor: 600 },
+      { cashierId: null, orderCount: 2, salesMinor: 500 },
     ],
   };
 
@@ -116,9 +117,9 @@ describe('fetchSalesReport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(path(0)).toBe('/tally/v1/reports/sales/v5');
     expect(storeSalesFigures(v5, null, day, day).cashiers).toEqual([
-      { key: '', amountMinor: 600, orders: 2, share: 600 / 1600 },
-      { key: 'a@x', amountMinor: 500, orders: 1, share: 500 / 1600 },
-      { key: 'b@x', amountMinor: 500, orders: 1, share: 500 / 1600 },
+      { key: '', amountMinor: 500, orders: 2, share: 500 / 1500 },
+      { key: 'a@x', amountMinor: 500, orders: 1, share: 500 / 1500 },
+      { key: 'b@x', amountMinor: 500, orders: 1, share: 500 / 1500 },
     ]);
   });
 
@@ -133,7 +134,7 @@ describe('fetchSalesReport', () => {
   it('P0c: maps a v5 rounding into net, as v4', () => {
     const figures = storeSalesFigures(v5, null, day, day);
     expect(figures.totals.roundingMinor).toBe(v5.cashRounding.salesMinor);
-    expect(figures.totals).toMatchObject({ grossMinor: 1600, taxMinor: 100, roundingMinor: -2, netMinor: 1600 - 100 + 2 });
+    expect(figures.totals).toMatchObject({ grossMinor: 1500, taxMinor: 100, roundingMinor: -2, netMinor: 1500 - 100 + 2 });
   });
 
   it('P0d: never falls back from a v5 refusal (403): no v4, v3 or v2 request', async () => {
