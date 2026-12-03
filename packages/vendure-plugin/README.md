@@ -67,6 +67,11 @@ Follow the [quick-start](https://github.com/vendurepos/app/blob/main/docs/QUICKS
 auth, CORS, tax strategy and a first sale. Install it with
 `npm install @vendurepos/plugin@0.3.0`.
 
+With a strict installer (pnpm with `hoist=false`, Yarn PnP), add `@nestjs/common`, `@nestjs/core` and
+`@nestjs/graphql` to your project's own dependencies, at the versions your `@vendure/core` depends on.
+The plugin imports them from the host, as Vendure's own plugins do, and does not declare them: Vendure 3.6
+and 3.7 use NestJS 11, 3.8 uses NestJS 12, and a declared range would install a second copy.
+
 1. Add the plugin to your Vendure config. If using the bundled migrations instead
    of generating a migration for your store, register all eleven below; do not run
    both approaches for the same schema changes:

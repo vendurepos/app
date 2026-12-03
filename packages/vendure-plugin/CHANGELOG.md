@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- The plugin now declares every package it imports at runtime (vendurepos/app#657). Before this, a strict install (pnpm with `hoist=false`, Yarn PnP) failed at boot with `Cannot find module`. `@nestjs/common` and `@nestjs/core` (`^11.0.12`) and `@nestjs/graphql` (`^13.1.0`) are now required peer dependencies. `@vendure/core` already installs all three, so npm and default pnpm installs change nothing. `@vendure/dashboard` (`^3.6.0`) and `react` (`^19.0.0`) are optional peers, for the dashboard extension, which the host's dashboard build compiles. The plugin no longer imports `@vendure/common` at runtime.
+- The plugin no longer imports `@vendure/common` at runtime (vendurepos/app#657). 0.10.0 began importing it, and a strict install (pnpm with `hoist=false`, Yarn PnP) could not resolve it, because the plugin does not declare it. No manifest change: like Vendure's own plugins, the plugin uses the `@nestjs/*` packages that `@vendure/core` installs (NestJS 11 on Vendure 3.6 and 3.7, NestJS 12 on 3.8) and does not declare them, since one peer range would pull a second NestJS copy on one of the two lines. See the README's note on strict installs.
 
 ## 0.10.0 (2026-12-03)
 
