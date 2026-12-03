@@ -43,6 +43,7 @@ export function withCollectionImages(categories: readonly ProductCategory[], col
   });
 }
 
+/** The ids of the private collections, or null while the read has not landed. */
 export function privateCollectionIds(collections: readonly CollectionImage[] | null): ReadonlySet<string> | null {
   return collections && new Set(collections.filter(collection => collection.isPrivate === true).map(collection => String(collection.id)));
 }
@@ -55,7 +56,10 @@ export function withPublicCollections<Doc>(traits: ProductTraits<Doc>, privateId
   return { ...traits, getCategories, getCategoryNames: doc => getCategories(doc).map(category => category.name) };
 }
 
-/** Read the channel's collections once per session and again on Sync now, keeping them in memory only. */
+/**
+ * Read the channel's collections once per session and again on Sync now, keeping them in memory only.
+ * A 401 or 403 is a failure here, as for the till's other side reads: the catalogue's own sync signs the till out.
+ */
 export function useCollections(session: Session): CollectionImage[] | null {
   const [collections, setCollections] = useState<CollectionImage[] | null>(null);
   const [generation, setGeneration] = useState(0);
@@ -72,10 +76,12 @@ export function useCollections(session: Session): CollectionImage[] | null {
   return collections;
 }
 
+/** The traits the Catalogue and the Products panel browse with, sharing the one collections read. */
 export function usePublicCollectionTraits<Doc>(traits: ProductTraits<Doc>, collections: readonly CollectionImage[] | null): ProductTraits<Doc> {
   return useMemo(() => withPublicCollections(traits, privateCollectionIds(collections)), [traits, collections]);
 }
 
+/** Catalogue's `categories` with each collection's featured image (1.5b); the caller passes the public traits (1.5c), and undefined keeps Catalogue's own list. */
 export function useCollectionCategories<Doc>(products: readonly Doc[], traits: ProductTraits<Doc>, collections: readonly CollectionImage[] | null): ProductCategory[] | undefined {
   return useMemo(() => withCollectionImages(listCategories(products, traits), collections), [products, traits, collections]);
 }

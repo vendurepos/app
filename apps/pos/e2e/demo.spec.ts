@@ -5681,6 +5681,12 @@ test('a private Vendure collection is never a category the cashier browses, and 
   const images = page.getByTestId('category-browse').locator('[data-testid^="category-tile-"][data-testid$="-image"]');
   await expect(images).toHaveCount(new Set(CATALOGUE.map(product => product.category)).size - 1);
 
+  await openSettings(page, 'general');
+  await page.getByTestId('category-browse-setting-chips').click();
+  await page.getByTestId('settings-back').click();
+  await expect(page.getByTestId('category-nav-cat1')).toBeVisible();
+  await expect(page.getByTestId('category-nav-cat5')).toHaveCount(0);
+
   await wedgeScan(page, 'TOTE');
   await expect(page.getByTestId('cart-line-TOTE')).toBeVisible();
   await page.getByTestId('products-open').click();
