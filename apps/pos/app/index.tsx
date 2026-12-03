@@ -118,6 +118,8 @@ const FRAME_WIDE_MIN_HEIGHT = 480;
 const CART_HIGHLIGHT_MS = 600;
 // How long the till says a sale's receipt didn't print, with Auto-show receipt off (9.5b review): long enough to read.
 const PRINT_FAILED_TOAST_MS = 10_000;
+// WCPOS v2 filters the products this long after the last keystroke, not on every key (CHECKLIST 1.10).
+const SEARCH_DEBOUNCE_MS = 250;
 /** The till's one built-in filter chip; the facet pills follow it (CHECKLIST 1.6). */
 const IN_STOCK_PILL = ['inStock'] as const;
 // Fixed at load (nativeCamera never changes), so the hook order is stable.
@@ -872,6 +874,7 @@ function Sale({
           termPills={facetPills.termPills}
           loading={!lastSyncedAt && !error}
           products={products}
+          searchDebounceMs={SEARCH_DEBOUNCE_MS}
           onResultsChange={setShownCount}
           // Show each collection's featured image (1.5b) and leave private collections out once the read lands (1.5c).
           categories={categories}
