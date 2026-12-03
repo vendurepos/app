@@ -37,7 +37,7 @@ export const DEMO_CATEGORIES = [{ id: '1', name: 'Standard', isDefault: true }, 
 const DEMO_COLLECTIONS = ['Coffee', 'Drinkware', 'Apparel', 'Stationery', 'Gifts']
   .map((name, index) => ({ id: `cat${index + 1}`, name }));
 /** The collections as the Admin API lists them, each featuring its category's picture (CHECKLIST 1.5b). */
-export const DEMO_COLLECTION_IMAGES = DEMO_COLLECTIONS.map(collection => ({ ...collection,
+export const DEMO_COLLECTION_IMAGES = DEMO_COLLECTIONS.map(collection => ({ ...collection, isPrivate: false,
   featuredAsset: { id: `demo-collection-asset-${collection.id}`, preview: demoCategoryImage(collection.name as CatalogueProduct['category']) } }));
 // The four rates in dev/vendure-store/src/seed.ts, before filtering to the channel's zone.
 export const DEMO_RATES = [

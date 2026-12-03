@@ -71,6 +71,8 @@ export const DEMO_TILL_ROLE_KEY = 'vendurepos.demo.till_role';
 export const DEMO_REPORT_FORBIDDEN_KEY = 'vendurepos.demo.report_forbidden';
 // e2e only: the collections read refused with 403, so the category tiles keep no image (CHECKLIST 1.5b).
 export const DEMO_COLLECTIONS_REFUSED_KEY = 'vendurepos.demo.collections_refused';
+// e2e only: the Gifts collection (cat5) answers as private (CHECKLIST 1.5c).
+export const DEMO_PRIVATE_COLLECTION_KEY = 'vendurepos.demo.private_collection';
 export const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
 // The plugin's v5 sales report route (reports.controller.ts).
 const SALES_REPORT_PATH = '/tally/v1/reports/sales/v5';
@@ -262,7 +264,9 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
           counter.__demoCollectionsRefused = (counter.__demoCollectionsRefused ?? 0) + 1;
           return reply({ errors: [{ message: 'Forbidden' }] }, undefined, 403);
         }
-        data = { collections: page(DEMO_COLLECTION_IMAGES, variables.options) }; break;
+        data = { collections: page(storage.getItem(DEMO_PRIVATE_COLLECTION_KEY) === '1'
+          ? DEMO_COLLECTION_IMAGES.map(collection => collection.id === 'cat5' ? { ...collection, isPrivate: true } : collection)
+          : DEMO_COLLECTION_IMAGES, variables.options) }; break;
       case 'StoreSettingsTaxRates': data = { taxRates: { items: DEMO_RATES.filter(rate => rate.zoneId === variables.zoneId) } }; break;
       case 'GlobalStockSettings': case 'globalSettings': case 'AddressCustomFields': data = { globalSettings: {
         trackInventory: true, outOfStockThreshold: 0,

@@ -7,7 +7,7 @@ import {
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow,
   IconButton, ShortcutHelpSheet, ShortcutProvider, useTender,
 } from '@tallyui/components';
-import { ConnectorProvider, useStockOverlaid, type ServerCapabilities } from '@tallyui/core';
+import { ConnectorProvider, useStockOverlaid, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
@@ -30,7 +30,7 @@ import { loadCartSide } from '../lib/cart-side-setting';
 import { cartTabLabel, chargeTaxClasses } from '../lib/cart-totals';
 import { refreshCatalogue, removeCatalogueDatabaseWithin } from '../lib/catalogue';
 import { closeWarningLines } from '../lib/close-warnings';
-import { useCollectionCategories } from '../lib/collection-categories';
+import { useCollectionCategories, useCollections, usePublicCollectionTraits, type CollectionImage } from '../lib/collection-categories';
 import { CloseWarningsCard } from '../lib/close-warnings-card';
 import { ClosureHistory, ClosureList } from '../lib/closure-history-sheet';
 import { holdClosuresForOrders, pendingSessionOrders, useClosureWaiting, useFlushOnDrain } from '../lib/closure-hold';
@@ -138,6 +138,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const catalogue = useCatalogue(session);
   const customersShown = useCustomersReadable(session);
   const { connector, stockOverlay, stockOverlayAsOf } = catalogue;
+  const collections = useCollections(session);
+  const shownTraits = usePublicCollectionTraits(connector.traits.product, collections);
   const saleSettings = useSaleSettings(session, connector);
   const customerDisplay = useTillCustomerDisplay(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const notices = tillNotices({ capabilities: saleSettings.capabilities });
@@ -458,7 +460,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, actor, deviceId: registerId, sessions: registerStore?.sessions ?? null })}
           onOpenRegister={() => setRegisterOpen(true)} />} /> : null}
       {customersOpen ? <CustomersPanel session={session} timezone={TIMEZONE} onOpenOrder={row => { setCustomersOpen(false); setOrdersOpen(true); setOpenOrder(row); }} /> : null}
-      {productsOpen ? <ProductsPanel products={catalogue.products} traits={connector.traits.product} currency={currency} session={session} /> : null}
+      {productsOpen ? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} /> : null}
       {healthOpen ? <StoreHealthPanel
         session={session}
         attention={attentionRows(outbox.recent, outbox.state.stuck, connector.discountsAreTaxedRows === true)}
@@ -487,6 +489,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             <CurrencyProvider currencyCode={saleSettings.settings.currency}>
               <TaxProvider {...taxProviderProps(saleSettings.settings)}>
                 <Sale session={session} capabilities={saleSettings.capabilities} catalogue={catalogue}
+                  collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
                   outbox={outbox} drafts={drafts} onSaving={setSaving} onHeldPayment={setHeldPayment} register={register} boundRegisterId={boundRegisterId}
@@ -575,9 +578,11 @@ function outboxNotice({ authRequired, refused }: OutboxState): string | undefine
 function Sale({
   session, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
-  onSettingsCard, liveSale, openSaleId, onOpenSale,
+  onSettingsCard, liveSale, openSaleId, onOpenSale, collections, shownTraits,
 }: {
   session: Session; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
+  /** The one collections read lives in SignedInCatalogue so the Products panel shares it. */
+  collections: CollectionImage[] | null; shownTraits: ProductTraits<any>;
   outbox: UseOrderOutboxResult; onSaving(saving: boolean): void; onHeldPayment(held: boolean): void; register: ReturnType<typeof useRegisterSession>;
   drafts: RxCollection | null;
   /** The draft requested from a refused order's Reopen or Resume action. */
@@ -609,8 +614,8 @@ function Sale({
   const [shownCount, setShownCount] = useState<number | null>(null);
   const catalogueView = useCatalogueView(settingsOpen);
   const catalogueFilters = useCatalogueFilters(settingsOpen);
-  const categories = useCollectionCategories(session, products, connector.traits.product);
-  const facetPills = useFacetTermPills(session, connector.traits.product, products);
+  const categories = useCollectionCategories(products, shownTraits, collections);
+  const facetPills = useFacetTermPills(session, shownTraits, products);
   const approvalSheet = useApprovalSheet({ session, register, capabilities });
   const identity = tillIdentity(session);
   const receiptContext = useMemo(() => sessionContext(session), [session]);
@@ -867,7 +872,7 @@ function Sale({
           loading={!lastSyncedAt && !error}
           products={products}
           onResultsChange={setShownCount}
-          // The derived categories with each Vendure collection's featured image; undefined keeps Catalogue's own (1.5b).
+          // Show each collection's featured image (1.5b) and leave private collections out once the read lands (1.5c).
           categories={categories}
           traits={facetPills.traits}
           currency={session.settings.currency}
