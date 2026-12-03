@@ -1,6 +1,9 @@
 import { minorUnitDigits } from '@tallyui/core';
 import { csvFromCells, minorToDecimal, type SalesFigures } from '@tallyui/pos';
 
+// TallyUI does not export its label for the category row keyed ''.
+const UNCATEGORISED = 'Uncategorised';
+
 /**
  * The Sales room's figures as CSV rows (Section, Name, Quantity, Amount), amounts as plain decimals;
  * a `scope` row after the header marks figures as this till's own, not the store's (8.1n).
@@ -22,7 +25,7 @@ export function salesCsv(figures: SalesFigures, currency: string, scope: string 
     ['Summary', 'Refunds', refunds.count, amount(refunds.amountMinor)],
     ...figures.payments.rows.map((row) => ['Payments', row.label || row.method, row.orders, amount(row.amountMinor)]),
     ...figures.products.map((row) => ['Products', row.name, row.quantity, amount(row.netMinor)]),
-    ...figures.categories.map((row) => ['Categories', row.name, row.quantity, amount(row.netMinor)]),
+    ...figures.categories.map((row) => ['Categories', row.key === '' ? UNCATEGORISED : row.name, row.quantity, amount(row.netMinor)]),
     ...figures.taxes.map((row) => ['Taxes', row.label, '', amount(row.taxMinor)]),
   ]);
 }

@@ -30,9 +30,10 @@ export function reportOptions(orders: readonly PosOrder[]): { cashierOptions: Sa
   };
 }
 
-/** The till's line join for the Categories (8.1k) and Brands (8.1b) cards: a product's first collection, in the
- * catalogue document's order and private ones included, as the store view counts every collection (desk 2026-12-03),
- * and its first brand, as TallyUI's `LineJoin` asks. */
+/** The till's line join for the Categories (#647) and Brands (8.1b) cards: a product's first collection, in the
+ * catalogue document's order and private ones included (desk 2026-12-03), and its first brand, as TallyUI's
+ * `LineJoin` asks. The store view counts every collection of the sold variant, so the two agree for a product in one
+ * collection; when a product's variants sit in different collections they can differ (#666). */
 export function catalogueJoin<Doc>(products: readonly Doc[], traits: ProductTraits<Doc>): LineJoin {
   const rows = new Map<string, ReturnType<LineJoin>>();
   for (const product of products) {
