@@ -92,7 +92,7 @@ describe('till refunds of sales an admin later rejects (#698)', () => {
     } else {
       orderId = (await applied(wire)).serverRefs!.orderId;
     }
-    return { orderId, clientOrderId, commandId: command.id, createdAt };
+    return { orderId, clientOrderId, commandId: command.id, createdAt, wire };
   }
   async function refund(session: Session, orderId: string, totalMinor: number, lineQuantity?: number) {
     const { order } = await adminClient.query<{ order: { lines: Array<{ id: string }> } }>(
@@ -106,7 +106,7 @@ describe('till refunds of sales an admin later rejects (#698)', () => {
   }
   async function reject(commandId: string) {
     const adminCtx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
-    await server.app.get(OrderCreateService).resolveNeedsAdmin(adminCtx, commandId, 'rejected', 'register figures test');
+    return server.app.get(OrderCreateService).resolveNeedsAdmin(adminCtx, commandId, 'rejected', 'register figures test');
   }
   async function fail(refundId: string, observedAt?: string) {
     const repo = server.app.get(TransactionalConnection).rawConnection.getRepository(Refund);
@@ -124,6 +124,34 @@ describe('till refunds of sales an admin later rejects (#698)', () => {
     expect(response.status).toBe(200);
     return response.json();
   }
+
+  it.each([
+    { scenario: 'a: no refund', method: 'cash', first: 0, expected: 0 },
+    { scenario: 'b: cash refund', method: 'cash', first: 300, expected: 300 },
+    { scenario: 'c: two registers', method: 'cash', first: 300, second: 200, expected: 500 },
+    { scenario: 'd: external refund', method: card, first: 400, expected: 0 },
+    { scenario: 'e: failed cash refund', method: 'cash', first: 300, failed: true, expected: 0 },
+    { scenario: 'f: replay after two registers', method: 'cash', first: 300, second: 200, replay: true, expected: 500 },
+  ] as const)('#711 $scenario reports $expected in till cash refunds', async row => {
+    const session = await open();
+    const rejected = await sale(session, row.method, 1000, { needsAdmin: true });
+    if (row.first) {
+      const first = await refund(session, rejected.orderId, row.first);
+      expect(first.byMethod).toEqual({ [row.method === 'cash' ? 'cash' : 'external']: row.first });
+      if ('failed' in row) await fail(first.refunds[0].id, now());
+    }
+    if (row.second) expect((await refund(await open(), rejected.orderId, row.second)).byMethod).toEqual({ cash: row.second });
+    const result = await reject(rejected.commandId);
+    expect(result.error?.data?.tillCashRefundedMinor).toBe(row.expected);
+    if ('replay' in row) {
+      const response = await fetch(`${base}/tally/v1/commands`, { method: 'POST',
+        headers: { Authorization: `Bearer ${adminClient.getAuthToken()}`, 'Content-Type': 'application/json', 'X-Tally-Protocol': '1' },
+        body: JSON.stringify({ commands: [rejected.wire] }),
+      });
+      expect(response.status).toBe(200);
+      expect((await response.json()).results[0]).toMatchObject({ status: 'rejected', error: { data: { tillCashRefundedMinor: 500 } } });
+    }
+  });
 
   it('j1: drops a rejected cash refund but keeps a partial cash refund', async () => {
     const session = await open();

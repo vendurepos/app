@@ -341,6 +341,7 @@ export class OrderCreateService {
       // (the admin's channel may have another default location), in the resolution's transaction.
       if (row.topUps?.length) await this.lockStock(txCtx, [...new Set(row.topUps.map(topUp => topUp.variantId))]);
       for (const topUp of row.topUps ?? []) await this.adjustStock(txCtx, topUp.variantId, topUp.stockLocationId, -topUp.quantity);
+      let tillCashRefundedMinor = 0;
       if (resolution === 'rejected') {
         // Rulings 4, N4 and re-ruling 1: a rejected row never keeps a live order. The top-up, the settled
         // POS payments, Vendure's cancellation (stock restored as it restores it) and releasing the
@@ -356,7 +357,14 @@ export class OrderCreateService {
           pluginBug(`Order ${orderId} of ${commandId} is missing`);
         }
         const tally = await this.tenderMethods.tallyMethods(txCtx);
-        const payments = (await this.orders.getOrderPayments(txCtx, orderId)).filter(payment => payment.metadata?.tender);
+        const allPayments = await this.orders.getOrderPayments(txCtx, orderId);
+        // #711: count the cash already refunded at any till before cancelling payments.
+        for (const payment of allPayments) {
+          for (const refund of payment.refunds) {
+            if (refund.metadata?.tallyMethod === 'cash' && refund.state !== 'Failed') tillCashRefundedMinor += refund.total;
+          }
+        }
+        const payments = allPayments.filter(payment => payment.metadata?.tender);
         const stripe = payments.some(isTallyStripePayment) ? await this.tenderMethods.stripeTerminalMethods(txCtx) : undefined;
         const blockers: string[] = [];
         const toCancel: Payment[] = [];
@@ -425,7 +433,7 @@ export class OrderCreateService {
         } });
       }
       const result = resolution === 'applied' ? stored
-        : refuse(commandId, PLATFORM_ERROR_CODE, `${ADMIN_REJECTED}: ${note}`, { platformCode: ADMIN_REJECTED, platformMessage: note });
+        : refuse(commandId, PLATFORM_ERROR_CODE, `${ADMIN_REJECTED}: ${note}`, { platformCode: ADMIN_REJECTED, platformMessage: note, tillCashRefundedMinor });
       // Compare-and-set: only a row still awaiting an admin is resolved.
       const updated = await ledger.update({ id: commandId, status: 'needs_admin' }, { status: resolution, result: { ...result } });
       if (updated.affected !== 1) throw new Error(`Command ${commandId} was resolved meanwhile`);
