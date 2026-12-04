@@ -12,10 +12,11 @@ import { sessionContext, type Session } from './session';
 import { SyncCadenceCard } from './sync-cadence-card';
 import { confirmRedownload, coveragePercent, formatCollectionSize, formatStorageUsed, readServerTotals, readStorageUsed, recordsOnDevice, redownloadBlocked, redownloadSummary, type AttentionRow, type ReadyToSell, type ServerTotals } from './store-health';
 
-export function StoreHealthPanel({ session, ready, waiting, productCount, variantCount, catalogueSynced, collections, attention, onRetry, onReopen, onOpen, onViewLog, onCheckNow, onRedownload, redownloading }: {
+export function StoreHealthPanel({ session, ready, waiting, productCount, variantCount, catalogueSynced, collections, attention, onRetry, onMarkHandled, onReopen, onOpen, onViewLog, onCheckNow, onRedownload, redownloading }: {
   session: Session; ready: ReadyToSell; waiting: number; productCount: number; variantCount: number; catalogueSynced: boolean;
   collections: { products: RxCollection | null; orders: RxCollection | null; refunds: RxCollection | null; parked: RxCollection | null; closures: RxCollection | null };
   attention: AttentionRow[]; onRetry: (orderIds: string[]) => Promise<number>; onOpen: (order: PosOrder) => void;
+  onMarkHandled?: (orderId: string) => Promise<unknown>;
   onReopen?: (orderId: string) => Promise<void>;
   onViewLog: () => void; onCheckNow: () => Promise<void>; onRedownload: () => Promise<void>; redownloading: boolean;
 }): JSX.Element {
@@ -125,11 +126,12 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
                 <Text testID="store-health-attention-title" className="font-semibold">
                   {`${attention.length} ${attention.length === 1 ? 'record needs' : 'records need'} attention`}
                 </Text>
-                {attention.map(({ order, reason, retry, rescue }) => (
+                {attention.map(({ order, reason, retry, rescue, handle }) => (
                   <HStack key={order.id} testID={`store-health-attention-${order.id}`} className="flex-wrap items-center" space="sm">
                     <Text className="flex-1">{`Order ${orderReference(order)} · ${formatMoney({ amount: order.totalMinor, currency: order.currency })} — ${reason}`}</Text>
                     <Button testID={`store-health-attention-open-${order.id}`} variant="ghost" size="sm" onPress={() => onOpen(order)}><Text>Fix record</Text></Button>
                     {retry ? <Button testID={`store-health-attention-retry-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>Retry</Text></Button> : null}
+                    {handle && onMarkHandled ? <Button testID={`store-health-attention-handled-${order.id}`} size="sm" onPress={() => void onMarkHandled(order.id)}><Text>Mark handled</Text></Button> : null}
                     {/* onRetry is app/index.tsx's retryOrders: it sends this one without its address. */}
                     {rescue ? <Button testID={`store-health-attention-send-without-address-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>Send without the address</Text></Button> : null}
                     {onReopen && canReopen(order) ? <Button testID={`store-health-attention-reopen-${order.id}`} size="sm" disabled={reopens[order.id]?.busy} onPress={async () => {
