@@ -3390,6 +3390,9 @@ test('the register panel names the register the till is at', async ({ page }) =>
   await openRegister(page);
   await page.getByTestId('register-open-panel').click();
   await expect(page.getByTestId('register-panel-title')).toHaveText('Front counter');
+  await page.getByTestId('register-panel-close').click();
+  await expect(page.getByTestId('count-title')).toHaveText('Close Front counter');
+  await expect(page.getByTestId('count-description')).toHaveText(/ · Open since \d{2}:\d{2} · /);
 });
 
 test("the sync log in Settings keeps a till update's outcome, never its figures", async ({ page }) => {
