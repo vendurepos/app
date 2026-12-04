@@ -35,7 +35,8 @@ payments and the order with Vendure's own cancellation, releases its client id (
 `Cancelled`; the admin's note goes to the till and into a private order note (`Rejected by an admin: …`),
 never to the shopper; if a step fails, it is refused and
 changes nothing. **An order flagged `tallyRejected` counts as never placed**: leave it out of any
-register or sales figure; the till's Retry makes the sale that counts.
+register or sales figure. The till never sends a rejected sale again: the cashier hands back its
+cash, and a sale that should stand is rung up as a new one, which is the sale that counts.
 
 ```graphql
 mutation {

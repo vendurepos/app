@@ -10,7 +10,7 @@ import {
 import { ConnectorProvider, useStockOverlaid, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
-  createTaxContext, markAttentionHandled, reopenRefusedOrder,
+  createTaxContext, reopenRefusedOrder,
   useOrderOutbox, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type TillDisplayService, type UseOrderOutboxResult,
 } from '@tallyui/pos';
 import { Portal } from '@tallyui/primitives';
@@ -441,7 +441,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {ordersOpen ? (
         <VStack testID="orders-panel" className="flex-1">
           {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}
-            refunds={refunds} onMarkHandled={(id) => outbox.orders ? markAttentionHandled(outbox.orders, id) : Promise.resolve(false)}
+            refunds={refunds} onMarkHandled={(id) => outbox.markAttentionHandled(id)}
             onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
             session={session} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             capabilities={readSettingsCapabilities} onRefunded={reload} />}
@@ -471,7 +471,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {healthOpen ? <StoreHealthPanel
         session={session}
         attention={attentionRows(outbox.recent, outbox.state.stuck, connector.discountsAreTaxedRows === true, refunds)}
-        onMarkHandled={(id) => outbox.orders ? markAttentionHandled(outbox.orders, id) : Promise.resolve(false)}
+        onMarkHandled={(id) => outbox.markAttentionHandled(id)}
         onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined}
         onRetry={retry}
         onOpen={(order) => { setHealthOpen(false); setOrdersOpen(true); setOpenOrder(order); }}

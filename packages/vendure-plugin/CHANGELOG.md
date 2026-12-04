@@ -14,6 +14,7 @@
 
 ### Changed
 
+- The Dashboard's "Cancel the sale" dialog no longer says the till can send the sale again. From TallyUI 6.12.0 the till never resends an admin-rejected sale: the cashier hands back its cash and rings up a new sale if it should stand (#712).
 - Every Vendure stock write (cancel, release, sale, allocation) now locks the order row before the order's stock rows, the order a till refund and an admin rejection use, so an admin cancelling an order while a till refunds it no longer risks a deadlock (#715).
 - A fulfilment covering several orders now locks all of them, in id order, before any of their stock, so it can no longer deadlock with a till refund on one of those orders, or with another multi-order fulfilment listing them in a different order (#720).
 

@@ -337,6 +337,12 @@ ADR-038's `platform_error` amendment). The table is
     session totals, ADR-068) must exclude it, and only the Retry's new sale
     counts. The plugin computes no register figure yet; the register work
     inherits this rule.
+    *Amended 2026-12-04 (#712).* An admin rejection is terminal on the
+    till: from TallyUI 6.12.0 (tallyui#1801) the till offers no Retry for a
+    `TALLY_ADMIN_REJECTED` sale and never resends it. The cashier hands back
+    its cash, and a sale that should stand is rung up again as a new sale
+    under a new client id. That new sale, not a Retry, is the one that
+    counts; everything else above stands.
 
 **What this retires, measured.** medusapos's lease, fencing token, advisory
 lock and resume are 310 physical lines on its `main` (5c23a74):
