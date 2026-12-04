@@ -54,7 +54,7 @@ test('a cashier sees the cash to hand back and handles an admin rejection withou
   await page.getByTestId('nav-item-orders').click();
   await page.getByTestId('orders-scope-till').click();
   const orders = page.getByTestId('orders-panel');
-  await expect(orders.getByTestId(`order-row-${orderId}`)).toBeVisible();
+  await expect(orders.getByTestId(`order-row-${orderId}`).first()).toBeVisible();
   await expect(orders.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
   await page.getByTestId('nav-item-health').click();
   await expect(page.getByTestId('store-health-panel')).toBeVisible();
