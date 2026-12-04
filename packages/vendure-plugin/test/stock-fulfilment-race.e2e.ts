@@ -16,7 +16,7 @@ import { createStorefrontMethods, guestOrder } from './shop';
 describe('#62 finding 4: Vendure fulfilment and cancellation writes racing a POS sale', () => {
   const override = { paymentOptions: { paymentMethodHandlers: [dummyPaymentHandler] } };
   const environment = createPluginTestEnvironment(override);
-  const { server, adminClient, shopClient, variantIds, serviceIds, run } = environment;
+  const { server, adminClient, shopClient, variantIds, serviceIds, decode, run } = environment;
   let connection: TransactionalConnection;
   let recipe: OrderCreateService;
   let standardShippingId: string;
@@ -414,5 +414,45 @@ describe('#62 finding 4: Vendure fulfilment and cancellation writes racing a POS
       states: ['Pending', 'Pending'], a: { onHand: -2, allocated: -2 }, b: { onHand: -2, allocated: -2 } });
     expect(report.ledger.a.movements).toEqual(report.ledger.a.level);
     expect(report.ledger.b.movements).toEqual(report.ledger.b.level);
+  });
+
+  describe('#715 lock order', () => {
+    it('#715 an admin cancel waits for the order lock before it locks stock', async () => {
+      const order = await settledShopOrder();
+      const orderId = decode(order.orderId);
+      const runner = connection.rawConnection.createQueryRunner();
+      await runner.connect();
+      try {
+        await runner.startTransaction();
+        await runner.query('SELECT id FROM "order" WHERE id = $1 FOR NO KEY UPDATE', [orderId]);
+        const cancel = cancelOrder(order.orderId);
+        let stockLocked = false;
+        try {
+          const start = performance.now();
+          let waiters = 0;
+          while (performance.now() - start < 5_000) {
+            const [{ n }] = await connection.rawConnection.query(`SELECT count(*)::int AS n
+              FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+              WHERE NOT l.granted AND a.pid <> pg_backend_pid() AND a.datname = current_database()`);
+            waiters = n;
+            if (waiters >= 1) break;
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          expect(waiters).toBeGreaterThanOrEqual(1);
+          await expect(runner.query('SELECT id FROM stock_level WHERE "productVariantId" = $1 FOR UPDATE NOWAIT', [mugId]))
+            .resolves.not.toHaveLength(0);
+          stockLocked = true;
+        } finally {
+          if (stockLocked) await runner.commitTransaction();
+        }
+        expect(outcome(await cancel)).toBe('Cancelled');
+      } finally {
+        try {
+          if (runner.isTransactionActive) await runner.rollbackTransaction();
+        } finally {
+          await runner.release();
+        }
+      }
+    });
   });
 });
