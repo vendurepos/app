@@ -23,7 +23,7 @@ if [[ -f .test-stack.env ]]; then
   fi
 fi
 if [[ -z $running ]]; then
-  bash scripts/test-stack.sh up
   trap 'bash scripts/test-stack.sh down' EXIT
+  bash scripts/test-stack.sh up
 fi
 "$HOME/.claude/bin/test-slot-run" --wait 600 npx vitest run test/stripe-live.e2e.ts --maxWorkers=1
