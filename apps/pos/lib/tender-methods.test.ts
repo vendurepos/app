@@ -106,12 +106,12 @@ describe('parseTenderMethods', () => {
     expect(methods.map(({ id }) => id)).toEqual(['cash', 'card-terminal', 'voucher', 'manual-card']);
     expect(methods[3]).toEqual(parseTenderMethods({ paymentMethods: [plainCard] }, 10)![0]);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain('1');
+    expect(warn.mock.calls[0][0]).toContain('Dropped 1 of');
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/stripe-terminal|Card reader/);
   });
 
   it('d2: drops a malformed or non-manual capture; only such entries give the default tiles', () => {
-    for (const capture of ['server', null, 42, {}, { mode: 'auto' }]) {
+    for (const capture of ['server', null, 42, {}, { mode: 'auto' }, { mode: 'device' }, { mode: 'gateway' }]) {
       const methods = parseTenderMethods({ paymentMethods: [DEMO_INFO.paymentMethods[0], { ...serverCard, capture }] }, 10)!;
       expect(methods.map(({ id }) => id)).toEqual(['cash']);
     }
