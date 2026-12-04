@@ -359,6 +359,23 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect(intents.get(leg.reference)?.status).toBe('requires_capture');
   });
 
+  it('(c26) refuses a collect that names a payment a sale has recorded', async () => {
+    const leg = await tillLeg(1000);
+    fake.capturePaymentIntent.mockImplementationOnce(async () => {
+      fake.retrievePaymentIntent.mockRejectedValueOnce(uncertain());
+      throw uncertain();
+    });
+    const result = await post(sale(leg));
+    expect(result).toMatchObject({ status: 'applied', warnings: [{ code: 'payment_capture_uncertain', clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference }] });
+    expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Authorized', transactionId: leg.reference }] });
+    const creates = fake.createPaymentIntent.mock.calls.length, processes = fake.processPaymentIntent.mock.calls.length;
+    expect(await route('collect', { methodId: code, readerId: reader.id, amountMinor: leg.amountMinor, currency: 'EUR',
+      clientOrderId: orderCommand([]).id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference,
+    })).toMatchObject({ status: 409, body: { code: 'payment_recorded', paymentIntentId: leg.reference } });
+    expect(fake.createPaymentIntent).toHaveBeenCalledTimes(creates);
+    expect(fake.processPaymentIntent).toHaveBeenCalledTimes(processes);
+  });
+
   it('(c18) lets a till cancel through after a refused capture released the hold', async () => {
     const leg = await tillLeg(1000);
     const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
