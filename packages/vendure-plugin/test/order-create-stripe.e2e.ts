@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Order, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { Order, Payment, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
@@ -85,6 +85,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     connection = server.app.get(TransactionalConnection);
     const terminal = server.app.get(TallyTerminalService);
     terminal.clientFor = () => fake as unknown as StripeTerminalClient;
+    server.app.get(OrderCreateService).clientFor = () => fake as unknown as StripeTerminalClient;
     terminal.pollDelayMs = 0;
     terminal.moneyPrecision = () => 2;
     base = await server.app.getUrl();
@@ -1130,5 +1131,231 @@ describe('order.create on Stripe Terminal tenders', () => {
       fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset();
       fake.listRefunds.mockReset(); fake.createRefund.mockReset();
     }
+  });
+
+  async function adminSale(...legs: TenderPayment[]) {
+    const command = sale(...legs), result = await post(command);
+    expect(result.status).toBe('applied');
+    await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+    const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    return { command, result, reject: () => server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note') };
+  }
+
+  async function errorLeg(leg: ReturnType<typeof card>, hold?: 'release_failed' | 'released') {
+    const repo = connection.rawConnection.getRepository(Payment);
+    const payment = await repo.findOneByOrFail({ transactionId: leg.reference });
+    expect(payment.state).toBe(hold === 'release_failed' ? 'Authorized' : 'Settled');
+    const metadata: Payment['metadata'] = { ...payment.metadata, stripeCapture: 'failed', ...(hold && { stripeHold: hold }) };
+    await repo.update(payment.id, { state: 'Error', metadata });
+    if (!hold) intents.get(leg.reference)!.amount_received = leg.amountMinor + 100;
+    return payment.id;
+  }
+
+  function stripeRefund(pi: string, amount: number, status: string) {
+    return { object: 'refund' as const, id: 're_error', payment_intent: pi, amount, status };
+  }
+
+  it('(e1) releases a hold whose earlier release failed, using the payment cancel key once', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const { result, command, reject } = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      await reject();
+      expect(intents.get(pi)?.status).toBe('canceled');
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, `tally-cancel-${pi}-${id}`);
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Cancelled' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e2) refuses rejection when the Error payment still has a live hold', async () => {
+    const leg = card();
+    try {
+      makeCaptureUncertain();
+      const { result, command, reject } = await adminSale(leg);
+      await errorLeg(leg, 'release_failed');
+      fake.cancelPaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 400, 'payment_intent_unexpected_state', false));
+      const rejection = reject();
+      for (const text of ['was not released', 'cancel it in Stripe', leg.reference]) await expect(rejection).rejects.toThrow(text);
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+      const order = await orderOf(result);
+      expect(order.state).not.toBe('Cancelled');
+      expect(order.payments).toMatchObject([{ state: 'Error' }]);
+      expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset(); }
+  });
+
+  it('(e3) refuses a charged Error payment until Stripe covers the amount actually received', async () => {
+    const leg = card(), pi = leg.reference, charged = leg.amountMinor + 100;
+    try {
+      const { result, command, reject } = await adminSale(leg);
+      const id = await errorLeg(leg);
+      fake.listRefunds.mockResolvedValue({ object: 'list', data: [], has_more: false });
+      await expect(reject()).rejects.toThrow(new Error(`Command ${command.id} is not rejected: payment ${id}: the card was charged ${charged} on PaymentIntent ${pi}; refund it in Stripe, then reject again`));
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+      fake.listRefunds.mockResolvedValue({ object: 'list', data: [stripeRefund(pi, charged, 'succeeded')], has_more: false });
+      await reject();
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Error' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    } finally { fake.listRefunds.mockReset(); }
+  });
+
+  it('(e4) needs a complete list covering the charge in succeeded or pending Stripe refunds', async () => {
+    const leg = card(), pi = leg.reference, charged = leg.amountMinor + 100;
+    try {
+      const { command, reject } = await adminSale(leg);
+      await errorLeg(leg);
+      for (const refund of [stripeRefund(pi, charged, 'failed'), stripeRefund(pi, charged - 1, 'succeeded')]) {
+        fake.listRefunds.mockResolvedValue({ object: 'list', data: [refund], has_more: false });
+        await expect(reject()).rejects.toThrow(`the card was charged ${charged} on PaymentIntent ${pi}`);
+      }
+      const data = [stripeRefund(pi, charged, 'pending')];
+      fake.listRefunds.mockResolvedValue({ object: 'list', data, has_more: true });
+      await expect(reject()).rejects.toThrow(`could not read PaymentIntent ${pi} from Stripe (Stripe lists more than 100 refunds for ${pi})`);
+      fake.listRefunds.mockResolvedValue({ object: 'list', data, has_more: false });
+      await reject();
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    } finally { fake.listRefunds.mockReset(); }
+  });
+
+  it('(e5) skips released and canceled Error payments, reading only the unmarked hold', async () => {
+    const released = card(500), canceled = card(500);
+    try {
+      const { result, reject } = await adminSale(released, canceled);
+      await errorLeg(released, 'released');
+      await errorLeg(canceled);
+      for (const leg of [released, canceled]) Object.assign(intents.get(leg.reference)!, { status: 'canceled', amount_received: 0 });
+      fake.retrievePaymentIntent.mockClear();
+      await reject();
+      expect(fake.retrievePaymentIntent).toHaveBeenCalledTimes(1);
+      expect(fake.retrievePaymentIntent).toHaveBeenCalledWith(canceled.reference);
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect((await orderOf(result)).payments.map(payment => payment.state)).toEqual(['Error', 'Error']);
+    } finally { fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e6) names both charged blockers before cancelling either a hold or cash', async () => {
+    const held = card(200), charged = card(300), settled = card(400);
+    try {
+      makeCaptureUncertain();
+      const { result, command, reject } = await adminSale(cash(100), held, charged, settled);
+      await errorLeg(held, 'release_failed');
+      const chargedId = await errorLeg(charged);
+      const captured = (await orderOf(result)).payments.find(payment => payment.transactionId === settled.reference)!;
+      fake.listRefunds.mockResolvedValue({ object: 'list', data: [], has_more: false });
+      const errorText = `payment ${chargedId}: the card was charged ${charged.amountMinor + 100} on PaymentIntent ${charged.reference}; refund it in Stripe, then reject again`;
+      const settledText = `payment ${captured.id} was captured by Stripe Terminal (PaymentIntent ${settled.reference}, ${captured.amount}); refund payment ${captured.id} in full from the order first, then reject again`;
+      const prefix = `Command ${command.id} is not rejected: `;
+      await expect(reject()).rejects.toHaveProperty('message', expect.toSatisfy((message: string) =>
+        message === `${prefix}${errorText}; ${settledText}` || message === `${prefix}${settledText}; ${errorText}`));
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(intents.get(held.reference)?.status).toBe('requires_capture');
+      expect((await orderOf(result)).payments.find(payment => payment.method === 'tally-pos')?.state).toBe('Settled');
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.listRefunds.mockReset(); }
+  });
+
+  it('(e7) leaves the sale for an admin when Stripe cannot read the Error payment', async () => {
+    const leg = card();
+    try {
+      const { command, reject } = await adminSale(leg);
+      await errorLeg(leg);
+      fake.retrievePaymentIntent.mockRejectedValueOnce(uncertain());
+      await expect(reject()).rejects.toThrow(`could not read PaymentIntent ${leg.reference} from Stripe`);
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+    } finally { fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e8) requires a Stripe refund instead of cancelling a failed release that was captured', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const { reject } = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      Object.assign(intents.get(pi)!, { status: 'succeeded', amount_received: leg.amountMinor, amount_capturable: 0 });
+      fake.listRefunds.mockResolvedValue({ object: 'list', data: [], has_more: false });
+      await expect(reject()).rejects.toThrow(`payment ${id}: the card was charged ${leg.amountMinor} on PaymentIntent ${pi}; refund it in Stripe, then reject again`);
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.listRefunds.mockReset(); }
+  });
+
+  it('(e9) advises a Stripe refund when cancel discovers a capture after the read', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const { command, reject } = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      fake.cancelPaymentIntent.mockImplementationOnce(async intentId => {
+        Object.assign(intents.get(intentId)!, { status: 'succeeded', amount_received: leg.amountMinor, amount_capturable: 0 });
+        throw new StripeRequestError('already captured', 400, 'payment_intent_unexpected_state', false);
+      });
+      await expect(reject()).rejects.toThrow(new Error(`Command ${command.id} is not rejected: payment ${id}: the card was charged on PaymentIntent ${pi}; refund it in Stripe, then reject again`));
+      fake.listRefunds.mockResolvedValue({ object: 'list', data: [stripeRefund(pi, leg.amountMinor, 'succeeded')], has_more: false });
+      await reject();
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+    } finally {
+      fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset(); fake.listRefunds.mockReset();
+    }
+  });
+
+  it('(e10) refuses a disabled method before reading an Error payment', async () => {
+    const leg = card();
+    try {
+      const { reject } = await adminSale(leg);
+      await errorLeg(leg);
+      await enable(false);
+      fake.retrievePaymentIntent.mockClear();
+      await expect(reject()).rejects.toThrow('is disabled');
+      expect(fake.retrievePaymentIntent).not.toHaveBeenCalled();
+    } finally { fake.retrievePaymentIntent.mockReset(); await enable(true); }
+  });
+
+  it('(e11) blocks rejection for an unread Error payment and reads it on retry', async () => {
+    const leg = card();
+    const { result, command, reject } = await adminSale(leg);
+    const id = await errorLeg(leg);
+    const read = vi.spyOn(server.app.get(OrderCreateService) as unknown as { readErrorPayments: () => Promise<Map<string, unknown>> }, 'readErrorPayments')
+      .mockResolvedValueOnce(new Map());
+    try {
+      await expect(reject()).rejects.toThrow(new Error(`Command ${command.id} is not rejected: payment ${id}: PaymentIntent ${leg.reference} was not read from Stripe before the rejection; reject again`));
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+      expect((await orderOf(result)).state).not.toBe('Cancelled');
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      fake.listRefunds.mockResolvedValueOnce({ object: 'list', data: [], has_more: false });
+      await expect(reject()).rejects.toThrow(new Error(`Command ${command.id} is not rejected: payment ${id}: the card was charged ${leg.amountMinor + 100} on PaymentIntent ${leg.reference}; refund it in Stripe, then reject again`));
+    } finally { read.mockRestore(); fake.listRefunds.mockReset(); }
+  });
+
+  it('(e12) retries the Error hold before releasing the Authorized hold', async () => {
+    const a = card(400), b = card(600);
+    try {
+      makeCaptureUncertain();
+      makeCaptureUncertain();
+      const { result, command, reject } = await adminSale(a, b);
+      expect((await orderOf(result)).payments.map(payment => payment.state)).toEqual(['Authorized', 'Authorized']);
+      for (const leg of [a, b]) expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+      await errorLeg(b, 'release_failed');
+      fake.cancelPaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 400, 'payment_intent_unexpected_state', false));
+      const rejection = reject();
+      await expect(rejection).rejects.toThrow('was not released');
+      await expect(rejection).rejects.toThrow(b.reference);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+      expect(fake.cancelPaymentIntent.mock.calls[0][0]).toBe(b.reference);
+      expect(intents.get(a.reference)?.status).toBe('requires_capture');
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+      const order = await orderOf(result);
+      expect(order.state).not.toBe('Cancelled');
+      expect(order.payments.map(payment => payment.state)).not.toContain('Cancelled');
+
+      await reject();
+      for (const leg of [a, b]) expect(intents.get(leg.reference)?.status).toBe('canceled');
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+      expect((await orderOf(result)).state).toBe('Cancelled');
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset(); }
   });
 });
