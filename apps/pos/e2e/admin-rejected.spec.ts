@@ -1,11 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { checkout, takePayment } from './checkout';
 import { openRegister } from './register';
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 type Sent = { id: string; type: string; payload: { clientOrderId: string } };
 
-test('a cashier sees the cash to hand back and handles an admin rejection without resending the sale', async ({ page }) => {
+async function openStoreHealthWithRejectedSale(page: Page) {
   test.setTimeout(3 * 60_000);
   const sent: Sent[] = [];
   page.on('request', request => {
@@ -40,7 +40,11 @@ test('a cashier sees the cash to hand back and handles an admin rejection withou
   await expect.poll(() => orderId).toBeTruthy();
   await page.getByTestId('new-sale').click();
   await page.getByTestId('store-health-open').click();
+  return { orderId, sent };
+}
 
+test('a cashier sees the cash to hand back and handles an admin rejection without resending the sale', async ({ page }) => {
+  const { orderId, sent } = await openStoreHealthWithRejectedSale(page);
   const row = page.getByTestId(`store-health-attention-${orderId}`);
   await expect(row.getByText(/^Order .+ · (.+) — Rejected by the store's admin\. Cash to hand back: \1$/)).toBeVisible();
   await expect(page.getByTestId(`store-health-attention-retry-${orderId}`)).toHaveCount(0);
@@ -51,5 +55,28 @@ test('a cashier sees the cash to hand back and handles an admin rejection withou
   await expect(checkNow).toHaveText('Check everything now');
   await expect(checkNow).toBeEnabled();
   await expect(page.getByTestId('store-health-waiting')).toHaveText('0');
+  expect(sent.filter(sale => sale.payload.clientOrderId === orderId)).toHaveLength(1);
+});
+
+test('the order sheet shows the cash to hand back, offers no Retry, and Mark handled closes it and clears the sale', async ({ page }) => {
+  const { orderId, sent } = await openStoreHealthWithRejectedSale(page);
+  const row = page.getByTestId(`store-health-attention-${orderId}`);
+  const orderTotal = /^Order .+ · (.+) — /;
+  const summary = await row.getByText(orderTotal).innerText();
+  const money = summary.match(orderTotal)![1];
+  await row.getByTestId(`store-health-attention-open-${orderId}`).click();
+
+  const banner = page.getByTestId('order-sheet-refused');
+  await expect(banner).toHaveText(`Rejected by the store's admin. Cash to hand back: ${money}`);
+  await expect(banner).toBeVisible();
+  await expect(page.getByTestId('order-sheet-send-again')).toHaveCount(0);
+  await expect(page.getByTestId('order-sheet-send-without-address')).toHaveCount(0);
+  await page.getByTestId('order-sheet-handled').click();
+  await expect(page.getByTestId('order-sheet')).toHaveCount(0);
+  // The header's orders-rejected badge still counts a handled refusal on TallyUI 6.9.0 (OutboxState.rejected); #712 asserts it once TallyUI leaves it out.
+
+  await page.getByTestId('store-health-open').click();
+  await expect(page.getByTestId('store-health-panel')).toBeVisible();
+  await expect(row).toHaveCount(0);
   expect(sent.filter(sale => sale.payload.clientOrderId === orderId)).toHaveLength(1);
 });
