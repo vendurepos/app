@@ -638,10 +638,16 @@ describe('the till’s Stripe Terminal routes', () => {
   });
 
   it('/info lists the Stripe Terminal method after the Tally methods, with a server capture block and no readers, without calling Stripe', async () => {
+    await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) {
+      createPaymentMethod(input: $input) { id }
+    }`), { input: { code: 'card-terminal', enabled: true, checker: { code: 'tally-pos', arguments: [] },
+      handler: { code: 'tally-pos', arguments: [{ name: 'tender', value: 'card' }] },
+      translations: [{ languageCode: 'en', name: 'Card terminal', description: '' }] } });
     const response = await fetch(`${base}/tally/v1/info`, { headers: seller });
     expect(response.status).toBe(200);
     const text = await response.text();
     const { paymentMethods } = JSON.parse(text);
+    expect(paymentMethods.map((method: { code: string }) => method.code).slice(-2)).toEqual(['card-terminal', methodId]);
     expect(paymentMethods.at(-1)).toEqual({ code: methodId, name: 'Reader', kind: 'card', capture: {
       mode: 'server', provider: 'stripe_terminal', hardware: { discovery: 'server', readers: [], defaultReader: null, lockToDefault: false },
     } });
