@@ -643,6 +643,11 @@ describe('the till’s Stripe Terminal routes', () => {
     }`), { input: { code: 'card-terminal', enabled: true, checker: { code: 'tally-pos', arguments: [] },
       handler: { code: 'tally-pos', arguments: [{ name: 'tender', value: 'card' }] },
       translations: [{ languageCode: 'en', name: 'Card terminal', description: '' }] } });
+    await adminClient.query(parse(`mutation Update($input: UpdatePaymentMethodInput!) {
+      updatePaymentMethod(input: $input) { id }
+    }`), { input: { id: methodEntityId, checker: { code: 'tally-pos', arguments: [] } } });
+    const rows = await server.app.get(PaymentMethodsService).stripeTerminalMethods(await server.app.get(RequestContextService).create({ apiType: 'custom' }));
+    expect(rows.find(method => method.code === methodId)?.checker?.code).toBe('tally-pos');
     const response = await fetch(`${base}/tally/v1/info`, { headers: seller });
     expect(response.status).toBe(200);
     const text = await response.text();
@@ -688,6 +693,20 @@ describe('the till’s Stripe Terminal routes', () => {
       const response = await fetch(`${base}/tally/v1/info`, { headers: seller });
       expect(response.status).toBe(200);
       expect((await response.json()).paymentMethods).not.toContainEqual(expect.objectContaining({ code: methodId }));
+    } finally { spy.mockRestore(); }
+  });
+
+  it('/info never lists a Stripe Terminal method coded tally-pos', async () => {
+    const methods = server.app.get(PaymentMethodsService);
+    const real = await methods.stripeTerminalMethods(await server.app.get(RequestContextService).create({ apiType: 'custom' }));
+    const rows = real.map(method => method.code === methodId
+      ? Object.assign(Object.create(Object.getPrototypeOf(method)), method, { code: 'tally-pos' }) : method);
+    const spy = vi.spyOn(methods, 'stripeTerminalMethods').mockResolvedValueOnce(Object.assign(rows, { shared: real.shared, held: real.held }));
+    try {
+      const response = await fetch(`${base}/tally/v1/info`, { headers: seller });
+      expect(response.status).toBe(200);
+      expect((await response.json()).paymentMethods.some((method: object) => 'capture' in method)).toBe(false);
+      expect(spy).toHaveBeenCalled();
     } finally { spy.mockRestore(); }
   });
 });

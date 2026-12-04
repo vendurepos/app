@@ -86,7 +86,7 @@ export class PaymentMethodsService {
 
   async listedStripeTerminal(ctx: RequestContext): Promise<StripeTenderMethod[]> {
     const methods = await this.stripeTerminalMethods(ctx);
-    return methods.filter(method => method.enabled && !methods.shared.has(method.code)
+    return methods.filter(method => method.enabled && !methods.shared.has(method.code) && method.code !== TALLY_PAYMENT_METHOD_CODE
         && (!method.checker || method.checker.code === tallyPaymentChecker.code))
       .map(method => ({
         code: method.code, name: this.translator.translate(method, ctx).name, kind: 'card',
