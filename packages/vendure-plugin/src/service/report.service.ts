@@ -19,7 +19,7 @@ export type TallySalesReport = {
   currencyCode: string;
   registerId: string | null;
   orders: { count: number; salesMinor: number; taxMinor: number; discountsMinor: number };
-  // #678: excluded orders with a possible card charge (unsettled), or only cancelled/released unsettled Stripe legs (notPaid).
+  // #678: excluded orders with a possible card charge (unsettled), or only cancelled/released legs and settled payments below the total (notPaid).
   unsettled: LeftOutLine;
   notPaid: LeftOutLine;
   // refunds, byMethod and byDay count marked-failed originals at their own date; observed-date corrections are −total, count 0 (ADR 0010 d3).
@@ -279,8 +279,8 @@ export class ReportService {
       .addSelect('SUM(p.amount)', 'amount').groupBy(SALE_METHOD).having('SUM(p.amount) <> 0').getRawMany<{ method: string; amount: string }>();
     const received = methods.sort((left, right) => left.method < right.method ? -1 : left.method > right.method ? 1 : 0).map(({ method, amount }) => ({ method, amountMinor: minor(amount) }));
     const note = orderCount === 0 ? null : kind === 'notPaid' ? (orderCount === 1
-      ? '1 sale is left out of these figures because its card payment was cancelled or its card hold was released. The card was not charged, so the sale is not fully paid: check the order in the Vendure dashboard.'
-      : `${orderCount} sales are left out of these figures because their card payments were cancelled or their card holds were released. No card was charged, so these sales are not fully paid: check the orders in the Vendure dashboard.`) : orderCount === 1
+      ? '1 sale is left out of these figures because its card payment was cancelled or its card hold was released. That card was not charged, so the sale is not fully paid: check the order in the Vendure dashboard.'
+      : `${orderCount} sales are left out of these figures because their card payments were cancelled or their card holds were released. Those cards were not charged, so these sales are not fully paid: check the orders in the Vendure dashboard.`) : orderCount === 1
       ? '1 sale is left out of these figures because its card payment was not captured or the capture is unconfirmed. The card may still have been charged: check the order in Stripe and in the Vendure dashboard.'
       : `${orderCount} sales are left out of these figures because their card payments were not captured or the capture is unconfirmed. A card may still have been charged: check the orders in Stripe and in the Vendure dashboard.`;
     return { orderCount, salesMinor: minor(row.sales), receivedMinor: received.reduce((sum, entry) => sum + entry.amountMinor, 0), received, note };
@@ -288,17 +288,19 @@ export class ReportService {
 
   /** POS sales: order.create recorded them in full (tallyPayments is written last), not rejected (ADR-068 d13.6), in the channel's currency. */
   private posOrders(ctx: RequestContext, query: SalesQuery, settled: 'settled' | 'unsettled' | 'notPaid' = 'settled') {
+    const unsettledLeg = `EXISTS (SELECT 1 FROM payment leg WHERE leg."orderId" = o.id AND ${unsettledStripePaymentSql('leg')})`;
+    const possibleCharge = `EXISTS (SELECT 1 FROM payment leg WHERE leg."orderId" = o.id AND ${chargeMayHaveBeenTakenSql('leg')})`;
+    const covered = `((SELECT COALESCE(SUM(paid.amount), 0) FROM payment paid WHERE paid."orderId" = o.id AND paid.state = 'Settled') >= o.subTotalWithTax + o.shippingWithTax)`;
     const builder = this.connection.getRepository(ctx, Order).createQueryBuilder('o')
       .innerJoin('o.channels', 'channel')
       .where('channel.id = :channelId', { channelId: ctx.channelId })
       .andWhere('o.customFields.tallyClientOrderId IS NOT NULL')
       .andWhere('o.customFields.tallyPayments IS NOT NULL')
       .andWhere('o.customFields.tallyRejected IS NOT TRUE')
-      .andWhere(`${settled === 'settled' ? 'NOT EXISTS' : 'EXISTS'} (SELECT 1 FROM payment leg WHERE leg."orderId" = o.id AND ${unsettledStripePaymentSql('leg')})`)
       .andWhere('o.currencyCode = :currency', { currency: ctx.channel.defaultCurrencyCode })
       .andWhere(`${SALE_AT} >= CAST(:from AS timestamptz)`, { writerZone: this.writerZone, from: query.from })
       .andWhere(`${SALE_AT} < CAST(:to AS timestamptz)`, { to: query.to });
-    if (settled !== 'settled') builder.andWhere(`${settled === 'notPaid' ? 'NOT EXISTS' : 'EXISTS'} (SELECT 1 FROM payment leg WHERE leg."orderId" = o.id AND ${chargeMayHaveBeenTakenSql('leg')})`);
+    builder.andWhere(settled === 'settled' ? `(NOT ${unsettledLeg} OR (${covered} AND NOT ${possibleCharge}))` : `${unsettledLeg} AND ${settled === 'unsettled' ? possibleCharge : `NOT ${possibleCharge} AND NOT ${covered}`}`);
     return query.registerId === undefined ? builder
       : builder.andWhere('o.customFields.tallyRegisterId = :registerId', { registerId: query.registerId });
   }

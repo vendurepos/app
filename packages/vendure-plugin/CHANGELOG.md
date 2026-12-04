@@ -9,7 +9,7 @@
 ### Fixed
 
 - The plugin no longer imports `@vendure/common` at runtime (vendurepos/app#657). 0.10.0 began importing it, and a strict install (pnpm with `hoist=false`, Yarn PnP) could not resolve it, because the plugin does not declare it. No manifest change: like Vendure's own plugins, the plugin uses the `@nestjs/*` packages that `@vendure/core` installs (NestJS 11 on Vendure 3.6 and 3.7, NestJS 12 on 3.8) and does not declare them, since a peer range covering one NestJS major would pull a second copy on the other line. See the README's note on strict installs.
-- Every sales report excludes orders with unsettled Stripe Terminal payments from sales (#678). It lists possible charges under `unsettled` and orders whose unsettled card legs were all cancelled or released under `notPaid`. Both lines show settled payments in total and by method so they tie to the register. Once every card leg of a sale under `unsettled` settles, the sale counts once in sales; a sale under `notPaid` stays there, even if it is later paid another way; a register closed before that keeps the expected amount it closed with.
+- Every sales report excludes orders with unsettled Stripe Terminal payments from sales (#678). It lists possible charges under `unsettled` and orders whose unsettled card legs were all cancelled or released under `notPaid`. Both lines show settled payments in total and by method so they tie to the register. Once every card leg of a sale under `unsettled` settles, the sale counts once in sales; a sale under `notPaid` counts once in sales when its settled payments cover its total, for example when an admin adds a manual payment for the rest; a register closed before that keeps the expected amount it closed with.
 
 ## 0.10.0 (2026-12-03)
 
