@@ -1181,7 +1181,11 @@ describe('order.refund v1', () => {
         const retry = refundFor(order, session, { lines: [], shippingMinor: order.shippingWithTax });
         if (marked) {
           await refunds.update(id, { state: 'Failed', metadata: { ...metadata, tallyFailedObservedAt: new Date().toISOString() } as Refund['metadata'] });
-          expect(await post(retry)).toMatchObject({ status: 'applied', refund: { totalMinor: shipping } });
+          const result = await post(retry);
+          expect(result).toMatchObject({ status: 'applied', refund: { totalMinor: shipping } });
+          const retryRefund = await refunds.findOneByOrFail({ id: environment.decode(result.refund!.refunds[0].id) });
+          expect(retryRefund.shipping).toBe(order.shippingWithTax);
+          expect(retryRefund.state).toBe('Settled');
         } else {
           await refused(retry, order.id, 'amount_mismatch', `Refund total ${shipping} does not match the server's 0`, { expectedMinor: shipping, serverMinor: 0 });
         }
