@@ -191,4 +191,19 @@ describe('till refunds of sales an admin later rejects (#698)', () => {
     expect(after.failedRefunds).toEqual([{ refundId, method: 'cash', amountMinor: 1000, observedAt }]);
     expect(await report(session, observedAt)).toMatchObject({ refunds: { count: 0, totalMinor: 0 }, byMethod: [] });
   });
+
+  it('j7: keeps a till refund whose sale is Cancelled but not rejected', async () => {
+    const session = await open();
+    const cancelled = await sale(session, 'cash', 1000);
+    expect((await refund(session, cancelled.orderId, 300)).byMethod).toEqual({ cash: 300 });
+    expect((await get(session)).session).toMatchObject({ expected: { cash: 10000 + 1000 - 300 }, salesCount: 1 });
+
+    const orders = server.app.get(TransactionalConnection).rawConnection.getRepository(Order);
+    const id = environment.decode(cancelled.orderId);
+    await orders.update(id, { state: 'Cancelled' });
+    const order = await orders.findOneByOrFail({ id });
+    expect(order.state).toBe('Cancelled');
+    expect(order.customFields.tallyRejected).not.toBe(true);
+    expect((await get(session)).session).toMatchObject({ expected: { cash: 10000 + 1000 - 300 }, salesCount: 1 });
+  });
 });
