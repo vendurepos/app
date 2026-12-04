@@ -466,6 +466,7 @@ export class RegisterService {
 
   private async sessionRefunds(tx: RequestContext, sessionId: string): Promise<{ byMethod: Record<string, number> }[]> {
     const refunds = await channelRefunds(this.connection, tx)
+      .andWhere('sale.customFields.tallyRejected IS NOT TRUE')
       .andWhere(`${jsonbOf('refund.metadata')} ->> 'tallySessionId' = :sessionId`, { sessionId })
       .orderBy('refund.id', 'ASC').getMany();
     return refunds.flatMap(refund => {
