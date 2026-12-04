@@ -264,4 +264,39 @@ describe('order.refund on Stripe Terminal tenders', () => {
       message: 'Vendure did not settle the refund under payment method stripe-terminal (failed); nothing was refunded' } });
     expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
   });
+
+  it('(s12) a cash refund of a Stripe Terminal tender is refused and refunds nothing.', async () => {
+    const { order, encoded } = await stripeSale();
+    const command = await refundFor(order);
+    command.payload.destination = 'cash';
+    const rejection = { id: command.id, status: 'rejected', error: { code: 'invalid_payload',
+      message: `destination: cash cannot refund Stripe Terminal payment ${encoded}; refund it to original_method` } };
+    expect(await post(command)).toEqual(rejection);
+    expect(await post(command)).toEqual(rejection);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
+  });
+
+  it('(s13) on a cash and Stripe split, a cash refund planned on the cash leg alone applies, and one reaching the card leg is refused.', async () => {
+    const first = await stripeSale(true);
+    const partial = await refundFor(first.order);
+    partial.payload = { ...partial.payload, lines: [], shippingMinor: 0, adjustmentMinor: 300, totalMinor: 300, destination: 'cash' };
+    const result = await post(partial);
+    expect(result.status).toBe('applied');
+    expect(result.refund!.byMethod).toEqual({ cash: 300 });
+    expect(fake.createRefund).not.toHaveBeenCalled();
+
+    const { order, pi, encoded } = await stripeSale(true);
+    const command = await refundFor(order);
+    command.payload.destination = 'cash';
+    expect(await post(command)).toEqual({ id: command.id, status: 'rejected', error: { code: 'invalid_payload',
+      message: `destination: cash cannot refund Stripe Terminal payment ${encoded}; refund it to original_method` } });
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
+
+    command.payload.destination = 'original_method';
+    command.payload.clientRefundId = randomUUID();
+    expect((await post(command)).status).toBe('applied');
+    expect(fake.createRefund.mock.calls).toEqual([[pi, command.payload.totalMinor - 500, expect.stringMatching(/^tally-refund-/)]]);
+  });
 });
