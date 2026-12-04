@@ -1339,14 +1339,14 @@ describe('order.create on Stripe Terminal tenders', () => {
       const { result, command, reject } = await adminSale(a, b);
       expect((await orderOf(result)).payments.map(payment => payment.state)).toEqual(['Authorized', 'Authorized']);
       for (const leg of [a, b]) expect(intents.get(leg.reference)?.status).toBe('requires_capture');
-      await errorLeg(a, 'release_failed');
+      await errorLeg(b, 'release_failed');
       fake.cancelPaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 400, 'payment_intent_unexpected_state', false));
       const rejection = reject();
       await expect(rejection).rejects.toThrow('was not released');
-      await expect(rejection).rejects.toThrow(a.reference);
+      await expect(rejection).rejects.toThrow(b.reference);
       expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
-      expect(fake.cancelPaymentIntent.mock.calls[0][0]).toBe(a.reference);
-      expect(intents.get(b.reference)?.status).toBe('requires_capture');
+      expect(fake.cancelPaymentIntent.mock.calls[0][0]).toBe(b.reference);
+      expect(intents.get(a.reference)?.status).toBe('requires_capture');
       expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
       const order = await orderOf(result);
       expect(order.state).not.toBe('Cancelled');
