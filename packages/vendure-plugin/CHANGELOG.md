@@ -10,6 +10,7 @@
 ### Changed
 
 - Every Vendure stock write (cancel, release, sale, allocation) now locks the order row before the order's stock rows, the order a till refund and an admin rejection use, so an admin cancelling an order while a till refunds it no longer risks a deadlock (#715).
+- A fulfilment covering several orders now locks all of them, in id order, before any of their stock, so it can no longer deadlock with a till refund on one of those orders, or with another multi-order fulfilment listing them in a different order (#720).
 
 ### Fixed
 
