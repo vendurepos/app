@@ -187,6 +187,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     const second = sale(leg);
     const result = await post(second);
     expect(result).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified' } });
+    expect(result.error!.data?.stripeLegs).toBeUndefined();
     expect(await stored(second.id)).toMatchObject({ status: 'rejected' });
     expect(await post(second)).toEqual(result);
     expect(fake.capturePaymentIntent).toHaveBeenCalledTimes(1);
