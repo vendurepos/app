@@ -767,7 +767,10 @@ it proves each of these with a test:
    (`strategies.ts`) now locks every order of the fulfillment, sorted by id,
    `FOR NO KEY UPDATE`, at the start of `Created → Pending` and of
    `→ Cancelled`. Those are the transitions whose `onTransitionEnd` writes
-   stock (`fulfillment.service.js:137`, `fulfillment-state-machine.js:59`).
+   stock (`default-fulfillment-process.js:76-85`). The lock runs in
+   `onTransitionStart` (`fulfillment-state-machine.js:59`), inside the
+   transition's transaction, on the orders of the fulfillment's lines
+   (`fulfillment.service.js:137`).
    Every other locker takes a single order, so two such fulfillments now
    queue on the orders, and a till refund can no longer meet one that holds
    an earlier order's stock while it waits on the refund's order. The POS
