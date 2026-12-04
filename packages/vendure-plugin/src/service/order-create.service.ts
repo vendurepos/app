@@ -608,7 +608,7 @@ export class OrderCreateService {
     for (const { paymentIntentId, path, amountMinor, state } of stripeLegs) {
       message += `; PaymentIntent ${paymentIntentId} (${path}, ${amountMinor}) ` + (state === 'captured'
         ? 'was captured and is on no order: check it in Stripe and refund it there if no sale records it'
-        : state === 'held' ? 'is held and not captured: a resent sale can still use it; if none does, cancel it in Stripe'
+        : state === 'held' ? 'is held and not captured: the till may resend the sale with it; cancel it in Stripe only if the sale will not be resent'
         : 'could not be checked at Stripe: check in Stripe whether it was captured');
     }
     Logger.error(`order.create ${command.id}: ${message}`, loggerCtx);

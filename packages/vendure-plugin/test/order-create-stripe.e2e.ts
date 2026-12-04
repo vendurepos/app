@@ -917,7 +917,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     try {
       await adminClient.query(setVariantEnabled, { id: variantId, enabled: false });
       const result = await post(sale(leg));
-      expect(result).toMatchObject({ status: 'rejected', error: { code: 'unknown_variant', message: `Variant ${variantId} is missing or disabled; PaymentIntent ${leg.reference} (payments[0], ${leg.amountMinor}) is held and not captured: a resent sale can still use it; if none does, cancel it in Stripe` } });
+      expect(result).toMatchObject({ status: 'rejected', error: { code: 'unknown_variant', message: `Variant ${variantId} is missing or disabled; PaymentIntent ${leg.reference} (payments[0], ${leg.amountMinor}) is held and not captured: the till may resend the sale with it; cancel it in Stripe only if the sale will not be resent` } });
       expect(result.error!.data?.stripeLegs).toEqual([{ path: 'payments[0]', clientPaymentId: leg.clientPaymentId,
         paymentIntentId: leg.reference, amountMinor: leg.amountMinor, state: 'held' }]);
     } finally {
@@ -931,7 +931,7 @@ describe('order.create on Stripe Terminal tenders', () => {
       await adminClient.query(setVariantEnabled, { id, enabled: false });
       const result = await post(command);
       expect(result).toMatchObject({ status: 'rejected', error: { code: 'unknown_variant' } });
-      expect(result.error!.message).toContain(`; PaymentIntent ${leg.reference} (payments[0], ${leg.amountMinor}) is held and not captured: a resent sale can still use it; if none does, cancel it in Stripe`);
+      expect(result.error!.message).toContain(`; PaymentIntent ${leg.reference} (payments[0], ${leg.amountMinor}) is held and not captured: the till may resend the sale with it; cancel it in Stripe only if the sale will not be resent`);
       expect(result.error!.data?.stripeLegs).toEqual([{ path: 'payments[0]', clientPaymentId: leg.clientPaymentId,
         paymentIntentId: leg.reference, amountMinor: leg.amountMinor, state: 'held' }]);
       expect((await stored(command.id))?.result).toEqual(result);
@@ -974,7 +974,7 @@ describe('order.create on Stripe Terminal tenders', () => {
         { path: 'payments[1]', clientPaymentId: second.clientPaymentId, paymentIntentId: second.reference, amountMinor: second.amountMinor, state: 'held' },
       ]);
       expect(result.error!.message).toContain('could not be checked at Stripe');
-      expect(result.error!.message).toContain(`; PaymentIntent ${second.reference} (payments[1], ${second.amountMinor}) is held and not captured: a resent sale can still use it; if none does, cancel it in Stripe`);
+      expect(result.error!.message).toContain(`; PaymentIntent ${second.reference} (payments[1], ${second.amountMinor}) is held and not captured: the till may resend the sale with it; cancel it in Stripe only if the sale will not be resent`);
       expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
     } finally {
       fake.retrievePaymentIntent.mockReset();
@@ -993,6 +993,26 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(result.error!.message).not.toContain('PaymentIntent');
     } finally {
       await adminClient.query(setVariantEnabled, { id, enabled: true });
+    }
+  });
+
+  it('(h5) stores the held leg with a pre-write internal error', async () => {
+    const leg = card(), command = sale(leg), recipe = server.app.get(OrderCreateService);
+    recipe.testHooks.beforeFirstWrite = async id => { if (id === command.id) throw new PluginBugError('bug'); };
+    vi.stubEnv(TEST_HOOKS_ENV, '1');
+    try {
+      const result = await post(command);
+      expect(result).toMatchObject({ status: 'rejected', error: { code: 'internal_error' } });
+      expect(result.error!.data?.stripeLegs).toEqual([{ path: 'payments[0]', clientPaymentId: leg.clientPaymentId,
+        paymentIntentId: leg.reference, amountMinor: leg.amountMinor, state: 'held' }]);
+      expect(result.error!.message).toContain(`; PaymentIntent ${leg.reference} (payments[0], ${leg.amountMinor}) is held and not captured: the till may resend the sale with it; cancel it in Stripe only if the sale will not be resent`);
+      expect((await stored(command.id))?.result).toEqual(result);
+      expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+    } finally {
+      delete recipe.testHooks.beforeFirstWrite;
+      vi.unstubAllEnvs();
     }
   });
 
