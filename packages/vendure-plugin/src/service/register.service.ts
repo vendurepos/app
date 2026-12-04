@@ -501,9 +501,9 @@ export class RegisterService {
           remaining -= amountMinor;
           return { ...entry, amountMinor };
         });
-        const unsettled = new Set(order.payments.filter(payment => payment.state !== 'Settled' && isTallyStripePayment(payment))
-          .map(payment => payment.metadata.tender.clientPaymentId));
-        return { payments: Array.isArray(capped) ? capped.filter(entry => entry?.clientPaymentId == null || !unsettled.has(entry.clientPaymentId)) : capped };
+        const unsettled = order.payments.filter(payment => payment.state !== 'Settled' && isTallyStripePayment(payment));
+        return { payments: Array.isArray(capped) ? capped.filter(entry => entry?.clientPaymentId == null || entry.reference == null ||
+          !unsettled.some(payment => payment.metadata.tender.clientPaymentId === entry.clientPaymentId && payment.transactionId === entry.reference)) : capped };
       } catch {
         return { payments: [] }; // deriveSessionFigures skips a malformed record too
       }

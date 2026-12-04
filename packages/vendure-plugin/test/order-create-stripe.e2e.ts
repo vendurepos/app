@@ -445,17 +445,20 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(response.status).toBe(200);
       return response.json();
     }
+    async function sell(cashierRef: string | undefined, payments: TenderPayment[]) {
+      const command = sale(...payments);
+      Object.assign(command.payload, { registerId, sessionId, createdAt, cashierRef: cashierRef ?? command.payload.cashierRef });
+      const result = await post({ ...command, createdAt });
+      expect(result).toMatchObject({ status: 'applied' });
+      return result;
+    }
     return {
-      async sell(...payments: TenderPayment[]) {
-        const command = sale(...payments);
-        Object.assign(command.payload, { registerId, sessionId, createdAt });
-        const result = await post({ ...command, createdAt });
-        expect(result).toMatchObject({ status: 'applied' });
-        return result;
-      },
+      sell(...payments: TenderPayment[]) { return sell(undefined, payments); },
+      sellAs(cashierRef: string, ...payments: TenderPayment[]) { return sell(cashierRef, payments); },
       async session() { return (await read(`registers/${registerId}`)).session; },
-      report(version: 'v1' | 'v5' = 'v5', filterRegister = true) {
+      report(version: 'v1' | 'v5' = 'v5', filterRegister = true, cashierId?: string) {
         const params = new URLSearchParams({ from: `${date}T00:00:00Z`, to: `${date}T23:59:59Z`, ...(filterRegister && { registerId }) });
+        if (cashierId !== undefined) params.set('cashierId', cashierId);
         return read(`reports/sales${version === 'v1' ? '' : '/v5'}?${params}`);
       },
     };
@@ -472,6 +475,10 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect(report.orders).toMatchObject({ count: 0, salesMinor: 0 });
     expect(report.byMethod).toEqual([]);
     expect(report.unsettled).toEqual({ orderCount: 1, salesMinor: total, note: singularNote });
+    for (const key of ['cashiers', 'products', 'taxes', 'categories', 'brands', 'byHour', 'byDay']) {
+      expect(report[key], key).toEqual([]);
+    }
+    expect(report.cashRounding).toMatchObject({ salesMinor: 0, orderCount: 0 });
   });
 
   it('(c22) leaves a sale with a refused capture out the same way', async () => {
@@ -521,5 +528,27 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect((await first.report()).unsettled).toEqual({ orderCount: 2, salesMinor: 2 * sale().payload.totalMinor,
       note: '2 sales are left out of these figures because their card payments were not captured or the capture is unconfirmed. A card may still have been charged: check the orders in Stripe and in the Vendure dashboard.' });
     expect((await first.report('v5', false)).unsettled.orderCount).toBe(3);
+  });
+
+  it('(c27) keeps the unsettled line to the cashier a report asks for', async () => {
+    const till = await reportTill(27);
+    for (const cashierRef of ['a', 'b', 'b']) {
+      makeCaptureUncertain();
+      await till.sellAs(cashierRef, card());
+    }
+    const report = await till.report('v5', true, 'a');
+    expect(report.unsettled.orderCount).toBe(1);
+    expect(report.orders.count).toBe(0);
+    expect((await till.report('v5', true, 'b')).unsettled.orderCount).toBe(2);
+    expect((await till.report()).unsettled.orderCount).toBe(3);
+  });
+
+  it('(c28) keeps a cash entry that shares a clientPaymentId with an unsettled card leg', async () => {
+    const till = await reportTill(28), total = sale().payload.totalMinor, leg = card(total - 300);
+    makeCaptureUncertain();
+    await till.sell({ ...cash(300), clientPaymentId: leg.clientPaymentId }, leg);
+    const session = await till.session();
+    expect(session.expected.cash).toBe(300);
+    expect(session.expected[leg.method] ?? 0).toBe(0);
   });
 });
