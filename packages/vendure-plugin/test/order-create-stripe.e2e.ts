@@ -1314,4 +1314,20 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(fake.retrievePaymentIntent).not.toHaveBeenCalled();
     } finally { fake.retrievePaymentIntent.mockReset(); await enable(true); }
   });
+
+  it('(e11) blocks rejection for an unread Error payment and reads it on retry', async () => {
+    const leg = card();
+    const { result, command, reject } = await adminSale(leg);
+    const id = await errorLeg(leg);
+    const read = vi.spyOn(server.app.get(OrderCreateService) as unknown as { readErrorPayments: () => Promise<Map<string, unknown>> }, 'readErrorPayments')
+      .mockResolvedValueOnce(new Map());
+    try {
+      await expect(reject()).rejects.toThrow(new Error(`Command ${command.id} is not rejected: payment ${id}: PaymentIntent ${leg.reference} was not read from Stripe before the rejection; reject again`));
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+      expect((await orderOf(result)).state).not.toBe('Cancelled');
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      fake.listRefunds.mockResolvedValueOnce({ object: 'list', data: [], has_more: false });
+      await expect(reject()).rejects.toThrow(new Error(`Command ${command.id} is not rejected: payment ${id}: the card was charged ${leg.amountMinor + 100} on PaymentIntent ${leg.reference}; refund it in Stripe, then reject again`));
+    } finally { read.mockRestore(); fake.listRefunds.mockReset(); }
+  });
 });
