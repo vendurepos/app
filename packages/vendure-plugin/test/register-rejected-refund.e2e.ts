@@ -94,12 +94,12 @@ describe('till refunds of sales an admin later rejects (#698)', () => {
     }
     return { orderId, clientOrderId, commandId: command.id, createdAt, wire };
   }
-  async function refund(session: Session, orderId: string, totalMinor: number, lineQuantity?: number) {
+  async function refund(session: Session, orderId: string, totalMinor: number, lineQuantity?: number, destination: OrderRefundPayload['destination'] = 'original_method') {
     const { order } = await adminClient.query<{ order: { lines: Array<{ id: string }> } }>(
       parse(`query Order($id: ID!) { order(id: $id) { lines { id } } }`), { id: orderId });
     const result = await applied(envelope('order.refund', { clientRefundId: randomUUID(), orderId, ...session, createdAt: now(),
       lines: lineQuantity ? [{ orderLineId: order.lines[0].id, quantity: lineQuantity, restock: true }] : [],
-      shippingMinor: 0, adjustmentMinor: lineQuantity ? 0 : totalMinor, destination: 'original_method', reason: 'Returned at till', totalMinor,
+      shippingMinor: 0, adjustmentMinor: lineQuantity ? 0 : totalMinor, destination, reason: 'Returned at till', totalMinor,
     } satisfies OrderRefundPayload));
     expect(result.refund).toMatchObject({ refunds: [{ state: 'Settled', totalMinor }] });
     return result.refund!;
@@ -130,15 +130,27 @@ describe('till refunds of sales an admin later rejects (#698)', () => {
     { scenario: 'b: cash refund', method: 'cash', first: 300, expected: 300 },
     { scenario: 'c: two registers', method: 'cash', first: 300, second: 200, expected: 500 },
     { scenario: 'd: external refund', method: card, first: 400, expected: 0 },
-    { scenario: 'e: failed cash refund', method: 'cash', first: 300, failed: true, expected: 0 },
+    { scenario: 'e: marked-failed cash refund', method: 'cash', first: 300, failed: 'marked', expected: 300 },
+    { scenario: 'e2: unmarked failed cash refund', method: 'cash', first: 300, failed: 'unmarked', expected: 0 },
     { scenario: 'f: replay after two registers', method: 'cash', first: 300, second: 200, replay: true, expected: 500 },
+    { scenario: 'g: card sale refunded in cash', method: card, first: 400, destination: 'cash', expected: 400 },
+    { scenario: 'h: dashboard cash payment refund', method: 'cash', first: 0, dashboard: 300, expected: 0 },
   ] as const)('#711 $scenario reports $expected in till cash refunds', async row => {
     const session = await open();
     const rejected = await sale(session, row.method, 1000, { needsAdmin: true });
     if (row.first) {
-      const first = await refund(session, rejected.orderId, row.first);
-      expect(first.byMethod).toEqual({ [row.method === 'cash' ? 'cash' : 'external']: row.first });
-      if ('failed' in row) await fail(first.refunds[0].id, now());
+      const destination = 'destination' in row ? row.destination : undefined;
+      const first = await refund(session, rejected.orderId, row.first, undefined, destination);
+      expect(first.byMethod).toEqual({ [destination === 'cash' || row.method === 'cash' ? 'cash' : 'external']: row.first });
+      if ('failed' in row) await fail(first.refunds[0].id, row.failed === 'marked' ? now() : undefined);
+    }
+    if ('dashboard' in row) {
+      const { order } = await adminClient.query<{ order: { payments: Array<{ id: string }> } }>(
+        parse(`query Order($id: ID!) { order(id: $id) { payments { id } } }`), { id: rejected.orderId });
+      const { refundOrder } = await adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
+        refundOrder(input: $input) { ... on Refund { id total state } ... on ErrorResult { errorCode message } }
+      }`), { input: { paymentId: order.payments[0].id, amount: row.dashboard, shipping: 0, adjustment: 0, reason: 'Back office' } });
+      expect(refundOrder, JSON.stringify(refundOrder)).toMatchObject({ total: row.dashboard, state: 'Settled' });
     }
     if (row.second) expect((await refund(await open(), rejected.orderId, row.second)).byMethod).toEqual({ cash: row.second });
     const result = await reject(rejected.commandId);
@@ -149,8 +161,30 @@ describe('till refunds of sales an admin later rejects (#698)', () => {
         body: JSON.stringify({ commands: [rejected.wire] }),
       });
       expect(response.status).toBe(200);
-      expect((await response.json()).results[0]).toMatchObject({ status: 'rejected', error: { data: { tillCashRefundedMinor: 500 } } });
+      expect((await response.json()).results[0]).toMatchObject({ status: 'rejected', error: { data: { tillCashRefundedMinor: row.expected } } });
     }
+  });
+
+  it('#711 i: counts a till refund committing during rejection', async () => {
+    const session = await open();
+    const { orderId, commandId } = await sale(session, 'cash', 1000, { needsAdmin: true });
+    const { refunds } = await refund(session, orderId, 300);
+    const runner = server.app.get(TransactionalConnection).rawConnection.createQueryRunner();
+    await runner.connect();
+    let rejection: ReturnType<typeof reject>;
+    try {
+      await runner.startTransaction();
+      // This update stands in for a till refund committing under the order lock.
+      await runner.manager.getRepository(Order).createQueryBuilder('order').setLock('for_no_key_update')
+        .where('order.id = :id', { id: environment.decode(orderId) }).getOne();
+      await runner.manager.getRepository(Refund).update(environment.decode(refunds[0].id), { total: 500 });
+      rejection = reject(commandId);
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await runner.commitTransaction();
+    } finally {
+      await runner.release();
+    }
+    expect((await rejection).error?.data?.tillCashRefundedMinor).toBe(500);
   });
 
   it('j1: drops a rejected cash refund but keeps a partial cash refund', async () => {

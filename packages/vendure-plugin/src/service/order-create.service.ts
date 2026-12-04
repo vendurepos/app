@@ -24,6 +24,7 @@ import {
   TALLY_NO_TAX_CATEGORY, TALLY_CASH_ROUNDING_SKU, TALLY_ROUNDING_SKU, TALLY_STRIPE_TERMINAL_HANDLER_CODE, TAX_EXEMPT_SUPPORT, WALK_IN_EMAIL, SHOP_CANCEL_REASON,
 } from './constants';
 import { cashRoundingPayloadErrors, cashRoundingRefusal, cashRoundingSum, cashRoundingUnexplained, withoutCashRounding } from './cash-rounding';
+import { isMarkedFailed } from './channel-refunds';
 import { classify } from './classification';
 import { bridgeBoundMinor, rateToleranceMinor } from './bridge-bound';
 import {
@@ -337,6 +338,11 @@ export class OrderCreateService {
       const row = await ledger.findOne({ where: { id: commandId }, lock: { mode: 'pessimistic_write' } });
       if (row?.status !== 'needs_admin') throw new Error(`Command ${commandId} does not need an admin`);
       const stored = row.result as unknown as OrderCreateResult;
+      if (resolution === 'rejected') {
+        // #711: Take refund.service's order lock before stock, as a till refund does, so a racing refund is counted or refused not_till_order.
+        await this.connection.getRepository(txCtx, Order).createQueryBuilder('order').setLock('for_no_key_update')
+          .where('order.id = :id', { id: this.decodeId(stored.serverRefs!.orderId) }).getOne();
+      }
       // Either resolution takes back the top-up the failed take-back left, exactly where it was made
       // (the admin's channel may have another default location), in the resolution's transaction.
       if (row.topUps?.length) await this.lockStock(txCtx, [...new Set(row.topUps.map(topUp => topUp.variantId))]);
@@ -361,7 +367,7 @@ export class OrderCreateService {
         // #711: count the cash already refunded at any till before cancelling payments.
         for (const payment of allPayments) {
           for (const refund of payment.refunds) {
-            if (refund.metadata?.tallyMethod === 'cash' && refund.state !== 'Failed') tillCashRefundedMinor += refund.total;
+            if (refund.metadata?.tallyMethod === 'cash' && (refund.state !== 'Failed' || isMarkedFailed(refund))) tillCashRefundedMinor += refund.total;
           }
         }
         const payments = allPayments.filter(payment => payment.metadata?.tender);
