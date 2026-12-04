@@ -912,7 +912,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     }
   });
 
-  it('(c44) leaves a rejection unchanged when the card is still uncaptured', async () => {
+  it('(c44) names the uncaptured card as held in the rejection', async () => {
     const leg = card(), variantId = variantIds.mug[0];
     try {
       await adminClient.query(setVariantEnabled, { id: variantId, enabled: false });
