@@ -374,13 +374,9 @@ describe('#62 finding 4: Vendure fulfilment and cancellation writes racing a POS
     }));
   });
 
-  // Accepted (Front desk ruling (a), 2026-09-30; ADR 0002): Vendure 3.7.3's addFulfillmentToOrder takes lines from several
-  // orders in one transaction, and createSalesForOrder calls the strategy line by line (stock-movement.service.js:165), so
-  // the lock, sorted within one order, is taken order by order. O1 is [A x2], O2 is [B x2]; a fulfilment of [O1.A, O2.B]
-  // locks A then B, one of [O2.B, O1.A] locks B then A, and through the crossing barrier they deadlock. Postgres aborts
-  // exactly one (40P01); Vendure's own retry misses it (it matches code 'deadlock_detected', transaction-wrapper.js:106),
-  // so the caller retries, and the retry succeeds. No stock update is lost.
-  it('multi-order deadlock: fulfilments [O1.A, O2.B] and [O2.B, O1.A] together, one aborts 40P01, its retry succeeds, stock exact', async () => {
+  // Before #720 these fulfilments took locks in opposite orders, so one aborted with 40P01 (desk ruling (a), 2026-09-30).
+  // Both now lock O1 then O2 before any stock. The second waits on the orders, so the crossing barrier's hold times out.
+  it('multi-order fulfilments [O1.A, O2.B] and [O2.B, O1.A] together both succeed, queued on the orders, stock exact (#720)', async () => {
     const [a, b] = [variantIds.print[0], variantIds.beans[0]];
     const [aId, bId] = [serviceIds.print[0], serviceIds.beans[0]];
     await setOnHand(1000, a);
@@ -410,42 +406,36 @@ describe('#62 finding 4: Vendure fulfilment and cancellation writes racing a POS
     // Pending, not Shipped: the Sales are written on Created -> Pending, and Vendure 3.7.3 cannot ship a multi-order
     // fulfilment at all (default-fulfillment-process.js:98 runs each order's transitionToState, a savepoint, concurrently on
     // one query runner: "savepoint typeorm_3 does not exist"). Each fulfilment sells one A and one B: -2 on each.
-    expect(report).toMatchObject({ aborted: [expect.stringMatching(/^(AB|BA)$/)], errors: ['deadlock detected'],
+    expect(report).toMatchObject({ aborted: [], errors: [],
       states: ['Pending', 'Pending'], a: { onHand: -2, allocated: -2 }, b: { onHand: -2, allocated: -2 } });
     expect(report.ledger.a.movements).toEqual(report.ledger.a.level);
     expect(report.ledger.b.movements).toEqual(report.ledger.b.level);
   });
 
   describe('#715 lock order', () => {
-    it('#715 an admin cancel waits for the order lock before it locks stock', async () => {
-      const order = await settledShopOrder();
-      const orderId = decode(order.orderId);
+    async function heldOrderRace(orderId: string, act: () => Promise<{ state?: string; errorCode?: string; message?: string }>): Promise<string> {
       const runner = connection.rawConnection.createQueryRunner();
       await runner.connect();
       try {
         await runner.startTransaction();
-        await runner.query('SELECT id FROM "order" WHERE id = $1 FOR NO KEY UPDATE', [orderId]);
-        const cancel = cancelOrder(order.orderId);
-        let stockLocked = false;
-        try {
-          const start = performance.now();
-          let waiters = 0;
-          while (performance.now() - start < 5_000) {
-            const [{ n }] = await connection.rawConnection.query(`SELECT count(*)::int AS n
-              FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-              WHERE NOT l.granted AND a.pid <> pg_backend_pid() AND a.datname = current_database()`);
-            waiters = n;
-            if (waiters >= 1) break;
-            await new Promise(resolve => setTimeout(resolve, 50));
-          }
-          expect(waiters).toBeGreaterThanOrEqual(1);
-          await expect(runner.query('SELECT id FROM stock_level WHERE "productVariantId" = $1 FOR UPDATE NOWAIT', [mugId]))
-            .resolves.not.toHaveLength(0);
-          stockLocked = true;
-        } finally {
-          if (stockLocked) await runner.commitTransaction();
+        await runner.query('SELECT id FROM "order" WHERE id = $1 FOR NO KEY UPDATE', [decode(orderId)]);
+        const acting = act().then(outcome, (error: Error) => `error: ${error.message}`);
+        const start = performance.now();
+        let waiters = 0;
+        while (performance.now() - start < 5_000) {
+          const [{ n }] = await connection.rawConnection.query(`SELECT count(*)::int AS n
+            FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+            WHERE NOT l.granted AND a.pid <> pg_backend_pid() AND a.datname = current_database()
+              AND l.locktype IN ('transactionid', 'tuple')`);
+          waiters = n;
+          if (waiters >= 1) break;
+          await new Promise(resolve => setTimeout(resolve, 50));
         }
-        expect(outcome(await cancel)).toBe('Cancelled');
+        expect(waiters).toBeGreaterThanOrEqual(1);
+        await expect(runner.query('SELECT id FROM stock_level WHERE "productVariantId" = $1 FOR UPDATE NOWAIT', [mugId]))
+          .resolves.not.toHaveLength(0);
+        await runner.commitTransaction();
+        return await acting;
       } finally {
         try {
           if (runner.isTransactionActive) await runner.rollbackTransaction();
@@ -453,6 +443,27 @@ describe('#62 finding 4: Vendure fulfilment and cancellation writes racing a POS
           await runner.release();
         }
       }
+    }
+
+    it('#715 an admin cancel waits for the order lock before it locks stock', async () => {
+      const order = await settledShopOrder();
+      expect(await heldOrderRace(order.orderId, () => cancelOrder(order.orderId))).toBe('Cancelled');
+    });
+
+    it('#720 a fulfilment of two orders waits for the second order before it locks stock', async () => {
+      await setOnHand(1000);
+      const [first, second] = [await settledShopOrder(), await settledShopOrder()];
+      expect(Number(decode(second.orderId))).toBeGreaterThan(Number(decode(first.orderId)));
+      expect(await heldOrderRace(second.orderId, () => fulfil(first.lineId, second.lineId))).toBe('Pending');
+    });
+
+    it('#720 cancelling a fulfilment of two orders waits for the second order before it locks stock', async () => {
+      await setOnHand(1000);
+      const [first, second] = [await settledShopOrder(), await settledShopOrder()];
+      expect(Number(decode(second.orderId))).toBeGreaterThan(Number(decode(first.orderId)));
+      const fulfilment = await fulfil(first.lineId, second.lineId);
+      expect(outcome(fulfilment)).toBe('Pending');
+      expect(await heldOrderRace(second.orderId, () => transitionFulfillment(fulfilment.id, 'Cancelled'))).toBe('Cancelled');
     });
   });
 });
