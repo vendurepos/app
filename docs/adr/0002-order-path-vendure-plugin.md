@@ -750,19 +750,40 @@ it proves each of these with a test:
    orders (`order.service.js:1398`, `order-utils.js:114`) and sells them line
    by line (`order.service.js:1426`, `default-fulfillment-process.js:85`,
    `stock-movement.service.js:165`), and cancelling that fulfillment does the
-   same (`default-fulfillment-process.js:81`, `:82`). The sort is per order
-   (`lockOrderStock` in `strategies.ts`), so two such fulfillments, or one and
-   a POS sale, can lock out of a global order and deadlock. **Accepted**
+   same (`default-fulfillment-process.js:81`, `:82`). The stock sort is per
+   order (`lockOrderStock` in `strategies.ts`), so such a fulfillment and a
+   POS sale can lock stock out of a global order and deadlock. **Accepted**
    (Front desk ruling (a), 2026-09-30): Postgres aborts exactly one side with
    40P01, its retry succeeds, and no stock update is lost. A POS sale answers
    it as a transient `deadlock` and the till retries; the admin mutation
    fails with "deadlock detected" and the admin retries, because Vendure's own
    `@Transaction` retry matches only the code `deadlock_detected`
-   (`transaction-wrapper.js:106`), never 40P01. `test/stock-fulfilment-race.e2e.ts`,
-   "multi-order deadlock: fulfilments [O1.A, O2.B] and [O2.B, O1.A] together,
-   one aborts 40P01, its retry succeeds, stock exact", forces the inversion
-   and pins that outcome against the `stock_movement` ledger. It stops at
-   `Pending`, where the Sales are written: Vendure 3.7.3 cannot ship a
+   (`transaction-wrapper.js:106`), never 40P01.
+
+   *Amended 2026-12-04 (#720).* Two such fulfillments listing the orders in
+   opposite order deadlocked the same way, and since #715, which makes every
+   Vendure stock write lock its order first, so could one such fulfillment
+   and a till refund on a later order. The plugin's `tallyFulfillmentProcess`
+   (`strategies.ts`) now locks every order of the fulfillment, sorted by id,
+   `FOR NO KEY UPDATE`, at the start of `Created → Pending` and of
+   `→ Cancelled`. Those are the transitions whose `onTransitionEnd` writes
+   stock (`fulfillment.service.js:137`, `fulfillment-state-machine.js:59`).
+   Every other locker takes a single order, so two such fulfillments now
+   queue on the orders, and a till refund can no longer meet one that holds
+   an earlier order's stock while it waits on the refund's order. The POS
+   sale pairing above is unchanged: a POS sale locks stock first, on an
+   order no other transaction can wait on, so locking orders cannot order
+   it.
+
+   `test/stock-fulfilment-race.e2e.ts` covers both:
+   - "multi-order fulfilments [O1.A, O2.B] and [O2.B, O1.A] together both
+     succeed, queued on the orders, stock exact (#720)" forces the old
+     inversion and pins that both succeed against the `stock_movement`
+     ledger;
+   - the two `#720` held-order tests prove each transition takes the orders
+     before any stock.
+
+   The race test stops at `Pending`, where the Sales are written: Vendure 3.7.3 cannot ship a
    multi-order fulfillment at all, since it transitions each order
    concurrently on one query runner (`default-fulfillment-process.js:98`,
    `order.service.js:1030`: "savepoint typeorm_3 does not exist"; reported to
