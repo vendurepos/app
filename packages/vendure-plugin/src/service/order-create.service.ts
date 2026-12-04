@@ -349,6 +349,9 @@ export class OrderCreateService {
           const cancelledPayment = await this.payments.cancelPayment(txCtx, payment.id);
           if (isGraphQlErrorResult(cancelledPayment) || cancelledPayment.state !== 'Cancelled') {
             if (isTallyStripePayment(payment)) {
+              if (!isGraphQlErrorResult(cancelledPayment) && cancelledPayment.errorMessage?.startsWith('cancel_refused:')) {
+                throw refuse(`payment ${payment.id} was captured by Stripe Terminal (PaymentIntent ${payment.transactionId}); settle payment ${payment.id}, refund it in full from the order, then reject again`);
+              }
               const reason = !isGraphQlErrorResult(cancelledPayment) && cancelledPayment.errorMessage ? ` (${cancelledPayment.errorMessage})` : '';
               throw refuse(`payment ${payment.id} cannot be cancelled: the card hold on PaymentIntent ${payment.transactionId} was not released${reason}; reject again, or cancel it in Stripe`);
             }

@@ -1094,4 +1094,41 @@ describe('order.create on Stripe Terminal tenders', () => {
       await enable(true);
     }
   });
+
+  it('(r9) advises settle then refund for a held card that Stripe already captured', async () => {
+    const leg = card(), command = sale(leg);
+    try {
+      makeCaptureUncertain();
+      const result = await post(command);
+      expect(result.status).toBe('applied');
+      const [payment] = (await orderOf(result)).payments;
+      await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+      fake.cancelPaymentIntent.mockImplementationOnce(async id => {
+        Object.assign(intents.get(id)!, { status: 'succeeded', amount_received: leg.amountMinor, amount_capturable: 0 });
+        throw new StripeRequestError('already captured', 400, 'payment_intent_unexpected_state', false);
+      });
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      const rejection = server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note');
+      await expect(rejection).rejects.toThrow(`payment ${payment.id} was captured by Stripe Terminal (PaymentIntent ${payment.transactionId}); settle payment ${payment.id}, refund it in full from the order, then reject again`);
+      await expect(rejection).rejects.not.toThrow('cancel it in Stripe');
+      expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Authorized' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+
+      const { settlePayment } = await adminClient.query(parse('mutation Settle($id: ID!) { settlePayment(id: $id) { ... on Payment { state } } }'),
+        { id: environment.encode(payment.id) });
+      expect(settlePayment).toEqual({ state: 'Settled' });
+      fake.listRefunds.mockResolvedValueOnce({ object: 'list', data: [], has_more: false });
+      fake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_full', status: 'succeeded', payment_intent: payment.transactionId, amount: payment.amount });
+      const { refundOrder } = await adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
+        refundOrder(input: $input) { ... on Refund { state } ... on ErrorResult { errorCode message } }
+      }`), { input: { paymentId: environment.encode(payment.id), amount: payment.amount, shipping: 0, adjustment: 0, reason: 'Back office' } });
+      expect(refundOrder).toEqual({ state: 'Settled' });
+      await server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note');
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Settled' }] });
+    } finally {
+      fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset();
+      fake.listRefunds.mockReset(); fake.createRefund.mockReset();
+    }
+  });
 });
