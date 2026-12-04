@@ -313,23 +313,45 @@ export class OrderCreateService {
           }
           pluginBug(`Order ${orderId} of ${commandId} is missing`);
         }
-        // 3.2a: every Settled payment the Tally handler created (it always writes metadata.tender), whatever its method is now.
         const tally = await this.tenderMethods.tallyMethods(txCtx);
-        for (const payment of await this.orders.getOrderPayments(txCtx, orderId)) {
-          if (!payment.metadata?.tender || payment.state !== 'Settled') continue;
+        const payments = (await this.orders.getOrderPayments(txCtx, orderId)).filter(payment => payment.metadata?.tender);
+        const stripe = payments.some(isTallyStripePayment) ? await this.tenderMethods.stripeTerminalMethods(txCtx) : undefined;
+        const blockers: string[] = [];
+        const toCancel: Payment[] = [];
+        for (const payment of payments) {
+          const marked = isTallyStripePayment(payment);
+          if (marked && payment.state === 'Settled') {
+            const covered = payment.refunds.filter(refund => refund.state === 'Settled' || (refund.state === 'Pending' && refund.transactionId))
+              .reduce((sum, refund) => sum + refund.total, 0);
+            if (covered < payment.amount) blockers.push(`payment ${payment.id} was captured by Stripe Terminal (PaymentIntent ${payment.transactionId}, ${payment.amount}); refund payment ${payment.id} in full from the order first, then reject again`);
+            continue;
+          }
+          if (payment.state !== (marked ? 'Authorized' : 'Settled')) continue;
+          const methods = marked ? stripe! : tally;
+          const label = marked ? 'Stripe Terminal' : 'Tally POS';
           // 3.2a-2 review: Vendure cancels a Payment only under the one enabled method with its code.
-          const held = !isTallyStripePayment(payment) && this.tenderMethods.heldBy(tally, payment.method);
+          const held = this.tenderMethods.heldBy(methods, payment.method);
           if (held) {
             const other = handlerLabel(held);
-            throw refuse(`payment ${payment.id} cannot be cancelled: its method ${payment.method} is the code of an enabled ${other} payment method in this channel, but this payment needs a Tally POS one; give that ${other} method another code, make sure an enabled Tally POS payment method has the code ${payment.method}, then reject again`);
+            blockers.push(`payment ${payment.id} cannot be cancelled: its method ${payment.method} is the code of an enabled ${other} payment method in this channel, but this payment needs a ${label} one; give that ${other} method another code, make sure an enabled ${label} payment method has the code ${payment.method}, then reject again`);
+            continue;
           }
-          const unusable = this.tenderMethods.unusable(tally, payment.method);
-          if (unusable) throw refuse(`payment ${payment.id} cannot be cancelled: its method ${payment.method} ${{
+          const unusable = this.tenderMethods.unusable(methods, payment.method);
+          if (unusable) blockers.push(`payment ${payment.id} cannot be cancelled: its method ${payment.method} ${{
             disabled: 'is disabled; enable it and reject again',
             duplicate_code: 'shares its code with another payment method; give one a unique code and reject again',
-            unknown: `no longer exists in this channel; add a Tally POS payment method with code ${payment.method}, then reject again` }[unusable]}`);
+            unknown: marked ? `no longer exists as a Stripe Terminal payment method in this channel; this payment was taken by Stripe Terminal, so give a Stripe Terminal payment method the code ${payment.method}, then reject again`
+              : `no longer exists in this channel; add a Tally POS payment method with code ${payment.method}, then reject again` }[unusable]}`);
+          else toCancel.push(payment);
+        }
+        if (blockers.length) throw refuse(blockers.join('; '));
+        for (const payment of toCancel) {
           const cancelledPayment = await this.payments.cancelPayment(txCtx, payment.id);
           if (isGraphQlErrorResult(cancelledPayment) || cancelledPayment.state !== 'Cancelled') {
+            if (isTallyStripePayment(payment)) {
+              const reason = !isGraphQlErrorResult(cancelledPayment) && cancelledPayment.errorMessage ? ` (${cancelledPayment.errorMessage})` : '';
+              throw refuse(`payment ${payment.id} cannot be cancelled: the card hold on PaymentIntent ${payment.transactionId} was not released${reason}; reject again, or cancel it in Stripe`);
+            }
             throw refuse(`payment ${payment.id} cannot be cancelled`);
           }
         }
