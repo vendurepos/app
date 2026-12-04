@@ -395,6 +395,7 @@ export class OrderCreateService {
           } else toCancel.push(payment);
         }
         if (blockers.length) throw refuse(blockers.join('; '));
+        toCancel.sort((left, right) => Number(right.state === 'Error') - Number(left.state === 'Error'));
         for (const payment of toCancel) {
           const cancelledPayment = await this.payments.cancelPayment(txCtx, payment.id);
           if (isGraphQlErrorResult(cancelledPayment) || cancelledPayment.state !== 'Cancelled') {

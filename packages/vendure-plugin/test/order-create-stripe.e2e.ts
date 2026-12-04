@@ -1330,4 +1330,32 @@ describe('order.create on Stripe Terminal tenders', () => {
       await expect(reject()).rejects.toThrow(new Error(`Command ${command.id} is not rejected: payment ${id}: the card was charged ${leg.amountMinor + 100} on PaymentIntent ${leg.reference}; refund it in Stripe, then reject again`));
     } finally { read.mockRestore(); fake.listRefunds.mockReset(); }
   });
+
+  it('(e12) retries the Error hold before releasing the Authorized hold', async () => {
+    const a = card(400), b = card(600);
+    try {
+      makeCaptureUncertain();
+      makeCaptureUncertain();
+      const { result, command, reject } = await adminSale(a, b);
+      expect((await orderOf(result)).payments.map(payment => payment.state)).toEqual(['Authorized', 'Authorized']);
+      for (const leg of [a, b]) expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+      await errorLeg(a, 'release_failed');
+      fake.cancelPaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 400, 'payment_intent_unexpected_state', false));
+      const rejection = reject();
+      await expect(rejection).rejects.toThrow('was not released');
+      await expect(rejection).rejects.toThrow(a.reference);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+      expect(fake.cancelPaymentIntent.mock.calls[0][0]).toBe(a.reference);
+      expect(intents.get(b.reference)?.status).toBe('requires_capture');
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+      const order = await orderOf(result);
+      expect(order.state).not.toBe('Cancelled');
+      expect(order.payments.map(payment => payment.state)).not.toContain('Cancelled');
+
+      await reject();
+      for (const leg of [a, b]) expect(intents.get(leg.reference)?.status).toBe('canceled');
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+      expect((await orderOf(result)).state).toBe('Cancelled');
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset(); }
+  });
 });
