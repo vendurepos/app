@@ -5,6 +5,7 @@
 ### Added
 
 - `/tally/v1/info` lists each usable Stripe Terminal method in `paymentMethods`, after the Tally methods, as a card tender with `capture: { mode: 'server', provider: 'stripe_terminal', hardware: { discovery: 'server', readers: [], … } }` (VP-3c). `/info` never calls Stripe. A till older than VendurePOS app#689 shows such an entry as a manual card tile, and a sale on it is declined `payment_unverified`; if only Stripe Terminal methods are listed, the till also loses its default cash and card tiles because the list is no longer empty; update the till before enabling a Stripe Terminal method.
+- An admin's rejection (`TALLY_ADMIN_REJECTED`) now carries `error.data.tillCashRefundedMinor`: the cash already refunded on the sale at any till when it was rejected (#711). A till uses it to show the cash to hand back, including refunds made on another till. Rejections stored before this version do not carry it.
 
 ### Fixed
 
