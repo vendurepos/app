@@ -4,6 +4,7 @@ import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import { PluginBugError } from '../src/service/errors';
 import { TEST_HOOKS_ENV, type OrderCreateResult } from '../src/service/order-create.service';
 import type { TenderPayment } from '../src/service/payment-methods.service';
 import { isTallyStripePayment } from '../src/service/stripe-marker';
@@ -186,6 +187,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     const second = sale(leg);
     const result = await post(second);
     expect(result).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified' } });
+    expect(result.error!.data?.stripeLegs).toBeUndefined();
     expect(await stored(second.id)).toMatchObject({ status: 'rejected' });
     expect(await post(second)).toEqual(result);
     expect(fake.capturePaymentIntent).toHaveBeenCalledTimes(1);
@@ -805,6 +807,119 @@ describe('order.create on Stripe Terminal tenders', () => {
       const report = await till.report(version);
       expect(report.orders).toMatchObject({ count: 1, salesMinor: total });
       expect(report).toMatchObject({ notPaid: { orderCount: 0 }, unsettled: { orderCount: 0 } });
+    }
+  });
+
+  const setVariantEnabled = parse(`mutation Enable($id: ID!, $enabled: Boolean!) {
+    updateProductVariants(input: [{ id: $id, enabled: $enabled }]) { id enabled }
+  }`);
+
+  it('(c40) stores the captured leg on a refused resend and replays it without checking Stripe', async () => {
+    const leg = card(), command = sale(leg), recipe = server.app.get(OrderCreateService);
+    recipe.testHooks.afterCaptures = async id => {
+      if (id !== command.id) return;
+      delete recipe.testHooks.afterCaptures;
+      throw new Error('late failure');
+    };
+    vi.stubEnv(TEST_HOOKS_ENV, '1');
+    let result: OrderCreateResult;
+    try {
+      await transient(command);
+      expect(intents.get(leg.reference)?.status).toBe('succeeded');
+      await adminClient.query(setVariantEnabled, { id: variantIds.mug[0], enabled: false });
+      result = await post(command);
+      expect(result).toMatchObject({ status: 'rejected', error: { code: 'unknown_variant' } });
+      expect(result.error!.data?.stripeLegs).toEqual([{ path: 'payments[0]', clientPaymentId: leg.clientPaymentId,
+        paymentIntentId: leg.reference, amountMinor: leg.amountMinor, state: 'captured' }]);
+      expect(result.error!.message).toContain('was captured and is on no order');
+      expect((await stored(command.id))?.result).toEqual(result);
+    } finally {
+      delete recipe.testHooks.afterCaptures;
+      vi.unstubAllEnvs();
+      await adminClient.query(setVariantEnabled, { id: variantIds.mug[0], enabled: true });
+    }
+    fake.retrievePaymentIntent.mockClear();
+    expect(await post(command)).toEqual(result);
+    expect(fake.retrievePaymentIntent).not.toHaveBeenCalled();
+    expect(fake.capturePaymentIntent).toHaveBeenCalledTimes(1);
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(c41) names only the captured leg when a released second card refuses the resend', async () => {
+    const first = card(400), second = card(600), command = sale(first, second), recipe = server.app.get(OrderCreateService);
+    fake.capturePaymentIntent.mockImplementationOnce(fake.capturePaymentIntent.getMockImplementation()!)
+      .mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
+    recipe.testHooks.afterCaptures = async id => {
+      if (id !== command.id) return;
+      delete recipe.testHooks.afterCaptures;
+      throw new Error('late failure');
+    };
+    vi.stubEnv(TEST_HOOKS_ENV, '1');
+    try {
+      await transient(command);
+      expect(intents.get(first.reference)?.status).toBe('succeeded');
+      expect(intents.get(second.reference)?.status).toBe('canceled');
+      const result = await post(command);
+      expect(result).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified', data: { path: 'payments[1]' } } });
+      expect(result.error!.data?.stripeLegs).toEqual([{ path: 'payments[0]', clientPaymentId: first.clientPaymentId,
+        paymentIntentId: first.reference, amountMinor: first.amountMinor, state: 'captured' }]);
+    } finally {
+      delete recipe.testHooks.afterCaptures;
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('(c42) names only the card and its applied amount when Stripe cannot check it', async () => {
+    const leg = card(650), command = sale(cash(350), { ...leg, amountMinor: 1000 }), recipe = server.app.get(OrderCreateService);
+    recipe.testHooks.afterCaptures = async id => {
+      if (id !== command.id) return;
+      delete recipe.testHooks.afterCaptures;
+      throw new Error('late failure');
+    };
+    vi.stubEnv(TEST_HOOKS_ENV, '1');
+    try {
+      await transient(command);
+      expect(intents.get(leg.reference)?.status).toBe('succeeded');
+      await adminClient.query(setVariantEnabled, { id: variantIds.mug[0], enabled: false });
+      fake.retrievePaymentIntent.mockRejectedValueOnce(uncertain());
+      const result = await post(command);
+      expect(result).toMatchObject({ status: 'rejected', error: { code: 'unknown_variant' } });
+      expect(result.error!.data?.stripeLegs).toEqual([{ path: 'payments[1]', clientPaymentId: leg.clientPaymentId,
+        paymentIntentId: leg.reference, amountMinor: 650, state: 'unverified' }]);
+      expect(result.error!.message).toContain('could not be checked at Stripe');
+    } finally {
+      delete recipe.testHooks.afterCaptures;
+      vi.unstubAllEnvs();
+      await adminClient.query(setVariantEnabled, { id: variantIds.mug[0], enabled: true });
+    }
+  });
+
+  it('(c43) stores the captured leg with a pre-write internal error', async () => {
+    const leg = card(), command = sale(leg), recipe = server.app.get(OrderCreateService);
+    Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_received: leg.amountMinor, amount_capturable: 0 });
+    recipe.testHooks.beforeFirstWrite = async id => { if (id === command.id) throw new PluginBugError('bug'); };
+    vi.stubEnv(TEST_HOOKS_ENV, '1');
+    try {
+      const result = await post(command);
+      expect(result).toMatchObject({ status: 'rejected', error: { code: 'internal_error', data: { correlationId: expect.any(String) } } });
+      expect(result.error!.data?.stripeLegs).toEqual([{ path: 'payments[0]', clientPaymentId: leg.clientPaymentId,
+        paymentIntentId: leg.reference, amountMinor: leg.amountMinor, state: 'captured' }]);
+      expect((await stored(command.id))?.result).toEqual(result);
+    } finally {
+      delete recipe.testHooks.beforeFirstWrite;
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('(c44) leaves a rejection unchanged when the card is still uncaptured', async () => {
+    const leg = card(), variantId = variantIds.mug[0];
+    try {
+      await adminClient.query(setVariantEnabled, { id: variantId, enabled: false });
+      const result = await post(sale(leg));
+      expect(result).toMatchObject({ status: 'rejected', error: { code: 'unknown_variant', message: `Variant ${variantId} is missing or disabled` } });
+      expect(result.error!.data?.stripeLegs).toBeUndefined();
+    } finally {
+      await adminClient.query(setVariantEnabled, { id: variantId, enabled: true });
     }
   });
 });
