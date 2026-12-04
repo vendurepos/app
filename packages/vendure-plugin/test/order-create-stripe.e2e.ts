@@ -1405,4 +1405,19 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset(); }
   });
+
+  it('(e15) still releases a release_failed payment whose PaymentIntent was cancelled in Stripe', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const { result, command, reject } = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      Object.assign(intents.get(pi)!, { status: 'canceled', amount_capturable: 0 });
+      await reject();
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, `tally-cancel-${pi}-${id}`);
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Cancelled' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
 });
