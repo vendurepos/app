@@ -64,6 +64,7 @@ test('the order sheet shows the cash to hand back, offers no Retry, and Mark han
   const orderTotal = /^Order .+ · (.+) — /;
   const summary = await row.getByText(orderTotal).innerText();
   const money = summary.match(orderTotal)![1];
+  expect(money).toMatch(/\d+\.\d{2}/);
   await row.getByTestId(`store-health-attention-open-${orderId}`).click();
 
   const banner = page.getByTestId('order-sheet-refused');
@@ -71,12 +72,18 @@ test('the order sheet shows the cash to hand back, offers no Retry, and Mark han
   await expect(banner).toBeVisible();
   await expect(page.getByTestId('order-sheet-send-again')).toHaveCount(0);
   await expect(page.getByTestId('order-sheet-send-without-address')).toHaveCount(0);
+  await expect(page.getByTestId('order-sheet-reopen')).toHaveCount(0);
   await page.getByTestId('order-sheet-handled').click();
   await expect(page.getByTestId('order-sheet')).toHaveCount(0);
-  // The header's orders-rejected badge still counts a handled refusal on TallyUI 6.9.0 (OutboxState.rejected); #712 asserts it once TallyUI leaves it out.
+  // TallyUI 6.9.0's OutboxState.rejected still counts a handled refusal, so the header's orders-rejected badge and the nav rail's count stay; #712 asserts both once TallyUI leaves it out.
 
   await page.getByTestId('store-health-open').click();
   await expect(page.getByTestId('store-health-panel')).toBeVisible();
   await expect(row).toHaveCount(0);
+  const checkNow = page.getByTestId('store-health-check-now');
+  await checkNow.click();
+  await expect(checkNow).toHaveText('Check everything now');
+  await expect(checkNow).toBeEnabled();
+  await expect(page.getByTestId('store-health-waiting')).toHaveText('0');
   expect(sent.filter(sale => sale.payload.clientOrderId === orderId)).toHaveLength(1);
 });
