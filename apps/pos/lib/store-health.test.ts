@@ -212,6 +212,23 @@ describe('#707 admin-rejected sale', () => {
     expect(attentionReason(sale, undefined, refunds)).toBe(reason + (money ? `. Cash to hand back: ${money}` : ''));
   });
 
+  it.each([
+    ['s1 cross-till refund', [cash], [refund({ cash: 300 })], 500, 500, '$5.00'],
+    ['s2 store reports zero', [cash], [refund({ cash: 300 })], 0, 1000, '$10.00'],
+    ['s3 fully refunded', [cash], [], 1000, 0, ''],
+    ['s4 split tender, refund exceeds cash taken', [{ ...cash, amountMinor: 600 }, { ...card, amountMinor: 400 }], [refund({ cash: 200, card: 400 })], 1000, 0, ''],
+    ['s5 older plugin', [cash], [refund({ cash: 300 })], undefined, 700, '$7.00'],
+    ...['500', -1, 1.5, NaN, null, Number.MAX_SAFE_INTEGER + 1].map(value =>
+      [`s6 malformed store count: ${value}`, [cash], [refund({ cash: 300 })], value, 700, '$7.00'] as const),
+    ['s7 card only', [card], [], 400, 0, ''],
+    ['s8 store-held cash', [{ ...cash, id: 'earlier', storePaymentId: 'previous', amountMinor: 500 }, { ...cash, amountMinor: 500 }], [], 200, 300, '$3.00'],
+  ] as const)('%s', (_, payments, refunds, value, amount, money) => {
+    const sale = { ...order, payments: [...payments], error: value === undefined ? order.error
+      : { ...order.error!, data: { ...order.error!.data, tillCashRefundedMinor: value } } };
+    expect(cashToHandBackMinor(sale, refunds)).toBe(amount);
+    expect(attentionReason(sale, undefined, refunds)).toBe(reason + (money ? `. Cash to hand back: ${money}` : ''));
+  });
+
   it('keeps the plain platform_error reason and owes no cash', () => {
     const sale = { ...order, error: { code: 'platform_error', message: 'note' } }, refunds = [refund({ cash: 300 })];
     expect(cashToHandBackMinor(sale, refunds)).toBe(0);

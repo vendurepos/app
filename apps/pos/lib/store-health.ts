@@ -88,8 +88,11 @@ export function adminRejected(order: Pick<PosOrder, 'syncStatus' | 'error'>): bo
 export function cashToHandBackMinor(order: PosOrder, refunds: readonly PosRefund[]): number {
   if (!adminRejected(order)) return 0;
   const taken = tillPayments(order.payments).filter(payment => payment.method === 'cash').reduce((sum, payment) => sum + payment.amountMinor, 0);
-  const returned = refunds.filter(refund => refund.status === 'applied' && refund.envelope.payload.clientOrderId === order.id)
-    .reduce((sum, refund) => sum + (refund.result?.byMethod?.cash ?? 0), 0);
+  const storeReturned = order.error?.data?.tillCashRefundedMinor;
+  // #711: the store's count covers every till's cash refunds; a rejection from an older plugin has none, so this till's own applied refunds stand in.
+  const returned = typeof storeReturned === 'number' && Number.isSafeInteger(storeReturned) && storeReturned >= 0 ? storeReturned
+    : refunds.filter(refund => refund.status === 'applied' && refund.envelope.payload.clientOrderId === order.id)
+      .reduce((sum, refund) => sum + (refund.result?.byMethod?.cash ?? 0), 0);
   return Math.max(0, taken - returned);
 }
 
