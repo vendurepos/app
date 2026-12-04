@@ -1358,4 +1358,51 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect((await orderOf(result)).state).toBe('Cancelled');
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset(); }
   });
+
+  it('(e13) releases an Error payment moved there by hand while its hold is live', async () => {
+    const leg = card();
+    try {
+      makeCaptureUncertain();
+      const { result, command, reject } = await adminSale(leg);
+      const { id, state } = (await orderOf(result)).payments[0];
+      expect(state).toBe('Authorized');
+      const { transitionPaymentToState } = await adminClient.query(parse('mutation T($id: ID!) { transitionPaymentToState(id: $id, state: "Error") { ... on Payment { state metadata } ... on ErrorResult { message } } }'),
+        { id: environment.encode(id) });
+      expect(transitionPaymentToState.state).toBe('Error');
+      expect(transitionPaymentToState.metadata.stripeHold).toBeUndefined();
+      expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+      await reject();
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(leg.reference, `tally-cancel-${leg.reference}-${id}`);
+      expect(intents.get(leg.reference)?.status).toBe('canceled');
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Cancelled' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e14) refuses when the hand-moved Error hold cannot be released, then releases it on retry', async () => {
+    const leg = card();
+    try {
+      makeCaptureUncertain();
+      const { result, command, reject } = await adminSale(leg);
+      const { id, state } = (await orderOf(result)).payments[0];
+      expect(state).toBe('Authorized');
+      const { transitionPaymentToState } = await adminClient.query(parse('mutation T($id: ID!) { transitionPaymentToState(id: $id, state: "Error") { ... on Payment { state metadata } ... on ErrorResult { message } } }'),
+        { id: environment.encode(id) });
+      expect(transitionPaymentToState.state).toBe('Error');
+      expect(transitionPaymentToState.metadata.stripeHold).toBeUndefined();
+      expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+      fake.cancelPaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 400, 'payment_intent_unexpected_state', false));
+      const rejection = reject();
+      for (const text of ['was not released', 'cancel it in Stripe', leg.reference]) await expect(rejection).rejects.toThrow(text);
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+      const order = await orderOf(result);
+      expect(order.state).not.toBe('Cancelled');
+      expect(order.payments).toMatchObject([{ state: 'Error' }]);
+      expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+      await reject();
+      expect(intents.get(leg.reference)?.status).toBe('canceled');
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset(); }
+  });
 });
