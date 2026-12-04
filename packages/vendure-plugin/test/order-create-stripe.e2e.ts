@@ -439,6 +439,7 @@ describe('order.create on Stripe Terminal tenders', () => {
   });
 
   const singularNote = '1 sale is left out of these figures because its card payment was not captured or the capture is unconfirmed. The card may still have been charged: check the order in Stripe and in the Vendure dashboard.';
+  const notPaidNote = '1 sale is left out of these figures because its card payment was cancelled or its card hold was released. The card was not charged, so the sale is not fully paid: check the order in the Vendure dashboard.';
 
   function makeCaptureUncertain() {
     fake.capturePaymentIntent.mockImplementationOnce(async () => {
@@ -491,7 +492,8 @@ describe('order.create on Stripe Terminal tenders', () => {
     const report = await till.report();
     expect(report.orders).toMatchObject({ count: 0, salesMinor: 0 });
     expect(report.byMethod).toEqual([]);
-    expect(report.unsettled).toEqual({ orderCount: 1, salesMinor: total, note: singularNote });
+    expect(report.unsettled).toEqual({ orderCount: 1, salesMinor: total, receivedMinor: 300, received: [{ method: 'cash', amountMinor: 300 }], note: singularNote });
+    expect(report.notPaid).toEqual({ orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null });
     for (const key of ['cashiers', 'products', 'taxes', 'categories', 'brands', 'byHour', 'byDay']) {
       expect(report[key], key).toEqual([]);
     }
@@ -501,7 +503,9 @@ describe('order.create on Stripe Terminal tenders', () => {
   it('(c22) leaves a sale with a refused capture out the same way', async () => {
     const till = await reportTill(22), leg = card();
     fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
-    expect(await till.sell(leg)).toMatchObject({ warnings: [{ code: 'payment_capture_failed' }] });
+    const result = await till.sell(leg);
+    expect(result).toMatchObject({ warnings: [{ code: 'payment_capture_failed' }] });
+    expect((await orderOf(result)).payments).toMatchObject([{ state: 'Error', metadata: { stripeHold: 'released' } }]);
     const session = await till.session();
     expect(session.salesCount).toBe(1);
     expect(session.expected[leg.method] ?? 0).toBe(0);
@@ -509,7 +513,8 @@ describe('order.create on Stripe Terminal tenders', () => {
       const report = await till.report(version);
       expect(report.orders).toMatchObject({ count: 0, salesMinor: 0 });
       expect(report.byMethod).toEqual([]);
-      expect(report.unsettled).toEqual({ orderCount: 1, salesMinor: leg.amountMinor, note: singularNote });
+      expect(report.unsettled.orderCount).toBe(0);
+      expect(report.notPaid).toEqual({ orderCount: 1, salesMinor: leg.amountMinor, receivedMinor: 0, received: [], note: notPaidNote });
     }
   });
 
@@ -526,7 +531,8 @@ describe('order.create on Stripe Terminal tenders', () => {
     const report = await till.report();
     expect(report.orders).toMatchObject({ count: 1, salesMinor: leg.amountMinor });
     expect(report.byMethod).toMatchObject([{ method: leg.method, orderCount: 1, salesMinor: leg.amountMinor }]);
-    expect(report.unsettled).toEqual({ orderCount: 0, salesMinor: 0, note: null });
+    expect(report.unsettled).toEqual({ orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null });
+    expect(report.notPaid.orderCount).toBe(0);
   });
 
   it('(c24) counts a sale with a captured Stripe leg as before', async () => {
@@ -543,21 +549,27 @@ describe('order.create on Stripe Terminal tenders', () => {
       await till.sell(card());
     }
     expect((await first.report()).unsettled).toEqual({ orderCount: 2, salesMinor: 2 * sale().payload.totalMinor,
+      receivedMinor: 0, received: [],
       note: '2 sales are left out of these figures because their card payments were not captured or the capture is unconfirmed. A card may still have been charged: check the orders in Stripe and in the Vendure dashboard.' });
     expect((await first.report('v5', false)).unsettled.orderCount).toBe(3);
   });
 
-  it('(c27) keeps the unsettled line to the cashier a report asks for', async () => {
+  it('(c27) keeps the unsettled and notPaid lines to the cashier a report asks for', async () => {
     const till = await reportTill(27);
     for (const cashierRef of ['a', 'b', 'b']) {
       makeCaptureUncertain();
       await till.sellAs(cashierRef, card());
     }
+    fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
+    await till.sellAs('a', card());
     const report = await till.report('v5', true, 'a');
     expect(report.unsettled.orderCount).toBe(1);
     expect(report.orders.count).toBe(0);
     expect((await till.report('v5', true, 'b')).unsettled.orderCount).toBe(2);
     expect((await till.report()).unsettled.orderCount).toBe(3);
+    expect(report.notPaid.orderCount).toBe(1);
+    expect((await till.report('v5', true, 'b')).notPaid.orderCount).toBe(0);
+    expect((await till.report()).notPaid.orderCount).toBe(1);
   });
 
   it('(c28) keeps a cash entry that shares a clientPaymentId with an unsettled card leg', async () => {
@@ -567,5 +579,83 @@ describe('order.create on Stripe Terminal tenders', () => {
     const session = await till.session();
     expect(session.expected.cash).toBe(300);
     expect(session.expected[leg.method] ?? 0).toBe(0);
+  });
+
+  it('(c29) ties the settled legs of an excluded sale to the register', async () => {
+    const till = await reportTill(29), total = sale().payload.totalMinor, captured = card(300), pending = card(total - 400);
+    const capture = fake.capturePaymentIntent.getMockImplementation()!;
+    try {
+      fake.capturePaymentIntent.mockImplementation(async (id, amount, key) => {
+        if (id === pending.reference) throw uncertain();
+        return capture(id, amount, key);
+      });
+      await till.sell(cash(100), captured, pending);
+    } finally { fake.capturePaymentIntent.mockImplementation(capture); }
+    const { expected } = await till.session();
+    expect(expected).toEqual({ cash: 100, [captured.method]: 300 });
+    for (const version of ['v5', 'v1'] as const) {
+      const report = await till.report(version);
+      expect(report.orders.count).toBe(0);
+      expect(report.byMethod).toEqual([]);
+      expect(report.unsettled).toEqual({ orderCount: 1, salesMinor: total, receivedMinor: 400,
+        received: [{ method: 'cash', amountMinor: 100 }, { method: 'external', amountMinor: 300 }], note: singularNote });
+      const byMethod: Record<string, number> = {};
+      for (const { method, amountMinor } of report.unsettled.received) byMethod[method] = (byMethod[method] ?? 0) + amountMinor;
+      expect(byMethod).toEqual(expected);
+    }
+  });
+
+  it('(c30) keeps capture errors unsettled without a confirmed hold release', async () => {
+    const till = await reportTill(30), declined = new StripeRequestError('declined', 402, 'card_declined', false);
+    fake.capturePaymentIntent.mockRejectedValueOnce(declined);
+    fake.cancelPaymentIntent.mockRejectedValueOnce(new StripeRequestError('release failed', 500, undefined, false));
+    expect((await orderOf(await till.sell(card()))).payments).toMatchObject([{ state: 'Error', metadata: { stripeHold: 'release_failed' } }]);
+    fake.capturePaymentIntent.mockImplementationOnce(async id => {
+      intents.get(id)!.status = 'canceled';
+      throw declined;
+    });
+    const order = await orderOf(await till.sell(card()));
+    expect(order.payments).toMatchObject([{ state: 'Error' }]);
+    expect(order.payments[0].metadata).not.toHaveProperty('stripeHold');
+    const report = await till.report();
+    expect(report.unsettled.orderCount).toBe(2);
+    expect(report.notPaid.orderCount).toBe(0);
+  });
+
+  it('(c31) separates a cancelled card from an order with both released and uncertain legs', async () => {
+    const till = await reportTill(31), total = sale().payload.totalMinor, leg = card(total - 300);
+    makeCaptureUncertain();
+    const order = await orderOf(await till.sell(cash(300), leg));
+    const { cancelPayment } = await adminClient.query(parse('mutation Cancel($id: ID!) { cancelPayment(id: $id) { ... on Payment { state } } }'),
+      { id: environment.encode(order.payments.find(payment => payment.transactionId === leg.reference)!.id) });
+    expect(cancelPayment).toEqual({ state: 'Cancelled' });
+    const released = card(300), pending = card(total - 300), capture = fake.capturePaymentIntent.getMockImplementation()!;
+    try {
+      fake.capturePaymentIntent.mockImplementation(async (id, amount, key) => {
+        if (id === released.reference) throw new StripeRequestError('declined', 402, 'card_declined', false);
+        if (id === pending.reference) throw uncertain();
+        return capture(id, amount, key);
+      });
+      const mixed = await orderOf(await till.sell(released, pending));
+      expect(mixed.payments.find(payment => payment.transactionId === released.reference)).toMatchObject({ state: 'Error', metadata: { stripeHold: 'released' } });
+      expect(mixed.payments.find(payment => payment.transactionId === pending.reference)?.state).toBe('Authorized');
+    } finally { fake.capturePaymentIntent.mockImplementation(capture); }
+    const report = await till.report();
+    expect(report.notPaid).toEqual({ orderCount: 1, salesMinor: total, receivedMinor: 300, received: [{ method: 'cash', amountMinor: 300 }], note: notPaidNote });
+    expect(report.unsettled.orderCount).toBe(1);
+    expect(report.orders.count).toBe(0);
+    const { expected } = await till.session();
+    expect(expected.cash).toBe(300);
+    expect(expected.external ?? 0).toBe(0);
+  });
+
+  it('(c32) explains multiple sales left out with released holds', async () => {
+    const till = await reportTill(12);
+    for (const leg of [card(), card()]) {
+      fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
+      await till.sell(leg);
+    }
+    expect((await till.report()).notPaid).toMatchObject({ orderCount: 2,
+      note: '2 sales are left out of these figures because their card payments were cancelled or their card holds were released. No card was charged, so these sales are not fully paid: check the orders in the Vendure dashboard.' });
   });
 });

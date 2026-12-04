@@ -7,7 +7,9 @@ import { channelFailedCorrections, channelRefunds } from './channel-refunds';
 import { TALLY_CASH_ROUNDING_SKU, TALLY_DISCOUNT_SKU } from './constants';
 import { OrderCreateService } from './order-create.service';
 import { jsonbOf } from './sql-json';
-import { unsettledStripePaymentSql } from './stripe-marker';
+import { chargeMayHaveBeenTakenSql, unsettledStripePaymentSql } from './stripe-marker';
+
+type LeftOutLine = { orderCount: number; salesMinor: number; receivedMinor: number; received: Array<{ method: string; amountMinor: number }>; note: string | null };
 
 /** The plugin's own sales report shape, versioned; it moves into TallyUI once TallyUI has a report contract. */
 export type TallySalesReport = {
@@ -17,9 +19,9 @@ export type TallySalesReport = {
   currencyCode: string;
   registerId: string | null;
   orders: { count: number; salesMinor: number; taxMinor: number; discountsMinor: number };
-  // #678: POS orders left out of every other figure because a Stripe Terminal leg is not Settled (capture refused, unconfirmed
-  // or released). salesMinor uses the same per-order total as orders.salesMinor. note is null when orderCount is 0.
-  unsettled: { orderCount: number; salesMinor: number; note: string | null };
+  // #678: excluded orders with a possible card charge (unsettled), or only cancelled/released unsettled Stripe legs (notPaid).
+  unsettled: LeftOutLine;
+  notPaid: LeftOutLine;
   // refunds, byMethod and byDay count marked-failed originals at their own date; observed-date corrections are −total, count 0 (ADR 0010 d3).
   refunds: { count: number; totalMinor: number };
   byMethod: Array<{ method: string; salesMinor: number; refundsMinor: number }>;   // sorted by method, ascending
@@ -254,7 +256,8 @@ export class ReportService {
     return {
       version: 1, from: query.from, to: query.to, timezone: query.timezone, currencyCode: ctx.channel.defaultCurrencyCode,
       registerId: query.registerId ?? null, orders, refunds: refundTotals,
-      unsettled: await this.unsettledLine(this.posOrders(ctx, query, 'unsettled')),
+      unsettled: await this.leftOutLine(this.posOrders(ctx, query, 'unsettled'), 'unsettled'),
+      notPaid: await this.leftOutLine(this.posOrders(ctx, query, 'notPaid'), 'notPaid'),
       byMethod: [...byMethod.values()].sort((a, b) => ascending(a.method, b.method)),
       byDay: [...byDay.values()].sort((a, b) => ascending(a.day, b.day)),
     };
@@ -268,18 +271,23 @@ export class ReportService {
   }
 
   /** Count excluded orders at their full sale value and explain why a missing capture is not proof of no charge. */
-  private async unsettledLine(orders: SelectQueryBuilder<Order>): Promise<TallySalesReport['unsettled']> {
+  private async leftOutLine(orders: SelectQueryBuilder<Order>, kind: 'unsettled' | 'notPaid'): Promise<LeftOutLine> {
     const [row] = await orders.select('COUNT(*)', 'count').addSelect('SUM(o.subTotalWithTax + o.shippingWithTax)', 'sales')
       .getRawMany<{ count: string; sales: string | null }>();
     const orderCount = minor(row.count);
-    const note = orderCount === 0 ? null : orderCount === 1
+    const methods = await orders.clone().innerJoin('o.payments', 'p', "p.state = 'Settled'").select(SALE_METHOD, 'method')
+      .addSelect('SUM(p.amount)', 'amount').groupBy(SALE_METHOD).having('SUM(p.amount) <> 0').getRawMany<{ method: string; amount: string }>();
+    const received = methods.sort((left, right) => left.method < right.method ? -1 : left.method > right.method ? 1 : 0).map(({ method, amount }) => ({ method, amountMinor: minor(amount) }));
+    const note = orderCount === 0 ? null : kind === 'notPaid' ? (orderCount === 1
+      ? '1 sale is left out of these figures because its card payment was cancelled or its card hold was released. The card was not charged, so the sale is not fully paid: check the order in the Vendure dashboard.'
+      : `${orderCount} sales are left out of these figures because their card payments were cancelled or their card holds were released. No card was charged, so these sales are not fully paid: check the orders in the Vendure dashboard.`) : orderCount === 1
       ? '1 sale is left out of these figures because its card payment was not captured or the capture is unconfirmed. The card may still have been charged: check the order in Stripe and in the Vendure dashboard.'
       : `${orderCount} sales are left out of these figures because their card payments were not captured or the capture is unconfirmed. A card may still have been charged: check the orders in Stripe and in the Vendure dashboard.`;
-    return { orderCount, salesMinor: minor(row.sales), note };
+    return { orderCount, salesMinor: minor(row.sales), receivedMinor: received.reduce((sum, entry) => sum + entry.amountMinor, 0), received, note };
   }
 
   /** POS sales: order.create recorded them in full (tallyPayments is written last), not rejected (ADR-068 d13.6), in the channel's currency. */
-  private posOrders(ctx: RequestContext, query: SalesQuery, settled: 'settled' | 'unsettled' = 'settled') {
+  private posOrders(ctx: RequestContext, query: SalesQuery, settled: 'settled' | 'unsettled' | 'notPaid' = 'settled') {
     const builder = this.connection.getRepository(ctx, Order).createQueryBuilder('o')
       .innerJoin('o.channels', 'channel')
       .where('channel.id = :channelId', { channelId: ctx.channelId })
@@ -290,6 +298,7 @@ export class ReportService {
       .andWhere('o.currencyCode = :currency', { currency: ctx.channel.defaultCurrencyCode })
       .andWhere(`${SALE_AT} >= CAST(:from AS timestamptz)`, { writerZone: this.writerZone, from: query.from })
       .andWhere(`${SALE_AT} < CAST(:to AS timestamptz)`, { to: query.to });
+    if (settled !== 'settled') builder.andWhere(`${settled === 'notPaid' ? 'NOT EXISTS' : 'EXISTS'} (SELECT 1 FROM payment leg WHERE leg."orderId" = o.id AND ${chargeMayHaveBeenTakenSql('leg')})`);
     return query.registerId === undefined ? builder
       : builder.andWhere('o.customFields.tallyRegisterId = :registerId', { registerId: query.registerId });
   }
@@ -590,7 +599,8 @@ export class ReportService {
     const report: TallySalesReportV2 = {
       version: 2, from: query.from, to: query.to, timezone: query.timezone, currencyCode: ctx.channel.defaultCurrencyCode,
       registerId: query.registerId ?? null, cashierId: query.cashierId ?? null, orders, refunds: refundTotals,
-      unsettled: await this.unsettledLine(this.posOrdersV2(ctx, query, 'unsettled')),
+      unsettled: await this.leftOutLine(this.posOrdersV2(ctx, query, 'unsettled'), 'unsettled'),
+      notPaid: await this.leftOutLine(this.posOrdersV2(ctx, query, 'notPaid'), 'notPaid'),
       byMethod: [...byMethod.values()].sort((a, b) => ascending(a.method, b.method)),
       byDay: [...byDay.values()].sort((a, b) => ascending(a.day, b.day)),
       byHour: [...byHour.values()].sort((a, b) => ascending(a.hour, b.hour)),
@@ -703,7 +713,7 @@ export class ReportService {
   }
 
   /** posOrders, plus the sale's own till cashier when the query names one. */
-  private posOrdersV2(ctx: RequestContext, query: SalesQueryV2, settled: 'settled' | 'unsettled' = 'settled') {
+  private posOrdersV2(ctx: RequestContext, query: SalesQueryV2, settled: 'settled' | 'unsettled' | 'notPaid' = 'settled') {
     const builder = this.posOrders(ctx, query, settled);
     return query.cashierId === undefined ? builder
       : builder.andWhere('o.customFields.tallyCashierRef = :cashierId', { cashierId: query.cashierId });
