@@ -34,6 +34,7 @@ import { useCollectionCategories, useCollections, usePublicCollectionTraits, typ
 import { CloseWarningsCard } from '../lib/close-warnings-card';
 import { ClosureHistory, ClosureList } from '../lib/closure-history-sheet';
 import { holdClosuresForOrders, pendingSessionOrders, useClosureWaiting, useFlushOnDrain } from '../lib/closure-hold';
+import { countDescription } from '../lib/count-heading';
 import { useDefaultCustomer } from '../lib/default-customer';
 import { discardParkedSale } from '../lib/discard-parked';
 import { useReportHeldPayment } from '../lib/held-payment';
@@ -496,6 +497,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
                   outbox={outbox} drafts={drafts} onSaving={setSaving} onHeldPayment={setHeldPayment} register={register} boundRegisterId={boundRegisterId}
+                  countRegisterName={registerTitle(listedRegisters, boundRegisterId)}
                   liveSale={liveSale} onHolds={setSaleHolds}
                   onRebindRegister={() => setBoundRegisterId(rebindRegister(defaultStore()))}
                   registerReady={!!registerStore} onTender={setTenderInProgress} onReceipt={setReceiptShown} panelOpen={ordersOpen || reportsOpen || customersOpen || productsOpen || healthOpen || settingsOpen || registerPanelShown || closuresOpen || cashierOpen || handOverOpen || supportOpen || notificationsOpen}
@@ -579,6 +581,7 @@ function outboxNotice({ authRequired, refused }: OutboxState): string | undefine
 }
 
 function Sale({
+  countRegisterName,
   session, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
   onSettingsCard, liveSale, openSaleId, onOpenSale, collections, shownTraits,
@@ -594,6 +597,8 @@ function Sale({
   onOpenSale(): void;
   taxClasses: { id: string; label: string }[];
   boundRegisterId: string; registerReady: boolean; onTender(inProgress: boolean): void;
+  /** The bound register's name for the close count's title (lib/register-choice.ts registerTitle). */
+  countRegisterName?: string;
   /** Reports whether the sale's receipt is shown (the catalogue hides it under a full panel). */
   onReceipt(shown: boolean): void;
   onRebindRegister(): void;
@@ -925,7 +930,9 @@ function Sale({
             configuredFloatMinor={configuredFloatMinor ?? null}
             countSlot={<>
               {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidMinor)} /> : null}
-              <RegisterCount register={register} currency={currency} approve={approvalSheet.approve} />
+              <RegisterCount register={register} currency={currency} approve={approvalSheet.approve}
+                registerName={countRegisterName}
+                description={countDescription(storeLabel(session), register.session?.opened_at_gmt, identity, new Date())} />
             </>} cartEmpty={!sale.order.lineItems.length}>
             {cart()}
           </RegisterColumn>
