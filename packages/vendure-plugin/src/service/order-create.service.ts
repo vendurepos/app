@@ -642,8 +642,9 @@ export class OrderCreateService {
       if (!method || !amountMinor || typeof payment.reference !== 'string') continue;
       const handler = this.config.paymentOptions.paymentMethodHandlers.find(handler => handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
       const answer = await handler?.createPayment(ctx, { currencyCode: currency } as Order, amountMinor, method.handler.args, { tender: payment }, method);
-      let state: 'captured' | 'unverified';
+      let state: 'captured' | 'held' | 'unverified';
       if (answer?.state === 'Settled') state = 'captured';
+      else if (answer?.state === 'Authorized') state = 'held';
       else if (!answer || answer.state === 'Error' || (answer.state === 'Declined' && answer.errorMessage?.startsWith('store_configuration: '))) state = 'unverified';
       else continue;
       entries.push({ path: `payments[${index}]`, clientPaymentId: payment.clientPaymentId, paymentIntentId: payment.reference, amountMinor, state });
@@ -659,6 +660,7 @@ export class OrderCreateService {
     for (const { paymentIntentId, path, amountMinor, state } of stripeLegs) {
       message += `; PaymentIntent ${paymentIntentId} (${path}, ${amountMinor}) ` + (state === 'captured'
         ? 'was captured and is on no order: check it in Stripe and refund it there if no sale records it'
+        : state === 'held' ? 'is held and not captured: the till may resend the sale with it; cancel it in Stripe only if the sale will not be resent'
         : 'could not be checked at Stripe: check in Stripe whether it was captured');
     }
     Logger.error(`order.create ${command.id}: ${message}`, loggerCtx);
