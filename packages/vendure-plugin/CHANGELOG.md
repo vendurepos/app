@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+### Upgrading
+
+- **Migration:** run the new migration `TallyPosClosureOpeningFloat1791700000000` before starting this version. It adds three nullable columns to `tally_register_closure`. A rollback can leave them in place; the old version ignores them. Its `down` drops them and every recorded opening float.
+
 ### Added
+
+- Register contract version 4 (`/tally/v1/info` lists `"register": [1, 2, 3, 4]`), as TallyUI 6.11.0 sends it. A version 4 `register.closure.submit` may carry `openingFloat: { countedMinor, expectedMinor?, varianceMinor? }`: the till's opening float count, its expected float and their difference. The values are checked strictly and stored on the closure, and they change no expected figure, variance or approval. The other register commands are the same at version 4 as at version 3. The register read does not return the figures yet.
 
 - `/tally/v1/info` lists each usable Stripe Terminal method in `paymentMethods`, after the Tally methods, as a card tender with `capture: { mode: 'server', provider: 'stripe_terminal', hardware: { discovery: 'server', readers: [], … } }` (VP-3c). `/info` never calls Stripe. A till older than VendurePOS app#689 shows such an entry as a manual card tile, and a sale on it is declined `payment_unverified`; if only Stripe Terminal methods are listed, the till also loses its default cash and card tiles because the list is no longer empty; update the till before enabling a Stripe Terminal method.
 - An admin's rejection (`TALLY_ADMIN_REJECTED`) now carries `error.data.tillCashRefundedMinor`: the cash already refunded on the sale at any till when it was rejected (#711). A till uses it to show the cash to hand back, including refunds made on another till. Rejections stored before this version do not carry it.

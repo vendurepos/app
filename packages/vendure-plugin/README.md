@@ -84,7 +84,7 @@ second copy on the other.
      TallyPosPlugin, TallyPos1790648006022, TallyPosVp2a1790720000000, TallyPosRegister1790800000000,
      TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
      TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000,
-     TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000,
+     TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000,
    } from '@vendurepos/plugin';
 
    export const config: VendureConfig = {
@@ -96,7 +96,7 @@ second copy on the other.
          TallyPos1790648006022, TallyPosVp2a1790720000000, TallyPosRegister1790800000000,
          TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
          TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000,
-         TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000,
+         TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000,
          /* your own migrations */
        ],
        // …
@@ -117,6 +117,7 @@ second copy on the other.
    Running this migration's `down` drops both columns and deletes every recorded reason and certificate id. These are tax records, so export them first.
    From this version, an exempt sale without `taxExemptReason` is refused at every version, including an integrator's exempt sale below `order.create` 13 that 0.7.0 accepted.
    An exempt sale that 0.7.0 refused as `forbidden` and parked in Needs attention is refused again (`invalid_payload`) when resent after the upgrade because it carries no reason. Payment was already taken, so settle such sales before upgrading.
+   Upgrading to `TallyPosClosureOpeningFloat1791700000000`: run the migration before starting the new version. It adds three nullable columns to `tally_register_closure`. A rollback can leave them in place; the old version ignores them. Running its `down` drops them and the opening float figures that register version 4 closures recorded.
 
 2. POS orders send no order-confirmation email. If you use `@vendure/email-plugin` (an
    optional peer dependency), install `tallyOrderConfirmationHandler` from the
@@ -354,7 +355,7 @@ its regular prices and line attributes are accepted for display and change no am
 
 ### Register version 2: resume, take-over and unknown sessions
 
-The plugin answers register contract versions 1 to 3 (`/tally/v1/info` lists `"register": [1, 2, 3]`); version 3 is below. The design is ADR 0006 (`docs/adr/0006-register-v2.md`), after TallyUI ADR-078.
+The plugin answers register contract versions 1 to 4 (`/tally/v1/info` lists `"register": [1, 2, 3, 4]`); versions 3 and 4 are below. The design is ADR 0006 (`docs/adr/0006-register-v2.md`), after TallyUI ADR-078.
 
 - Every open records the till's `deviceId`; a version 2 open also records `deviceName`.
 - **Resume.** A version 2 open from the till that holds the register's live session resumes that session instead of opening a new one. The id the till sent becomes a permanent alias: later commands and orders naming it act on the live session, and its sales count in the live figures.
@@ -384,6 +385,14 @@ Off by default. Set `TallyPosPlugin.init({ registerApproval: { thresholdMinor } 
   3. For every session whose `openVersion` is below 3 or `null`, either take it over from another till at version 3 or close it at version 3. A version 3 open from the till that holds the session resumes it and leaves `openVersion` as it was. Do not close such a session at version 1 or 2, because that close is not held.
 
   A session already moved to `closed` whose closure is not yet submitted appears in neither read and cannot be taken over. Its closure at version 1 or 2 is not held. The server's expected figure counts only the sales and movements the closure lists. An approval request that ends in 403, or whose credential check throws, still counts as a failure toward the rate limits.
+
+### Register version 4: the closure's opening float
+
+Version 4 is version 3 with one addition: `register.closure.submit` may carry `openingFloat: { countedMinor, expectedMinor?, varianceMinor? }`. This is the till's own count of the float at the start of the session, its expected float and the difference between them, as the till froze them when it closed. TallyUI 6.11.0 and later send version 4 when `/info` lists it. The other four register commands are the same at version 4 as at version 3, and version 3's approval rules apply to a version 4 closure unchanged. Run the bundled migration `TallyPosClosureOpeningFloat1791700000000`, or generate your own, first.
+
+- `countedMinor` is required in `openingFloat` and must be a safe integer of 0 or more. `expectedMinor` is optional with the same rule. `varianceMinor` is optional and may be negative. An unknown key, a figure that breaks its rule, or an `openingFloat` that is not an object is refused `invalid_payload` and nothing is stored. An `openingFloat` at version 1 to 3 is refused the same way.
+- The closure row stores the three figures as sent, or `null` for each one the till left out. The plugin does not check them against the session's `countedFloatMinor` or against each other, and they change no expected figure, variance or approval.
+- The register read does not return them yet.
 
 ### Register read: GET /tally/v1/registers/:id
 

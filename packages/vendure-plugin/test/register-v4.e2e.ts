@@ -149,7 +149,7 @@ describe('register contract 4: the closure opening float', () => {
     // TallyUI 6.11.0: @tallyui/pos src/register/register-commands.ts, closureCommand at contract 4.
     const command = envelope('register.closure.submit', 4, {
       closureId, sessionId, registerId, number: 1, openedAt: AT, closedAt: AT, businessDay: '2026-09-30',
-      closedBy: 'cashier', approvedBy: '', tillExpected: { cash: 10000 }, counted: { cash: 10000 },
+      closedBy: 'cashier', tillExpected: { cash: 10000 }, counted: { cash: 10000 },
       periodSalesTotalMinor: 0, periodRefundsTotalMinor: 0, perpetualSalesTotalMinor: 0, perpetualRefundsTotalMinor: 0,
       unsyncedCount: 0, unsyncedTotalMinor: 0, softwareVersion: '6.11.0', orderIds: [], movementIds: [],
       openingFloat: { countedMinor: 10000, expectedMinor: 10000, varianceMinor: 0 },
