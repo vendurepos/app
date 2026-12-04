@@ -12,7 +12,7 @@ if [[ ! ${STRIPE_TEST_SECRET_KEY:-} =~ ^sk_test_[A-Za-z0-9]+$ ]]; then
 fi
 if [[ ! -x node_modules/.bin/vitest ]]; then
   echo 'run npm ci in packages/vendure-plugin first' >&2
-  exit 4
+  exit 5
 fi
 
 running=''

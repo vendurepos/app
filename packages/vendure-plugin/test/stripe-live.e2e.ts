@@ -145,7 +145,7 @@ describe.skipIf(!/^sk_test_[A-Za-z0-9]+$/.test(key))('live Stripe Terminal', { t
   const owned = ({ clientPaymentId, paymentIntentId }: Leg) => ({ clientPaymentId, paymentIntentId });
   async function present(leg: Leg, number?: string) {
     await stripe('POST', `/test_helpers/terminal/readers/${readerId}/present_payment_method`,
-      number ? { 'card_present[number]': number } : {});
+      number ? { type: 'card_present', 'card_present[number]': number } : {});
     const expected = number ? 'requires_payment_method' : 'requires_capture';
     let status: string | undefined;
     for (let attempt = 0; attempt < 30; attempt++) {
