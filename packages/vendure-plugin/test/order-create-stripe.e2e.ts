@@ -537,17 +537,22 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect((await first.report('v5', false)).unsettled.orderCount).toBe(3);
   });
 
-  it('(c27) keeps the unsettled line to the cashier a report asks for', async () => {
+  it('(c27) keeps the unsettled and notPaid lines to the cashier a report asks for', async () => {
     const till = await reportTill(27);
     for (const cashierRef of ['a', 'b', 'b']) {
       makeCaptureUncertain();
       await till.sellAs(cashierRef, card());
     }
+    fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
+    await till.sellAs('a', card());
     const report = await till.report('v5', true, 'a');
     expect(report.unsettled.orderCount).toBe(1);
     expect(report.orders.count).toBe(0);
     expect((await till.report('v5', true, 'b')).unsettled.orderCount).toBe(2);
     expect((await till.report()).unsettled.orderCount).toBe(3);
+    expect(report.notPaid.orderCount).toBe(1);
+    expect((await till.report('v5', true, 'b')).notPaid.orderCount).toBe(0);
+    expect((await till.report()).notPaid.orderCount).toBe(1);
   });
 
   it('(c28) keeps a cash entry that shares a clientPaymentId with an unsettled card leg', async () => {
