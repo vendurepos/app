@@ -84,7 +84,7 @@ export const TEST_HOOKS_ENV = 'VENDUREPOS_PLUGIN_TEST_HOOKS';
 // platformCode of an admin's `rejected` resolution of a needs_admin row.
 const ADMIN_REJECTED = 'TALLY_ADMIN_REJECTED';
 
-type TestHook = 'beforeStoringRejection' | 'afterCommit' | 'beforeFirstWrite' | 'insideRepair';
+type TestHook = 'beforeStoringRejection' | 'afterCommit' | 'beforeFirstWrite' | 'insideRepair' | 'afterCaptures';
 type SaleOutcome = { result: OrderCreateResult; needsAdmin?: boolean; compensationError?: unknown };
 /** A clientOrderId collision after the recipe's first event: roll everything back and run the command again. */
 class Rerun extends Error {}
@@ -207,9 +207,10 @@ export class OrderCreateService {
             const requeued = await this.requeueResult(txCtx, command);
             if (requeued) return { result: requeued };
           }
+          const result = await this.withStripeLegs(txCtx, command, stripe, refusal);
           await this.runTestHook('beforeStoringRejection', command.id);
-          await this.connection.getRepository(txCtx, TallyCommand).update(command.id, { status: 'rejected', result: { ...refusal } });
-          return { result: refusal };
+          await this.connection.getRepository(txCtx, TallyCommand).update(command.id, { status: 'rejected', result: { ...result } });
+          return { result };
         }
         // 7. The recipe.
         return await this.runSale(txCtx, command, codes, stripe, unexplained);
@@ -259,7 +260,7 @@ export class OrderCreateService {
       if (verdict.outcome === 'collision') throw new Rerun();
       if (verdict.outcome === 'needsAdmin' && !progress.written) {
         // TallyUI #219 R2: a plugin bug before the first write stores internal_error; nothing was written or emitted.
-        const result = internalErrorFor(command.id, error);
+        const result = await this.withStripeLegs(ctx, command, stripe, internalErrorFor(command.id, error));
         await this.connection.getRepository(ctx, TallyCommand).update(command.id, { status: 'rejected', result: { ...result } });
         return { result };
       }
@@ -551,6 +552,40 @@ export class OrderCreateService {
       return refuse(command.id, 'payment_unverified', answer.errorMessage!.replace(/^payment_unverified: /, ''), data);
     }
     return undefined;
+  }
+
+  private async capturedStripeLegs(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, stripe: Array<PaymentMethod | undefined>) {
+    const { payments, currency, totalMinor } = command.payload;
+    const entries = [];
+    let remaining = totalMinor;
+    for (const [index, payment] of payments.entries()) {
+      const amountMinor = Math.min(payment.amountMinor, remaining);
+      remaining -= amountMinor;
+      const method = stripe[index];
+      if (!method || !amountMinor || typeof payment.reference !== 'string') continue;
+      const handler = this.config.paymentOptions.paymentMethodHandlers.find(handler => handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
+      const answer = await handler?.createPayment(ctx, { currencyCode: currency } as Order, amountMinor, method.handler.args, { tender: payment }, method);
+      let state: 'captured' | 'unverified';
+      if (answer?.state === 'Settled') state = 'captured';
+      else if (!answer || answer.state === 'Error' || (answer.state === 'Declined' && answer.errorMessage?.startsWith('store_configuration: '))) state = 'unverified';
+      else continue;
+      entries.push({ path: `payments[${index}]`, clientPaymentId: payment.clientPaymentId, paymentIntentId: payment.reference, amountMinor, state });
+    }
+    return entries;
+  }
+
+  private async withStripeLegs(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, stripe: Array<PaymentMethod | undefined>, refusal: ReturnType<typeof refuse>) {
+    const stripeLegs = await this.capturedStripeLegs(ctx, command, stripe);
+    if (!stripeLegs.length) return refusal;
+    const error = refusal.error!;
+    let message = error.message;
+    for (const { paymentIntentId, path, amountMinor, state } of stripeLegs) {
+      message += `; PaymentIntent ${paymentIntentId} (${path}, ${amountMinor}) ` + (state === 'captured'
+        ? 'was captured and is on no order: check it in Stripe and refund it there if no sale records it'
+        : 'could not be checked at Stripe: check in Stripe whether it was captured');
+    }
+    Logger.error(`order.create ${command.id}: ${message}`, loggerCtx);
+    return { ...refusal, error: { ...error, message, data: { ...error.data, stripeLegs } } };
   }
 
   async findVariant(ctx: RequestContext, variantId: string) {
@@ -1045,6 +1080,7 @@ export class OrderCreateService {
       captures.push(settled.state === 'Authorized' ? { code: 'payment_capture_uncertain', ...refs }
         : { code: 'payment_capture_failed', ...refs, holdReleased: settled.metadata?.stripeHold === 'released' });
     }
+    await this.runTestHook('afterCaptures', command.id);
     if (!captures.length) {
       order = await this.orders.findOne(ctx, order.id) ?? pluginBug(`Order ${order.id} vanished inside its own transaction`);
       if (order.state !== 'PaymentSettled') order = unwrap(await this.orders.transitionToState(ctx, order.id, 'PaymentSettled'));
