@@ -132,6 +132,7 @@ describe('GET /tally/v1/reports/sales', () => {
     const body = await ok({ from: '2026-03-10T00:00:00Z', to: '2026-03-11T00:00:00Z', registerId });
     expect(body).toEqual({
       version: 1, from: '2026-03-10T00:00:00Z', to: '2026-03-11T00:00:00Z', timezone: 'UTC', currencyCode: 'EUR', registerId,
+      unsettled: { orderCount: 0, salesMinor: 0, note: null },
       // A v4 discount of 100 is net, and Discounts is gross (+25 %).
       orders: { count: 2, salesMinor: first.totalMinor + second.totalMinor, taxMinor: first.taxMinor + second.taxMinor, discountsMinor: 125 },
       refunds: { count: 0, totalMinor: 0 },

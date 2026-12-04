@@ -420,4 +420,106 @@ describe('order.create on Stripe Terminal tenders', () => {
       [leg.reference, expect.stringMatching(/^tally-cancel-/)],
     ]);
   });
+
+  const singularNote = '1 sale is left out of these figures because its card payment was not captured or the capture is unconfirmed. The card may still have been charged: check the order in Stripe and in the Vendure dashboard.';
+
+  function makeCaptureUncertain() {
+    fake.capturePaymentIntent.mockImplementationOnce(async () => {
+      fake.retrievePaymentIntent.mockRejectedValueOnce(uncertain());
+      throw uncertain();
+    });
+  }
+
+  async function reportTill(day: number) {
+    const registerId = randomUUID(), sessionId = randomUUID();
+    const date = `2026-03-${day}`, createdAt = `${date}T12:00:00Z`;
+    const headers = { Authorization: `Bearer ${adminClient.getAuthToken()}` };
+    const open = { id: randomUUID(), type: 'register.session.open', version: 1, createdAt, deviceId: 'report-till', attempt: 1,
+      payload: { registerId, sessionId, openedAt: createdAt, countedFloatMinor: 0 } };
+    const response = await fetch(`${base}/tally/v1/commands`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', 'X-Tally-Protocol': '1' },
+      body: JSON.stringify({ commands: [open] }) });
+    expect(response.status).toBe(200);
+    expect((await response.json()).results[0]).toMatchObject({ status: 'applied' });
+    async function read(path: string) {
+      const response = await fetch(`${base}/tally/v1/${path}`, { headers });
+      expect(response.status).toBe(200);
+      return response.json();
+    }
+    return {
+      async sell(...payments: TenderPayment[]) {
+        const command = sale(...payments);
+        Object.assign(command.payload, { registerId, sessionId, createdAt });
+        const result = await post({ ...command, createdAt });
+        expect(result).toMatchObject({ status: 'applied' });
+        return result;
+      },
+      async session() { return (await read(`registers/${registerId}`)).session; },
+      report(version: 'v1' | 'v5' = 'v5', filterRegister = true) {
+        const params = new URLSearchParams({ from: `${date}T00:00:00Z`, to: `${date}T23:59:59Z`, ...(filterRegister && { registerId }) });
+        return read(`reports/sales${version === 'v1' ? '' : '/v5'}?${params}`);
+      },
+    };
+  }
+
+  it("(c21) leaves a sale with an uncertain capture out of the register's card figure and the report's sales", async () => {
+    const till = await reportTill(21), total = sale().payload.totalMinor, leg = card(total - 300);
+    makeCaptureUncertain();
+    expect(await till.sell(cash(300), leg)).toMatchObject({ warnings: [{ code: 'payment_capture_uncertain' }] });
+    const session = await till.session();
+    expect(session).toMatchObject({ salesCount: 1, expected: { cash: 300 } });
+    expect(session.expected[leg.method] ?? 0).toBe(0);
+    const report = await till.report();
+    expect(report.orders).toMatchObject({ count: 0, salesMinor: 0 });
+    expect(report.byMethod).toEqual([]);
+    expect(report.unsettled).toEqual({ orderCount: 1, salesMinor: total, note: singularNote });
+  });
+
+  it('(c22) leaves a sale with a refused capture out the same way', async () => {
+    const till = await reportTill(22), leg = card();
+    fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
+    expect(await till.sell(leg)).toMatchObject({ warnings: [{ code: 'payment_capture_failed' }] });
+    const session = await till.session();
+    expect(session.salesCount).toBe(1);
+    expect(session.expected[leg.method] ?? 0).toBe(0);
+    for (const version of ['v5', 'v1'] as const) {
+      const report = await till.report(version);
+      expect(report.orders).toMatchObject({ count: 0, salesMinor: 0 });
+      expect(report.byMethod).toEqual([]);
+      expect(report.unsettled).toEqual({ orderCount: 1, salesMinor: leg.amountMinor, note: singularNote });
+    }
+  });
+
+  it('(c23) counts a sale once when an admin settles its uncertain capture later', async () => {
+    const till = await reportTill(23), leg = card();
+    makeCaptureUncertain();
+    const order = await orderOf(await till.sell(leg));
+    expect(order.payments).toMatchObject([{ state: 'Authorized' }]);
+    expect((await till.report()).unsettled.orderCount).toBe(1);
+    const { settlePayment } = await adminClient.query(parse('mutation Settle($id: ID!) { settlePayment(id: $id) { ... on Payment { state } } }'),
+      { id: environment.encode(order.payments[0].id) });
+    expect(settlePayment).toEqual({ state: 'Settled' });
+    expect((await till.session()).expected[leg.method]).toBe(leg.amountMinor);
+    const report = await till.report();
+    expect(report.orders).toMatchObject({ count: 1, salesMinor: leg.amountMinor });
+    expect(report.byMethod).toMatchObject([{ method: leg.method, orderCount: 1, salesMinor: leg.amountMinor }]);
+    expect(report.unsettled).toEqual({ orderCount: 0, salesMinor: 0, note: null });
+  });
+
+  it('(c24) counts a sale with a captured Stripe leg as before', async () => {
+    const till = await reportTill(24), total = sale().payload.totalMinor, leg = card(total - 300);
+    await till.sell(cash(300), leg);
+    expect(await till.session()).toMatchObject({ salesCount: 1, expected: { cash: 300, [leg.method]: leg.amountMinor } });
+    expect(await till.report()).toMatchObject({ orders: { count: 1, salesMinor: total }, unsettled: { orderCount: 0 } });
+  });
+
+  it("(c25) uses the plural note and keeps a register's unsettled line to that register", async () => {
+    const first = await reportTill(25), second = await reportTill(25);
+    for (const till of [first, first, second]) {
+      makeCaptureUncertain();
+      await till.sell(card());
+    }
+    expect((await first.report()).unsettled).toEqual({ orderCount: 2, salesMinor: 2 * sale().payload.totalMinor,
+      note: '2 sales are left out of these figures because their card payments were not captured or the capture is unconfirmed. A card may still have been charged: check the orders in Stripe and in the Vendure dashboard.' });
+    expect((await first.report('v5', false)).unsettled.orderCount).toBe(3);
+  });
 });
