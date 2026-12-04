@@ -75,8 +75,8 @@ export type RegisterEnvelope = RegisterCommandEnvelope<Record<string, unknown>>;
 type Status = 'open' | 'counting' | 'closed' | 'superseded';
 
 /**
- * TallyUI's five register commands at contract versions 1 to 3 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
- * manager approval), each in its own transaction, in
+ * TallyUI's five register commands at contract versions 1 to 4 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
+ * manager approval, and ADR 0011 the closure's opening float), each in its own transaction, in
  * order.create's step order: shape, replay read, strict fields and client time, claim, the register's lock, the
  * state checks, the writes and the stored result.
  */

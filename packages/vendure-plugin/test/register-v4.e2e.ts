@@ -129,12 +129,31 @@ describe('register contract 4: the closure opening float', () => {
     expect(await row(String(command.payload.closureId))).toMatchObject({ approvedBy: managerUserId, openingFloatCountedMinor: 10000 });
   });
 
+  it('F7b does not use the till’s opening float to calculate variance or decide approval', async () => {
+    const { sessionId, registerId } = await session();
+    const command = closure(sessionId, registerId, 10600, { openingFloat: { countedMinor: 10600 } });
+    expect(await send(command)).toMatchObject({ status: 'rejected', error: { code: 'register_approval_required' } });
+    expect(await row(String(command.payload.closureId))).toBeNull();
+  });
+
   it('F8 replays the stored answer and writes only one closure', async () => {
     const { sessionId, registerId } = await session();
     const command = closure(sessionId, registerId, 10000, { openingFloat: fullFloat });
     const first = await send(command);
     expect(first).toMatchObject({ status: 'applied' });
     expect(await send(command)).toEqual({ ...first, status: 'duplicate' });
+    expect(await connection.rawConnection.getRepository(TallyRegisterClosure).countBy({ sessionId })).toBe(1);
+  });
+
+  it('F8b rejects a replay with a different opening float and keeps the first figures', async () => {
+    const { sessionId, registerId } = await session();
+    const command = closure(sessionId, registerId, 10000, { openingFloat: fullFloat });
+    expect(await send(command)).toMatchObject({ status: 'applied' });
+    const replay = { ...command, payload: { ...command.payload, openingFloat: { ...fullFloat, countedMinor: 9000 } } };
+    expect(await send(replay)).toEqual({ id: command.id, status: 'rejected',
+      error: { code: 'idempotency_mismatch', message: 'Command id was already used with a different payload' } });
+    expect(await row(String(command.payload.closureId))).toMatchObject({
+      openingFloatCountedMinor: 10000, openingFloatExpectedMinor: 10000, openingFloatVarianceMinor: 0 });
     expect(await connection.rawConnection.getRepository(TallyRegisterClosure).countBy({ sessionId })).toBe(1);
   });
 
