@@ -403,4 +403,21 @@ describe('order.create on Stripe Terminal tenders', () => {
       await Promise.allSettled([salePost, cancel]);
     }
   });
+
+  it('(c20) lets a till cancel release a hold that a refused capture could not release', async () => {
+    const leg = await tillLeg(1000);
+    const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+    fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
+    fake.cancelPaymentIntent.mockRejectedValueOnce(new StripeRequestError('release failed', 500, undefined, false));
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    expect(result.warnings).toEqual([{ code: 'payment_capture_failed', clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference, holdReleased: false }]);
+    expect((await orderOf(result)).payments).toMatchObject([{ state: 'Error', transactionId: leg.reference, metadata: { stripeHold: 'release_failed' } }]);
+    expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+    expect(await route('cancel', body)).toMatchObject({ status: 200, body: { state: 'cancelled', paymentIntentId: leg.reference } });
+    expect(fake.cancelPaymentIntent.mock.calls).toEqual([
+      [leg.reference, `tally-release-${leg.reference}`],
+      [leg.reference, expect.stringMatching(/^tally-cancel-/)],
+    ]);
+  });
 });
