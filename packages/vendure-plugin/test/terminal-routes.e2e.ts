@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { RequestContextService } from '@vendure/core';
+import { RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { STRIPE_INTENT_LOCK_NAMESPACE } from '../src/service/constants';
 import { PaymentMethodsService } from '../src/service/payment-methods.service';
 import { StripeConfigurationError, StripeRequestError, type StripePaymentIntent, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
 import { TallyTerminalService } from '../src/service/terminal.service';
@@ -21,6 +22,7 @@ describe('the till’s Stripe Terminal routes', () => {
   };
   let base: string, methodEntityId: string, cur: string;
   let channel: { id: string; defaultCurrencyCode: string; availableCurrencyCodes: string[] };
+  let connection: TransactionalConnection;
   let seller: Record<string, string>, service: TallyTerminalService, intent: StripePaymentIntent;
 
   async function createMethod() {
@@ -69,6 +71,7 @@ describe('the till’s Stripe Terminal routes', () => {
     cur = channel.defaultCurrencyCode;
     seller = await tokenWith(['TallyPosSell']);
     service = server.app.get(TallyTerminalService);
+    connection = server.app.get(TransactionalConnection);
     service.clientFor = () => fake as unknown as StripeTerminalClient;
   });
   afterAll(() => server.destroy());
@@ -76,6 +79,7 @@ describe('the till’s Stripe Terminal routes', () => {
     for (const mock of Object.values(fake)) mock.mockReset();
     service.moneyPrecision = () => 2;
     service.pollDelayMs = 0;
+    service.lockTimeout = '5s';
     fake.cancelPaymentIntent.mockImplementation(async () => ({ ...intent, status: 'canceled' }));
     fake.retrieveReader.mockResolvedValue(reader);
     fake.processPaymentIntent.mockResolvedValue(reader);
@@ -197,6 +201,13 @@ describe('the till’s Stripe Terminal routes', () => {
     fake.retrieveReader.mockResolvedValueOnce(action('in_progress', 'pi_other'));
     expect(await post('collect', input)).toMatchObject(refused);
     expect(fake.processPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('answers pending when the re-read after a busy answer shows the card approved', async () => {
+    fake.processPaymentIntent.mockRejectedValueOnce(new StripeRequestError('busy', 400, 'terminal_reader_busy', false));
+    fake.retrieveReader.mockResolvedValueOnce(reader).mockResolvedValueOnce(action('succeeded', 'pi_route1'));
+    expect(await post('collect', leg())).toMatchObject({ status: 200, body: pending });
+    expect(fake.retrieveReader).toHaveBeenCalledTimes(2);
   });
 
   it('answers authorized without the reader once the card is approved', async () => {
@@ -457,9 +468,48 @@ describe('the till’s Stripe Terminal routes', () => {
     expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
   });
 
+  it('waits for a sale recording the payment before cancelling it', async () => {
+    mockIntent({ status: 'requires_capture', amount_capturable: 1500 });
+    const runner = connection.rawConnection.createQueryRunner();
+    await runner.startTransaction();
+    let cancel: ReturnType<typeof ask>;
+    try {
+      await runner.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, 'pi_route1']);
+      cancel = ask('cancel');
+      let waiting = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const [{ n }] = await connection.rawConnection.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted");
+        if (n >= 1) { waiting = true; break; }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      expect(waiting).toBe(true);
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+    expect(await cancel).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
+    expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for a retry when a sale holds the payment too long', async () => {
+    service.lockTimeout = '100ms';
+    mockIntent();
+    const runner = connection.rawConnection.createQueryRunner();
+    await runner.startTransaction();
+    try {
+      await runner.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, 'pi_route1']);
+      expect(await ask('cancel')).toMatchObject({ status: 503, body: { code: 'payment_busy', retryable: true, paymentIntentId: 'pi_route1' } });
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
   it('does not cancel a captured or already cancelled payment', async () => {
     mockIntent({ status: 'succeeded' });
-    expect(await ask('cancel')).toMatchObject({ status: 409, body: { code: 'already_captured' } });
+    expect(await ask('cancel')).toMatchObject({ status: 409, body: { code: 'already_captured', paymentIntentId: 'pi_route1' } });
     intent.status = 'canceled';
     expect(await ask('cancel')).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_route1', state: 'cancelled' } });
     expect(fake.retrieveReader).not.toHaveBeenCalled();

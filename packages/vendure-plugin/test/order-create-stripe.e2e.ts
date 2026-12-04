@@ -8,13 +8,29 @@ import { TEST_HOOKS_ENV, type OrderCreateResult } from '../src/service/order-cre
 import type { TenderPayment } from '../src/service/payment-methods.service';
 import { isTallyStripePayment } from '../src/service/stripe-marker';
 import { StripeRequestError, type StripePaymentIntent, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
+import { TallyTerminalService } from '../src/service/terminal.service';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 describe('order.create on Stripe Terminal tenders', () => {
   const code = 'stripe-terminal';
   const intents = new Map<string, StripePaymentIntent>();
+  const reader = { object: 'terminal.reader' as const, id: 'tmr_T1', location: 'tml_test', action: null };
   const fake = {
+    createPaymentIntent: vi.fn<StripeTerminalClient['createPaymentIntent']>(async ({ amount, currency, metadata }) => {
+      const id = `pi_${randomUUID().replaceAll('-', '')}`;
+      const intent: StripePaymentIntent = { object: 'payment_intent', id, status: 'requires_payment_method', amount, currency: currency.toLowerCase(),
+        metadata, capture_method: 'manual', amount_capturable: 0, amount_received: 0 };
+      intents.set(id, intent);
+      return intent;
+    }),
+    retrieveReader: vi.fn(async () => reader),
+    processPaymentIntent: vi.fn(async (_readerId: string, id: string) => {
+      const intent = intents.get(id)!;
+      Object.assign(intent, { status: 'requires_capture', amount_capturable: intent.amount });
+      return reader;
+    }),
+    cancelReaderAction: vi.fn(), listReaders: vi.fn(),
     retrievePaymentIntent: vi.fn(async (id: string) => intents.get(id)!),
     capturePaymentIntent: vi.fn(async (id: string, amount: number, _key: string) =>
       Object.assign(intents.get(id)!, { status: 'succeeded', amount_received: amount, amount_capturable: 0 })),
@@ -65,6 +81,10 @@ describe('order.create on Stripe Terminal tenders', () => {
     await adminClient.query(parse(`mutation Stock($input: [UpdateProductVariantInput!]!) { updateProductVariants(input: $input) { id } }`),
       { input: [{ id: variantIds.mug[0], stockOnHand: 1000 }] });
     connection = server.app.get(TransactionalConnection);
+    const terminal = server.app.get(TallyTerminalService);
+    terminal.clientFor = () => fake as unknown as StripeTerminalClient;
+    terminal.pollDelayMs = 0;
+    terminal.moneyPrecision = () => 2;
     base = await server.app.getUrl();
     seller = await tokenWith(['TallyPosSell']);
   });
@@ -84,6 +104,16 @@ describe('order.create on Stripe Terminal tenders', () => {
     return { method: 'external' as const, methodId: code, clientPaymentId, amountMinor, reference };
   }
   const cash = (amountMinor: number): TenderPayment => ({ method: 'cash', clientPaymentId: orderCommand([]).id, amountMinor });
+  async function route(path: string, body: unknown) {
+    const response = await fetch(`${base}/tally/v1/terminal/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...seller }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  }
+  async function tillLeg(amountMinor: number) {
+    const clientOrderId = orderCommand([]).id, clientPaymentId = orderCommand([]).id;
+    const result = await route('collect', { methodId: code, readerId: reader.id, amountMinor, currency: 'EUR', clientOrderId, clientPaymentId });
+    expect(result).toMatchObject({ status: 200, body: { state: 'pending', paymentIntentId: expect.any(String) } });
+    return { method: 'external' as const, methodId: code, clientPaymentId, amountMinor, reference: result.body.paymentIntentId as string };
+  }
   async function request(command: ReturnType<typeof sale>) {
     return fetch(`${base}/tally/v1/commands`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Tally-Protocol': '1', ...seller },
       body: JSON.stringify({ commands: [command] }) });
@@ -299,5 +329,95 @@ describe('order.create on Stripe Terminal tenders', () => {
       recipe.testHooks = {};
       await Promise.allSettled([firstPost, secondPost]);
     }
+  });
+
+  it('(c16) takes a till leg from collect through to a settled sale', async () => {
+    const leg = await tillLeg(1000);
+    const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+    expect(await route('status', body)).toMatchObject({ status: 200, body: { state: 'authorized', paymentIntentId: leg.reference } });
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    expect(result).not.toHaveProperty('warnings');
+    expect(fake.capturePaymentIntent).toHaveBeenCalledTimes(1);
+    expect(await orderOf(result)).toMatchObject({ state: 'Delivered', payments: [{ state: 'Settled', transactionId: leg.reference }] });
+    expect(await route('cancel', body)).toMatchObject({ status: 409, body: { code: 'already_captured', paymentIntentId: leg.reference } });
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(c17) refuses a till cancel of a payment left authorized by an uncertain capture', async () => {
+    const leg = await tillLeg(1000);
+    const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+    fake.capturePaymentIntent.mockImplementationOnce(async () => {
+      fake.retrievePaymentIntent.mockRejectedValueOnce(uncertain());
+      throw uncertain();
+    });
+    const result = await post(sale(leg));
+    expect(result).toMatchObject({ status: 'applied', warnings: [{ code: 'payment_capture_uncertain', clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference }] });
+    expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Authorized', transactionId: leg.reference }] });
+    expect(await route('cancel', body)).toMatchObject({ status: 409, body: { code: 'payment_recorded', paymentIntentId: leg.reference } });
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+  });
+
+  it('(c18) lets a till cancel through after a refused capture released the hold', async () => {
+    const leg = await tillLeg(1000);
+    const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+    fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
+    const result = await post(sale(leg));
+    expect(result).toMatchObject({ status: 'applied', warnings: [{ code: 'payment_capture_failed', holdReleased: true }] });
+    expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Error' }] });
+    expect(await route('cancel', body)).toMatchObject({ status: 200, body: { state: 'cancelled', paymentIntentId: leg.reference } });
+    expect(fake.cancelPaymentIntent.mock.calls).toEqual([[leg.reference, expect.stringMatching(/^tally-release-/)]]);
+  });
+
+  it('(c19) makes a till cancel wait for the sale that is capturing, then refuse', async () => {
+    const leg = await tillLeg(1000);
+    const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+    let release!: () => void, reached!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const atCapture = new Promise<void>(resolve => { reached = resolve; });
+    fake.capturePaymentIntent.mockImplementationOnce(async () => {
+      reached();
+      await hold;
+      fake.retrievePaymentIntent.mockRejectedValueOnce(uncertain());
+      throw uncertain();
+    });
+    const salePost = post(sale(leg));
+    let cancel: ReturnType<typeof route> | undefined;
+    try {
+      await atCapture;
+      cancel = route('cancel', body);
+      let waiting = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const [{ n }] = await connection.rawConnection.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted");
+        if (n >= 1) { waiting = true; break; }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      expect(waiting).toBe(true);
+      release();
+      expect(await salePost).toMatchObject({ status: 'applied', warnings: [{ code: 'payment_capture_uncertain', paymentIntentId: leg.reference }] });
+      expect(await cancel).toMatchObject({ status: 409, body: { code: 'payment_recorded', paymentIntentId: leg.reference } });
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await Promise.allSettled([salePost, cancel]);
+    }
+  });
+
+  it('(c20) lets a till cancel release a hold that a refused capture could not release', async () => {
+    const leg = await tillLeg(1000);
+    const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+    fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
+    fake.cancelPaymentIntent.mockRejectedValueOnce(new StripeRequestError('release failed', 500, undefined, false));
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    expect(result.warnings).toEqual([{ code: 'payment_capture_failed', clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference, holdReleased: false }]);
+    expect((await orderOf(result)).payments).toMatchObject([{ state: 'Error', transactionId: leg.reference, metadata: { stripeHold: 'release_failed' } }]);
+    expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+    expect(await route('cancel', body)).toMatchObject({ status: 200, body: { state: 'cancelled', paymentIntentId: leg.reference } });
+    expect(fake.cancelPaymentIntent.mock.calls).toEqual([
+      [leg.reference, `tally-release-${leg.reference}`],
+      [leg.reference, expect.stringMatching(/^tally-cancel-/)],
+    ]);
   });
 });
