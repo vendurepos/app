@@ -2,23 +2,25 @@ import { Fragment, useEffect, useRef, useState, type JSX, type ReactNode } from 
 import { Platform } from 'react-native';
 import { Button, HStack, OrderDetail, RecordTabs, Text, VStack, type OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
-import type { PosOrder } from '@tallyui/pos';
+import type { PosOrder, PosRefund } from '@tallyui/pos';
 import { ORDER_LOADING_TEXT, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
 import { NOTE_LABEL, STAFF_NOTE_LABEL, useOrderNotes } from './order-notes';
 import { fetchRegisters, type ListedRegister } from './register-choice';
 import { canReopen, reopenRefusedText } from './reopen-refused';
 import type { Session } from './session';
-import { attentionReason, canSendAgain, canSendWithoutAddress } from './store-health';
+import { adminRejected, attentionReason, canSendAgain, canSendWithoutAddress } from './store-health';
 
 // v2's JSON view copies a node's JSON; web only, where the browser offers a clipboard (as the sync log's Copy).
 const ORDER_JSON_COPY = Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard
   ? (text: string) => { void navigator.clipboard.writeText(text).catch(() => {}); } : undefined;
 
 /** One order's read-only detail from the store, opened from the Orders panel. */
-export function OrderSheet({ session, row, timezone, onClose, onRetry, onReopen, footer, receipt }: {
+export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHandled, refunds, onReopen, footer, receipt }: {
   session: Session; row: PosOrder | OrderHistoryRow; timezone: string; onClose(): void;
   /** The till's retry (retryOrders): a refused sale Retry can fix gets a primary Retry (tax_zone_mismatch: Send without the address), and the sheet closes once it is sent. */
   onRetry?: (orderIds: string[]) => Promise<number>;
+  refunds?: readonly PosRefund[];
+  onMarkHandled?: (orderId: string) => Promise<unknown>;
   onReopen?: (orderId: string) => Promise<void>;
   /** Rendered in OrderDetail's footerSlot once the order is loaded; reload re-reads it from the store. */
   footer?: (order: VendureOrder, reload: () => void) => ReactNode;
@@ -59,7 +61,8 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onReopen,
       ) : null}
       {refused ? (
         <HStack className="items-center border-b border-destructive bg-destructive/10 px-4 py-3" space="sm">
-          <Text testID="order-sheet-refused" className="flex-1 font-semibold">{attentionReason(refused)}</Text>
+          <Text testID="order-sheet-refused" className="flex-1 font-semibold">{attentionReason(refused, undefined, refunds)}</Text>
+          {adminRejected(refused) && onMarkHandled ? <Button testID="order-sheet-handled" onPress={async () => { await onMarkHandled(refused.id); onClose(); }}><Text>Mark handled</Text></Button> : null}
           {onRetry && resend ? (
             <Button testID={`order-sheet-${resend}`} disabled={sending} onPress={() => { setSending(true); void onRetry([refused.id]).then(onClose, () => setSending(false)); }}>
               <Text>{resend === 'send-again' ? 'Retry' : 'Send without the address'}</Text>

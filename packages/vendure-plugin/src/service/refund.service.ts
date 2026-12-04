@@ -176,6 +176,11 @@ export class RefundService {
           left -= share;
           if (left === 0) break;
         }
+        if (payload.destination === 'cash') {
+          const payment = plan.find(({ payment }) => isTallyStripePayment(payment))?.payment;
+          if (payment) throw new Unstored(refuse(id, 'invalid_payload',
+            `destination: cash cannot refund Stripe Terminal payment ${this.orders.encodeId(payment.id)}; refund it to original_method`));
+        }
         const refusal = (payment: Payment, code: 'payment_method_disabled' | 'payment_method_unavailable', message: string) =>
           new Unstored(refuse(id, code, message, { paymentId: this.orders.encodeId(payment.id), method: payment.method }));
         const stripe = plan.some(({ payment }) => isTallyStripePayment(payment)) ? await this.tenderMethods.stripeTerminalMethods(tx) : undefined;

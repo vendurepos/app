@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { OnApplicationBootstrap } from '@nestjs/common';
 import {
-  defaultRefundProcess,
+  defaultFulfillmentProcess, defaultRefundProcess,
   Channel, Customer, Logger, PluginCommonModule, ProcessContext, RequestContextService, TransactionalConnection, VendurePlugin,
 } from '@vendure/core';
 import type { Middleware } from '@vendure/core';
@@ -21,7 +21,7 @@ import { tallyReconcilePendingRefundsTask } from './config/pending-refund-task';
 import { tallyPosSell, tallyPosApproveVariance, tallyPosPairDisplay, tallyPosRefund, tallyPosResetDisplayDevice, tallyPosTaxExempt } from './config/permissions';
 import {
   TallyPriceStrategy, TallyStockLocationStrategy, tallyPaymentChecker, tallyPaymentHandler,
-  tallyPendingRefundProcess,
+  tallyFulfillmentProcess, tallyPendingRefundProcess,
   tallyShippingCalculator, tallyShippingChecker,
 } from './config/strategies';
 import { tallyStripeTerminalHandler } from './config/stripe-terminal-handler';
@@ -155,6 +155,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
     payment.paymentMethodHandlers = withMissing(payment.paymentMethodHandlers, [tallyPaymentHandler, tallyStripeTerminalHandler], byCode);
     payment.paymentMethodEligibilityCheckers = withMissing(payment.paymentMethodEligibilityCheckers ?? [], [tallyPaymentChecker], byCode);
     payment.refundProcess = withMissing(payment.refundProcess ?? [defaultRefundProcess], [tallyPendingRefundProcess], (a, b) => a === b);
+    shipping.process = withMissing(shipping.process ?? [defaultFulfillmentProcess], [tallyFulfillmentProcess], (a, b) => a === b);
     shipping.shippingEligibilityCheckers = withMissing(shipping.shippingEligibilityCheckers, [tallyShippingChecker], byCode);
     shipping.shippingCalculators = withMissing(shipping.shippingCalculators, [tallyShippingCalculator], byCode);
     const api = config.apiOptions;

@@ -5,7 +5,7 @@ import { UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type PosOrder, type useSale } fro
 import type { RxCollection } from 'rxdb';
 import { ADDRESS_PARTS, CUSTOMER_ADDRESS_REQUIRED_TEXT, readCountries, readCustomerAddresses } from './customer-edit';
 import { defaultStore, sessionContext, sessionKey, type Session } from './session';
-import { canSendWithoutAddress } from './store-health';
+import { adminRejected, canSendWithoutAddress } from './store-health';
 
 /** /info's taxZone (plugin 5.2a): whether the store's zone can follow the address, and its default tax zone's countries. */
 export type TaxZone = { byAddress: boolean; countries: string[] };
@@ -128,6 +128,7 @@ export const retryOrders = (orders: RxCollection<PosOrder> | null, requeue: Requ
   const rest: string[] = []; let sent = 0;
   for (const id of orderIds) {
     const doc = await orders?.findOne(id).exec();
+    if (doc && adminRejected(doc)) continue;
     if (doc && canSendWithoutAddress(doc)) sent += Number(await sendWithoutAddress(orders, requeue, id)); else rest.push(id);
   }
   return sent + (rest.length ? await requeue(rest) : 0);

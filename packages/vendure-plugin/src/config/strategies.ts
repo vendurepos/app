@@ -1,9 +1,9 @@
 import {
   LanguageCode, Logger, PaymentMethodEligibilityChecker, PaymentMethodHandler,
-  OrderLine, Refund, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection, idsAreEqual,
+  Order, OrderLine, Refund, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection, idsAreEqual,
 } from '@vendure/core';
 import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
-import type { Injector, Order, OrderItemPriceCalculationStrategy, Payment, PaymentMethod, ProductVariant, RequestContext, StockLocationStrategy } from '@vendure/core';
+import type { FulfillmentProcess, Injector, OrderItemPriceCalculationStrategy, Payment, PaymentMethod, ProductVariant, RequestContext, StockLocationStrategy } from '@vendure/core';
 import { IN_STORE_COLLECTION, MAX_CASH_ROUNDING_INCREMENT_MINOR } from '../service/constants';
 import { loggerCtx } from '../service/errors';
 
@@ -59,6 +59,10 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
   }
   destroy() { return this.inner.destroy?.(); }
   getAvailableStock(...args: Parameters<StockLocationStrategy['getAvailableStock']>) { return this.inner.getAvailableStock(...args); }
+  // #715: First lock the line's order FOR NO KEY UPDATE, as a till refund and an admin rejection do. With order before
+  // stock, an admin cancelOrder racing either waits instead of deadlocking. A POS sale runs its own lockStock on an
+  // order created in its own transaction, which no other transaction can wait on.
+  // A fulfilment of several orders locks them all first, sorted (#720, tallyFulfillmentProcess).
   // #62 finding 5 (ADR 0002): Vendure calls the for* methods in the stock writer's transaction, just before
   // StockLevelService's unlocked read-then-write. Lock the rows of every variant on the line's order there, in the POS
   // sale's order (variant, then location), so the read is locked and two orders listing A, B and B, A cannot deadlock.
@@ -77,6 +81,8 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
     }
     const query = levels.createQueryBuilder('level');
     const order = query.subQuery().select('self.orderId').from(OrderLine, 'self').where('self.id = :lineId').getQuery();
+    await this.injector.get(TransactionalConnection).getRepository(ctx, Order).createQueryBuilder('order').select('order.id')
+      .setLock('for_no_key_update').where(`order.id = ${order}`, { lineId: orderLine.id }).getOne();
     const variants = query.subQuery().select('line.productVariantId').from(OrderLine, 'line').where(`line.orderId = ${order}`).getQuery();
     await query.select('level.id').where(`level.productVariantId IN ${variants}`, { lineId: orderLine.id })
       .orWhere('level.productVariantId = :variantId', { variantId: orderLine.productVariantId })
@@ -202,6 +208,24 @@ export const tallyPaymentHandler = new PaymentMethodHandler({
     return metadata ? { state: 'Settled', metadata } : { state: 'Settled' };
   },
 });
+
+let fulfillmentConnection: TransactionalConnection;
+
+// #720: A fulfilment can span several orders. Vendure writes their stock order by order in onTransitionEnd.
+// Lock every order first, sorted by id, so lockOrderStock cannot take a second order after the first one's stock
+// and deadlock with a till refund. Two multi-order fulfilments now queue on the orders instead of deadlocking.
+export const tallyFulfillmentProcess: FulfillmentProcess<never> = {
+  init(injector) {
+    fulfillmentConnection = injector.get(TransactionalConnection);
+  },
+  async onTransitionStart(fromState, toState, { ctx, orders }) {
+    if (!(toState === 'Cancelled' || (fromState === 'Created' && toState === 'Pending'))) return;
+    const repository = fulfillmentConnection.getRepository(ctx, Order);
+    if (!repository.manager.queryRunner?.isTransactionActive) return;
+    await repository.createQueryBuilder('order').select('order.id').where('order.id IN (:...ids)', { ids: orders.map(order => order.id) })
+      .orderBy('order.id').setLock('for_no_key_update').getMany();
+  },
+};
 
 let refundConnection: TransactionalConnection;
 

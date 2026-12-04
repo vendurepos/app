@@ -488,7 +488,7 @@ describe('POST /tally/v1/commands', () => {
       expect(await paymentStates()).toEqual(['Cancelled']);
       expect((await post({ commands: [rejectedInput] })).body.results[0]).toEqual({ id: rejectedInput.id, status: 'rejected', error: {
         code: 'platform_error', message: 'TALLY_ADMIN_REJECTED: order cancelled by the admin',
-        data: { platformCode: 'TALLY_ADMIN_REJECTED', platformMessage: 'order cancelled by the admin' },
+        data: { platformCode: 'TALLY_ADMIN_REJECTED', platformMessage: 'order cancelled by the admin', tillCashRefundedMinor: 0 },
       } });
       await expect(recipe.resolveNeedsAdmin(ctx, rejectedInput.id, 'applied', 'again')).rejects.toThrow('does not need an admin');
       // The till's Retry under a new id is a new sale, recorded once.
