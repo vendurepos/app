@@ -38,6 +38,7 @@ import type { MethodFallback, TenderPayment } from './payment-methods.service';
 import { StoreSetupService } from './store-setup.service';
 import { strictShapeErrors } from './strict-shape';
 import { isTallyStripePayment } from './stripe-marker';
+import { StripeTerminalClient } from './stripe-terminal-client';
 import { resolveTaxCategory } from './tax-class';
 import { taxExemptPayloadErrors, taxExemptReasonErrors } from './tax-exempt';
 import { taxRoundingFor, type TaxRounding } from './tax-rounding';
@@ -118,6 +119,7 @@ const storeConfiguration = (id: string) => refuse(id, 'store_configuration',
 
 @Injectable()
 export class OrderCreateService {
+  clientFor: (secretKey: string) => StripeTerminalClient = key => new StripeTerminalClient(key);
   /** Test seam: observes the order inside the command's transaction after each pricing stage. */
   testObserver?: (stage: PricingStage, ctx: RequestContext, order: Order) => Promise<void>;
   private clientOrderIdConstraint?: string;
@@ -284,12 +286,52 @@ export class OrderCreateService {
     return { result, needsAdmin: true, compensationError: error };
   }
 
+  private async readErrorPayments(ctx: RequestContext, commandId: string) {
+    const reads = new Map<string, { status: string; amountReceived: number; refunded: number } | { error: string }>();
+    let payments: Payment[] = [];
+    try {
+      const row = await this.connection.getRepository(ctx, TallyCommand).findOneBy({ id: commandId });
+      const ref = (row?.result as unknown as OrderCreateResult | undefined)?.serverRefs?.orderId;
+      if (row?.status !== 'needs_admin' || !ref) return reads;
+      const orderId = this.decodeId(ref)!;
+      if (!await this.orders.findOne(ctx, orderId)) return reads;
+      payments = (await this.orders.getOrderPayments(ctx, orderId)).filter(payment => payment.metadata?.tender &&
+        isTallyStripePayment(payment) && payment.state === 'Error' && payment.metadata?.stripeHold !== 'released');
+      if (!payments.length) return reads;
+      const methods = await this.tenderMethods.stripeTerminalMethods(ctx);
+      for (const payment of payments) {
+        let secretKey = '';
+        try {
+          if (this.tenderMethods.heldBy(methods, payment.method) || this.tenderMethods.unusable(methods, payment.method)) continue;
+          const method = methods.find(entry => entry.code === payment.method && entry.enabled)!;
+          secretKey = method.handler.args.find(arg => arg.name === 'secretKey')!.value;
+          const client = this.clientFor(secretKey);
+          const intent = await client.retrievePaymentIntent(payment.transactionId);
+          let refunded = 0;
+          if (intent.status === 'succeeded') {
+            const list = await client.listRefunds(payment.transactionId);
+            if (list.has_more) throw new Error(`Stripe lists more than 100 refunds for ${payment.transactionId}`);
+            refunded = list.data.filter(refund => refund.status === 'succeeded' || refund.status === 'pending').reduce((sum, refund) => sum + refund.amount, 0);
+          }
+          reads.set(String(payment.id), { status: intent.status, amountReceived: intent.amount_received, refunded });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          reads.set(String(payment.id), { error: secretKey ? message.replaceAll(secretKey, '[redacted]') : message });
+        }
+      }
+    } catch (error) {
+      for (const payment of payments) reads.set(String(payment.id), { error: error instanceof Error ? error.message : String(error) });
+    }
+    return reads;
+  }
+
   /**
    * Resolves a `needs_admin` ledger row (the amendment): `applied` replays the sale's stored refs as
    * `duplicate`; `rejected` replays a `platform_error` carrying the admin's note. Not exposed over
    * any API; a caller that exposes it must guard it with Permission.SuperAdmin.
    */
   async resolveNeedsAdmin(ctx: RequestContext, commandId: string, resolution: 'applied' | 'rejected', note: string) {
+    const reads = resolution === 'rejected' ? await this.readErrorPayments(ctx, commandId) : undefined;
     return this.connection.withTransaction(ctx, async txCtx => {
       const ledger = this.connection.getRepository(txCtx, TallyCommand);
       const row = await ledger.findOne({ where: { id: commandId }, lock: { mode: 'pessimistic_write' } });
@@ -326,7 +368,8 @@ export class OrderCreateService {
             if (covered < payment.amount) blockers.push(`payment ${payment.id} was captured by Stripe Terminal (PaymentIntent ${payment.transactionId}, ${payment.amount}); refund payment ${payment.id} in full from the order first, then reject again`);
             continue;
           }
-          if (payment.state !== (marked ? 'Authorized' : 'Settled')) continue;
+          const stripeError = marked && payment.state === 'Error' && payment.metadata?.stripeHold !== 'released';
+          if (!stripeError && payment.state !== (marked ? 'Authorized' : 'Settled')) continue;
           const methods = marked ? stripe! : tally;
           const label = marked ? 'Stripe Terminal' : 'Tally POS';
           // 3.2a-2 review: Vendure cancels a Payment only under the one enabled method with its code.
@@ -342,7 +385,14 @@ export class OrderCreateService {
             duplicate_code: 'shares its code with another payment method; give one a unique code and reject again',
             unknown: marked ? `no longer exists as a Stripe Terminal payment method in this channel; this payment was taken by Stripe Terminal, so give a Stripe Terminal payment method the code ${payment.method}, then reject again`
               : `no longer exists in this channel; add a Tally POS payment method with code ${payment.method}, then reject again` }[unusable]}`);
-          else toCancel.push(payment);
+          else if (stripeError) {
+            const read = reads?.get(String(payment.id));
+            if (!read) blockers.push(`payment ${payment.id}: PaymentIntent ${payment.transactionId} was not read from Stripe before the rejection; reject again`);
+            else if ('error' in read) blockers.push(`payment ${payment.id}: could not read PaymentIntent ${payment.transactionId} from Stripe (${read.error}); reject again`);
+            else if (read.status === 'succeeded') {
+              if (read.refunded < read.amountReceived) blockers.push(`payment ${payment.id}: the card was charged ${read.amountReceived} on PaymentIntent ${payment.transactionId}; refund it in Stripe, then reject again`);
+            } else if (payment.metadata?.stripeHold === 'release_failed') toCancel.push(payment);
+          } else toCancel.push(payment);
         }
         if (blockers.length) throw refuse(blockers.join('; '));
         for (const payment of toCancel) {
@@ -350,6 +400,7 @@ export class OrderCreateService {
           if (isGraphQlErrorResult(cancelledPayment) || cancelledPayment.state !== 'Cancelled') {
             if (isTallyStripePayment(payment)) {
               if (!isGraphQlErrorResult(cancelledPayment) && cancelledPayment.errorMessage?.startsWith('cancel_refused:')) {
+                if (payment.state === 'Error') throw refuse(`payment ${payment.id}: the card was charged on PaymentIntent ${payment.transactionId}; refund it in Stripe, then reject again`);
                 throw refuse(`payment ${payment.id} was captured by Stripe Terminal (PaymentIntent ${payment.transactionId}); settle payment ${payment.id}, refund it in full from the order, then reject again`);
               }
               const reason = !isGraphQlErrorResult(cancelledPayment) && cancelledPayment.errorMessage ? ` (${cancelledPayment.errorMessage})` : '';
