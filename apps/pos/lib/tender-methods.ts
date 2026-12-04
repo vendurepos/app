@@ -14,6 +14,8 @@ const ROUNDING_MODES = ['nearest', 'up', 'down'];
 /** One of /tally/v1/info's paymentMethods entries, as the plugin lists them (payment-methods.service.ts). */
 export type ListedTenderMethod = {
   code: string; name: string; kind: 'cash' | 'card' | 'other';
+  /** Other capture modes, such as the plugin's Stripe Terminal `server`, are dropped until TallyUI#1741. */
+  capture?: { mode: 'manual' };
   /** A rounding cash method's cash rounding (ADR-094, plugin ADR 0009). */
   rounding?: { incrementMinor: number; mode: 'nearest' | 'up' | 'down' };
 };
@@ -29,14 +31,15 @@ const validRounding = (rounding: unknown): rounding is NonNullable<ListedTenderM
 export const tenderMethodsLogger = createLogger('tender-methods');
 
 const usable = (entry: unknown): entry is ListedTenderMethod => {
-  const { code, name, kind } = (entry ?? {}) as Record<string, unknown>;
+  const { code, name, kind, capture } = (entry ?? {}) as Record<string, unknown>;
   return typeof code === 'string' && code.length > 0 && code.length <= CODE_MAX && !code.includes('\0') &&
-    typeof name === 'string' && name.length > 0 && typeof kind === 'string' && KINDS.includes(kind);
+    typeof name === 'string' && name.length > 0 && typeof kind === 'string' && KINDS.includes(kind) &&
+    (capture === undefined || (capture !== null && typeof capture === 'object' && 'mode' in capture && capture.mode === 'manual'));
 };
 
 /**
  * The store's Tally POS payment methods as TenderPane descriptors, or undefined for the default tiles: when /info lists
- * none, or the store's order.create is below MIN_ORDER_CREATE_METHOD_ID. A malformed entry is dropped (logged as a
+ * none, or the store's order.create is below MIN_ORDER_CREATE_METHOD_ID. A malformed entry or one with non-manual capture is dropped (logged as a
  * count), and a repeated code keeps its first entry. A cash entry's valid rounding becomes its `defaults.rounding`, which
  * TallyUI reads; an invalid one is ignored (logged as a count), and a rounding on any other kind is ignored.
  */
