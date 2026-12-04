@@ -241,6 +241,16 @@ export class TallyRegisterClosure {
   @Column('varchar')
   softwareVersion: string;
 
+  // Register v4's informational opening float, as the till froze it; null when the closure carried none.
+  @Column({ ...minor, nullable: true })
+  openingFloatCountedMinor: number | null;
+
+  @Column({ ...minor, nullable: true })
+  openingFloatExpectedMinor: number | null;
+
+  @Column({ ...minor, nullable: true })
+  openingFloatVarianceMinor: number | null;
+
   @Column('simple-json')
   orderIds: string[];
 

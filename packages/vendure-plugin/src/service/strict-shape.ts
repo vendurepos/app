@@ -125,9 +125,10 @@ const REGISTER_PAYLOADS: Record<string, Fields> = {
   'register.movement.void': since(1, 'movementId sessionId voids createdAt createdBy'),
   'register.closure.submit': { ...since(1, 'closureId sessionId registerId number businessDay openedAt closedAt closedBy approvedBy tillExpected '
     + 'counted periodSalesTotalMinor periodRefundsTotalMinor perpetualSalesTotalMinor perpetualRefundsTotalMinor unsyncedCount '
-    + 'unsyncedTotalMinor softwareVersion orderIds movementIds'), ...since(3, 'approval') },
+    + 'unsyncedTotalMinor softwareVersion orderIds movementIds'), ...since(3, 'approval'), ...since(4, 'openingFloat') },
 };
 const METHOD_KINDS = since(1, 'cash external');
+const OPENING_FLOAT = since(4, 'countedMinor expectedMinor varianceMinor');
 
 /** A register command's unknown fields and map keys by path, worded as strictShapeErrors words them, e.g.
  * 'counted.card: unknown key in register.closure.submit version 1'; [] when none. The payload's shape is already valid. */
@@ -150,6 +151,22 @@ export function registerStrictErrors(command: Record<string, unknown>, type: str
   const approval: unknown = payload.approval;
   if (type === 'register.closure.submit' && approval !== undefined && (typeof approval !== 'string' || !approval.length)) {
     errors.push('approval: expected a non-empty string');
+  }
+  const openingFloat = payload.openingFloat;
+  if (type === 'register.closure.submit' && version >= 4 && openingFloat !== undefined && errors.length < 10) {
+    if (typeof openingFloat !== 'object' || openingFloat === null ||
+        (Object.getPrototypeOf(openingFloat) !== Object.prototype && Object.getPrototypeOf(openingFloat) !== null)) {
+      errors.push('openingFloat: expected an object');
+    } else {
+      check(openingFloat, OPENING_FLOAT, 'openingFloat', 'field');
+      const { countedMinor, expectedMinor, varianceMinor } = openingFloat as Record<string, unknown>;
+      if (errors.length < 10 && (!Number.isSafeInteger(countedMinor) || (countedMinor as number) < 0))
+        errors.push('openingFloat.countedMinor: expected a safe integer >= 0');
+      if (errors.length < 10 && expectedMinor !== undefined && (!Number.isSafeInteger(expectedMinor) || (expectedMinor as number) < 0))
+        errors.push('openingFloat.expectedMinor: expected a safe integer >= 0');
+      if (errors.length < 10 && varianceMinor !== undefined && !Number.isSafeInteger(varianceMinor))
+        errors.push('openingFloat.varianceMinor: expected a safe integer');
+    }
   }
   return errors;
 }

@@ -90,9 +90,9 @@ describe('register commands', () => {
         error: { code: 'idempotency_mismatch', message: 'Command id was already used with a different payload' } });
       expect(await ledger(command)).toMatchObject({ status: 'applied', result: results[index] });
     }
-    const future = { ...open(uuid(), uuid()), version: 4 };
+    const future = { ...open(uuid(), uuid()), version: 5 };
     expect(await send(future)).toEqual({ id: future.id, status: 'rejected', error: { code: 'unsupported_version',
-      message: 'register version 4 is not supported; this server supports 1, 2, 3', data: { register: 3 } } });
+      message: 'register version 5 is not supported; this server supports 1, 2, 3, 4', data: { register: 4 } } });
   });
 
   it('register_session_already_open names the winner and is stored: its resend is rejected the same', async () => {
@@ -348,11 +348,11 @@ describe('register commands', () => {
     });
   });
 
-  it('/info advertises register [1, 2, 3], and one batch applies order.create and register.session.open in array order', async () => {
+  it('/info advertises register [1, 2, 3, 4], and one batch applies order.create and register.session.open in array order', async () => {
     const base = await server.app.getUrl();
     const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${adminClient.getAuthToken()}`, 'X-Tally-Protocol': '1' };
     const info = await (await fetch(`${base}/tally/v1/info`, { headers })).json();
-    expect(info.contracts).toEqual({ 'order.create': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], register: [1, 2, 3], 'order.refund': [1, 2] });
+    expect(info.contracts).toEqual({ 'order.create': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], register: [1, 2, 3, 4], 'order.refund': [1, 2] });
     const s = uuid();
     const opening = open(s, uuid());
     const sale = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]);

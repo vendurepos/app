@@ -37,7 +37,8 @@ export const ADVERTISED_ORDER_CREATE_VERSIONS: readonly number[] = ORDER_CREATE_
 // The register contract versions this plugin implements (ADR 0003), shared by the five register.* commands; /info
 // advertises this list and RegisterService's version gate reads it. Version 2 is ADR-078's take-over and resume; 3 (ADR-082)
 // adds the closure's manager approval proof.
-export const REGISTER_VERSIONS: readonly number[] = [1, 2, 3];
+// 4 (TallyUI 6.11.0, desk ruling 2026-12-04) is 3 plus the closure's optional `openingFloat`.
+export const REGISTER_VERSIONS: readonly number[] = [1, 2, 3, 4];
 
 // medusapos ADR 0023: an issued approval proof is good for 15 minutes, then a v3 closure refuses it as expired.
 export const APPROVAL_TTL_MS = 15 * 60_000;

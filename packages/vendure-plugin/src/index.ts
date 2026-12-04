@@ -32,3 +32,4 @@ export { TallyPosRegisterApproval1791300000000 } from './migrations/179130000000
 export { TallyPosReceiptEmail1791400000000 } from './migrations/1791400000000-TallyPosReceiptEmail';
 export { TallyPosDisplayDevice1791500000000 } from './migrations/1791500000000-TallyPosDisplayDevice';
 export { TallyPosTaxExemptReason1791600000000 } from './migrations/1791600000000-TallyPosTaxExemptReason';
+export { TallyPosClosureOpeningFloat1791700000000 } from './migrations/1791700000000-TallyPosClosureOpeningFloat';
