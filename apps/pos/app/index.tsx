@@ -10,7 +10,7 @@ import {
 import { ConnectorProvider, useStockOverlaid, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
-  createTaxContext, reopenRefusedOrder,
+  createTaxContext, markAttentionHandled, reopenRefusedOrder,
   useOrderOutbox, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type TillDisplayService, type UseOrderOutboxResult,
 } from '@tallyui/pos';
 import { Portal } from '@tallyui/primitives';
@@ -87,6 +87,7 @@ import { storeLabel } from '../lib/store-label';
 import { StoreHealthPanel } from '../lib/store-health-panel';
 import { attentionRows, changesWaiting, readyToSell } from '../lib/store-health';
 import { syncNow } from '../lib/sync-now';
+import { useFreshList } from '../lib/use-fresh-list';
 import { SyncNowControl } from '../lib/sync-now-control';
 import { CashierSheet, CashierShift, SupportSheet, tillNavItems } from '../lib/till-frame';
 import { activeTillNav, tillNavEntries } from '../lib/till-nav';
@@ -191,6 +192,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const currency = session.settings.currency;
   // The register's collections share the orders database, so they open, close and are kept with it.
   const registerStore = useMemo(() => registerCollections(outbox.orders), [outbox.orders]);
+  const refunds = useFreshList(registerStore?.refunds ?? null);
   const drafts = useMemo(() => orderDrafts(outbox.orders), [outbox.orders]);
   // Every Retry on the till: a tax_zone_mismatch order is sent without its address instead of refused again.
   const retry = useMemo(() => retryOrders(outbox.orders, outbox.requeue), [outbox.orders, outbox.requeue]);
@@ -439,6 +441,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {ordersOpen ? (
         <VStack testID="orders-panel" className="flex-1">
           {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}
+            refunds={refunds} onMarkHandled={(id) => outbox.orders ? markAttentionHandled(outbox.orders, id) : Promise.resolve(false)}
             onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
             session={session} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             capabilities={readSettingsCapabilities} onRefunded={reload} />}
@@ -467,7 +470,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {productsOpen ? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} /> : null}
       {healthOpen ? <StoreHealthPanel
         session={session}
-        attention={attentionRows(outbox.recent, outbox.state.stuck, connector.discountsAreTaxedRows === true)}
+        attention={attentionRows(outbox.recent, outbox.state.stuck, connector.discountsAreTaxedRows === true, refunds)}
+        onMarkHandled={(id) => outbox.orders ? markAttentionHandled(outbox.orders, id) : Promise.resolve(false)}
         onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined}
         onRetry={retry}
         onOpen={(order) => { setHealthOpen(false); setOrdersOpen(true); setOpenOrder(order); }}

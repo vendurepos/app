@@ -173,4 +173,20 @@ describe('sendWithoutAddress (u5)', () => {
     expect(data.get('o1')?.customer).not.toHaveProperty('shipping');
     expect(data.get('o2')).toEqual(plain);
   });
+
+  describe('retryOrders skips admin-rejected sales (#707)', () => {
+    const error = { code: 'platform_error', message: 'TALLY_ADMIN_REJECTED: note', data: { platformCode: 'TALLY_ADMIN_REJECTED' } };
+    const rejected = order({ syncStatus: 'rejected', error });
+    const plain = order({ id: 'plain', syncStatus: 'rejected', error: { code: 'platform_error', message: 'other' } });
+    it.each([
+      ['admin-rejected', [rejected], []],
+      ['mixed', [rejected, plain], [plain.id]],
+      ['handled', [{ ...rejected, attentionHandledFor: rejected.commandId }], []],
+    ] as const)('%s: requeues and counts only retryable sales', async (_, docs, expected) => {
+      const { orders } = collection([...docs]);
+      const requeue = vi.fn(async (ids: string[]) => ids.length);
+      expect(await retryOrders(orders, requeue)(docs.map(doc => doc.id))).toBe(expected.length);
+      expect(requeue.mock.calls).toEqual(expected.length ? [[expected]] : []);
+    });
+  });
 });
