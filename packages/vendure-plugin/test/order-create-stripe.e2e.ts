@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Order, TransactionalConnection } from '@vendure/core';
+import { Order, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
@@ -36,6 +36,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     capturePaymentIntent: vi.fn(async (id: string, amount: number, _key: string) =>
       Object.assign(intents.get(id)!, { status: 'succeeded', amount_received: amount, amount_capturable: 0 })),
     cancelPaymentIntent: vi.fn(async (id: string) => Object.assign(intents.get(id)!, { status: 'canceled', amount_capturable: 0 })),
+    listRefunds: vi.fn<StripeTerminalClient['listRefunds']>(), createRefund: vi.fn<StripeTerminalClient['createRefund']>(),
   };
   const clientFor = vi.fn(() => fake as unknown as StripeTerminalClient);
   const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [createStripeTerminalHandler({ clientFor })] } });
@@ -920,6 +921,214 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(result.error!.data?.stripeLegs).toBeUndefined();
     } finally {
       await adminClient.query(setVariantEnabled, { id: variantId, enabled: true });
+    }
+  });
+
+  it('(r1) releases a held card before rejecting the sale', async () => {
+    const leg = card(), command = sale(leg);
+    try {
+      makeCaptureUncertain();
+      const result = await post(command);
+      expect(result.status).toBe('applied');
+      await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      await server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note');
+      expect(intents.get(leg.reference)?.status).toBe('canceled');
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Cancelled' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    } finally {
+      fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset();
+    }
+  });
+
+  it('(r2) leaves the sale for an admin when Stripe cannot release the hold', async () => {
+    const leg = card(), command = sale(leg);
+    try {
+      makeCaptureUncertain();
+      const result = await post(command);
+      expect(result.status).toBe('applied');
+      await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+      fake.cancelPaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 400, 'payment_intent_unexpected_state', false));
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      await expect(server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note'))
+        .rejects.toThrow(/is not rejected: .*was not released/);
+      expect(intents.get(leg.reference)?.status).toBe('requires_capture');
+      expect(await orderOf(result)).toMatchObject({ state: expect.not.stringMatching(/^Cancelled$/), payments: [{ state: 'Authorized' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+    } finally {
+      fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset();
+    }
+  });
+
+  it('(r3) requires an explicit full refund of a captured card', async () => {
+    const command = sale(card()), result = await post(command);
+    expect(result.status).toBe('applied');
+    const [payment] = (await orderOf(result)).payments;
+    await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+    const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    await expect(server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note'))
+      .rejects.toThrow(`refund payment ${payment.id} in full from the order first`);
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+  });
+
+  it('(r4) skips a captured card that the admin already refunded in full', async () => {
+    const command = sale(card()), result = await post(command);
+    expect(result.status).toBe('applied');
+    const [payment] = (await orderOf(result)).payments;
+    await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+    try {
+      fake.listRefunds.mockResolvedValueOnce({ object: 'list', data: [], has_more: false });
+      fake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_full', status: 'succeeded', payment_intent: payment.transactionId, amount: payment.amount });
+      const { refundOrder } = await adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
+        refundOrder(input: $input) { ... on Refund { state } ... on ErrorResult { errorCode message } }
+      }`), { input: { paymentId: environment.encode(payment.id), amount: payment.amount, shipping: 0, adjustment: 0, reason: 'Back office' } });
+      expect(refundOrder).toEqual({ state: 'Settled' });
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      await server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note');
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Settled' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    } finally {
+      fake.listRefunds.mockReset(); fake.createRefund.mockReset();
+    }
+  });
+
+  it('(r5) names both captured cards without cancelling the hold or cash', async () => {
+    const held = card(200), first = card(300), second = card(400), command = sale(cash(100), held, first, second);
+    try {
+      makeCaptureUncertain();
+      const result = await post(command);
+      expect(result.status).toBe('applied');
+      await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+      const { payments } = await orderOf(result);
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      const rejection = server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note');
+      for (const leg of [first, second]) {
+        const payment = payments.find(payment => payment.transactionId === leg.reference)!;
+        await expect(rejection).rejects.toThrow(`payment ${payment.id} was captured by Stripe Terminal`);
+      }
+      await expect(rejection).rejects.toThrow('then reject again; payment ');
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(intents.get(held.reference)?.status).toBe('requires_capture');
+      expect((await orderOf(result)).payments.find(payment => payment.method === 'tally-pos')?.state).toBe('Settled');
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+    } finally {
+      fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset();
+    }
+  });
+
+  it('(r6) refuses a held card with its Stripe method disabled', async () => {
+    const command = sale(card());
+    try {
+      makeCaptureUncertain();
+      expect((await post(command)).status).toBe('applied');
+      await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+      await enable(false);
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      const rejection = server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note');
+      await expect(rejection).rejects.toThrow(`its method ${code} is disabled`);
+      await expect(rejection).rejects.not.toThrow('Tally POS');
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    } finally {
+      fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset();
+      await enable(true);
+    }
+  });
+
+  it('(r7) counts only Settled refunds and Pending refunds with a transaction id toward a captured card', async () => {
+    const command = sale(card()), result = await post(command);
+    expect(result.status).toBe('applied');
+    const [payment] = (await orderOf(result)).payments;
+    await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+    try {
+      fake.listRefunds.mockResolvedValueOnce({ object: 'list', data: [], has_more: false });
+      fake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_full', status: 'succeeded', payment_intent: payment.transactionId, amount: payment.amount });
+      const { refundOrder } = await adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
+        refundOrder(input: $input) { ... on Refund { state } ... on ErrorResult { errorCode message } }
+      }`), { input: { paymentId: environment.encode(payment.id), amount: payment.amount, shipping: 0, adjustment: 0, reason: 'Back office' } });
+      expect(refundOrder).toEqual({ state: 'Settled' });
+      const refunds = connection.rawConnection.getRepository(Refund);
+      const refund = await refunds.findOneByOrFail({ paymentId: payment.id });
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      for (const update of [
+        { state: 'Failed' },
+        { state: 'Pending', transactionId: null! },
+        { state: 'Settled', transactionId: 're_full', total: payment.amount - 1 },
+      ] as const) {
+        await refunds.update(refund.id, update);
+        await expect(server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note'))
+          .rejects.toThrow(`refund payment ${payment.id} in full from the order first`);
+        expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+      }
+      await refunds.update(refund.id, { state: 'Pending', transactionId: 're_full', total: payment.amount });
+      await server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note');
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Settled' }] });
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    } finally {
+      fake.listRefunds.mockReset(); fake.createRefund.mockReset();
+    }
+  });
+
+  it('(r8) refuses a held card whose code an enabled Tally POS method holds', async () => {
+    const command = sale(card());
+    let other: string | undefined;
+    try {
+      makeCaptureUncertain();
+      const result = await post(command);
+      expect(result.status).toBe('applied');
+      await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+      await enable(false);
+      other = await createMethod('tally-pos');
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      await expect(server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note'))
+        .rejects.toThrow('is the code of an enabled Tally POS payment method in this channel, but this payment needs a Stripe Terminal one');
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Authorized' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+    } finally {
+      fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset();
+      if (other) await removeMethod(other);
+      await enable(true);
+    }
+  });
+
+  it('(r9) advises settle then refund for a held card that Stripe already captured', async () => {
+    const leg = card(), command = sale(leg);
+    try {
+      makeCaptureUncertain();
+      const result = await post(command);
+      expect(result.status).toBe('applied');
+      const [payment] = (await orderOf(result)).payments;
+      await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+      fake.cancelPaymentIntent.mockImplementationOnce(async id => {
+        Object.assign(intents.get(id)!, { status: 'succeeded', amount_received: leg.amountMinor, amount_capturable: 0 });
+        throw new StripeRequestError('already captured', 400, 'payment_intent_unexpected_state', false);
+      });
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      const rejection = server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note');
+      await expect(rejection).rejects.toThrow(`payment ${payment.id} was captured by Stripe Terminal (PaymentIntent ${payment.transactionId}); settle payment ${payment.id}, refund it in full from the order, then reject again`);
+      await expect(rejection).rejects.not.toThrow('cancel it in Stripe');
+      expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Authorized' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+
+      const { settlePayment } = await adminClient.query(parse('mutation Settle($id: ID!) { settlePayment(id: $id) { ... on Payment { state } } }'),
+        { id: environment.encode(payment.id) });
+      expect(settlePayment).toEqual({ state: 'Settled' });
+      fake.listRefunds.mockResolvedValueOnce({ object: 'list', data: [], has_more: false });
+      fake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_full', status: 'succeeded', payment_intent: payment.transactionId, amount: payment.amount });
+      const { refundOrder } = await adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
+        refundOrder(input: $input) { ... on Refund { state } ... on ErrorResult { errorCode message } }
+      }`), { input: { paymentId: environment.encode(payment.id), amount: payment.amount, shipping: 0, adjustment: 0, reason: 'Back office' } });
+      expect(refundOrder).toEqual({ state: 'Settled' });
+      await server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note');
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Settled' }] });
+    } finally {
+      fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockReset();
+      fake.listRefunds.mockReset(); fake.createRefund.mockReset();
     }
   });
 });
