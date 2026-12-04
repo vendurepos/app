@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Order, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { Order, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
@@ -1033,6 +1033,64 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
     } finally {
       fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset();
+      await enable(true);
+    }
+  });
+
+  it('(r7) counts only Settled refunds and Pending refunds with a transaction id toward a captured card', async () => {
+    const command = sale(card()), result = await post(command);
+    expect(result.status).toBe('applied');
+    const [payment] = (await orderOf(result)).payments;
+    await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+    try {
+      fake.listRefunds.mockResolvedValueOnce({ object: 'list', data: [], has_more: false });
+      fake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_full', status: 'succeeded', payment_intent: payment.transactionId, amount: payment.amount });
+      const { refundOrder } = await adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
+        refundOrder(input: $input) { ... on Refund { state } ... on ErrorResult { errorCode message } }
+      }`), { input: { paymentId: environment.encode(payment.id), amount: payment.amount, shipping: 0, adjustment: 0, reason: 'Back office' } });
+      expect(refundOrder).toEqual({ state: 'Settled' });
+      const refunds = connection.rawConnection.getRepository(Refund);
+      const refund = await refunds.findOneByOrFail({ paymentId: payment.id });
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      for (const update of [
+        { state: 'Failed' },
+        { state: 'Pending', transactionId: null! },
+        { state: 'Settled', transactionId: 're_full', total: payment.amount - 1 },
+      ] as const) {
+        await refunds.update(refund.id, update);
+        await expect(server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note'))
+          .rejects.toThrow(`refund payment ${payment.id} in full from the order first`);
+        expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+      }
+      await refunds.update(refund.id, { state: 'Pending', transactionId: 're_full', total: payment.amount });
+      await server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note');
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Settled' }] });
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    } finally {
+      fake.listRefunds.mockReset(); fake.createRefund.mockReset();
+    }
+  });
+
+  it('(r8) refuses a held card whose code an enabled Tally POS method holds', async () => {
+    const command = sale(card());
+    let other: string | undefined;
+    try {
+      makeCaptureUncertain();
+      const result = await post(command);
+      expect(result.status).toBe('applied');
+      await connection.rawConnection.getRepository(TallyCommand).update(command.id, { status: 'needs_admin' });
+      await enable(false);
+      other = await createMethod('tally-pos');
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      await expect(server.app.get(OrderCreateService).resolveNeedsAdmin(ctx, command.id, 'rejected', 'note'))
+        .rejects.toThrow('is the code of an enabled Tally POS payment method in this channel, but this payment needs a Stripe Terminal one');
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Authorized' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'needs_admin' });
+    } finally {
+      fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset();
+      if (other) await removeMethod(other);
       await enable(true);
     }
   });
