@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { ConfigService, type CurrencyCode, type RequestContext } from '@vendure/core';
-import { STRIPE_NON_TWO_DECIMAL_CURRENCIES } from '../config/stripe-terminal-handler';
+import { ConfigService, type CurrencyCode, Payment, type RequestContext, TransactionalConnection } from '@vendure/core';
+import { lockStripePaymentIntent, STRIPE_NON_TWO_DECIMAL_CURRENCIES, stripePaymentIntentRecorded } from '../config/stripe-terminal-handler';
+import { transientKind } from './errors';
 import { PaymentMethodsService } from './payment-methods.service';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient } from './stripe-terminal-client';
 import type { StripePaymentIntent, StripeReader } from './stripe-terminal-client';
@@ -50,6 +51,8 @@ const MESSAGES = {
   stripe_refused: 'Stripe refused the request',
   payment_cancelled: 'This payment was cancelled; start a new payment',
   already_captured: 'This payment was already captured',
+  payment_recorded: 'A sale has recorded this payment; it cannot be cancelled here',
+  payment_busy: 'A sale is recording this payment; ask again shortly',
 };
 type Answer = { status: number; body: Record<string, unknown> };
 const refusal = (status: number, code: keyof typeof MESSAGES | 'invalid_payload', message: string, extra: Record<string, unknown> = {}): Answer =>
@@ -57,13 +60,15 @@ const refusal = (status: number, code: keyof typeof MESSAGES | 'invalid_payload'
 
 @Injectable()
 export class TallyTerminalService {
-  constructor(private paymentMethods: PaymentMethodsService, private configService: ConfigService) {}
+  constructor(private paymentMethods: PaymentMethodsService, private configService: ConfigService, private connection: TransactionalConnection) {}
   /** Replaced in tests. */
   clientFor: (secretKey: string) => StripeTerminalClient = key => new StripeTerminalClient(key);
   /** Replaced in tests. */
   moneyPrecision: () => number = () => this.configService.entityOptions.moneyStrategy.precision ?? 2;
   /** Replaced in tests. */
   pollDelayMs = 1000;
+  /** How long a cancel waits for a sale recording this PaymentIntent. Replaced in tests. */
+  lockTimeout = '5s';
 
   async resolve(ctx: RequestContext, methodId: string) {
     const methods = await this.paymentMethods.stripeTerminalMethods(ctx);
@@ -183,7 +188,7 @@ export class TallyTerminalService {
     if ('status' in owned) return owned;
     const { client, pi, readerId, locationId } = owned, paymentIntentId = pi.id;
     const cancelled = { status: 200, body: { paymentIntentId, state: 'cancelled' } };
-    const captured = refusal(409, 'already_captured', MESSAGES.already_captured);
+    const captured = refusal(409, 'already_captured', MESSAGES.already_captured, { paymentIntentId });
     if (pi.status === 'canceled') return cancelled;
     if (pi.status === 'succeeded') return captured;
     const uncertain = refusal(503, 'stripe_uncertain', MESSAGES.stripe_uncertain, { retryable: true, paymentIntentId });
@@ -208,13 +213,23 @@ export class TallyTerminalService {
       if (!(error instanceof StripeRequestError)) throw error;
     }
     try {
-      try {
-        // Use a fresh attempt key because Stripe stores even a failed cancel's answer for 24 hours.
-        return (await client.cancelPaymentIntent(pi.id, `tally-cancel-${pi.id}-${randomUUID()}`)).status === 'canceled' ? cancelled : uncertain;
-      } catch (error) {
-        const live = await client.retrievePaymentIntent(pi.id);
-        return live.status === 'canceled' ? cancelled : live.status === 'succeeded' ? captured : this.stripeFailure(error, { paymentIntentId });
-      }
-    } catch (error) { return this.stripeFailure(error, { paymentIntentId }); }
+      return await this.connection.withTransaction(ctx, async tx => {
+        await this.connection.getRepository(tx, Payment).query(`SET LOCAL lock_timeout = '${this.lockTimeout}'`);
+        // order.create holds this lock from verification until commit, so the check sees every committed sale.
+        // Holding it through the Stripe cancel prevents a sale recording the PaymentIntent in between.
+        await lockStripePaymentIntent(this.connection, tx, pi.id);
+        if (await stripePaymentIntentRecorded(this.connection, tx, pi.id)) return refusal(409, 'payment_recorded', MESSAGES.payment_recorded, { paymentIntentId });
+        try {
+          // Use a fresh attempt key because Stripe stores even a failed cancel's answer for 24 hours.
+          return (await client.cancelPaymentIntent(pi.id, `tally-cancel-${pi.id}-${randomUUID()}`)).status === 'canceled' ? cancelled : uncertain;
+        } catch (error) {
+          const live = await client.retrievePaymentIntent(pi.id);
+          return live.status === 'canceled' ? cancelled : live.status === 'succeeded' ? captured : this.stripeFailure(error, { paymentIntentId });
+        }
+      });
+    } catch (error) {
+      if (transientKind(error) === 'lock') return refusal(503, 'payment_busy', MESSAGES.payment_busy, { retryable: true, paymentIntentId });
+      return this.stripeFailure(error, { paymentIntentId });
+    }
   }
 }
