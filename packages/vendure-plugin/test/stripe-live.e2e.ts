@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Order, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
 import { STRIPE_API_BASE, STRIPE_API_VERSION, StripeRequestError, StripeTerminalClient,
   type StripePaymentIntent, type StripeRefund } from '../src/service/stripe-terminal-client';
@@ -26,6 +26,7 @@ const addresses: Record<string, Record<string, string>> = {
 
 async function stripe<Result>(method: 'GET' | 'POST' | 'DELETE', path: string, form?: Record<string, string>): Promise<Result> {
   const response = await fetch(`${STRIPE_API_BASE}${path}`, { method,
+    signal: AbortSignal.timeout(20_000),
     headers: { Authorization: `Bearer ${key}`, 'Stripe-Version': STRIPE_API_VERSION },
     body: form && new URLSearchParams(form),
   });
@@ -98,11 +99,21 @@ describe.skipIf(!/^sk_test_[A-Za-z0-9]+$/.test(key))('live Stripe Terminal', { t
     expect((await post(envelope('register.session.open', { ...session, openedAt: new Date().toISOString(), countedFloatMinor: 0 }))).status).toBe('applied');
   }, 120_000);
 
+  afterEach(async () => {
+    if (readerId) await stripe('POST', `/terminal/readers/${readerId}/cancel_action`).catch(() => {});
+  });
+
   afterAll(async () => {
     let firstError: unknown;
     async function clean(step: () => Promise<unknown>) {
       try { await step(); } catch (error) { firstError ??= error; }
     }
+    if (environment) await clean(async () => {
+      const { paymentMethods } = await environment.adminClient.query(parse(`query {
+        paymentMethods(options: { filter: { code: { eq: "stripe-terminal" } } }) { items { id } }
+      }`));
+      methodEntityId = paymentMethods.items[0]?.id;
+    });
     if (methodEntityId) {
       const update = (fields: object) => environment.adminClient.query(parse(`mutation Update($input: UpdatePaymentMethodInput!) {
         updatePaymentMethod(input: $input) { id }
@@ -118,7 +129,7 @@ describe.skipIf(!/^sk_test_[A-Za-z0-9]+$/.test(key))('live Stripe Terminal', { t
       if (!deleted) await clean(() => update({ enabled: false }));
     }
     for (const id of intents) await clean(async () => {
-      if (['requires_capture', 'requires_payment_method', 'requires_confirmation'].includes((await paymentIntent(id)).status)) {
+      if (['requires_capture', 'requires_payment_method', 'requires_confirmation', 'requires_action', 'processing'].includes((await paymentIntent(id)).status)) {
         await stripe('POST', `/payment_intents/${id}/cancel`);
       }
     });
@@ -215,6 +226,7 @@ describe.skipIf(!/^sk_test_[A-Za-z0-9]+$/.test(key))('live Stripe Terminal', { t
     let result: CommandResult;
     try { result = await post(command); } finally { capture.mockRestore(); retrieve.mockRestore(); }
     expect(result.status).toBe('applied');
+    expect(result.warnings).toEqual(expect.arrayContaining([{ code: 'payment_capture_uncertain', ...owned(leg) }]));
     const rows = repository().getRepository(TallyCommand);
     await rows.update(command.id, { status: 'needs_admin' });
     const { app } = environment.server;
