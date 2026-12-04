@@ -81,7 +81,7 @@ const RESOLUTIONS: Record<Resolution, { label: string; effect: string }> = {
   },
   rejected: {
     label: 'Cancel the sale',
-    effect: "The order and its POS payments are cancelled. The till's sale is refused with your note, and the till can send it again as a new sale.",
+    effect: "The order and its POS payments are cancelled. The till shows the sale as rejected with your note and never sends it again; if the sale should stand, the cashier rings it up as a new sale.",
   },
 };
 

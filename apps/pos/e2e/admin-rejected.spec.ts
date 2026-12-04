@@ -32,6 +32,7 @@ async function openStoreHealthWithRejectedSale(page: Page) {
     await route.fulfill({ status: 200, json: { results: [{ id: sale.id, status: 'rejected', error: { code: 'platform_error',
       message: 'TALLY_ADMIN_REJECTED: wrong till', data: { platformCode: 'TALLY_ADMIN_REJECTED', platformMessage: 'wrong till' } } }] } });
   });
+  const total = await page.getByTestId('cart').getByTestId('cart-total').innerText();
   await checkout(page);
   await page.getByTestId('tender-method-cash').click();
   await takePayment(page);
@@ -40,7 +41,7 @@ async function openStoreHealthWithRejectedSale(page: Page) {
   await expect.poll(() => orderId).toBeTruthy();
   await page.getByTestId('new-sale').click();
   await page.getByTestId('store-health-open').click();
-  return { orderId, sent };
+  return { orderId, sent, total };
 }
 
 test('a cashier sees the cash to hand back and handles an admin rejection without resending the sale', async ({ page }) => {
@@ -48,8 +49,19 @@ test('a cashier sees the cash to hand back and handles an admin rejection withou
   const row = page.getByTestId(`store-health-attention-${orderId}`);
   await expect(row.getByText(/^Order .+ · (.+) — Rejected by the store's admin\. Cash to hand back: \1$/)).toBeVisible();
   await expect(page.getByTestId(`store-health-attention-retry-${orderId}`)).toHaveCount(0);
+  await expect(page.getByTestId('orders-rejected')).toHaveText('1 order needs attention');
+  await expect(page.getByTestId('nav-item-orders-badge')).toHaveText('1');
+  await page.getByTestId('nav-item-orders').click();
+  await page.getByTestId('orders-scope-till').click();
+  const orders = page.getByTestId('orders-panel');
+  await expect(orders.getByTestId(`order-row-${orderId}`)).toBeVisible();
+  await expect(orders.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
+  await page.getByTestId('nav-item-health').click();
+  await expect(page.getByTestId('store-health-panel')).toBeVisible();
   await row.getByTestId(`store-health-attention-handled-${orderId}`).click();
   await expect(row).toHaveCount(0);
+  await expect(page.getByTestId('orders-rejected')).toHaveCount(0);
+  await expect(page.getByTestId('nav-item-orders-badge')).toHaveCount(0);
   const checkNow = page.getByTestId('store-health-check-now');
   await checkNow.click();
   await expect(checkNow).toHaveText('Check everything now');
@@ -59,23 +71,23 @@ test('a cashier sees the cash to hand back and handles an admin rejection withou
 });
 
 test('the order sheet shows the cash to hand back, offers no Retry, and Mark handled closes it and clears the sale', async ({ page }) => {
-  const { orderId, sent } = await openStoreHealthWithRejectedSale(page);
+  const { orderId, sent, total } = await openStoreHealthWithRejectedSale(page);
   const row = page.getByTestId(`store-health-attention-${orderId}`);
   const orderTotal = /^Order .+ · (.+) — /;
   const summary = await row.getByText(orderTotal).innerText();
   const money = summary.match(orderTotal)![1];
-  expect(money).toMatch(/\d+\.\d{2}/);
+  expect(money).toBe(total);
   await row.getByTestId(`store-health-attention-open-${orderId}`).click();
 
   const banner = page.getByTestId('order-sheet-refused');
   await expect(banner).toHaveText(`Rejected by the store's admin. Cash to hand back: ${money}`);
-  await expect(banner).toBeVisible();
   await expect(page.getByTestId('order-sheet-send-again')).toHaveCount(0);
   await expect(page.getByTestId('order-sheet-send-without-address')).toHaveCount(0);
   await expect(page.getByTestId('order-sheet-reopen')).toHaveCount(0);
   await page.getByTestId('order-sheet-handled').click();
   await expect(page.getByTestId('order-sheet')).toHaveCount(0);
-  // TallyUI 6.9.0's OutboxState.rejected still counts a handled refusal, so the header's orders-rejected badge and the nav rail's count stay; #712 asserts both once TallyUI leaves it out.
+  await expect(page.getByTestId('orders-rejected')).toHaveCount(0);
+  await expect(page.getByTestId('nav-item-orders-badge')).toHaveCount(0);
 
   await page.getByTestId('store-health-open').click();
   await expect(page.getByTestId('store-health-panel')).toBeVisible();
