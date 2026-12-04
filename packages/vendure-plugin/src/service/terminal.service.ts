@@ -18,12 +18,12 @@ const PAYMENT_INTENT_ID = /^pi_[A-Za-z0-9]{1,255}$/;
 // Stripe answers busy while a card authorises; five one-second reads cover a typical authorisation before retry.
 const CANCEL_POLL_ATTEMPTS = 5;
 
-function invalidPayload(body: unknown, fields: string[]): string | undefined {
+function invalidPayload(body: unknown, fields: string[], optional: string[] = []): string | undefined {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return 'body: expected an object';
   const keys = Object.keys(body);
-  const extra = keys.find(key => !fields.includes(key));
+  const extra = keys.find(key => !fields.includes(key) && !optional.includes(key));
   if (extra !== undefined) return `unexpected key ${extra}`;
-  for (const field of fields) {
+  for (const field of [...fields, ...optional.filter(key => keys.includes(key))]) {
     if (!keys.includes(field)) return `missing key ${field}`;
     const value = (body as Record<string, unknown>)[field];
     if (field === 'methodId' && (typeof value !== 'string' || !value.length || value.length > 255)) return 'methodId: expected a string of 1–255 characters';
@@ -51,7 +51,7 @@ const MESSAGES = {
   stripe_refused: 'Stripe refused the request',
   payment_cancelled: 'This payment was cancelled; start a new payment',
   already_captured: 'This payment was already captured',
-  payment_recorded: 'A sale has recorded this payment; it cannot be cancelled here',
+  payment_recorded: 'A sale has recorded this payment; it cannot be collected or cancelled here',
   payment_busy: 'A sale is recording this payment; ask again shortly',
 };
 type Answer = { status: number; body: Record<string, unknown> };
@@ -102,8 +102,11 @@ export class TallyTerminalService {
     } catch (error) { return this.stripeFailure(error); }
   }
 
+  // Without paymentIntentId, a retry after Stripe's 24-hour idempotency window creates a second PaymentIntent.
+  // The till sends the id from its first answer to avoid this. If that answer was lost and the retry comes after
+  // 24 hours, a second PaymentIntent is still possible; the first one's uncaptured hold lapses at Stripe (#685).
   async collect(ctx: RequestContext, body: unknown): Promise<Answer> {
-    const invalid = invalidPayload(body, ['methodId', 'readerId', 'amountMinor', 'currency', 'clientOrderId', 'clientPaymentId']);
+    const invalid = invalidPayload(body, ['methodId', 'readerId', 'amountMinor', 'currency', 'clientOrderId', 'clientPaymentId'], ['paymentIntentId']);
     if (invalid) return refusal(400, 'invalid_payload', invalid);
     const { methodId, readerId, amountMinor, currency, clientOrderId, clientPaymentId } = body as {
       methodId: string; readerId: string; amountMinor: number; currency: CurrencyCode; clientOrderId: string; clientPaymentId: string };
@@ -111,14 +114,26 @@ export class TallyTerminalService {
     if ('status' in method) return method;
     if (!ctx.channel.availableCurrencyCodes.includes(currency)) return refusal(422, 'unsupported_currency', MESSAGES.unsupported_currency);
     if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(currency) || this.moneyPrecision() !== 2) return refusal(409, 'store_configuration', MESSAGES.store_configuration);
-    let paymentIntentId: string | undefined;
+    let paymentIntentId = (body as { paymentIntentId?: string }).paymentIntentId;
     try {
       const client = this.clientFor(method.secretKey);
-      const pi = await client.createPaymentIntent({ amount: amountMinor, currency,
-        metadata: { tally_client_payment_id: clientPaymentId, tally_client_order_id: clientOrderId } }, `tally-collect-${clientPaymentId}`);
-      paymentIntentId = pi.id;
-      // The fixed collect key can replay the original create response, not the current authorisation.
-      const live = await client.retrievePaymentIntent(pi.id);
+      let pi: StripePaymentIntent, live: StripePaymentIntent;
+      if (paymentIntentId) {
+        try { pi = await client.retrievePaymentIntent(paymentIntentId); } catch (error) {
+          if (error instanceof StripeRequestError && error.code === 'resource_missing') return refusal(404, 'unknown_payment', MESSAGES.unknown_payment);
+          throw error;
+        }
+        if (pi.metadata?.tally_client_payment_id !== clientPaymentId) return refusal(404, 'unknown_payment', MESSAGES.unknown_payment);
+        if (pi.amount !== amountMinor || pi.currency !== currency.toLowerCase()) return refusal(409, 'client_payment_id_reused', MESSAGES.client_payment_id_reused, { paymentIntentId });
+        if (await stripePaymentIntentRecorded(this.connection, ctx, pi.id)) return refusal(409, 'payment_recorded', MESSAGES.payment_recorded, { paymentIntentId });
+        live = pi;
+      } else {
+        pi = await client.createPaymentIntent({ amount: amountMinor, currency,
+          metadata: { tally_client_payment_id: clientPaymentId, tally_client_order_id: clientOrderId } }, `tally-collect-${clientPaymentId}`);
+        paymentIntentId = pi.id;
+        // The fixed collect key can replay the original create response, not the current authorisation.
+        live = await client.retrievePaymentIntent(pi.id);
+      }
       const pending = { status: 200, body: { paymentIntentId, state: 'pending' } };
       if (live.status === 'requires_capture') return { status: 200, body: { paymentIntentId, state: 'authorized' } };
       if (live.status === 'succeeded') return refusal(409, 'already_captured', MESSAGES.already_captured, { paymentIntentId });

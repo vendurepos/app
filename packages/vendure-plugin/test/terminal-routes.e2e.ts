@@ -316,6 +316,81 @@ describe('the till’s Stripe Terminal routes', () => {
     } finally { service.clientFor = clientFor; }
   });
 
+  it('(r1) reuses the named PaymentIntent and sends it to the reader', async () => {
+    const input = { ...leg(), paymentIntentId: 'pi_route1' };
+    mockIntent({ metadata: { tally_client_payment_id: input.clientPaymentId }, amount: input.amountMinor, currency: input.currency.toLowerCase() });
+    const { status, body } = await post('collect', input);
+    expect({ status, body }).toEqual({ status: 200, body: pending });
+    expect(fake.createPaymentIntent).not.toHaveBeenCalled();
+    expect(fake.retrievePaymentIntent.mock.calls).toEqual([['pi_route1']]);
+    expect(fake.processPaymentIntent.mock.calls).toEqual([['tmr_A1', 'pi_route1', expect.stringMatching(
+      new RegExp(`^tally-process-${input.clientPaymentId}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`))]]);
+  });
+
+  it("(r2) answers from the named PaymentIntent's status without creating one", async () => {
+    const input = { ...leg(), paymentIntentId: 'pi_route1' };
+    for (const status of ['requires_capture', 'processing', 'requires_confirmation', 'requires_action']) {
+      mockIntent({ status, metadata: { tally_client_payment_id: input.clientPaymentId }, amount: input.amountMinor });
+      expect(await post('collect', input)).toMatchObject({ status: 200, body: {
+        paymentIntentId: input.paymentIntentId, state: status === 'requires_capture' ? 'authorized' : 'pending',
+      } });
+    }
+    expect(fake.createPaymentIntent).not.toHaveBeenCalled();
+    expect(fake.retrieveReader).not.toHaveBeenCalled();
+    expect(fake.processPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(r3) refuses a named PaymentIntent of another leg, amount or currency', async () => {
+    const input = { ...leg(), paymentIntentId: 'pi_route1' };
+    mockIntent({ metadata: { tally_client_payment_id: randomUUID() }, amount: input.amountMinor });
+    const unknown = await post('collect', input);
+    expect(unknown.status).toBe(404);
+    expect(unknown.body).toEqual({ code: 'unknown_payment', message: 'No payment with this id belongs to this leg' });
+    const currency = channel.availableCurrencyCodes.find(code => code !== cur) ?? (cur === 'EUR' ? 'USD' : 'EUR');
+    for (const mismatch of [{ amount: input.amountMinor + 1 }, { currency: currency.toLowerCase() }]) {
+      mockIntent({ metadata: { tally_client_payment_id: input.clientPaymentId }, amount: input.amountMinor, ...mismatch });
+      expect(await post('collect', input)).toMatchObject({ status: 409, body: { code: 'client_payment_id_reused', paymentIntentId: input.paymentIntentId } });
+    }
+    expect(fake.createPaymentIntent).not.toHaveBeenCalled();
+    expect(fake.retrieveReader).not.toHaveBeenCalled();
+    expect(fake.processPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(r4) refuses a named PaymentIntent that is cancelled or captured', async () => {
+    const input = { ...leg(), paymentIntentId: 'pi_route1' };
+    for (const [status, code] of [['canceled', 'payment_cancelled'], ['succeeded', 'already_captured']]) {
+      mockIntent({ status, metadata: { tally_client_payment_id: input.clientPaymentId }, amount: input.amountMinor });
+      expect(await post('collect', input)).toMatchObject({ status: 409, body: { code, paymentIntentId: input.paymentIntentId } });
+    }
+    expect(fake.createPaymentIntent).not.toHaveBeenCalled();
+    expect(fake.retrieveReader).not.toHaveBeenCalled();
+    expect(fake.processPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(r5) maps a missing or failing named PaymentIntent', async () => {
+    const input = { ...leg(), paymentIntentId: 'pi_route1' };
+    fake.retrievePaymentIntent.mockRejectedValueOnce(new StripeRequestError('missing', 404, 'resource_missing', false));
+    const missing = await post('collect', input);
+    expect(missing.status).toBe(404);
+    expect(missing.body).toEqual({ code: 'unknown_payment', message: 'No payment with this id belongs to this leg' });
+    fake.retrievePaymentIntent.mockRejectedValueOnce(new StripeRequestError('lost', undefined, undefined, true));
+    expect(await post('collect', input)).toMatchObject({ status: 503, body: { code: 'stripe_uncertain', retryable: true, paymentIntentId: input.paymentIntentId } });
+    expect(fake.createPaymentIntent).not.toHaveBeenCalled();
+    expect(fake.retrieveReader).not.toHaveBeenCalled();
+    expect(fake.processPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(r6) rejects a malformed paymentIntentId on collect without calling Stripe', async () => {
+    const input = leg();
+    for (const paymentIntentId of ['nope', 42]) {
+      expect(await post('collect', { ...input, paymentIntentId })).toMatchObject({ status: 400,
+        body: { code: 'invalid_payload', message: 'paymentIntentId: expected a Stripe PaymentIntent id' } });
+    }
+    expect(await post('collect', { ...input, paymentIntentId: 'pi_route1', extra: true })).toMatchObject({ status: 400,
+      body: { code: 'invalid_payload', message: 'unexpected key extra' } });
+    noStripe();
+  });
+
   it('rejects a malformed status or cancel without calling Stripe', async () => {
     mockIntent();
     for (const route of ['status', 'cancel']) {
