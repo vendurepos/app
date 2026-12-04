@@ -636,4 +636,77 @@ describe('the till’s Stripe Terminal routes', () => {
     } });
     expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
   });
+
+  it('/info lists the Stripe Terminal method after the Tally methods, with a server capture block and no readers, without calling Stripe', async () => {
+    await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) {
+      createPaymentMethod(input: $input) { id }
+    }`), { input: { code: 'card-terminal', enabled: true, checker: { code: 'tally-pos', arguments: [] },
+      handler: { code: 'tally-pos', arguments: [{ name: 'tender', value: 'card' }] },
+      translations: [{ languageCode: 'en', name: 'Card terminal', description: '' }] } });
+    await adminClient.query(parse(`mutation Update($input: UpdatePaymentMethodInput!) {
+      updatePaymentMethod(input: $input) { id }
+    }`), { input: { id: methodEntityId, checker: { code: 'tally-pos', arguments: [] } } });
+    const rows = await server.app.get(PaymentMethodsService).stripeTerminalMethods(await server.app.get(RequestContextService).create({ apiType: 'custom' }));
+    expect(rows.find(method => method.code === methodId)?.checker?.code).toBe('tally-pos');
+    const response = await fetch(`${base}/tally/v1/info`, { headers: seller });
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    const { paymentMethods } = JSON.parse(text);
+    expect(paymentMethods.map((method: { code: string }) => method.code).slice(-2)).toEqual(['card-terminal', methodId]);
+    expect(paymentMethods.at(-1)).toEqual({ code: methodId, name: 'Reader', kind: 'card', capture: {
+      mode: 'server', provider: 'stripe_terminal', hardware: { discovery: 'server', readers: [], defaultReader: null, lockToDefault: false },
+    } });
+    expect(paymentMethods.filter((method: { code: string }) => method.code === methodId)).toHaveLength(1);
+    expect(text).not.toContain('sk_test_routes');
+    expect(text).not.toContain('tml_routes');
+    noStripe();
+  });
+
+  it('/info leaves out a disabled or shared Stripe Terminal method', async () => {
+    const enable = (enabled: boolean) => adminClient.query(parse(`mutation Update($input: UpdatePaymentMethodInput!) {
+      updatePaymentMethod(input: $input) { id }
+    }`), { input: { id: methodEntityId, enabled } });
+    await enable(false);
+    try {
+      const response = await fetch(`${base}/tally/v1/info`, { headers: seller });
+      expect(response.status).toBe(200);
+      expect((await response.json()).paymentMethods).not.toContainEqual(expect.objectContaining({ code: methodId }));
+    } finally { await enable(true); }
+    const methods = server.app.get(PaymentMethodsService);
+    const real = await methods.stripeTerminalMethods(await server.app.get(RequestContextService).create({ apiType: 'custom' }));
+    const spy = vi.spyOn(methods, 'stripeTerminalMethods').mockResolvedValueOnce(Object.assign([...real], { shared: new Set([methodId]), held: real.held }));
+    try {
+      const response = await fetch(`${base}/tally/v1/info`, { headers: seller });
+      expect(response.status).toBe(200);
+      expect((await response.json()).paymentMethods).not.toContainEqual(expect.objectContaining({ code: methodId }));
+    } finally { spy.mockRestore(); }
+    noStripe();
+  });
+
+  it('/info leaves out a Stripe Terminal method whose checker is not the Tally one', async () => {
+    const methods = server.app.get(PaymentMethodsService);
+    const real = await methods.stripeTerminalMethods(await server.app.get(RequestContextService).create({ apiType: 'custom' }));
+    const rows = real.map(method => method.code === methodId
+      ? Object.assign(Object.create(Object.getPrototypeOf(method)), method, { checker: { code: 'never-eligible', args: [] } }) : method);
+    const spy = vi.spyOn(methods, 'stripeTerminalMethods').mockResolvedValueOnce(Object.assign(rows, { shared: real.shared, held: real.held }));
+    try {
+      const response = await fetch(`${base}/tally/v1/info`, { headers: seller });
+      expect(response.status).toBe(200);
+      expect((await response.json()).paymentMethods).not.toContainEqual(expect.objectContaining({ code: methodId }));
+    } finally { spy.mockRestore(); }
+  });
+
+  it('/info never lists a Stripe Terminal method coded tally-pos', async () => {
+    const methods = server.app.get(PaymentMethodsService);
+    const real = await methods.stripeTerminalMethods(await server.app.get(RequestContextService).create({ apiType: 'custom' }));
+    const rows = real.map(method => method.code === methodId
+      ? Object.assign(Object.create(Object.getPrototypeOf(method)), method, { code: 'tally-pos' }) : method);
+    const spy = vi.spyOn(methods, 'stripeTerminalMethods').mockResolvedValueOnce(Object.assign(rows, { shared: real.shared, held: real.held }));
+    try {
+      const response = await fetch(`${base}/tally/v1/info`, { headers: seller });
+      expect(response.status).toBe(200);
+      expect((await response.json()).paymentMethods.some((method: object) => 'capture' in method)).toBe(false);
+      expect(spy).toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
 });
