@@ -200,6 +200,8 @@ Once a Tally method with code `cash` (or `external`) is enabled on the channel, 
 recorded under it, even from older tills. Orders taken before then stay under `tally-pos`. Nothing is rewritten.
 Reports count both.
 
+A **Stripe Terminal** payment method (handler `tally-stripe-terminal`) is listed after the Tally methods when it is enabled on the channel, keeps its code to itself, and has no checker or the "Tally POS orders" checker. Its entry is `{ code, name, kind: 'card', capture: { mode: 'server', provider: 'stripe_terminal', hardware: { discovery: 'server', readers: [], defaultReader: null, lockToDefault: false } } }`. `/info` never calls Stripe, so `readers` is always empty; the till lists the location's readers through the terminal routes. The secret key and location id never reach `/info`. A till that cannot take a card through the plugin drops the entry and keeps its other tiles (VendurePOS since app#689; TallyUI#1741).
+
 ### Cash rounding
 
 For a store whose smallest coin is larger than its smallest price unit, give a `cash` tender method a

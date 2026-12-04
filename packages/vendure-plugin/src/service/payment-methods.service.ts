@@ -10,6 +10,11 @@ import { loggerCtx } from './errors';
 /** order.create 10 adds methodId, which the vendored 4.1.0 type does not carry yet. */
 export type TenderPayment = OrderCreatePayment & { methodId?: string };
 export type TenderMethod = { code: string; name: string; kind: 'cash' | 'card' | 'other'; rounding?: CashRounding };
+/** TallyUI#1741: readers is always empty because /info never calls Stripe. */
+export type StripeTenderMethod = {
+  code: string; name: string; kind: 'card';
+  capture: { mode: 'server'; provider: 'stripe_terminal'; hardware: { discovery: 'server'; readers: []; defaultReader: null; lockToDefault: false } };
+};
 /** R3: a payment recorded under tally-pos because its method could not take it; the till ignores the code as unknown. */
 export type MethodFallback = { code: 'payment_method_fallback'; clientPaymentId: string; methodId: string; reason: 'disabled' | 'ineligible' | 'unknown' | 'duplicate_code' };
 /** The channel's Tally methods, and the codes two or more enabled methods of any handler share there: Vendure picks either one. */
@@ -77,6 +82,16 @@ export class PaymentMethodsService {
         const rounding = cashRoundingOf(method);
         return { code: method.code, name: this.translator.translate(method, ctx).name, kind: tenderKind(method), ...(rounding ? { rounding } : {}) };
       });
+  }
+
+  async listedStripeTerminal(ctx: RequestContext): Promise<StripeTenderMethod[]> {
+    const methods = await this.stripeTerminalMethods(ctx);
+    return methods.filter(method => method.enabled && !methods.shared.has(method.code)
+        && (!method.checker || method.checker.code === tallyPaymentChecker.code))
+      .map(method => ({
+        code: method.code, name: this.translator.translate(method, ctx).name, kind: 'card',
+        capture: { mode: 'server', provider: 'stripe_terminal', hardware: { discovery: 'server', readers: [], defaultReader: null, lockToDefault: false } },
+      }));
   }
 
   /** R2: each payment's method code (a methodId naming no Tally method falls back at payment time, R3), the shared codes and the listed methods. */

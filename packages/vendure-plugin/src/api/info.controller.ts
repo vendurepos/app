@@ -7,7 +7,7 @@ import { DisplaySignallingService } from '../service/display-signalling.service'
 import type { IceServer } from '../service/display-signalling.service';
 import { ADVERTISED_ORDER_CREATE_VERSIONS, MAX_SHIPPING_LINES, ORDER_REFUND_VERSIONS, REGISTER_VERSIONS, TAX_EXEMPT_SUPPORT } from '../service/constants';
 import { PaymentMethodsService } from '../service/payment-methods.service';
-import type { TenderMethod } from '../service/payment-methods.service';
+import type { StripeTenderMethod, TenderMethod } from '../service/payment-methods.service';
 import { TALLY_PLUGIN_OPTIONS } from '../service/register.service';
 import type { RegisterApprovalOptions } from '../service/register.service';
 import { taxRoundingFor } from '../service/tax-rounding';
@@ -21,8 +21,8 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   maxShippingLines: number; lineTax: { none: boolean; classes: boolean }; device?: { name: string };
   /** TallyUI ADR-085 d7, d8: the signalling routes exist; `iceServers` only when the plugin's init option sets it. */
   customerDisplay: { v: 1; snapshot: 1; iceServers?: IceServer[] };
-  /** 3.2a: the channel's listed Tally methods, id ascending; [] keeps the till's default tiles. */
-  paymentMethods: TenderMethod[];
+  /** The Tally methods by id, then the usable Stripe Terminal methods by id with their server capture block; [] keeps the till's default tiles. */
+  paymentMethods: Array<TenderMethod | StripeTenderMethod>;
   /** TallyUI ADR-094: order.create accepts `cashRoundings` at every content version (docs/adr 0009). */
   cashRounding: { v: 1 };
   /** TallyUI 2.10b: fees[] and shipping[] may carry amountIncludesTax. */
@@ -63,7 +63,8 @@ export class TallyInfoController {
       taxZone: { byAddress: this.taxByAddress, countries: await this.zoneCountries(ctx) },
       maxShippingLines: MAX_SHIPPING_LINES, // ADR 0005 ruling (b): one shipping charge per order.
       lineTax: { none: true, classes: true }, // v5 contract §1b: Vendure honours taxStatus none and taxClass.
-      customerDisplay: this.displays.advertisement(), paymentMethods: await this.paymentMethods.listed(ctx),
+      customerDisplay: this.displays.advertisement(),
+      paymentMethods: [...await this.paymentMethods.listed(ctx), ...await this.paymentMethods.listedStripeTerminal(ctx)],
       cashRounding: { v: 1 }, chargeTaxMode: { v: 1 },
       // Match the exemption gate for this channel and session (#542).
       taxExempt, ...(taxExempt && TAX_EXEMPT_SUPPORT.taxExemptReason ? { taxExemptReason: TAX_EXEMPT_SUPPORT.taxExemptReason } : {}),
