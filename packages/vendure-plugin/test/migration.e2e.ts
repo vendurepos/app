@@ -1,7 +1,7 @@
 import { RequestContextService, TransactionalConnection, runMigrations } from '@vendure/core';
 import { TestServer } from '@vendure/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { OrderCreateService, RegisterService, TallyPos1790648006022, TallyPosRegister1790800000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000, TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosV51790900000000, TallyPosVp2a1790720000000 } from '../src';
+import { OrderCreateService, RegisterService, TallyPos1790648006022, TallyPosRegister1790800000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000, TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosV51790900000000, TallyPosVp2a1790720000000 } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
 import { createPluginTestEnvironment, dbConnectionOptions, pluginTestConfig } from './env';
 import { orderCommand } from './payloads';
@@ -23,6 +23,13 @@ describe('the TallyPos migration', () => {
     const raw = seeded.server.app.get(TransactionalConnection).rawConnection;
     const runner = raw.createQueryRunner();
     try {
+      await new TallyPosClosureOpeningFloat1791700000000().down(runner);
+      expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([
+        'ALTER TABLE "tally_register_closure" ADD "openingFloatCountedMinor" bigint',
+        'ALTER TABLE "tally_register_closure" ADD "openingFloatExpectedMinor" bigint',
+        'ALTER TABLE "tally_register_closure" ADD "openingFloatVarianceMinor" bigint',
+      ]);
+      await new TallyPosClosureOpeningFloat1791700000000().up(runner);
       await new TallyPosTaxExemptReason1791600000000().down(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([
         'ALTER TABLE "order" ADD "customFieldsTallytaxexemptcertificateid" character varying(64)',
@@ -109,15 +116,15 @@ describe('the TallyPos migration', () => {
     const config = pluginTestConfig({ dbConnectionOptions: {
       ...dbConnectionOptions, database, synchronize: false,
       migrations: [TallyPos1790648006022, TallyPosVp2a1790720000000, TallyPosRegister1790800000000, TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
-        TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000],
+        TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000],
     } });
     // runMigrations prints "Your database schema does not match…" when the schema diff is not empty.
     const printed = vi.spyOn(console, 'log');
     try {
       expect(await runMigrations(config)).toEqual(['TallyPos1790648006022', 'TallyPosVp2a1790720000000', 'TallyPosRegister1790800000000', 'TallyPosV51790900000000', 'TallyPosRegisterV21791000000000', 'TallyPosRegisterOpenVersion1791100000000',
-        'TallyPosDisplay1791200000000', 'TallyPosRegisterApproval1791300000000', 'TallyPosReceiptEmail1791400000000', 'TallyPosDisplayDevice1791500000000', 'TallyPosTaxExemptReason1791600000000']);
+        'TallyPosDisplay1791200000000', 'TallyPosRegisterApproval1791300000000', 'TallyPosReceiptEmail1791400000000', 'TallyPosDisplayDevice1791500000000', 'TallyPosTaxExemptReason1791600000000', 'TallyPosClosureOpeningFloat1791700000000']);
       const output = printed.mock.calls.flat().join('\n');
-      expect(output).toMatch(/Successfully ran migration: TallyPos1790648006022[\s\S]*Successfully ran migration: TallyPosVp2a1790720000000[\s\S]*Successfully ran migration: TallyPosRegister1790800000000[\s\S]*Successfully ran migration: TallyPosV51790900000000[\s\S]*Successfully ran migration: TallyPosRegisterV21791000000000[\s\S]*Successfully ran migration: TallyPosRegisterOpenVersion1791100000000[\s\S]*Successfully ran migration: TallyPosDisplay1791200000000[\s\S]*Successfully ran migration: TallyPosRegisterApproval1791300000000[\s\S]*Successfully ran migration: TallyPosReceiptEmail1791400000000[\s\S]*Successfully ran migration: TallyPosDisplayDevice1791500000000[\s\S]*Successfully ran migration: TallyPosTaxExemptReason1791600000000/);
+      expect(output).toMatch(/Successfully ran migration: TallyPos1790648006022[\s\S]*Successfully ran migration: TallyPosVp2a1790720000000[\s\S]*Successfully ran migration: TallyPosRegister1790800000000[\s\S]*Successfully ran migration: TallyPosV51790900000000[\s\S]*Successfully ran migration: TallyPosRegisterV21791000000000[\s\S]*Successfully ran migration: TallyPosRegisterOpenVersion1791100000000[\s\S]*Successfully ran migration: TallyPosDisplay1791200000000[\s\S]*Successfully ran migration: TallyPosRegisterApproval1791300000000[\s\S]*Successfully ran migration: TallyPosReceiptEmail1791400000000[\s\S]*Successfully ran migration: TallyPosDisplayDevice1791500000000[\s\S]*Successfully ran migration: TallyPosTaxExemptReason1791600000000[\s\S]*Successfully ran migration: TallyPosClosureOpeningFloat1791700000000/);
       expect(output).not.toMatch(/does not match/);
     } finally {
       printed.mockRestore();

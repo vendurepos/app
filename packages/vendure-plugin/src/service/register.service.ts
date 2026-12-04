@@ -50,7 +50,9 @@ const countedMovements = (movementIds: string[], sessionMovements: TallyRegister
 export const TALLY_PLUGIN_OPTIONS = Symbol('TALLY_PLUGIN_OPTIONS');
 export type RegisterApprovalOptions = { registerApproval?: { thresholdMinor: number } };
 // Register v3 (ADR-082): the closure's opaque proof and the two refusals, which the vendored copies predate.
-type ClosureSubmitPayload = RegisterClosureSubmitPayload & { approval?: string };
+type ClosureSubmitPayload = RegisterClosureSubmitPayload & {
+  approval?: string; openingFloat?: { countedMinor: number; expectedMinor?: number; varianceMinor?: number };
+};
 type ConflictCode = RegisterConflictCode | 'register_approval_required' | 'register_approval_invalid';
 const sameFigures = (a: Record<string, number>, b: Record<string, number>) =>
   Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([key, value]) => b[key] === value);
@@ -73,8 +75,8 @@ export type RegisterEnvelope = RegisterCommandEnvelope<Record<string, unknown>>;
 type Status = 'open' | 'counting' | 'closed' | 'superseded';
 
 /**
- * TallyUI's five register commands at contract versions 1 to 3 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
- * manager approval), each in its own transaction, in
+ * TallyUI's five register commands at contract versions 1 to 4 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
+ * manager approval, and ADR 0011 the closure's opening float), each in its own transaction, in
  * order.create's step order: shape, replay read, strict fields and client time, claim, the register's lock, the
  * state checks, the writes and the stored result.
  */
@@ -363,6 +365,9 @@ export class RegisterService {
         tillExpected: p.tillExpected, counted: p.counted, periodSalesTotalMinor: p.periodSalesTotalMinor,
         periodRefundsTotalMinor: p.periodRefundsTotalMinor, perpetualSalesTotalMinor: p.perpetualSalesTotalMinor,
         perpetualRefundsTotalMinor: p.perpetualRefundsTotalMinor, unsyncedCount: p.unsyncedCount, unsyncedTotalMinor: p.unsyncedTotalMinor,
+        openingFloatCountedMinor: p.openingFloat?.countedMinor ?? null,
+        openingFloatExpectedMinor: p.openingFloat?.expectedMinor ?? null,
+        openingFloatVarianceMinor: p.openingFloat?.varianceMinor ?? null,
         softwareVersion: p.softwareVersion, orderIds: p.orderIds, movementIds: p.movementIds, expected, variance, commandId,
       });
       if (approval) await repo(TallyRegisterApproval).update(approval.id, { usedAt: new Date(), usedByCommandId: commandId, closureId: p.closureId });
