@@ -391,7 +391,7 @@ export class OrderCreateService {
             else if ('error' in read) blockers.push(`payment ${payment.id}: could not read PaymentIntent ${payment.transactionId} from Stripe (${read.error}); reject again`);
             else if (read.status === 'succeeded') {
               if (read.refunded < read.amountReceived) blockers.push(`payment ${payment.id}: the card was charged ${read.amountReceived} on PaymentIntent ${payment.transactionId}; refund it in Stripe, then reject again`);
-            } else if (payment.metadata?.stripeHold === 'release_failed') toCancel.push(payment);
+            } else if (payment.metadata?.stripeHold === 'release_failed' || read.status === 'requires_capture') toCancel.push(payment);
           } else toCancel.push(payment);
         }
         if (blockers.length) throw refuse(blockers.join('; '));
