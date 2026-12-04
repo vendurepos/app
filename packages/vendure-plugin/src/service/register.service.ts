@@ -24,6 +24,7 @@ import * as ledger from './command-ledger';
 import { REGISTER_LOCK_NAMESPACE, REGISTER_VERSIONS } from './constants';
 import { OrderCreateService, TEST_HOOKS_ENV } from './order-create.service';
 import { jsonbOf } from './sql-json';
+import { isTallyStripePayment } from './stripe-marker';
 import { registerStrictErrors } from './strict-shape';
 
 // Each type's client-time payload fields, in the order of its table in TallyUI's field-kinds.md.
@@ -476,11 +477,13 @@ export class RegisterService {
   /**
    * Orders order.create recorded in full in this channel (tallyPayments is written at the recipe's end), with the POS
    * payments it recorded. A tallyRejected order counts as never placed (ADR-068 d13.6 amendment).
-   * The cap mirrors order-create's (ADR-039), so expected figures count what the order's payments and sales report count.
+   * After order-create's cap (ADR-039), leave out unsettled Stripe legs: those funds aren't confirmed received.
    */
   private async receivedOrders(tx: RequestContext, customFields: FindOptionsWhere<Order['customFields']>) {
     const orders = await this.connection.getRepository(tx, Order).find({
-      select: { id: true, customFields: { tallyPayments: true, tallyRejected: true, tallySnapshot: true } },
+      select: { id: true, customFields: { tallyPayments: true, tallyRejected: true, tallySnapshot: true },
+        payments: { id: true, state: true, transactionId: true, metadata: true } },
+      relations: { payments: true },
       where: { channels: { id: tx.channelId }, customFields: { ...customFields, tallyPayments: Not(IsNull()) } },
     });
     return orders.filter(order => !order.customFields.tallyRejected).map(order => {
@@ -492,12 +495,15 @@ export class RegisterService {
           if (snapshot && typeof snapshot === 'object' && Number.isSafeInteger(snapshot.totalMinor) && snapshot.totalMinor >= 0) totalMinor = snapshot.totalMinor;
         } catch { /* An unreadable snapshot keeps the stored payments. */ }
         let remaining = totalMinor ?? 0;
-        return { payments: totalMinor === undefined || !Array.isArray(payments) ? payments : payments.map(entry => {
+        const capped = totalMinor === undefined || !Array.isArray(payments) ? payments : payments.map(entry => {
           if (!entry || typeof entry !== 'object' || !Number.isSafeInteger(entry.amountMinor) || entry.amountMinor < 0) return entry;
           const amountMinor = Math.min(entry.amountMinor, remaining);
           remaining -= amountMinor;
           return { ...entry, amountMinor };
-        }) };
+        });
+        const unsettled = order.payments.filter(payment => payment.state !== 'Settled' && isTallyStripePayment(payment));
+        return { payments: Array.isArray(capped) ? capped.filter(entry => entry?.clientPaymentId == null || entry.reference == null ||
+          !unsettled.some(payment => payment.metadata.tender.clientPaymentId === entry.clientPaymentId && payment.transactionId === entry.reference)) : capped };
       } catch {
         return { payments: [] }; // deriveSessionFigures skips a malformed record too
       }
