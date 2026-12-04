@@ -346,6 +346,15 @@ describe('the till’s Stripe Terminal routes', () => {
     const unknown = await post('collect', input);
     expect(unknown.status).toBe(404);
     expect(unknown.body).toEqual({ code: 'unknown_payment', message: 'No payment with this id belongs to this leg' });
+    mockIntent({ metadata: {}, amount: input.amountMinor });
+    const emptyMetadata = await post('collect', input);
+    expect(emptyMetadata.status).toBe(404);
+    expect(emptyMetadata.body).toEqual({ code: 'unknown_payment', message: 'No payment with this id belongs to this leg' });
+    mockIntent({ amount: input.amountMinor });
+    delete (intent as Partial<StripePaymentIntent>).metadata;
+    const missingMetadata = await post('collect', input);
+    expect(missingMetadata.status).toBe(404);
+    expect(missingMetadata.body).toEqual({ code: 'unknown_payment', message: 'No payment with this id belongs to this leg' });
     const currency = channel.availableCurrencyCodes.find(code => code !== cur) ?? (cur === 'EUR' ? 'USD' : 'EUR');
     for (const mismatch of [{ amount: input.amountMinor + 1 }, { currency: currency.toLowerCase() }]) {
       mockIntent({ metadata: { tally_client_payment_id: input.clientPaymentId }, amount: input.amountMinor, ...mismatch });
