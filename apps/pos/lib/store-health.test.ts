@@ -205,6 +205,7 @@ describe('#707 admin-rejected sale', () => {
     ['unapplied refunds', [cash], [refund({ cash: 300 }, 'pending'), refund({ cash: 300 }, 'rejected')], 1000, '$10.00'],
     ['another sale’s refund', [cash], [refund({ cash: 300 }, 'applied', 'other')], 1000, '$10.00'],
     ['store-held cash', [{ ...cash, id: 'earlier', storePaymentId: 'previous' }, { ...cash, amountMinor: 500 }], [], 500, '$5.00'],
+    ['cash refund above cash taken', [{ ...cash, amountMinor: 600 }, { ...card, amountMinor: 400 }], [refund({ cash: 1000 })], 0, ''],
   ] as const)('%s', (_, payments, refunds, amount, money) => {
     const sale = { ...order, payments: [...payments] };
     expect(cashToHandBackMinor(sale, refunds)).toBe(amount);
@@ -222,6 +223,12 @@ describe('#707 admin-rejected sale', () => {
   });
   it.each([undefined, 'TALLY_ADMIN_REJECTED', null])('ignores malformed or missing error data: %s', data => {
     expect(adminRejected({ ...order, error: { ...order.error, data } } as unknown as PosOrder)).toBe(false);
+  });
+  it('another platform code is not an admin rejection and keeps Retry', () => {
+    const sale = { ...order, error: { code: 'platform_error', message: 'other', data: { platformCode: 'SOME_OTHER_CODE' } } };
+    expect(adminRejected(sale)).toBe(false);
+    expect(cashToHandBackMinor(sale, [])).toBe(0);
+    expect(attentionRows([sale], undefined)).toEqual([{ order: sale, reason: 'Refused by the store — platform_error', retry: true, rescue: false, handle: false }]);
   });
 });
 
