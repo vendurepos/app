@@ -94,3 +94,10 @@ it('treats a reader timeout as uncertain, since the reader may have taken the co
   await expect(client.processPaymentIntent('tmr_A/?', 'pi_A', 'tally-process-pay-1')).rejects.toMatchObject({
     status: 400, code: 'terminal_reader_timeout', uncertain: true });
 });
+
+it("keeps Stripe's error type", async () => {
+  const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response({ error: { type: 'idempotency_error',
+    message: 'Keys for idempotent requests can only be used with the same parameters' } }, 400));
+  await expect(new StripeTerminalClient(secret, fetch).createPaymentIntent(input, 'tally-collect-pay-1')).rejects.toMatchObject({
+    status: 400, type: 'idempotency_error', uncertain: false });
+});

@@ -15,6 +15,7 @@ import { TallyRegistersController } from './api/registers.controller';
 import { TallyReportsController } from './api/reports.controller';
 import { TallyShopHistoryEntryResolver, TallyShopRefundResolver } from './api/shop-api';
 import { TallyStockEditController } from './api/stock-edit.controller';
+import { TallyTerminalController } from './api/terminal.controller';
 import { orderCustomFields, orderLineCustomFields, registerOrderIndexes } from './config/custom-fields';
 import { tallyReconcilePendingRefundsTask } from './config/pending-refund-task';
 import { tallyPosSell, tallyPosApproveVariance, tallyPosPairDisplay, tallyPosRefund, tallyPosResetDisplayDevice, tallyPosTaxExempt } from './config/permissions';
@@ -44,6 +45,7 @@ import { RegisterService, TALLY_PLUGIN_OPTIONS } from './service/register.servic
 import { RefundService } from './service/refund.service';
 import { ReportService } from './service/report.service';
 import { StoreSetupService } from './service/store-setup.service';
+import { TallyTerminalService } from './service/terminal.service';
 
 /** A new array: `list` plus each item it does not already hold. */
 function withMissing<T>(list: T[], items: T[], same: (a: T, b: T) => boolean): T[] {
@@ -116,10 +118,10 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   imports: [PluginCommonModule],
   entities: [TallyCommand, ...REGISTER_ENTITIES, ...DISPLAY_ENTITIES, TallyReceiptEmailWindow],
   controllers: [TallyInfoController, TallyCommandsController, TallyRegistersController, TallyReportsController, TallyDisplaysController, TallyReceiptEmailController,
-    TallyStockEditController, TallyCouponsController],
+    TallyStockEditController, TallyCouponsController, TallyTerminalController],
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
     PendingRefundReconciler,
-    CouponPricingService,
+    CouponPricingService, TallyTerminalService,
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },
     { provide: TALLY_RECEIPT_EMAIL, useFactory: () => receiptEmailCaps(TallyPosPlugin.options.receiptEmail) }],

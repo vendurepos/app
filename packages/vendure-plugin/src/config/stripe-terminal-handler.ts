@@ -10,7 +10,7 @@ import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
 
 export { TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
 // At money precision 2 (checked before every Stripe amount), Vendure amounts are hundredths; decline Stripe's zero- and three-decimal currencies rather than guess, and ISK and UGX out of caution.
-const STRIPE_NON_TWO_DECIMAL_CURRENCIES = new Set('BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV XAF XOF XPF ISK BHD JOD KWD OMR TND'.split(' '));
+export const STRIPE_NON_TWO_DECIMAL_CURRENCIES = new Set('BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV XAF XOF XPF ISK BHD JOD KWD OMR TND'.split(' '));
 const stripeTerminalArgs = {
   secretKey: { type: 'string' as const, required: true, ui: { component: 'password-form-input' },
     label: [{ languageCode: LanguageCode.en, value: 'Stripe secret key' }] },
