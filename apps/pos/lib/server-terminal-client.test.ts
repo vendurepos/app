@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createServerTerminalClient, SERVER_TERMINAL_TIMEOUT_MS, type ServerTerminalClientOptions } from './server-terminal-client';
+import type { KeyValueStore } from './session';
+import { terminalLegStore } from './terminal-legs';
 
 const baseUrl = 'https://store.test';
 const headers = { Authorization: 'Bearer test' };
@@ -145,4 +147,36 @@ it.each([undefined, 'order with spaces', 'x'.repeat(129)])('c10: uses the leg id
   fetch.mockResolvedValueOnce(response(200, authorized));
   await client.collect(request);
   expect(sent(0).body.clientOrderId).toBe(request.clientPaymentId);
+});
+
+function memoryStore(): KeyValueStore {
+  const values = new Map<string, string>();
+  return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
+}
+
+it.each([undefined, 'tmr_Y'])('t1: uses the collected reader and method after reload with fallback %s', async fallback => {
+  const store = memoryStore();
+  const first = setup({ legs: terminalLegStore({ url: baseUrl }, store) });
+  first.fetch.mockResolvedValueOnce(response(200, authorized));
+  await first.client.collect(request);
+  const legs = terminalLegStore({ url: baseUrl }, store);
+  const load = vi.spyOn(legs, 'load');
+  const { client, fetch, sent } = setup({ legs, methodOf: () => undefined, fallbackReaderId: () => fallback });
+  for (const [index, route] of (['status', 'cancel'] as const).entries()) {
+    fetch.mockResolvedValueOnce(response(200, authorized));
+    await client[route](ref);
+    expect(sent(index)).toEqual({ url: `${baseUrl}/tally/v1/terminal/${route}`, body: { ...ref, readerId: 'tmr_X', methodId: 'stripe-terminal' } });
+    expect(load).toHaveBeenCalledTimes(index + 1);
+  }
+});
+
+it('t2: prefers the recorded method and sends nothing if neither source knows it', async () => {
+  const legs = terminalLegStore({ url: baseUrl }, memoryStore());
+  legs.save(ref.clientPaymentId, { methodId: 'recorded', readerId: 'tmr_X' });
+  const { client, fetch, sent } = setup({ legs, methodOf: id => id === ref.clientPaymentId ? 'live' : undefined, fallbackReaderId: () => 'tmr_Y' });
+  fetch.mockResolvedValueOnce(response(200, authorized));
+  await client.status(ref);
+  expect(sent(0).body.methodId).toBe('recorded');
+  expect(await client.status({ ...ref, clientPaymentId: 'missing' })).toMatchObject({ ok: false, code: 'invalid_payload' });
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

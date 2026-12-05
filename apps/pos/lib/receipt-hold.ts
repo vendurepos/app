@@ -3,8 +3,8 @@ import { receiptHold, type PosOrder, type ReceiptHold } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { toOrderStatus } from './order-detail';
 
-export const RECEIPT_WAIT_NOTICE = 'Printing waits until the store confirms the card payment.';
-export const RECEIPT_NOT_PAID_NOTICE = 'Not paid: the store could not capture the card payment. Check this sale in Orders before giving a receipt.';
+export const RECEIPT_WAIT_NOTICE = 'Not paid yet: the store has not confirmed the card payment. Printing waits until it does.';
+export const RECEIPT_NOT_PAID_NOTICE = 'Not paid: the store did not take the card payment. Check this sale in Orders before giving a receipt.';
 export const STORED_NOT_PAID_NOTICE = 'This order is not paid yet, so it has no receipt to print or email.';
 
 /** What the live receipt offers under a hold. */
@@ -12,9 +12,14 @@ export interface ReceiptActions { print: boolean; email: boolean; notice: string
 export function receiptActions(hold: ReceiptHold): ReceiptActions {
   switch (hold) {
     case 'print': return { print: true, email: true, notice: null, noticePrints: false };
-    case 'wait': return { print: false, email: false, notice: RECEIPT_WAIT_NOTICE, noticePrints: false };
+    case 'wait': return { print: false, email: false, notice: RECEIPT_WAIT_NOTICE, noticePrints: true };
     case 'not_paid': return { print: false, email: false, notice: RECEIPT_NOT_PAID_NOTICE, noticePrints: true };
   }
+}
+
+/** True when a completed sale's receipt may be skipped (auto-show receipt off): nothing in it waits on the store. */
+export function receiptSkippable(order: Parameters<typeof receiptHold>[0]): boolean {
+  return receiptHold(order, undefined) === 'print';
 }
 
 /** True when the receipt of `orderId` should auto-print now: an order is showing, it has not auto-printed yet, and its hold is 'print'. */

@@ -1,4 +1,5 @@
 import type { ServerTerminalAnswer, ServerTerminalClient, ServerTerminalRef, SyncContext } from '@tallyui/core';
+import type { TerminalLegStore } from './terminal-legs';
 
 /** One timer covers the request and body read; expiry leaves the payment state unknown. */
 export const SERVER_TERMINAL_TIMEOUT_MS = 30_000;
@@ -8,12 +9,13 @@ export interface ServerTerminalClientOptions {
   methodOf: (clientPaymentId: string) => string | undefined;
   orderId: () => string | undefined;
   fallbackReaderId: () => string | undefined;
+  legs?: TerminalLegStore;
 }
 
 export function createServerTerminalClient(options: ServerTerminalClientOptions): ServerTerminalClient {
   const methods = new Map<string, string>();
   const readers = new Map<string, string>();
-  const methodOf = (id: string) => methods.get(id) ?? options.methodOf(id);
+  const methodOf = (id: string, record = options.legs?.load(id)) => methods.get(id) ?? record?.methodId ?? options.methodOf(id);
   const missing = (field: string) => ({ ok: false as const, code: 'invalid_payload', message: `${field} unknown for this payment` });
 
   async function post(route: keyof ServerTerminalClient, payload: object): Promise<ServerTerminalAnswer> {
@@ -46,9 +48,10 @@ export function createServerTerminalClient(options: ServerTerminalClientOptions)
   }
 
   async function sendRef(route: 'status' | 'cancel', { clientPaymentId, paymentIntentId }: ServerTerminalRef) {
-    const methodId = methodOf(clientPaymentId);
+    const record = options.legs?.load(clientPaymentId);
+    const methodId = methodOf(clientPaymentId, record);
     if (!methodId) return missing('methodId');
-    const readerId = readers.get(clientPaymentId) ?? options.fallbackReaderId();
+    const readerId = readers.get(clientPaymentId) ?? record?.readerId ?? options.fallbackReaderId();
     if (!readerId) return missing('readerId');
     return post(route, { methodId, readerId, paymentIntentId, clientPaymentId });
   }
@@ -59,6 +62,7 @@ export function createServerTerminalClient(options: ServerTerminalClientOptions)
       if (!methodId) return missing('methodId');
       methods.set(clientPaymentId, methodId);
       readers.set(clientPaymentId, readerId);
+      options.legs?.save(clientPaymentId, { methodId, readerId });
       const orderId = options.orderId();
       const clientOrderId = orderId && /^[A-Za-z0-9_-]{1,128}$/.test(orderId) ? orderId : clientPaymentId;
       return post('collect', { methodId, readerId, amountMinor, currency, clientOrderId, clientPaymentId, paymentIntentId });

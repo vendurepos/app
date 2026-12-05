@@ -3,13 +3,14 @@ import { createPaymentDriverRegistry, createServerTerminalDriver, type PaymentDr
 import { useMemo, useRef } from 'react';
 import { createServerTerminalClient } from './server-terminal-client';
 import { sessionContext, sessionKey, type Session } from './session';
+import { terminalLegStore, type TerminalLegStore } from './terminal-legs';
 
 export const STRIPE_TERMINAL_PROVIDER = 'stripe_terminal';
 type LiveOrder = { id: string; payments: readonly { id: string; methodId?: string }[] };
 
-export function createPaymentDrivers({ context, liveOrder }: { context: () => SyncContext; liveOrder: () => LiveOrder }): PaymentDriverRegistry {
+export function createPaymentDrivers({ context, liveOrder, legs }: { context: () => SyncContext; liveOrder: () => LiveOrder; legs?: TerminalLegStore }): PaymentDriverRegistry {
   const collectMethods = new Map<string, string>();
-  const client = createServerTerminalClient({ context,
+  const client = createServerTerminalClient({ context, legs,
     methodOf: (id) => collectMethods.get(id) ?? liveOrder().payments.find((leg) => leg.id === id)?.methodId,
     orderId: () => liveOrder().id,
     fallbackReaderId: (): string | undefined => inner.status$.get().reader?.id,
@@ -28,6 +29,7 @@ export function usePaymentDrivers(session: Session, sale: { order: LiveOrder }):
   const saleRef = useRef(sale); saleRef.current = sale;
   const key = sessionKey(session);
   return useMemo(() => createPaymentDrivers({
+    legs: terminalLegStore(sessionRef.current),
     context: () => sessionContext(sessionRef.current), liveOrder: () => saleRef.current.order,
   }), [key]);
 }

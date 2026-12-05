@@ -6,12 +6,14 @@ import { createRoot } from 'react-dom/client';
 import type { RxCollection } from 'rxdb';
 import { BehaviorSubject } from 'rxjs';
 import { afterEach, expect, it } from 'vitest';
-import { autoPrintDue, receiptActions, RECEIPT_NOT_PAID_NOTICE, RECEIPT_WAIT_NOTICE, storedOrderNotPaid, useReceiptHold } from './receipt-hold';
+import { autoPrintDue, receiptActions, receiptSkippable, storedOrderNotPaid, useReceiptHold } from './receipt-hold';
 
 it('a1 offers receipt actions and auto-prints only when due', () => {
   expect(receiptActions('print')).toEqual({ print: true, email: true, notice: null, noticePrints: false });
-  expect(receiptActions('wait')).toEqual({ print: false, email: false, notice: RECEIPT_WAIT_NOTICE, noticePrints: false });
-  expect(receiptActions('not_paid')).toEqual({ print: false, email: false, notice: RECEIPT_NOT_PAID_NOTICE, noticePrints: true });
+  expect(receiptActions('wait')).toEqual({ print: false, email: false, noticePrints: true,
+    notice: 'Not paid yet: the store has not confirmed the card payment. Printing waits until it does.' });
+  expect(receiptActions('not_paid')).toEqual({ print: false, email: false, noticePrints: true,
+    notice: 'Not paid: the store did not take the card payment. Check this sale in Orders before giving a receipt.' });
   expect(autoPrintDue(null, null, 'print')).toBe(false);
   expect(autoPrintDue('o1', 'o1', 'print')).toBe(false);
   expect(autoPrintDue('o1', null, 'wait')).toBe(false);
@@ -29,6 +31,12 @@ it('s1 holds stored receipts only for pending order states', () => {
 
 const cash = { id: 'cash', method: 'cash', amountMinor: 100 };
 const card = { id: 'card', method: 'card', amountMinor: 100, status: 'captured', captureMode: 'server' } as const;
+it('k1 skips only receipts with no server leg counting toward paid', () => {
+  expect(receiptSkippable({ payments: [cash] })).toBe(true);
+  expect(receiptSkippable({ payments: [{ ...card, status: 'failed' }] })).toBe(true);
+  expect(receiptSkippable({ payments: [card] })).toBe(false);
+});
+
 type Doc = { toJSON(): PosOrder };
 const subjects = new Map<string, BehaviorSubject<Doc | null>>();
 function subject(id: string) {

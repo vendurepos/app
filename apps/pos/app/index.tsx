@@ -61,6 +61,7 @@ import { startTenderInSession } from '../lib/pay-gate';
 import { loadPriceEditAllowed } from '../lib/price-edit-setting';
 import { printLines } from '../lib/print-lines';
 import { printXReport } from '../lib/print-x-report';
+import { receiptSkippable } from '../lib/receipt-hold';
 import { RefundSheet } from '../lib/refund-sheet';
 import { loadVarianceLimitMinor } from '../lib/register-approval';
 import { blindClosureText, useRegisterBlind } from '../lib/register-blind';
@@ -744,7 +745,7 @@ function Sale({
   }
   const skippedReceipt = useRef<string | null>(null);
   useEffect(() => {
-    if (stage.kind !== 'receipt' || stage.order.id === skippedReceipt.current || loadAutoShowReceipt()) return;
+    if (stage.kind !== 'receipt' || stage.order.id === skippedReceipt.current || loadAutoShowReceipt() || !receiptSkippable(stage.order)) return;
     skippedReceipt.current = stage.order.id;
     saleDone.show(stage.order.id);
     sale.newSale();
