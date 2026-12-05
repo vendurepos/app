@@ -6,6 +6,7 @@ import type { ServerCapabilities, SyncContext } from '@tallyui/core';
 import { CurrencyProvider } from '@tallyui/pos';
 import { canEmailReceipt } from './receipt-email';
 import { EmailReceiptAction, ReceiptEmailPanel, receiptEmailDefault, useReceiptEmailToggle } from './receipt-email-action';
+import { STORED_NOT_PAID_NOTICE, storedOrderNotPaid } from './receipt-hold';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
@@ -14,6 +15,7 @@ import { storedReceiptData } from './stored-receipt';
 /**
  * A stored order's receipt, reprinted from the order sheet: the live receipt's layout, built from the order the store holds.
  * Email receipt is offered for a till's order only: the route refuses any other with 409 not_till_order.
+ * Orders still awaiting payment show a notice instead of offering print or email.
  */
 export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilities, context }: {
   order: VendureOrder; store: string; pricesIncludeTax: boolean; onBack(): void;
@@ -22,7 +24,8 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
   const receipt = storedReceiptData(order, { storeName: store, pricesIncludeTax });
   const direct = useReceiptPrinter();
   const email = useReceiptEmailToggle();
-  const emailTo = canEmailReceipt(capabilities) && context !== undefined && order.code && order.customFields?.tallyClientOrderId
+  const notPaid = storedOrderNotPaid(order);
+  const emailTo = !notPaid && canEmailReceipt(capabilities) && context !== undefined && order.code && order.customFields?.tallyClientOrderId
     ? context : null;
   const [sheetOpen, setSheetOpen] = useState(false);
   const view = {
@@ -38,12 +41,12 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
         actions={(
           <>
             {/* The print sheet (a direct printer or the browser's print dialog); native has no print path yet, so no button there. */}
-            {Platform.OS === 'web' ? (
+            {Platform.OS === 'web' && !notPaid ? (
               <Button testID="order-receipt-print" variant="secondary" disabled={direct.busy} onPress={() => setSheetOpen(true)}>
                 <Text>Print receipt</Text>
               </Button>
             ) : null}
-            {direct.status?.failed ? (
+            {direct.status?.failed && !notPaid ? (
               <Button testID="order-receipt-print-dialog" variant="secondary" onPress={() => window.print()}>
                 <Text>Print with the dialog</Text>
               </Button>
@@ -54,6 +57,11 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
             </Button>
           </>
         )} />
+      {notPaid ? (
+        <VStack space="none" className="px-3 pb-3">
+          <Text testID="order-receipt-not-paid" className="text-destructive">{STORED_NOT_PAID_NOTICE}</Text>
+        </VStack>
+      ) : null}
       {direct.status ? (
         <VStack dataSet={{ print: 'hide' }} space="none" className="px-3 pb-3">
           <Text testID="order-receipt-print-status">{direct.status.text}</Text>
@@ -63,8 +71,10 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
         <ReceiptEmailPanel testID="order-receipt-email-panel" context={emailTo} orderCode={order.code}
           defaultAddress={receiptEmailDefault(order.customer)} sendKey={email.sendKey} />
       ) : null}
-      <ReceiptPrintSheet open={sheetOpen} onOpenChange={setSheetOpen}
-        onPrint={(target) => { if (target === null) window.print(); else void direct.print(receipt, target); }}>
+      <ReceiptPrintSheet open={sheetOpen && !notPaid} onOpenChange={setSheetOpen} onPrint={(target) => {
+        if (notPaid) return;
+        if (target === null) window.print(); else void direct.print(receipt, target);
+      }}>
         {/* The sheet draws through the root PortalHost, outside the CurrencyProvider above. */}
         <CurrencyProvider currencyCode={receipt.currency}>
           <ReceiptView {...view} testID="order-receipt-preview" />

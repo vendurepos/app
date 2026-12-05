@@ -1,0 +1,100 @@
+// @vitest-environment happy-dom
+import type { PosOrder, ReceiptHold } from '@tallyui/pos';
+import { act, createElement } from 'react';
+// @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
+import { createRoot } from 'react-dom/client';
+import type { RxCollection } from 'rxdb';
+import { BehaviorSubject } from 'rxjs';
+import { afterEach, expect, it } from 'vitest';
+import { autoPrintDue, receiptActions, RECEIPT_NOT_PAID_NOTICE, RECEIPT_WAIT_NOTICE, storedOrderNotPaid, useReceiptHold } from './receipt-hold';
+
+it('a1 offers receipt actions and auto-prints only when due', () => {
+  expect(receiptActions('print')).toEqual({ print: true, email: true, notice: null, noticePrints: false });
+  expect(receiptActions('wait')).toEqual({ print: false, email: false, notice: RECEIPT_WAIT_NOTICE, noticePrints: false });
+  expect(receiptActions('not_paid')).toEqual({ print: false, email: false, notice: RECEIPT_NOT_PAID_NOTICE, noticePrints: true });
+  expect(autoPrintDue(null, null, 'print')).toBe(false);
+  expect(autoPrintDue('o1', 'o1', 'print')).toBe(false);
+  expect(autoPrintDue('o1', null, 'wait')).toBe(false);
+  expect(autoPrintDue('o1', null, 'not_paid')).toBe(false);
+  expect(autoPrintDue('o1', null, 'print')).toBe(true);
+  expect(autoPrintDue('o2', 'o1', 'print')).toBe(true);
+});
+
+it('s1 holds stored receipts only for pending order states', () => {
+  for (const state of ['PaymentAuthorized', 'ArrangingPayment']) expect(storedOrderNotPaid({ state })).toBe(true);
+  for (const state of ['PaymentSettled', 'PartiallyShipped', 'Delivered', 'Cancelled', 'Modifying']) expect(storedOrderNotPaid({ state })).toBe(false);
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const cash = { id: 'cash', method: 'cash', amountMinor: 100 };
+const card = { id: 'card', method: 'card', amountMinor: 100, status: 'captured', captureMode: 'server' } as const;
+type Doc = { toJSON(): PosOrder };
+const subjects = new Map<string, BehaviorSubject<Doc | null>>();
+function subject(id: string) {
+  const existing = subjects.get(id);
+  if (existing) return existing;
+  const stream = new BehaviorSubject<Doc | null>(null);
+  subjects.set(id, stream);
+  return stream;
+}
+const orders = { findOne: (id: string) => ({ $: subject(id) }) } as unknown as RxCollection<PosOrder>;
+let root: { render(node: unknown): void; unmount(): void } | undefined;
+const renders: ReceiptHold[] = [];
+
+function Probe({ collection, order, id }: { collection: RxCollection<PosOrder> | null; order: Parameters<typeof useReceiptHold>[1]; id: string }) {
+  renders.push(useReceiptHold(collection, order, id));
+  return null;
+}
+function render(id: string, payment: typeof cash | typeof card, collection: RxCollection<PosOrder> | null = orders) {
+  root ??= createRoot(document.createElement('div'));
+  act(() => root!.render(createElement(Probe, { collection, order: { payments: [payment] }, id })));
+}
+function emit(id: string, syncStatus: PosOrder['syncStatus'], warnings?: { code: 'payment_capture_failed' | 'payment_capture_uncertain' }[]) {
+  const posOrder = { id, syncStatus, warnings } as PosOrder;
+  act(() => subject(id).next({ toJSON: () => posOrder }));
+}
+afterEach(() => {
+  act(() => root?.unmount());
+  root = undefined;
+  subjects.clear();
+  renders.length = 0;
+});
+
+it('u1 prints cash immediately and follows store capture updates for a card', () => {
+  render('cash-sale', cash);
+  expect(subject('cash-sale').value).toBeNull();
+  expect(renders[0]).toBe('print');
+
+  render('card-sale', card, null);
+  expect(renders.at(-1)).toBe('wait');
+  render('card-sale', card);
+  expect(renders.at(-1)).toBe('wait');
+  emit('card-sale', 'pending');
+  expect(renders.at(-1)).toBe('wait');
+  emit('card-sale', 'applied');
+  expect(renders.at(-1)).toBe('print');
+  emit('card-sale', 'applied', [{ code: 'payment_capture_failed' }]);
+  expect(renders.at(-1)).toBe('not_paid');
+
+  render('uncertain', card);
+  emit('uncertain', 'applied', [{ code: 'payment_capture_uncertain' }]);
+  expect(renders.at(-1)).toBe('not_paid');
+  render('rejected', card);
+  emit('rejected', 'rejected');
+  expect(renders.at(-1)).toBe('not_paid');
+});
+
+it('u2 never uses the previous order’s capture on the first or later render after switching', () => {
+  emit('A', 'applied');
+  render('A', card);
+  expect(renders.at(-1)).toBe('print');
+  expect(subject('A').observed).toBe(true);
+  const beforeSwitch = renders.length;
+  render('B', card);
+  expect(renders[beforeSwitch]).toBe('wait');
+  expect(renders.slice(beforeSwitch)).not.toContain('print');
+  expect(subject('A').observed).toBe(false);
+  emit('B', 'applied');
+  expect(renders.at(-1)).toBe('print');
+});
