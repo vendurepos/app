@@ -39,7 +39,17 @@ it('t4: keeps the newest 50 legs and moves a re-saved leg to the end', () => {
   expect(legs.load('3')).toBeNull();
 });
 
-it.each(['not json', '{}', '[["a",{"methodId":""}]]'])('t4: treats %s as empty on read and write', raw => {
+it('t4: replaces a leg’s saved reader without leaving a duplicate', () => {
+  const store = memoryStore();
+  const legs = terminalLegStore(session, store);
+  legs.save('a', { ...record, readerId: 'tmr_1' });
+  const updated = { ...record, readerId: 'tmr_2' };
+  legs.save('a', updated);
+  expect(legs.load('a')).toEqual(updated);
+  expect(JSON.parse(store.getItem(key)!)).toEqual([['a', updated]]);
+});
+
+it.each(['not json', '{}', '[["a",{"methodId":""}]]', '[["a",{"methodId":"m","readerId":""}]]'])('t4: treats %s as empty on read and write', raw => {
   const store = memoryStore();
   const legs = terminalLegStore(session, store);
   store.setItem(key, raw);

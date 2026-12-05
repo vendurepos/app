@@ -1,6 +1,12 @@
+// @vitest-environment happy-dom
 import { driverForMethod } from '@tallyui/pos';
-import { afterEach, expect, it, vi } from 'vitest';
-import { createPaymentDrivers } from './payment-drivers';
+import { Window } from 'happy-dom';
+import { act, createElement } from 'react';
+// @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createPaymentDrivers, usePaymentDrivers } from './payment-drivers';
+import type { Session } from './session';
 import { parseTenderMethods } from './tender-methods';
 import { terminalLegStore, type TerminalLegStore } from './terminal-legs';
 
@@ -12,7 +18,12 @@ const [method, manual] = parseTenderMethods({ paymentMethods: [
 const drivers = (payments: { id: string; methodId: string }[], legs?: TerminalLegStore) => createPaymentDrivers({ legs,
   context: () => ({ connectorId: 'vendure', baseUrl, headers: {} }), liveOrder: () => ({ id: 'order-1', payments }),
 });
-afterEach(() => vi.unstubAllGlobals());
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+beforeEach(() => { vi.stubGlobal('localStorage', new Window().localStorage); });
+afterEach(() => {
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
 
 it('p1: resolves the parsed Stripe method to a server driver and the manual card to none', () => {
   const registry = drivers([]);
@@ -58,4 +69,35 @@ it('uses the held leg’s reader for status after rebuilding the registry', asyn
   const [url, init] = fetch.mock.calls[1];
   expect(url).toBe(`${baseUrl}/tally/v1/terminal/status`);
   expect(JSON.parse(init!.body as string)).toStrictEqual({ methodId: 'stripe-terminal', readerId: 'tmr_X', paymentIntentId: 'pi_1', clientPaymentId: 'held' });
+});
+
+it('h1: usePaymentDrivers settles with the saved reader after remounting', async () => {
+  const session: Session = { url: baseUrl, channelToken: 'pos', email: 'cashier@example.com', token: 'test-token',
+    settings: { currency: 'USD', pricesIncludeTax: false, taxRatesPpm: { default: 0 } },
+    stock: { trackInventory: true, outOfStockThreshold: 2 } };
+  const order = { id: 'order-1', payments: [] };
+  let registry!: ReturnType<typeof usePaymentDrivers>;
+  function Probe() {
+    registry = usePaymentDrivers(session, { order });
+    return null;
+  }
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({ paymentIntentId: 'pi_1', state: 'authorized' }));
+  vi.stubGlobal('fetch', fetch);
+  const input = { legId: 'held', amountMinor: 1250, currency: 'USD', transport: 'network' } as const;
+  const firstRoot = createRoot(document.createElement('div'));
+  await act(async () => firstRoot.render(createElement(Probe)));
+  const first = driverForMethod(registry, method)!;
+  await first.connect!({ id: 'tmr_X', label: 'Front', transport: 'network' }, null);
+  expect((await first.collect({ ...input, method, handoff: null, tipEligibleMinor: null })).outcome).toBe('captured');
+  act(() => firstRoot.unmount());
+
+  expect(terminalLegStore(session).load(input.legId)).toEqual({ methodId: method.id, readerId: 'tmr_X' });
+  const secondRoot = createRoot(document.createElement('div'));
+  await act(async () => secondRoot.render(createElement(Probe)));
+  const second = driverForMethod(registry, method)!;
+  await second.settle!({ ...input, providerRefs: { paymentIntentId: 'pi_1' } });
+  act(() => secondRoot.unmount());
+  const [url, init] = fetch.mock.calls[1];
+  expect(url).toBe(`${baseUrl}/tally/v1/terminal/status`);
+  expect(JSON.parse(init!.body as string)).toStrictEqual({ methodId: method.id, readerId: 'tmr_X', paymentIntentId: 'pi_1', clientPaymentId: input.legId });
 });
