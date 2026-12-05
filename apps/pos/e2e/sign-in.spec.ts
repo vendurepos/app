@@ -2412,7 +2412,10 @@ for (const rewriteInfo of [false, true]) { test(rewriteInfo
       await till.route('**/tally/v1/info', async (route) => {
         const response = await route.fetch();
         const body = await response.json();
-        advertised.push(body.taxExempt);
+        // TallyUI's sign-in reads /info without the channel token; the till never uses that read.
+        if (route.request().headers()['vendure-token'] === CHANNEL_TOKEN) {
+          advertised.push(body.taxExempt);
+        }
         const json = rewriteInfo ? { ...body, taxExempt: true, taxExemptReason: 'required' } : body;
         await route.fulfill({ response, json });
       });
