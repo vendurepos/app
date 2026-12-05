@@ -1,6 +1,9 @@
 export const STRIPE_API_BASE = 'https://api.stripe.com/v1';
 // Pinned, so a merchant account's default API version cannot change the fields read here.
 export const STRIPE_API_VERSION = '2024-06-20';
+// #621: a refund list read or refund POST that Stripe has not answered by then is treated as uncertain (it may have landed);
+// the handler answers refund_uncertain and a retry with the same key adopts or repeats it exactly once.
+export const STRIPE_REFUND_DEADLINE_MS = 15_000;
 export type StripeCardPresent = { brand?: string | null; last4?: string | null };
 export type StripePaymentIntent = {
   object: 'payment_intent';
@@ -19,7 +22,7 @@ export type StripeReader = {
   location?: string | null; action?: StripeReaderAction | null;
 };
 export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; failure_reason?: string | null; amount: number; metadata?: Record<string, string> };
-export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string }) =>
+export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string; signal?: AbortSignal }) =>
   Promise<{ status: number; headers?: { get(name: string): string | null }; json(): Promise<unknown> }>;
 
 export class StripeRequestError extends Error {
@@ -32,7 +35,7 @@ export class StripeRequestError extends Error {
 export class StripeConfigurationError extends Error {}
 
 export class StripeTerminalClient {
-  constructor(private readonly secretKey: string, private readonly fetchImpl: FetchLike = globalThis.fetch) {
+  constructor(private readonly secretKey: string, private readonly fetchImpl: FetchLike = globalThis.fetch, private readonly refundDeadlineMs = STRIPE_REFUND_DEADLINE_MS) {
     if (!/^(sk|rk)_\S+$/.test(secretKey)) throw new StripeConfigurationError('Stripe secret key must start with sk_ or rk_');
   }
 
@@ -52,13 +55,13 @@ export class StripeTerminalClient {
     return this.request('GET', `/refunds?payment_intent=${encodeURIComponent(paymentIntentId)}&limit=100`, body =>
       body?.object === 'list' && Array.isArray(body.data) && typeof body.has_more === 'boolean' &&
       body.data.every(refund => refund?.object === 'refund' && refund.payment_intent === paymentIntentId &&
-        typeof refund.id === 'string' && typeof refund.status === 'string' && Number.isInteger(refund.amount)));
+        typeof refund.id === 'string' && typeof refund.status === 'string' && Number.isInteger(refund.amount)), undefined, undefined, this.refundDeadlineMs);
   }
 
   createRefund(paymentIntentId: string, amount: number, idempotencyKey?: string): Promise<StripeRefund> {
     const fields: Record<string, string> = { payment_intent: paymentIntentId, amount: String(amount) };
     if (idempotencyKey !== undefined) fields['metadata[tally_refund_key]'] = idempotencyKey;
-    return this.request('POST', '/refunds', body => body?.object === 'refund' && body.payment_intent === paymentIntentId, idempotencyKey, fields);
+    return this.request('POST', '/refunds', body => body?.object === 'refund' && body.payment_intent === paymentIntentId, idempotencyKey, fields, this.refundDeadlineMs);
   }
 
   listReaders(locationId: string): Promise<{ object: 'list'; data: StripeReader[]; has_more: boolean }> {
@@ -91,7 +94,21 @@ export class StripeTerminalClient {
     return this.request('POST', `/terminal/readers/${encodeURIComponent(readerId)}/cancel_action`, body => body?.object === 'terminal.reader' && body.id === readerId);
   }
 
-  private async request<T>(method: 'GET' | 'POST', path: string, matches?: (body: T) => boolean, key?: string, fields?: Record<string, string>): Promise<T> {
+  private async request<T>(method: 'GET' | 'POST', path: string, matches?: (body: T) => boolean, key?: string, fields?: Record<string, string>, deadlineMs?: number): Promise<T> {
+    if (deadlineMs === undefined) return this.sendRequest(method, path, matches, key, fields);
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new StripeRequestError(`Stripe did not answer within ${deadlineMs} ms`, undefined, undefined, true));
+      }, deadlineMs);
+    });
+    try { return await Promise.race([this.sendRequest(method, path, matches, key, fields, controller.signal), deadline]); }
+    finally { clearTimeout(timer); }
+  }
+
+  private async sendRequest<T>(method: 'GET' | 'POST', path: string, matches?: (body: T) => boolean, key?: string, fields?: Record<string, string>, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.secretKey}`, 'Stripe-Version': STRIPE_API_VERSION };
     if (key !== undefined) headers['Idempotency-Key'] = key;
     if (method === 'POST') headers['Content-Type'] = 'application/x-www-form-urlencoded';
@@ -99,7 +116,7 @@ export class StripeTerminalClient {
     let response: Awaited<ReturnType<FetchLike>>;
     try {
       const body = method === 'POST' ? new URLSearchParams(fields).toString() : undefined;
-      response = await this.fetchImpl(STRIPE_API_BASE + path, { method, headers, body });
+      response = await this.fetchImpl(STRIPE_API_BASE + path, { method, headers, body, ...(signal && { signal }) });
     } catch (error) {
       throw new StripeRequestError(redact(error instanceof Error ? error.message : String(error)), undefined, undefined, true);
     }

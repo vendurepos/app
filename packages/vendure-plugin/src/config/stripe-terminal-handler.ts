@@ -221,7 +221,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       } catch (error) {
         if (!(error instanceof StripeRequestError)) throw error;
         const message = error.message.replaceAll(args.secretKey, '[redacted]');
-        if (error.uncertain) throw new Error('refund_uncertain: ' + message + '; retry the same amount to resolve');
+        if (error.uncertain) throw new Error('refund_uncertain: ' + message + '; the outcome at Stripe is unknown, so retry the same amount to resolve');
         return { state: 'Failed', metadata: { ...metadata, stripeRefundError: message } };
       }
     },
