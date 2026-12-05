@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { HistoryEntryType } from '@vendure/common/lib/generated-types';
 import { EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
-import { In, Like } from 'typeorm';
+import { In, Like, MoreThanOrEqual } from 'typeorm';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
 import { loggerCtx } from './errors';
 import { isTallyStripePayment } from './stripe-marker';
@@ -11,6 +11,13 @@ import { StripeTerminalClient, type StripeRefund } from './stripe-terminal-clien
 export const PENDING_REFUND_ATTENTION_DAYS = 45;
 /** ADR 0010 decision 7: an uncertain admin refund with no refund under its key this long after it was created never reached Stripe. Stripe keeps idempotency keys for at least 24 hours (docs.stripe.com/api/idempotent_requests, read 2026-12-05). */
 export const UNCERTAIN_REFUND_GRACE_MS = 3_600_000;
+/** ADR 0010 decision 7: the task and the admin mutation look for a late landing this long after the row was created, Stripe's idempotency-key lifetime (docs.stripe.com/api/idempotent_requests, read 2026-12-05). A refund command's handler pass looks at any age. */
+export const LATE_ADOPTION_WINDOW_MS = 24 * 3_600_000;
+/** ADR 0010 decision 7: a Failed uncertain admin refund that Stripe has not yet listed under its key. */
+export function isUnreachedFailed(refund: Pick<Refund, 'state' | 'metadata'>): boolean {
+  return refund.state === 'Failed' && typeof refund.metadata?.tallyRefundKey === 'string' && !refund.metadata.stripeRefundId &&
+    String(refund.metadata.stripeRefundError ?? '').startsWith('never_reached:');
+}
 /** ADR 0010 decision 1: the reconcile transaction's lock_timeout. It never waits on the Order row or the PaymentIntent lock (it skips); this bounds waits on the refund rows it locks. */
 export const RECONCILE_LOCK_TIMEOUT = '5s';
 // The task's worst case in pending-refund-task.ts assumes each payment is bounded.
@@ -46,6 +53,10 @@ export class PendingRefundReconciler {
     return this.now().getTime() - refund.createdAt.getTime() > PENDING_REFUND_ATTENTION_DAYS * 86_400_000;
   }
 
+  private lateCandidate(refund: Refund) {
+    return isUnreachedFailed(refund) && this.now().getTime() - refund.createdAt.getTime() <= LATE_ADOPTION_WINDOW_MS;
+  }
+
   async reconcilePayment(ctx: RequestContext, paymentId: ID, deadlineAt = Date.now() + this.deadlineMs): Promise<ReconciledRefund[]> {
     const orders = this.connection.getRepository(ctx, Order);
     if (orders.manager.queryRunner?.isTransactionActive === true) {
@@ -55,7 +66,7 @@ export class PendingRefundReconciler {
     let secretKey = '';
     try {
       const payment = await this.connection.getRepository(ctx, Payment).findOne({ where: { id: paymentId }, relations: ['order', 'refunds'] });
-      if (!payment?.order || !payment.refunds.some(refund => refund.state === 'Pending')) return [];
+      if (!payment?.order || !payment.refunds.some(refund => refund.state === 'Pending' || this.lateCandidate(refund))) return [];
       const order = await orders.findOne({ where: { id: payment.order.id }, relations: ['channels'] });
       if (!order?.channels.some(channel => String(channel.id) === String(ctx.channelId))) return [];
       const repository = this.connection.getRepository(ctx, PaymentMethod);
@@ -83,8 +94,8 @@ export class PendingRefundReconciler {
           Logger.debug(`Skipping pending refunds for payment ${paymentId}: ${locked === true ? 'Order row' : 'PaymentIntent lock'} is busy`, loggerCtx);
           return pending.map(refund => ({ id: refund.id, state: 'Pending', checked: false, needsAttention: this.overdue(refund) }));
         }
-        const current = await refunds.find({ where: { paymentId, state: 'Pending' }, order: { id: 'ASC' } });
-        if (!current.length) return [];
+        const current = await refunds.find({ where: { paymentId, state: In(['Pending', 'Failed']) }, order: { id: 'ASC' } });
+        if (!current.some(refund => refund.state === 'Pending' || this.lateCandidate(refund))) return [];
         let timer: ReturnType<typeof setTimeout> | undefined;
         let list;
         try {
@@ -106,10 +117,45 @@ export class PendingRefundReconciler {
   /** Moves the payment's Pending refunds on by Stripe's refund list (ADR 0010 decision 1). The caller runs it inside a transaction on ctx and holds the PaymentIntent lock (the reconciler also holds the Order row); it locks the payment's Pending refund rows itself. */
   async applyStripeList(ctx: RequestContext, order: Order, paymentId: ID, list: { data: StripeRefund[] }, secretKey: string): Promise<ReconciledRefund[]> {
     const refunds = this.connection.getRepository(ctx, Refund);
-    const locked = await refunds.find({ where: { paymentId, state: 'Pending' }, order: { id: 'ASC' }, lock: { mode: 'pessimistic_write' } });
+    const locked = (await refunds.find({ where: { paymentId, state: In(['Pending', 'Failed']) }, order: { id: 'ASC' }, lock: { mode: 'pessimistic_write' } }))
+      .filter(refund => refund.state === 'Pending' || isUnreachedFailed(refund));
     const rows: ReconciledRefund[] = [];
     let published = false;
     try { for (const refund of locked) {
+      if (refund.state === 'Failed') {
+        const key = refund.metadata.tallyRefundKey;
+        const match = list.data.find(entry => entry.metadata?.tally_refund_key === key);
+        if (!match || !['succeeded', 'pending', 'requires_action', 'failed', 'canceled'].includes(match.status)) {
+          if (match) this.warn(`Unknown Stripe status ${match.status} for refund ${match.id}`, secretKey);
+          refund.metadata.tallyCheckedAt = this.now().toISOString();
+          await refunds.save(refund);
+          continue;
+        }
+        if (match.amount !== refund.total) {
+          this.warn(`Stripe refund ${match.id} carries key ${key} but refunds ${match.amount}, not ${refund.total}; not adopting it`, secretKey);
+          refund.metadata.tallyCheckedAt = this.now().toISOString();
+          await refunds.save(refund);
+          continue;
+        }
+        refund.transactionId = match.id;
+        refund.metadata = { ...refund.metadata, stripeRefundId: match.id, stripeRefundStatus: match.status };
+        if (match.status === 'failed' || match.status === 'canceled') {
+          refund.metadata.stripeRefundError = match.failure_reason ? `${match.status}: ${match.failure_reason}` : match.status;
+          await refunds.save(refund);
+          continue;
+        }
+        delete refund.metadata.stripeRefundError;
+        refund.metadata.tallyLateAdoptionAt = this.now().toISOString();
+        await refunds.save(refund);
+        published = true;
+        const result = await this.orderService.transitionRefundToState(ctx, refund.id, match.status === 'succeeded' ? 'Settled' : 'Pending', match.id);
+        if (!('state' in result)) throw new Error(result.message);
+        const money = `${(refund.total / 100).toFixed(2)} ${order.currencyCode}`;
+        const note = `Card refund ${match.id} of ${money} reached Stripe after it was marked as not reached; it is recorded as ${result.state} now. Do not pay the customer again.`;
+        await this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: 'ORDER_NOTE' as HistoryEntryType.ORDER_NOTE, data: { note } }, false);
+        rows.push({ id: refund.id, state: result.state, checked: true, needsAttention: false });
+        continue;
+      }
       let stripeId = refund.metadata?.stripeRefundId ?? refund.transactionId;
       const key = refund.metadata?.tallyRefundKey;
       const unadopted = typeof key === 'string' && !refund.metadata.stripeRefundId;
@@ -126,7 +172,7 @@ export class PendingRefundReconciler {
         refund.transactionId = match.id;
         refund.metadata.stripeRefundId = match.id;
       }
-      let state = refund.state;
+      let state: Refund['state'] = refund.state;
       let checked = true;
       const money = `${(refund.total / 100).toFixed(2)} ${order.currencyCode}`;
       let note: string | undefined;
@@ -214,12 +260,15 @@ export class PendingRefundReconciler {
     const allMethods = await this.connection.rawConnection.getRepository(PaymentMethod).find({ relations: ['channels'] });
     const methods = allMethods.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
     if (!methods.length) return { payments: 0 };
+    const createdAt = MoreThanOrEqual(new Date(this.now().getTime() - LATE_ADOPTION_WINDOW_MS));
     const pending = (await this.connection.rawConnection.getRepository(Refund).find({
       where: [
         { state: 'Pending', payment: { method: In(methods.map(method => method.code)) } },
         { state: 'Pending', payment: { transactionId: Like('pi\\_%') } },
+        { state: 'Failed', createdAt, payment: { method: In(methods.map(method => method.code)) } },
+        { state: 'Failed', createdAt, payment: { transactionId: Like('pi\\_%') } },
       ], relations: ['payment', 'payment.order', 'payment.order.channels'],
-    })).filter(({ payment }) => payment?.order && (methods.some(method => method.code === payment.method) ||
+    })).filter(refund => refund.state === 'Pending' || this.lateCandidate(refund)).filter(({ payment }) => payment?.order && (methods.some(method => method.code === payment.method) ||
       (!allMethods.some(method => method.code === payment.method) && isTallyStripePayment(payment))));
     const lastCheck = (refund: Refund) => Math.max(...[refund.metadata?.tallyCheckedAt, refund.metadata?.tallyAttemptedAt].map(Date.parse).filter(Number.isFinite));
     pending.sort((left, right) => {

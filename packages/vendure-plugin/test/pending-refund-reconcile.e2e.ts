@@ -125,6 +125,10 @@ describe('pending Stripe Terminal refund reconciliation', () => {
   function answerKey(pi: string, id: string, status: string, key: string, amount = 500) {
     stripe.push({ object: 'refund', id, status, payment_intent: pi, amount, metadata: { tally_refund_key: key } });
   }
+  function neverReached(key: string, total = 500, createdAt = new Date(NOW.getTime() - 2 * 3_600_000)): Seed {
+    return { transactionId: '', total, state: 'Failed', createdAt, metadata: { tallyRefundKey: key, stripeRefundStatus: 'uncertain',
+      stripeRefundError: `never_reached: Stripe lists no refund with key ${key}`, tallyFailedObservedAt: new Date(NOW.getTime() - 30 * 60_000).toISOString() } };
+  }
 
   it('(r1) settles only the Pending refund and records its transition', async () => {
     const { pi, ids, paymentId, orderId } = await cardPayment([{ transactionId: 're_ok' },
@@ -1464,5 +1468,119 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       expect(handlerFake.createRefund).not.toHaveBeenCalled();
       expect(await notes(orderId)).toEqual([]);
     } finally { subscription.unsubscribe(); spy.mockRestore(); }
+  });
+
+  it('(v1) adopts a never-reached refund that Stripe lists late as succeeded, once', async () => {
+    const { ids: [id], pi, orderId, paymentId } = await cardPayment([neverReached('k-v1')]);
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([]);
+    expect(await stored(id)).toMatchObject({ state: 'Failed', metadata: { tallyCheckedAt: NOW.toISOString() } });
+    expect(await notes(orderId)).toEqual([]);
+
+    answerKey(pi, 're_v1', 'succeeded', 'k-v1');
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id, state: 'Settled', checked: true, needsAttention: false }]);
+    const refund = await stored(id);
+    expect(refund).toMatchObject({ state: 'Settled', transactionId: 're_v1', metadata: {
+      stripeRefundId: 're_v1', stripeRefundStatus: 'succeeded', tallyLateAdoptionAt: NOW.toISOString(),
+    } });
+    expect(refund.metadata).not.toHaveProperty('stripeRefundError');
+    const lateNotes = await notes(orderId);
+    expect(lateNotes).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
+      note: 'Card refund re_v1 of 5.00 EUR reached Stripe after it was marked as not reached; it is recorded as Settled now. Do not pay the customer again.',
+    } }]);
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([]);
+    expect(await stored(id)).toEqual(refund);
+    expect(await notes(orderId)).toEqual(lateNotes);
+  });
+
+  it('(v2) adopts a late pending refund and settles it later', async () => {
+    const { ids: [id], pi, orderId, paymentId } = await cardPayment([neverReached('k-v2')]);
+    answerKey(pi, 're_v2', 'pending', 'k-v2');
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id, state: 'Pending', checked: true, needsAttention: false }]);
+    expect(await stored(id)).toMatchObject({ state: 'Pending', transactionId: 're_v2', metadata: { stripeRefundStatus: 'pending', stripeRefundId: 're_v2' } });
+    const lateNotes = await notes(orderId);
+    expect(lateNotes).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: { note: expect.stringContaining('it is recorded as Pending now') } }]);
+    stripe.length = 0;
+    answerKey(pi, 're_v2', 'succeeded', 'k-v2');
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id, state: 'Settled', checked: true, needsAttention: false }]);
+    expect(await stored(id)).toMatchObject({ state: 'Settled', metadata: { stripeRefundStatus: 'succeeded' } });
+    expect(await notes(orderId)).toEqual(lateNotes);
+  });
+
+  it('(v3) records a late failed Stripe refund on the Failed row without a note', async () => {
+    const { ids: [id], pi, orderId, paymentId } = await cardPayment([neverReached('k-v3')]);
+    answerKey(pi, 're_v3', 'failed', 'k-v3');
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([]);
+    const refund = await stored(id);
+    expect(refund).toMatchObject({ state: 'Failed', transactionId: 're_v3', metadata: {
+      stripeRefundId: 're_v3', stripeRefundStatus: 'failed', stripeRefundError: 'failed',
+    } });
+    expect(await notes(orderId)).toEqual([]);
+    fake.listRefunds.mockClear();
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([]);
+    expect(fake.listRefunds).not.toHaveBeenCalled();
+    expect((await stored(id)).metadata).toEqual(refund.metadata);
+  });
+
+  it('(v4) does not adopt a late key match with a different amount', async () => {
+    const { ids: [id], pi, orderId, paymentId } = await cardPayment([neverReached('k-v4')]);
+    answerKey(pi, 're_v4', 'succeeded', 'k-v4', 400);
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([]);
+      const refund = await stored(id);
+      expect(refund).toMatchObject({ state: 'Failed', metadata: { stripeRefundError: expect.stringMatching(/^never_reached:/), tallyCheckedAt: NOW.toISOString() } });
+      expect(refund.metadata).not.toHaveProperty('stripeRefundId');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('not adopting it'), expect.any(String));
+      expect(await notes(orderId)).toEqual([]);
+    } finally { warn.mockRestore(); }
+  });
+
+  it('(v5) refuses an admin settleRefund on a never-reached Failed refund', async () => {
+    const { ids: [id] } = await cardPayment([neverReached('k-v5')]);
+    await expect(adminClient.query(settleMutation, { id: encode(id), transactionId: 'hand' })).rejects.toThrow('can leave Failed');
+    expect(await stored(id)).toMatchObject({ state: 'Failed', transactionId: '' });
+  });
+
+  it('(v9) the refund process lets a Failed refund leave only with the late stamp and a fitting Stripe status', async () => {
+    const { ids } = await cardPayment([
+      { state: 'Failed', transactionId: '', metadata: { tallyRefundKey: 'k-v9a', tallyLateAdoptionAt: NOW.toISOString(), stripeRefundStatus: 'pending' } },
+      { state: 'Failed', transactionId: '', metadata: { tallyRefundKey: 'k-v9b', stripeRefundStatus: 'succeeded' } },
+      { state: 'Failed', transactionId: '', metadata: { tallyRefundKey: 'k-v9c', tallyLateAdoptionAt: NOW.toISOString(), stripeRefundStatus: 'succeeded' } },
+    ]);
+    const settle = (id: ID) => connection.withTransaction(ctx, tx => server.app.get(OrderService).transitionRefundToState(tx, id, 'Settled'));
+    for (const id of ids.slice(0, 2)) {
+      await expect(settle(id)).rejects.toThrow('can leave Failed');
+      expect((await stored(id)).state).toBe('Failed');
+    }
+    expect(await settle(ids[2])).toMatchObject({ state: 'Settled' });
+    expect((await stored(ids[2])).state).toBe('Settled');
+  });
+
+  it('(v6a) the task adopts a late landing within 24 hours', async () => {
+    const { ids: [id], pi } = await cardPayment([neverReached('k-v6a', 500, new Date(NOW.getTime() - 23 * 3_600_000))]);
+    answerKey(pi, 're_v6a', 'succeeded', 'k-v6a');
+    await tallyReconcilePendingRefundsTask.options.execute({ injector: new Injector(server.app.get(ModuleRef)), scheduledContext: ctx, params: { maxPayments: 1000 } });
+    expect(await stored(id)).toMatchObject({ state: 'Settled', transactionId: 're_v6a' });
+  });
+
+  it("(v6b) after 24 hours only a refund command's handler pass adopts a late landing", async () => {
+    const { ids: [id], pi, orderId, paymentId } = await cardPayment([neverReached('k-v6b', 500, new Date(NOW.getTime() - 25 * 3_600_000))]);
+    answerKey(pi, 're_v6b', 'succeeded', 'k-v6b');
+    await tallyReconcilePendingRefundsTask.options.execute({ injector: new Injector(server.app.get(ModuleRef)), scheduledContext: ctx, params: { maxPayments: 1000 } });
+    expect((await stored(id)).state).toBe('Failed');
+    expect(await adminClient.query(parse(mutation), { orderId: encode(orderId) })).toEqual({ tallyReconcilePendingRefunds: [] });
+    expect((await stored(id)).state).toBe('Failed');
+    expect(fake.listRefunds).not.toHaveBeenCalledWith(pi);
+
+    handlerFake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_v6b_new', payment_intent: pi, amount: 300, status: 'succeeded' });
+    const order = await server.app.get(OrderService).findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    const result = await connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'v6b' }, 300, order!, payment, method.handler.args, method));
+    expect(result).toMatchObject({ state: 'Settled', transactionId: 're_v6b_new' });
+    expect(await stored(id)).toMatchObject({ state: 'Settled', transactionId: 're_v6b' });
+    expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
+      note: 'Card refund re_v6b of 5.00 EUR reached Stripe after it was marked as not reached; it is recorded as Settled now. Do not pay the customer again.',
+    } }]);
   });
 });
