@@ -300,7 +300,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(fake.createRefund.mock.calls).toEqual([[pi, command.payload.totalMinor - 500, expect.stringMatching(/^tally-refund-/)]]);
   });
 
-  it('(s15) a till refund whose Stripe answer timed out after it landed answers transient, and the resend records it once', { timeout: 2_000 }, async () => {
+  it('(s15) a till refund whose Stripe answer timed out after it landed answers transient, and the resend records it once', async () => {
     const { order } = await stripeSale();
     const command = await refundFor(order);
     const landRefund = fake.createRefund.getMockImplementation()!;

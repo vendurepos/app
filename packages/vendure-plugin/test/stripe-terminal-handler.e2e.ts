@@ -437,8 +437,8 @@ it.each(['admin', 'till'])('a hung refund POST that landed is adopted on retry, 
   expect(retry.fetch.mock.calls[0][1].method).toBe('GET');
 });
 
-it('a hung refund POST that did not land is sent again with the same key', { timeout: 2_000 }, async () => {
-  const route = context('admin');
+it.each(['admin', 'till'])('a hung refund POST that did not land is sent again with the same key (%s)', { timeout: 2_000 }, async name => {
+  const route = name === 'admin' ? context('admin') : withTallyRefund(markTallyRoute(context()), till);
   const key = await hungRefundPost(route);
   const retry = deadlineFixture(20, refundList(), response(refundBody('re_new', 'succeeded')));
   await expect(retry.refund(route)).resolves.toMatchObject({ state: 'Settled', transactionId: 're_new' });
