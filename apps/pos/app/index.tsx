@@ -100,6 +100,7 @@ import { useCatalogueView } from '../lib/use-catalogue-view';
 import { useCatalogueFilters } from '../lib/use-catalogue-filters';
 import { MIN_ORDER_CREATE, MIN_REGISTER, readCapabilities, useSaleSettings } from '../lib/use-sale-settings';
 import { useTenderMethods } from '../lib/use-tender-methods';
+import { usePaymentDrivers } from '../lib/payment-drivers';
 import { useWedgeScanner } from '../lib/use-wedge-scanner';
 import { createScanDedupe } from '../lib/device-scanner';
 import { useDeviceScans } from '../lib/use-device-scans';
@@ -686,6 +687,7 @@ function Sale({
   // TallyUI's one tender reducer, read by the scanner too; its `picker` puts the per-unit steppers in the locked cart.
   const tenderMethods = useTenderMethods(session, capabilities);
   const tender = useTender(sale, tenderMethods);
+  const drivers = usePaymentDrivers(session, sale);
   const currency = session.settings.currency;
   const configuredFloatMinor = loadOpeningFloatMinor(boundRegisterId);
   // The register refuses to count or close under a tender.
@@ -756,7 +758,7 @@ function Sale({
   // v2's Split (CHECKLIST 3.1) is TenderPane's own chip: its even ways in the pane, its pay-by-item steppers in the locked cart.
   const tenderPane = (
     <ScrollView>
-      <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} />
+      <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} />
     </ScrollView>
   );
   const lockedCart = (

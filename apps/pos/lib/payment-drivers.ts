@@ -1,0 +1,33 @@
+import type { SyncContext } from '@tallyui/core';
+import { createPaymentDriverRegistry, createServerTerminalDriver, type PaymentDriver, type PaymentDriverRegistry } from '@tallyui/pos';
+import { useMemo, useRef } from 'react';
+import { createServerTerminalClient } from './server-terminal-client';
+import { sessionContext, sessionKey, type Session } from './session';
+
+export const STRIPE_TERMINAL_PROVIDER = 'stripe_terminal';
+type LiveOrder = { id: string; payments: readonly { id: string; methodId?: string }[] };
+
+export function createPaymentDrivers({ context, liveOrder }: { context: () => SyncContext; liveOrder: () => LiveOrder }): PaymentDriverRegistry {
+  const collectMethods = new Map<string, string>();
+  const client = createServerTerminalClient({ context,
+    methodOf: (id) => collectMethods.get(id) ?? liveOrder().payments.find((leg) => leg.id === id)?.methodId,
+    orderId: () => liveOrder().id,
+    fallbackReaderId: (): string | undefined => inner.status$.get().reader?.id,
+  });
+  const inner: PaymentDriver = createServerTerminalDriver({ provider: STRIPE_TERMINAL_PROVIDER, client });
+  const registry = createPaymentDriverRegistry();
+  registry.register({ ...inner, collect(input) {
+    collectMethods.set(input.legId, input.method.id);
+    return inner.collect(input);
+  } });
+  return registry;
+}
+
+export function usePaymentDrivers(session: Session, sale: { order: LiveOrder }): PaymentDriverRegistry {
+  const sessionRef = useRef(session); sessionRef.current = session;
+  const saleRef = useRef(sale); saleRef.current = sale;
+  const key = sessionKey(session);
+  return useMemo(() => createPaymentDrivers({
+    context: () => sessionContext(sessionRef.current), liveOrder: () => saleRef.current.order,
+  }), [key]);
+}

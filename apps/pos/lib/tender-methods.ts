@@ -1,5 +1,6 @@
 import { paymentMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
 import { createLogger } from '@tallyui/pos';
+import { STRIPE_TERMINAL_PROVIDER } from './payment-drivers';
 
 // The order.create version that carries a payment's methodId (@tallyui/pos index.js:526,
 // PAYMENT_METHOD_ID_ORDER_CREATE_VERSION). Below it a merchant tile's leg would land under tally-pos.
@@ -14,8 +15,8 @@ const ROUNDING_MODES = ['nearest', 'up', 'down'];
 /** One of /tally/v1/info's paymentMethods entries, as the plugin lists them (payment-methods.service.ts). */
 export type ListedTenderMethod = {
   code: string; name: string; kind: 'cash' | 'card' | 'other';
-  /** Other capture modes, such as the plugin's Stripe Terminal `server`, are dropped until TallyUI#1741. */
-  capture?: { mode: 'manual' };
+  /** Server mode is the plugin's Stripe Terminal, taken by the driver in payment-drivers.ts. */
+  capture?: { mode: 'manual' } | { mode: 'server'; provider: typeof STRIPE_TERMINAL_PROVIDER };
   /** A rounding cash method's cash rounding (ADR-094, plugin ADR 0009). */
   rounding?: { incrementMinor: number; mode: 'nearest' | 'up' | 'down' };
 };
@@ -34,12 +35,13 @@ const usable = (entry: unknown): entry is ListedTenderMethod => {
   const { code, name, kind, capture } = (entry ?? {}) as Record<string, unknown>;
   return typeof code === 'string' && code.length > 0 && code.length <= CODE_MAX && !code.includes('\0') &&
     typeof name === 'string' && name.length > 0 && typeof kind === 'string' && KINDS.includes(kind) &&
-    (capture === undefined || (capture !== null && typeof capture === 'object' && 'mode' in capture && capture.mode === 'manual'));
+    (capture === undefined || (capture !== null && typeof capture === 'object' && 'mode' in capture && (capture.mode === 'manual' ||
+      (kind === 'card' && capture.mode === 'server' && 'provider' in capture && capture.provider === STRIPE_TERMINAL_PROVIDER))));
 };
 
 /**
  * The store's Tally POS payment methods as TenderPane descriptors, or undefined for the default tiles: when /info lists
- * none, or the store's order.create is below MIN_ORDER_CREATE_METHOD_ID. A malformed entry or one with non-manual capture is dropped (logged as a
+ * none, or the store's order.create is below MIN_ORDER_CREATE_METHOD_ID. Malformed entries and captures other than manual or Stripe Terminal cards are dropped (logged as a
  * count), and a repeated code keeps its first entry. A cash entry's valid rounding becomes its `defaults.rounding`, which
  * TallyUI reads; an invalid one is ignored (logged as a count), and a rounding on any other kind is ignored.
  */
@@ -51,6 +53,11 @@ export function parseTenderMethods(body: unknown, orderCreate: number): PaymentM
   for (const entry of listed.filter(usable)) {
     if (methods.some((method) => method.id === entry.code)) continue;
     const descriptor = paymentMethodOf(entry.kind === 'cash' ? 'cash' : 'external');
+    if (entry.capture?.mode === 'server') {
+      descriptor.capture = { mode: 'server', provider: STRIPE_TERMINAL_PROVIDER,
+        hardware: { discovery: 'server', readers: [], defaultReader: null, lockToDefault: false } };
+      descriptor.capabilities = { ...descriptor.capabilities, offline: 'none' };
+    }
     const rounding = entry.kind === 'cash' ? entry.rounding : undefined;
     const valid = validRounding(rounding);
     if (rounding !== undefined && !valid) unrounded++;
