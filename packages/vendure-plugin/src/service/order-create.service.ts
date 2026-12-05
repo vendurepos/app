@@ -639,7 +639,8 @@ export class OrderCreateService {
       const answer = await handler.createPayment(ctx, { currencyCode: currency } as Order, amount, method.handler.args, { tender: payment }, method);
       if (answer.state === 'Authorized' || answer.state === 'Settled') continue;
       if (answer.state === 'Error') throw new TransientCommandError(command.id, 'unclassified', new Error(answer.errorMessage));
-      if (answer.errorMessage?.startsWith('store_configuration: ')) throw new SetupRefusal(storeConfiguration(command.id));
+      if (answer.errorMessage?.startsWith('store_configuration: ')) throw new SetupRefusal(refuse(command.id,
+        'store_configuration', answer.errorMessage.slice('store_configuration: '.length), data));
       return refuse(command.id, 'payment_unverified', answer.errorMessage!.replace(/^payment_unverified: /, ''), data);
     }
     return undefined;
@@ -1114,6 +1115,9 @@ export class OrderCreateService {
       // configuration (a replaced handler, a missing route mark), never underpaid.
       if (stripe[index]) {
         if (payment.state === 'Authorized') authorized.push({ payment, tender });
+        else if (payment.state !== 'Settled' && payment.errorMessage?.startsWith('store_configuration: ')) {
+          throw new StoreConfigurationRefusal(payment.errorMessage.slice('store_configuration: '.length));
+        }
         else if (payment.state !== 'Settled') throw new BusinessRejection('payment_unverified', payment.errorMessage ?? `Stripe Terminal payment ${tender.clientPaymentId} was not verified`);
       } else if (payment.state !== 'Settled') throw new StoreConfigurationRefusal();
       remaining -= amount;
