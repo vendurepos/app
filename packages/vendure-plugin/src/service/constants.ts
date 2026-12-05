@@ -89,3 +89,4 @@ export const REGISTER_LOCK_NAMESPACE = 0x7a13;
 export const STRIPE_INTENT_LOCK_NAMESPACE = 0x7a14;
 
 export const TALLY_STRIPE_TERMINAL_HANDLER_CODE = 'tally-stripe-terminal';
+export const STRIPE_TERMINAL_SETUP_REFUSAL = "The store's Stripe Terminal setup cannot take this payment; check the method's secret key and the currency"; // Shown at the till for any Stripe Terminal setup refusal; the cause goes only to the server log (front desk, app#734).

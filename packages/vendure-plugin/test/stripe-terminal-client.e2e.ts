@@ -101,3 +101,12 @@ it("keeps Stripe's error type", async () => {
   await expect(new StripeTerminalClient(secret, fetch).createPaymentIntent(input, 'tally-collect-pay-1')).rejects.toMatchObject({
     status: 400, type: 'idempotency_error', uncertain: false });
 });
+
+it("keeps Stripe's request id on an error", async () => {
+  const fetch = vi.fn<FetchLike>().mockResolvedValueOnce({
+    ...response({ error: { type: 'invalid_request_error', message: 'Invalid API Key provided' } }, 401),
+    headers: { get: (name: string) => name === 'request-id' ? 'req_123' : null },
+  });
+  await expect(new StripeTerminalClient(secret, fetch).retrievePaymentIntent('pi_A')).rejects.toMatchObject({
+    status: 401, requestId: 'req_123', uncertain: false });
+});

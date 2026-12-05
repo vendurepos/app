@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Order, Payment, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { Logger, Order, Payment, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import { STRIPE_TERMINAL_SETUP_REFUSAL } from '../src/service/constants';
 import { PluginBugError } from '../src/service/errors';
 import { TEST_HOOKS_ENV, type OrderCreateResult } from '../src/service/order-create.service';
 import type { TenderPayment } from '../src/service/payment-methods.service';
@@ -293,16 +294,43 @@ describe('order.create on Stripe Terminal tenders', () => {
   });
 
   it('(c14) answers store_configuration, unstored, when Stripe refuses the key, and applies once it is fixed', async () => {
-    const command = sale(card());
-    fake.retrievePaymentIntent.mockRejectedValueOnce(new StripeRequestError('Invalid API Key provided', 401, 'invalid_key', false));
-    expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'store_configuration' } });
+    const leg = card();
+    const command = sale(leg);
+    fake.retrievePaymentIntent.mockRejectedValueOnce(new StripeRequestError('Invalid API Key provided', 401, 'invalid_key', false, undefined, 'req_c14'));
+    const warn = vi.spyOn(Logger, 'warn');
+    const answer = await post(command);
+    expect(answer).toMatchObject({ status: 'rejected', error: { code: 'store_configuration', message: STRIPE_TERMINAL_SETUP_REFUSAL,
+      data: { path: 'payments[0]', clientPaymentId: leg.clientPaymentId } } });
+    expect(JSON.stringify(answer)).not.toContain('Invalid API Key provided');
+    expect(warn.mock.calls.filter(([message]) => [command.id, 'payments[0]', 'Invalid API Key provided', 'req_c14'].every(part => message.includes(part)))).toHaveLength(1);
+    warn.mockRestore();
     expect(await stored(command.id)).toBeNull();
     expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
     expect((await post(command)).status).toBe('applied');
   });
 
-  it("(c15) answers a re-queued sale with the first command's result after waiting on its PaymentIntent lock", async () => {
-    const first = sale(card());
+  it('(c14b) answers store_configuration, unstored, when Stripe refuses the key between the precheck and the recipe', async () => {
+    const leg = card();
+    const command = sale(leg);
+    const intent = intents.get(leg.reference)!;
+    fake.retrievePaymentIntent.mockResolvedValueOnce({ ...intent });
+    fake.retrievePaymentIntent.mockRejectedValueOnce(new StripeRequestError('Invalid API Key provided', 401, 'invalid_key', false, undefined, 'req_c14b'));
+    const warn = vi.spyOn(Logger, 'warn');
+    const answer = await post(command);
+    expect(answer).toMatchObject({ status: 'rejected', error: { code: 'store_configuration', message: STRIPE_TERMINAL_SETUP_REFUSAL } });
+    expect(JSON.stringify(answer)).not.toContain('Invalid API Key provided');
+    expect(warn.mock.calls.filter(([message]) => [command.id, 'payments[0]', 'Invalid API Key provided', 'req_c14b'].every(part => message.includes(part)))).toHaveLength(1);
+    warn.mockRestore();
+    expect(await stored(command.id)).toBeNull();
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+    expect((await post(command)).status).toBe('applied');
+  });
+
+  it.each([
+    ['card only', () => [card()]],
+    ['cash and card', () => [cash(400), card(600)]],
+  ])("(c15) answers a re-queued sale with the first command's result after waiting on its PaymentIntent lock (%s)", async (_label, legs) => {
+    const first = sale(...legs());
     const second = { ...first, id: orderCommand([]).id };
     const recipe = server.app.get(OrderCreateService);
     let release!: () => void, reached!: () => void;

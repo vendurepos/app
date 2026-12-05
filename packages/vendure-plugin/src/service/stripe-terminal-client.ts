@@ -20,10 +20,10 @@ export type StripeReader = {
 };
 export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; failure_reason?: string | null; amount: number; metadata?: Record<string, string> };
 export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string }) =>
-  Promise<{ status: number; json(): Promise<unknown> }>;
+  Promise<{ status: number; headers?: { get(name: string): string | null }; json(): Promise<unknown> }>;
 
 export class StripeRequestError extends Error {
-  constructor(message: string, readonly status: number | undefined, readonly code: string | undefined, readonly uncertain: boolean, readonly type?: string) {
+  constructor(message: string, readonly status: number | undefined, readonly code: string | undefined, readonly uncertain: boolean, readonly type?: string, readonly requestId?: string) {
     super(message);
   }
 }
@@ -114,6 +114,6 @@ export class StripeTerminalClient {
     const body = await response.json().catch(() => undefined) as { error?: { message?: string; code?: string; type?: string } } | undefined;
     throw new StripeRequestError(typeof body?.error?.message === 'string' ? redact(body.error.message) : `Stripe answered ${status}`, status,
       typeof body?.error?.code === 'string' ? redact(body.error.code) : undefined, status === 409 || status === 429 || status >= 500 || body?.error?.code === 'terminal_reader_timeout',
-      typeof body?.error?.type === 'string' ? body.error.type : undefined);
+      typeof body?.error?.type === 'string' ? body.error.type : undefined, response.headers?.get('request-id') ?? undefined);
   }
 }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService, type CurrencyCode, Payment, type RequestContext, TransactionalConnection } from '@vendure/core';
 import { lockStripePaymentIntent, STRIPE_NON_TWO_DECIMAL_CURRENCIES, stripePaymentIntentRecorded } from '../config/stripe-terminal-handler';
+import { STRIPE_TERMINAL_SETUP_REFUSAL } from './constants';
 import { transientKind } from './errors';
 import { PaymentMethodsService } from './payment-methods.service';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient } from './stripe-terminal-client';
@@ -43,7 +44,7 @@ const MESSAGES = {
   unknown_method: 'No Stripe Terminal payment method has this code on this channel',
   method_unusable: 'This Stripe Terminal payment method is disabled, or its code is shared with another enabled method',
   unsupported_currency: 'This channel does not take this currency',
-  store_configuration: "The store's Stripe Terminal setup cannot take this payment; check the method's secret key and the currency",
+  store_configuration: STRIPE_TERMINAL_SETUP_REFUSAL,
   stripe_uncertain: "Stripe's answer was lost, so the payment may or may not have reached the reader; send the same request again",
   client_payment_id_reused: 'This payment id was already used with other details; start a new payment',
   reader_busy: 'The reader is busy with another payment',
