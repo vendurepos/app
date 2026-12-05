@@ -1,6 +1,6 @@
 # 0010. Pending card refunds converge without the merchant's scheduler
 
-- Status: Accepted (front desk, 2026-12-02, on app#613)
+- Status: Accepted (front desk, 2026-12-02, on app#613). Amended by decision 7 (front desk, 2026-12-05, app#735).
 - Date: 2026-12-01
 - Issue: #598 part (b). Part (a) is app#611.
 
@@ -76,6 +76,44 @@ Vendure 3.7.3 behaves as follows:
    - a `Logger.warn`
 
    The admin mutation returns `needsAttention: true` for it.
+7. **An uncertain admin card refund is recorded Pending, and its key converges it** (app#735; front desk, 2026-12-05).
+
+   **Context.** Before this decision, an admin refund (Vendure's `refundOrder`) on a Stripe Terminal payment whose refund POST got no certain answer threw `refund_uncertain`. The uncertain answers are a lost connection, a 409, 429 or 5xx, or #621's 15 s deadline. The throw rolled back and recorded nothing. If the refund had landed at Stripe and nobody retried, the money had moved and Vendure never knew. The till is not affected: its throw is a transient answer, the outbox resends the same command under the same key, and the resend adopts the refund (#621).
+
+   **Recording.** On an uncertain answer to the refund POST, an admin refund is no longer thrown. The handler returns it `Pending`, with no `transactionId`, and stores these in metadata:
+   - `tallyRefundKey`: the idempotency key it sent;
+   - `stripeRefundStatus: 'uncertain'`;
+   - `stripeRefundError`: "refund_uncertain: {Stripe's message, redacted}; the outcome at Stripe is unknown. The POS records it from Stripe's refund list, or marks it as not reached if Stripe shows no refund with its key an hour after the request. Do not refund it again while it is pending."
+
+   An uncertain answer to the refund *list* read is unchanged and still throws: nothing was sent. The till route is unchanged too.
+
+   Like any Pending refund, the row counts as paid out (decision 1). Vendure's refundable-amount check counts it, so a further refund on the payment, under any key, cannot take Vendure's total above the payment. Stripe caps its own refunds at the captured amount (review F1 on app#736).
+
+   **Matching by key.** `applyStripeList` serves the reconciler and the handler pass. It matches a row that has `tallyRefundKey` and no `stripeRefundId` to the Stripe refund whose `metadata.tally_refund_key` equals that key, whatever its status.
+   - A match whose amount differs from the row's total is not trusted. The row stays Pending, stamped `tallyCheckedAt`, with a warning.
+   - On a match, the row is stamped `stripeRefundId` and follows decision 1's status rules:
+     - `succeeded`: Settled, with the Stripe id as its `transactionId`;
+     - `failed` or `canceled`: Failed, observed, with its note;
+     - `pending` or `requires_action`: stays Pending, checked.
+
+   From then on, the row is matched by its Stripe id like any other.
+
+   **Not reached.** Only a complete Stripe list for the payment can show that no refund has the key: a read with no `has_more` and no error.
+   - Within `UNCERTAIN_REFUND_GRACE_MS` (1 hour) of the row's `createdAt`, the row stays Pending, stamped `tallyCheckedAt`.
+   - After the grace, the row goes Failed. It carries `tallyFailedObservedAt` (the server's time), so decisions 3 and 4 apply: its lines stay refunded, reports correct the money at the observation, and the admin key's failed count moves on. It also carries `stripeRefundError: 'never_reached: Stripe lists no refund with key {key}'` and a private `ORDER_NOTE`: "Card refund of {amount} did not reach Stripe: an hour after the request, Stripe's refund list showed no refund with its key ({key}). Its units stay refunded; retry the refund or pay the customer another way."
+   - A Stripe error, a missed deadline or `has_more` never turns the row Failed, however old it is.
+
+   **Why an hour.** Stripe saves a request's result under its idempotency key once execution begins. It keeps keys for at least 24 hours, and a retry with the same key and parameters within that time returns the saved result rather than refunding again (docs.stripe.com/api/idempotent_requests and docs.stripe.com/error-low-level, read 2026-12-05).
+   - The client stops waiting after 15 s, and a refund Stripe accepted is in its list within seconds. An hour leaves a wide margin for a slow request or a lagging list.
+   - An hour is also well inside the key's 24 hours. Only Stripe's own late execution could add a refund with that key after the row went Failed. Tally never sends the key again, because the failed count changes the admin key.
+
+   **Landing late.** A refund that appears with the key after the row went Failed is still adopted, once.
+   - The plugin's refund process allows Failed to Settled and Failed to Pending, and only for a Failed row with `tallyRefundKey`, no `stripeRefundId` and a `tallyLateAdoptionAt` stamp. The reconciler writes the stamp just before the transition. An admin's `settleRefund` on a Failed refund stays refused.
+   - The adopted row is stamped `stripeRefundId` and gets the note: "Card refund {id} of {amount} reached Stripe after it was marked as not reached; it is recorded as {state} now. Do not pay the customer again."
+   - **Where it is checked:** every refund command's handler pass on the payment, at any age. The hourly task and the admin mutation also check it for 24 hours after `createdAt`, Stripe's key lifetime, which keeps the scan bounded. The read resolver still reconciles only Pending rows.
+   - **Reports:** an observed instant counts only on a Failed row (decision 3), so the adopted row's correction disappears, and a live report covering the observation date changes. Stored closures are never recomputed. Admin refunds belong to no register session.
+
+   **A fresh refund.** A Failed row never blocks one: Vendure's refundable check leaves it out, and the key's failed count moves on. If the handler pass adopts a late refund, Vendure's check for this refund has already run without it. So after convergence, the handler adds this refund's amount to the payment's non-Failed refunds. If that total exceeds the payment, the refund is refused Failed with `refund_exceeds_payment: refund {amount} on {pi} would take its refunds to {total}, above the payment's {paid}; reload the order`, and nothing is sent to Stripe.
 
 ## Consequences
 
@@ -87,3 +125,5 @@ Vendure 3.7.3 behaves as follows:
 - Known gaps from the #613 review, none losing money (app#615): two Stripe Terminal methods sharing a code in the channel the task picks, or a renamed code where none of the order's channels has exactly one Stripe Terminal method (the task stamps and warns each time it picks the payment and never reconciles it; a refund command or a read in a channel with one matching method still converges it; a method created in a second channel is also assigned to the default channel), and a retry that gets a different admin key from its first attempt (refused by the #600 list check, never paid twice), and a renamed code reconciled with the one Stripe Terminal method of a channel that points at another Stripe account (Stripe does not know the PaymentIntent, so the refunds stay Pending, unchecked, never Settled or Failed). Also v4 keyed rounding on a sale that keeps some of its money (shipping not refunded) when money-only money rides on a refund that carries lines or shipping, made before or with the keyed refund: a retry folded into the keyed command as an adjustment (k21), or a retry before it that also returns shipping. That money counts toward the level, which then sits above the line money, so the keyed rounding stays withdrawn until a later refund (the kept shipping, say) reaches the level. It is under-reported by one rounding amount, never over-reported. Money-only refunds at an instant of their own (k19, k22) no longer count (app#619).
 - Known gap: the till does not render `failedRefunds` yet; the X report line goes with VP-3 (app#612).
 - Not covered: only a webhook would see a refund that fails after showing `succeeded`.
+- Decision 7 changes what the dashboard shows. An admin card refund that Stripe did not answer used to be an error; it is now a Pending refund. It converges at the next order read, on the hourly task or at the admin mutation: by its key if it landed, or as not reached after an hour. This closes the gap #621 left open, where a landed admin refund nobody retried stayed unrecorded.
+- Known gap (decision 7): a refund that lands more than 24 hours after its row went Failed is seen only by the next refund command on that payment, not by the task or the mutation. Any such command adopts it first and refuses a refund that would exceed the payment.
