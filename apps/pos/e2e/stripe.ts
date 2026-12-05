@@ -7,9 +7,11 @@ export const store = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 export const channel = 'vendurepos-dev-pos';
 const runId = randomUUID();
 export const label = `vendurepos-app-e2e-${runId}`;
+export const goneLabel = `vendurepos-app-e2e-gone-${runId}`;
 export const intents = new Set<string>();
 export let readerId: string, currency: string;
 let token: string, locationId: string;
+let goneReaderId: string | undefined;
 const addresses: Record<string, Record<string, string>> = {
   AU: { line1: '1 George Street', city: 'Sydney', state: 'NSW', postal_code: '2000' },
   US: { line1: '1 Market Street', city: 'San Francisco', state: 'CA', postal_code: '94105' },
@@ -29,6 +31,17 @@ export async function stripe(method: 'GET' | 'POST' | 'DELETE', path: string, fo
 export const intent = (id: string) => stripe('GET', `/payment_intents/${id}`);
 export const present = (decline = false) => stripe('POST', `/test_helpers/terminal/readers/${readerId}/present_payment_method`,
   decline ? { type: 'card_present', 'card_present[number]': '4000000000000002' } : {});
+
+export async function registerGoneReader(): Promise<string> {
+  const { id } = await stripe('POST', '/terminal/readers', { location: locationId, label: goneLabel, registration_code: 'simulated-wpe' });
+  goneReaderId = id;
+  return id;
+}
+export async function deleteGoneReader() {
+  if (!goneReaderId) return;
+  await stripe('DELETE', `/terminal/readers/${goneReaderId}`);
+  goneReaderId = undefined;
+}
 
 async function admin(query: string, variables?: object, channelToken = channel) {
   const response = await fetch(`${store}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json',
@@ -101,6 +114,7 @@ export async function cleanup() {
       await stripe('POST', `/payment_intents/${id}/cancel`);
     }
   });
+  await clean(deleteGoneReader);
   if (readerId) await clean(() => stripe('DELETE', `/terminal/readers/${readerId}`));
   if (locationId) await clean(() => stripe('DELETE', `/terminal/locations/${locationId}`));
   if (firstError !== undefined) throw firstError;

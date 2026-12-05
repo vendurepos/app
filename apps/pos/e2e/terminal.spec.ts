@@ -1,9 +1,10 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
+import { RECEIPT_NOT_PAID_NOTICE, RECEIPT_WAIT_NOTICE } from '../lib/receipt-hold';
 import { checkout, expectBalanceAsEntry, takePayment } from './checkout';
 import { openRegister } from './register';
-import { channel, cleanup, currency, intent, intents, label, live, ordersFor, present, readerId, setup, store, stripe } from './stripe';
+import { channel, cleanup, currency, deleteGoneReader, goneLabel, intent, intents, label, live, ordersFor, present, readerId, registerGoneReader, setup, store, stripe } from './stripe';
 
-type Command = { type: string; payload: { totalMinor: number; payments: { method: string; methodId?: string; amountMinor: number; reference?: string }[] } };
+type Command = { id: string; type: string; payload: { totalMinor: number; payments: { method: string; methodId?: string; amountMinor: number; reference?: string }[] } };
 type Collect = { pi: string; leg: string };
 const timeout = 30_000;
 const card = { method: 'external', methodId: 'stripe-terminal' };
@@ -11,10 +12,10 @@ const settledCard = { state: 'Settled', method: 'stripe-terminal' };
 const minor = (formatted: string) => Number(formatted.replace(/\D/g, ''));
 let sent: Command[], collects: Collect[];
 
-async function openReaders(page: Page) {
+async function openReaders(page: Page, id = readerId) {
   await page.getByTestId('settings-open').click();
   await page.getByTestId('settings-section-card-readers').click();
-  return page.getByTestId('card-reader-choices').getByTestId(`card-reader-choice-${readerId}`);
+  return page.getByTestId('card-reader-choices').getByTestId(`card-reader-choice-${id}`);
 }
 async function chooseReader(page: Page) {
   const row = await openReaders(page);
@@ -46,13 +47,60 @@ async function collect(page: Page) {
   expect(leg.pi).toMatch(/^pi_/);
   return leg;
 }
-async function complete(page: Page) {
+async function completeToReceipt(page: Page) {
   await page.getByTestId('tender-complete').click();
   await expect(page.getByTestId('receipt')).toBeVisible();
+}
+async function complete(page: Page) {
+  await completeToReceipt(page);
   await expect(page.getByTestId('receipt-print')).toBeEnabled({ timeout });
   await expect(page.getByTestId('receipt-hold-notice')).toHaveCount(0);
   expect(sent).toHaveLength(1);
   return sent[0].payload;
+}
+
+async function firstOrder(page: Page, handle: (route: Route, command: Command) => Promise<void>) {
+  let intercepted = false;
+  await page.route('**/tally/v1/commands', async route => {
+    const request = route.request();
+    if (intercepted || request.method() !== 'POST') return route.continue();
+    const order = (request.postDataJSON().commands as Command[]).find(command => command.type === 'order.create');
+    if (!order) return route.continue();
+    intercepted = true;
+    await handle(route, order);
+  });
+}
+async function holdOrder(page: Page) {
+  const held = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
+  await firstOrder(page, async route => {
+    held.resolve();
+    await gate.promise;
+    await route.continue();
+  });
+  return { held: held.promise, release: gate.resolve };
+}
+async function openPrinting(page: Page) {
+  await page.getByTestId('settings-open').click();
+  await page.getByTestId('settings-section-printing').click();
+}
+async function toggleAutoShow(page: Page, enabled: boolean) {
+  const toggle = page.getByTestId('auto-show-receipt-toggle');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', String(enabled));
+}
+async function enableAutoPrint(page: Page, autoShow: boolean) {
+  await openPrinting(page);
+  await page.getByTestId('auto-print-toggle').click();
+  await expect(page.getByTestId('auto-print-toggle')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('auto-show-receipt-toggle')).toHaveAttribute('aria-checked', 'true');
+  if (!autoShow) await toggleAutoShow(page, false);
+  await page.getByTestId('settings-back').click();
+}
+const printCount = (page: Page) => page.evaluate(() => window.printCalls);
+async function expectNoPrint(page: Page) {
+  const print = page.getByTestId('receipt-print');
+  if (await print.count()) await expect(print).toBeDisabled();
+  expect(await printCount(page)).toBe(0);
 }
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -67,6 +115,10 @@ describe('live Stripe Terminal at the till', () => {
   });
   test.beforeEach(async ({ page }) => {
     sent = []; collects = [];
+    await page.addInitScript(() => {
+      window.printCalls = 0;
+      window.print = () => { window.printCalls++; };
+    });
     page.on('response', async response => {
       const request = response.request();
       if (request.method() !== 'POST' || !response.url().startsWith(`${store}/tally/v1/terminal/`)) return;
@@ -155,5 +207,95 @@ describe('live Stripe Terminal at the till', () => {
     expect((await intent(pi)).status).toBe('canceled');
     expect((await stripe('GET', `/terminal/readers/${readerId}`)).action?.status).not.toBe('in_progress');
     expect(sent).toHaveLength(0);
+  });
+
+  test('c5 a reader sale waits on the store, then prints once', async ({ page }) => {
+    await enableAutoPrint(page, true);
+    const order = await holdOrder(page);
+    await sale(page);
+    const { pi } = await collect(page);
+    await present();
+    await completeToReceipt(page);
+    const notice = page.getByTestId('receipt-hold-notice');
+    try {
+      await order.held;
+      await expect(notice).toBeVisible();
+      await expect(notice).toHaveText(RECEIPT_WAIT_NOTICE);
+      await expect(notice).toHaveClass(/\btext-foreground\b/);
+      await expectNoPrint(page);
+      await expect(page.getByTestId('receipt-email')).toHaveCount(0);
+      await page.emulateMedia({ media: 'print' });
+      await expect(notice).toBeVisible();
+      expect(await notice.evaluate(element => element.closest('[data-print="hide"]') === null)).toBe(true);
+      await page.emulateMedia({ media: 'screen' });
+    } finally { order.release(); }
+    await expect(notice).toHaveCount(0, { timeout });
+    await expect(page.getByTestId('receipt-print')).toBeEnabled();
+    await expect.poll(() => printCount(page)).toBe(1);
+    await page.waitForTimeout(1000);
+    expect(await printCount(page)).toBe(1);
+    await expect.poll(() => ordersFor(pi), { timeout }).toMatchObject([[{ ...settledCard, transactionId: pi }]]);
+  });
+
+  test('c6 auto-show off waits for confirmation, prints and starts an empty sale', async ({ page }) => {
+    await enableAutoPrint(page, false);
+    const order = await holdOrder(page);
+    await sale(page);
+    await collect(page);
+    await present();
+    await completeToReceipt(page);
+    try {
+      await order.held;
+      const notice = page.getByTestId('receipt-hold-notice');
+      await expect(notice).toHaveText(RECEIPT_WAIT_NOTICE);
+      await expect(notice).toBeVisible();
+      await expect(page.getByTestId('sale-complete-toast')).toBeHidden();
+      expect(await printCount(page)).toBe(0);
+    } finally { order.release(); }
+    await expect(page.getByTestId('sale-complete-toast')).toBeVisible({ timeout });
+    expect(await printCount(page)).toBe(1);
+    await expect(page.getByTestId('receipt')).toHaveCount(0);
+    const cart = page.getByTestId('cart');
+    await expect(cart).toBeVisible();
+    await expect(cart.getByTestId(/^cart-line-/)).toHaveCount(0);
+    await openPrinting(page);
+    await toggleAutoShow(page, true);
+  });
+
+  test('c7 a rejected reader sale stays on its not-paid receipt without printing', async ({ page }) => {
+    await enableAutoPrint(page, false);
+    await firstOrder(page, (route, order) => route.fulfill({ status: 200, json: { results: [{ id: order.id, status: 'rejected', error: { code: 'platform_error',
+      message: 'TALLY_ADMIN_REJECTED: wrong till', data: { platformCode: 'TALLY_ADMIN_REJECTED', platformMessage: 'wrong till' } } }] } }));
+    await sale(page);
+    const { pi } = await collect(page);
+    await present();
+    await completeToReceipt(page);
+    const notice = page.getByTestId('receipt-hold-notice');
+    await expect(notice).toHaveText(RECEIPT_NOT_PAID_NOTICE, { timeout });
+    await expect(notice).toHaveClass(/\btext-destructive\b/);
+    await expect(notice).toBeVisible();
+    await expect(page.getByTestId('receipt')).toBeVisible();
+    await expect(page.getByTestId('sale-complete-toast')).toBeHidden();
+    await expectNoPrint(page);
+    expect(intents.has(pi)).toBe(true);
+    await openPrinting(page);
+    await toggleAutoShow(page, true);
+  });
+
+  test('c8 refresh keeps a remembered reader the store no longer lists', async ({ page }) => {
+    const id = await registerGoneReader();
+    const row = await openReaders(page, id), status = row.getByTestId(`card-reader-choice-${id}-status`);
+    await expect(row).toContainText(goneLabel);
+    await row.click();
+    await expect(row).toHaveAttribute('aria-checked', 'true');
+    await expect(status).toHaveText('Online');
+    await deleteGoneReader();
+    await page.getByTestId('card-readers-refresh').click();
+    await expect(status).toHaveText('Not listed by the store');
+    await expect(row).toHaveAttribute('aria-checked', 'true');
+    const first = page.getByTestId(`card-reader-choice-${readerId}`);
+    await expect(first.getByTestId(`card-reader-choice-${readerId}-status`)).toHaveText('Online');
+    await first.click();
+    await expect(first).toHaveAttribute('aria-checked', 'true');
   });
 });
