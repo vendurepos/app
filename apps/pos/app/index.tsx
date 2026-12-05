@@ -100,6 +100,7 @@ import { useCatalogue } from '../lib/use-catalogue';
 import { useCatalogueView } from '../lib/use-catalogue-view';
 import { useCatalogueFilters } from '../lib/use-catalogue-filters';
 import { MIN_ORDER_CREATE, MIN_REGISTER, readCapabilities, useSaleSettings } from '../lib/use-sale-settings';
+import { cardReaderMethodIds } from '../lib/tender-methods';
 import { useTenderMethods } from '../lib/use-tender-methods';
 import { usePaymentDrivers } from '../lib/payment-drivers';
 import { useCardReaderConnection } from '../lib/card-readers';
@@ -150,7 +151,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const saleSettings = useSaleSettings(session, connector);
   const customerDisplay = useTillCustomerDisplay(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const tenderMethods = useTenderMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
-  const cardReaderMethodIds = useMemo(() => tenderMethods?.filter((method) => method.capture.mode === 'server').map((method) => method.id) ?? [], [tenderMethods]);
+  const readerMethodIds = useMemo(() => cardReaderMethodIds(tenderMethods), [tenderMethods]);
   const notices = tillNotices({ capabilities: saleSettings.capabilities });
   const unreadErrors = useSyncExternalStore(subscribeLogEntries, unreadErrorCount, unreadErrorCount);
   const [pending, setPending] = useState(false);
@@ -493,7 +494,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           if (result === 'timed_out' && Platform.OS === 'web') window.location.reload();
         }} /> : null}
       {settingsOpen ? <SettingsPanel session={session} onClose={() => setSettingsOpen(false)} tillUpdatesPending={registerOutbox.state.pending} customerDisplay={customerDisplay}
-        cardReaderMethodIds={cardReaderMethodIds}
+        cardReaderMethodIds={readerMethodIds}
         initialCard={settingsCard}
         initialSection={settingsSection} /> : null}
       {/* Hidden, never unmounted, while the orders panel shows: the cart, tender or receipt in progress is kept. */}

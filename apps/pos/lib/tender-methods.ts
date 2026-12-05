@@ -69,3 +69,8 @@ export function parseTenderMethods(body: unknown, orderCreate: number): PaymentM
   if (unrounded > 0) tenderMethodsLogger.warn(`Ignored ${unrounded} of the store's cash roundings that the till cannot apply`);
   return methods.length ? methods : undefined;
 }
+
+/** IDs of the store's server-capture methods, in listed order. */
+export function cardReaderMethodIds(methods: readonly PaymentMethodDescriptor[] | undefined): string[] {
+  return methods?.filter((method) => method.capture.mode === 'server').map((method) => method.id) ?? [];
+}
