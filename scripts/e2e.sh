@@ -3,6 +3,8 @@
 # fresh vendurepos_e2e database, Vendure on :3100 and the web export on :8099 with its CSP as a response header; then
 # the offline acceptance spec (VA7). Everything it starts is stopped and removed on exit, pass or fail.
 set -euo pipefail
+stripe_key=${STRIPE_TEST_SECRET_KEY-}
+unset STRIPE_TEST_SECRET_KEY
 cd "$(dirname "$0")/.."
 
 export VENDURE_PORT=3100 VENDURE_DB_NAME=vendurepos_e2e TZ=UTC
@@ -64,5 +66,11 @@ done
 
 (
   cd apps/pos
-  E2E_STORE_URL="http://127.0.0.1:$VENDURE_PORT" E2E_WEB_SERVED=1 pnpm exec playwright test e2e/offline.spec.ts "$@"
+  export E2E_STORE_URL="http://127.0.0.1:$VENDURE_PORT" E2E_WEB_SERVED=1
+  read -r -a specs <<< "${E2E_SPECS:-e2e/offline.spec.ts}"
+  if [[ -n $stripe_key ]]; then
+    STRIPE_TEST_SECRET_KEY="$stripe_key" node_modules/.bin/playwright test "${specs[@]}" "$@"
+  else
+    pnpm exec playwright test "${specs[@]}" "$@"
+  fi
 )
