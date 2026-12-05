@@ -2395,6 +2395,48 @@ test('a till session without the TallyPosTaxExempt permission is offered no tax 
   expect(cspConsole).toEqual([]);
 });
 
+for (const rewriteInfo of [false, true]) { test(rewriteInfo
+  // Forcing /info to advertise exemption isolates the till's own tax-mode guard.
+  ? 'in a tax-inclusive channel the till is offered no tax exemption even when /info advertises it'
+  // The unmodified /info exercises the plugin and the till together.
+  : 'in a tax-inclusive channel the till is offered no tax exemption, and the store advertises none', async ({ browser, page }) => {
+  test.setTimeout(3 * 60_000);
+  const admin = await superadmin(page);
+  const { activeChannel: channel } = await admin('{ activeChannel { id pricesIncludeTax } }');
+  try {
+    await admin(UPDATE_CHANNEL, { input: { id: channel.id, pricesIncludeTax: true } });
+    const context = await browser.newContext();
+    try {
+      const till = await context.newPage();
+      const advertised: unknown[] = [];
+      await till.route('**/tally/v1/info', async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        // TallyUI's sign-in reads /info without the channel token; the till never uses that read.
+        if (route.request().headers()['vendure-token'] === CHANNEL_TOKEN) {
+          advertised.push(body.taxExempt);
+        }
+        const json = rewriteInfo ? { ...body, taxExempt: true, taxExemptReason: 'required' } : body;
+        await route.fulfill({ response, json });
+      });
+      await signIn(till);
+      await openRegister(till);
+      await till.getByTestId('product-tile-Tally Fixture Mug').click();
+      await till.getByTestId('cart').getByTestId('order-details-open').click();
+      const details = till.getByTestId('order-details');
+      await expect(details).toBeVisible();
+      await expect(details.getByTestId('order-details-note')).toBeVisible();
+      await expect(details.getByTestId('order-tax-exempt-switch')).toHaveCount(0);
+      expect(advertised.length).toBeGreaterThan(0);
+      expect(advertised.every((value) => value === false)).toBe(true);
+    } finally {
+      await context.close();
+    }
+  } finally {
+    await admin(UPDATE_CHANNEL, { input: { id: channel.id, pricesIncludeTax: channel.pricesIncludeTax } });
+  }
+}); }
+
 // #568 row 9 (app#572): a kept exempt sale must respect the replacement device key's permissions.
 test('a till signed in again with a device key without TallyPosTaxExempt refuses its kept exempt sale at tender, and sells it once the exemption is off', async ({ page }) => {
   test.setTimeout(120_000);
