@@ -64,9 +64,9 @@ it.each([[404, 'unknown_method'], [409, 'method_unusable'], [422, 'unsupported_c
     expect(await client.collect(request)).toStrictEqual({ ok: false, code: 'store_configuration', message: 'Check the store setup' });
   });
 
-it('c5: polls each split leg with its recorded method and reader', async () => {
+it('c5: polls each split leg with its recorded method and reader (not the connected reader)', async () => {
   const methodOf = vi.fn().mockReturnValueOnce('stripe-a').mockReturnValueOnce('stripe-b');
-  const { client, fetch, sent } = setup({ methodOf });
+  const { client, fetch, sent } = setup({ methodOf, fallbackReaderId: () => 'tmr_Z' });
   for (const leg of ['A', 'B']) {
     fetch.mockResolvedValueOnce(response(200, { paymentIntentId: `pi_${leg}`, state: 'pending' }));
     await client.collect({ ...request, clientPaymentId: leg, readerId: `tmr_${leg}` });
@@ -90,6 +90,7 @@ it.each([[401, undefined], [403, { message: 'Forbidden' }]] as const)('c6: maps 
 
 it.each([
   [502, '<html>gateway</html>'], [504, undefined], [200, '{}'], [200, '{"paymentIntentId":"pi_1","state":"captured"}'],
+  [200, '{"paymentIntentId":"","state":"authorized"}'],
   [201, JSON.stringify(authorized)],
 ] as const)('c7: rejects an unreadable or unexpected %i answer', async (status, body) => {
   const { client, fetch } = setup();
