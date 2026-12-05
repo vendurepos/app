@@ -36,6 +36,10 @@ const refusal = (status: number) => response({ error: { message: `refused ${stat
 const uncertain = [new Error('connection lost'), refusal(409), refusal(429), refusal(500)];
 
 function fixture(...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
+  return deadlineFixture(undefined, ...answers);
+}
+
+function deadlineFixture(deadlineMs?: number, ...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
   const fetch = vi.fn<FetchLike>();
   for (const answer of answers) {
     if (answer instanceof Error) fetch.mockRejectedValueOnce(answer);
@@ -47,7 +51,7 @@ function fixture(...answers: (Awaited<ReturnType<FetchLike>> | Error)[]) {
   const moneyPrecision = vi.fn(() => 2);
   const convergePendingRefunds = vi.fn<StripeTerminalDeps['convergePendingRefunds']>(async () => {});
   const recordedRefunds = vi.fn<StripeTerminalDeps['recordedRefunds']>(async (_ctx: RequestContext, payment: Payment) => payment.refunds ?? []);
-  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch), lockPaymentIntent, transactionIdInUse, convergePendingRefunds, recordedRefunds, moneyPrecision });
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch, deadlineMs), lockPaymentIntent, transactionIdInUse, convergePendingRefunds, recordedRefunds, moneyPrecision });
   return {
     fetch, ctx, lockPaymentIntent, transactionIdInUse, convergePendingRefunds, recordedRefunds, moneyPrecision,
     create: (metadata: { tender: Partial<typeof tender> } = { tender }, route = ctx, orderFor = order) =>
@@ -400,13 +404,55 @@ it('cancelPayment reads a 2xx answer that is not canceled', async () => {
   }
 });
 
+const refundDeadlineError = /^refund_uncertain: Stripe did not answer within 20 ms; the outcome at Stripe is unknown, so retry the same amount to resolve$/;
+
+it('createRefund answers refund_uncertain when the refund list read hangs', { timeout: 2_000 }, async () => {
+  const run = deadlineFixture(20);
+  run.fetch.mockImplementationOnce(() => new Promise(() => {}));
+  const refund = run.refund(context('admin'));
+  await expect(refund).rejects.toThrow(refundDeadlineError);
+  await expect(refund).rejects.not.toThrow(/failed/i);
+  expect(run.fetch).toHaveBeenCalledTimes(1);
+  expect(run.fetch.mock.calls[0][1].method).toBe('GET');
+  expect(run.fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+});
+
+async function hungRefundPost(route: RequestContext) {
+  const first = deadlineFixture(20, refundList());
+  first.fetch.mockImplementationOnce(() => new Promise(() => {}));
+  await expect(first.refund(route)).rejects.toThrow(refundDeadlineError);
+  const post = first.fetch.mock.calls[1][1];
+  expect(post.method).toBe('POST');
+  const key = post.headers['Idempotency-Key'];
+  expect(new URLSearchParams(post.body).get('metadata[tally_refund_key]')).toBe(key);
+  return key;
+}
+
+it.each(['admin', 'till'])('a hung refund POST that landed is adopted on retry, exactly once (%s)', { timeout: 2_000 }, async name => {
+  const route = name === 'admin' ? context('admin') : withTallyRefund(markTallyRoute(context()), till);
+  const key = await hungRefundPost(route);
+  const retry = deadlineFixture(20, refundList({ ...refundBody('re_landed', 'succeeded'), metadata: { tally_refund_key: key } }));
+  await expect(retry.refund(route)).resolves.toMatchObject({ state: 'Settled', transactionId: 're_landed' });
+  expect(retry.fetch).toHaveBeenCalledTimes(1);
+  expect(retry.fetch.mock.calls[0][1].method).toBe('GET');
+});
+
+it('a hung refund POST that did not land is sent again with the same key', { timeout: 2_000 }, async () => {
+  const route = context('admin');
+  const key = await hungRefundPost(route);
+  const retry = deadlineFixture(20, refundList(), response(refundBody('re_new', 'succeeded')));
+  await expect(retry.refund(route)).resolves.toMatchObject({ state: 'Settled', transactionId: 're_new' });
+  expect(retry.fetch).toHaveBeenCalledTimes(2);
+  expect(retry.fetch.mock.calls[1][1]).toMatchObject({ method: 'POST', headers: { 'Idempotency-Key': key } });
+});
+
 it('createRefund refunds the PaymentIntent for the amount', async () => {
   for (const status of ['succeeded', 'pending']) {
     const run = fixture(refundList(), response(refundBody('re_123', status)));
     withTallyRefund(run.ctx, till);
     expect(await run.refund()).toMatchObject({ state: status === 'pending' ? 'Pending' : 'Settled', transactionId: 're_123', metadata: { stripeRefundStatus: status } });
-    expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }],
-      [`${base}/refunds`, { method: 'POST', body: 'payment_intent=pi_A123&amount=450&metadata%5Btally_refund_key%5D=tally-refund-refund-abc-pi_A123-37',
+    expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }],
+      [`${base}/refunds`, { method: 'POST', signal: expect.any(AbortSignal), body: 'payment_intent=pi_A123&amount=450&metadata%5Btally_refund_key%5D=tally-refund-refund-abc-pi_A123-37',
       headers: { ...postHeaders, 'Idempotency-Key': 'tally-refund-refund-abc-pi_A123-37' } }]]);
   }
   const run = fixture(refundList(), response(refundBody('re_124', 'pending')));
@@ -453,8 +499,8 @@ it("createRefund lists Stripe's refunds, then posts with the key in metadata", a
   const run = fixture(refundList(), response(refundBody('re_new', 'succeeded')));
   expect(await run.refund(context('admin'))).toEqual({ state: 'Settled', transactionId: 're_new', metadata: { stripeRefundStatus: 'succeeded', stripeRefundId: 're_new' } });
   expect(run.fetch.mock.calls).toEqual([
-    [`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }],
-    [`${base}/refunds`, { method: 'POST', headers: { ...postHeaders, 'Idempotency-Key': key },
+    [`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }],
+    [`${base}/refunds`, { method: 'POST', signal: expect.any(AbortSignal), headers: { ...postHeaders, 'Idempotency-Key': key },
       body: `payment_intent=pi_A123&amount=450&metadata%5Btally_refund_key%5D=${key}` }],
   ]);
 });
@@ -511,7 +557,7 @@ it('(h4b) redacts a convergence abort and refuses the refund before any POST', a
   const reference = tender.reference.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   await expect(refund).rejects.toThrow(new RegExp(`^convergence_incomplete: boom \\[redacted\\]; payment ${reference} was not refunded, retry the refund$`));
   await expect(refund).rejects.not.toThrow(secret);
-  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
 });
 
 it('createRefund refuses a key match that Vendure already records', async () => {
@@ -520,7 +566,7 @@ it('createRefund refuses a key match that Vendure already records', async () => 
   run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Settled', metadata: {} }]);
   expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
     stripeRefundError: 'refund_already_recorded: Stripe refund re_1 for 450 is already recorded in Vendure; reload the order before refunding again' } });
-  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
 });
 
 it('createRefund refuses a key match that Vendure records as Pending', async () => {
@@ -529,7 +575,7 @@ it('createRefund refuses a key match that Vendure records as Pending', async () 
   run.recordedRefunds.mockResolvedValueOnce([{ transactionId: 're_1', state: 'Pending', metadata: {} }]);
   expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
     stripeRefundError: 'refund_already_recorded: Stripe refund re_1 for 450 is already recorded in Vendure; reload the order before refunding again' } });
-  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
 });
 
 it('createRefund adopts a key match that only a Failed Vendure refund names', async () => {
@@ -564,7 +610,7 @@ it('createRefund records a refund Stripe already made for this key', async () =>
     const refund = run.refund(context('admin'));
     if (status === 'requires_action') await expect(refund).rejects.toThrow(/^refund_uncertain: Stripe refund re_existing is requires_action$/);
     else expect(await refund).toEqual({ state: status === 'pending' ? 'Pending' : 'Settled', transactionId: 're_existing', metadata: { stripeRefundStatus: status, stripeRefundId: 're_existing' } });
-    expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+    expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
   }
 });
 
@@ -573,7 +619,7 @@ it('createRefund refuses when Stripe holds a refund Vendure has not recorded', a
     const run = fixture(refundList({ ...refundBody('re_existing', 'succeeded'), amount, metadata: { tally_refund_key: key } }));
     expect(await run.refund(context('admin'))).toEqual({ state: 'Failed', metadata: {
       stripeRefundError: `refund_mismatch: Stripe refund re_existing for ${amount} is not recorded in Vendure; reconcile in Stripe before refunding` } });
-    expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+    expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
   }
 });
 
@@ -583,8 +629,8 @@ it("createRefund posts when Stripe's refunds match Vendure's", async () => {
   const run = fixture(refundList({ ...refundBody('re_old', 'succeeded'), amount: 300 }), response(refundBody('re_new', 'succeeded')));
   expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Settled', transactionId: 're_new', metadata: { stripeRefundStatus: 'succeeded', stripeRefundId: 're_new' } });
   expect(run.fetch.mock.calls).toEqual([
-    [`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }],
-    [`${base}/refunds`, { method: 'POST', headers: { ...postHeaders, 'Idempotency-Key': key },
+    [`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }],
+    [`${base}/refunds`, { method: 'POST', signal: expect.any(AbortSignal), headers: { ...postHeaders, 'Idempotency-Key': key },
       body: `payment_intent=pi_A123&amount=450&metadata%5Btally_refund_key%5D=${key}` }],
   ]);
 });
@@ -610,7 +656,7 @@ it('createRefund refuses a lost refund that a failed pending refund hides', asyn
     { ...refundBody('re_lost', 'succeeded'), amount: 300, metadata: { tally_refund_key: 'tally-refund-pi_A123-37-400-300' } }));
   expect(await run.refund(context('admin'), paymentFor, 250)).toEqual({ state: 'Failed', metadata: {
     stripeRefundError: 'refund_mismatch: Stripe refund re_lost for 300 is not recorded in Vendure; reconcile in Stripe before refunding' } });
-  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
 });
 
 it('createRefund refuses when two live Stripe refunds are not both recorded', async () => {
@@ -618,7 +664,7 @@ it('createRefund refuses when two live Stripe refunds are not both recorded', as
   const run = fixture(refundList({ ...refundBody('re_a', 'succeeded'), amount: 200 }, { ...refundBody('re_b', 'succeeded'), amount: 200 }));
   expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
     stripeRefundError: 'refund_mismatch: Stripe refund re_b for 200 is not recorded in Vendure; reconcile in Stripe before refunding' } });
-  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
 });
 
 it("createRefund does not treat a Failed Vendure refund as recording Stripe's", async () => {
@@ -626,7 +672,7 @@ it("createRefund does not treat a Failed Vendure refund as recording Stripe's", 
   const run = fixture(refundList({ ...refundBody('re_x', 'succeeded'), amount: 300 }));
   expect(await run.refund(context('admin'), paymentFor)).toEqual({ state: 'Failed', metadata: {
     stripeRefundError: 'refund_mismatch: Stripe refund re_x for 300 is not recorded in Vendure; reconcile in Stripe before refunding' } });
-  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
 });
 
 it("createRefund throws without posting when Stripe's list is uncertain", async () => {
@@ -636,14 +682,14 @@ it("createRefund throws without posting when Stripe's list is uncertain", async 
     const run = fixture(answer);
     await expect(run.refund(context('admin'))).rejects.toThrow(answer === incomplete
       ? /^refund_uncertain: Stripe lists more than 100 refunds for pi_A123$/ : /^refund_uncertain: .*retry the same amount to resolve$/);
-    expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+    expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
   }
 });
 
 it('createRefund fails without posting when Stripe refuses the list', async () => {
   const run = fixture(refusal(400));
   expect(await run.refund(context('admin'))).toEqual({ state: 'Failed', metadata: { stripeRefundError: 'refused 400' } });
-  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
 });
 
 it('createRefund records a till refund Stripe already made for its key', async () => {
@@ -652,14 +698,14 @@ it('createRefund records a till refund Stripe already made for its key', async (
     stripeRefundStatus: 'succeeded', stripeRefundId: 're_existing', tallyClientRefundId: 'refund-abc', tallyRegisterId: 'reg', tallySessionId: 'session',
     tallyCashierRef: 'cashier', tallyDestination: 'original_method', tallyMethod: 'external',
     tallyLines: [{ orderLineId: '14', quantity: 1 }], tallyCashRoundingMinor: -1 } });
-  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers }]]);
+  expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
 });
 
 it('the client lists refunds for a PaymentIntent', async () => {
   const body = { object: 'list', data: [{ ...refundBody('re_1', 'pending'), payment_intent: 'pi_A/?' }], has_more: false };
   const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response(body));
   expect(await new StripeTerminalClient(secret, fetch).listRefunds('pi_A/?')).toEqual(body);
-  expect(fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A%2F%3F&limit=100`, { method: 'GET', headers }]]);
+  expect(fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A%2F%3F&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
 });
 
 it('the client treats an unexpected refund list as uncertain', async () => {

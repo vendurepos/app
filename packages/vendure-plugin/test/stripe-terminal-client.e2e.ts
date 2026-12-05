@@ -11,6 +11,23 @@ const intent = { object: 'payment_intent', id: 'pi_A', status: 'requires_payment
   amount_capturable: 0, amount_received: 0, currency: 'aud', capture_method: 'manual', metadata: input.metadata };
 const unexpected = { message: 'Stripe answered 200 with an unexpected body', uncertain: true };
 
+it.each([
+  { call: 'refund list read', request: (client: StripeTerminalClient) => client.listRefunds('pi_1') },
+  { call: 'refund POST', request: (client: StripeTerminalClient) => client.createRefund('pi_1', 450, 'key-1') },
+])('rejects a $call Stripe does not answer in time as uncertain', { timeout: 2_000 }, async ({ request }) => {
+  const fetch = vi.fn<FetchLike>(() => new Promise(() => {}));
+  await expect(request(new StripeTerminalClient(secret, fetch, 20))).rejects.toMatchObject({
+    uncertain: true, status: undefined, message: 'Stripe did not answer within 20 ms',
+  });
+  expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+});
+
+it('sets no deadline on other calls', { timeout: 2_000 }, async () => {
+  const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response(intent));
+  await expect(new StripeTerminalClient(secret, fetch, 20).retrievePaymentIntent(intent.id)).resolves.toEqual(intent);
+  expect('signal' in fetch.mock.calls[0][1]).toBe(false);
+});
+
 it("lists a location's readers", async () => {
   const body = { object: 'list', data: [reader, { ...reader, id: 'tmr_B' }], has_more: false };
   const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response(body));

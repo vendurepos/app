@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- Stripe Terminal refunds no longer wait forever on Stripe. The refund list read and the refund request each give up after 15 s. The refund then answers `refund_uncertain` (the outcome at Stripe is unknown): nothing is recorded, and retrying the same amount adopts the refund if it went through or sends it again under the same key, so it is refunded once (#621). At the till, the refund answers a temporary failure and the till sends it again.
 - When an admin rejects a sale, the register now leaves out both the sale and its till refunds from the session’s live and closure expected figures, as the sales report already did (#698).
 - Rejecting a sale that needs an admin now handles Stripe Terminal payments (#636). They are checked against the channel's Stripe Terminal methods, with Stripe Terminal advice. A card hold is released. A captured card payment refuses the rejection until it is refunded in full from the order: the plugin never refunds a card on its own. Every payment that blocks a rejection is named in one message.
 - Rejecting a sale that needs an admin now handles a Stripe Terminal payment in state `Error` (#697). A card hold whose release failed is released, or the rejection is refused naming the PaymentIntent to cancel in Stripe. A card that Stripe charged anyway refuses the rejection until it is refunded in full in Stripe. To tell them apart, the rejection reads the PaymentIntent from Stripe before it changes anything; if Stripe cannot be read, the rejection is refused.

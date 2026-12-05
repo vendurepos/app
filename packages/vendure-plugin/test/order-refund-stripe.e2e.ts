@@ -5,7 +5,7 @@ import { In } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
-import type { StripeRefund, StripeTerminalClient } from '../src/service/stripe-terminal-client';
+import { StripeRequestError, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
 import type { CommandResult } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -298,5 +298,24 @@ describe('order.refund on Stripe Terminal tenders', () => {
     command.payload.clientRefundId = randomUUID();
     expect((await post(command)).status).toBe('applied');
     expect(fake.createRefund.mock.calls).toEqual([[pi, command.payload.totalMinor - 500, expect.stringMatching(/^tally-refund-/)]]);
+  });
+
+  it('(s15) a till refund whose Stripe answer timed out after it landed answers transient, and the resend records it once', { timeout: 2_000 }, async () => {
+    const { order } = await stripeSale();
+    const command = await refundFor(order);
+    const landRefund = fake.createRefund.getMockImplementation()!;
+    fake.createRefund.mockImplementationOnce(async (...args) => {
+      await landRefund(...args);
+      throw new StripeRequestError('Stripe did not answer within 15000 ms', undefined, undefined, true);
+    });
+    const response = await fetch(`${base}/tally/v1/commands`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Tally-Protocol': '1', ...refunder }, body: JSON.stringify({ commands: [command] }) });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ code: 'transient', id: command.id, message: 'Temporary failure, retry later.' });
+    expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
+    expect(await post(command)).toMatchObject({ status: 'applied', refund: { refunds: [{ state: 'Settled' }] } });
+    expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toMatchObject([{ state: 'Settled', transactionId: stripe[0].id }]);
+    expect(fake.createRefund).toHaveBeenCalledTimes(1);
+    expect(stripe).toHaveLength(1);
   });
 });
