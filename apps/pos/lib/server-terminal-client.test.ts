@@ -180,3 +180,14 @@ it('t2: prefers the recorded method and sends nothing if neither source knows it
   expect(await client.status({ ...ref, clientPaymentId: 'missing' })).toMatchObject({ ok: false, code: 'invalid_payload' });
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it('t8: collects with the chosen method and reader without loading a stale leg', async () => {
+  const legs = terminalLegStore({ url: baseUrl }, memoryStore());
+  legs.save('L', { methodId: 'stale-method', readerId: 'tmr_OLD' });
+  const load = vi.spyOn(legs, 'load');
+  const { client, fetch, sent } = setup({ legs, methodOf: id => id === 'L' ? 'stripe-terminal' : undefined });
+  fetch.mockResolvedValueOnce(response(200, authorized));
+  await client.collect({ ...request, clientPaymentId: 'L' });
+  expect(sent(0).body).toMatchObject({ clientPaymentId: 'L', methodId: 'stripe-terminal', readerId: 'tmr_X' });
+  expect(load).not.toHaveBeenCalled();
+});

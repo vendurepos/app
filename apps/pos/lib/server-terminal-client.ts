@@ -58,7 +58,7 @@ export function createServerTerminalClient(options: ServerTerminalClientOptions)
 
   return {
     async collect({ clientPaymentId, readerId, amountMinor, currency, paymentIntentId }) {
-      const methodId = methodOf(clientPaymentId);
+      const methodId = methods.get(clientPaymentId) ?? options.methodOf(clientPaymentId);
       if (!methodId) return missing('methodId');
       methods.set(clientPaymentId, methodId);
       readers.set(clientPaymentId, readerId);

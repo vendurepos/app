@@ -39,7 +39,7 @@ it('t4: keeps the newest 50 legs and moves a re-saved leg to the end', () => {
   expect(legs.load('3')).toBeNull();
 });
 
-it('t4: replaces a leg’s saved reader without leaving a duplicate', () => {
+it('t5: replaces a leg’s saved reader without leaving a duplicate', () => {
   const store = memoryStore();
   const legs = terminalLegStore(session, store);
   legs.save('a', { ...record, readerId: 'tmr_1' });
@@ -49,7 +49,7 @@ it('t4: replaces a leg’s saved reader without leaving a duplicate', () => {
   expect(JSON.parse(store.getItem(key)!)).toEqual([['a', updated]]);
 });
 
-it.each(['not json', '{}', '[["a",{"methodId":""}]]', '[["a",{"methodId":"m","readerId":""}]]'])('t4: treats %s as empty on read and write', raw => {
+it.each(['not json', '{}', '[["a",{"methodId":""}]]', '[["a",{"methodId":"m","readerId":""}]]'])('t6: treats %s as empty on read and write', raw => {
   const store = memoryStore();
   const legs = terminalLegStore(session, store);
   store.setItem(key, raw);
@@ -59,7 +59,18 @@ it.each(['not json', '{}', '[["a",{"methodId":""}]]', '[["a",{"methodId":"m","re
   expect(legs.load('new')).toEqual(record);
 });
 
-it('t4: blocked writes do not fail a collect', () => {
+it('t6: keeps valid pairs beside malformed pairs on read and write', () => {
+  const store = memoryStore();
+  const legs = terminalLegStore(session, store);
+  store.setItem(key, JSON.stringify([['valid', record], ['malformed', { ...record, readerId: '' }]]));
+  expect(legs.load('valid')).toEqual(record);
+  expect(legs.load('malformed')).toBeNull();
+  legs.save('new', record);
+  expect(legs.load('valid')).toEqual(record);
+  expect(JSON.parse(store.getItem(key)!)).toEqual([['valid', record], ['new', record]]);
+});
+
+it('t7: blocked writes do not fail a collect', () => {
   const legs = terminalLegStore(session, { ...memoryStore(), setItem() { throw new Error('full'); } });
   expect(() => legs.save('a', record)).not.toThrow();
   expect(legs.load('a')).toBeNull();

@@ -17,10 +17,12 @@ import { ReceiptView } from './receipt-view';
  * `onPrintFailedAfterClose` hears of a direct print (auto or Print receipt) that failed once this receipt had gone;
  * while it shows, its own status line says so. Email receipt shows once the store has the order (its code is in `orders`).
  * A server-captured card payment holds printing and email until the store confirms capture.
+ * onConfirmed hears when the showing receipt's hold is 'print', after its auto-print.
  */
-export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFailedAfterClose, orders, capabilities, context }: {
+export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFailedAfterClose, onConfirmed, orders, capabilities, context }: {
   sale: ReturnType<typeof useSale>; store: string; cashier: string; registerId: string; till?: boolean;
   onPrintFailedAfterClose?(text: string): void;
+  onConfirmed?(orderId: string): void;
   orders?: RxCollection<PosOrder> | null; capabilities?: ServerCapabilities; context?: SyncContext;
 }) {
   const mounted = useRef(true);
@@ -55,6 +57,9 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFai
     printedFor.current = receiptOrderId;
     if (loadAutoPrint()) void print?.().then((failure) => { if (printer) afterPrint(failure, printer.name); });
   }, [receiptOrderId, print, afterPrint, printer, hold]);
+  useEffect(() => {
+    if (receiptOrderId !== null && hold === 'print') onConfirmed?.(receiptOrderId);
+  }, [receiptOrderId, hold, onConfirmed]);
   if (stage.kind !== 'receipt' || receipt === null) return null;
   const { order, posOrder } = stage;
   const emailTo = actions.email && canEmailReceipt(capabilities) && code !== null && context !== undefined ? { code, context } : null;
@@ -93,7 +98,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFai
         )} />
       {actions.notice ? (
         <VStack dataSet={actions.noticePrints ? undefined : { print: 'hide' }} space="none" className="px-3 pb-3">
-          <Text testID="receipt-hold-notice" className={hold === 'not_paid' ? 'text-destructive' : 'text-muted-foreground'}>{actions.notice}</Text>
+          <Text testID="receipt-hold-notice" className={hold === 'not_paid' ? 'text-destructive' : 'text-foreground'}>{actions.notice}</Text>
         </VStack>
       ) : null}
       {status ? (

@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import type { RxCollection } from 'rxdb';
 import { BehaviorSubject } from 'rxjs';
 import { afterEach, expect, it } from 'vitest';
-import { autoPrintDue, receiptActions, receiptSkippable, storedOrderNotPaid, useReceiptHold } from './receipt-hold';
+import { autoPrintDue, receiptActions, receiptSkipDue, receiptSkippable, storedOrderNotPaid, useReceiptHold } from './receipt-hold';
 
 it('a1 offers receipt actions and auto-prints only when due', () => {
   expect(receiptActions('print')).toEqual({ print: true, email: true, notice: null, noticePrints: false });
@@ -35,6 +35,18 @@ it('k1 skips only receipts with no server leg counting toward paid', () => {
   expect(receiptSkippable({ payments: [cash] })).toBe(true);
   expect(receiptSkippable({ payments: [{ ...card, status: 'failed' }] })).toBe(true);
   expect(receiptSkippable({ payments: [card] })).toBe(false);
+});
+
+it('k2 skips once with auto-show off, waiting for confirmation of this card sale', () => {
+  const cashOrder = { payments: [cash] };
+  const cardOrder = { payments: [card] };
+  expect(receiptSkipDue(cashOrder, 'o1', true, null, null)).toBe(false);
+  expect(receiptSkipDue(cardOrder, 'o1', true, null, 'o1')).toBe(false);
+  expect(receiptSkipDue(cardOrder, 'o1', false, 'o1', 'o1')).toBe(false);
+  expect(receiptSkipDue(cashOrder, 'o1', false, null, null)).toBe(true);
+  expect(receiptSkipDue(cardOrder, 'o1', false, null, null)).toBe(false);
+  expect(receiptSkipDue(cardOrder, 'o1', false, null, 'o1')).toBe(true);
+  expect(receiptSkipDue(cardOrder, 'o1', false, null, 'o2')).toBe(false);
 });
 
 type Doc = { toJSON(): PosOrder };

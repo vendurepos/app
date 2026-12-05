@@ -12,9 +12,9 @@ export function terminalLegStore(session: Pick<Session, 'url' | 'channelToken'>,
   function entries(): [string, TerminalLegRecord][] {
     try {
       const pairs = JSON.parse((store ?? defaultStore()).getItem(key) ?? '[]');
-      return Array.isArray(pairs) && pairs.every(pair => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string'
+      return Array.isArray(pairs) ? pairs.filter(pair => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string'
         && typeof pair[1]?.methodId === 'string' && pair[1].methodId.length > 0
-        && typeof pair[1]?.readerId === 'string' && pair[1].readerId.length > 0) ? pairs : [];
+        && typeof pair[1]?.readerId === 'string' && pair[1].readerId.length > 0) : [];
     } catch { return []; }
   }
   return {
