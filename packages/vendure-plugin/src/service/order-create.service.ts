@@ -20,6 +20,7 @@ import { fiscalFiguresErrors } from '../vendored/fiscal-figures';
 import { payloadShapeErrors } from '../vendored/payload-shape';
 import { ratePpmFromPercent } from '../vendored/tax-exact';
 import {
+  STRIPE_TERMINAL_SETUP_REFUSAL,
   IN_STORE_COLLECTION, CUSTOMER_LOCK_NAMESPACE, ORDER_CREATE_VERSIONS, TALLY_CUSTOM_ITEM_SKU, TALLY_DISCOUNT_SKU, TALLY_FEE_SKU,
   TALLY_NO_TAX_CATEGORY, TALLY_CASH_ROUNDING_SKU, TALLY_ROUNDING_SKU, TALLY_STRIPE_TERMINAL_HANDLER_CODE, TAX_EXEMPT_SUPPORT, WALK_IN_EMAIL, SHOP_CANCEL_REASON,
 } from './constants';
@@ -639,8 +640,10 @@ export class OrderCreateService {
       const answer = await handler.createPayment(ctx, { currencyCode: currency } as Order, amount, method.handler.args, { tender: payment }, method);
       if (answer.state === 'Authorized' || answer.state === 'Settled') continue;
       if (answer.state === 'Error') throw new TransientCommandError(command.id, 'unclassified', new Error(answer.errorMessage));
-      if (answer.errorMessage?.startsWith('store_configuration: ')) throw new SetupRefusal(refuse(command.id,
-        'store_configuration', answer.errorMessage.slice('store_configuration: '.length), data));
+      if (answer.errorMessage?.startsWith('store_configuration: ')) {
+        Logger.warn(`order.create ${command.id} refused store_configuration at ${data.path}: ${answer.errorMessage.slice('store_configuration: '.length)}`, loggerCtx);
+        throw new SetupRefusal(refuse(command.id, 'store_configuration', STRIPE_TERMINAL_SETUP_REFUSAL, data));
+      }
       return refuse(command.id, 'payment_unverified', answer.errorMessage!.replace(/^payment_unverified: /, ''), data);
     }
     return undefined;
@@ -1116,7 +1119,8 @@ export class OrderCreateService {
       if (stripe[index]) {
         if (payment.state === 'Authorized') authorized.push({ payment, tender });
         else if (payment.state !== 'Settled' && payment.errorMessage?.startsWith('store_configuration: ')) {
-          throw new StoreConfigurationRefusal(payment.errorMessage.slice('store_configuration: '.length));
+          Logger.warn(`order.create ${command.id} refused store_configuration at payments[${index}]: ${payment.errorMessage.slice('store_configuration: '.length)}`, loggerCtx);
+          throw new StoreConfigurationRefusal(STRIPE_TERMINAL_SETUP_REFUSAL);
         }
         else if (payment.state !== 'Settled') throw new BusinessRejection('payment_unverified', payment.errorMessage ?? `Stripe Terminal payment ${tender.clientPaymentId} was not verified`);
       } else if (payment.state !== 'Settled') throw new StoreConfigurationRefusal();

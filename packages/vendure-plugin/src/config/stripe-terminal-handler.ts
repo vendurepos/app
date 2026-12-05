@@ -99,7 +99,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         if (error instanceof StripeConfigurationError) return misconfigured(error.message);
         if (!(error instanceof StripeRequestError)) throw error;
         if (error.uncertain) return { amount, state: 'Error', errorMessage: 'payment_uncertain: ' + error.message, metadata };
-        if (error.status === 401 || error.status === 403) return misconfigured(error.message);
+        if (error.status === 401 || error.status === 403) return misconfigured(error.requestId ? `${error.message} (Stripe request ${error.requestId})` : error.message);
         return decline(error.message);
       }
       if (pi.status !== 'requires_capture' && pi.status !== 'succeeded') return decline(`PaymentIntent ${id} is ${pi.status}`);
