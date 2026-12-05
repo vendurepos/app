@@ -1,7 +1,7 @@
 import { paymentMethodOf, wireMethodOf } from '@tallyui/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEMO_INFO } from './demo/store';
-import { MIN_ORDER_CREATE_METHOD_ID, parseTenderMethods, tenderMethodsLogger } from './tender-methods';
+import { cardReaderMethodIds, MIN_ORDER_CREATE_METHOD_ID, parseTenderMethods, tenderMethodsLogger } from './tender-methods';
 
 let warn: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
@@ -134,5 +134,28 @@ describe('parseTenderMethods', () => {
     const [card] = parseTenderMethods({ paymentMethods: [{ ...serverCard, rounding: { incrementMinor: 5, mode: 'up' } }] }, 10)!;
     expect(card.defaults.rounding).toEqual(paymentMethodOf('external').defaults.rounding);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  describe('cardReaderMethodIds', () => {
+    const cash = DEMO_INFO.paymentMethods[0];
+
+    it('(r1) returns only the server card id', () => {
+      const methods = parseTenderMethods({ paymentMethods: [cash, serverCard] }, 10);
+      expect(cardReaderMethodIds(methods)).toEqual([serverCard.code]);
+    });
+
+    it('(r2) returns no ids for cash and a manual card', () => {
+      const manual = { code: 'manual-card', name: 'Manual card', kind: 'card', capture: { mode: 'manual' } };
+      expect(cardReaderMethodIds(parseTenderMethods({ paymentMethods: [cash, manual] }, 10))).toEqual([]);
+    });
+
+    it('(r3) returns no ids for undefined methods', () => {
+      expect(cardReaderMethodIds(parseTenderMethods(undefined, 10))).toEqual([]);
+    });
+
+    it('(r4) returns both server ids in listed order', () => {
+      const methods = parseTenderMethods({ paymentMethods: [serverCard, { ...serverCard, code: 'another-reader' }] }, 10);
+      expect(cardReaderMethodIds(methods)).toEqual([serverCard.code, 'another-reader']);
+    });
   });
 });

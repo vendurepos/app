@@ -197,6 +197,7 @@ describe('live Stripe Terminal at the till', () => {
 
   test('c4 cancelling at the till clears the reader and leaves the cart payable', async ({ page }) => {
     const total = await sale(page), { pi } = await collect(page);
+    await page.screenshot({ path: test.info().outputPath('05d-checkout-card-reader-vendurepos.png') });
     await page.getByTestId('terminal-leg-cancel').click();
     await expect(page.getByTestId('terminal-leg-status')).toHaveText('Payment cancelled', { timeout });
     await page.getByTestId('terminal-leg-another').click();
@@ -297,5 +298,17 @@ describe('live Stripe Terminal at the till', () => {
     await expect(first.getByTestId(`card-reader-choice-${readerId}-status`)).toHaveText('Online');
     await first.click();
     await expect(first).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test("c9 the /settings route lists Card readers and shows this till's reader", async ({ page }) => {
+    await chooseReader(page);
+    await page.goto('/settings');
+    const section = page.getByTestId('settings-section-card-readers');
+    await expect(section).toBeVisible();
+    await section.click();
+    const row = page.getByTestId('card-reader-choices').getByTestId(`card-reader-choice-${readerId}`);
+    await expect(row).toHaveAttribute('aria-checked', 'true');
+    await expect(row.getByTestId(`card-reader-choice-${readerId}-status`)).toHaveText('Online');
+    await page.screenshot({ path: test.info().outputPath('11-settings-card-readers-vendurepos.png') });
   });
 });
