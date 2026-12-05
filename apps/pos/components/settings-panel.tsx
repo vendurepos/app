@@ -8,6 +8,7 @@ import { minorUnitDigits } from '@tallyui/core';
 import { loadAutoPrint, saveAutoPrint } from '../lib/auto-print-setting';
 import { loadAutoShowReceipt, saveAutoShowReceipt } from '../lib/auto-show-receipt-setting';
 import { CartSideSettings } from '../lib/cart-side-settings';
+import { CardReaderSettings } from '../lib/card-reader-settings';
 import { resetCartSettings } from '../lib/cart-settings-reset';
 import type { TillCustomerDisplay } from '../lib/customer-display';
 import { displayPageUrl } from '../lib/display-url';
@@ -88,8 +89,10 @@ function CustomerDisplaySection({ handles, storeUrl }: { handles: TillCustomerDi
 
 export type SettingsCardId = 'cart' | 'products';
 /** Settings' sections and cards: a covering panel of the till (CHECKLIST 9.1, the rail stays beside it), and the /settings route. */
-export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDisplay, initialSection, initialCard }: {
+export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDisplay, cardReaderMethodIds, initialSection, initialCard }: {
   session: Session; onClose(): void; tillUpdatesPending?: number; customerDisplay?: TillCustomerDisplay | null;
+  /** The store's server-capture (card reader) method codes; Card readers is listed only when there is one. */
+  cardReaderMethodIds?: readonly string[];
   initialSection?: SettingsSectionId;
   initialCard?: SettingsCardId;
 }) {
@@ -115,12 +118,13 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [cartKey, setCartKey] = useState(0);
   const connector = useCatalogueConnector(session);
-  const sections = settingsSections({ printing: Platform.OS === 'web', customerDisplay: !!customerDisplay });
+  const sections = settingsSections({ printing: Platform.OS === 'web', customerDisplay: !!customerDisplay, cardReaders: !!cardReaderMethodIds?.length });
   // Opens on the section asked for (Store health's View log asks for the sync log) when this till lists it.
   const [section, setSection] = useState<SettingsSectionId>(() =>
     initialSection && sections.some(({ id }) => id === initialSection) ? initialSection : 'general');
   // The store stopped advertising a display (or the session changed) while its section showed.
   useEffect(() => { if (!customerDisplay && section === 'customer-display') setSection('general'); }, [customerDisplay, section]);
+  useEffect(() => { if (!cardReaderMethodIds?.length && section === 'card-readers') setSection('general'); }, [cardReaderMethodIds, section]);
 
   return (
     <SettingsLayout testID="settings-layout" navSlot={({ closeNav }) => (
@@ -341,6 +345,7 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
         </Card>
       ) : null}
       {section === 'customer-display' && customerDisplay ? <CustomerDisplaySection handles={customerDisplay} storeUrl={session.url} /> : null}
+      {section === 'card-readers' && cardReaderMethodIds?.length ? <CardReaderSettings session={session} methodIds={cardReaderMethodIds} /> : null}
       {section === 'theme' && <ThemeSettings />}
       {section === 'sync-log' && <SyncLogCard />}
       {/* The till's panel closes; the /settings route goes back (app/settings.tsx). */}

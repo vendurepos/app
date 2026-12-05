@@ -98,27 +98,41 @@ describe('parseTenderMethods', () => {
     capture: { mode: 'server', provider: 'stripe_terminal', hardware: { discovery: 'server', readers: [], defaultReader: null, lockToDefault: false } },
   };
 
-  it('d1: drops a server-capture entry and keeps a manual one, logging only the count', () => {
+  it('d1: keeps Stripe Terminal and manual cards with their respective captures', () => {
     const plainCard = { code: 'manual-card', name: 'Manual card', kind: 'card' };
     const methods = parseTenderMethods({ paymentMethods: [
-      ...DEMO_INFO.paymentMethods, serverCard, { ...plainCard, capture: { mode: 'manual' } },
+      ...DEMO_INFO.paymentMethods, { ...serverCard, capture: { ...serverCard.capture, hardware: null } }, { ...plainCard, capture: { mode: 'manual' } },
     ] }, 10)!;
-    expect(methods.map(({ id }) => id)).toEqual(['cash', 'card-terminal', 'voucher', 'manual-card']);
-    expect(methods[3]).toEqual(parseTenderMethods({ paymentMethods: [plainCard] }, 10)![0]);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain('Dropped 1 of');
-    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/stripe-terminal|Card reader/);
+    expect(methods.map(({ id }) => id)).toEqual(['cash', 'card-terminal', 'voucher', 'stripe-terminal', 'manual-card']);
+    expect(methods[3]).toMatchObject({ capture: serverCard.capture, kind: 'card', title: 'Card reader', capabilities: { offline: 'none' } });
+    expect(methods[4]).toEqual(parseTenderMethods({ paymentMethods: [plainCard] }, 10)![0]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
-  it('d2: drops a malformed or non-manual capture; only such entries give the default tiles', () => {
-    for (const capture of ['server', null, 42, {}, { mode: 'auto' }, { mode: 'device' }, { mode: 'gateway' }]) {
+  it('d2: counts and drops malformed or unsupported captures; repeated codes keep their first usable entry', () => {
+    for (const capture of ['server', null, 42, {}, { mode: 'auto' }, { mode: 'device' }, { mode: 'gateway' },
+      { mode: 'server' }, { mode: 'server', provider: 'adyen' }]) {
       const methods = parseTenderMethods({ paymentMethods: [DEMO_INFO.paymentMethods[0], { ...serverCard, capture }] }, 10)!;
       expect(methods.map(({ id }) => id)).toEqual(['cash']);
+      expect(warn).toHaveBeenLastCalledWith("Dropped 1 of the store's payment methods that the till cannot offer");
+      warn.mockClear();
     }
-    expect(parseTenderMethods({ paymentMethods: [serverCard] }, 10)).toBeUndefined();
+    expect(parseTenderMethods({ paymentMethods: [{ ...serverCard, kind: 'other' }] }, 10)).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith("Dropped 1 of the store's payment methods that the till cannot offer");
+    expect(parseTenderMethods({ paymentMethods: [serverCard] }, 10)).toHaveLength(1);
     const methods = parseTenderMethods({ paymentMethods: [
       { ...serverCard, code: 'card' }, { code: 'card', name: 'Manual card', kind: 'card', capture: { mode: 'manual' } },
     ] }, 10)!;
-    expect(methods.map(({ id, title }) => [id, title])).toEqual([['card', 'Manual card']]);
+    expect(methods.map(({ id, title }) => [id, title])).toEqual([['card', 'Card reader']]);
+  });
+
+  it('t1: does not offer a server method below order.create 10', () => {
+    expect(parseTenderMethods({ paymentMethods: [serverCard] }, 9)).toBeUndefined();
+  });
+
+  it('t2: ignores rounding on a server card', () => {
+    const [card] = parseTenderMethods({ paymentMethods: [{ ...serverCard, rounding: { incrementMinor: 5, mode: 'up' } }] }, 10)!;
+    expect(card.defaults.rounding).toEqual(paymentMethodOf('external').defaults.rounding);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

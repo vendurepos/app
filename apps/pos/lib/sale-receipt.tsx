@@ -7,6 +7,7 @@ import type { RxCollection } from 'rxdb';
 import { loadAutoPrint } from './auto-print-setting';
 import { canEmailReceipt } from './receipt-email';
 import { EmailReceiptAction, ReceiptEmailPanel, receiptEmailDefault, useReceiptEmailToggle, useStoredOrderCode } from './receipt-email-action';
+import { autoPrintDue, receiptActions, useReceiptHold } from './receipt-hold';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { printFailedAfterClose, useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
@@ -15,10 +16,13 @@ import { ReceiptView } from './receipt-view';
  * The completed sale's receipt, from the order as finalized and stored; New sale starts the next one.
  * `onPrintFailedAfterClose` hears of a direct print (auto or Print receipt) that failed once this receipt had gone;
  * while it shows, its own status line says so. Email receipt shows once the store has the order (its code is in `orders`).
+ * A server-captured card payment holds printing and email until the store confirms capture.
+ * onConfirmed hears when the showing receipt's hold is 'print', after its auto-print.
  */
-export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFailedAfterClose, orders, capabilities, context }: {
+export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFailedAfterClose, onConfirmed, orders, capabilities, context }: {
   sale: ReturnType<typeof useSale>; store: string; cashier: string; registerId: string; till?: boolean;
   onPrintFailedAfterClose?(text: string): void;
+  onConfirmed?(orderId: string): void;
   orders?: RxCollection<PosOrder> | null; capabilities?: ServerCapabilities; context?: SyncContext;
 }) {
   const mounted = useRef(true);
@@ -31,6 +35,8 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFai
   const receiptOrderId = stage.kind === 'receipt' ? stage.order.id : null;
   // The outbox keys the stored order by the PosOrder's own id; the sale order's id is only its `saleId`.
   const code = useStoredOrderCode(orders ?? null, stage.kind === 'receipt' ? stage.posOrder.id : null);
+  const hold = useReceiptHold(orders ?? null, stage.kind === 'receipt' ? stage.order : null, stage.kind === 'receipt' ? stage.posOrder.id : null);
+  const actions = receiptActions(hold);
   const email = useReceiptEmailToggle();
   const receipt = useMemo(() => stage.kind === 'receipt'
     ? buildReceiptData(stage.order, { storeName: store, cashier, register: registerId }) : null, [stage, store, cashier, registerId]);
@@ -47,13 +53,16 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFai
     return () => printDirect(receipt);
   }, [receipt, printer, printDirect]);
   useEffect(() => {
-    if (receiptOrderId === null || receiptOrderId === printedFor.current) return;
+    if (!autoPrintDue(receiptOrderId, printedFor.current, hold)) return;
     printedFor.current = receiptOrderId;
     if (loadAutoPrint()) void print?.().then((failure) => { if (printer) afterPrint(failure, printer.name); });
-  }, [receiptOrderId, print, afterPrint, printer]);
+  }, [receiptOrderId, print, afterPrint, printer, hold]);
+  useEffect(() => {
+    if (receiptOrderId !== null && hold === 'print') onConfirmed?.(receiptOrderId);
+  }, [receiptOrderId, hold, onConfirmed]);
   if (stage.kind !== 'receipt' || receipt === null) return null;
   const { order, posOrder } = stage;
-  const emailTo = canEmailReceipt(capabilities) && code !== null && context !== undefined ? { code, context } : null;
+  const emailTo = actions.email && canEmailReceipt(capabilities) && code !== null && context !== undefined ? { code, context } : null;
   const view = {
     receipt,
     orderLine: `Order ${orderReference(posOrder)} · ${till ? `Till: ${receipt.header.cashier}` : receipt.header.cashier}`,
@@ -66,18 +75,18 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFai
         actions={(
           <>
             {/* The print sheet (a direct printer or the browser's print dialog); native has no print path yet, so no button there. */}
-            {print ? (
+            {print && actions.print ? (
               <Button testID="receipt-print" variant="secondary" disabled={busy} onPress={() => setSheetOpen(true)}>
                 <Text>Print receipt</Text>
               </Button>
             ) : null}
-            {status?.failed ? (
+            {status?.failed && actions.print ? (
               <Button testID="receipt-print-dialog" variant="secondary" onPress={() => window.print()}>
                 <Text>Print with the dialog</Text>
               </Button>
             ) : null}
             {/* Reserve the email action's space while the sale waits to reach the store. */}
-            {emailTo ? <EmailReceiptAction testID="receipt-email" open={email.open} onToggle={email.toggle} /> : canEmailReceipt(capabilities) && context !== undefined && code === null ? (
+            {emailTo ? <EmailReceiptAction testID="receipt-email" open={email.open} onToggle={email.toggle} /> : (hold === 'wait' || hold === 'print') && canEmailReceipt(capabilities) && context !== undefined && code === null ? (
               <View testID="receipt-email-pending" pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" className="opacity-0">
                 <Button variant="secondary" disabled><Text>Email receipt</Text></Button>
               </View>
@@ -87,6 +96,11 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFai
             </Button>
           </>
         )} />
+      {actions.notice ? (
+        <VStack dataSet={actions.noticePrints ? undefined : { print: 'hide' }} space="none" className="px-3 pb-3">
+          <Text testID="receipt-hold-notice" className={hold === 'not_paid' ? 'text-destructive' : 'text-foreground'}>{actions.notice}</Text>
+        </VStack>
+      ) : null}
       {status ? (
         <VStack dataSet={{ print: 'hide' }} space="none" className="px-3 pb-3">
           <Text testID="receipt-print-status">{status.text}</Text>
@@ -96,7 +110,8 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFai
         <ReceiptEmailPanel testID="receipt-email-panel" context={emailTo.context} orderCode={emailTo.code}
           defaultAddress={receiptEmailDefault(order.customer)} sendKey={email.sendKey} />
       ) : null}
-      <ReceiptPrintSheet open={sheetOpen} onOpenChange={setSheetOpen} onPrint={(target) => {
+      <ReceiptPrintSheet open={sheetOpen && actions.print} onOpenChange={setSheetOpen} onPrint={(target) => {
+        if (!actions.print) return;
         if (target === null) window.print();
         else void printDirect(receipt, target).then((failure) => afterPrint(failure, target.name));
       }}>

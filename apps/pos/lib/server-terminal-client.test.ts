@@ -1,0 +1,193 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { createServerTerminalClient, SERVER_TERMINAL_TIMEOUT_MS, type ServerTerminalClientOptions } from './server-terminal-client';
+import type { KeyValueStore } from './session';
+import { terminalLegStore } from './terminal-legs';
+
+const baseUrl = 'https://store.test';
+const headers = { Authorization: 'Bearer test' };
+const options: ServerTerminalClientOptions = {
+  context: () => ({ connectorId: 'vendure', baseUrl, headers }), methodOf: () => 'stripe-terminal',
+  orderId: () => 'order-1', fallbackReaderId: () => undefined,
+};
+const request = { clientPaymentId: 'leg-1', amountMinor: 1250, currency: 'USD', readerId: 'tmr_X' };
+const ref = { clientPaymentId: 'leg-1', paymentIntentId: 'pi_1' };
+const authorized = { paymentIntentId: 'pi_1', state: 'authorized' };
+const response = (status: number, body?: unknown) => new Response(JSON.stringify(body), { status });
+function setup(overrides: Partial<ServerTerminalClientOptions> = {}) {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  vi.stubGlobal('fetch', fetch);
+  const sent = (index: number) => {
+    const [url, init] = fetch.mock.calls[index];
+    return { url, body: JSON.parse(init!.body as string) };
+  };
+  return { client: createServerTerminalClient({ ...options, ...overrides }), fetch, sent };
+}
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it('c1: posts the exact collect for a new leg and includes the known intent on a later collect', async () => {
+  const { client, fetch, sent } = setup();
+  const pending = { ...authorized, state: 'pending' };
+  fetch.mockResolvedValueOnce(response(200, { ...authorized, amountMinor: 1250, currency: 'USD' }))
+    .mockResolvedValueOnce(response(200, pending));
+  expect(await client.collect(request)).toStrictEqual({ ok: true, ...authorized, failureReason: null });
+  const body = { ...request, methodId: 'stripe-terminal', clientOrderId: 'order-1' };
+  expect(sent(0)).toStrictEqual({ url: `${baseUrl}/tally/v1/terminal/collect`, body });
+  expect(fetch.mock.calls[0][1]).toMatchObject({ method: 'POST', signal: expect.any(AbortSignal) });
+  expect(fetch.mock.calls[0][1]?.headers).toStrictEqual({ 'Content-Type': 'application/json', ...headers });
+  expect(await client.collect({ ...request, paymentIntentId: 'pi_1' })).toStrictEqual({ ok: true, ...pending, failureReason: null });
+  expect(sent(1).body).toStrictEqual({ ...body, paymentIntentId: 'pi_1' });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it('c2: keeps the decline reason and supplies null for a cancellation without one', async () => {
+  const { client, fetch } = setup();
+  const declined = { paymentIntentId: 'pi_1', state: 'declined', failureReason: 'card_declined' };
+  const cancelled = { paymentIntentId: 'pi_1', state: 'cancelled' };
+  fetch.mockResolvedValueOnce(response(200, declined)).mockResolvedValueOnce(response(200, cancelled));
+  expect(await client.collect(request)).toStrictEqual({ ok: true, ...declined });
+  expect(await client.collect(request)).toStrictEqual({ ok: true, ...cancelled, failureReason: null });
+});
+
+it.each([
+  [503, 'stripe_uncertain', { retryable: true, paymentIntentId: 'pi_1' }], [409, 'reader_busy', {}],
+  [409, 'reader_offline', {}], [404, 'unknown_reader', {}], [409, 'client_payment_id_reused', { paymentIntentId: 'pi_1' }],
+  [409, 'payment_recorded', { paymentIntentId: 'pi_1' }],
+] as const)('c3: preserves the %i %s refusal without inventing retries or intent ids', async (status, code, fields) => {
+  const { client, fetch } = setup();
+  fetch.mockResolvedValueOnce(response(status, { code, message: 'Refused', stripeCode: 'extra', retryable: 'true', ...fields }));
+  expect(await client.collect(request)).toStrictEqual({ ok: false, code, message: 'Refused', ...fields });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([[404, 'unknown_method'], [409, 'method_unusable'], [422, 'unsupported_currency']] as const)(
+  'c4: rewrites %i %s to a store configuration refusal', async (status, code) => {
+    const { client, fetch } = setup();
+    fetch.mockResolvedValueOnce(response(status, { code, message: 'Check the store setup' }));
+    expect(await client.collect(request)).toStrictEqual({ ok: false, code: 'store_configuration', message: 'Check the store setup' });
+  });
+
+it('c5: polls each split leg with its recorded method and reader (not the connected reader)', async () => {
+  const methodOf = vi.fn().mockReturnValueOnce('stripe-a').mockReturnValueOnce('stripe-b');
+  const { client, fetch, sent } = setup({ methodOf, fallbackReaderId: () => 'tmr_Z' });
+  for (const leg of ['A', 'B']) {
+    fetch.mockResolvedValueOnce(response(200, { paymentIntentId: `pi_${leg}`, state: 'pending' }));
+    await client.collect({ ...request, clientPaymentId: leg, readerId: `tmr_${leg}` });
+  }
+  for (const state of ['pending', 'authorized']) {
+    for (const leg of ['A', 'B']) {
+      const legRef = { clientPaymentId: leg, paymentIntentId: `pi_${leg}` };
+      fetch.mockResolvedValueOnce(response(200, { paymentIntentId: legRef.paymentIntentId, state }));
+      expect(await client.status(legRef)).toStrictEqual({ ok: true, paymentIntentId: legRef.paymentIntentId, state, failureReason: null });
+      expect(sent(fetch.mock.calls.length - 1)).toStrictEqual({ url: `${baseUrl}/tally/v1/terminal/status`,
+        body: { ...legRef, methodId: `stripe-${leg.toLowerCase()}`, readerId: `tmr_${leg}` } });
+    }
+  }
+});
+
+it.each([[401, undefined], [403, { message: 'Forbidden' }]] as const)('c6: maps %i without a code to unauthorized', async (status, body) => {
+  const { client, fetch } = setup();
+  fetch.mockResolvedValueOnce(response(status, body));
+  expect(await client.collect(request)).toStrictEqual({ ok: false, code: 'unauthorized' });
+});
+
+it.each([
+  [502, '<html>gateway</html>'], [504, undefined], [200, '{}'], [200, '{"paymentIntentId":"pi_1","state":"captured"}'],
+  [200, '{"paymentIntentId":"","state":"authorized"}'],
+  [201, JSON.stringify(authorized)],
+] as const)('c7: rejects an unreadable or unexpected %i answer', async (status, body) => {
+  const { client, fetch } = setup();
+  fetch.mockResolvedValueOnce(new Response(body, { status }));
+  await expect(client.collect(request)).rejects.toThrow(/collect/);
+});
+
+it('c7: rejects transport and body-read failures, including an unreadable 401', async () => {
+  const { client, fetch } = setup();
+  fetch.mockRejectedValueOnce(new Error('network error'));
+  await expect(client.collect(request)).rejects.toThrow(/collect/);
+  const unreadable = new Response(null, { status: 401 });
+  vi.spyOn(unreadable, 'text').mockRejectedValueOnce(new Error('connection lost'));
+  fetch.mockResolvedValueOnce(unreadable);
+  await expect(client.collect(request)).rejects.toThrow(/collect/);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it('c7: the timeout still rejects after headers arrive if the body never finishes', async () => {
+  vi.useFakeTimers();
+  const { client, fetch } = setup();
+  fetch.mockImplementationOnce(async (_url, init) => new Response(new ReadableStream({ start(controller) {
+    init!.signal!.addEventListener('abort', () => controller.error(new Error('aborted')));
+  } }), { status: 403 }));
+  const rejected = expect(client.collect(request)).rejects.toThrow(/collect/);
+  await vi.advanceTimersByTimeAsync(SERVER_TERMINAL_TIMEOUT_MS);
+  await rejected;
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([undefined, ''])('c8: sends no collect for unknown method %s', async (methodId) => {
+  const { client, fetch } = setup({ methodOf: () => methodId });
+  expect(await client.collect(request)).toStrictEqual({ ok: false, code: 'invalid_payload', message: 'methodId unknown for this payment' });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(['status', 'cancel'] as const)('c8: sends no %s for an unknown reader', async (route) => {
+  const { client, fetch } = setup();
+  expect(await client[route](ref)).toStrictEqual({ ok: false, code: 'invalid_payload', message: 'readerId unknown for this payment' });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('c9: cancels a held leg using the live method and fallback reader', async () => {
+  const { client, fetch, sent } = setup({ fallbackReaderId: () => 'tmr_Y' });
+  fetch.mockResolvedValueOnce(response(200, { paymentIntentId: 'pi_1', state: 'cancelled' }));
+  await client.cancel(ref);
+  expect(sent(0)).toStrictEqual({ url: `${baseUrl}/tally/v1/terminal/cancel`, body: { ...ref, methodId: 'stripe-terminal', readerId: 'tmr_Y' } });
+});
+
+it.each([undefined, 'order with spaces', 'x'.repeat(129)])('c10: uses the leg id when the order id is absent or invalid: %s', async (orderId) => {
+  const { client, fetch, sent } = setup({ orderId: () => orderId });
+  fetch.mockResolvedValueOnce(response(200, authorized));
+  await client.collect(request);
+  expect(sent(0).body.clientOrderId).toBe(request.clientPaymentId);
+});
+
+function memoryStore(): KeyValueStore {
+  const values = new Map<string, string>();
+  return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
+}
+
+it.each([undefined, 'tmr_Y'])('t1: uses the collected reader and method after reload with fallback %s', async fallback => {
+  const store = memoryStore();
+  const first = setup({ legs: terminalLegStore({ url: baseUrl }, store) });
+  first.fetch.mockResolvedValueOnce(response(200, authorized));
+  await first.client.collect(request);
+  const legs = terminalLegStore({ url: baseUrl }, store);
+  const load = vi.spyOn(legs, 'load');
+  const { client, fetch, sent } = setup({ legs, methodOf: () => undefined, fallbackReaderId: () => fallback });
+  for (const [index, route] of (['status', 'cancel'] as const).entries()) {
+    fetch.mockResolvedValueOnce(response(200, authorized));
+    await client[route](ref);
+    expect(sent(index)).toEqual({ url: `${baseUrl}/tally/v1/terminal/${route}`, body: { ...ref, readerId: 'tmr_X', methodId: 'stripe-terminal' } });
+    expect(load).toHaveBeenCalledTimes(index + 1);
+  }
+});
+
+it('t2: prefers the recorded method and sends nothing if neither source knows it', async () => {
+  const legs = terminalLegStore({ url: baseUrl }, memoryStore());
+  legs.save(ref.clientPaymentId, { methodId: 'recorded', readerId: 'tmr_X' });
+  const { client, fetch, sent } = setup({ legs, methodOf: id => id === ref.clientPaymentId ? 'live' : undefined, fallbackReaderId: () => 'tmr_Y' });
+  fetch.mockResolvedValueOnce(response(200, authorized));
+  await client.status(ref);
+  expect(sent(0).body.methodId).toBe('recorded');
+  expect(await client.status({ ...ref, clientPaymentId: 'missing' })).toMatchObject({ ok: false, code: 'invalid_payload' });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('t8: collects with the chosen method and reader without loading a stale leg', async () => {
+  const legs = terminalLegStore({ url: baseUrl }, memoryStore());
+  legs.save('L', { methodId: 'stale-method', readerId: 'tmr_OLD' });
+  const load = vi.spyOn(legs, 'load');
+  const { client, fetch, sent } = setup({ legs, methodOf: id => id === 'L' ? 'stripe-terminal' : undefined });
+  fetch.mockResolvedValueOnce(response(200, authorized));
+  await client.collect({ ...request, clientPaymentId: 'L' });
+  expect(sent(0).body).toMatchObject({ clientPaymentId: 'L', methodId: 'stripe-terminal', readerId: 'tmr_X' });
+  expect(load).not.toHaveBeenCalled();
+});

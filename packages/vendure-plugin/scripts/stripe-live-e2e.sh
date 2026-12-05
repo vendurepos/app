@@ -26,4 +26,13 @@ if [[ -z $running ]]; then
   trap 'bash scripts/test-stack.sh down' EXIT
   bash scripts/test-stack.sh up
 fi
-"$HOME/.claude/bin/test-slot-run" --wait 600 npx vitest run test/stripe-live.e2e.ts --maxWorkers=1
+plugin=0 app=0
+"$HOME/.claude/bin/test-slot-run" --wait 600 npx vitest run test/stripe-live.e2e.ts --maxWorkers=1 || plugin=$?
+echo "stripe-live: plugin $plugin"
+if [[ -z $running ]]; then
+  bash scripts/test-stack.sh down
+  trap - EXIT
+fi
+E2E_SPECS=e2e/terminal.spec.ts "$HOME/.claude/bin/test-slot-run" --wait 600 bash ../../scripts/e2e.sh || app=$?
+echo "stripe-live: app $app"
+(( plugin == 0 && app == 0 ))
