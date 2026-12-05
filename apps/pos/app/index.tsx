@@ -7,7 +7,7 @@ import {
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow,
   IconButton, ShortcutHelpSheet, ShortcutProvider, useTender,
 } from '@tallyui/components';
-import { ConnectorProvider, useStockOverlaid, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
+import { ConnectorProvider, useStockOverlaid, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
@@ -101,6 +101,7 @@ import { useCatalogueFilters } from '../lib/use-catalogue-filters';
 import { MIN_ORDER_CREATE, MIN_REGISTER, readCapabilities, useSaleSettings } from '../lib/use-sale-settings';
 import { useTenderMethods } from '../lib/use-tender-methods';
 import { usePaymentDrivers } from '../lib/payment-drivers';
+import { useCardReaderConnection } from '../lib/card-readers';
 import { useWedgeScanner } from '../lib/use-wedge-scanner';
 import { createScanDedupe } from '../lib/device-scanner';
 import { useDeviceScans } from '../lib/use-device-scans';
@@ -147,6 +148,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const shownTraits = usePublicCollectionTraits(connector.traits.product, collections);
   const saleSettings = useSaleSettings(session, connector);
   const customerDisplay = useTillCustomerDisplay(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
+  const tenderMethods = useTenderMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
+  const cardReaderMethodIds = useMemo(() => tenderMethods?.filter((method) => method.capture.mode === 'server').map((method) => method.id) ?? [], [tenderMethods]);
   const notices = tillNotices({ capabilities: saleSettings.capabilities });
   const unreadErrors = useSyncExternalStore(subscribeLogEntries, unreadErrorCount, unreadErrorCount);
   const [pending, setPending] = useState(false);
@@ -489,6 +492,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           if (result === 'timed_out' && Platform.OS === 'web') window.location.reload();
         }} /> : null}
       {settingsOpen ? <SettingsPanel session={session} onClose={() => setSettingsOpen(false)} tillUpdatesPending={registerOutbox.state.pending} customerDisplay={customerDisplay}
+        cardReaderMethodIds={cardReaderMethodIds}
         initialCard={settingsCard}
         initialSection={settingsSection} /> : null}
       {/* Hidden, never unmounted, while the orders panel shows: the cart, tender or receipt in progress is kept. */}
@@ -498,6 +502,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             <CurrencyProvider currencyCode={saleSettings.settings.currency}>
               <TaxProvider {...taxProviderProps(saleSettings.settings)}>
                 <Sale session={session} capabilities={saleSettings.capabilities} catalogue={catalogue}
+                  tenderMethods={tenderMethods}
                   collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
@@ -508,6 +513,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                   registerReady={!!registerStore} onTender={setTenderInProgress} onReceipt={setReceiptShown} panelOpen={ordersOpen || reportsOpen || customersOpen || productsOpen || healthOpen || settingsOpen || registerPanelShown || closuresOpen || cashierOpen || handOverOpen || supportOpen || notificationsOpen}
                   onClosePanels={closePanels} settingsOpen={settingsOpen}
                   onSettingsCard={(card) => { setProductsOpen(false); setOrdersOpen(false); setReportsOpen(false); setCustomersOpen(false); setHealthOpen(false); setOpenOrder(null); setSettingsSection('general'); setSettingsCard(card); setSettingsOpen(true); }}
+                  onCardReaderSettings={() => { setProductsOpen(false); setOrdersOpen(false); setReportsOpen(false); setCustomersOpen(false); setHealthOpen(false); setOpenOrder(null); setSettingsSection('card-readers'); setSettingsCard(undefined); setSettingsOpen(true); }}
                   registerClosing={isClosingStatus(sessionStatus) || register.closing || closureShown}
                   overSheet={closureShown} customerDisplay={customerDisplay?.service ?? null} />
               </TaxProvider>
@@ -589,9 +595,13 @@ function Sale({
   countRegisterName,
   session, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
-  onSettingsCard, liveSale, openSaleId, onOpenSale, collections, shownTraits,
+  onSettingsCard, onCardReaderSettings, tenderMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
 }: {
   session: Session; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
+  /** The store's tender methods, shared with the Card readers section. */
+  tenderMethods: PaymentMethodDescriptor[] | undefined;
+  /** Opens Settings at Card readers from the tender's reader line. */
+  onCardReaderSettings(): void;
   /** The one collections read lives in SignedInCatalogue so the Products panel shares it. */
   collections: CollectionImage[] | null; shownTraits: ProductTraits<any>;
   outbox: UseOrderOutboxResult; onSaving(saving: boolean): void; onHeldPayment(held: boolean): void; register: ReturnType<typeof useRegisterSession>;
@@ -685,9 +695,9 @@ function Sale({
   // locked sale, an empty cart or unpriced coupons) is dropped, so a later rebind is never stamped with the old drawer.
   useEffect(() => { if (stage.kind === 'cart' && tenderDrawer !== null) setTenderDrawer(null); }, [stage.kind, tenderDrawer]);
   // TallyUI's one tender reducer, read by the scanner too; its `picker` puts the per-unit steppers in the locked cart.
-  const tenderMethods = useTenderMethods(session, capabilities);
   const tender = useTender(sale, tenderMethods);
   const drivers = usePaymentDrivers(session, sale);
+  useCardReaderConnection(drivers, session);
   const currency = session.settings.currency;
   const configuredFloatMinor = loadOpeningFloatMinor(boundRegisterId);
   // The register refuses to count or close under a tender.
@@ -758,7 +768,7 @@ function Sale({
   // v2's Split (CHECKLIST 3.1) is TenderPane's own chip: its even ways in the pane, its pay-by-item steppers in the locked cart.
   const tenderPane = (
     <ScrollView>
-      <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} />
+      <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} onOpenReaderSettings={onCardReaderSettings} />
     </ScrollView>
   );
   const lockedCart = (
