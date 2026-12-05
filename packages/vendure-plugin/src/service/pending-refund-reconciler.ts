@@ -9,6 +9,8 @@ import { StripeTerminalClient, type StripeRefund } from './stripe-terminal-clien
 
 /** ADR 0010 decision 6: Stripe fails a refund still pending 45 days after it was created (insufficient_funds); docs.stripe.com/refunds, read 2026-12-01. */
 export const PENDING_REFUND_ATTENTION_DAYS = 45;
+/** ADR 0010 decision 7: an uncertain admin refund with no refund under its key this long after it was created never reached Stripe. Stripe keeps idempotency keys for at least 24 hours (docs.stripe.com/api/idempotent_requests, read 2026-12-05). */
+export const UNCERTAIN_REFUND_GRACE_MS = 3_600_000;
 /** ADR 0010 decision 1: the reconcile transaction's lock_timeout. It never waits on the Order row or the PaymentIntent lock (it skips); this bounds waits on the refund rows it locks. */
 export const RECONCILE_LOCK_TIMEOUT = '5s';
 // The task's worst case in pending-refund-task.ts assumes each payment is bounded.
@@ -108,13 +110,42 @@ export class PendingRefundReconciler {
     const rows: ReconciledRefund[] = [];
     let published = false;
     try { for (const refund of locked) {
-      const stripeId = refund.metadata?.stripeRefundId ?? refund.transactionId;
-      const match = list.data.find(entry => entry.id === stripeId);
+      let stripeId = refund.metadata?.stripeRefundId ?? refund.transactionId;
+      const key = refund.metadata?.tallyRefundKey;
+      const unadopted = typeof key === 'string' && !refund.metadata.stripeRefundId;
+      const match = unadopted ? list.data.find(entry => entry.metadata?.tally_refund_key === key) : list.data.find(entry => entry.id === stripeId);
+      if (unadopted && match) {
+        if (match.amount !== refund.total) {
+          this.warn(`Stripe refund ${match.id} carries key ${key} but refunds ${match.amount}, not ${refund.total}; not adopting it`, secretKey);
+          refund.metadata.tallyCheckedAt = this.now().toISOString();
+          await refunds.save(refund);
+          rows.push({ id: refund.id, state: 'Pending', checked: false, needsAttention: this.overdue(refund) });
+          continue;
+        }
+        stripeId = match.id;
+        refund.transactionId = match.id;
+        refund.metadata.stripeRefundId = match.id;
+      }
       let state = refund.state;
       let checked = true;
       const money = `${(refund.total / 100).toFixed(2)} ${order.currencyCode}`;
       let note: string | undefined;
-      if (match?.status === 'succeeded') {
+      if (unadopted && !match) {
+        const now = this.now();
+        if (now.getTime() - refund.createdAt.getTime() <= UNCERTAIN_REFUND_GRACE_MS) {
+          refund.metadata.tallyCheckedAt = now.toISOString();
+          await refunds.save(refund);
+          rows.push({ id: refund.id, state: 'Pending', checked: true, needsAttention: false });
+          continue;
+        }
+        refund.metadata = { ...refund.metadata, tallyFailedObservedAt: now.toISOString(), stripeRefundError: `never_reached: Stripe lists no refund with key ${key}` };
+        await refunds.save(refund);
+        published = true;
+        const result = await this.orderService.transitionRefundToState(ctx, refund.id, 'Failed');
+        if (!('state' in result)) throw new Error(result.message);
+        state = result.state;
+        note = `Card refund of ${money} did not reach Stripe: an hour after the request, Stripe's refund list showed no refund with its key (${key}). Its units stay refunded; retry the refund or pay the customer another way.`;
+      } else if (match?.status === 'succeeded') {
         refund.metadata = { ...refund.metadata, stripeRefundStatus: match.status };
         await refunds.save(refund);
         published = true;

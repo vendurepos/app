@@ -217,7 +217,16 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         const unrecorded = live.find(refund => !recorded.has(refund.id));
         if (unrecorded) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_mismatch: Stripe refund ${unrecorded.id} for ${unrecorded.amount} is not recorded in Vendure; reconcile in Stripe before refunding` } };
-        return mapRefund(await client.createRefund(payment.transactionId, amount, key));
+        let refund: StripeRefund;
+        try {
+          refund = await client.createRefund(payment.transactionId, amount, key);
+        } catch (error) {
+          if (till || !(error instanceof StripeRequestError) || !error.uncertain) throw error;
+          const redacted = error.message.replaceAll(args.secretKey, '[redacted]');
+          return { state: 'Pending', metadata: { ...metadata, tallyRefundKey: key, stripeRefundStatus: 'uncertain',
+            stripeRefundError: `refund_uncertain: ${redacted}; the outcome at Stripe is unknown. The POS records it from Stripe's refund list, or marks it as not reached if Stripe shows no refund with its key an hour after the request. Do not refund it again while it is pending.` } };
+        }
+        return mapRefund(refund);
       } catch (error) {
         if (!(error instanceof StripeRequestError)) throw error;
         const message = error.message.replaceAll(args.secretKey, '[redacted]');
