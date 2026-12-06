@@ -119,6 +119,7 @@ export class PendingRefundReconciler {
     const refunds = this.connection.getRepository(ctx, Refund);
     const locked = (await refunds.find({ where: { paymentId, state: In(['Pending', 'Failed']) }, order: { id: 'ASC' }, lock: { mode: 'pessimistic_write' } }))
       .filter(refund => refund.state === 'Pending' || isUnreachedFailed(refund));
+    const recorded = new Set((await refunds.find({ where: { paymentId } })).map(refund => refund.metadata?.stripeRefundId ?? refund.transactionId).filter(Boolean));
     const rows: ReconciledRefund[] = [];
     let published = false;
     try { for (const refund of locked) {
@@ -131,6 +132,11 @@ export class PendingRefundReconciler {
           await refunds.save(refund);
           continue;
         }
+        if (recorded.has(match.id)) {
+          this.warn(`Stripe refund ${match.id} carries key ${key} but is already recorded on another refund of this payment; not adopting it`, secretKey);
+          refund.metadata.tallyCheckedAt = this.now().toISOString();
+          await refunds.save(refund); continue;
+        }
         if (match.amount !== refund.total) {
           this.warn(`Stripe refund ${match.id} carries key ${key} but refunds ${match.amount}, not ${refund.total}; not adopting it`, secretKey);
           refund.metadata.tallyCheckedAt = this.now().toISOString();
@@ -139,6 +145,7 @@ export class PendingRefundReconciler {
         }
         refund.transactionId = match.id;
         refund.metadata = { ...refund.metadata, stripeRefundId: match.id, stripeRefundStatus: match.status };
+        recorded.add(match.id);
         if (match.status === 'failed' || match.status === 'canceled') {
           refund.metadata.stripeRefundError = match.failure_reason ? `${match.status}: ${match.failure_reason}` : match.status;
           await refunds.save(refund);
@@ -161,6 +168,13 @@ export class PendingRefundReconciler {
       const unadopted = typeof key === 'string' && !refund.metadata.stripeRefundId;
       const match = unadopted ? list.data.find(entry => entry.metadata?.tally_refund_key === key) : list.data.find(entry => entry.id === stripeId);
       if (unadopted && match) {
+        if (recorded.has(match.id)) {
+          this.warn(`Stripe refund ${match.id} carries key ${key} but is already recorded on another refund of this payment; not adopting it`, secretKey);
+          refund.metadata.tallyCheckedAt = this.now().toISOString();
+          await refunds.save(refund);
+          rows.push({ id: refund.id, state: 'Pending', checked: false, needsAttention: this.overdue(refund) });
+          continue;
+        }
         if (match.amount !== refund.total) {
           this.warn(`Stripe refund ${match.id} carries key ${key} but refunds ${match.amount}, not ${refund.total}; not adopting it`, secretKey);
           refund.metadata.tallyCheckedAt = this.now().toISOString();
@@ -171,6 +185,7 @@ export class PendingRefundReconciler {
         stripeId = match.id;
         refund.transactionId = match.id;
         refund.metadata.stripeRefundId = match.id;
+        recorded.add(match.id);
       }
       let state: Refund['state'] = refund.state;
       let checked = true;

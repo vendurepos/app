@@ -211,8 +211,12 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
           stripeRefundError: `refund_exceeds_payment: refund ${amount} on ${payment.transactionId} would take its refunds to ${refundedSoFar + amount}, above the payment's ${payment.amount}; reload the order` } };
         const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
           : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}${failed ? `-failed${failed}` : ''}`;
-        const recorded = new Set((await recordedRefunds(ctx, payment)).filter(refund => refund.state !== 'Failed').map(refund => refund.metadata?.stripeRefundId ?? refund.transactionId));
+        const fresh = await recordedRefunds(ctx, payment);
+        const recorded = new Set(fresh.filter(refund => refund.state !== 'Failed').map(refund => refund.metadata?.stripeRefundId ?? refund.transactionId));
         const live = list.data.filter(refund => refund.status !== 'failed' && refund.status !== 'canceled');
+        // ADR 0010 decision 7, one Stripe refund, one row: Vendure read the refunds before this lock, so a concurrent admin refund can reach a Pending row's key.
+        if (fresh.some(refund => refund.state === 'Pending' && refund.metadata?.tallyRefundKey === key && !refund.metadata?.stripeRefundId)) return { state: 'Failed', metadata: { ...metadata,
+          stripeRefundError: `refund_pending: a refund of ${amount} on ${payment.transactionId} under this key is still waiting for Stripe; wait until it is recorded or marked as not reached, then reload the order` } };
         const match = live.find(refund => refund.metadata?.tally_refund_key === key && refund.amount === amount);
         if (match && recorded.has(match.id)) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_already_recorded: Stripe refund ${match.id} for ${match.amount} is already recorded in Vendure; reload the order before refunding again` } };

@@ -1621,4 +1621,57 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(handlerFake.createRefund.mock.lastCall![2]).toBe(`tally-refund-${pi}-${paymentId}-1500-300`);
     expect(await stored(id)).toMatchObject({ state: 'Settled', transactionId: 're_v8b' });
   });
+
+  it('(w2) leaves an overdue Pending row alone when its key matches an already recorded refund', async () => {
+    const { ids: [settledId, pendingId], pi, orderId, paymentId } = await cardPayment([
+      { transactionId: 're_w2', state: 'Settled', metadata: { stripeRefundId: 're_w2' } },
+      { transactionId: '', metadata: { tallyRefundKey: 'k-w2', stripeRefundStatus: 'uncertain' }, createdAt: new Date(NOW.getTime() - 2 * 3_600_000) },
+    ]);
+    answerKey(pi, 're_w2', 'succeeded', 'k-w2');
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      expect(await reconciler.reconcilePayment(ctx, paymentId)).toMatchObject([{ id: pendingId, state: 'Pending', checked: false }]);
+      const pending = await stored(pendingId);
+      expect(pending).toMatchObject({ state: 'Pending', metadata: { tallyCheckedAt: NOW.toISOString() } });
+      expect(pending.metadata).not.toHaveProperty('stripeRefundId');
+      expect(pending.metadata).not.toHaveProperty('tallyFailedObservedAt');
+      expect(await stored(settledId)).toMatchObject({ state: 'Settled', transactionId: 're_w2', metadata: { stripeRefundId: 're_w2' } });
+      expect(await notes(orderId)).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('already recorded on another refund of this payment'), expect.any(String));
+    } finally { warn.mockRestore(); }
+  });
+
+  it('(w3) does not adopt an already recorded refund onto a never-reached row', async () => {
+    const { ids: [, failedId], pi, orderId, paymentId } = await cardPayment([
+      { transactionId: 're_w3', state: 'Settled', metadata: { stripeRefundId: 're_w3' } }, neverReached('k-w3'),
+    ]);
+    answerKey(pi, 're_w3', 'succeeded', 'k-w3');
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      await reconciler.reconcilePayment(ctx, paymentId);
+      const failed = await stored(failedId);
+      expect(failed).toMatchObject({ state: 'Failed', metadata: { tallyCheckedAt: NOW.toISOString() } });
+      expect(failed.metadata).not.toHaveProperty('stripeRefundId');
+      expect(failed.metadata).not.toHaveProperty('tallyLateAdoptionAt');
+      expect((await notes(orderId)).some(entry => entry.data.note?.includes('reached Stripe after it was marked as not reached'))).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('already recorded on another refund of this payment'), expect.any(String));
+    } finally { warn.mockRestore(); }
+  });
+
+  it('(w4) adopts a Stripe refund only on the first of two Pending rows with the same key', async () => {
+    const { ids: [firstId, secondId], pi, paymentId } = await cardPayment([
+      { transactionId: '', metadata: { tallyRefundKey: 'k-w4', stripeRefundStatus: 'uncertain' } },
+      { transactionId: '', metadata: { tallyRefundKey: 'k-w4', stripeRefundStatus: 'uncertain' } },
+    ]);
+    answerKey(pi, 're_w4', 'succeeded', 'k-w4');
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      await reconciler.reconcilePayment(ctx, paymentId);
+      expect(await stored(firstId)).toMatchObject({ state: 'Settled', transactionId: 're_w4' });
+      const second = await stored(secondId);
+      expect(second.state).toBe('Pending');
+      expect(second.metadata).not.toHaveProperty('stripeRefundId');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('already recorded on another refund of this payment'), expect.any(String));
+    } finally { warn.mockRestore(); }
+  });
 });
