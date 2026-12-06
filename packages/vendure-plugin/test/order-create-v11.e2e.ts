@@ -146,7 +146,7 @@ describe('order.create v11, default tax zone strategy', () => {
 describe('order.create v11, AddressBasedTaxZoneStrategy', () => {
   const environment = createPluginTestEnvironment({ taxOptions: { taxZoneStrategy: new AddressBasedTaxZoneStrategy() } },
     [TallyPosPlugin, DefaultSearchPlugin.init({})]);
-  const { server, variantIds } = environment;
+  const { server, adminClient, variantIds } = environment;
   beforeAll(() => environment.init());
   afterAll(() => server.destroy());
   const { sale, send, counts, readOrder } = setup(environment);
@@ -186,5 +186,43 @@ describe('order.create v11, AddressBasedTaxZoneStrategy', () => {
     const v10 = await send(sale(10, undefined, lines));
     expect(v10.status, JSON.stringify(v10)).toBe('applied');
     expect((await readOrder(v10.serverRefs!.orderId)).totalWithTax).toBe(1000);
+  });
+
+  it('(k) /info shippingOutside lists exactly the shipping countries order.create refuses tax_zone_mismatch', async () => {
+    const readOutside = async (): Promise<string[]> => {
+      const response = await fetch(`${await server.app.getUrl()}/tally/v1/info`, {
+        headers: { Authorization: `Bearer ${adminClient.getAuthToken()}` },
+      });
+      expect(response.status).toBe(200);
+      return (await response.json()).taxZone.shippingOutside;
+    };
+    const checkSales = async (shippingOutside: string[]) => {
+      for (const shipping of [DK, DE]) {
+        const result = await send(sale(11, { email: 'k@example.com', shipping }));
+        if (shippingOutside.includes(shipping.country)) {
+          expect(result).toMatchObject({ status: 'rejected', error: { code: 'tax_zone_mismatch' } });
+        } else {
+          expect(result.status, JSON.stringify(result)).toBe('applied');
+        }
+      }
+    };
+    const before = await readOutside();
+    expect(before).toContain('DE');
+    await checkSales(before);
+
+    const { activeChannel, countries } = await adminClient.query<{
+      activeChannel: { defaultTaxZone: { id: string } }; countries: { items: Array<{ id: string; code: string }> };
+    }>(parse(`query { activeChannel { defaultTaxZone { id } } countries { items { id code } } }`));
+    const variables = { zoneId: activeChannel.defaultTaxZone.id, memberIds: [countries.items.find(country => country.code === 'DE')!.id] };
+    await adminClient.query(parse(`mutation AddMember($zoneId: ID!, $memberIds: [ID!]!) {
+      addMembersToZone(zoneId: $zoneId, memberIds: $memberIds) { id }
+    }`), variables);
+    try {
+      await checkSales(await readOutside());
+    } finally {
+      await adminClient.query(parse(`mutation RemoveMember($zoneId: ID!, $memberIds: [ID!]!) {
+        removeMembersFromZone(zoneId: $zoneId, memberIds: $memberIds) { id }
+      }`), variables);
+    }
   });
 });

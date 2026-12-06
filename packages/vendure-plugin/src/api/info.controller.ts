@@ -1,5 +1,6 @@
 import { Controller, Get, Inject } from '@nestjs/common';
 import { Allow, ConfigService, Ctx, Permission, RequestContext, TransactionalConnection, ZoneService, idsAreEqual } from '@vendure/core';
+import type { TaxZoneStrategy, Zone } from '@vendure/core';
 import { tallyPosSell, tallyPosTaxExempt } from '../config/permissions';
 import { TALLY_RECEIPT_EMAIL } from './receipt-email.controller';
 import type { ReceiptEmailCaps } from './receipt-email.controller';
@@ -12,12 +13,13 @@ import { TALLY_PLUGIN_OPTIONS } from '../service/register.service';
 import type { RegisterApprovalOptions } from '../service/register.service';
 import { taxRoundingFor } from '../service/tax-rounding';
 import type { TaxRounding } from '../service/tax-rounding';
-import { taxesByAddress } from '../service/tax-zone-info';
+import { shippingOutside, taxesByAddress, taxZoneStrategyKind, type TaxZoneStrategyKind } from '../service/tax-zone-info';
 import { sessionChannelPermissions } from '../service/session-permissions';
 
 export type TallyInfo = { contracts: { 'order.create': number[]; register: number[]; 'order.refund': number[] }; taxRounding: TaxRounding;
-  /** 5.2a: whether the tax zone can follow the order's address, and the channel's default tax zone's country codes. */
-  taxZone: { byAddress: boolean; countries: string[] };
+  /** 5.2a: whether the tax zone can follow the order's address, and the channel's default tax zone's country codes.
+   * `strategy` names the configured strategy, and `shippingOutside` (stock address strategy only) lists the zone member codes (countries, and any province codes) that, as a shipping country code, move a sale out of the till's zone; a shipping country not listed stays in it. */
+  taxZone: { byAddress: boolean; countries: string[]; strategy: TaxZoneStrategyKind; shippingOutside?: string[] };
   maxShippingLines: number; lineTax: { none: boolean; classes: boolean }; device?: { name: string };
   /** TallyUI ADR-085 d7, d8: the signalling routes exist; `iceServers` only when the plugin's init option sets it. */
   customerDisplay: { v: 1; snapshot: 1; iceServers?: IceServer[] };
@@ -38,6 +40,8 @@ export class TallyInfoController {
   // Store-wide, so the same for every channel: mapped once at bootstrap.
   private readonly taxRounding: TaxRounding;
   private readonly taxByAddress: boolean;
+  private readonly strategyKind: TaxZoneStrategyKind;
+  private readonly strategy: TaxZoneStrategy;
 
   constructor(
     configService: ConfigService, private readonly connection: TransactionalConnection, private readonly displays: DisplaySignallingService,
@@ -52,15 +56,19 @@ export class TallyInfoController {
       money: entityOptions.moneyStrategy,
     });
     this.taxByAddress = taxesByAddress(taxOptions.taxZoneStrategy);
+    this.strategy = taxOptions.taxZoneStrategy;
+    this.strategyKind = taxZoneStrategyKind(this.strategy);
   }
 
   @Get('info')
   @Allow(tallyPosSell.Permission, Permission.CreateOrder)
   async info(@Ctx() ctx: RequestContext): Promise<TallyInfo> {
+    const zones = await this.zones.getAllWithMembers(ctx);
     const taxExempt = TAX_EXEMPT_SUPPORT.taxExempt && !ctx.channel.pricesIncludeTax && ctx.userHasPermissions([tallyPosTaxExempt.Permission]);
     const info: TallyInfo = { contracts: { 'order.create': [...ADVERTISED_ORDER_CREATE_VERSIONS], register: [...REGISTER_VERSIONS],
       'order.refund': [...ORDER_REFUND_VERSIONS] }, taxRounding: this.taxRounding,
-      taxZone: { byAddress: this.taxByAddress, countries: await this.zoneCountries(ctx) },
+      taxZone: { byAddress: this.taxByAddress, countries: this.zoneCountries(ctx, zones), strategy: this.strategyKind,
+        ...(this.strategyKind === 'address' ? { shippingOutside: await shippingOutside(ctx, this.strategy, zones, ctx.channel) } : {}) },
       maxShippingLines: MAX_SHIPPING_LINES, // ADR 0005 ruling (b): one shipping charge per order.
       lineTax: { none: true, classes: true }, // v5 contract §1b: Vendure honours taxStatus none and taxClass.
       customerDisplay: this.displays.advertisement(),
@@ -79,9 +87,9 @@ export class TallyInfoController {
   }
 
   // The till prices in the channel's default tax zone (connector-vendure): its country members, sorted and unique.
-  private async zoneCountries(ctx: RequestContext): Promise<string[]> {
+  private zoneCountries(ctx: RequestContext, zones: Zone[]): string[] {
     const id = ctx.channel.defaultTaxZone?.id;
-    const zone = id === undefined ? undefined : (await this.zones.getAllWithMembers(ctx)).find(item => idsAreEqual(item.id, id));
+    const zone = id === undefined ? undefined : zones.find(item => idsAreEqual(item.id, id));
     return [...new Set((zone?.members ?? []).filter(member => member.type === 'country').map(member => member.code))].sort();
   }
 
