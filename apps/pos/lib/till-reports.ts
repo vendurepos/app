@@ -27,18 +27,18 @@ export function reportOptions(orders: readonly PosOrder[]): { cashierOptions: Sa
     if (order.registerId) registers.add(order.registerId);
   }
   return {
-    cashierOptions: [{ value: '', label: 'All' }, ...[...cashiers].sort().map((value) => ({ value, label: value }))],
-    registerOptions: [{ value: '', label: 'All' }, ...[...registers].sort().map((value) => ({ value, label: value }))],
+    cashierOptions: [...cashiers].sort().map((value) => ({ value, label: value })),
+    registerOptions: [...registers].sort().map((value) => ({ value, label: value })),
   };
 }
 
 /** Adds non-empty cashier ids in reportOptions order, returning the original options when nothing is added. */
 export function withCashierOptions(options: SalesOption[], ids: readonly (string | null | undefined)[]): SalesOption[] {
-  const values = new Set(options.map(({ value }) => value).filter(Boolean));
+  const values = new Set(options.map(({ value }) => value));
   const originalSize = values.size;
   for (const id of ids) if (id) values.add(id);
   if (values.size === originalSize) return options;
-  return [options[0], ...[...values].sort().map((value) => ({ value, label: value }))];
+  return [...values].sort().map((value) => ({ value, label: value }));
 }
 
 /** Remembers non-empty ids from unfiltered v5 answers, none before v5; null keeps the previous list. */
@@ -74,7 +74,7 @@ export function catalogueJoin<Doc>(products: readonly Doc[], traits: ProductTrai
   };
 }
 
-/** Names a cashier as the cashier filter does, as TallyUI's `SalesRoom` default does, except that `''` (the "All" option)
+/** Names a cashier as the cashier filter does, as TallyUI's `SalesRoom` default does, except that an empty id
  * names nobody; the cards key rows by `cashierId`, so this changes nothing shown. */
 export function cashierNameOf(options: SalesOption[]): (id: string) => string | undefined {
   return (id) => id ? options.find((option) => option.value === id)?.label : undefined;

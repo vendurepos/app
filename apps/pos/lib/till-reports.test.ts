@@ -126,7 +126,7 @@ describe('the till catalogue join', () => {
   });
 });
 
-it('cashierNameOf uses the cashier filter label, except for All and unknown cashiers', () => {
+it('cashierNameOf uses the cashier filter label and leaves empty or unknown ids unnamed', () => {
   const { cashierOptions } = reportOptions([order('a', { cashierRef: 'a@x' }), order('b', { cashierRef: 'b@x' })]);
   const name = cashierNameOf(cashierOptions);
   expect(name('b@x')).toBe('b@x');
@@ -150,10 +150,10 @@ describe('the store view’s cashier filter (#650)', () => {
     expect(withCashierOptions(cashierOptions, ['d@x', 'b@x'])).toBe(cashierOptions);
   });
 
-  it('sorts new and local cashier ids together, once per id, after All', () => {
-    expect(withCashierOptions(cashierOptions, ['c@x', 'a@x', 'c@x', '', null, 'b@x'])).toEqual([
-      { value: '', label: 'All' }, ...['a@x', 'b@x', 'c@x', 'd@x'].map((value) => ({ value, label: value })),
-    ]);
+  it('sorts new and local cashier ids together, once per id', () => {
+    expect(withCashierOptions(cashierOptions, ['c@x', 'a@x', 'c@x', '', null, 'b@x'])).toEqual(
+      ['a@x', 'b@x', 'c@x', 'd@x'].map((value) => ({ value, label: value })),
+    );
   });
 
   it('reads cashier ids only from an unfiltered store answer', () => {
@@ -282,15 +282,23 @@ describe('tillOrderSpread', () => {
   });
 });
 
-it('lists distinct sorted cashiers and registers after All, excluding rejected orders and empty references', () => {
+it('lists distinct sorted cashiers and registers, excluding rejected orders and empty references', () => {
   expect(reportOptions([
     order('b', { cashierRef: 'cashier-b', registerId: 'register-b' }), order('a'), order('duplicate'),
     order('blank', { cashierRef: '', registerId: '' }), order('missing', { cashierRef: undefined, registerId: undefined }),
     order('rejected', { syncStatus: 'rejected', cashierRef: 'cashier-c', registerId: 'register-c' }),
   ])).toEqual({
-    cashierOptions: [{ value: '', label: 'All' }, { value: 'cashier-a', label: 'cashier-a' }, { value: 'cashier-b', label: 'cashier-b' }],
-    registerOptions: [{ value: '', label: 'All' }, { value: 'register-a', label: 'register-a' }, { value: 'register-b', label: 'register-b' }],
+    cashierOptions: [{ value: 'cashier-a', label: 'cashier-a' }, { value: 'cashier-b', label: 'cashier-b' }],
+    registerOptions: [{ value: 'register-a', label: 'register-a' }, { value: 'register-b', label: 'register-b' }],
   });
+});
+
+it('Reports filters leave the all-choice to TallyUI: no option is empty or all (#670)', () => {
+  const { cashierOptions, registerOptions } = reportOptions([order('a'), order('b', { cashierRef: 'cashier-b', registerId: 'register-b' })]);
+  for (const options of [cashierOptions, registerOptions, withCashierOptions(cashierOptions, ['cashier-c'])]) {
+    expect(options.some(({ value, label }) => value === '' || value === 'all' || label === 'All')).toBe(false);
+    expect(options).toHaveLength(new Set(options.map(({ value }) => value)).size);
+  }
 });
 
 it('initialises today in the given timezone, comparing previous, with all statuses and no cashier or register', () => {
