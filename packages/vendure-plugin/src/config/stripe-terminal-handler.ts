@@ -205,7 +205,10 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         const current = (payment.refunds ?? []).map(refund => ({ refund, state: now.get(String(refund.id)) ?? refund.state }));
         // Use the prior non-failed total so an operator's retry of the same refund reproduces the key.
         const refundedSoFar = current.reduce((sum, { refund, state }) => sum + (state === 'Failed' ? 0 : refund.total), 0);
-        const failed = current.filter(({ refund, state }) => isMarkedFailed(refund) || (state === 'Failed' && now.has(String(refund.id)))).length;
+        const failed = current.filter(({ refund, state }) => state === 'Failed' && (isMarkedFailed(refund) || now.has(String(refund.id)))).length;
+        // ADR 0010 decision 7: Vendure's refundable check ran before this pass; a late landing adopted here may leave less to refund.
+        if (refundedSoFar + amount > payment.amount) return { state: 'Failed', metadata: { ...metadata,
+          stripeRefundError: `refund_exceeds_payment: refund ${amount} on ${payment.transactionId} would take its refunds to ${refundedSoFar + amount}, above the payment's ${payment.amount}; reload the order` } };
         const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
           : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}${failed ? `-failed${failed}` : ''}`;
         const recorded = new Set((await recordedRefunds(ctx, payment)).filter(refund => refund.state !== 'Failed').map(refund => refund.metadata?.stripeRefundId ?? refund.transactionId));

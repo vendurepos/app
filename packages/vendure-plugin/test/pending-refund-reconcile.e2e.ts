@@ -1583,4 +1583,42 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       note: 'Card refund re_v6b of 5.00 EUR reached Stripe after it was marked as not reached; it is recorded as Settled now. Do not pay the customer again.',
     } }]);
   });
+
+  it('(v7) a never-reached Failed refund does not block a fresh refund of the whole payment', async () => {
+    const { ids: [id], pi, paymentId } = await cardPayment([neverReached('k-v7', 1500)]);
+    handlerFake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_v7', payment_intent: pi, amount: 2000, status: 'succeeded' });
+    const { refundOrder } = await adminClient.query(refundMutation, { input: { paymentId: encode(paymentId), amount: 2000, shipping: 0, adjustment: 0, reason: 'v7' } });
+    expect(refundOrder).toMatchObject({ state: 'Settled' });
+    expect(handlerFake.createRefund.mock.lastCall![2]).toBe(`tally-refund-${pi}-${paymentId}-0-2000-failed1`);
+    expect((await stored(id)).state).toBe('Failed');
+  });
+
+  it('(v8) a refund that a late adoption would push above the payment is refused, and the rest can still be refunded', async () => {
+    const { ids: [id], pi, orderId, paymentId } = await cardPayment([neverReached('k-v8', 1500)]);
+    answerKey(pi, 're_v8', 'succeeded', 'k-v8', 1500);
+    handlerFake.createRefund.mockClear();
+    const { refundOrder } = await adminClient.query(refundMutation, { input: { paymentId: encode(paymentId), amount: 1000, shipping: 0, adjustment: 0, reason: 'v8' } });
+    expect(refundOrder).toMatchObject({ state: 'Failed' });
+    expect((await stored(decode(refundOrder.id))).metadata.stripeRefundError).toBe(`refund_exceeds_payment: refund 1000 on ${pi} would take its refunds to 2500, above the payment's 2000; reload the order`);
+    expect(handlerFake.createRefund).not.toHaveBeenCalled();
+    expect(await stored(id)).toMatchObject({ state: 'Settled', transactionId: 're_v8', total: 1500 });
+    expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
+      note: expect.stringContaining('reached Stripe after it was marked as not reached'),
+    } }]);
+
+    handlerFake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_v8_new', payment_intent: pi, amount: 500, status: 'succeeded' });
+    const remainder = await adminClient.query(refundMutation, { input: { paymentId: encode(paymentId), amount: 500, shipping: 0, adjustment: 0, reason: 'v8' } });
+    expect(remainder.refundOrder).toMatchObject({ state: 'Settled' });
+    expect(handlerFake.createRefund.mock.lastCall![2]).toBe(`tally-refund-${pi}-${paymentId}-1500-500`);
+  });
+
+  it('(v8b) a row adopted late in the same pass is not counted as failed in the key', async () => {
+    const { ids: [id], pi, paymentId } = await cardPayment([neverReached('k-v8b', 1500)]);
+    answerKey(pi, 're_v8b', 'succeeded', 'k-v8b', 1500);
+    handlerFake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_v8b_new', payment_intent: pi, amount: 300, status: 'succeeded' });
+    const { refundOrder } = await adminClient.query(refundMutation, { input: { paymentId: encode(paymentId), amount: 300, shipping: 0, adjustment: 0, reason: 'v8b' } });
+    expect(refundOrder).toMatchObject({ state: 'Settled' });
+    expect(handlerFake.createRefund.mock.lastCall![2]).toBe(`tally-refund-${pi}-${paymentId}-1500-300`);
+    expect(await stored(id)).toMatchObject({ state: 'Settled', transactionId: 're_v8b' });
+  });
 });
