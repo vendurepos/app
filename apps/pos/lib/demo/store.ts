@@ -36,6 +36,10 @@ export const DEMO_CATEGORIES = [{ id: '1', name: 'Standard', isDefault: true }, 
 // Stable product collection ids, separate from tax categories.
 const DEMO_COLLECTIONS = ['Coffee', 'Drinkware', 'Apparel', 'Stationery', 'Gifts']
   .map((name, index) => ({ id: `cat${index + 1}`, name }));
+// Demo data for the till's custom-field search (CHECKLIST 1.11).
+const DEMO_MATERIALS: Record<CatalogueProduct['category'], string> = {
+  Drinkware: 'stoneware', Coffee: 'arabica', Apparel: 'cotton', Stationery: 'recycled paper', Gifts: 'gift card',
+};
 /** The collections as the Admin API lists them, each featuring its category's picture (CHECKLIST 1.5b). */
 export const DEMO_COLLECTION_IMAGES = DEMO_COLLECTIONS.map(collection => ({ ...collection, isPrivate: false,
   featuredAsset: { id: `demo-collection-asset-${collection.id}`, preview: demoCategoryImage(collection.name as CatalogueProduct['category']) } }));
@@ -395,6 +399,7 @@ export class DemoStore {
       name: product.name, slug: product.slug, description: `${product.name} (VendurePOS dev seed)`, enabled: true,
       featuredAsset: assets[index], assets: [assets[index]], collections: DEMO_COLLECTIONS.filter(collection => collection.name === product.category), facetValues: demoFacetValues(product),
       optionGroups: demoOptionGroups(product, index),
+      customFields: { material: DEMO_MATERIALS[product.category], tags: [] },
       variants: product.variants.map(variant => {
         const id = String(++variantIndex);
         const category = DEMO_CATEGORIES.find(category => category.name === product.taxCategory)!;
@@ -412,7 +417,8 @@ export class DemoStore {
           options: variant.options.map((name, optionIndex) => ({
             id: `${index + 1}-${optionIndex}-${name}`, name, code: optionCode(name), groupId: `${index + 1}-g${optionIndex}`,
           })),
-          taxCategory: { id: category.id }, customFields: { barcode: barcodeOf(variantIndex - 1) },
+          taxCategory: { id: category.id },
+          customFields: { barcode: barcodeOf(variantIndex - 1), supplierCode: `SUP-${String(variantIndex).padStart(4, '0')}` },
         };
       }),
     }));
