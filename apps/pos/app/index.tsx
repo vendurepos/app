@@ -247,7 +247,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const reopenSale = orders && drafts && registerStore && taxContext ? async (orderId: string, options?: { withoutCoupons: true }): Promise<void> => {
     await reopenRefusedOrder(orderId, { orders, drafts, sessions: registerStore.sessions, closures: registerStore.closures,
       taxContext, capabilities: readSettingsCapabilities, taxClassOf: taxClassLookup(catalogue.products, connector.traits.product.getTaxClass),
-      variantGone: variantGoneLookup(catalogue.products, catalogue.loaded) }, options);
+      variantGone: variantGoneLookup(catalogue.loadedProducts ?? [], catalogue.loadedProducts !== null) }, options);
     resumeSale(orderId);
   } : undefined;
   const blind = useRegisterBlind(session);

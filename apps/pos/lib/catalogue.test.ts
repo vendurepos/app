@@ -1,6 +1,7 @@
 import type { SyncNotice } from '@tallyui/core';
 import { createTallyDatabase, getStorageHealth, startReplication, startStockReconcile, startIdReconcile, startFingerprintReconcile, STOCK_LEVELS_COLLECTION, STOCK_LEVELS_LAST_PASS } from '@tallyui/database';
 import { useEffect, useMemo, useState } from 'react';
+import type { RxCollection, RxDocument } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -47,7 +48,7 @@ beforeEach(() => {
 });
 
 // React's semantics for useCatalogue: a setter's value is read on the next render; a memo or effect reruns only when a dependency changes.
-// State slots: 0 products, 1 lastSyncedAt, 2 error, 3 stockOverlay, 4 stockOverlayAsOf, 5 generation, 6 redownloading, 7 productsCollection, 8 loaded.
+// State slots: 0 products, 1 lastSyncedAt, 2 error, 3 stockOverlay, 4 stockOverlayAsOf, 5 generation, 6 redownloading, 7 productsCollection, 8 loadedProducts.
 function statefulRender(catalogueHook: (session: Session) => ReturnType<typeof import('./use-catalogue').useCatalogue>) {
   const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((dep, i) => Object.is(dep, b[i]));
   const states: unknown[] = [];
@@ -668,39 +669,91 @@ describe('catalogue sync lifecycle', () => {
     expect(clear.refusal).toBeNull();
   });
 
-  it('reports loaded only after the running sync has synced, and not again until a restarted sync has (search fields)', async () => {
+  it('reads the catalogue snapshot only after the running sync has synced, and not again until a restarted sync has (search fields)', async () => {
     const { useCatalogue } = await import('./use-catalogue');
     const { stopCatalogueSync } = await import('./catalogue');
     const { saveSearchFields, NO_SEARCH_FIELDS } = await import('./search-fields');
     const hook = statefulRender(useCatalogue);
-    expect(hook.render().loaded).toBe(false);
+    expect(hook.render().loadedProducts).toBeNull();
     await stopCatalogueSync();
     const first = vi.mocked(startReplication).mock.results[0].value;
     first.active$.next(true);
     first.received$.next({});
     first.active$.next(false);
     let result = hook.render();
-    expect(result.loaded).toBe(true);
+    await vi.waitFor(() => expect(hook.render().loadedProducts).not.toBeNull());
     expect(result.lastSyncedAt).not.toBeNull();
 
     saveSearchFields(session, { product: ['material'], variant: [] });
     hook.render();
     await stopCatalogueSync();
     result = hook.render();
-    expect(result.loaded).toBe(false);
+    expect(result.loadedProducts).toBeNull();
     expect(result.lastSyncedAt).not.toBeNull();
     const restarted = vi.mocked(startReplication).mock.results[1].value;
     restarted.active$.next(true);
     restarted.received$.next({});
     restarted.active$.next(false);
-    expect(hook.render().loaded).toBe(true);
+    await vi.waitFor(() => expect(hook.render().loadedProducts).not.toBeNull());
     const removal = hook.render().redownload();
     await removal;
-    expect(hook.states[8]).toBe(false);
+    expect(hook.states[8]).toBeNull();
     hook.render();
     await stopCatalogueSync();
     hook.cleanup();
     saveSearchFields(session, NO_SEARCH_FIELDS);
+  });
+
+  it('keeps the snapshot null until the awaited catalogue read resolves', async () => {
+    const { useCatalogue } = await import('./use-catalogue');
+    const { stopCatalogueSync } = await import('./catalogue');
+    const hook = statefulRender(useCatalogue);
+    hook.render();
+    await stopCatalogueSync();
+    const collection = hook.states[7] as RxCollection;
+    await collection.insert({ id: 'p-1', slug: 'p-1', variants: [], updatedAt: new Date().toISOString() });
+    const deferred = Promise.withResolvers<RxDocument[]>();
+    const find = vi.spyOn(collection, 'find').mockReturnValueOnce({ exec: () => deferred.promise } as ReturnType<typeof collection.find>);
+    const replication = vi.mocked(startReplication).mock.results[0].value;
+    replication.active$.next(true);
+    replication.received$.next({});
+    replication.active$.next(false);
+    expect(find).toHaveBeenCalledTimes(1);
+    expect(hook.render().loadedProducts).toBeNull();
+    deferred.resolve(await collection.find().exec());
+    await vi.waitFor(() => expect(hook.render().loadedProducts?.map(product => product.id)).toEqual(['p-1']));
+    find.mockRestore();
+    hook.cleanup();
+  });
+
+  it('drops a catalogue read that resolves after a newer one', async () => {
+    const { useCatalogue } = await import('./use-catalogue');
+    const { stopCatalogueSync } = await import('./catalogue');
+    const hook = statefulRender(useCatalogue);
+    hook.render();
+    await stopCatalogueSync();
+    const collection = hook.states[7] as RxCollection;
+    await collection.insert({ id: 'p-1', slug: 'p-1', variants: [], updatedAt: new Date().toISOString() });
+    const older = Promise.withResolvers<RxDocument[]>();
+    const newer = Promise.withResolvers<RxDocument[]>();
+    const find = vi.spyOn(collection, 'find')
+      .mockReturnValueOnce({ exec: () => older.promise } as ReturnType<typeof collection.find>)
+      .mockReturnValueOnce({ exec: () => newer.promise } as ReturnType<typeof collection.find>);
+    const replication = vi.mocked(startReplication).mock.results[0].value;
+    for (let run = 0; run < 2; run++) {
+      replication.active$.next(true);
+      replication.received$.next({});
+      replication.active$.next(false);
+    }
+    expect(find).toHaveBeenCalledTimes(2);
+    newer.resolve(await collection.find().exec());
+    await vi.waitFor(() => expect(hook.render().loadedProducts).toHaveLength(1));
+    older.resolve([]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(hook.render().loadedProducts?.map(product => product.id)).toEqual(['p-1']);
+    find.mockRestore();
+    hook.cleanup();
   });
 
   it('Clear & re-download removes the catalogue database, empties the products and starts a fresh sync', async () => {

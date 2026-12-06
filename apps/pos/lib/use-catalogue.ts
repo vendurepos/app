@@ -25,8 +25,8 @@ export function useCatalogue(session: Session): {
   products: any[];
   searchText: ReturnType<typeof searchFieldsText>;
   productsCollection: RxCollection | null;
-  /** True once the catalogue sync now running has finished its first pull; false again whenever it restarts. */
-  loaded: boolean;
+  /** The whole catalogue as read once the sync now running has synced (null until then, and again whenever it restarts); only that read writes it, never the live list. */
+  loadedProducts: readonly any[] | null;
   lastSyncedAt: Date | null;
   error: string | null;
   refusal: CatalogueRefusal | null;
@@ -47,25 +47,34 @@ export function useCatalogue(session: Session): {
   const [generation, setGeneration] = useState(0);
   const [redownloading, setRedownloading] = useState(false);
   const [productsCollection, setProductsCollection] = useState<RxCollection | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [loadedProducts, setLoadedProducts] = useState<readonly any[] | null>(null);
   const overlaidProducts = useMemo(() => products.map(doc => withStockOverlay(doc, connector.reconcile?.stock, stockOverlay)), [products, connector, stockOverlay]);
 
   useEffect(() => {
     setError(null);
-    setLoaded(false);
+    setLoadedProducts(null);
     let cancelled = false;
+    let collection: RxCollection | null = null;
+    let reads = 0;
     const subscriptions: Subscription[] = [];
     let catalogueState = INITIAL_CATALOGUE_STATUS;
     function feed(event: CatalogueEvent) {
       if (cancelled) return;
       const step = catalogueStatus(catalogueState, event);
       catalogueState = step.state;
-      if (step.synced) { setLastSyncedAt(new Date()); setLoaded(true); }
+      if (step.synced) {
+        setLastSyncedAt(new Date());
+        const read = ++reads;
+        void collection?.find().exec().then((docs) => {
+          if (!cancelled && read === reads) setLoadedProducts(docs.map((doc) => doc.toJSON()));
+        }).catch((error) => console.warn('Failed to read the catalogue', error));
+      }
       if (step.synced || event.type === 'start-failed') setRedownloading(false);
       if (step.error !== undefined) setError(step.error);
     }
     void startCatalogueSync(session, connector, searchFields).then(({ db, replication, stockLevels, health }) => {
       if (cancelled) return;
+      collection = db.products;
       setProductsCollection(db.products);
       subscriptions.push(db.products.find().$.subscribe((docs) => {
         if (!cancelled) setProducts(docs.map((doc) => doc.toJSON()));
@@ -111,11 +120,11 @@ export function useCatalogue(session: Session): {
     const result = await removeCatalogueDatabaseWithin();
     setProducts([]);
     setLastSyncedAt(null);
-    setLoaded(false);
+    setLoadedProducts(null);
     setStockOverlay(undefined);
     setGeneration(current => current + 1);
     return result;
   }
 
-  return { connector, products: overlaidProducts, searchText, productsCollection, loaded, lastSyncedAt, error: error?.text ?? null, refusal: error?.refusal ?? null, stockOverlay, stockOverlayAsOf, redownloading, redownload };
+  return { connector, products: overlaidProducts, searchText, productsCollection, loadedProducts, lastSyncedAt, error: error?.text ?? null, refusal: error?.refusal ?? null, stockOverlay, stockOverlayAsOf, redownloading, redownload };
 }
