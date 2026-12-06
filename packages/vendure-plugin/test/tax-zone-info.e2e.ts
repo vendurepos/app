@@ -1,4 +1,4 @@
-import { AddressBasedTaxZoneStrategy, DefaultTaxZoneStrategy, type Channel, type RequestContext, type Zone } from '@vendure/core';
+import { AddressBasedTaxZoneStrategy, DefaultTaxZoneStrategy, type Channel, type Order, type RequestContext, type Zone } from '@vendure/core';
 import { describe, expect, it } from 'vitest';
 import { shippingOutside, taxZoneStrategyKind } from '../src/service/tax-zone-info';
 
@@ -43,5 +43,22 @@ describe('shippingOutside', () => {
   it('includes province codes as well as countries, sorted', async () => {
     const mixed = zone(2, 'Germany', { code: 'XX', type: 'province' }, country('DE'));
     expect(await outside([denmark, mixed], denmark)).toEqual(['DE', 'XX']);
+  });
+});
+
+describe('AddressBasedTaxZoneStrategy (installed @vendure/core) reads only the shipping address', () => {
+  const denmark = { id: 1, name: 'Denmark', members: [{ code: 'DK', type: 'country' }] } as unknown as Zone;
+  const germany = { id: 2, name: 'Germany', members: [{ code: 'DE', type: 'country' }] } as unknown as Zone;
+
+  it.each([
+    ['(p1) billing DE, shipping DK resolves to Denmark', 'DE', { countryCode: 'DK' }, denmark],
+    ['(p2) billing DK, shipping DE resolves to Germany', 'DK', { countryCode: 'DE' }, germany],
+    ['(p3) billing DE, no shipping country resolves to Denmark', 'DE', {}, denmark],
+    ['(p4) billing DE, shipping FR resolves to Denmark', 'DE', { countryCode: 'FR' }, denmark],
+  ] as const)('%s', async (_name, billingCountry, shippingAddress, expected) => {
+    const order = { code: 'T1', billingAddress: { countryCode: billingCountry }, shippingAddress } as unknown as Order;
+    const resolved = await new AddressBasedTaxZoneStrategy().determineTaxZone(
+      {} as RequestContext, [denmark, germany], { defaultTaxZone: denmark } as unknown as Channel, order);
+    expect(resolved).toBe(expected);
   });
 });
