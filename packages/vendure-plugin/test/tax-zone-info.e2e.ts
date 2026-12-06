@@ -23,7 +23,7 @@ describe('shippingOutside', () => {
   const outside = (zones: Zone[], defaultTaxZone: Zone) => shippingOutside({} as RequestContext, new AddressBasedTaxZoneStrategy(),
     zones, { defaultTaxZone } as unknown as Channel);
 
-  it('lists DE, but neither DK in the default zone nor FR in no zone', async () => {
+  it('lists DE, but not DK in the default zone', async () => {
     expect(await outside([denmark, germany], denmark)).toEqual(['DE']);
   });
 

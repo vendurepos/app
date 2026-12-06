@@ -18,7 +18,7 @@ import { sessionChannelPermissions } from '../service/session-permissions';
 
 export type TallyInfo = { contracts: { 'order.create': number[]; register: number[]; 'order.refund': number[] }; taxRounding: TaxRounding;
   /** 5.2a: whether the tax zone can follow the order's address, and the channel's default tax zone's country codes.
-   * `strategy` names the configured strategy, and `shippingOutside` (stock address strategy only) lists the shipping country codes that move a sale out of the till's zone; a code not listed stays in it. */
+   * `strategy` names the configured strategy, and `shippingOutside` (stock address strategy only) lists the zone member codes (countries, and any province codes) that, as a shipping country code, move a sale out of the till's zone; a shipping country not listed stays in it. */
   taxZone: { byAddress: boolean; countries: string[]; strategy: TaxZoneStrategyKind; shippingOutside?: string[] };
   maxShippingLines: number; lineTax: { none: boolean; classes: boolean }; device?: { name: string };
   /** TallyUI ADR-085 d7, d8: the signalling routes exist; `iceServers` only when the plugin's init option sets it. */

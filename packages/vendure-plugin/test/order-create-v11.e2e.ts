@@ -199,7 +199,11 @@ describe('order.create v11, AddressBasedTaxZoneStrategy', () => {
     const checkSales = async (shippingOutside: string[]) => {
       for (const shipping of [DK, DE]) {
         const result = await send(sale(11, { email: 'k@example.com', shipping }));
-        expect(result.status === 'rejected' && result.error?.code === 'tax_zone_mismatch').toBe(shippingOutside.includes(shipping.country));
+        if (shippingOutside.includes(shipping.country)) {
+          expect(result).toMatchObject({ status: 'rejected', error: { code: 'tax_zone_mismatch' } });
+        } else {
+          expect(result.status, JSON.stringify(result)).toBe('applied');
+        }
       }
     };
     const before = await readOutside();
