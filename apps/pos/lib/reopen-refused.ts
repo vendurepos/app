@@ -1,4 +1,10 @@
-import { PAYMENT_IN_MOTION, REGISTER_CLOSING, REOPENABLE_CODES, ReopenRefusedOrderError, SALE_IN_TENDER, SALE_PARTLY_PAID, SALE_SAVING, type PosOrder } from '@tallyui/pos';
+import { goneLineWayOut, REOPEN_LINE_UNAVAILABLE, REOPEN_LINE_UNAVAILABLE_DISCARD, REOPEN_LINE_UNAVAILABLE_CANCEL, type Order,
+  PAYMENT_IN_MOTION, REGISTER_CLOSING, REOPENABLE_CODES, ReopenRefusedOrderError, SALE_IN_TENDER, SALE_PARTLY_PAID, SALE_SAVING, type PosOrder } from '@tallyui/pos';
+
+/** The note under a reopened line the store no longer sells: TallyUI's own text for the sale's way out. */
+export function goneLineText(order: Order): string {
+  return { remove: REOPEN_LINE_UNAVAILABLE, discard: REOPEN_LINE_UNAVAILABLE_DISCARD, cancel_payment: REOPEN_LINE_UNAVAILABLE_CANCEL }[goneLineWayOut(order) ?? 'remove'];
+}
 
 export function canReopen(order: PosOrder): boolean {
   return order.syncStatus === 'rejected' && REOPENABLE_CODES.includes(order.error?.code ?? '')
