@@ -1,0 +1,198 @@
+// @vitest-environment happy-dom
+// @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+import { createRequire, registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import type { PaymentMethodDescriptor, StoreSettings } from '@tallyui/core';
+import type { AddLineInput, Payment, PosOrder, ReceiptData } from '@tallyui/pos';
+import { act, createElement } from 'react';
+// @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
+import { createRoot } from 'react-dom/client';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { DEMO_INFO } from './demo/store';
+import { parseTenderMethods } from './tender-methods';
+
+vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
+vi.mock('react-native', () => createRequire(import.meta.url)('react-native-web'));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const web = pathToFileURL(createRequire(import.meta.url).resolve('react-native-web')).href;
+const svg = 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,G=n,Line=n,Path=n,Polyline=n,Rect=n;';
+const uniwind = 'data:text/javascript,export const useCSSVariable=()=>undefined,useResolveClassNames=()=>({});';
+const hooks = registerHooks({
+  resolve: (specifier, context, next) => specifier === 'react-native' ? { url: web, shortCircuit: true }
+    : specifier === 'react-native-svg' ? { url: svg, shortCircuit: true }
+    : specifier === 'uniwind' ? { url: uniwind, shortCircuit: true } : next(specifier, context),
+});
+afterAll(() => hooks.deregister());
+
+type Pos = typeof import('@tallyui/pos');
+let pos: Pos, db: typeof import('./orders-db'), reopen: typeof import('./reopen-refused');
+beforeAll(async () => {
+  pos = await import('@tallyui/pos');
+  await import('@tallyui/components');
+  db = await import('./orders-db');
+  reopen = await import('./reopen-refused');
+});
+
+const settings: StoreSettings = { currency: 'EUR', pricesIncludeTax: false, taxRatesPpm: { default: 190_000, '1': 190_000 } };
+const capabilities = { orderCreate: 10, register: 3 };
+const identity = { registerId: 'register-1', cashierRef: 'cashier' };
+const taxContext = { getTaxRatePpm: () => 190_000, pricesIncludeTax: false };
+const paymentMethods = parseTenderMethods(DEMO_INFO, 10)!;
+const serverMethods = parseTenderMethods({ paymentMethods: [...DEMO_INFO.paymentMethods,
+  { code: 'stripe-terminal', kind: 'card', name: 'Reader', capture: { mode: 'server', provider: 'stripe_terminal' } }] }, 10)!;
+const products = [{ id: 'mug', variants: [{ id: '11', price: 800, enabled: true }] }];
+const mug = { productId: 'mug', variantId: '11', name: 'Mug', unitPrice: { amount: 800, currency: 'EUR' } };
+const tee = { productId: 'tee', variantId: '21', name: 'Tee', unitPrice: { amount: 1200, currency: 'EUR' } };
+const hat = { productId: 'hat', variantId: '41', name: 'Hat', unitPrice: { amount: 800, currency: 'EUR' } };
+const cash = (amountMinor: number) => ({ method: 'cash', amountMinor, tenderedMinor: amountMinor });
+const card = (amountMinor: number) => ({ method: 'external', methodId: 'card-terminal', amountMinor });
+const reader = (amountMinor: number) => ({ method: 'external', methodId: 'stripe-terminal', amountMinor, status: 'captured' as const,
+  id: crypto.randomUUID(), captureMode: 'server', paymentIntentId: 'pi_1' });
+const rejection = { syncStatus: 'rejected', error: { code: 'unknown_variant', message: 'Variant not found' } } as const;
+
+let store: Awaited<ReturnType<typeof db.openOrderStore>>, register: NonNullable<ReturnType<typeof db.registerCollections>>;
+let drafts: NonNullable<ReturnType<typeof db.orderDrafts>>, session: Awaited<ReturnType<Pos['openSession']>>;
+let host: HTMLElement, root: ReturnType<typeof createRoot>, sale: ReturnType<Pos['useSale']>;
+beforeEach(async () => {
+  const name = `payback-${crypto.randomUUID()}`;
+  store = await db.openOrderStore(name, 'web');
+  register = db.registerCollections(store.orders)!;
+  drafts = db.orderDrafts(store.orders)!;
+  session = await pos.openSession(register.sessions, { registerId: identity.registerId, expectedFloatMinor: null, countedFloatMinor: 10000,
+    openedBy: identity.cashierRef, businessDay: { year: 2026, month: 12, day: 6 }, storeKey: name });
+  host = document.createElement('div');
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  await store.close();
+});
+
+type TillProps = { paymentMethods?: readonly PaymentMethodDescriptor[] };
+function Till(props: TillProps) {
+  sale = pos.useSale(settings, { ...identity, capabilities, drafts, session: { id: session.id, sessions: register.sessions }, ...props });
+  return null;
+}
+async function refusedSale(lines: AddLineInput[], legs: Omit<Payment, 'id'>[]) {
+  const builder = pos.createOrderBuilder({ currency: 'EUR', taxContext });
+  for (const line of lines) builder.addLine(line);
+  for (const leg of legs) builder.addPayment({ ...leg, sessionId: session.id });
+  const order = await pos.stampSession(pos.finalizeOrder(builder.getSnapshot(), identity), session.id, register.sessions);
+  await store.orders.insert({ ...order, ...rejection });
+  return order;
+}
+function reopenOrder(id: string, loaded: boolean) {
+  return pos.reopenRefusedOrder(id, { orders: store.orders, drafts, sessions: register.sessions, closures: register.closures,
+    taxContext, capabilities, variantGone: reopen.variantGoneLookup(products, loaded) });
+}
+async function resume(order: PosOrder, props: TillProps = { paymentMethods }, loaded = true) {
+  await act(async () => root.render(createElement(pos.TaxProvider, pos.taxProviderProps(settings) as Parameters<Pos['TaxProvider']>[0], createElement(Till, props))));
+  await reopenOrder(order.id, loaded);
+  await act(async () => { expect(await sale.resume(order.id)).toBeNull(); });
+}
+const findLine = (productId: string) => sale.order.lineItems.find(line => line.productId === productId);
+async function remove(productId: string) {
+  const line = findLine(productId);
+  expect(line).toBeDefined();
+  await act(async () => sale.remove(line!.id));
+}
+async function complete() {
+  await act(async () => sale.complete());
+  expect(sale.error).toBeNull();
+  expect(sale.stage.kind).toBe('receipt');
+  if (sale.stage.kind !== 'receipt') throw new Error('Expected receipt');
+  return sale.stage;
+}
+async function expectPaidBackRow(receipt: ReceiptData, label: string, amount: string) {
+  const { ReceiptView } = await import('./receipt-view');
+  await act(async () => root.render(createElement(pos.CurrencyProvider, { currencyCode: 'EUR', locale: 'en-IE' } as Parameters<Pos['CurrencyProvider']>[0],
+    createElement(ReceiptView, { receipt, testID: 'receipt', lineDiscountLabel: () => '' }))));
+  const cell = host.querySelector('[data-testid="receipt-paid-back-0"]');
+  expect(cell?.textContent).toBe(amount);
+  expect(cell?.parentElement?.textContent).toBe(label + amount);
+}
+
+it('P1 returns the removed gross in cash and refuses a second pay-back', async () => {
+  const original = await refusedSale([mug, tee], [cash(2380)]);
+  await resume(original);
+  await remove('tee');
+  const stage = await complete();
+  const returned = original.totalMinor - stage.posOrder.totalMinor;
+  expect(returned).toBeGreaterThan(0);
+  expect(returned).toBe(1428);
+  expect(stage.posOrder.payments).toMatchObject([{ method: 'cash', amountMinor: 952, paidBackKind: 'cash_returned', paidBackMinor: returned }]);
+  const receipt = pos.buildReceiptData(stage.order, { storeName: 'S', paymentMethods }, stage.posOrder);
+  expect(receipt.paidBack).toEqual([{ method: 'cash', kind: 'cash_returned', amountMinor: returned }]);
+  await expectPaidBackRow(receipt, 'Cash returned', '€14.28');
+  await store.orders.insert({ ...stage.posOrder, ...rejection });
+  const again = reopenOrder(stage.posOrder.id, true);
+  await expect(again).rejects.toBeInstanceOf(pos.ReopenRefusedOrderError);
+  await expect(again).rejects.toMatchObject({ reason: 'paid_back' });
+  expect(await again.catch(reopen.reopenRefusedText)).toBe(reopen.REOPEN_PAID_BACK_TEXT);
+});
+
+it('P2 owes the removed gross to the named manual card terminal', async () => {
+  await resume(await refusedSale([mug, tee], [card(2380)]));
+  await remove('tee');
+  const stage = await complete();
+  expect(stage.posOrder.payments).toMatchObject([{ methodId: 'card-terminal', amountMinor: 952, paidBackKind: 'terminal_refund_owed', paidBackMinor: 1428 }]);
+  const receipt = pos.buildReceiptData(stage.order, { storeName: 'S', paymentMethods }, stage.posOrder);
+  expect(receipt.paidBack).toEqual([{ method: 'external', kind: 'terminal_refund_owed', amountMinor: 1428, methodTitle: 'Card terminal' }]);
+  await expectPaidBackRow(receipt, 'Refund owed to Card terminal', '€14.28');
+});
+
+it('P2b refuses removal without the store payment methods', async () => {
+  await resume(await refusedSale([mug, tee], [card(2380)]), {});
+  await remove('tee');
+  expect(sale.error).toBe("This payment method can't give a part refund, so this item can't be removed. Ask a manager.");
+  expect(findLine('tee')?.unavailable).toBe(true);
+});
+
+it('P3 cuts the cash first and leaves the manual card untouched', async () => {
+  await resume(await refusedSale([mug, tee], [cash(1600), card(780)]));
+  await remove('tee');
+  const { posOrder } = await complete();
+  expect(posOrder.payments).toMatchObject([{ method: 'cash', amountMinor: 172, paidBackKind: 'cash_returned', paidBackMinor: 1428 }, card(780)]);
+  expect(posOrder.payments[1].paidBackMinor).toBeUndefined();
+});
+
+it('P4 cuts the cash and leaves the server leg and its intent untouched', async () => {
+  const original = await refusedSale([mug, tee], [cash(1600), reader(780)]);
+  await resume(original, { paymentMethods: serverMethods });
+  await remove('tee');
+  const { posOrder } = await complete();
+  expect(posOrder.payments).toMatchObject([{ method: 'cash', amountMinor: 172, paidBackKind: 'cash_returned', paidBackMinor: 1428 }, original.payments[1]]);
+  expect(posOrder.payments[1].paidBackMinor).toBeUndefined();
+});
+
+// TallyUI gap, TallyUI/tallyui#1895; update when the fix is pinned
+it('G1 removes the first gone item but cannot remove the last or discard the paid sale', async () => {
+  await resume(await refusedSale([tee, hat], [cash(2380)]));
+  await remove('tee');
+  expect(sale.error).toBeNull();
+  expect(findLine('tee')).toBeUndefined();
+  await remove('hat');
+  expect(sale.error).toBe(pos.REOPEN_LAST_LINE);
+  expect(findLine('hat')?.unavailable).toBe(true);
+  await act(async () => { expect(sale.closeSale()).toBe(pos.SALE_PARTLY_PAID); });
+});
+
+// TallyUI gap, TallyUI/tallyui#1895; update when the fix is pinned
+it('G2 refuses removal when the reader alone would have to pay back', async () => {
+  await resume(await refusedSale([mug, tee], [reader(2380)]), { paymentMethods: serverMethods });
+  await remove('tee');
+  expect(sale.error).toBe(pos.REOPEN_SERVER_LEG);
+  expect(findLine('tee')?.unavailable).toBe(true);
+});
+
+it('N1 leaves all lines available before sync and completes without pay-back', async () => {
+  const original = await refusedSale([mug, tee], [cash(2380)]);
+  await resume(original, { paymentMethods }, false);
+  expect(sale.order.lineItems.map(line => line.productId)).toEqual(['mug', 'tee']);
+  expect(sale.order.lineItems.some(line => line.unavailable)).toBe(false);
+  const { posOrder } = await complete();
+  expect(posOrder.saleId).toBe(original.id);
+  expect(posOrder.totalMinor).toBe(original.totalMinor);
+  expect(posOrder.payments.every(leg => leg.paidBackMinor === undefined)).toBe(true);
+});

@@ -19,7 +19,7 @@ import { SettingsPanel } from '../components/settings-panel';
 import type { SettingsCardId } from '../components/settings-panel';
 import type { SettingsSectionId } from '../lib/settings-sections';
 import { accessRefused } from '../lib/access-refused';
-import { openSaleRefusalText, taxClassLookup } from '../lib/reopen-refused';
+import { openSaleRefusalText, taxClassLookup, variantGoneLookup } from '../lib/reopen-refused';
 import { useApprovalSheet } from '../lib/approval-sheet';
 import { AddToast, useAddToast } from '../lib/add-toast';
 import { loadAutoShowReceipt } from '../lib/auto-show-receipt-setting';
@@ -246,7 +246,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const { orders } = outbox;
   const reopenSale = orders && drafts && registerStore && taxContext ? async (orderId: string, options?: { withoutCoupons: true }): Promise<void> => {
     await reopenRefusedOrder(orderId, { orders, drafts, sessions: registerStore.sessions, closures: registerStore.closures,
-      taxContext, capabilities: readSettingsCapabilities, taxClassOf: taxClassLookup(catalogue.products, connector.traits.product.getTaxClass) }, options);
+      taxContext, capabilities: readSettingsCapabilities, taxClassOf: taxClassLookup(catalogue.products, connector.traits.product.getTaxClass),
+      variantGone: variantGoneLookup(catalogue.products, !!catalogue.lastSyncedAt) }, options);
     resumeSale(orderId);
   } : undefined;
   const blind = useRegisterBlind(session);
@@ -651,12 +652,13 @@ function Sale({
   // The session's orders go to its own store's outbox, each stamped with the register session it was taken in.
   const sale = useSale(session.settings, {
     registerId: saleRegisterId, cashierRef: identity, capabilities, session: register.saleSession,
+    paymentMethods: tenderMethods,
     onSaleCompleted: session.url === DEMO_STORE_ORIGIN ? withDemoSaleEvent(outbox.record) : outbox.record,
     isStored: outbox.isStored, drafts: drafts ?? undefined,
   });
   usePublishLiveSale(liveSale, sale);
   // The store name only: a display never shows the cashier or the register (Front desk ruling 4, 2026-11-18).
-  useSaleDisplay(customerDisplay, { order: sale.order, stage: sale.stage }, { receipt: { storeName: storeLabel(session) }, methodTitle: tenderName, declinedMessage: 'Payment declined' });
+  useSaleDisplay(customerDisplay, { order: sale.order, stage: sale.stage }, { receipt: { storeName: storeLabel(session), paymentMethods: tenderMethods }, methodTitle: tenderName, declinedMessage: 'Payment declined' });
   useDefaultCustomer(sale, session);
   const taxZone = useTaxZone(session);
   const prefill = useSaleAddressPrefill(sale, session, taxZone, capabilities?.orderCreate);
@@ -942,7 +944,7 @@ function Sale({
           </View>
         )) : stage.kind === 'receipt' ? (
           <ScrollView>
-            <SaleReceipt sale={sale} store={storeLabel(session)} cashier={identity} till={session.kind === 'api-key'} registerId={saleRegisterId}
+            <SaleReceipt sale={sale} paymentMethods={tenderMethods} store={storeLabel(session)} cashier={identity} till={session.kind === 'api-key'} registerId={saleRegisterId}
               onConfirmed={setConfirmedReceipt} onPrintFailedAfterClose={onPrintFailedAfterClose} orders={outbox.orders} capabilities={capabilities} context={receiptContext} />
           </ScrollView>
         ) : register.session?.status === 'conflict' ? cart(

@@ -138,7 +138,7 @@ it('keeps 6.4.0 till refunds, with tax, error and duplicate, through the pos_ref
 it('keeps every 5.3.0 sale exactly as stored, queued and synced', async () => {
   const { fixture, store } = await reopenFixture('upgrade-5.3.0');
   try {
-    expect(store.orders.schema.version).toBe(28); // 28: TallyUI 6.14.0's identity migration (the optional, indexed toCheckSessionId)
+    expect(store.orders.schema.version).toBe(29); // 29: TallyUI 6.15.0/6.16.0's identity migration (paidBackMinor/paidBackKind)
     expect(await store.orders.count().exec()).toBe(3);
     const neverSent = fixture.posOrders.find((row) => row.note === 'Queued on 5.3.0, never sent')!;
     const sentOnce = fixture.posOrders.find((row) => row.note === 'Queued on 5.3.0, sent once')!;
