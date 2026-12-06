@@ -320,6 +320,16 @@ describe('catalogue sync lifecycle', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it("removes this store's previous database when only the search fields change", async () => {
+    const { catalogueConnector, databaseName, startCatalogueSync } = await import('./catalogue');
+    const first = await startCatalogueSync(session, catalogueConnector(session));
+    const remove = vi.spyOn(first.db, 'remove');
+    const fields = { product: ['material'], variant: [] };
+    const second = await startCatalogueSync(session, catalogueConnector(session, fields), fields);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(second.db.name).toBe(databaseName({ ...session, searchFields: fields }));
+  });
+
   it.each([0, 1, 2])('awaits runner %i after stopping before cancelling replication', async (pendingRunner) => {
     const { catalogueConnector, startCatalogueSync, stopCatalogueSync } = await import('./catalogue');
     const { replication } = await startCatalogueSync(session, catalogueConnector(session));

@@ -30,7 +30,16 @@ export function SearchFieldsSettings({ session }: { session: Session }): JSX.Ele
     } else {
       setChecking(true);
       const fields = { product, variant };
-      const result = await checkSearchFields(sessionContext(session), fields);
+      let result;
+      try {
+        result = await checkSearchFields(sessionContext(session), fields);
+      } catch {
+        if (mounted.current) {
+          setChecking(false);
+          setError("Could not check the store's custom fields. Try again.");
+        }
+        return;
+      }
       if (!mounted.current) return;
       setChecking(false);
       if (!result.ok) {

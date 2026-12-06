@@ -51,7 +51,7 @@ export function readCapabilities(session: Session, connector: TallyConnector, un
  * `useStoreSettings` adds it (TallyUI #324). A failed read is not an absent value: a read that throws, times out or
  * comes back inconclusive (`undefined` from `connector.capabilities`) keeps the sale waiting and is retried with
  * backoff, so no sale runs on guessed rounding. A store whose plugin is below MIN_ORDER_CREATE or MIN_REGISTER waits the
- * same way, as `plugin`. Only a connector with no `capabilities` read gets default rounding. Once ready, each sign-in to the same store swaps capabilities in place only after a successful re-read.
+ * same way, as `plugin`. Only a connector with no `capabilities` read gets default rounding. Once ready, each sign-in to the same store, and each new catalogue connector for it (a changed Product search, 1.11), swaps capabilities in place only after a successful re-read.
  */
 export function useSaleSettings(session: Session, connector: TallyConnector): SaleSettingsState {
   const [state, setState] = useState<SaleSettingsState>({ status: 'resolving', attempt: 1 });
@@ -60,11 +60,10 @@ export function useSaleSettings(session: Session, connector: TallyConnector): Sa
   // Whether the current read reached ready: a new sign-in then keeps the sale; while waiting, a new sign-in retries at once.
   const readyRef = useRef(false);
   const keyRef = useRef<string | undefined>(undefined);
-  const connectorRef = useRef<TallyConnector | undefined>(undefined);
   const key = sessionKey(session);
   useEffect(() => {
-    const keep = readyRef.current && keyRef.current === key && connectorRef.current === connector;
-    keyRef.current = key; connectorRef.current = connector;
+    const keep = readyRef.current && keyRef.current === key;
+    keyRef.current = key;
     if (!keep) { readyRef.current = false; setState({ status: 'resolving', attempt: 1 }); }
     const unmount = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;

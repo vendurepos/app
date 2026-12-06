@@ -100,6 +100,18 @@ describe('useSaleSettings', () => {
     expect(ready().at(-1)!.settings).toBe(ready()[0].settings);
   });
 
+  it('a new connector for the same store keeps the sale ready and re-reads it in place', async () => {
+    const capabilities = vi.fn().mockResolvedValueOnce(exemptAnswer).mockResolvedValue(storeCapabilities);
+    mount({ capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toEqual({ status: 'ready', settings, capabilities: exemptAnswer });
+    const count = states.length;
+    render(current.session, { capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capabilities).toHaveBeenCalledTimes(2);
+    expect(states.slice(count)).toEqual([{ status: 'ready', settings, capabilities: storeCapabilities }]);
+  });
+
   it.each([
     ['keeps the old capabilities while a re-read fails, and retries it with backoff', () => Promise.reject(new Error('Failed to fetch'))],
     ['keeps the old capabilities on an inconclusive re-read', () => Promise.resolve(undefined)],

@@ -18,6 +18,7 @@ export const PRICE_RECONCILE_START_DELAY_MS = 60_000;
 const SIGN_OUT_WAIT_MS = 5_000;
 
 let database: Promise<TallyDatabase> | undefined;
+let databaseBase: string | undefined;
 let sync: { replication: TallyReplicationState<any, any>; controller: AbortController; timer: ReturnType<typeof setInterval>; runners: { stop(): void; runNow(): Promise<unknown> }[]; unlisten: () => void; refresh: () => void } | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -83,14 +84,24 @@ async function startUnqueued(session: Session, connector: TallyConnector, search
   if (database) {
     const db = await database;
     if (db.name !== name) {
-      await db.close().catch(() => {});
+      // A changed Product search (1.11) replaces this store's copy; a different store's copy is only closed.
+      if (databaseBase === databaseName(session)) {
+        await db.remove().catch((error) => console.warn('Failed to remove the previous catalogue database', error));
+      } else {
+        await db.close().catch(() => {});
+      }
       database = undefined;
+      databaseBase = undefined;
     }
   }
   database ??= createTallyDatabase({ connector, name, storage: appStorage() });
+  databaseBase ??= databaseName(session);
   const current = database;
   const db = await current.catch((error) => {
-    if (database === current) database = undefined;
+    if (database === current) {
+      database = undefined;
+      databaseBase = undefined;
+    }
     throw error;
   });
   const controller = new AbortController();
@@ -179,6 +190,7 @@ async function removeUnqueued(): Promise<void> {
   if (!database) return;
   const current = database;
   database = undefined;
+  databaseBase = undefined;
   const db = await current.catch(() => undefined);
   if (db) await db.remove();
 }

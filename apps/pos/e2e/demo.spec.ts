@@ -1056,6 +1056,33 @@ test("Settings › Product search names the store's custom fields, and the till 
   await expect(panel).not.toContainText('Espresso Beans');
 });
 
+test('saving Product search keeps the sale in progress: the cart and the open tender pane', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  const total = await page.getByTestId('cart-total').textContent();
+
+  await openSettings(page, 'general');
+  await page.getByTestId('search-fields-product').fill('material');
+  await page.getByTestId('search-fields-save').click();
+  await expect(page.getByTestId('search-fields-saved')).toBeVisible();
+  await page.getByTestId('settings-back').click();
+  await expect(page.getByTestId('cart')).toContainText('Tally Fixture Mug');
+  await expect(page.getByTestId('cart-total')).toHaveText(total!);
+
+  await checkout(page);
+  await expect(page.getByTestId('tender-pane')).toBeVisible();
+  await openSettings(page, 'general');
+  await page.getByTestId('search-fields-product').fill('');
+  await page.getByTestId('search-fields-save').click();
+  await expect(page.getByTestId('search-fields-saved')).toBeVisible();
+  await page.getByTestId('settings-back').click();
+  await expect(page.getByTestId('tender-pane')).toBeVisible();
+  await expect(page.getByTestId('cart-total')).toHaveText(total!);
+});
+
 test("the Products panel lists the catalogue's variants with SKU, price and stock, searches them, and a scan closes it and adds", async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
