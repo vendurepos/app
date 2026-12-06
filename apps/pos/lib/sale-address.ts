@@ -7,8 +7,8 @@ import { ADDRESS_PARTS, CUSTOMER_ADDRESS_REQUIRED_TEXT, readCountries, readCusto
 import { defaultStore, sessionContext, sessionKey, type Session } from './session';
 import { adminRejected, canSendWithoutAddress } from './store-health';
 
-/** /info's taxZone (plugin 5.2a): whether the store's zone can follow the address, and its default tax zone's countries. */
-export type TaxZone = { byAddress: boolean; countries: string[] };
+/** /info's taxZone: whether tax follows the address and the default zone's countries. Plugin #743 adds strategy and, for the stock address strategy, shippingOutside. */
+export type TaxZone = { byAddress: boolean; countries: string[]; strategy?: 'default' | 'address' | 'custom'; shippingOutside?: string[] };
 // Device storage for the store's last good /info taxZone (raw JSON), one per session key, as use-tender-methods.ts keeps its list.
 export const TAX_ZONE_KEY = 'vendurepos.tax_zone';
 export const ADDRESS_ZONE_BLOCK_TEXT = "This customer's address is outside this till's tax area, so the store would refuse the sale. Tap Remove address to take payment.";
@@ -16,11 +16,14 @@ export const ADDRESS_PART_TOO_LONG_TEXT = 'An address line can be at most 255 ch
 const ADDRESS_PART_MAX = 255; // Plugin order.create v11 refuses a longer address value, after payment (invalid_payload).
 type Sale = ReturnType<typeof useSale>;
 type Requeue = (orderIds: string[]) => Promise<number>;
-/** The taxZone value when both fields have their shape, else undefined (an older plugin, or a body we can't read). */
+/** Requires byAddress and countries; ignores malformed optional fields. */
 export function parseTaxZone(value: unknown): TaxZone | undefined {
   const zone = value as Partial<TaxZone> | null | undefined;
   if (typeof zone?.byAddress !== 'boolean' || !Array.isArray(zone.countries) || !zone.countries.every(c => typeof c === 'string')) return undefined;
-  return { byAddress: zone.byAddress, countries: [...zone.countries] };
+  const parsed: TaxZone = { byAddress: zone.byAddress, countries: [...zone.countries] };
+  if (zone.strategy === 'default' || zone.strategy === 'address' || zone.strategy === 'custom') parsed.strategy = zone.strategy;
+  if (Array.isArray(zone.shippingOutside) && zone.shippingOutside.every(code => typeof code === 'string')) parsed.shippingOutside = [...zone.shippingOutside];
+  return parsed;
 }
 const stored = (key: string) => { try { return defaultStore().getItem(key); } catch { return null; } };
 /** The store's /info taxZone, read on mount and per session; a failed read keeps the last good one, an answer without it clears it. */
@@ -43,10 +46,12 @@ export function useTaxZone(session: Session): TaxZone | undefined {
   }, [key]);
   return useMemo(() => { try { return parseTaxZone(JSON.parse(json ?? 'null')); } catch { return undefined; } }, [json]);
 }
-/** True only at order.create v11 (v10 sends no address), when the store taxes by address and either address's country is outside the till's zone. */
+/** At v11+ for stores taxing by address, block only listed shipping countries under the stock address strategy; otherwise block either address outside the default zone. */
 export function addressBlocked(taxZone: TaxZone | undefined, orderCreate: number | undefined, billing?: CustomerAddress, shipping?: CustomerAddress): boolean {
   if ((orderCreate ?? 0) < UNTAXED_ADDRESS_ORDER_CREATE_VERSION) return false;
-  return taxZone?.byAddress === true && [billing?.country, shipping?.country].some(country => !!country && !taxZone.countries.includes(country));
+  if (taxZone?.byAddress !== true) return false;
+  if (taxZone.strategy === 'address' && taxZone.shippingOutside) return !!shipping?.country && taxZone.shippingOutside.includes(shipping.country);
+  return [billing?.country, shipping?.country].some(country => !!country && !taxZone.countries.includes(country));
 }
 /** Checkout's address guard: settle the prefill, then refuse a blocked sale before any tender starts. */
 export async function beginCheckout({ settle, blocked, start, setError }: {

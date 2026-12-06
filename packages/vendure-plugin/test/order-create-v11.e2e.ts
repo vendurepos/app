@@ -225,4 +225,34 @@ describe('order.create v11, AddressBasedTaxZoneStrategy', () => {
       }`), variables);
     }
   });
+
+  // The stock strategy picks the zone from the shipping country only, so a German billing address changes nothing.
+  it('(l) a v11 sale with DE billing and DK shipping is applied at the Denmark rate with both addresses stored', async () => {
+    const result = await send(sale(11, { email: 'l@example.com', billing: DE, shipping: DK }));
+    expect(result.status, JSON.stringify(result)).toBe('applied');
+    const order = await readOrder(result.serverRefs!.orderId);
+    expect(order.totalWithTax).toBe(1000);
+    expect(order.taxSummary.map(row => row.taxRate)).toEqual([25, 0]);
+    expect(order.billingAddress).toEqual(stored(DE));
+    expect(order.shippingAddress).toEqual(stored(DK));
+  });
+
+  it('(m) a v11 sale with DK billing and DE shipping is refused tax_zone_mismatch, unstored', async () => {
+    const command = sale(11, { email: 'm@example.com', billing: DK, shipping: DE });
+    const before = await counts(command.id);
+    const result = await send(command);
+    expect(result).toMatchObject({ status: 'rejected',
+      error: { code: 'tax_zone_mismatch', data: { tillZone: 'Denmark', addressZone: 'Germany' } } });
+    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+  });
+
+  it('(n) a v11 sale with DE billing and no shipping is applied at the Denmark rate with only billing stored', async () => {
+    const result = await send(sale(11, { email: 'n@example.com', billing: DE }));
+    expect(result.status, JSON.stringify(result)).toBe('applied');
+    const order = await readOrder(result.serverRefs!.orderId);
+    expect(order.totalWithTax).toBe(1000);
+    expect(order.taxSummary.map(row => row.taxRate)).toEqual([25, 0]);
+    expect(order.billingAddress).toEqual(stored(DE));
+    expect(order.shippingAddress).toEqual(EMPTY);
+  });
 });
