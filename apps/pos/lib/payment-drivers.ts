@@ -7,13 +7,13 @@ import { terminalLegStore, type TerminalLegStore } from './terminal-legs';
 
 export const STRIPE_TERMINAL_PROVIDER = 'stripe_terminal';
 type LiveOrder = { id: string; payments: readonly { id: string; methodId?: string }[] };
+export type PaymentDrivers = PaymentDriverRegistry & { readerKnown(legId: string): boolean };
 
-export function createPaymentDrivers({ context, liveOrder, legs }: { context: () => SyncContext; liveOrder: () => LiveOrder; legs?: TerminalLegStore }): PaymentDriverRegistry {
+export function createPaymentDrivers({ context, liveOrder, legs }: { context: () => SyncContext; liveOrder: () => LiveOrder; legs?: TerminalLegStore }): PaymentDrivers {
   const collectMethods = new Map<string, string>();
   const client = createServerTerminalClient({ context, legs,
     methodOf: (id) => collectMethods.get(id) ?? liveOrder().payments.find((leg) => leg.id === id)?.methodId,
     orderId: () => liveOrder().id,
-    fallbackReaderId: (): string | undefined => inner.status$.get().reader?.id,
   });
   const inner: PaymentDriver = createServerTerminalDriver({ provider: STRIPE_TERMINAL_PROVIDER, client });
   const registry = createPaymentDriverRegistry();
@@ -21,10 +21,10 @@ export function createPaymentDrivers({ context, liveOrder, legs }: { context: ()
     collectMethods.set(input.legId, input.method.id);
     return inner.collect(input);
   } });
-  return registry;
+  return Object.assign(registry, { readerKnown: client.readerKnown });
 }
 
-export function usePaymentDrivers(session: Session, sale: { order: LiveOrder }): PaymentDriverRegistry {
+export function usePaymentDrivers(session: Session, sale: { order: LiveOrder }): PaymentDrivers {
   const sessionRef = useRef(session); sessionRef.current = session;
   const saleRef = useRef(sale); saleRef.current = sale;
   const key = sessionKey(session);
