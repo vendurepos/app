@@ -111,6 +111,7 @@ export function useCatalogue(session: Session): {
     const result = await removeCatalogueDatabaseWithin();
     setProducts([]);
     setLastSyncedAt(null);
+    setLoaded(false);
     setStockOverlay(undefined);
     setGeneration(current => current + 1);
     return result;

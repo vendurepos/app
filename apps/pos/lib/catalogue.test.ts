@@ -694,6 +694,11 @@ describe('catalogue sync lifecycle', () => {
     restarted.received$.next({});
     restarted.active$.next(false);
     expect(hook.render().loaded).toBe(true);
+    const removal = hook.render().redownload();
+    await removal;
+    expect(hook.states[8]).toBe(false);
+    hook.render();
+    await stopCatalogueSync();
     hook.cleanup();
     saveSearchFields(session, NO_SEARCH_FIELDS);
   });
