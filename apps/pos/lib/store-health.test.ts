@@ -253,6 +253,17 @@ const CLOCK = 'createdAt must be an RFC 3339 time with Z or an offset; payload.c
 
 describe('attentionReason and canSendAgain', () => {
   const sale = { id: 'sale', saleId: 'sale', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-sale' } as PosOrder;
+  const cash = { id: 'cash', method: 'cash', amountMinor: 1250 } as const;
+  const card = { id: 'card', method: 'external', methodId: 'card', amountMinor: 500 } as const;
+  const returnedCash = { ...cash, amountMinor: 0, paidBackMinor: 1250 };
+  it.each([
+    [[returnedCash, { ...card, amountMinor: 0, paidBackMinor: 500 }], 'Discarded — €17.50 paid back to the customer'],
+    [[returnedCash, { ...card, paidBackMinor: 0 }], 'Refused by the store — unknown_variant'],
+    [[cash, card], 'Refused by the store — unknown_variant'],
+  ] as const)('describes the refused sale with payments %o', (payments, reason) => {
+    expect(attentionReason({ ...sale, currency: 'EUR', syncStatus: 'rejected', error: { code: 'unknown_variant', message: 'Variant not found' }, payments: [...payments] })).toBe(reason);
+  });
+
   it.each([
     [{ syncStatus: 'rejected', error: { code: 'invalid_payload' } }, 'Refused by the store — invalid_payload', true],
     [{ syncStatus: 'rejected', error: { code: 'idempotency_mismatch' } }, 'Refused by the store — idempotency_mismatch', false],

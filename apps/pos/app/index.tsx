@@ -3,7 +3,7 @@ import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Redirect, Stack, useFocusEffect } from 'expo-router';
 import Constants from 'expo-constants';
 import {
-  AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel, Tabs, TabsList,
+  AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel, Tabs, TabsList,
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow,
   IconButton, ShortcutHelpSheet, ShortcutProvider, useTender,
 } from '@tallyui/components';
@@ -654,7 +654,7 @@ function Sale({
     registerId: saleRegisterId, cashierRef: identity, capabilities, session: register.saleSession,
     paymentMethods: tenderMethods,
     onSaleCompleted: session.url === DEMO_STORE_ORIGIN ? withDemoSaleEvent(outbox.record) : outbox.record,
-    isStored: outbox.isStored, drafts: drafts ?? undefined,
+    isStored: outbox.isStored, drafts: drafts ?? undefined, orders: outbox.orders ?? undefined,
   });
   usePublishLiveSale(liveSale, sale);
   // The store name only: a display never shows the cashier or the register (Front desk ruling 4, 2026-11-18).
@@ -976,6 +976,8 @@ function Sale({
       <AddToast name={saleDone.lineId} title="Sale complete" testID="sale-complete-toast" />
       <AddToast name={printFailedToast.lineId} title={printFailedToast.lineId ?? ''} testID="print-failed-toast"
         variant="destructive" />
+      {/* TallyUI #1895: the pay-back of a discarded paid sale; terminal refunds stay until closed. */}
+      <PaidBackToast paidBack={sale.paidBack} />
       {/* v2's Alt+/ sheet (AUDIT §21): every chord with its label, greyed while it cannot act; a row runs its chord. */}
       <ShortcutHelpSheet />
     </View>

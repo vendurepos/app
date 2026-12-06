@@ -10,7 +10,7 @@ import { lineActionIds } from './cart-line-actions';
 import { cartShowsPrice } from './cart-price-column';
 import { cartTotals } from './cart-totals';
 import { OrderDetailsSheet } from './order-details-sheet';
-import { goneLineText } from './reopen-refused';
+import { DISCARD_PAY_BACK_HINT, goneLineText } from './reopen-refused';
 import { SaleBill } from './sale-receipt';
 import { MIN_ORDER_CREATE_CHARGES, MIN_ORDER_CREATE_NOTE } from './use-sale-settings';
 import { loadQuickDiscounts } from './quick-discounts-setting';
@@ -67,6 +67,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
 }) {
   const format = useCurrencyFormatter();
   const { order } = sale;
+  const discard = locked ? null : sale.discardPayBack();
   const amount = (minor: number) => ({ amount: minor, currency: order.currency });
   const money = (minor: number) => format(amount(minor));
   // The Price column folds on a narrow cart or a phone window (v2's rule), in the heads and every line alike.
@@ -218,6 +219,9 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
       )}
       footer={
         <VStack space="none" className="gap-1.5 py-1">
+          {discard && ('refusal' in discard
+            ? <Text testID="cart-discard-pay-back-refused" className="px-3 text-sm text-destructive">{discard.refusal}</Text>
+            : <Text testID="cart-discard-pay-back-hint" className="px-3 text-sm text-muted-foreground">{DISCARD_PAY_BACK_HINT}</Text>)}
           {removeError || sale.error || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{removeError || sale.error || payError}</Text> : null}
           {reasonAlert && sale.taxExemptReasonMissing ? <>
             <Text accessibilityRole="alert" testID="cart-tax-exempt-reason-alert" className="text-sm text-destructive">Add the exemption reason in Order details before payment.</Text>
