@@ -25,6 +25,8 @@ export function useCatalogue(session: Session): {
   products: any[];
   searchText: ReturnType<typeof searchFieldsText>;
   productsCollection: RxCollection | null;
+  /** True once the catalogue sync now running has finished its first pull; false again whenever it restarts. */
+  loaded: boolean;
   lastSyncedAt: Date | null;
   error: string | null;
   refusal: CatalogueRefusal | null;
@@ -45,10 +47,12 @@ export function useCatalogue(session: Session): {
   const [generation, setGeneration] = useState(0);
   const [redownloading, setRedownloading] = useState(false);
   const [productsCollection, setProductsCollection] = useState<RxCollection | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const overlaidProducts = useMemo(() => products.map(doc => withStockOverlay(doc, connector.reconcile?.stock, stockOverlay)), [products, connector, stockOverlay]);
 
   useEffect(() => {
     setError(null);
+    setLoaded(false);
     let cancelled = false;
     const subscriptions: Subscription[] = [];
     let catalogueState = INITIAL_CATALOGUE_STATUS;
@@ -56,7 +60,7 @@ export function useCatalogue(session: Session): {
       if (cancelled) return;
       const step = catalogueStatus(catalogueState, event);
       catalogueState = step.state;
-      if (step.synced) setLastSyncedAt(new Date());
+      if (step.synced) { setLastSyncedAt(new Date()); setLoaded(true); }
       if (step.synced || event.type === 'start-failed') setRedownloading(false);
       if (step.error !== undefined) setError(step.error);
     }
@@ -112,5 +116,5 @@ export function useCatalogue(session: Session): {
     return result;
   }
 
-  return { connector, products: overlaidProducts, searchText, productsCollection, lastSyncedAt, error: error?.text ?? null, refusal: error?.refusal ?? null, stockOverlay, stockOverlayAsOf, redownloading, redownload };
+  return { connector, products: overlaidProducts, searchText, productsCollection, loaded, lastSyncedAt, error: error?.text ?? null, refusal: error?.refusal ?? null, stockOverlay, stockOverlayAsOf, redownloading, redownload };
 }

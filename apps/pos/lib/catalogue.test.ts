@@ -47,7 +47,7 @@ beforeEach(() => {
 });
 
 // React's semantics for useCatalogue: a setter's value is read on the next render; a memo or effect reruns only when a dependency changes.
-// State slots: 0 products, 1 lastSyncedAt, 2 error, 3 stockOverlay, 4 stockOverlayAsOf, 5 generation, 6 redownloading.
+// State slots: 0 products, 1 lastSyncedAt, 2 error, 3 stockOverlay, 4 stockOverlayAsOf, 5 generation, 6 redownloading, 7 productsCollection, 8 loaded.
 function statefulRender(catalogueHook: (session: Session) => ReturnType<typeof import('./use-catalogue').useCatalogue>) {
   const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((dep, i) => Object.is(dep, b[i]));
   const states: unknown[] = [];
@@ -666,6 +666,36 @@ describe('catalogue sync lifecycle', () => {
     const clear = catalogueHook(session);
     expect(clear.error).toBeNull();
     expect(clear.refusal).toBeNull();
+  });
+
+  it('reports loaded only after the running sync has synced, and not again until a restarted sync has (search fields)', async () => {
+    const { useCatalogue } = await import('./use-catalogue');
+    const { stopCatalogueSync } = await import('./catalogue');
+    const { saveSearchFields, NO_SEARCH_FIELDS } = await import('./search-fields');
+    const hook = statefulRender(useCatalogue);
+    expect(hook.render().loaded).toBe(false);
+    await stopCatalogueSync();
+    const first = vi.mocked(startReplication).mock.results[0].value;
+    first.active$.next(true);
+    first.received$.next({});
+    first.active$.next(false);
+    let result = hook.render();
+    expect(result.loaded).toBe(true);
+    expect(result.lastSyncedAt).not.toBeNull();
+
+    saveSearchFields(session, { product: ['material'], variant: [] });
+    hook.render();
+    await stopCatalogueSync();
+    result = hook.render();
+    expect(result.loaded).toBe(false);
+    expect(result.lastSyncedAt).not.toBeNull();
+    const restarted = vi.mocked(startReplication).mock.results[1].value;
+    restarted.active$.next(true);
+    restarted.received$.next({});
+    restarted.active$.next(false);
+    expect(hook.render().loaded).toBe(true);
+    hook.cleanup();
+    saveSearchFields(session, NO_SEARCH_FIELDS);
   });
 
   it('Clear & re-download removes the catalogue database, empties the products and starts a fresh sync', async () => {
