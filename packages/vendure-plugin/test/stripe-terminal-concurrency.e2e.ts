@@ -3,7 +3,7 @@ import type { Injector, Order, RequestContext } from '@vendure/core';
 import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import { markTallyRoute } from '../src/config/strategies';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
-import { StripeConfigurationError, type StripePaymentIntent, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
+import { StripeConfigurationError, StripeRequestError, type StripePaymentIntent, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
 import { createPluginTestEnvironment } from './env';
 
 function hold() {
@@ -181,6 +181,35 @@ describe('Stripe Terminal PaymentIntent transactions', () => {
       stripeRefundError: expect.stringMatching(new RegExp(`^refund_already_recorded: Stripe refund ${firstResult.transactionId} for 450`)),
     } });
     expect(fake.createRefund.mock.calls.filter(([pi]) => pi === 'pi_Twice')).toHaveLength(1);
+  });
+
+  it('(w1) two identical admin refunds while the first POST is uncertain record one Stripe refund', async () => {
+    const admin = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const saved = await connection.withTransaction(admin, tx => connection.getRepository(tx, Payment).save({
+      transactionId: 'pi_TwiceUncertain', state: 'Authorized', method: 'tally-stripe-terminal', amount, metadata: {},
+    }));
+    saved.refunds = [];
+    const refund = (tx: RequestContext) => handler.createRefund(tx, { paymentId: saved.id }, 450, order, saved, args, method);
+    fake.createRefund.mockRejectedValueOnce(new StripeRequestError('connection lost', undefined, undefined, true));
+    const held = heldTransaction(admin, async tx => {
+      const result = await refund(tx);
+      assert(result);
+      expect(result).toMatchObject({ state: 'Pending', metadata: { tallyRefundKey: `tally-refund-pi_TwiceUncertain-${saved.id}-0-450` } });
+      await connection.getRepository(tx, Refund).save({ payment: saved, total: 450, state: 'Pending', transactionId: '',
+        method: 'tally-stripe-terminal', metadata: result.metadata, items: 0, shipping: 0, adjustment: 0, reason: '' });
+    });
+    await held.entered;
+    let settled = false;
+    const second = connection.withTransaction(admin, refund).then(result => { settled = true; return result; });
+    try {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(settled).toBe(false);
+    } finally { held.release(); }
+    const [, secondResult] = await bounded(Promise.all([held.first, second]));
+    expect(secondResult).toMatchObject({ state: 'Failed', metadata: {
+      stripeRefundError: 'refund_pending: a refund of 450 on pi_TwiceUncertain under this key is still waiting for Stripe; wait until it is recorded or marked as not reached, then reload the order',
+    } });
+    expect(fake.createRefund.mock.calls.filter(([pi]) => pi === 'pi_TwiceUncertain')).toHaveLength(1);
   });
 
   it('a recorded refund of another amount lets a concurrent refund post', async () => {

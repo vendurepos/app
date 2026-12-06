@@ -231,20 +231,28 @@ let refundConnection: TransactionalConnection;
 
 /** #598: a refund a card processor has ordered but not yet paid out stays Pending; Vendure's default process refuses Pending → Pending. */
 export const tallyPendingRefundProcess: RefundProcess<'Pending'> = {
-  transitions: { Pending: { to: ['Pending'] } },
+  transitions: { Pending: { to: ['Pending'] }, Failed: { to: ['Settled', 'Pending'] } },
   init(injector: Injector) {
     refundConnection = injector.get(TransactionalConnection);
   },
   /** app#615 item 6: Vendure's settleRefund reads without a lock, so re-read under one and refuse if the state has moved on. */
-  async onTransitionStart(fromState, _toState, { ctx, refund }) {
+  async onTransitionStart(fromState, toState, { ctx, refund }) {
     if (refund.id === undefined) return true;
     const refunds = refundConnection.getRepository(ctx, Refund);
     const row = await refunds.findOne({
-      where: { id: refund.id }, select: ['id', 'state'],
+      where: { id: refund.id }, select: ['id', 'state', 'metadata'],
       lock: refunds.manager.queryRunner?.isTransactionActive === true ? { mode: 'pessimistic_write' } : undefined,
     });
-    if (!row || row.state === fromState) return true;
-    return `Refund ${refund.id} is ${row.state} now, not ${fromState}; reload the order before changing it`;
+    if (!row) return true;
+    if (row.state !== fromState) return `Refund ${refund.id} is ${row.state} now, not ${fromState}; reload the order before changing it`;
+    if (fromState === 'Failed') {
+      const { stripeRefundStatus } = row.metadata ?? {};
+      if (typeof row.metadata?.tallyLateAdoptionAt !== 'string' || typeof row.metadata.tallyRefundKey !== 'string' ||
+        !(toState === 'Settled' && stripeRefundStatus === 'succeeded' || toState === 'Pending' && ['pending', 'requires_action'].includes(stripeRefundStatus))) {
+        return `Refund ${refund.id} is Failed; only a card refund Stripe lists late under its key can leave Failed`;
+      }
+    }
+    return true;
   },
 };
 

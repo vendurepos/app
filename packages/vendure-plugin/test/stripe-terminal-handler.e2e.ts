@@ -428,7 +428,24 @@ async function hungRefundPost(route: RequestContext) {
   return key;
 }
 
-it.each(['admin', 'till'])('a hung refund POST that landed is adopted on retry, exactly once (%s)', { timeout: 2_000 }, async name => {
+it('a hung admin refund POST is recorded Pending with its key', { timeout: 2_000 }, async () => {
+  const run = deadlineFixture(20, refundList());
+  run.fetch.mockImplementationOnce(() => new Promise(() => {}));
+  const before = Date.now();
+  const result = await run.refund(context('admin'));
+  const after = Date.now();
+  const post = run.fetch.mock.calls[1][1];
+  const key = post.headers['Idempotency-Key'];
+  expect(new URLSearchParams(post.body).get('metadata[tally_refund_key]')).toBe(key);
+  expect(result).toEqual({ state: 'Pending', metadata: { tallyRefundKey: key, stripeRefundStatus: 'uncertain',
+    tallyUncertainAt: expect.any(String),
+    stripeRefundError: "refund_uncertain: Stripe did not answer within 20 ms; the outcome at Stripe is unknown. The POS records it from Stripe's refund list, or marks it as not reached if Stripe shows no refund with its key an hour after the request. Do not refund it again while it is pending." } });
+  const stamped = result && Date.parse(result.metadata?.tallyUncertainAt);
+  expect(stamped).toBeGreaterThanOrEqual(before);
+  expect(stamped).toBeLessThanOrEqual(after);
+});
+
+it.each(['till'])('a hung refund POST that landed is adopted on retry, exactly once (%s)', { timeout: 2_000 }, async name => {
   const route = name === 'admin' ? context('admin') : withTallyRefund(markTallyRoute(context()), till);
   const key = await hungRefundPost(route);
   const retry = deadlineFixture(20, refundList({ ...refundBody('re_landed', 'succeeded'), metadata: { tally_refund_key: key } }));
@@ -437,7 +454,7 @@ it.each(['admin', 'till'])('a hung refund POST that landed is adopted on retry, 
   expect(retry.fetch.mock.calls[0][1].method).toBe('GET');
 });
 
-it.each(['admin', 'till'])('a hung refund POST that did not land is sent again with the same key (%s)', { timeout: 2_000 }, async name => {
+it.each(['till'])('a hung refund POST that did not land is sent again with the same key (%s)', { timeout: 2_000 }, async name => {
   const route = name === 'admin' ? context('admin') : withTallyRefund(markTallyRoute(context()), till);
   const key = await hungRefundPost(route);
   const retry = deadlineFixture(20, refundList(), response(refundBody('re_new', 'succeeded')));
@@ -476,9 +493,21 @@ it('createRefund fails on a definite Stripe refusal', async () => {
   }
 });
 
-it('createRefund throws when Stripe may have refunded', async () => {
+it('createRefund records an uncertain admin refund POST as Pending', async () => {
+  for (const answer of [...uncertain, new Error(`connection lost: ${secret}`)]) {
+    const result = await fixture(refundList(), answer).refund();
+    expect(result).not.toHaveProperty('transactionId');
+    expect(result).toMatchObject({ state: 'Pending', metadata: { tallyRefundKey: 'tally-refund-pi_A123-37-0-450',
+      tallyUncertainAt: expect.any(String),
+      stripeRefundStatus: 'uncertain', stripeRefundError: expect.stringMatching(/^refund_uncertain: .*the outcome at Stripe is unknown\. The POS records it/) } });
+    expect(result).toMatchObject({ metadata: { stripeRefundError: expect.not.stringContaining(secret) } });
+  }
+  await expect(fixture(refundList(), response(refundBody('re_123', 'requires_action'))).refund()).rejects.toThrow(/^refund_uncertain: Stripe refund re_123 is requires_action$/);
+});
+
+it('createRefund still throws for a till refund Stripe may have made', async () => {
   for (const answer of [...uncertain, new Error(`connection lost: ${secret}`), response(refundBody('re_123', 'requires_action'))]) {
-    const refund = fixture(refundList(), answer).refund();
+    const refund = fixture(refundList(), answer).refund(withTallyRefund(markTallyRoute(context()), till));
     await expect(refund).rejects.toThrow(/^refund_uncertain: /);
     await expect(refund).rejects.toMatchObject({ message: expect.not.stringContaining(secret) });
   }

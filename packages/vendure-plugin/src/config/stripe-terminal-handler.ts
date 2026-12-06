@@ -205,11 +205,18 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         const current = (payment.refunds ?? []).map(refund => ({ refund, state: now.get(String(refund.id)) ?? refund.state }));
         // Use the prior non-failed total so an operator's retry of the same refund reproduces the key.
         const refundedSoFar = current.reduce((sum, { refund, state }) => sum + (state === 'Failed' ? 0 : refund.total), 0);
-        const failed = current.filter(({ refund, state }) => isMarkedFailed(refund) || (state === 'Failed' && now.has(String(refund.id)))).length;
+        const failed = current.filter(({ refund, state }) => state === 'Failed' && (isMarkedFailed(refund) || now.has(String(refund.id)))).length;
+        // ADR 0010 decision 7: Vendure's refundable check ran before this pass; a late landing adopted here may leave less to refund.
+        if (refundedSoFar + amount > payment.amount) return { state: 'Failed', metadata: { ...metadata,
+          stripeRefundError: `refund_exceeds_payment: refund ${amount} on ${payment.transactionId} would take its refunds to ${refundedSoFar + amount}, above the payment's ${payment.amount}; reload the order` } };
         const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
           : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}${failed ? `-failed${failed}` : ''}`;
-        const recorded = new Set((await recordedRefunds(ctx, payment)).filter(refund => refund.state !== 'Failed').map(refund => refund.metadata?.stripeRefundId ?? refund.transactionId));
+        const fresh = await recordedRefunds(ctx, payment);
+        const recorded = new Set(fresh.filter(refund => refund.state !== 'Failed').map(refund => refund.metadata?.stripeRefundId ?? refund.transactionId));
         const live = list.data.filter(refund => refund.status !== 'failed' && refund.status !== 'canceled');
+        // ADR 0010 decision 7, one Stripe refund, one row: Vendure read the refunds before this lock, so a concurrent admin refund can reach a Pending row's key.
+        if (fresh.some(refund => refund.state === 'Pending' && refund.metadata?.tallyRefundKey === key && !refund.metadata?.stripeRefundId)) return { state: 'Failed', metadata: { ...metadata,
+          stripeRefundError: `refund_pending: a refund of ${amount} on ${payment.transactionId} under this key is still waiting for Stripe; wait until it is recorded or marked as not reached, then reload the order` } };
         const match = live.find(refund => refund.metadata?.tally_refund_key === key && refund.amount === amount);
         if (match && recorded.has(match.id)) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_already_recorded: Stripe refund ${match.id} for ${match.amount} is already recorded in Vendure; reload the order before refunding again` } };
@@ -217,7 +224,17 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         const unrecorded = live.find(refund => !recorded.has(refund.id));
         if (unrecorded) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_mismatch: Stripe refund ${unrecorded.id} for ${unrecorded.amount} is not recorded in Vendure; reconcile in Stripe before refunding` } };
-        return mapRefund(await client.createRefund(payment.transactionId, amount, key));
+        let refund: StripeRefund;
+        try {
+          refund = await client.createRefund(payment.transactionId, amount, key);
+        } catch (error) {
+          if (till || !(error instanceof StripeRequestError) || !error.uncertain) throw error;
+          const redacted = error.message.replaceAll(args.secretKey, '[redacted]');
+          return { state: 'Pending', metadata: { ...metadata, tallyRefundKey: key, stripeRefundStatus: 'uncertain',
+            tallyUncertainAt: new Date().toISOString(),
+            stripeRefundError: `refund_uncertain: ${redacted}; the outcome at Stripe is unknown. The POS records it from Stripe's refund list, or marks it as not reached if Stripe shows no refund with its key an hour after the request. Do not refund it again while it is pending.` } };
+        }
+        return mapRefund(refund);
       } catch (error) {
         if (!(error instanceof StripeRequestError)) throw error;
         const message = error.message.replaceAll(args.secretKey, '[redacted]');
