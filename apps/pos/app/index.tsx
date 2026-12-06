@@ -147,7 +147,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const customersShown = useCustomersReadable(session);
   const { connector, stockOverlay, stockOverlayAsOf } = catalogue;
   const collections = useCollections(session);
-  const shownTraits = usePublicCollectionTraits(connector.traits.product, collections);
+  const shownTraits = usePublicCollectionTraits(session, connector.traits.product, collections);
   const saleSettings = useSaleSettings(session, connector);
   const customerDisplay = useTillCustomerDisplay(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const tenderMethods = useTenderMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
