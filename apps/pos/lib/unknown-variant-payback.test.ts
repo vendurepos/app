@@ -45,6 +45,8 @@ const products = [{ id: 'mug', variants: [{ id: '11', price: 800, enabled: true 
 const mug = { productId: 'mug', variantId: '11', name: 'Mug', unitPrice: { amount: 800, currency: 'EUR' } };
 const tee = { productId: 'tee', variantId: '21', name: 'Tee', unitPrice: { amount: 1200, currency: 'EUR' } };
 const hat = { productId: 'hat', variantId: '41', name: 'Hat', unitPrice: { amount: 800, currency: 'EUR' } };
+const freeMug = { ...mug, unitPrice: { amount: 0, currency: 'EUR' } };
+const freeTee = { ...tee, unitPrice: { amount: 0, currency: 'EUR' } };
 const cash = (amountMinor: number) => ({ method: 'cash', amountMinor, tenderedMinor: amountMinor });
 const card = (amountMinor: number) => ({ method: 'external', methodId: 'card-terminal', amountMinor });
 const reader = (amountMinor: number) => ({ method: 'external', methodId: 'stripe-terminal', amountMinor, status: 'captured' as const,
@@ -184,6 +186,29 @@ it('G2 refuses removal when the reader alone would have to pay back', async () =
   await remove('tee');
   expect(sale.error).toBe(pos.REOPEN_SERVER_LEG);
   expect(findLine('tee')?.unavailable).toBe(true);
+});
+
+it('U1 removes the gone free item and completes without a payment or pay-back', async () => {
+  await resume(await refusedSale([freeMug, freeTee], []));
+  expect(findLine('tee')?.unavailable).toBe(true);
+  const kept = findLine('mug');
+  expect(kept).toBeDefined();
+  expect(kept?.unavailable).toBeFalsy();
+  await remove('tee');
+  expect(sale.error).toBeNull();
+  expect(findLine('tee')).toBeUndefined();
+  const stage = await complete();
+  expect(stage.posOrder.payments).toEqual([]);
+  expect(stage.posOrder.totalMinor).toBe(0);
+  const receipt = pos.buildReceiptData(stage.order, { storeName: 'S', paymentMethods }, stage.posOrder);
+  expect(receipt.paidBack).toBeUndefined();
+});
+
+it('U2 closes the unpaid sale when every free item is gone', async () => {
+  await resume(await refusedSale([freeTee], []));
+  expect(findLine('tee')?.unavailable).toBe(true);
+  await act(async () => { expect(sale.closeSale()).toBeNull(); });
+  expect(sale.order.lineItems).toEqual([]);
 });
 
 it('N1 leaves all lines available before sync and completes without pay-back', async () => {
