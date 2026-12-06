@@ -1,9 +1,43 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProductTraits, SyncContext } from '@tallyui/core';
 import { listCategories } from '@tallyui/pos';
-import { listCollectionImages, privateCollectionIds, withCollectionImages, withPublicCollections } from './collection-categories';
+import { listCollectionImages, loadStoredPrivateCollectionIds, privateCollectionIds, saveStoredPrivateCollectionIds, storedPrivateCollectionsKey, withCollectionImages, withPublicCollections } from './collection-categories';
+import { defaultStore } from './session';
 
 const derived = [{ id: '3', name: 'Apparel' }, { id: '1', name: 'Coffee' }, { id: '2', name: 'Drinkware' }];
+
+describe('stored private collection ids', () => {
+  const key = storedPrivateCollectionsKey({ url: 'https://store.test' });
+  afterEach(() => defaultStore().removeItem(key));
+
+  it('round-trips the ids and replaces them with an empty set when all collections are public', () => {
+    saveStoredPrivateCollectionIds(key, new Set(['5', '9']));
+    expect(loadStoredPrivateCollectionIds(key)).toEqual(new Set(['5', '9']));
+    saveStoredPrivateCollectionIds(key, new Set());
+    expect(loadStoredPrivateCollectionIds(key)).toEqual(new Set());
+  });
+
+  it('returns null for missing or invalid data', () => {
+    expect(loadStoredPrivateCollectionIds(key)).toBeNull();
+    for (const invalid of ['{', '{}', '["5",9]']) {
+      defaultStore().setItem(key, invalid);
+      expect(loadStoredPrivateCollectionIds(key)).toBeNull();
+    }
+  });
+
+  it('swallows a storage write failure', () => {
+    const store = { getItem: () => null, removeItem: vi.fn(), setItem: () => { throw new Error('full'); } };
+    expect(() => saveStoredPrivateCollectionIds(key, new Set(['5']), store)).not.toThrow();
+  });
+
+  it('keys by store and channel, not credentials', () => {
+    const session = { url: 'https://store.test', channelToken: 'one', email: 'one@example.test', token: 'first' };
+    const otherLogin = { ...session, email: 'two@example.test', token: 'second' };
+    expect(storedPrivateCollectionsKey(session)).toBe(storedPrivateCollectionsKey(otherLogin));
+    expect(storedPrivateCollectionsKey(session)).not.toBe(storedPrivateCollectionsKey({ ...session, url: 'https://other.test' }));
+    expect(storedPrivateCollectionsKey(session)).not.toBe(storedPrivateCollectionsKey({ ...session, channelToken: 'two' }));
+  });
+});
 
 describe('collection variant pages', () => {
   const context: SyncContext = { connectorId: 'vendure', baseUrl: 'https://store.test', headers: { Authorization: 'Bearer till' }, signal: new AbortController().signal };

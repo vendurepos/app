@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ProductCategory, ProductTraits, SyncContext } from '@tallyui/core';
 import { listCategories } from '@tallyui/pos';
 import { onCatalogueRefresh } from './catalogue';
-import { sessionContext, type Session } from './session';
+import { defaultStore, sessionContext, type KeyValueStore, type Session } from './session';
 
 // One page of the channel's collections; a store with more is read page by page, well under Vendure's list limit.
 const COLLECTIONS_PAGE = 100;
@@ -63,6 +63,22 @@ export function privateCollectionIds(collections: readonly CollectionImage[] | n
   return collections && new Set(collections.filter(collection => collection.isPrivate === true).map(collection => String(collection.id)));
 }
 
+/** Device-store key prefix for the last good private-collection ids (#668): ids only. */
+export const STORED_PRIVATE_COLLECTIONS_PREFIX = 'vendurepos.collections.private:';
+export function storedPrivateCollectionsKey(session: Pick<Session, 'url' | 'channelToken'>): string {
+  return STORED_PRIVATE_COLLECTIONS_PREFIX + JSON.stringify([session.url, session.channelToken ?? '']);
+}
+export function loadStoredPrivateCollectionIds(key: string, store: KeyValueStore = defaultStore()): ReadonlySet<string> | null {
+  try {
+    const ids: unknown = JSON.parse(store.getItem(key) ?? 'null');
+    return Array.isArray(ids) && ids.every(id => typeof id === 'string') ? new Set(ids) : null;
+  } catch { return null; }
+}
+export function saveStoredPrivateCollectionIds(key: string, ids: ReadonlySet<string>, store: KeyValueStore = defaultStore()): void {
+  try { store.setItem(key, JSON.stringify([...ids])); }
+  catch { return; }
+}
+
 /** What the cashier browses shows public collections only (desk 2026-12-03, as for facets on 2026-11-21); the report keeps private ones (app#665). */
 export function withPublicCollections<Doc>(traits: ProductTraits<Doc>, privateIds: ReadonlySet<string> | null): ProductTraits<Doc> {
   const categories = traits.getCategories;
@@ -83,7 +99,12 @@ export function useCollections(session: Session): CollectionImage[] | null {
   useEffect(() => {
     let cancelled = false;
     listCollectionImages(sessionContext(session)).then(
-      items => { if (!cancelled) setCollections(items); },
+      items => {
+        if (!cancelled) {
+          saveStoredPrivateCollectionIds(storedPrivateCollectionsKey(session), privateCollectionIds(items)!);
+          setCollections(items);
+        }
+      },
       // A failed re-read keeps the last collections; only a session change (above) clears them.
       () => {});
     return () => { cancelled = true; };
@@ -91,9 +112,10 @@ export function useCollections(session: Session): CollectionImage[] | null {
   return collections;
 }
 
-/** The traits the Catalogue and the Products panel browse with, sharing the one collections read. */
-export function usePublicCollectionTraits<Doc>(traits: ProductTraits<Doc>, collections: readonly CollectionImage[] | null): ProductTraits<Doc> {
-  return useMemo(() => withPublicCollections(traits, privateCollectionIds(collections)), [traits, collections]);
+/** Catalogue and Products use the store and channel's last good private ids until the live collections read takes precedence. */
+export function usePublicCollectionTraits<Doc>(session: Session, traits: ProductTraits<Doc>, collections: readonly CollectionImage[] | null): ProductTraits<Doc> {
+  const stored = useMemo(() => loadStoredPrivateCollectionIds(storedPrivateCollectionsKey(session)), [session]);
+  return useMemo(() => withPublicCollections(traits, privateCollectionIds(collections) ?? stored), [traits, collections, stored]);
 }
 
 /** Catalogue's `categories` with each collection's featured image (1.5b); the caller passes the public traits (1.5c), and undefined keeps Catalogue's own list. */

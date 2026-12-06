@@ -5841,6 +5841,28 @@ test('a private Vendure collection is never a category the cashier browses, and 
   expect(consoleErrors).toEqual([]);
 });
 
+test("a private collection stays out of the category tiles when the next start's collections read fails (#668)", async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  await page.goto('/demo');
+  await page.evaluate(() => localStorage.setItem('vendurepos.demo.private_collection', '1'));
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await expect(page.getByTestId('category-tile-cat1-image')).toBeVisible();
+  await expect(page.getByTestId('category-tile-cat5')).toHaveCount(0);
+
+  await page.evaluate(() => localStorage.setItem('vendurepos.demo.collections_refused', '1'));
+  await page.reload();
+  await expectSignedIn(page);
+  await expect.poll(() => page.evaluate(() => window.__demoCollectionsRefused ?? 0)).toBeGreaterThanOrEqual(1);
+  await expect(page.getByTestId('category-tile-cat1-fallback')).toBeVisible();
+  const categoryCount = new Set(CATALOGUE.map(product => product.category)).size;
+  await expect(page.getByTestId('category-browse').getByRole('button')).toHaveCount(categoryCount);
+  await expect(page.getByTestId('category-tile-cat5')).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('02h-categories-private-kept-vendurepos.png') });
+  expect(consoleErrors).toEqual([]);
+});
+
 test("the catalogue's table view leaves a private collection out of its Category column (#667)", async ({ page }) => {
   const consoleErrors: string[] = [];
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
