@@ -6065,6 +6065,9 @@ test('A product with variants opens its variant tiles in place, with option chip
   await expect(line).toBeVisible();
   // CHECKLIST 2.5: the variant's attributes show under the line's name, as in v2 ("Size: M · Colour: White", U+00B7).
   await expect(line).toContainText('Size: M · Colour: White');
+  // CHECKLIST 2.5c: TallyUI 6.16.0+ drops the product name the variant title repeats ("Tally T-Shirt · M White").
+  await expect(line).toContainText('Tally T-Shirt · M White');
+  await expect(line).not.toContainText('Tally T-Shirt · Tally T-Shirt');
   await page.screenshot({ path: test.info().outputPath('04m-cart-variant-attributes-vendurepos.png') });
   // Picking a variant leaves the drill open, so the same tile adds again.
   await expect(crumb).toBeVisible();
