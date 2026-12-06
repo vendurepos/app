@@ -6398,3 +6398,34 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
   await expect(tender).toHaveCount(0);
   await expect(sheet).toHaveCount(0);
 });
+
+test('Settings › General Language keeps the choice across a reload', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openSettings(page, 'general');
+  const english = page.getByTestId('language-en');
+  await expect(english).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.ui.language'))).toBeNull();
+
+  await english.click();
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.ui.language'))).toBeNull();
+  await expect(english).toHaveAttribute('aria-pressed', 'true');
+
+  await page.evaluate(() => localStorage.setItem('vendurepos.ui.language', 'en'));
+  await page.reload();
+  await openSettings(page, 'general');
+  await expect(english).toHaveAttribute('aria-pressed', 'true');
+
+  await page.evaluate(() => localStorage.setItem('vendurepos.ui.language', 'xx'));
+  await page.reload();
+  await openSettings(page, 'general');
+  await expect(english).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('language-help')).toBeVisible();
+  await page.getByTestId('language').scrollIntoViewIfNeeded();
+  // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/11-settings-language-vendurepos.webp (cwebp -q 80).
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.mouse.move(480, 0);
+  await page.screenshot({ path: test.info().outputPath('11-settings-language-vendurepos.png') });
+  await page.setViewportSize(devices['Desktop Chrome'].viewport);
+});

@@ -13,6 +13,7 @@ import { resetCartSettings } from '../lib/cart-settings-reset';
 import type { TillCustomerDisplay } from '../lib/customer-display';
 import { displayPageUrl } from '../lib/display-url';
 import { loadDefaultCustomer, saveDefaultCustomer } from '../lib/default-customer';
+import { LanguageSettings } from '../lib/language-settings';
 import { loadOpenOrdersPosition, saveOpenOrdersPosition } from '../lib/open-orders-position-setting';
 import { loadScannerMinLength, saveScannerMinLength, SCANNER_MIN_LENGTH_RANGE } from '../lib/scanner-settings';
 import { ScannerExtraSettings } from '../lib/scanner-extra-settings';
@@ -228,6 +229,7 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
       )}
       {section === 'general' && <>
       <RegisterChoiceSettings session={session} tillUpdatesPending={tillUpdatesPending} />
+      <LanguageSettings />
       <Card className="w-full max-w-[420px]">
         <CardHeader><CardTitle aria-level={2}>Prices</CardTitle></CardHeader>
         <CardContent>
