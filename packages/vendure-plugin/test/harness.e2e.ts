@@ -86,7 +86,7 @@ describe('plugin harness, custom fields and GET /tally/v1/info', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       contracts: { 'order.create': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], register: [1, 2, 3, 4], 'order.refund': [1, 2] }, taxRounding: { granularity: 'per_line_items', mode: 'half_up' },
-      taxZone: { byAddress: false, countries: ['DK'] },
+      taxZone: { byAddress: false, countries: ['DK'], strategy: 'default' },
       maxShippingLines: 1, lineTax: { none: true, classes: true }, customerDisplay: { v: 1, snapshot: 1 }, paymentMethods: [], cashRounding: { v: 1 }, chargeTaxMode: { v: 1 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false,
       permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']),
