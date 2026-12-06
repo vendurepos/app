@@ -9,7 +9,7 @@ import {
   brandFacetIds, cachedPublicFacets, listPublicFacets, productFacets, PUBLIC_FACET_OPTIONS, readPublicFacets, shownFacetIds,
   storedFacetsKey, useBrandFacetIds, usePublicFacetIds, withBrands, withFacetTerms,
 } from './product-facets';
-import { sessionContext, sessionKey, type KeyValueStore, type Session } from './session';
+import { sessionContext, type KeyValueStore, type Session } from './session';
 
 describe('product facets', () => {
   it('picks only brand-coded facet ids', () => {
@@ -154,7 +154,7 @@ describe('product facets', () => {
 
   it('both hooks answer the cached facet ids at first render (offline after one good read)', async () => {
     const session = { url: 'https://facet-hooks.example', email: 'till@example.com', token: 't', settings: {}, stock: { trackInventory: true, outOfStockThreshold: 0 } } as Session;
-    await readPublicFacets(sessionKey(session), sessionContext(session), async () => [{ id: '1', code: 'category' }, { id: '2', code: 'brand' }, { id: '4', code: 'colour' }]);
+    await readPublicFacets(storedFacetsKey(session), sessionContext(session), async () => [{ id: '1', code: 'category' }, { id: '2', code: 'brand' }, { id: '4', code: 'colour' }]);
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     try {
       const seen: Record<string, ReadonlySet<string> | null> = {};

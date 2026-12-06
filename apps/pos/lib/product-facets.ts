@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ProductTraits, SyncContext } from '@tallyui/core';
-import { defaultStore, sessionContext, sessionKey, type KeyValueStore, type Session } from './session';
+import { defaultStore, sessionContext, type KeyValueStore, type Session } from './session';
 
 // The collection-mirroring facet: Vendure's CSV import (and the dev store) put each product's collection in a `category`
 // facet; the Category pill already lists collections, so a second pill would repeat it (Front desk ruling, 2026-11-21).
@@ -29,6 +29,7 @@ export async function listPublicFacets(context: SyncContext): Promise<{ id: stri
 }
 
 // Only a successful answer goes in, so a facet the store has not said is public never counts (app#646 review, S1).
+// Memory uses the device store's key (store and channel), so it is never older than the stored list (#664).
 const publicFacetCache = new Map<string, { id: string; code: string }[]>();
 
 /** Device-store key prefix for the last good public-facet list (8.1p): ids and codes only. */
@@ -50,7 +51,7 @@ export function saveStoredFacets(key: string, items: readonly { id: string; code
   catch { return; }
 }
 
-/** The last good public-facet list in memory for this sessionKey. */
+/** The last good public-facet list in memory for this store and channel. */
 export function cachedPublicFacets(key: string): { id: string; code: string }[] | null {
   return publicFacetCache.get(key) ?? null;
 }
@@ -77,7 +78,7 @@ export async function readPublicFacets(key: string, context: SyncContext, read =
 
 /** The session's cached public facets mapped through `map`; null with no session or nothing cached. */
 function cachedFacetIds(session: Session | null, map: (items: { id: string; code: string }[]) => ReadonlySet<string>): ReadonlySet<string> | null {
-  const items = session && cachedPublicFacets(sessionKey(session)); return items ? map(items) : null;
+  const items = session && cachedPublicFacets(storedFacetsKey(session)); return items ? map(items) : null;
 }
 
 /** The facet ids that get a pill: the public ones, less the hidden codes. */
@@ -128,7 +129,7 @@ export function usePublicFacetIds(session: Session): ReadonlySet<string> | null 
   useEffect(() => {
     setIds(cachedFacetIds(session, shownFacetIds));
     let cancelled = false;
-    readPublicFacets(sessionKey(session), sessionContext(session), undefined, { key: storedFacetsKey(session) })
+    readPublicFacets(storedFacetsKey(session), sessionContext(session), undefined, { key: storedFacetsKey(session) })
       .then(items => { if (!cancelled) setIds(shownFacetIds(items)); }, () => {});
     return () => { cancelled = true; };
   }, [session]);
@@ -142,7 +143,7 @@ export function useBrandFacetIds(session: Session | null): ReadonlySet<string> |
     setIds(cachedFacetIds(session, brandFacetIds));
     if (!session) return;
     let cancelled = false;
-    readPublicFacets(sessionKey(session), sessionContext(session), undefined, { key: storedFacetsKey(session) })
+    readPublicFacets(storedFacetsKey(session), sessionContext(session), undefined, { key: storedFacetsKey(session) })
       .then(items => { if (!cancelled) setIds(brandFacetIds(items)); }, () => {});
     return () => { cancelled = true; };
   }, [session]);
