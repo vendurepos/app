@@ -2465,6 +2465,15 @@ test("the store view's cashier filter lists another till's cashiers, and keeps t
   await filter.click();
   await expect(tillThree).toBeVisible();
   await expect(localCashier).toBeVisible();
+  await expect(page.locator('[data-testid^="sales-filter-cashier-option-"]')).toHaveText(['Everyone', 'cashier@demo.vendurepos.com', 'till-2@demo.vendurepos.com', 'till-3@demo.vendurepos.com']);
+  await page.screenshot({ path: test.info().outputPath('10q-reports-filters-vendurepos.png') });
+  await filter.click();
+  const registerFilter = page.getByTestId('sales-filter-register');
+  await registerFilter.click();
+  await expect(page.getByTestId('sales-filter-register-option-all')).toHaveText('All registers');
+  await expect(page.getByRole('radio', { name: 'All', exact: true })).toHaveCount(0);
+  await registerFilter.click();
+  await filter.click();
   await tillThree.click();
   const firstRow = page.getByTestId('card-cashiers-legend-0');
   await expect(firstRow).toContainText('till-3@demo.vendurepos.com');
