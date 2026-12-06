@@ -13,6 +13,13 @@ export const PENDING_REFUND_ATTENTION_DAYS = 45;
 export const UNCERTAIN_REFUND_GRACE_MS = 3_600_000;
 /** ADR 0010 decision 7: the task and the admin mutation look for a late landing this long after the row was created, Stripe's idempotency-key lifetime (docs.stripe.com/api/idempotent_requests, read 2026-12-05). A refund command's handler pass looks at any age. */
 export const LATE_ADOPTION_WINDOW_MS = 24 * 3_600_000;
+/** ADR 0010 decision 7, "Which clock": refund.createdAt is filled by the database's now() in its session timezone and read in Node's, so it can be off by up to 14 hours (UTC+14); the task's database filter is widened by this much. */
+export const CREATED_AT_SKEW_MS = 14 * 3_600_000;
+/** ADR 0010 decision 7, "Which clock": when the plugin recorded the uncertain answer; rows from before the stamp fall back to createdAt. */
+function uncertainSince(refund: Pick<Refund, 'createdAt' | 'metadata'>): number {
+  const stamped = Date.parse(refund.metadata?.tallyUncertainAt);
+  return Number.isFinite(stamped) ? stamped : refund.createdAt.getTime();
+}
 /** ADR 0010 decision 7: a Failed uncertain admin refund that Stripe has not yet listed under its key. */
 export function isUnreachedFailed(refund: Pick<Refund, 'state' | 'metadata'>): boolean {
   return refund.state === 'Failed' && typeof refund.metadata?.tallyRefundKey === 'string' && !refund.metadata.stripeRefundId &&
@@ -54,7 +61,7 @@ export class PendingRefundReconciler {
   }
 
   private lateCandidate(refund: Refund) {
-    return isUnreachedFailed(refund) && this.now().getTime() - refund.createdAt.getTime() <= LATE_ADOPTION_WINDOW_MS;
+    return isUnreachedFailed(refund) && this.now().getTime() - uncertainSince(refund) <= LATE_ADOPTION_WINDOW_MS;
   }
 
   async reconcilePayment(ctx: RequestContext, paymentId: ID, deadlineAt = Date.now() + this.deadlineMs): Promise<ReconciledRefund[]> {
@@ -193,7 +200,7 @@ export class PendingRefundReconciler {
       let note: string | undefined;
       if (unadopted && !match) {
         const now = this.now();
-        if (now.getTime() - refund.createdAt.getTime() <= UNCERTAIN_REFUND_GRACE_MS) {
+        if (now.getTime() - uncertainSince(refund) <= UNCERTAIN_REFUND_GRACE_MS) {
           refund.metadata.tallyCheckedAt = now.toISOString();
           await refunds.save(refund);
           rows.push({ id: refund.id, state: 'Pending', checked: true, needsAttention: false });
@@ -275,7 +282,7 @@ export class PendingRefundReconciler {
     const allMethods = await this.connection.rawConnection.getRepository(PaymentMethod).find({ relations: ['channels'] });
     const methods = allMethods.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
     if (!methods.length) return { payments: 0 };
-    const createdAt = MoreThanOrEqual(new Date(this.now().getTime() - LATE_ADOPTION_WINDOW_MS));
+    const createdAt = MoreThanOrEqual(new Date(this.now().getTime() - LATE_ADOPTION_WINDOW_MS - CREATED_AT_SKEW_MS));
     const pending = (await this.connection.rawConnection.getRepository(Refund).find({
       where: [
         { state: 'Pending', payment: { method: In(methods.map(method => method.code)) } },

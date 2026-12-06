@@ -431,12 +431,18 @@ async function hungRefundPost(route: RequestContext) {
 it('a hung admin refund POST is recorded Pending with its key', { timeout: 2_000 }, async () => {
   const run = deadlineFixture(20, refundList());
   run.fetch.mockImplementationOnce(() => new Promise(() => {}));
+  const before = Date.now();
   const result = await run.refund(context('admin'));
+  const after = Date.now();
   const post = run.fetch.mock.calls[1][1];
   const key = post.headers['Idempotency-Key'];
   expect(new URLSearchParams(post.body).get('metadata[tally_refund_key]')).toBe(key);
   expect(result).toEqual({ state: 'Pending', metadata: { tallyRefundKey: key, stripeRefundStatus: 'uncertain',
+    tallyUncertainAt: expect.any(String),
     stripeRefundError: "refund_uncertain: Stripe did not answer within 20 ms; the outcome at Stripe is unknown. The POS records it from Stripe's refund list, or marks it as not reached if Stripe shows no refund with its key an hour after the request. Do not refund it again while it is pending." } });
+  const stamped = result && Date.parse(result.metadata?.tallyUncertainAt);
+  expect(stamped).toBeGreaterThanOrEqual(before);
+  expect(stamped).toBeLessThanOrEqual(after);
 });
 
 it.each(['till'])('a hung refund POST that landed is adopted on retry, exactly once (%s)', { timeout: 2_000 }, async name => {
@@ -492,6 +498,7 @@ it('createRefund records an uncertain admin refund POST as Pending', async () =>
     const result = await fixture(refundList(), answer).refund();
     expect(result).not.toHaveProperty('transactionId');
     expect(result).toMatchObject({ state: 'Pending', metadata: { tallyRefundKey: 'tally-refund-pi_A123-37-0-450',
+      tallyUncertainAt: expect.any(String),
       stripeRefundStatus: 'uncertain', stripeRefundError: expect.stringMatching(/^refund_uncertain: .*the outcome at Stripe is unknown\. The POS records it/) } });
     expect(result).toMatchObject({ metadata: { stripeRefundError: expect.not.stringContaining(secret) } });
   }

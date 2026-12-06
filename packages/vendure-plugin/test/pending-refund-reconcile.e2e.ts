@@ -1337,7 +1337,9 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     const key = handlerFake.createRefund.mock.lastCall![2];
     expect(key).toBe(`tally-refund-${pi}-${paymentId}-0-300`);
     expect(row).toMatchObject({ state: 'Pending', transactionId: '', metadata: { tallyRefundKey: key, stripeRefundStatus: 'uncertain' } });
-    const checkedAt = new Date(row.createdAt.getTime() + 30 * 60_000);
+    expect(row.metadata.tallyUncertainAt).toEqual(expect.any(String));
+    expect(Number.isFinite(Date.parse(row.metadata.tallyUncertainAt))).toBe(true);
+    const checkedAt = new Date(Date.parse(row.metadata.tallyUncertainAt) + 30 * 60_000);
     try {
       reconciler.now = () => checkedAt;
       expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id: row.id, state: 'Pending', checked: true, needsAttention: false }]);
@@ -1673,5 +1675,32 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       expect(second.metadata).not.toHaveProperty('stripeRefundId');
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('already recorded on another refund of this payment'), expect.any(String));
     } finally { warn.mockRestore(); }
+  });
+
+  it('(w5) the grace runs from tallyUncertainAt, not createdAt', async () => {
+    const { ids: [id], paymentId, orderId } = await cardPayment([{ transactionId: '', total: 500, createdAt: new Date(NOW.getTime() - 2 * 3_600_000),
+      metadata: { tallyRefundKey: 'k-w5', stripeRefundStatus: 'uncertain', tallyUncertainAt: new Date(NOW.getTime() - 30 * 60_000).toISOString() } }]);
+    expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id, state: 'Pending', checked: true, needsAttention: false }]);
+    const row = await stored(id);
+    expect(row).toMatchObject({ state: 'Pending', metadata: { tallyCheckedAt: NOW.toISOString() } });
+    expect(row.metadata.stripeRefundError).not.toEqual(expect.stringMatching(/^never_reached/));
+    expect(await notes(orderId)).toEqual([]);
+  });
+
+  it('(w6) the task adopts a late landing within 24 hours of tallyUncertainAt even when createdAt reads 30 hours old', async () => {
+    const seed = neverReached('k-w6', 500, new Date(NOW.getTime() - 30 * 3_600_000));
+    const { ids: [id], pi } = await cardPayment([{ ...seed, metadata: { ...seed.metadata, tallyUncertainAt: new Date(NOW.getTime() - 23 * 3_600_000).toISOString() } }]);
+    answerKey(pi, 're_w6', 'succeeded', 'k-w6');
+    await tallyReconcilePendingRefundsTask.options.execute({ injector: new Injector(server.app.get(ModuleRef)), scheduledContext: ctx, params: { maxPayments: 1000 } });
+    expect(await stored(id)).toMatchObject({ state: 'Settled', transactionId: 're_w6' });
+  });
+
+  it('(w7) the task leaves a never-reached row alone 25 hours after tallyUncertainAt even when createdAt reads 23 hours old', async () => {
+    const seed = neverReached('k-w7', 500, new Date(NOW.getTime() - 23 * 3_600_000));
+    const { ids: [id], pi } = await cardPayment([{ ...seed, metadata: { ...seed.metadata, tallyUncertainAt: new Date(NOW.getTime() - 25 * 3_600_000).toISOString() } }]);
+    answerKey(pi, 're_w7', 'succeeded', 'k-w7');
+    await tallyReconcilePendingRefundsTask.options.execute({ injector: new Injector(server.app.get(ModuleRef)), scheduledContext: ctx, params: { maxPayments: 1000 } });
+    expect((await stored(id)).state).toBe('Failed');
+    expect(fake.listRefunds).not.toHaveBeenCalledWith(pi);
   });
 });

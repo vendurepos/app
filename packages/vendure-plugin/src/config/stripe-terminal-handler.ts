@@ -231,6 +231,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
           if (till || !(error instanceof StripeRequestError) || !error.uncertain) throw error;
           const redacted = error.message.replaceAll(args.secretKey, '[redacted]');
           return { state: 'Pending', metadata: { ...metadata, tallyRefundKey: key, stripeRefundStatus: 'uncertain',
+            tallyUncertainAt: new Date().toISOString(),
             stripeRefundError: `refund_uncertain: ${redacted}; the outcome at Stripe is unknown. The POS records it from Stripe's refund list, or marks it as not reached if Stripe shows no refund with its key an hour after the request. Do not refund it again while it is pending.` } };
         }
         return mapRefund(refund);
