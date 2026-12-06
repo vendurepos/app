@@ -6,6 +6,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPaymentDrivers, usePaymentDrivers } from './payment-drivers';
+import { UNKNOWN_READER_ID } from './server-terminal-client';
 import type { Session } from './session';
 import { parseTenderMethods } from './tender-methods';
 import { terminalLegStore, type TerminalLegStore } from './terminal-legs';
@@ -45,15 +46,34 @@ it('p2: collects with the input method before the new leg is in the rendered sal
     amountMinor: 1250, currency: 'USD', clientPaymentId: 'leg-1' });
 });
 
-it('p3: voids a reloaded leg using its live method and the connected reader', async () => {
-  const driver = driverForMethod(drivers([{ id: 'leg-9', methodId: 'stripe-terminal' }]), method)!;
+it('p3: a reloaded leg with no record: Check sends nothing and stays held; Void cancels under UNKNOWN_READER_ID, never the connected reader', async () => {
+  const registry = drivers([{ id: 'leg-9', methodId: 'stripe-terminal' }]);
+  const driver = driverForMethod(registry, method)!;
   await driver.connect!({ id: 'tmr_Y', label: 'Front', transport: 'network' }, null);
+  expect(registry.readerKnown('leg-9')).toBe(false);
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  vi.stubGlobal('fetch', fetch);
+  const input = { legId: 'leg-9', providerRefs: { paymentIntentId: 'pi_9' }, amountMinor: 1250, currency: 'USD', transport: 'network' } as const;
+  await expect(driver.settle!(input)).rejects.toMatchObject({ code: 'payment_state_unknown' });
+  expect(fetch).not.toHaveBeenCalled();
+  fetch.mockResolvedValueOnce(Response.json({ paymentIntentId: 'pi_9', state: 'cancelled' }));
+  expect(await driver.void!(input)).toStrictEqual({ ok: true });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [url, init] = fetch.mock.calls[0];
+  expect(url).toBe(`${baseUrl}/tally/v1/terminal/cancel`);
+  expect(JSON.parse(init!.body as string)).toStrictEqual({ methodId: 'stripe-terminal', readerId: UNKNOWN_READER_ID, paymentIntentId: 'pi_9', clientPaymentId: 'leg-9' });
+  expect(init!.body).not.toContain('tmr_Y');
+});
+
+it('p4: with no reader connected, Void on a record-less leg still cancels the PaymentIntent', async () => {
+  const driver = driverForMethod(drivers([{ id: 'leg-9', methodId: 'stripe-terminal' }]), method)!;
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ paymentIntentId: 'pi_9', state: 'cancelled' }));
   vi.stubGlobal('fetch', fetch);
   expect(await driver.void!({ legId: 'leg-9', providerRefs: { paymentIntentId: 'pi_9' }, amountMinor: 1250, currency: 'USD' })).toEqual({ ok: true });
+  expect(fetch).toHaveBeenCalledTimes(1);
   const [url, init] = fetch.mock.calls[0];
   expect(url).toBe(`${baseUrl}/tally/v1/terminal/cancel`);
-  expect(JSON.parse(init!.body as string)).toStrictEqual({ methodId: 'stripe-terminal', readerId: 'tmr_Y', paymentIntentId: 'pi_9', clientPaymentId: 'leg-9' });
+  expect(JSON.parse(init!.body as string)).toStrictEqual({ methodId: 'stripe-terminal', readerId: UNKNOWN_READER_ID, paymentIntentId: 'pi_9', clientPaymentId: 'leg-9' });
 });
 
 it('uses the held leg’s reader for status after rebuilding the registry', async () => {

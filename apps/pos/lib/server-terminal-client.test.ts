@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createServerTerminalClient, SERVER_TERMINAL_TIMEOUT_MS, type ServerTerminalClientOptions } from './server-terminal-client';
+import { createServerTerminalClient, READER_UNKNOWN_NOTICE, SERVER_TERMINAL_TIMEOUT_MS, UNKNOWN_READER_ID, type ServerTerminalClientOptions } from './server-terminal-client';
 import type { KeyValueStore } from './session';
 import { terminalLegStore } from './terminal-legs';
 
@@ -7,7 +7,7 @@ const baseUrl = 'https://store.test';
 const headers = { Authorization: 'Bearer test' };
 const options: ServerTerminalClientOptions = {
   context: () => ({ connectorId: 'vendure', baseUrl, headers }), methodOf: () => 'stripe-terminal',
-  orderId: () => 'order-1', fallbackReaderId: () => undefined,
+  orderId: () => 'order-1',
 };
 const request = { clientPaymentId: 'leg-1', amountMinor: 1250, currency: 'USD', readerId: 'tmr_X' };
 const ref = { clientPaymentId: 'leg-1', paymentIntentId: 'pi_1' };
@@ -68,7 +68,7 @@ it.each([[404, 'unknown_method'], [409, 'method_unusable'], [422, 'unsupported_c
 
 it('c5: polls each split leg with its recorded method and reader (not the connected reader)', async () => {
   const methodOf = vi.fn().mockReturnValueOnce('stripe-a').mockReturnValueOnce('stripe-b');
-  const { client, fetch, sent } = setup({ methodOf, fallbackReaderId: () => 'tmr_Z' });
+  const { client, fetch, sent } = setup({ methodOf });
   for (const leg of ['A', 'B']) {
     fetch.mockResolvedValueOnce(response(200, { paymentIntentId: `pi_${leg}`, state: 'pending' }));
     await client.collect({ ...request, clientPaymentId: leg, readerId: `tmr_${leg}` });
@@ -129,17 +129,36 @@ it.each([undefined, ''])('c8: sends no collect for unknown method %s', async (me
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it.each(['status', 'cancel'] as const)('c8: sends no %s for an unknown reader', async (route) => {
-  const { client, fetch } = setup();
-  expect(await client[route](ref)).toStrictEqual({ ok: false, code: 'invalid_payload', message: 'readerId unknown for this payment' });
+it('r1: with no record, status sends nothing and refuses with the notice', async () => {
+  const { client, fetch } = setup({ legs: terminalLegStore({ url: baseUrl }, memoryStore()) });
+  expect(await client.status(ref)).toStrictEqual({ ok: false, code: 'reader_unknown', message: READER_UNKNOWN_NOTICE });
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('c9: cancels a held leg using the live method and fallback reader', async () => {
-  const { client, fetch, sent } = setup({ fallbackReaderId: () => 'tmr_Y' });
+it('r2: with no record, cancel posts the PaymentIntent cancel under UNKNOWN_READER_ID', async () => {
+  const { client, fetch, sent } = setup({ legs: terminalLegStore({ url: baseUrl }, memoryStore()) });
   fetch.mockResolvedValueOnce(response(200, { paymentIntentId: 'pi_1', state: 'cancelled' }));
-  await client.cancel(ref);
-  expect(sent(0)).toStrictEqual({ url: `${baseUrl}/tally/v1/terminal/cancel`, body: { ...ref, methodId: 'stripe-terminal', readerId: 'tmr_Y' } });
+  expect(await client.cancel(ref)).toStrictEqual({ ok: true, paymentIntentId: 'pi_1', state: 'cancelled', failureReason: null });
+  expect(sent(0)).toStrictEqual({ url: `${baseUrl}/tally/v1/terminal/cancel`, body: { ...ref, methodId: 'stripe-terminal', readerId: UNKNOWN_READER_ID } });
+  expect(UNKNOWN_READER_ID).toMatch(/^tmr_[A-Za-z0-9]{1,255}$/);
+});
+
+it('r3: with no record, a cancel that cannot reach the store rejects as unknown', async () => {
+  const { client, fetch } = setup({ legs: terminalLegStore({ url: baseUrl }, memoryStore()) });
+  fetch.mockRejectedValueOnce(new Error('offline'));
+  await expect(client.cancel(ref)).rejects.toThrow(/cancel/);
+});
+
+it('r4: readerKnown remembers the collected leg and recognizes its record after reload', async () => {
+  const legs = terminalLegStore({ url: baseUrl }, memoryStore());
+  const { client, fetch } = setup({ legs });
+  expect(client.readerKnown(ref.clientPaymentId)).toBe(false);
+  fetch.mockResolvedValueOnce(response(200, authorized));
+  await client.collect(request);
+  expect(client.readerKnown(ref.clientPaymentId)).toBe(true);
+  const reloaded = setup({ legs }).client;
+  expect(reloaded.readerKnown(ref.clientPaymentId)).toBe(true);
+  expect(reloaded.readerKnown('other')).toBe(false);
 });
 
 it.each([undefined, 'order with spaces', 'x'.repeat(129)])('c10: uses the leg id when the order id is absent or invalid: %s', async (orderId) => {
@@ -154,14 +173,14 @@ function memoryStore(): KeyValueStore {
   return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
 }
 
-it.each([undefined, 'tmr_Y'])('t1: uses the collected reader and method after reload with fallback %s', async fallback => {
+it('t1: uses the collected reader and method after reload', async () => {
   const store = memoryStore();
   const first = setup({ legs: terminalLegStore({ url: baseUrl }, store) });
   first.fetch.mockResolvedValueOnce(response(200, authorized));
   await first.client.collect(request);
   const legs = terminalLegStore({ url: baseUrl }, store);
   const load = vi.spyOn(legs, 'load');
-  const { client, fetch, sent } = setup({ legs, methodOf: () => undefined, fallbackReaderId: () => fallback });
+  const { client, fetch, sent } = setup({ legs, methodOf: () => undefined });
   for (const [index, route] of (['status', 'cancel'] as const).entries()) {
     fetch.mockResolvedValueOnce(response(200, authorized));
     await client[route](ref);
@@ -173,7 +192,7 @@ it.each([undefined, 'tmr_Y'])('t1: uses the collected reader and method after re
 it('t2: prefers the recorded method and sends nothing if neither source knows it', async () => {
   const legs = terminalLegStore({ url: baseUrl }, memoryStore());
   legs.save(ref.clientPaymentId, { methodId: 'recorded', readerId: 'tmr_X' });
-  const { client, fetch, sent } = setup({ legs, methodOf: id => id === ref.clientPaymentId ? 'live' : undefined, fallbackReaderId: () => 'tmr_Y' });
+  const { client, fetch, sent } = setup({ legs, methodOf: id => id === ref.clientPaymentId ? 'live' : undefined });
   fetch.mockResolvedValueOnce(response(200, authorized));
   await client.status(ref);
   expect(sent(0).body.methodId).toBe('recorded');
