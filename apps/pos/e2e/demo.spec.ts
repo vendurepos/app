@@ -40,6 +40,7 @@ declare global {
 // lib/demo/fetch.ts's DEMO_STORE_ORIGIN, copied because fetch.ts imports a value from @tallyui/core, which Playwright's CommonJS loader cannot require.
 const DEMO_STORE_ORIGIN = 'https://demo-store.vendurepos.invalid';
 const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
+const DEMO_REPORT_VERSION_KEY = 'vendurepos.demo.report_version';
 
 // The demo build (VA9), run by pnpm e2e:demo (scripts/e2e-demo.sh) against the demo export on :8098, with no Vendure
 // store running: the simulated store answers in the page (lib/demo/install.ts).
@@ -2372,6 +2373,50 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('detail-panel-table')).not.toContainText('€8.00');
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
+});
+
+// The demo answers v5, which shows every card. The v4 switch is the only browser path
+// to a hidden store card, so we can check that its open panel stays closed (#654).
+test('a store card the report hides closes its open panel, and it stays closed (#654)', async ({ page }) => {
+  await page.addInitScript(key => localStorage.setItem(key, '4'), DEMO_REPORT_VERSION_KEY);
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  await expectBalanceAsEntry(page, '€9.52');
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+  await expect.poll(async () => (await demoState(page))?.orders.length).toBe(4);
+  await page.getByTestId('reports-open').click();
+  await expect(page.getByTestId('reports-panel')).toBeVisible();
+
+  await expect(page.getByTestId('card-categories')).toContainText('€9.52');
+  await expect(page.getByTestId('card-brands')).toHaveCount(0);
+  await expect(page.getByTestId('card-cashiers')).toHaveCount(0);
+
+  await page.context().setOffline(true);
+  await expect(page.getByTestId('reports-till-only')).toHaveText('This till only, offline');
+  await expect(page.getByTestId('card-brands-legend-0')).toContainText('Tally');
+  await page.getByTestId('card-brands-open').click();
+  await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
+  await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
+
+  await page.context().setOffline(false);
+  await expect(page.getByTestId('reports-till-only')).toHaveCount(0);
+  await expect(page.getByTestId('card-categories')).toContainText('€9.52');
+  await expect(page.getByTestId('card-brands')).toHaveCount(0);
+  await expect(page.getByTestId('detail-panel')).toHaveCount(0);
+
+  await page.context().setOffline(true);
+  await expect(page.getByTestId('reports-till-only')).toBeVisible();
+  await expect(page.getByTestId('card-brands-legend-0')).toContainText('Tally');
+  await expect(page.getByTestId('detail-panel')).toHaveCount(0);
+  await page.context().setOffline(false);
 });
 
 test("Reports' Categories card names the till's categories", async ({ page }) => {

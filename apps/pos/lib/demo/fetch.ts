@@ -35,6 +35,7 @@
  * GET /tally/v1/reports/sales/v5 — apps/pos/lib/sales-report.ts via lib/use-store-sales.ts.
  */
 import { COMMANDS_PATH } from '@tallyui/core';
+import type { SalesReportV4 } from '../sales-report';
 import { DEMO_FACETS } from './facets';
 import { DEMO_ORDER_HISTORY } from './order-notes';
 import { DEMO_CATEGORIES, DEMO_CHANNEL, DEMO_COLLECTION_IMAGES, DEMO_RATES, DemoStore, demoCustomerUser, type DemoStorage } from './store';
@@ -69,6 +70,8 @@ function demoCustomerFields(customer: { emailAddress: string }): { taxId: string
 export const DEMO_TILL_ROLE_KEY = 'vendurepos.demo.till_role';
 // e2e only: an account without TallyPosSell or ReadOrder, which the sales report refuses with 403.
 export const DEMO_REPORT_FORBIDDEN_KEY = 'vendurepos.demo.report_forbidden';
+// e2e only: '4' answers the sales report as a v4 plugin does (the v5 route 404, no cashiers or brands), so the store view hides those cards (#654).
+export const DEMO_REPORT_VERSION_KEY = 'vendurepos.demo.report_version';
 // e2e only: the collections read refused with 403, so the category tiles keep no image (CHECKLIST 1.5b).
 export const DEMO_COLLECTIONS_REFUSED_KEY = 'vendurepos.demo.collections_refused';
 // e2e only: the Gifts collection (cat5) answers as private (CHECKLIST 1.5c).
@@ -76,6 +79,7 @@ export const DEMO_PRIVATE_COLLECTION_KEY = 'vendurepos.demo.private_collection';
 export const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
 // The plugin's v5 sales report route (reports.controller.ts).
 const SALES_REPORT_PATH = '/tally/v1/reports/sales/v5';
+const SALES_REPORT_V4_PATH = '/tally/v1/reports/sales/v4';
 // Vendure's Admin GraphQL route.
 const ADMIN_PATH = '/admin-api';
 // The plugin's capability discovery route.
@@ -184,12 +188,16 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
       if (!order.customFields.tallyClientOrderId) return reply({ code: 'not_till_order', message: 'Not a till sale' }, undefined, 409);
       return reply({ queued: true, emailAddress }, undefined, 202);
     }
-    if (route === SALES_REPORT_PATH) {
+    const reportV4 = storage.getItem(DEMO_REPORT_VERSION_KEY) === '4';
+    if (route === (reportV4 ? SALES_REPORT_V4_PATH : SALES_REPORT_PATH)) {
       if (storage.getItem(DEMO_REPORT_FORBIDDEN_KEY) === '1') return reply({ code: 'forbidden', message: 'Requires TallyPosSell and ReadOrder' }, undefined, 403);
       const from = search.get('from'), to = search.get('to');
       if (!from || !to) return reply({ code: 'invalid_query', message: 'Expected from and to' }, undefined, 400);
-      return reply(store.salesReport({ from, to, timezone: search.get('timezone') ?? 'UTC',
-        registerId: search.get('registerId') ?? undefined, cashierId: search.get('cashierId') ?? undefined }));
+      const report = store.salesReport({ from, to, timezone: search.get('timezone') ?? 'UTC',
+        registerId: search.get('registerId') ?? undefined, cashierId: search.get('cashierId') ?? undefined });
+      if (!reportV4) return reply(report);
+      const { cashiers: _cashiers, brands: _brands, ...rest } = report;
+      return reply({ ...rest, version: 4 } satisfies SalesReportV4);
     }
     if (route !== ADMIN_PATH) return reply({ statusCode: NOT_FOUND, message: `Cannot ${request.method} ${route}`, error: 'Not Found' }, undefined, NOT_FOUND);
     const { query, variables = {}, operationName } = await request.json();
