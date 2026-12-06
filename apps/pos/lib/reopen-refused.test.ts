@@ -1,10 +1,26 @@
-import { PAYMENT_IN_MOTION, REGISTER_CLOSING, ReopenRefusedOrderError, SALE_IN_TENDER, SALE_PARTLY_PAID, SALE_SAVING, type PosOrder } from '@tallyui/pos';
+import { createOrderBuilder, REOPEN_LINE_UNAVAILABLE, REOPEN_LINE_UNAVAILABLE_DISCARD, REOPEN_LINE_UNAVAILABLE_CANCEL,
+  PAYMENT_IN_MOTION, REGISTER_CLOSING, ReopenRefusedOrderError, SALE_IN_TENDER, SALE_PARTLY_PAID, SALE_SAVING, type PosOrder } from '@tallyui/pos';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  openSaleRefusalText,
+  goneLineText, openSaleRefusalText,
   canReopen, reopenRefusedText, REOPEN_ALREADY_OPEN_TEXT, REOPEN_CHANGED_TEXT, REOPEN_COUPON_TEXT, REOPEN_FAILED_TEXT,
-  REOPEN_NOT_FOUND_TEXT, REOPEN_REPLACED_TEXT, REOPEN_SESSION_CLOSED_TEXT, taxClassLookup,
+  REOPEN_NOT_FOUND_TEXT, REOPEN_PAID_BACK_TEXT, REOPEN_REPLACED_TEXT, REOPEN_SESSION_CLOSED_TEXT, taxClassLookup, variantGoneLookup,
 } from './reopen-refused';
+
+describe('goneLineText', () => {
+  const taxContext = { getTaxRatePpm: () => 190_000, pricesIncludeTax: false };
+  it.each([
+    { row: 'one unavailable line', mugUnavailable: false, paid: false, expected: REOPEN_LINE_UNAVAILABLE },
+    { row: 'every line unavailable', mugUnavailable: true, paid: false, expected: REOPEN_LINE_UNAVAILABLE_DISCARD },
+    { row: 'one unavailable line with a new cash payment', mugUnavailable: false, paid: true, expected: REOPEN_LINE_UNAVAILABLE_CANCEL },
+  ])('uses the note for $row', ({ mugUnavailable, paid, expected }) => {
+    const builder = createOrderBuilder({ currency: 'EUR', taxContext, reopenedFor: 'unknown_variant' });
+    builder.addLine({ productId: 'tee', variantId: '21', name: 'Tee', unitPrice: { amount: 1200, currency: 'EUR' }, unavailable: true });
+    builder.addLine({ productId: 'mug', variantId: '11', name: 'Mug', unitPrice: { amount: 800, currency: 'EUR' }, ...(mugUnavailable && { unavailable: true }) });
+    if (paid) builder.addPayment({ method: 'cash', amountMinor: 100, tenderedMinor: 100 });
+    expect(goneLineText(builder.getSnapshot())).toBe(expected);
+  });
+});
 
 describe('openSaleRefusalText', () => {
   it.each([SALE_SAVING, REGISTER_CLOSING, SALE_PARTLY_PAID, PAYMENT_IN_MOTION, SALE_IN_TENDER])('explains that the sale is parked for %s', refusal => {
@@ -41,6 +57,7 @@ describe('reopenRefusedText', () => {
     ['already_replaced', REOPEN_REPLACED_TEXT],
     ['carried_draft_exists', REOPEN_ALREADY_OPEN_TEXT],
     ['coupon_carry_inexact', REOPEN_COUPON_TEXT],
+    ['paid_back', REOPEN_PAID_BACK_TEXT],
     ['not_found', REOPEN_NOT_FOUND_TEXT],
     ['store_order', REOPEN_CHANGED_TEXT],
     ['not_rejected', REOPEN_CHANGED_TEXT],
@@ -72,5 +89,17 @@ describe('taxClassLookup', () => {
   });
   it('returns undefined without a tax class trait', () => {
     expect(taxClassLookup(products, undefined)('mug')).toBeUndefined();
+  });
+});
+
+describe('variantGoneLookup', () => {
+  const products = [{ id: 'mug', variants: [{ id: '11', enabled: true }, { id: '12', enabled: false }] },
+    { id: 'old', enabled: false, variants: [{ id: '21', enabled: true }] }];
+  it.each([
+    ['mug', '11', false], ['mug', '12', true], ['mug', '13', true],
+    ['old', '21', true], ['gone', '31', true], ['mug', undefined, false],
+  ] as const)('checks %s / %s only after sync', (productId, variantId, gone) => {
+    expect(variantGoneLookup(products, true)(productId, variantId)).toBe(gone);
+    expect(variantGoneLookup(products, false)(productId, variantId)).toBe(false);
   });
 });

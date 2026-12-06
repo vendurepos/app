@@ -1,6 +1,8 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import type { AnyCommandEnvelope, OrderCreateEnvelope, OrderCreatePayload } from '@tallyui/core';
+import { lineAction } from './cart-line';
 import { checkout, takePayment, typeAmount } from './checkout';
-import { openRegister } from './register';
+import { openAllProducts, openRegister } from './register';
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 const CHANNEL_TOKEN = 'vendurepos-dev-pos';
@@ -208,4 +210,114 @@ test('r5: after a reopen refused mid-tender, resuming it from Parked clears the 
   await checkout(page);
   await expect(tender.locator('[data-testid^="tender-leg-"]:not([data-testid$="-status"]):not([data-testid$="-void"]):not([data-testid$="-time"])')).toHaveCount(1);
   await expect(error).toHaveCount(0);
+});
+
+test('r6: a sale the store refused for a gone variant, paid by a listed card, is reopened, the gone line removed and its money owed back on the card', async ({ page }) => {
+  test.setTimeout(4 * 60_000);
+  await page.route('**/tally/v1/info', async route => {
+    const response = await route.fetch();
+    const info = await response.json();
+    info.paymentMethods = [
+      { code: 'cash', name: 'Cash', kind: 'cash' }, { code: 'card-terminal', name: 'Card terminal', kind: 'card' },
+    ];
+    await route.fulfill({ response, json: info });
+  });
+  const sent: OrderCreatePayload[] = [];
+  await page.route('**/tally/v1/commands', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const commands: AnyCommandEnvelope[] = route.request().postDataJSON().commands;
+    const sales = commands.filter((command): command is OrderCreateEnvelope => command.type === 'order.create');
+    if (!sales.length) return route.continue();
+    const first = sent.length === 0;
+    sent.push(...sales.map(sale => sale.payload));
+    if (!first) return route.abort();
+    await route.fulfill({ status: 200, json: { results: [{ id: sales[0].id, status: 'rejected',
+      error: { code: 'unknown_variant', message: 'Variant TOTE is missing or disabled' } }] } });
+  });
+
+  await page.goto('/');
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(USERNAME);
+  await page.getByTestId('sign-in-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  await openRegister(page);
+  const mug = page.getByTestId('product-tile-Tally Fixture Mug');
+  const tote = page.getByTestId('product-tile-Tote Bag');
+  await mug.click();
+  await tote.click();
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('cart-line-TOTE')).toBeVisible();
+  await checkout(page);
+  await page.getByTestId('tender-method-card-terminal').click();
+  await takePayment(page);
+  await page.getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt).toBeVisible();
+  const minor = (text: string) => Math.round(Number(text.replace('€', '').replace(/,/g, '').trim()) * 100);
+  const total = receipt.getByTestId('receipt-total');
+  const originalTotal = minor(await total.innerText());
+  await expect.poll(() => sent.length).toBe(1);
+  const orderId = sent[0].clientOrderId;
+  const mugVariantId = sent[0].lines.find(line => line.title === 'Tally Fixture Mug')?.variantId;
+  expect(mugVariantId).toBeTruthy();
+  await page.getByTestId('new-sale').click();
+
+  await page.route('**/admin-api', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    type Variant = { sku?: string };
+    const products = body.data?.products;
+    if (products?.items) {
+      products.items = products.items.filter((product: { slug?: string; variants?: Variant[] }) =>
+        product.slug !== 'tote-bag' && !product.variants?.some(variant => variant.sku === 'TOTE'));
+      for (const product of products.items) {
+        if (product.variants) product.variants = product.variants.filter((variant: Variant) => variant.sku !== 'TOTE');
+      }
+      products.totalItems = products.items.length;
+    }
+    const variants = body.data?.productVariants;
+    if (variants?.items) {
+      variants.items = variants.items.filter((variant: Variant) => variant.sku !== 'TOTE');
+      variants.totalItems = variants.items.length;
+    }
+    await route.fulfill({ response, json: body });
+  });
+  const health = page.getByTestId('store-health-open');
+  await health.click();
+  await page.getByTestId('store-health-redownload').click();
+  await page.getByTestId('store-health-redownload-yes').click();
+  await expect(page.getByTestId('store-health-redownload-confirm')).toHaveCount(0);
+  await expect(page.getByTestId('store-health-redownload')).toHaveText('Clear & re-download');
+  await health.click();
+  await openAllProducts(page);
+  await expect(mug).toBeVisible();
+  await expect(tote).toHaveCount(0);
+
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  await page.getByTestId('orders-panel').getByTestId(`order-${orderId}-reopen`).click();
+  const unavailable = cart.locator('[data-testid^="cart-line-"][data-testid$="-unavailable"]');
+  await expect(unavailable).toHaveCount(1);
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await lineAction(page, 'TOTE', 'remove');
+  await expect(unavailable).toHaveCount(0);
+  await expect(cart.getByTestId('cart-line-TOTE')).toHaveCount(0);
+  await expect(page.getByTestId('open-sale-error')).toHaveCount(0);
+  await checkout(page);
+  await page.getByTestId('tender-complete').click();
+  const paidBack = receipt.getByTestId('receipt-paid-back-0');
+  await expect(paidBack).toBeVisible();
+  await expect(paidBack.locator('..')).toContainText('Refund owed to Card terminal');
+  const newTotal = minor(await total.innerText());
+  const amountOwed = minor(await paidBack.innerText());
+  expect(amountOwed).toBeGreaterThan(0);
+  expect(amountOwed).toBe(originalTotal - newTotal);
+
+  await expect.poll(() => sent.length).toBeGreaterThanOrEqual(2);
+  expect(sent[1].clientOrderId).not.toBe(orderId);
+  expect(sent[1].lines).toMatchObject([{ variantId: mugVariantId }]);
+  expect(sent[1].payments).toMatchObject([{ amountMinor: newTotal }]);
 });

@@ -10,6 +10,7 @@ import { lineActionIds } from './cart-line-actions';
 import { cartShowsPrice } from './cart-price-column';
 import { cartTotals } from './cart-totals';
 import { OrderDetailsSheet } from './order-details-sheet';
+import { goneLineText } from './reopen-refused';
 import { SaleBill } from './sale-receipt';
 import { MIN_ORDER_CREATE_CHARGES, MIN_ORDER_CREATE_NOTE } from './use-sale-settings';
 import { loadQuickDiscounts } from './quick-discounts-setting';
@@ -198,6 +199,9 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
             priceSlot={!locked && canEditPrice ? <LinePopover kind="price" lineName={line.name} currency={order.currency} value={line.unitPriceMinor}
               regularValue={line.regularUnitPriceMinor} quickDiscounts={quickDiscounts} textClassName="text-right text-muted-foreground"
               onApply={(minor) => sale.setUnitPrice(line.id, minor)} /> : undefined} />
+          {line.unavailable ? (
+            <Text testID={`cart-line-${line.id}-unavailable`} className="px-3 pb-2 text-sm text-destructive">{goneLineText(order)}</Text>
+          ) : null}
           {line.discounts.length ? (
             <View testID={`line-discounts-${line.sku || line.id}`} className="pb-2" pointerEvents={locked ? 'none' : undefined}>
               <DiscountChips discounts={line.discounts} amounts={display(line.id).discounts} currency={order.currency}

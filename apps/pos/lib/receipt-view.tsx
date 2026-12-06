@@ -57,6 +57,10 @@ export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscount
           testID={`${testID}-payment-${payment.method}`} />
       ))}
       <MoneyRow label="Change" amount={money(receipt.changeDueMinor)} testID={`${testID}-change`} strong />
+      {receipt.paidBack?.map((entry, index) => (
+        <MoneyRow key={index} label={entry.kind === 'cash_returned' ? 'Cash returned' : `Refund owed to ${entry.methodTitle ?? 'this payment method'}`}
+          amount={money(entry.amountMinor)} testID={`${testID}-paid-back-${index}`} />
+      ))}
       </>}
       {actions && (
       <HStack dataSet={{ print: 'hide' }} space="sm" className="mt-2">

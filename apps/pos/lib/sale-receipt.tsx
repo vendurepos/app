@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { Button, discountLabel, orderReference, Text, VStack } from '@tallyui/components';
-import type { ServerCapabilities, SyncContext } from '@tallyui/core';
+import type { PaymentMethodDescriptor, ServerCapabilities, SyncContext } from '@tallyui/core';
 import { buildReceiptData, CurrencyProvider, type PosOrder, type useSale } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { loadAutoPrint } from './auto-print-setting';
@@ -13,14 +13,15 @@ import { printFailedAfterClose, useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
 
 /**
- * The completed sale's receipt, from the order as finalized and stored; New sale starts the next one.
+ * The completed sale's receipt, with paid-back money from the stored order; New sale starts the next one.
  * `onPrintFailedAfterClose` hears of a direct print (auto or Print receipt) that failed once this receipt had gone;
  * while it shows, its own status line says so. Email receipt shows once the store has the order (its code is in `orders`).
  * A server-captured card payment holds printing and email until the store confirms capture.
  * onConfirmed hears when the showing receipt's hold is 'print', after its auto-print.
  */
-export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFailedAfterClose, onConfirmed, orders, capabilities, context }: {
+export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMethods, onPrintFailedAfterClose, onConfirmed, orders, capabilities, context }: {
   sale: ReturnType<typeof useSale>; store: string; cashier: string; registerId: string; till?: boolean;
+  paymentMethods?: readonly PaymentMethodDescriptor[];
   onPrintFailedAfterClose?(text: string): void;
   onConfirmed?(orderId: string): void;
   orders?: RxCollection<PosOrder> | null; capabilities?: ServerCapabilities; context?: SyncContext;
@@ -39,7 +40,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, onPrintFai
   const actions = receiptActions(hold);
   const email = useReceiptEmailToggle();
   const receipt = useMemo(() => stage.kind === 'receipt'
-    ? buildReceiptData(stage.order, { storeName: store, cashier, register: registerId }) : null, [stage, store, cashier, registerId]);
+    ? buildReceiptData(stage.order, { storeName: store, cashier, register: registerId, paymentMethods }, stage.posOrder) : null, [stage, store, cashier, registerId, paymentMethods]);
   const { printer, busy, status, print: printDirect } = useReceiptPrinter();
   // Only a direct print fails; the till's notice offers Orders, not the dialog button that went with the receipt.
   const afterPrint = useCallback((failure: string | null, name: string) => {
