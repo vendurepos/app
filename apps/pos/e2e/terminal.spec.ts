@@ -1,11 +1,13 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { RECEIPT_NOT_PAID_NOTICE, RECEIPT_WAIT_NOTICE } from '../lib/receipt-hold';
+import { UNKNOWN_READER_ID } from '../lib/server-terminal-client';
+import { SESSION_KEY, sessionContext } from '../lib/session';
 import { checkout, expectBalanceAsEntry, takePayment } from './checkout';
 import { openRegister } from './register';
 import { channel, cleanup, currency, deleteGoneReader, goneLabel, intent, intents, label, live, ordersFor, present, readerId, registerGoneReader, setup, store, stripe } from './stripe';
 
 type Command = { id: string; type: string; payload: { totalMinor: number; payments: { method: string; methodId?: string; amountMinor: number; reference?: string }[] } };
-type Collect = { pi: string; leg: string };
+type Collect = { pi: string; leg: string; methodId: string };
 const timeout = 30_000;
 const card = { method: 'external', methodId: 'stripe-terminal' };
 const settledCard = { state: 'Settled', method: 'stripe-terminal' };
@@ -126,7 +128,8 @@ describe('live Stripe Terminal at the till', () => {
       if (typeof body.paymentIntentId !== 'string') return;
       intents.add(body.paymentIntentId);
       if (response.url().endsWith('/collect') && response.ok() && body.state === 'pending') {
-        collects.push({ pi: body.paymentIntentId, leg: request.postDataJSON().clientPaymentId });
+        const { clientPaymentId, methodId } = request.postDataJSON();
+        collects.push({ pi: body.paymentIntentId, leg: clientPaymentId, methodId });
       }
     });
     page.on('request', request => {
@@ -310,5 +313,30 @@ describe('live Stripe Terminal at the till', () => {
     await expect(row).toHaveAttribute('aria-checked', 'true');
     await expect(row.getByTestId(`card-reader-choice-${readerId}-status`)).toHaveText('Online');
     await page.screenshot({ path: test.info().outputPath('11-settings-card-readers-vendurepos.png') });
+  });
+
+  test("c10 the store cancels a held leg's PaymentIntent under UNKNOWN_READER_ID; the till's Void then reopens the sale for cash", async ({ page, request }) => {
+    const total = await sale(page), { pi, leg, methodId } = await collect(page);
+    const heldVoid = page.getByTestId(`tender-leg-${leg}-held-void`);
+    await page.route('**/tally/v1/terminal/**', route => route.abort());
+    await expect(heldVoid).toBeVisible({ timeout });
+    await page.unroute('**/tally/v1/terminal/**');
+    const session = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), SESSION_KEY);
+    const { baseUrl, headers } = sessionContext(session);
+    const response = await request.post(`${baseUrl}/tally/v1/terminal/cancel`, {
+      headers: { ...headers, 'content-type': 'application/json' },
+      data: { methodId, readerId: UNKNOWN_READER_ID, paymentIntentId: pi, clientPaymentId: leg },
+    });
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toStrictEqual({ paymentIntentId: pi, state: 'cancelled' });
+    expect((await intent(pi)).status).toBe('canceled');
+
+    await heldVoid.click();
+    await expect(page.getByTestId('tender-take')).toBeEnabled();
+    await page.getByTestId('tender-method-cash').click();
+    await takePayment(page);
+    const payload = await complete(page);
+    expect(payload.payments).toMatchObject([{ method: 'cash', amountMinor: minor(total) }]);
+    expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
   });
 });
