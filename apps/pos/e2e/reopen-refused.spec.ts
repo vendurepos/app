@@ -433,7 +433,8 @@ for (const [id, method] of [['r7', 'cash'], ['r8', 'card-terminal']] as const) {
       await expect(toast).toContainText(`Refund ${total} on the Card terminal terminal now.`);
       await page.waitForTimeout(5_000);
       await expect(toast).toBeVisible();
-      await toast.getByRole('button').click();
+      // TallyUI 6.17.0's ToastClose has no button role on web; its accessible name is Close.
+      await toast.getByLabel('Close').click();
       await expect(toast).toHaveCount(0);
     }
     await expect(cart).toBeVisible();
