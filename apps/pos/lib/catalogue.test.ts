@@ -6,10 +6,15 @@ import { Subject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { Session } from './session';
 
+vi.mock('@tallyui/connector-vendure', async (importActual) => {
+  const actual = await importActual<typeof import('@tallyui/connector-vendure')>();
+  return { ...actual, createVendureConnector: vi.fn(actual.createVendureConnector) };
+});
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
 vi.mock('react', async (importActual) => ({
   ...await importActual<typeof import('react')>(),
   useEffect: vi.fn(), useMemo: vi.fn((create) => create()), useState: vi.fn(),
+  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 vi.mock('@tallyui/database', async (importActual) => {
   const actual = await importActual<typeof import('@tallyui/database')>();
@@ -89,6 +94,34 @@ it('keeps the original database name when no barcode field is set', async () => 
   for (const char of 'https://shop.example.com\npos') hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193);
   expect(databaseName({ url: 'https://shop.example.com', channelToken: 'pos' }))
     .toBe(`vendurepos_${(hash >>> 0).toString(16).padStart(8, '0')}`);
+});
+
+it('keys the database on non-empty search field selections, not their order', async () => {
+  const { databaseName } = await import('./catalogue');
+  const { NO_SEARCH_FIELDS } = await import('./search-fields');
+  const original = databaseName(session);
+  expect(databaseName({ ...session, searchFields: undefined })).toBe(original);
+  expect(databaseName({ ...session, searchFields: NO_SEARCH_FIELDS })).toBe(original);
+  expect(databaseName({ ...session, searchFields: { product: ['material'], variant: [] } })).not.toBe(original);
+  expect(databaseName({ ...session, searchFields: { product: ['material', 'style'], variant: ['size', 'code'] } }))
+    .toBe(databaseName({ ...session, searchFields: { product: ['style', 'material'], variant: ['code', 'size'] } }));
+});
+
+it('only passes customFields to the connector when fields are configured', async () => {
+  const { catalogueConnector } = await import('./catalogue');
+  const { createVendureConnector } = await import('@tallyui/connector-vendure');
+  const fields = { product: ['material'], variant: ['supplierCode'] };
+  catalogueConnector(session);
+  expect(vi.mocked(createVendureConnector).mock.calls[0][0]).not.toHaveProperty('customFields');
+  catalogueConnector(session, fields);
+  expect(createVendureConnector).toHaveBeenLastCalledWith(expect.objectContaining({ customFields: fields }));
+});
+
+it('rejects invalid field names before constructing a connector', async () => {
+  const { catalogueConnector } = await import('./catalogue');
+  const { createVendureConnector } = await import('@tallyui/connector-vendure');
+  expect(() => catalogueConnector(session, { product: ['__typename'], variant: [] })).toThrow('Invalid search field names');
+  expect(createVendureConnector).not.toHaveBeenCalled();
 });
 
 afterEach(async () => {

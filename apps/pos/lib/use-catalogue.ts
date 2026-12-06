@@ -5,6 +5,7 @@ import type { RxCollection } from 'rxdb';
 import type { Subscription } from 'rxjs';
 import { catalogueConnector, removeCatalogueDatabaseWithin, startCatalogueSync, stopCatalogueSync } from './catalogue';
 import { sessionKey, type Session } from './session';
+import { searchFieldsText, useSearchFields } from './search-fields';
 import { catalogueStatus, INITIAL_CATALOGUE_STATUS, type CatalogueError, type CatalogueEvent, type CatalogueRefusal } from './catalogue-status';
 
 // One connector per store session (TallyUI #307): a shared instance would share its reconcile feeds across stores.
@@ -13,14 +14,16 @@ export function useCatalogueConnector(session: Session): TallyConnector;
 export function useCatalogueConnector(session: Session | null): TallyConnector | null;
 export function useCatalogueConnector(session: Session | null): TallyConnector | null {
   const key = session ? sessionKey(session) : null;
-  return useMemo(() => session ? catalogueConnector(session) : null,
+  const searchFields = useSearchFields(session);
+  return useMemo(() => session ? catalogueConnector(session, searchFields) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key]);
+    [key, searchFields]);
 }
 
 export function useCatalogue(session: Session): {
   connector: TallyConnector;
   products: any[];
+  searchText: ReturnType<typeof searchFieldsText>;
   productsCollection: RxCollection | null;
   lastSyncedAt: Date | null;
   error: string | null;
@@ -31,6 +34,8 @@ export function useCatalogue(session: Session): {
   redownload(): Promise<'removed' | 'timed_out' | 'failed'>;
 } {
   const connector = useCatalogueConnector(session);
+  const searchFields = useSearchFields(session);
+  const searchText = useMemo(() => searchFieldsText(searchFields), [searchFields]);
   const [products, setProducts] = useState<any[]>([]);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [error, setError] = useState<CatalogueError | null>(null);
@@ -55,7 +60,7 @@ export function useCatalogue(session: Session): {
       if (step.synced || event.type === 'start-failed') setRedownloading(false);
       if (step.error !== undefined) setError(step.error);
     }
-    void startCatalogueSync(session, connector).then(({ db, replication, stockLevels, health }) => {
+    void startCatalogueSync(session, connector, searchFields).then(({ db, replication, stockLevels, health }) => {
       if (cancelled) return;
       setProductsCollection(db.products);
       subscriptions.push(db.products.find().$.subscribe((docs) => {
@@ -92,7 +97,7 @@ export function useCatalogue(session: Session): {
       // Queued behind any pending start so its replication is stopped too.
       void stopCatalogueSync().catch((error) => console.warn('Failed to stop catalogue sync', error));
     };
-  }, [session, connector, generation]);
+  }, [session, connector, generation, searchFields]);
 
   // Store health's Clear & re-download: the reset clears only the catalogue database, never the orders database.
   async function redownload(): Promise<'removed' | 'timed_out' | 'failed'> {
@@ -107,5 +112,5 @@ export function useCatalogue(session: Session): {
     return result;
   }
 
-  return { connector, products: overlaidProducts, productsCollection, lastSyncedAt, error: error?.text ?? null, refusal: error?.refusal ?? null, stockOverlay, stockOverlayAsOf, redownloading, redownload };
+  return { connector, products: overlaidProducts, searchText, productsCollection, lastSyncedAt, error: error?.text ?? null, refusal: error?.refusal ?? null, stockOverlay, stockOverlayAsOf, redownloading, redownload };
 }

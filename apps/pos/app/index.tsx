@@ -473,7 +473,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, actor, deviceId: registerId, sessions: registerStore?.sessions ?? null })}
           onOpenRegister={() => setRegisterOpen(true)} />} /> : null}
       {customersOpen ? <CustomersPanel session={session} timezone={TIMEZONE} onOpenOrder={row => { setCustomersOpen(false); setOrdersOpen(true); setOpenOrder(row); }} /> : null}
-      {productsOpen ? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} /> : null}
+      {productsOpen ? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} searchText={catalogue.searchText} /> : null}
       {healthOpen ? <StoreHealthPanel
         session={session}
         attention={attentionRows(outbox.recent, outbox.state.stuck, connector.discountsAreTaxedRows === true, refunds)}
@@ -899,6 +899,7 @@ function Sale({
           termPills={facetPills.termPills}
           loading={!lastSyncedAt && !error}
           products={products}
+          searchText={catalogue.searchText}
           searchDebounceMs={SEARCH_DEBOUNCE_MS}
           onResultsChange={setShownCount}
           // Show each collection's featured image (1.5b) and leave private collections out once the read lands (1.5c).

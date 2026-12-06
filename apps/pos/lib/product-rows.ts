@@ -33,8 +33,8 @@ export const STOCK_STATUS_LABELS: Record<StockStatus, string> = {
 };
 
 /** One row per variant in catalogue order, filtered by the till's own search; an exact SKU or barcode keeps that variant alone. */
-export function productRows<Doc>(products: Doc[], term: string, traits: ProductTraits<Doc>, currency: string, outOfStockThreshold: number): ProductRow[] {
-  const entries = catalogueEntries(searchProducts(products, term, traits), traits, { currency });
+export function productRows<Doc>(products: Doc[], term: string, traits: ProductTraits<Doc>, currency: string, outOfStockThreshold: number, searchText?: (doc: Doc) => ReadonlyArray<string | number | null | undefined>): ProductRow[] {
+  const entries = catalogueEntries(searchProducts(products, term, traits, searchText), traits, { currency });
   const code = term.trim().toLowerCase();
   const exact = code ? entries.filter(({ variant }) => variant.sku?.toLowerCase() === code || variant.barcode?.toLowerCase() === code) : [];
   // Once per product, from all its live variants (not only those the search or filters leave), as v2.
