@@ -282,7 +282,10 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
       case 'StoreSettingsTaxRates': data = { taxRates: { items: DEMO_RATES.filter(rate => rate.zoneId === variables.zoneId) } }; break;
       case 'GlobalStockSettings': case 'globalSettings': case 'AddressCustomFields': data = { globalSettings: {
         trackInventory: true, outOfStockThreshold: 0,
-        serverConfig: { customFieldConfig: { Address: [] }, entityCustomFields: [{ entityName: 'ProductVariant', customFields: [{ name: 'barcode', type: 'string', list: false }] }] },
+        serverConfig: { customFieldConfig: { Address: [] }, entityCustomFields: [
+          { entityName: 'Product', customFields: [{ name: 'material', type: 'string', list: false }, { name: 'tags', type: 'string', list: true }] },
+          { entityName: 'ProductVariant', customFields: [{ name: 'barcode', type: 'string', list: false }, { name: 'supplierCode', type: 'string', list: false }] },
+        ] },
       } }; break;
       case 'GetProduct': case 'product': data = { product: store.products().find(product => product.id === variables.id) ?? null }; break;
       case 'GetProducts': case 'GetProductsMark': case 'GetProductIds': case 'products':

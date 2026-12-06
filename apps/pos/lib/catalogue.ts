@@ -4,10 +4,12 @@ import type { TallyDatabase, TallyReplicationState, STOCK_LEVELS_COLLECTION, get
 import { sessionContext, storeKeyHash, type Session } from './session';
 import { appStorage } from './app-storage';
 import { loadSyncCadence, onSyncCadenceChange } from './sync-cadence';
+import { hasSearchFields, isValidSearchFields, type SearchFields } from './search-fields';
 
 // One database per store, channel and barcode field so rows and checkpoints cannot be reused across settings.
-export function databaseName({ url, channelToken, barcodeField }: Pick<Session, 'url' | 'channelToken' | 'barcodeField'>): string {
-  const key = `${url}\n${channelToken ?? ''}${barcodeField ? `\n${barcodeField}` : ''}`;
+export function databaseName({ url, channelToken, barcodeField, searchFields }: Pick<Session, 'url' | 'channelToken' | 'barcodeField'> & { searchFields?: SearchFields }): string {
+  let key = `${url}\n${channelToken ?? ''}${barcodeField ? `\n${barcodeField}` : ''}`;
+  if (hasSearchFields(searchFields)) key += `\nsearch:${[...searchFields.product].sort().join(',')}|${[...searchFields.variant].sort().join(',')}`;
   return `vendurepos_${storeKeyHash(key)}`;
 }
 // The default skips the start pass and restarts a 24 h wait on every start, so a till reloaded daily would never run one.
@@ -16,6 +18,7 @@ export const PRICE_RECONCILE_START_DELAY_MS = 60_000;
 const SIGN_OUT_WAIT_MS = 5_000;
 
 let database: Promise<TallyDatabase> | undefined;
+let databaseBase: string | undefined;
 let sync: { replication: TallyReplicationState<any, any>; controller: AbortController; timer: ReturnType<typeof setInterval>; runners: { stop(): void; runNow(): Promise<unknown> }[]; unlisten: () => void; refresh: () => void } | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -33,8 +36,10 @@ function withReasonedTaxExempt(capabilities: ServerCapabilities | undefined): Se
   return rest;
 }
 
-export function catalogueConnector(session: Session): TallyConnector {
+export function catalogueConnector(session: Session, searchFields?: SearchFields): TallyConnector {
+  if (hasSearchFields(searchFields) && !isValidSearchFields(searchFields)) throw new Error('Invalid search field names');
   const connector = createVendureConnector({
+    ...(hasSearchFields(searchFields) && { customFields: { product: [...searchFields.product], variant: [...searchFields.variant] } }),
     barcodeField: session.barcodeField,
     pricesIncludeTax: session.settings.pricesIncludeTax,
     globalTrackInventory: session.stock.trackInventory,
@@ -50,11 +55,11 @@ export function catalogueConnector(session: Session): TallyConnector {
   };
 }
 
-export async function startCatalogueSync(session: Session, connector: TallyConnector): Promise<{
+export async function startCatalogueSync(session: Session, connector: TallyConnector, searchFields?: SearchFields): Promise<{
   db: TallyDatabase; replication: TallyReplicationState<any, any>; stockLevels: TallyDatabase[typeof STOCK_LEVELS_COLLECTION];
   health: ReturnType<typeof getStorageHealth>;
 }> {
-  return enqueue(() => startUnqueued(session, connector));
+  return enqueue(() => startUnqueued(session, connector, searchFields));
 }
 
 // Reads that Sync now repeats with the catalogue (the collection images, CHECKLIST 1.5b).
@@ -72,21 +77,31 @@ export function refreshCatalogue(): boolean {
   return true;
 }
 
-async function startUnqueued(session: Session, connector: TallyConnector) {
+async function startUnqueued(session: Session, connector: TallyConnector, searchFields?: SearchFields) {
   await stopUnqueued();
   const { createTallyDatabase, startReplication, startStockReconcile, startIdReconcile, startFingerprintReconcile, STOCK_LEVELS_COLLECTION, getStorageHealth } = await import('@tallyui/database');
-  const name = databaseName(session);
+  const name = databaseName({ ...session, searchFields });
   if (database) {
     const db = await database;
     if (db.name !== name) {
-      await db.close().catch(() => {});
+      // A changed Product search (1.11) replaces this store's copy; a different store's copy is only closed.
+      if (databaseBase === databaseName(session)) {
+        await db.remove().catch((error) => console.warn('Failed to remove the previous catalogue database', error));
+      } else {
+        await db.close().catch(() => {});
+      }
       database = undefined;
+      databaseBase = undefined;
     }
   }
   database ??= createTallyDatabase({ connector, name, storage: appStorage() });
+  databaseBase ??= databaseName(session);
   const current = database;
   const db = await current.catch((error) => {
-    if (database === current) database = undefined;
+    if (database === current) {
+      database = undefined;
+      databaseBase = undefined;
+    }
     throw error;
   });
   const controller = new AbortController();
@@ -175,6 +190,7 @@ async function removeUnqueued(): Promise<void> {
   if (!database) return;
   const current = database;
   database = undefined;
+  databaseBase = undefined;
   const db = await current.catch(() => undefined);
   if (db) await db.remove();
 }

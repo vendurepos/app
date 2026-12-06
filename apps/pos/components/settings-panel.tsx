@@ -30,6 +30,7 @@ import { TaxSettings } from '../lib/tax-settings-card';
 import { ThemeSettings } from '../lib/theme-settings';
 import { boundRegisterId } from '../lib/till-ids';
 import { TileSizeSettings } from '../lib/tile-size-settings';
+import { SearchFieldsSettings } from '../lib/search-fields-settings';
 import { useCatalogueConnector } from '../lib/use-catalogue';
 
 /** Help under the display page URL: the second screen opens that page, then shows the code the till confirms. */
@@ -251,6 +252,7 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
       <View testID="settings-products-card" className="w-full items-center"
         onLayout={(event) => { if (pendingCard.current === 'products') scroll.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false }); }}>
         <TileSizeSettings />
+        <SearchFieldsSettings session={session} />
       </View>
       <View testID="settings-cart-card" className="w-full items-center"
         onLayout={(event) => { if (pendingCard.current === 'cart') scroll.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false }); }}>

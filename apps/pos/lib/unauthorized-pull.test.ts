@@ -8,6 +8,7 @@ vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
 vi.mock('react', async (importActual) => ({
   ...await importActual<typeof import('react')>(),
   useEffect: vi.fn(), useMemo: vi.fn((create) => create()), useState: vi.fn(),
+  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 
 const session: Session = {

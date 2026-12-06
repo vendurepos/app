@@ -1016,6 +1016,73 @@ test("a role without Delete customer sees no Remove on the customer sheet, as th
   await expect(sheet.locator('[data-testid^="customer-sheet-address-remove-"]')).toHaveCount(0);
 });
 
+test("Settings › Product search names the store's custom fields, and the till and the Products panel find products by them", async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  const search = page.getByRole('searchbox');
+  const mug = page.getByTestId('product-tile-Tally Fixture Mug');
+  const beans = page.getByTestId('product-tile-Espresso Beans');
+  await search.fill('Mug');
+  await expect(mug).toBeVisible();
+  await search.fill('stoneware');
+  await expect(mug).toHaveCount(0);
+
+  await openSettings(page, 'general');
+  const product = page.getByTestId('search-fields-product');
+  const save = page.getByTestId('search-fields-save');
+  const error = page.getByTestId('search-fields-error');
+  await product.fill('nosuchfield');
+  await save.click();
+  await expect(error).toContainText('no custom field named "nosuchfield"');
+  await product.fill('tags');
+  await save.click();
+  await expect(error).toContainText('cannot be searched');
+  await product.fill('material');
+  await page.getByTestId('search-fields-variant').fill('supplierCode');
+  await save.click();
+  await expect(page.getByTestId('search-fields-saved')).toBeVisible();
+  await page.getByTestId('settings-back').click();
+
+  await search.fill('stoneware');
+  await expect(mug).toBeVisible();
+  await expect(beans).toHaveCount(0);
+  await search.fill('SUP-0002');
+  await expect(beans).toBeVisible();
+  await page.getByTestId('products-open').click();
+  await page.getByTestId('products-search').fill('stoneware');
+  const panel = page.getByTestId('products-panel');
+  await expect(panel).toContainText('Tally Fixture Mug');
+  await expect(panel).not.toContainText('Espresso Beans');
+});
+
+test('saving Product search keeps the sale in progress: the cart and the open tender pane', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  const total = await page.getByTestId('cart-total').textContent();
+
+  await openSettings(page, 'general');
+  await page.getByTestId('search-fields-product').fill('material');
+  await page.getByTestId('search-fields-save').click();
+  await expect(page.getByTestId('search-fields-saved')).toBeVisible();
+  await page.getByTestId('settings-back').click();
+  await expect(page.getByTestId('cart')).toContainText('Tally Fixture Mug');
+  await expect(page.getByTestId('cart-total')).toHaveText(total!);
+
+  await checkout(page);
+  await expect(page.getByTestId('tender-pane')).toBeVisible();
+  await openSettings(page, 'general');
+  await page.getByTestId('search-fields-product').fill('');
+  await page.getByTestId('search-fields-save').click();
+  await expect(page.getByTestId('search-fields-saved')).toBeVisible();
+  await page.getByTestId('settings-back').click();
+  await expect(page.getByTestId('tender-pane')).toBeVisible();
+  await expect(page.getByTestId('cart-total')).toHaveText(total!);
+});
+
 test("the Products panel lists the catalogue's variants with SKU, price and stock, searches them, and a scan closes it and adds", async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();

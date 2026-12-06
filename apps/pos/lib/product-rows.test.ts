@@ -11,6 +11,15 @@ const products = [
 ];
 
 describe('productRows', () => {
+  it('matches a supplier code by word search, listing all variants of its product', () => {
+    const docs = products.map(product => ({ ...product, variants: product.variants.map(item => ({
+      ...item, customFields: { supplierCode: `SUP-${item.id}` },
+    })) }));
+    const searchText = (doc: typeof docs[number]) => doc.variants.map(item => item.customFields.supplierCode);
+    expect(productRows(docs, 'SUP-21', vendureProductTraits, 'EUR', 0, searchText).map(row => row.id)).toEqual(['21', '22']);
+    expect(productRows(docs, 'SUP-21', vendureProductTraits, 'EUR', 0)).toEqual([]);
+  });
+
   it('lists each variant in catalogue order with its name, SKU, price and tracked stock', () => {
     const rows = productRows(products, '', vendureProductTraits, 'EUR', 0);
     expect(rows.map(row => row.id)).toEqual(['11', '21', '22', '31']);

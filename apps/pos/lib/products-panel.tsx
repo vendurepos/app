@@ -34,7 +34,7 @@ function EditField({ testID, label, value, prefix, keyboardType, disabled, onSav
   </Input>;
 }
 
-export function ProductsPanel({ products, traits, currency, session }: { products: any[]; traits: ProductTraits; currency: string; session: Session }): JSX.Element {
+export function ProductsPanel({ products, traits, currency, session, searchText }: { products: any[]; traits: ProductTraits; currency: string; session: Session; searchText?: (doc: any) => ReadonlyArray<string | number | null | undefined> }): JSX.Element {
   const { editable, priceEditable } = useCatalogueEditable(session, currency);
   const [error, setError] = useState<string | null>(null);
   const save = useCallback(async (row: ProductRow, edit: ProductEdit): Promise<boolean> => {
@@ -99,7 +99,7 @@ export function ProductsPanel({ products, traits, currency, session }: { product
   const [filters, setFilters] = useState<ProductRowFilters>({ inStock: false, categoryId: null, facets: {} });
   const [categoryOpen, setCategoryOpen] = useState(false);
   const threshold = session.stock.outOfStockThreshold;
-  const rows = useMemo(() => productRows(products, search, traits, currency, threshold), [products, search, traits, currency, threshold]);
+  const rows = useMemo(() => productRows(products, search, traits, currency, threshold, searchText), [products, search, traits, currency, threshold, searchText]);
   const categories = useMemo(() => productCategories(products, traits), [products, traits]);
   const shownFacets = usePublicFacetIds(session);
   const facets = useMemo(() => productFacets(products, shownFacets), [products, shownFacets]);

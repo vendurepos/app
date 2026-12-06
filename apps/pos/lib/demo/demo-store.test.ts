@@ -474,6 +474,12 @@ it('pulls the whole catalogue with paginated replication and honours its checkpo
   expect(await sync.fetchModifiedAfter!('2099-01-01T00:00:00.000Z', context)).toEqual([]);
 });
 
+it('provides product materials and variant supplier codes for custom-field search', () => {
+  const products = new DemoStore(storage).products();
+  expect(products[0].customFields).toEqual({ material: 'stoneware', tags: [] });
+  expect(products[1].variants[0].customFields).toEqual({ barcode: barcodeOf(1), supplierCode: 'SUP-0002' });
+});
+
 it('applies and replays v4 orders through orderTransport, persists them, and updates stock and variant reads', async () => {
   const session = await signedIn();
   const context = sessionContext(session);
