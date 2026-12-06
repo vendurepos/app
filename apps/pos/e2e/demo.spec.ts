@@ -1199,6 +1199,7 @@ test("the sell screen filters by each public facet, as v2's Tag and Brand pills,
   await expect(till.getByTestId('product-tile-Canvas Apron')).toBeVisible();
   // v2's 02d pair: the Brand pill's picker open (#664).
   await page.setViewportSize({ width: 960, height: 600 });
+  await expect(till.getByTestId('product-tile-Canvas Apron')).toBeInViewport();
   await brand.click();
   const tallyOption = page.getByTestId(`filter-chip-group-${brandId}-6`);
   await expect(tallyOption).toBeVisible();
