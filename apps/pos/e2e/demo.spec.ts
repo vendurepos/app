@@ -1197,6 +1197,11 @@ test("the sell screen filters by each public facet, as v2's Tag and Brand pills,
   await openAllProducts(page);
   await expect(brand).toHaveText('Brand');
   await expect(till.getByTestId('product-tile-Canvas Apron')).toBeVisible();
+  // v2's 02d pair: the Brand pill's picker open (#664).
+  await page.setViewportSize({ width: 960, height: 600 });
+  await brand.click();
+  await expect(page.getByTestId(`filter-chip-group-${brandId}-6`)).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('02d-sell-tag-filter-vendurepos.png') });
 });
 
 test('a till that starts offline still shows its facet pills and the Brands card after one online run', async ({ page }) => {

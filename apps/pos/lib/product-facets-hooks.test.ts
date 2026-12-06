@@ -52,6 +52,29 @@ it("useBrandFacetIds answers the stored list's brand ids when the first read fai
   expect(result).toEqual(new Set(['2']));
 });
 
+it('a later good read under another sign-in of the same store wins over an older one in memory (#664)', async () => {
+  const sessionA = makeSession('https://facet-hooks-stale.example');
+  const sessionB = { ...sessionA, barcodeField: 'sku' };
+  const brand = { id: '2', code: 'brand' };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200,
+    json: async () => ({ data: { facets: { items: [brand, { id: '5', code: 'colour' }] } } }),
+  }));
+  await render(ShownProbe, sessionA);
+  expect(result).toEqual(new Set(['2', '5']));
+  unmount();
+
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200,
+    json: async () => ({ data: { facets: { items: [brand] } } }),
+  }));
+  await render(ShownProbe, sessionB);
+  expect(result).toEqual(new Set(['2']));
+  unmount();
+
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+  await render(ShownProbe, sessionA);
+  expect(result).toEqual(new Set(['2']));
+});
+
 it("usePublicFacetIds answers the stored list's shown ids when the first read fails", async () => {
   const session = makeSession('https://facet-hooks-shown.example');
   defaultStore().setItem(storedFacetsKey(session), storedList);
