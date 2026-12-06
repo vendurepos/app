@@ -24,7 +24,7 @@ import { registerBlind } from '../register-blind';
 import { fetchSalesReport } from '../sales-report';
 import { catalogueJoin } from '../till-reports';
 import { listCollectionImages } from '../collection-categories';
-import { DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_REPORT_FORBIDDEN_KEY, DEMO_STORE_ORIGIN, DEMO_TILL_ROLE_KEY, installDemoStore } from './fetch';
+import { DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_REPORT_FORBIDDEN_KEY, DEMO_REPORT_VERSION_KEY, DEMO_STORE_ORIGIN, DEMO_TILL_ROLE_KEY, installDemoStore } from './fetch';
 import { demoCategoryImage, demoProductImage } from './product-images';
 import { DEMO_CUSTOMER_NOTE, DEMO_INFO, DEMO_INFO_NO_REFUND_KEY, DEMO_STORAGE_KEY, DemoStore, largestRemainder, type DemoStorage } from './store';
 
@@ -233,6 +233,18 @@ it('filters the v5 report by register and cashier, and answers 403 under the rep
   expect(front.registerId).toBe('demo-front-counter');
   storage.setItem(DEMO_REPORT_FORBIDDEN_KEY, '1');
   expect(await fetchSalesReport(session, SEED_DAYS)).toEqual({ status: 'forbidden' });
+});
+
+it('answers as a v4 plugin when the e2e report-version switch is 4 (#654)', async () => {
+  const session = await signedIn();
+  storage.setItem(DEMO_REPORT_VERSION_KEY, '4');
+  const v5 = await fetch(`${session.url}/tally/v1/reports/sales/v5?${new URLSearchParams(SEED_DAYS)}`, { headers: sessionContext(session).headers });
+  expect(v5.status).toBe(404);
+  const outcome = await fetchSalesReport(session, SEED_DAYS);
+  if (outcome.status !== 'ok') throw new Error(outcome.status);
+  expect(outcome.report).toMatchObject({ version: 4, cashRounding: expect.any(Object) });
+  expect(outcome.report).not.toHaveProperty('cashiers');
+  expect(outcome.report).not.toHaveProperty('brands');
 });
 
 it('P7: answers only the v5 report, with no cash rounding, and advertises no cashRounding', async () => {
