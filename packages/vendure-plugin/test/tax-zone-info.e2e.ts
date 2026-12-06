@@ -20,11 +20,15 @@ describe('shippingOutside', () => {
   const germany = zone(2, 'Germany', country('DE'));
   const overlap = zone(1, 'Denmark', country('DK'), country('DE'));
   const nordics = zone(3, 'Nordics', country('DK'), country('SE'));
-  const outside = (zones: Zone[], defaultTaxZone: Zone) => shippingOutside({} as RequestContext, new AddressBasedTaxZoneStrategy(),
+  const outside = (zones: Zone[], defaultTaxZone: Zone | undefined) => shippingOutside({} as RequestContext, new AddressBasedTaxZoneStrategy(),
     zones, { defaultTaxZone } as unknown as Channel);
 
   it('lists DE, but not DK in the default zone', async () => {
     expect(await outside([denmark, germany], denmark)).toEqual(['DE']);
+  });
+
+  it('lists every member code, without throwing, when the channel has no default tax zone', async () => {
+    expect(await outside([denmark, germany], undefined)).toEqual(['DE', 'DK']);
   });
 
   it('resolves a shared code to whichever zone Vendure puts first', async () => {

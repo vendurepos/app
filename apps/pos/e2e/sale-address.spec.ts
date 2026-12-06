@@ -13,15 +13,24 @@ const ADDRESS_ZONE_BLOCK_TEXT = "This customer's address is outside this till's 
 const TAX_ZONE_REFUSED_TEXT = "Refused by the store — the customer's address is in another tax zone. Send it without the address.";
 // A default billing and shipping address in Denmark: outside the e2e store's default tax zone, Germany (dev/vendure-store/src/seed.ts).
 const DK_ADDRESS = { fullName: 'Dana Zone', streetLine1: '1 Havnegade', city: 'Copenhagen', postalCode: '1058', countryCode: 'DK' };
+const DE_ADDRESS = { fullName: 'Dana Zone', streetLine1: '5 Hafenstrasse', city: 'Hamburg', postalCode: '20457', countryCode: 'DE' };
 const PIN_TEXT = '1 Havnegade, Copenhagen, DK';
 
 type Sent = { id: string; type: string; payload: { clientOrderId: string; customer?: { billing?: unknown; shipping?: unknown } } };
+
+async function routeTaxZone(page: Page, patch: { byAddress: boolean; strategy: 'address'; shippingOutside: string[] }) {
+  await page.route('**/tally/v1/info', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, taxZone: { ...body.taxZone, ...patch } } });
+  });
+}
 
 /**
  * Signs in, opens the register, makes a customer with the DK default address and puts the mug in the cart. Every
  * order.create the till sends is collected, so a sale's client order id is known.
  */
-async function sellToDkCustomer(page: Page) {
+async function sellToDkCustomer(page: Page, options?: { shipping?: typeof DK_ADDRESS }) {
   const sent: Sent[] = [];
   page.on('request', (request) => {
     if (request.method() !== 'POST' || !request.url().endsWith('/tally/v1/commands')) return;
@@ -48,8 +57,9 @@ async function sellToDkCustomer(page: Page) {
   const email = `sale-address-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
   const { createCustomer: { id } } = await admin('mutation ($input: CreateCustomerInput!) { createCustomer(input: $input) { ... on Customer { id } } }',
     { input: { emailAddress: email, firstName: 'Dana', lastName: 'Zone' } });
-  await admin('mutation ($id: ID!, $input: CreateAddressInput!) { createCustomerAddress(customerId: $id, input: $input) { id } }',
-    { id, input: { ...DK_ADDRESS, defaultBillingAddress: true, defaultShippingAddress: true } });
+  const createAddress = 'mutation ($id: ID!, $input: CreateAddressInput!) { createCustomerAddress(customerId: $id, input: $input) { id } }';
+  await admin(createAddress, { id, input: { ...DK_ADDRESS, defaultBillingAddress: true, defaultShippingAddress: !options?.shipping } });
+  if (options?.shipping) await admin(createAddress, { id, input: { ...options.shipping, defaultBillingAddress: false, defaultShippingAddress: true } });
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
   const pickCustomer = async () => {
@@ -98,7 +108,9 @@ test('e2: a store that taxes by address blocks checkout for an address outside t
     const response = await route.fetch();
     const body = await response.json();
     countries.push(body.taxZone?.countries);
-    await route.fulfill({ response, json: { ...body, taxZone: { ...body.taxZone, byAddress: true } } });
+    const taxZone = { ...body.taxZone, byAddress: true, strategy: 'custom' };
+    delete taxZone.shippingOutside;
+    await route.fulfill({ response, json: { ...body, taxZone } });
   });
   const { pickCustomer, pay, storeOrder } = await sellToDkCustomer(page);
   expect(countries.length).toBeGreaterThan(0);
@@ -229,4 +241,46 @@ test('e6: a store at order.create 10 gets no address pin, and the sale goes with
   const order = await storeOrder(orderId);
   expect(order.shippingAddress.streetLine1 ?? null).toBeNull();
   expect(order.billingAddress.streetLine1 ?? null).toBeNull();
+});
+
+test('e7: under the stock address strategy a shipping country in no other zone is not blocked, and the store takes the address', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  await routeTaxZone(page, { byAddress: true, strategy: 'address', shippingOutside: [] });
+  const { pickCustomer, pay, storeOrder } = await sellToDkCustomer(page);
+  await pickCustomer();
+  const cart = page.getByTestId('cart');
+  await expect(page.getByTestId('sale-address')).toHaveText(PIN_TEXT);
+  await expect(cart.getByTestId('address-block')).toHaveCount(0);
+  await expect(cart.getByTestId('checkout')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('cart-shipping-not-listed.png') });
+  const order = await storeOrder(await pay());
+  expect(order.shippingAddress).toEqual({ streetLine1: '1 Havnegade', countryCode: 'DK' });
+});
+
+test('e8: under the stock address strategy a billing address outside the zone is not blocked when shipping stays inside', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  await routeTaxZone(page, { byAddress: true, strategy: 'address', shippingOutside: ['DK'] });
+  const { pickCustomer, pay, storeOrder } = await sellToDkCustomer(page, { shipping: DE_ADDRESS });
+  await pickCustomer();
+  const cart = page.getByTestId('cart');
+  await expect(page.getByTestId('sale-address')).toBeVisible();
+  await expect(cart.getByTestId('address-block')).toHaveCount(0);
+  await expect(cart.getByTestId('checkout')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('cart-billing-outside.png') });
+  const order = await storeOrder(await pay());
+  expect(order.billingAddress).toEqual({ streetLine1: '1 Havnegade', countryCode: 'DK' });
+  expect(order.shippingAddress).toEqual({ streetLine1: '5 Hafenstrasse', countryCode: 'DE' });
+});
+
+test('e9: under the stock address strategy a listed shipping country blocks checkout until the address is removed', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  await routeTaxZone(page, { byAddress: true, strategy: 'address', shippingOutside: ['DK'] });
+  const { pickCustomer } = await sellToDkCustomer(page);
+  await pickCustomer();
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('address-block')).toHaveText(ADDRESS_ZONE_BLOCK_TEXT);
+  await expect(cart.getByTestId('checkout')).toHaveCount(0);
+  await cart.getByTestId('address-block-remove').click();
+  await expect(cart.getByTestId('address-block')).toHaveCount(0);
+  await expect(cart.getByTestId('checkout')).toBeVisible();
 });

@@ -10,6 +10,19 @@ describe('parseTaxZone (u1)', () => {
   it('accepts byAddress and a list of country codes', () => {
     expect(parseTaxZone({ byAddress: false, countries: ['DE'] })).toEqual({ byAddress: false, countries: ['DE'] });
   });
+  it.each(['address', 'default', 'custom'])('preserves %s and copies shippingOutside through storage', strategy => {
+    const zone = { byAddress: true, countries: ['DE'], strategy, shippingOutside: ['DK'] };
+    const parsed = parseTaxZone(zone);
+    expect(parsed?.shippingOutside).not.toBe(zone.shippingOutside);
+    expect(parseTaxZone(JSON.parse(JSON.stringify(parsed)))).toEqual(zone);
+  });
+  it('drops invalid optional fields independently', () => {
+    const zone = { byAddress: true, countries: ['DE'] };
+    expect(parseTaxZone({ ...zone, strategy: 'unknown', shippingOutside: [] })).toStrictEqual({ ...zone, shippingOutside: [] });
+    for (const shippingOutside of ['DK', ['DK', 7]]) {
+      expect(parseTaxZone({ ...zone, strategy: 'address', shippingOutside })).toStrictEqual({ ...zone, strategy: 'address' });
+    }
+  });
   it.each([
     ['a missing field', { byAddress: true }],
     ['a non-boolean byAddress', { byAddress: 'yes', countries: ['DE'] }],
@@ -24,7 +37,28 @@ describe('parseTaxZone (u1)', () => {
 describe('addressBlocked (u2)', () => {
   const DE = { address1: '1 Str', country: 'DE' }, DK = { address1: '2 Vej', country: 'DK' };
   const byAddress = { byAddress: true, countries: ['DE'] };
+  const FR = { address1: '3 Rue', country: 'FR' };
+  const address = { ...byAddress, strategy: 'address' as const };
+  const listed = { ...address, shippingOutside: ['DK'] }, empty = { ...address, shippingOutside: [] };
+  const custom = { ...byAddress, strategy: 'custom' as const };
+  const noDefault = { ...address, countries: [], shippingOutside: ['DE', 'DK'] };
   it.each([
+    ['stock address, both inside', listed, 11, DE, DE, false],
+    ['stock address, shipping listed', listed, 11, DE, DK, true],
+    ['stock address, both listed', listed, 11, DK, DK, true],
+    ['stock address, country in no zone', listed, 11, FR, FR, false],
+    ['stock address, billing only', listed, 11, DK, undefined, false],
+    ['stock address, billing listed but shipping inside', listed, 11, DK, DE, false],
+    ['stock address, no address', listed, 11, undefined, undefined, false],
+    ['stock address, v10', listed, 10, DK, DK, false],
+    ['stock address, no version', listed, undefined, DK, DK, false],
+    ['stock address, empty list', empty, 11, DK, DK, false],
+    ['stock address without a list, billing outside', address, 11, DK, DE, true],
+    ['custom, billing outside', custom, 11, DK, DE, true],
+    ['custom, shipping in no zone', custom, 11, DE, FR, true],
+    ['default, both outside', { ...byAddress, byAddress: false, strategy: 'default' }, 11, DK, DK, false],
+    ['no default zone, billing only', noDefault, 11, DK, undefined, false],
+    ['no default zone, shipping listed', noDefault, 11, undefined, DE, true],
     ['byAddress false, outside the zone', { byAddress: false, countries: ['DE'] }, 11, DK, DK, false],
     ['byAddress true, both inside', byAddress, 11, DE, DE, false],
     ['billing outside', byAddress, 11, DK, DE, true],
