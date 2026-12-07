@@ -46,8 +46,10 @@ export async function listCollectionImages(context: SyncContext): Promise<Collec
 }
 
 /**
- * The categories Catalogue derives, in its order, each with its collection's image by id; one without an image keeps
- * none. Null collections (the read failed or has not landed) give undefined, so Catalogue keeps its own tiles.
+ * The categories Catalogue derives, in its order, each with its collection's image from the app's read by id; where
+ * the read has no image the category keeps the connector's (`featuredAsset.preview`, CHECKLIST 1.5e), and the read's
+ * wins where both have one. Null collections (the read failed or has not landed) give undefined, so Catalogue keeps
+ * its own list, which carries the connector's images.
  */
 export function withCollectionImages(categories: readonly ProductCategory[], collections: readonly CollectionImage[] | null): ProductCategory[] | undefined {
   if (!collections) return undefined;

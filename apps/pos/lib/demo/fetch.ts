@@ -72,8 +72,10 @@ export const DEMO_TILL_ROLE_KEY = 'vendurepos.demo.till_role';
 export const DEMO_REPORT_FORBIDDEN_KEY = 'vendurepos.demo.report_forbidden';
 // e2e only: '4' answers the sales report as a v4 plugin does (the v5 route 404, no cashiers or brands), so the store view hides those cards (#654).
 export const DEMO_REPORT_VERSION_KEY = 'vendurepos.demo.report_version';
-// e2e only: the collections read refused with 403, so the category tiles keep no image (CHECKLIST 1.5b).
+// e2e only: the collections read refused with 403; the tiles keep the connector's images (CHECKLIST 1.5b, 1.5e).
 export const DEMO_COLLECTIONS_REFUSED_KEY = 'vendurepos.demo.collections_refused';
+// e2e only: no collection has a featured image, in the collections read or on the products, so every category tile takes its tint (CHECKLIST 1.5d).
+export const DEMO_COLLECTION_IMAGES_OFF_KEY = 'vendurepos.demo.collection_images_off';
 // e2e only: the Gifts collection (cat5) answers as private (CHECKLIST 1.5c).
 export const DEMO_PRIVATE_COLLECTION_KEY = 'vendurepos.demo.private_collection';
 export const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
@@ -154,6 +156,12 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
   const original = globalThis.fetch;
   const storage = options.storage ?? globalThis.localStorage ?? memoryStorage;
   const store = new DemoStore(storage);
+  const productItems = () => {
+    const products = store.products();
+    return storage.getItem(DEMO_COLLECTION_IMAGES_OFF_KEY) === '1' ? products.map(product => ({ ...product,
+      collections: product.collections.map(collection => ({ ...collection, featuredAsset: null })),
+    })) : products;
+  };
   // as the plugin's till role, which holds no DeleteCustomer (#358)
   const demoPermissions = () => storage.getItem(DEMO_TILL_ROLE_KEY) === '1'
     ? DEMO_PERMISSIONS.filter(p => p !== 'ApproveTallyPosVariance' && p !== 'DeleteCustomer') : DEMO_PERMISSIONS;
@@ -277,7 +285,8 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
           : DEMO_COLLECTION_IMAGES).map(collection => {
             const items = store.products().filter(product => product.collections.some(({ id }) => id === collection.id))
               .flatMap(product => product.variants.map(({ id }) => ({ id })));
-            return { ...collection, productVariants: { totalItems: items.length, items } };
+            const featuredAsset = storage.getItem(DEMO_COLLECTION_IMAGES_OFF_KEY) === '1' ? null : collection.featuredAsset;
+            return { ...collection, featuredAsset, productVariants: { totalItems: items.length, items } };
           }), variables.options) }; break;
       case 'StoreSettingsTaxRates': data = { taxRates: { items: DEMO_RATES.filter(rate => rate.zoneId === variables.zoneId) } }; break;
       case 'GlobalStockSettings': case 'globalSettings': case 'AddressCustomFields': data = { globalSettings: {
@@ -287,9 +296,9 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
           { entityName: 'ProductVariant', customFields: [{ name: 'barcode', type: 'string', list: false }, { name: 'supplierCode', type: 'string', list: false }] },
         ] },
       } }; break;
-      case 'GetProduct': case 'product': data = { product: store.products().find(product => product.id === variables.id) ?? null }; break;
+      case 'GetProduct': case 'product': data = { product: productItems().find(product => product.id === variables.id) ?? null }; break;
       case 'GetProducts': case 'GetProductsMark': case 'GetProductIds': case 'products':
-        data = { products: page(store.products(), variables.options) }; break;
+        data = { products: page(productItems(), variables.options) }; break;
       case 'GetVariants': case 'VariantStock': case 'GetVariantPrices': case 'productVariants':
         data = { productVariants: page(store.products().flatMap(product => product.variants), variables.options) }; break;
       case 'CustomerPermissions': case 'CustomerFieldPermissions': case 'CataloguePermissions': case 'RegisterPermissions': case 'TillPermissions':
