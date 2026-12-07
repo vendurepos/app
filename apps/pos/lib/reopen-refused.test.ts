@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   goneLineText, openSaleRefusalText,
   canReopen, reopenRefusedText, REOPEN_ALREADY_OPEN_TEXT, REOPEN_CHANGED_TEXT, REOPEN_COUPON_TEXT, REOPEN_FAILED_TEXT,
-  REOPEN_NOT_FOUND_TEXT, REOPEN_PAID_BACK_TEXT, REOPEN_REPLACED_TEXT, REOPEN_SESSION_CLOSED_TEXT, taxClassLookup, variantGoneLookup,
+  REOPEN_NOT_FOUND_TEXT, REOPEN_PAID_BACK_TEXT, REOPEN_REPLACED_TEXT, REOPEN_SESSION_CLOSED_TEXT, saleVariantGone, taxClassLookup, variantGoneLookup,
 } from './reopen-refused';
 
 describe('goneLineText', () => {
@@ -101,5 +101,22 @@ describe('variantGoneLookup', () => {
   ] as const)('checks %s / %s only after sync', (productId, variantId, gone) => {
     expect(variantGoneLookup(products, true)(productId, variantId)).toBe(gone);
     expect(variantGoneLookup(products, false)(productId, variantId)).toBe(false);
+  });
+});
+
+describe('saleVariantGone', () => {
+  const products = [{ id: 'mug', variants: [{ id: '11', enabled: true }, { id: '12', enabled: false }] },
+    { id: 'old', enabled: false, variants: [{ id: '21', enabled: true }] }];
+  it('is undefined until the catalogue loads', () => {
+    expect(saleVariantGone(null)).toBeUndefined();
+  });
+  it.each([
+    ['mug', '11', false], ['mug', undefined, false], ['mug', '12', true],
+    ['mug', '13', true], ['old', '21', true], ['gone', '31', true],
+  ] as const)('checks %s / %s against the loaded catalogue', (productId, variantId, gone) => {
+    expect(saleVariantGone(products)?.(productId, variantId)).toBe(gone);
+  });
+  it('treats a variant as gone when the loaded catalogue is empty', () => {
+    expect(saleVariantGone([])?.('mug', '11')).toBe(true);
   });
 });

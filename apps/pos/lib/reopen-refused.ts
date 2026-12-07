@@ -61,3 +61,9 @@ export function variantGoneLookup(products: readonly unknown[], loaded: boolean)
     return !variant || variant.enabled === false;
   };
 }
+
+/** useSale's variantGone (TallyUI 6.18.0, #1899): undefined until the catalogue has loaded, then variantGoneLookup,
+ * which answers false only for a variant the loaded catalogue sells (true when unsure, as useSale asks). */
+export function saleVariantGone(products: readonly unknown[] | null): ((productId: string, variantId?: string) => boolean) | undefined {
+  return products === null ? undefined : variantGoneLookup(products, true);
+}

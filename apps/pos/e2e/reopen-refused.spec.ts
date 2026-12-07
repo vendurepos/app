@@ -457,3 +457,19 @@ for (const [id, method] of [['r7', 'cash'], ['r8', 'card-terminal']] as const) {
     await expect(page.getByTestId('orders-scope-till-count')).toHaveCount(0);
   });
 }
+
+test("r9: a reopened sale's gone line loses its mark once a re-download brings the variant back", async ({ page }) => {
+  test.setTimeout(4 * 60_000);
+  const { cart } = await discardableSale(page, 'card-terminal');
+  await page.unroute('**/admin-api');
+  const health = page.getByTestId('store-health-open');
+  await health.click();
+  await page.getByTestId('store-health-redownload').click();
+  await page.getByTestId('store-health-redownload-yes').click();
+  await expect(page.getByTestId('store-health-redownload-confirm')).toHaveCount(0);
+  await expect(page.getByTestId('store-health-redownload')).toHaveText('Clear & re-download');
+  await health.click();
+  await expect(cart.locator('[data-testid^="cart-line-"][data-testid$="-unavailable"]')).toHaveCount(0);
+  await expect(cart.getByTestId('cart-line-TOTE')).toBeVisible();
+  await expect(cart.getByTestId('cart-discard-pay-back-hint')).toHaveCount(0);
+});
