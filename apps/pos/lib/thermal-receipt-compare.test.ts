@@ -1,6 +1,6 @@
 // S6 byte compare: only the store name, document title, reprint copy line,
 // rule before the tenders and "Thank you" may differ.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { encodeEscPos, type ReceiptData } from '@tallyui/pos';
 import { thermalReceiptBytes } from './receipt-printer';
 
@@ -71,4 +71,56 @@ describe('thermal receipt template compared with the transport layout', () => {
       }
     }
   }
+});
+
+// These three tests pin what the 6.17.0 template prints wrongly.
+// On the 6.18.0 pin, each becomes an equality check like the cases above.
+describe('known gaps on TallyUI 6.17.0 (THERMAL-AMOUNT-COLUMN, fixed in 6.18.0)', () => {
+  const profile = (columns: number, codePage?: string) => ({
+    id: 'p', name: 'P', connectionType: 'network' as const, vendor: 'epson' as const, address: '192.0.2.10', columns, codePage,
+  });
+  const both = (receipt: ReceiptData, columns: number, codePage?: string) => ({
+    today: lines(encodeEscPos(receipt, { columns, codePage, cut: true, openDrawer: false, drawerConnector: 'pin2' })),
+    next: lines(thermalReceiptBytes(profile(columns, codePage), receipt)),
+  });
+  const sale = (amountMinor: number, reference: string): ReceiptData => ({
+    ...base,
+    lineItems: [{ name: 'Watch', sku: 'W', quantity: 1, unitPriceMinor: amountMinor, lineTotalMinor: amountMinor, displayAmountMinor: amountMinor, displayDiscounts: [] }],
+    totals: {
+      taxInclusive: true, subtotalMinor: amountMinor, discountMinor: 0,
+      taxLines: [{ label: 'VAT 20%', rate: 20, amountMinor: Math.round(amountMinor / 6) }],
+      taxMinor: Math.round(amountMinor / 6), totalMinor: amountMinor,
+    },
+    payments: [{ method: 'external', amountMinor, reference }], changeDueMinor: 0,
+  } as unknown as ReceiptData);
+
+  it('splits an amount wider than the 58 mm amount column', () => {
+    const { today, next } = both(sale(1234567, 'pi_1234'), 32);
+    expect(today).toContain('pi_1234            EUR 12,345.67');
+    expect(next).toContain('Card terminal       EUR 12,345.6');
+    expect(next).toContain('pi_1234                        7');
+  });
+
+  it('prints "?" for a currency symbol the code page lacks', () => {
+    const RealNumberFormat = Intl.NumberFormat;
+    const spy = vi.spyOn(Intl, 'NumberFormat').mockImplementation(function (locales?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions) {
+      return new RealNumberFormat(locales ?? 'pl-PL', options);
+    } as never);
+    try {
+      const { today, next } = both({ ...base, currency: 'PLN' } as ReceiptData, 48, 'cp858');
+      const total = (ls: string[]) => ls.find((l) => l.startsWith('Total'));
+      expect(total(today)).toMatch(/^Total\s+43,54 PLN$/);
+      expect(total(next)).toMatch(/^Total\s+43,54 z\?$/);
+      expect(today.join('\n')).not.toContain('?');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('wraps a tender label at a different width on 58 mm', () => {
+    const { today, next } = both(sale(9900, '1234567'), 32);
+    expect(today).toContain('Card terminal 1234567  EUR 99.00');
+    expect(next).toContain('Card terminal');
+    expect(next).toContain('1234567                EUR 99.00');
+  });
 });
