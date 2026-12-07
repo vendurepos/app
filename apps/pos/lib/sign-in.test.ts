@@ -3,7 +3,7 @@ import {
 } from '@tallyui/connector-vendure';
 import { SignInError, StoreSettingsError } from '@tallyui/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { APP_EN, type AppT } from './app-strings';
+import { englishT as t } from './__fixtures__/app-t-en';
 import { checkBarcodeField } from './barcode-field';
 import { logout } from './logout';
 import { POS_ACCESS_REFUSED_TEXT, signIn } from './sign-in';
@@ -20,7 +20,6 @@ vi.mock('@tallyui/connector-vendure', async (importActual) => ({
   vendureGlobalStockSettings: vi.fn(),
 }));
 
-const t: AppT = (key, values) => APP_EN[key].replace(/\{(\w+)\}/g, (_, name: string) => String(values?.[name]));
 const values = {
   url: ' https://shop.example.com/admin-api/ ', email: ' cashier@example.com ',
   password: ' password with spaces ', channel_token: ' channel-1 ',
