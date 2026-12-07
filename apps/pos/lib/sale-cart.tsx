@@ -67,7 +67,8 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
 }) {
   const format = useCurrencyFormatter();
   const { order } = sale;
-  const discard = locked ? null : sale.discardPayBack();
+  // No hint while a gate replaces Checkout: it would point at a button that is not there.
+  const discard = locked || payGate ? null : sale.discardPayBack();
   const amount = (minor: number) => ({ amount: minor, currency: order.currency });
   const money = (minor: number) => format(amount(minor));
   // The Price column folds on a narrow cart or a phone window (v2's rule), in the heads and every line alike.

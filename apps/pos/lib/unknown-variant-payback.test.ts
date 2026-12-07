@@ -204,6 +204,39 @@ it('G1b without the orders collection, discard and pay back is refused and chang
   expect(findLine('hat')).toBeDefined();
 });
 
+it('G3 a paid sale whose only item is gone, paid on the reader, is refused a discard and changes nothing', async () => {
+  const original = await refusedSale([tee], [reader(1200)]);
+  await resume(original, { paymentMethods: serverMethods, orders: store.orders });
+  expect(findLine('tee')?.unavailable).toBe(true);
+  const plan = sale.discardPayBack();
+  expect(plan && 'refusal' in plan).toBe(true);
+  expect(plan && 'refusal' in plan && plan.refusal).toMatch(/\S/);
+  expect(plan).toEqual({ refusal: pos.DISCARD_SERVER_LEG });
+  await act(async () => { expect(await sale.discardAndPayBack()).toBe(pos.DISCARD_SERVER_LEG); });
+  const after = (await store.orders.findOne(original.id).exec())!.toJSON();
+  expect(after.payments[0].amountMinor).toBe(1200);
+  expect(after.payments[0].paidBackMinor).toBeUndefined();
+  expect(sale.paidBack).toBeNull();
+  expect(findLine('tee')).toBeDefined();
+});
+
+it('G4 a paid sale whose only item is gone, paid by a card method no longer listed, is refused a discard', async () => {
+  const original = await refusedSale([tee], [{ method: 'external', methodId: 'retired-card', amountMinor: 1200 }]);
+  await resume(original, { paymentMethods, orders: store.orders });
+  expect(findLine('tee')?.unavailable).toBe(true);
+  const plan = sale.discardPayBack();
+  const refusal = pos.discardLegNotRefundable();
+  expect(plan && 'refusal' in plan).toBe(true);
+  expect(plan && 'refusal' in plan && plan.refusal).toMatch(/\S/);
+  expect(plan).toEqual({ refusal });
+  await act(async () => { expect(await sale.discardAndPayBack()).toBe(refusal); });
+  const after = (await store.orders.findOne(original.id).exec())!.toJSON();
+  expect(after.payments[0].amountMinor).toBe(1200);
+  expect(after.payments[0].paidBackMinor).toBeUndefined();
+  expect(sale.paidBack).toBeNull();
+  expect(findLine('tee')).toBeDefined();
+});
+
 // TallyUI gap, TallyUI/tallyui#1895; update when the fix is pinned
 it('G2 refuses removal when the reader alone would have to pay back', async () => {
   await resume(await refusedSale([mug, tee], [reader(2380)]), { paymentMethods: serverMethods });
