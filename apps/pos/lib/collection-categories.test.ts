@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { vendureProductTraits } from '@tallyui/connector-vendure';
 import type { ProductTraits, SyncContext } from '@tallyui/core';
 import { listCategories } from '@tallyui/pos';
 import { listCollectionImages, loadStoredPrivateCollectionIds, privateCollectionIds, saveStoredPrivateCollectionIds, storedPrivateCollectionsKey, withCollectionImages, withPublicCollections } from './collection-categories';
@@ -99,6 +100,33 @@ describe('collection categories', () => {
 
   it('gives undefined while the read has not landed or failed, so Catalogue keeps its own tiles', () => {
     expect(withCollectionImages(derived, null)).toBeUndefined();
+  });
+
+  it('keeps the connector image where the read has none, and the read image wins where both have one (1.5e)', () => {
+    const categories = [
+      { id: '1', name: 'Coffee', imageUrl: 'https://store.test/connector/coffee.jpg' },
+      { id: '2', name: 'Drinkware', imageUrl: 'https://store.test/connector/drinkware.jpg' },
+      { id: '3', name: 'Apparel', imageUrl: 'https://store.test/connector/apparel.jpg' },
+    ];
+    expect(withCollectionImages(categories, [
+      { id: '1', name: 'Coffee', isPrivate: false, featuredAsset: { preview: 'https://store.test/assets/coffee__preview.jpg' } },
+      { id: '2', name: 'Drinkware', isPrivate: false, featuredAsset: null },
+    ])).toEqual([
+      { id: '1', name: 'Coffee', imageUrl: 'https://store.test/assets/coffee__preview.jpg' },
+      { id: '2', name: 'Drinkware', imageUrl: 'https://store.test/connector/drinkware.jpg' },
+      { id: '3', name: 'Apparel', imageUrl: 'https://store.test/connector/apparel.jpg' },
+    ]);
+  });
+
+  it('the connector puts each collection image on its category, and the public traits keep it (1.5e)', () => {
+    const doc = { collections: [
+      { id: '1', name: 'Coffee', featuredAsset: { id: 'a1', preview: 'https://store.test/assets/coffee__preview.jpg' } },
+      { id: '9', name: 'Staff picks', featuredAsset: { id: 'a9', preview: 'https://store.test/assets/staff__preview.jpg' } },
+    ] };
+    const wrapped = withPublicCollections(vendureProductTraits, new Set(['9']));
+    expect(listCategories([doc], wrapped)).toEqual([
+      { id: '1', name: 'Coffee', imageUrl: 'https://store.test/assets/coffee__preview.jpg' },
+    ]);
   });
 
   it('lists the private collections, and nothing while the read has not landed', () => {

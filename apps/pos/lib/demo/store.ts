@@ -397,7 +397,8 @@ export class DemoStore {
     return CATALOGUE.map((product, index) => ({
       id: String(index + 1), createdAt: SEED_TIME, updatedAt: SEED_TIME,
       name: product.name, slug: product.slug, description: `${product.name} (VendurePOS dev seed)`, enabled: true,
-      featuredAsset: assets[index], assets: [assets[index]], collections: DEMO_COLLECTIONS.filter(collection => collection.name === product.category), facetValues: demoFacetValues(product),
+      featuredAsset: assets[index], assets: [assets[index]], collections: DEMO_COLLECTION_IMAGES.filter(collection => collection.name === product.category)
+        .map(({ id, name, featuredAsset }) => ({ id, name, featuredAsset })), facetValues: demoFacetValues(product),
       optionGroups: demoOptionGroups(product, index),
       customFields: { material: DEMO_MATERIALS[product.category], tags: [] },
       variants: product.variants.map(variant => {

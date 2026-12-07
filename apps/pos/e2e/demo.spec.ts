@@ -5878,23 +5878,24 @@ test("the category tiles show each Vendure collection's featured image, and stay
   await expect(page.getByTestId('category-tile-cat1-image')).toBeVisible();
   await expect(images).toHaveCount(categoryCount);
 
-  // A refused read (403) passes no categories, so the tiles stay as 1.5a draws them: every category, each without an image.
   await page.reload();
   await expectSignedIn(page);
   await expect.poll(() => page.evaluate(() => window.__demoCollectionsRefused ?? 0)).toBeGreaterThanOrEqual(1);
   await expect(browse.getByRole('button')).toHaveCount(categoryCount + 1);
-  await expect(page.getByTestId('category-tile-cat1-fallback')).toBeVisible();
-  await expect(images).toHaveCount(0);
+  // 1.5e: the read refused, each tile keeps its collection's image from the connector's own sync.
+  await expect(page.getByTestId('category-tile-cat1-image')).toBeVisible();
+  await expect(images).toHaveCount(categoryCount);
+  await expect(page.getByTestId('category-tile-cat1-fallback')).toHaveCount(0);
 });
 
 test('a category without a collection image takes a tint, and All products is filled (1.5d)', async ({ page }) => {
   const consoleErrors: string[] = [];
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
   await page.goto('/demo');
-  await page.evaluate(() => localStorage.setItem('vendurepos.demo.collections_refused', '1'));
+  await page.evaluate(() => localStorage.setItem('vendurepos.demo.collection_images_off', '1'));
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
-  await expect.poll(() => page.evaluate(() => window.__demoCollectionsRefused ?? 0)).toBeGreaterThanOrEqual(1);
+  await expect(page.getByTestId('category-tile-cat1-fallback')).toBeVisible();
 
   const browse = page.getByTestId('category-browse');
   const categoryCount = new Set(CATALOGUE.map(product => product.category)).size;
@@ -5913,14 +5914,15 @@ test('a category without a collection image takes a tint, and All products is fi
   }
   expect(tints.size).toBe(5);
 
-  const [firstColor, secondColor, allColor] = await Promise.all([
-    browse.getByTestId('category-tile-cat1-face'), browse.getByTestId('category-tile-cat2-face'), allFace,
+  const [allColor, ...categoryColors] = await Promise.all([
+    allFace,
+    ...['cat1', 'cat2', 'cat3', 'cat4', 'cat5'].map(id => browse.getByTestId(`category-tile-${id}-face`)),
   ].map(face => face.evaluate(element => getComputedStyle(element).backgroundColor)));
-  expect(firstColor).not.toBe('rgba(0, 0, 0, 0)');
-  expect(secondColor).not.toBe('rgba(0, 0, 0, 0)');
-  expect(firstColor).not.toBe(secondColor);
-  expect(allColor).not.toBe(firstColor);
-  expect(allColor).not.toBe(secondColor);
+  for (const color of [allColor, ...categoryColors]) {
+    expect(color).not.toBe('rgba(0, 0, 0, 0)');
+  }
+  expect(new Set(categoryColors).size).toBe(5);
+  expect(categoryColors).not.toContain(allColor);
 
   // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/01-category-tiles-vendurepos.webp (cwebp -q 80), beside 02-sell-empty-wcpos.webp.
   await page.setViewportSize({ width: 960, height: 600 });
@@ -5976,7 +5978,7 @@ test("a private collection stays out of the category tiles when the next start's
   await page.reload();
   await expectSignedIn(page);
   await expect.poll(() => page.evaluate(() => window.__demoCollectionsRefused ?? 0)).toBeGreaterThanOrEqual(1);
-  await expect(page.getByTestId('category-tile-cat1-fallback')).toBeVisible();
+  await expect(page.getByTestId('category-tile-cat1-image')).toBeVisible();
   const categoryCount = new Set(CATALOGUE.map(product => product.category)).size;
   await expect(page.getByTestId('category-browse').getByRole('button')).toHaveCount(categoryCount);
   await expect(page.getByTestId('category-tile-cat5')).toHaveCount(0);
