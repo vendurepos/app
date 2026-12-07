@@ -5887,6 +5887,48 @@ test("the category tiles show each Vendure collection's featured image, and stay
   await expect(images).toHaveCount(0);
 });
 
+test('a category without a collection image takes a tint, and All products is filled (1.5d)', async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  await page.goto('/demo');
+  await page.evaluate(() => localStorage.setItem('vendurepos.demo.collections_refused', '1'));
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await expect.poll(() => page.evaluate(() => window.__demoCollectionsRefused ?? 0)).toBeGreaterThanOrEqual(1);
+
+  const browse = page.getByTestId('category-browse');
+  const categoryCount = new Set(CATALOGUE.map(product => product.category)).size;
+  await expect(browse.getByRole('button')).toHaveCount(categoryCount + 1);
+  await expect(browse.locator('[data-testid^="category-tile-"][data-testid$="-image"]')).toHaveCount(0);
+  const allFace = browse.getByTestId('category-tile-all-face');
+  await expect(allFace).toHaveClass(/\bbg-primary\b/);
+  await expect(allFace).not.toHaveClass(/bg-tile-tint-/);
+
+  const tintClass = /\bbg-tile-tint-[0-5]\b/;
+  const tints = new Set<string>();
+  for (const id of ['cat1', 'cat2', 'cat3', 'cat4', 'cat5']) {
+    const face = browse.getByTestId(`category-tile-${id}-face`);
+    await expect(face).toHaveClass(tintClass);
+    tints.add((await face.getAttribute('class'))!.match(tintClass)![0]);
+  }
+  expect(tints.size).toBe(5);
+
+  const [firstColor, secondColor, allColor] = await Promise.all([
+    browse.getByTestId('category-tile-cat1-face'), browse.getByTestId('category-tile-cat2-face'), allFace,
+  ].map(face => face.evaluate(element => getComputedStyle(element).backgroundColor)));
+  expect(firstColor).not.toBe('rgba(0, 0, 0, 0)');
+  expect(secondColor).not.toBe('rgba(0, 0, 0, 0)');
+  expect(firstColor).not.toBe(secondColor);
+  expect(allColor).not.toBe(firstColor);
+  expect(allColor).not.toBe(secondColor);
+
+  // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/01-category-tiles-vendurepos.webp (cwebp -q 80), beside 02-sell-empty-wcpos.webp.
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.screenshot({ path: test.info().outputPath('01-category-tiles-vendurepos.png') });
+  await page.setViewportSize(devices['Desktop Chrome'].viewport);
+  expect(consoleErrors).toEqual([]);
+});
+
 test('a private Vendure collection is never a category the cashier browses, and its product still sells', async ({ page }) => {
   const consoleErrors: string[] = [];
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
