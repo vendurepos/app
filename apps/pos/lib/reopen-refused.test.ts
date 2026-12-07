@@ -93,6 +93,9 @@ describe('taxClassLookup', () => {
 });
 
 describe('variantGoneLookup', () => {
+  it('treats a variant as gone when its loaded product has no variants', () => {
+    expect(variantGoneLookup([{ id: 'bare' }], true)('bare', '1')).toBe(true);
+  });
   const products = [{ id: 'mug', variants: [{ id: '11', enabled: true }, { id: '12', enabled: false }] },
     { id: 'old', enabled: false, variants: [{ id: '21', enabled: true }] }];
   it.each([

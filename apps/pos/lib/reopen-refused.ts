@@ -16,7 +16,7 @@ export const REOPEN_REPLACED_TEXT = 'This sale has already been sold again.';
 export const REOPEN_FAILED_TEXT = "The sale couldn't be reopened. Try again.";
 export const REOPEN_ALREADY_OPEN_TEXT = 'This sale is already open in the cart or waiting in Parked.';
 export const REOPEN_COUPON_TEXT = "This sale's coupon no longer applies. Reopen it from Orders › This till to sell it without the coupon.";
-export const REOPEN_PAID_BACK_TEXT = "This sale already paid money back to the customer, so it can't be reopened again. Ask a manager to settle it in the store.";
+export const REOPEN_PAID_BACK_TEXT = "This sale already paid money back to the customer or cancelled a card payment, so it can't be reopened again. Ask a manager to settle it in the store.";
 /** This app has its own cart; the discard-and-pay-back button belongs to TallyUI's TenderPane. */
 export const DISCARD_PAY_BACK_HINT = 'This sale was paid. Choose Checkout to discard it and pay the customer back.';
 export const REOPEN_NOT_FOUND_TEXT = 'This sale is no longer on this till.';
@@ -54,10 +54,10 @@ export function variantGoneLookup(products: readonly unknown[], loaded: boolean)
   return (productId, variantId) => {
     if (!loaded) return false;
     const doc = products.find(product => (product as { id: string }).id === productId) as
-      { enabled?: boolean; variants: { id: string | number; enabled?: boolean }[] } | undefined;
+      { enabled?: boolean; variants?: { id: string | number; enabled?: boolean }[] } | undefined;
     if (!doc || doc.enabled === false) return true;
     if (variantId === undefined) return false;
-    const variant = doc.variants.find(item => String(item.id) === variantId);
+    const variant = doc.variants?.find(item => String(item.id) === variantId);
     return !variant || variant.enabled === false;
   };
 }

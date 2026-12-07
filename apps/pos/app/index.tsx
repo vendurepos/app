@@ -75,7 +75,7 @@ import { RegisterSwitchRows } from '../lib/register-switch';
 import { ReportsDrawerCard } from '../lib/reports-drawer-card';
 import { ReportsPanel } from '../lib/reports-panel';
 import { SaleCart } from '../lib/sale-cart';
-import { addressBlocked, beginCheckout, retryOrders, useSaleAddressPrefill, useTaxZone } from '../lib/sale-address';
+import { addressBlocked, beginCheckout, liveSaleAddresses, retryOrders, useSaleAddressPrefill, useTaxZone } from '../lib/sale-address';
 import { AddressZoneGate, SaleCustomer } from '../lib/sale-customer';
 import { SaleReceipt } from '../lib/sale-receipt';
 import { loadCameraPanelHeight, saveCameraPanelHeight } from '../lib/scanner-settings';
@@ -652,9 +652,9 @@ function Sale({
   const [tenderDrawer, setTenderDrawer] = useState<string | null>(null);
   // The sale's register: the drawer its tender pinned (pay-gate), else the bound one (Front desk, 2026-11-20).
   const saleRegisterId = tenderDrawer ?? boundRegisterId;
-  // The session's orders go to its own store's outbox, each stamped with the register session it was taken in.
   // TallyUI 6.18.0 (#1899): a reopened sale's gone line loses its mark once the loaded catalogue sells it again.
   const variantGone = useMemo(() => saleVariantGone(catalogue.loadedProducts), [catalogue.loadedProducts]);
+  // The session's orders go to its own store's outbox, each stamped with the register session it was taken in.
   const sale = useSale(session.settings, {
     registerId: saleRegisterId, cashierRef: identity, capabilities, session: register.saleSession,
     paymentMethods: tenderMethods,
@@ -669,7 +669,8 @@ function Sale({
   const taxZone = useTaxZone(session);
   const prefill = useSaleAddressPrefill(sale, session, taxZone, capabilities?.orderCreate);
   // A store that taxes by address would refuse this sale after payment: no tender until the address is removed.
-  const addressBlock = addressBlocked(taxZone, capabilities?.orderCreate, sale.order.customer?.billing, sale.order.customer?.shipping);
+  const saleAddr = liveSaleAddresses(sale.order);
+  const addressBlock = addressBlocked(taxZone, capabilities?.orderCreate, saleAddr.billing, saleAddr.shipping);
   const [parkedOpen, setParkedOpen] = useState(false);
   const [parked, setParked] = useState<ParkedOrderSummary[]>([]);
   useEffect(() => {
