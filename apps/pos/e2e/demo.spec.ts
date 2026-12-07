@@ -1159,6 +1159,8 @@ test("the Products panel shows each variant's image, stock status and categories
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
 });
 
+const glyph = (icon: Locator) => icon.locator('path').first().getAttribute('d');
+
 test("the Products panel filters by In Stock and by category, as v2's filter pills", async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
@@ -1169,6 +1171,7 @@ test("the Products panel filters by In Stock and by category, as v2's filter pil
   // v2's pill glyphs (08-products-wcpos): the shop on In Stock and the folder on Category.
   await expect(panel.getByTestId('filter-chip-inStock').getByTestId('chip-icon-inStock')).toBeVisible();
   await expect(panel.getByTestId('filter-chip-category').getByTestId('chip-icon-category')).toBeVisible();
+  expect(await glyph(panel.getByTestId('chip-icon-inStock'))).not.toBe(await glyph(panel.getByTestId('chip-icon-category')));
   await expect(panel.getByTestId('filter-chip-inStock')).toHaveAttribute('aria-pressed', 'false');
   await expect(panel.getByTestId('filter-chip-featured')).toHaveCount(0);
   await page.getByTestId('products-search').fill('TALLY-MUG');
@@ -1187,6 +1190,9 @@ test("the Products panel filters by In Stock and by category, as v2's filter pil
   await panel.getByTestId('products-category-picker').getByText('Drinkware', { exact: true }).click();
   await expect(panel.getByTestId('products-category-picker')).toHaveCount(0);
   await expect(panel.getByTestId('products-category-chip')).toContainText('Drinkware');
+  const pickedIcon = panel.getByTestId('products-category-chip').getByTestId('products-category-chip-icon');
+  await expect(pickedIcon).toBeVisible();
+  expect(await glyph(pickedIcon)).toBe(await glyph(panel.getByTestId('chip-icon-category')));
   // One top-level row per Drinkware product: Enamel Cup's two variants are one group row (10.2j).
   const n = CATALOGUE.filter(product => product.category === 'Drinkware').length;
   await expect(panel.locator('[data-testid^="product-categories-"]')).toHaveText(Array(n).fill('Drinkware'));
@@ -1212,6 +1218,7 @@ test("the Products panel filters by each public facet, one pill per facet, as v2
   await expect(brand).toBeVisible();
   await expect(brand).toHaveText('Brand');
   await expect(brand.getByTestId(`products-facet-icon-${brandId}`)).toBeVisible();
+  expect(await glyph(brand.getByTestId(`products-facet-icon-${brandId}`))).toBe(await glyph(panel.getByTestId('chip-icon-category')));
   await expect(panel.getByTestId(`products-facet-${DEMO_FACETS.find(f => f.isPrivate)!.id}`)).toHaveCount(0);
   await expect(panel.getByTestId(`products-facet-${DEMO_FACETS.find(f => f.code === 'category')!.id}`)).toHaveCount(0);
   await expect(panel.getByTestId('products-facet-pills')).toHaveCSS('overflow-x', 'auto');
@@ -1221,6 +1228,8 @@ test("the Products panel filters by each public facet, one pill per facet, as v2
   await picker.getByText('Tally', { exact: true }).click();
   await expect(picker).toHaveCount(0);
   await expect(brand).toContainText('Brand: Tally');
+  await expect(brand.getByTestId(`products-facet-icon-${brandId}`)).toBeVisible();
+  expect(await glyph(brand.getByTestId(`products-facet-icon-${brandId}`))).toBe(await glyph(panel.getByTestId('chip-icon-category')));
   const n = CATALOGUE.filter(p => demoBrand(p) === 'Tally').length; // top-level rows: products (10.2j)
   await expect(panel.getByTestId('products-count')).toHaveText(`Showing ${Math.min(n, 25)} of ${n} products`);
   // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/08h-products-facets-vendurepos.webp (cwebp -q 80).

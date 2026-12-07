@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Image, Pressable, ScrollView, View } from 'react-native';
-import { Button, CategoryNav, DEFAULT_PRODUCT_FILTERS, FilterChip, HStack, IconButton, Input, InputField, ProductFilterBar, ProductTable, SearchInput, Switch, Text, VStack, type ProductFilterChip, type ProductTableColumn } from '@tallyui/components';
+import { Button, CategoryNav, DEFAULT_PRODUCT_FILTERS, HStack, IconButton, Input, InputField, ProductFilterBar, ProductTable, SearchInput, Switch, Text, VStack, XIcon, type ProductFilterChip, type ProductTableColumn } from '@tallyui/components';
 import { currencySymbol, type ProductTraits } from '@tallyui/core';
 import { type ProductSort } from '@tallyui/pos';
 import { filterProductRows, groupProductRows, productCategories, productRows, productRowSortValue, sortProductRows, STOCK_STATUS_LABELS, type PanelRow, type ProductRow, type ProductRowFilters } from './product-rows';
@@ -13,9 +13,19 @@ import { PRICE_INVALID_TEXT, STOCK_CHANGED_TEXT, STOCK_INVALID_TEXT, checkStockE
 // Rows shown at a time, as the Customers panel's page.
 const PAGE_SIZE = 25;
 const FILTER_CHIPS = ['inStock', 'category'] as const;
-// v2's pill glyphs (08-products-wcpos): the shop on In Stock, the folder on Category, as on the sell screen (app#759).
+// v2's Products pill glyphs (08-products-wcpos): the shop on In Stock, the folder on Category.
 const productChipIcon = (chip: ProductFilterChip) => (chip === 'inStock' ? <StoreIcon /> : chip === 'category' ? <FolderIcon /> : null);
 const ALL_CATEGORIES = 'all';
+
+// Draw a picked pill as ProductFilterBar's on chip with v2's folder glyph: FilterChip takes no icon in TallyUI 6.17.0 (#762).
+function PickedPill({ label, iconTestID, onClear }: { label: string; iconTestID: string; onClear: () => void }): JSX.Element {
+  return <Pressable role="button" aria-pressed onPress={onClear}
+    className="min-h-11 flex-row items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3">
+    <View testID={iconTestID} className="text-primary" aria-hidden importantForAccessibility="no-hide-descendants"><FolderIcon className="text-primary" /></View>
+    <Text className="text-sm text-primary">{label}</Text>
+    <View className="text-primary"><XIcon size={14} className="text-primary" /></View>
+  </Pressable>;
+}
 
 function EditField({ testID, label, value, prefix, keyboardType, disabled, onSave }: {
   testID: string; label: string; value: string; prefix?: string; keyboardType: 'decimal-pad' | 'number-pad'; disabled?: boolean; onSave(text: string): Promise<boolean>;
@@ -124,8 +134,8 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
           onChange={next => { setFilters(f => ({ ...f, inStock: next.inStock })); setLimit(PAGE_SIZE); }}
           onTermPress={() => { setFacetOpen(null); setCategoryOpen(open => !open); }} />
         {filters.categoryId ? <View testID="products-category-chip">
-          <FilterChip label={categories.find(category => category.id === filters.categoryId)?.name ?? 'Category'} active
-            onPress={() => { setFilters(f => ({ ...f, categoryId: null })); setLimit(PAGE_SIZE); }} />
+          <PickedPill label={categories.find(category => category.id === filters.categoryId)?.name ?? 'Category'} iconTestID="products-category-chip-icon"
+            onClear={() => { setFilters(f => ({ ...f, categoryId: null })); setLimit(PAGE_SIZE); }} />
         </View> : null}
         {/* Many facets scroll sideways; the row never wraps the panel taller (Front desk ruling, 2026-11-21). */}
         {facets.length ? <ScrollView horizontal testID="products-facet-pills" className="flex-1" contentContainerClassName="items-center gap-2"
@@ -133,7 +143,7 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
           {facets.map(facet => {
             const value = facet.values.find(v => v.id === filters.facets?.[facet.id]);
             return <View key={facet.id} testID={`products-facet-${facet.id}`}>
-              {value ? <FilterChip label={`${facet.name}: ${value.name}`} active onPress={() => {
+              {value ? <PickedPill label={`${facet.name}: ${value.name}`} iconTestID={`products-facet-icon-${facet.id}`} onClear={() => {
                 setFilters(f => ({ ...f, facets: Object.fromEntries(Object.entries(f.facets ?? {}).filter(([id]) => id !== facet.id)) }));
                 setLimit(PAGE_SIZE);
               }} /> :
