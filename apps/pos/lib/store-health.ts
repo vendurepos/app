@@ -117,9 +117,10 @@ export function refusedFields(error: { code?: string; message?: string } | undef
   return [...new Set(paths.filter(path => FIELD_PATH.test(path)))].slice(0, 3);
 }
 
+/** Distinguishes money paid back to the customer from card holds cancelled before charge. */
 export function paidBackText(order: PosOrder): string {
-  const amount = order.payments.reduce((sum, payment) => sum + (payment.paidBackMinor ?? 0), 0);
-  return `Discarded — ${formatMoney({ amount, currency: order.currency })} paid back to the customer`;
+  const [paid, held] = order.payments.reduce(([paid, held], leg) => [paid + (leg.paidBackMinor ?? 0), held + (leg.holdCancelledMinor ?? 0)], [0, 0]);
+  return 'Discarded — ' + [(paid > 0 || held === 0) && `${formatMoney({ amount: paid, currency: order.currency })} paid back to the customer`, held > 0 && `${formatMoney({ amount: held, currency: order.currency })} card payment cancelled before it was charged`].filter(Boolean).join('; ');
 }
 
 /** Why an order needs attention, in Store health's words; `stuck` gives a pending sale's reason. */

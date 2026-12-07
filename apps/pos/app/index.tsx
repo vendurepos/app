@@ -19,7 +19,7 @@ import { SettingsPanel } from '../components/settings-panel';
 import type { SettingsCardId } from '../components/settings-panel';
 import type { SettingsSectionId } from '../lib/settings-sections';
 import { accessRefused } from '../lib/access-refused';
-import { openSaleRefusalText, taxClassLookup, variantGoneLookup } from '../lib/reopen-refused';
+import { openSaleRefusalText, saleVariantGone, taxClassLookup, variantGoneLookup } from '../lib/reopen-refused';
 import { useApprovalSheet } from '../lib/approval-sheet';
 import { AddToast, useAddToast } from '../lib/add-toast';
 import { loadAutoShowReceipt } from '../lib/auto-show-receipt-setting';
@@ -75,7 +75,7 @@ import { RegisterSwitchRows } from '../lib/register-switch';
 import { ReportsDrawerCard } from '../lib/reports-drawer-card';
 import { ReportsPanel } from '../lib/reports-panel';
 import { SaleCart } from '../lib/sale-cart';
-import { addressBlocked, beginCheckout, retryOrders, useSaleAddressPrefill, useTaxZone } from '../lib/sale-address';
+import { addressBlocked, beginCheckout, liveSaleAddresses, retryOrders, useSaleAddressPrefill, useTaxZone } from '../lib/sale-address';
 import { AddressZoneGate, SaleCustomer } from '../lib/sale-customer';
 import { SaleReceipt } from '../lib/sale-receipt';
 import { loadCameraPanelHeight, saveCameraPanelHeight } from '../lib/scanner-settings';
@@ -652,12 +652,15 @@ function Sale({
   const [tenderDrawer, setTenderDrawer] = useState<string | null>(null);
   // The sale's register: the drawer its tender pinned (pay-gate), else the bound one (Front desk, 2026-11-20).
   const saleRegisterId = tenderDrawer ?? boundRegisterId;
+  // TallyUI 6.18.0 (#1899): a reopened sale's gone line loses its mark once the loaded catalogue sells it again.
+  const variantGone = useMemo(() => saleVariantGone(catalogue.loadedProducts), [catalogue.loadedProducts]);
   // The session's orders go to its own store's outbox, each stamped with the register session it was taken in.
   const sale = useSale(session.settings, {
     registerId: saleRegisterId, cashierRef: identity, capabilities, session: register.saleSession,
     paymentMethods: tenderMethods,
     onSaleCompleted: session.url === DEMO_STORE_ORIGIN ? withDemoSaleEvent(outbox.record) : outbox.record,
     isStored: outbox.isStored, drafts: drafts ?? undefined, orders: outbox.orders ?? undefined,
+    variantGone,
   });
   usePublishLiveSale(liveSale, sale);
   // The store name only: a display never shows the cashier or the register (Front desk ruling 4, 2026-11-18).
@@ -666,7 +669,8 @@ function Sale({
   const taxZone = useTaxZone(session);
   const prefill = useSaleAddressPrefill(sale, session, taxZone, capabilities?.orderCreate);
   // A store that taxes by address would refuse this sale after payment: no tender until the address is removed.
-  const addressBlock = addressBlocked(taxZone, capabilities?.orderCreate, sale.order.customer?.billing, sale.order.customer?.shipping);
+  const saleAddr = liveSaleAddresses(sale.order);
+  const addressBlock = addressBlocked(taxZone, capabilities?.orderCreate, saleAddr.billing, saleAddr.shipping);
   const [parkedOpen, setParkedOpen] = useState(false);
   const [parked, setParked] = useState<ParkedOrderSummary[]>([]);
   useEffect(() => {

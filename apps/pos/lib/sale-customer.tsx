@@ -5,7 +5,7 @@ import type { TallyConnector } from '@tallyui/core';
 import { ADDRESS_CHANGE_REFUSED, UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type useSale } from '@tallyui/pos';
 import { addressEditorValue } from './customer-edit';
 import { isWalkIn } from './customer-list';
-import { ADDRESS_ZONE_BLOCK_TEXT, saleAddresses, useSaleCountries, type TaxZone } from './sale-address';
+import { ADDRESS_ZONE_BLOCK_TEXT, liveSaleAddresses, saleAddresses, useSaleCountries, type TaxZone } from './sale-address';
 import { sessionContext, type Session } from './session';
 import { SlidersIcon } from './nav-icons';
 
@@ -70,7 +70,7 @@ export function SaleCustomer({ sale, connector, session, onSettings, orderCreate
 
 /** The sale's address pin: shipping, else billing, with Edit and Remove in the cart; text only at any other stage. */
 function SaleAddress({ sale, session, zoneKnown }: { sale: ReturnType<typeof useSale>; session: Session; zoneKnown: boolean }) {
-  const { billing, shipping } = sale.order.customer ?? {};
+  const { billing, shipping } = liveSaleAddresses(sale.order);
   const shown = shipping ?? billing, editable = sale.stage.kind === 'cart' && !sale.saving;
   // Without the store's countries there is no Add or Edit: a free-text country would be refused after payment.
   const countries = useSaleCountries(session, editable);

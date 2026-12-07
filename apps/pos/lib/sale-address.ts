@@ -77,7 +77,12 @@ export function saleAddresses(value: AddressEditorValue): { billing?: CustomerAd
   }
   return { billing, shipping };
 }
-export const hasAddress = (sale: Pick<Sale, 'order'>): boolean => !!(sale.order.customer?.billing || sale.order.customer?.shipping);
+/** The live sale's addresses as TallyUI 6.18.0 reads them (its saleAddresses, which @tallyui/pos does not export): order.addresses when present, `{}` included, else the customer's own. */
+export function liveSaleAddresses(order: Pick<Sale['order'], 'customer' | 'addresses'>): { billing?: CustomerAddress; shipping?: CustomerAddress } {
+  const { billing, shipping } = order.customer ?? {};
+  return order.addresses ?? { ...(billing ? { billing } : {}), ...(shipping ? { shipping } : {}) };
+}
+export const hasAddress = (sale: Pick<Sale, 'order'>): boolean => { const { billing, shipping } = liveSaleAddresses(sale.order); return !!(billing || shipping); };
 /** Whether a picked customer's defaults are read into the sale: once per order and customer (so a Remove is never refilled). It claims the key on true, and on an address already on the sale. */
 export function claimPrefill(seen: Set<string>, facts: { key: string | null; cart: boolean; hasAddress: boolean; orderCreate?: number; taxZone?: TaxZone }): boolean {
   if (facts.key === null || seen.has(facts.key) || !facts.cart || (facts.orderCreate ?? 0) < UNTAXED_ADDRESS_ORDER_CREATE_VERSION || facts.taxZone === undefined) return false;

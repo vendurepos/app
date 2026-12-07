@@ -3,8 +3,22 @@ import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { ADDRESS_PARTS, CUSTOMER_ADDRESS_REQUIRED_TEXT } from './customer-edit';
 import {
-  ADDRESS_PART_TOO_LONG_TEXT, ADDRESS_ZONE_BLOCK_TEXT, addressBlocked, addressCopy, beginCheckout, claimPrefill, lateReadApplies, parseTaxZone, retryOrders, saleAddresses, sendWithoutAddress,
+  ADDRESS_PART_TOO_LONG_TEXT, ADDRESS_ZONE_BLOCK_TEXT, addressBlocked, addressCopy, beginCheckout, claimPrefill, hasAddress, lateReadApplies, liveSaleAddresses, parseTaxZone, retryOrders, saleAddresses, sendWithoutAddress,
 } from './sale-address';
+
+describe('liveSaleAddresses and hasAddress (6.18.0)', () => {
+  const billing = { address1: '1 Str', country: 'DE' };
+  const shipping = { address1: '2 Str', country: 'DK' };
+  it.each([
+    ['customer default', { customer: { id: 'X', billing } }, { billing }, true],
+    ['saved or prefilled shipping', { customer: { id: 'X' }, addresses: { shipping } }, { shipping }, true],
+    ['removed addresses', { customer: { id: 'X', billing }, addresses: {} }, {}, false],
+    ['guest without addresses', { customer: null }, {}, false],
+  ] as const)('reads %s', (_, order, expected, present) => {
+    expect(liveSaleAddresses(order as Parameters<typeof liveSaleAddresses>[0])).toStrictEqual(expected);
+    expect(hasAddress({ order } as Parameters<typeof hasAddress>[0])).toBe(present);
+  });
+});
 
 describe('parseTaxZone (u1)', () => {
   it('accepts byAddress and a list of country codes', () => {

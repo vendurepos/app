@@ -256,8 +256,11 @@ describe('attentionReason and canSendAgain', () => {
   const cash = { id: 'cash', method: 'cash', amountMinor: 1250 } as const;
   const card = { id: 'card', method: 'external', methodId: 'card', amountMinor: 500 } as const;
   const returnedCash = { ...cash, amountMinor: 0, paidBackMinor: 1250 };
+  const cancelledCard = { ...card, amountMinor: 0, holdCancelledMinor: 1250 };
   it.each([
     [[returnedCash, { ...card, amountMinor: 0, paidBackMinor: 500 }], 'Discarded — €17.50 paid back to the customer'],
+    [[cancelledCard], 'Discarded — €12.50 card payment cancelled before it was charged'],
+    [[{ ...returnedCash, paidBackMinor: 500 }, cancelledCard], 'Discarded — €5.00 paid back to the customer; €12.50 card payment cancelled before it was charged'],
     [[returnedCash, { ...card, paidBackMinor: 0 }], 'Refused by the store — unknown_variant'],
     [[cash, card], 'Refused by the store — unknown_variant'],
   ] as const)('describes the refused sale with payments %o', (payments, reason) => {
