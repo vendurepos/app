@@ -5,7 +5,7 @@ import type { AuthField } from '@tallyui/core';
 import {
   Button, Card, CardContent, CardHeader, CardTitle, HStack, Input, InputField, Label, Text, VStack,
 } from '@tallyui/components';
-import { useAppT } from '../lib/app-strings';
+import { useAppT } from '../lib/use-app-t';
 import { DEMO_MODE } from '../lib/demo/mode';
 import { useSession } from '../lib/session-context';
 import { useSignIn } from '../lib/use-sign-in';

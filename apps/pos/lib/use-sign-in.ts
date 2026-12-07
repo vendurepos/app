@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSession } from './session-context';
 import { signIn } from './sign-in';
+import { useAppT } from './use-app-t';
 
 export function useSignIn() {
+  const t = useAppT();
   const { setSignedIn } = useSession();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -17,7 +19,7 @@ export function useSignIn() {
     setError(null);
     setPending(true);
     try {
-      const result = await signIn(values, { signal: controller.signal });
+      const result = await signIn(values, { signal: controller.signal, t });
       if (controller.signal.aborted) return false;
       if (result.ok) {
         setSignedIn(result.session);
