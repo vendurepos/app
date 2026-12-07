@@ -1,6 +1,6 @@
 import { listVendureOrders } from '@tallyui/connector-vendure';
 import { formatMoney, type SyncContext } from '@tallyui/core';
-import { isRequeueable, needsAttention, summarizeOutboxHealth, tillPayments, type OutboxState, type PosOrder, type PosRefund } from '@tallyui/pos';
+import { discardedWithPayBack, isRequeueable, needsAttention, summarizeOutboxHealth, tillPayments, type OutboxState, type PosOrder, type PosRefund } from '@tallyui/pos';
 
 export type ReadyToSell = { ready: true } | { ready: false; reason: string };
 
@@ -117,8 +117,14 @@ export function refusedFields(error: { code?: string; message?: string } | undef
   return [...new Set(paths.filter(path => FIELD_PATH.test(path)))].slice(0, 3);
 }
 
+export function paidBackText(order: PosOrder): string {
+  const amount = order.payments.reduce((sum, payment) => sum + (payment.paidBackMinor ?? 0), 0);
+  return `Discarded — ${formatMoney({ amount, currency: order.currency })} paid back to the customer`;
+}
+
 /** Why an order needs attention, in Store health's words; `stuck` gives a pending sale's reason. */
 export function attentionReason(order: PosOrder, stuck?: OutboxState['stuck'], refunds: readonly PosRefund[] = []): string {
+  if (discardedWithPayBack(order)) return paidBackText(order);
   if (adminRejected(order)) {
     const amount = cashToHandBackMinor(order, refunds);
     return "Rejected by the store's admin" + (amount > 0 ? `. Cash to hand back: ${formatMoney({ amount, currency: order.currency })}` : '');

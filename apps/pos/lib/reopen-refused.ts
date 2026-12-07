@@ -17,6 +17,8 @@ export const REOPEN_FAILED_TEXT = "The sale couldn't be reopened. Try again.";
 export const REOPEN_ALREADY_OPEN_TEXT = 'This sale is already open in the cart or waiting in Parked.';
 export const REOPEN_COUPON_TEXT = "This sale's coupon no longer applies. Reopen it from Orders › This till to sell it without the coupon.";
 export const REOPEN_PAID_BACK_TEXT = "This sale already paid money back to the customer, so it can't be reopened again. Ask a manager to settle it in the store.";
+/** This app has its own cart; the discard-and-pay-back button belongs to TallyUI's TenderPane. */
+export const DISCARD_PAY_BACK_HINT = 'This sale was paid. Choose Checkout to discard it and pay the customer back.';
 export const REOPEN_NOT_FOUND_TEXT = 'This sale is no longer on this till.';
 export const REOPEN_CHANGED_TEXT = "This sale's status has changed, so it can't be reopened.";
 /** `switchSale` refuses with these before it parks or resumes anything, so the sale asked for is still in Parked. */

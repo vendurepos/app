@@ -7,6 +7,7 @@ import type { AddLineInput, Payment, PosOrder, ReceiptData } from '@tallyui/pos'
 import { act, createElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
+import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { DEMO_INFO } from './demo/store';
@@ -71,7 +72,7 @@ afterEach(async () => {
   await store.close();
 });
 
-type TillProps = { paymentMethods?: readonly PaymentMethodDescriptor[] };
+type TillProps = { paymentMethods?: readonly PaymentMethodDescriptor[]; orders?: RxCollection<PosOrder> };
 function Till(props: TillProps) {
   sale = pos.useSale(settings, { ...identity, capabilities, drafts, session: { id: session.id, sessions: register.sessions }, ...props });
   return null;
@@ -168,16 +169,72 @@ it('P4 cuts the cash and leaves the server leg and its intent untouched', async 
   expect(posOrder.payments[1].paidBackMinor).toBeUndefined();
 });
 
-// TallyUI gap, TallyUI/tallyui#1895; update when the fix is pinned
-it('G1 removes the first gone item but cannot remove the last or discard the paid sale', async () => {
-  await resume(await refusedSale([tee, hat], [cash(2380)]));
+// TallyUI#1895, fixed in 6.17.0: row 13 of ~/agent/handoff/vendurepos-tallyui-1895-combinations.md
+it('G1 discards a paid sale whose items are all gone with a full cash pay-back (TallyUI#1895)', async () => {
+  const original = await refusedSale([tee, hat], [cash(2380)]);
+  await resume(original, { orders: store.orders });
   await remove('tee');
   expect(sale.error).toBeNull();
   expect(findLine('tee')).toBeUndefined();
   await remove('hat');
   expect(sale.error).toBe(pos.REOPEN_LAST_LINE);
   expect(findLine('hat')?.unavailable).toBe(true);
-  await act(async () => { expect(sale.closeSale()).toBe(pos.SALE_PARTLY_PAID); });
+  await act(async () => { expect(sale.closeSale()).toBe(pos.REOPEN_DISCARD_PAY_BACK); });
+  const preview = sale.discardPayBack();
+  expect(preview).toMatchObject({ cuts: [expect.objectContaining({ kind: 'cash_returned', minor: 2380 })], totalMinor: 2380 });
+  await act(async () => { expect(await sale.discardAndPayBack()).toBeNull(); });
+  const after = (await store.orders.findOne(original.id).exec())!.toJSON();
+  expect(pos.discardedWithPayBack(after)).toBe(true);
+  expect(after.payments).toMatchObject([{ method: 'cash', amountMinor: 0, paidBackMinor: 2380, paidBackKind: 'cash_returned' }]);
+  expect(after.attentionHandledFor).toBe(after.commandId);
+  expect(await drafts.findOne(original.id).exec()).toBeNull();
+  expect(sale.paidBack).toMatchObject({ currency: 'EUR', totalMinor: 2380, refunds: [] });
+  expect(sale.order.lineItems).toHaveLength(0);
+});
+
+it('G1b without the orders collection, discard and pay back is refused and changes nothing', async () => {
+  const original = await refusedSale([tee, hat], [cash(2380)]);
+  await resume(original);
+  await remove('tee');
+  await remove('hat');
+  await act(async () => { expect(await sale.discardAndPayBack()).toBe(pos.DISCARD_PAY_BACK_FAILED); });
+  const after = (await store.orders.findOne(original.id).exec())!.toJSON();
+  expect(after.payments[0].amountMinor).toBe(2380);
+  expect(after.payments[0].paidBackMinor).toBeUndefined();
+  expect(findLine('hat')).toBeDefined();
+});
+
+it('G3 a paid sale whose only item is gone, paid on the reader, is refused a discard and changes nothing', async () => {
+  const original = await refusedSale([tee], [reader(1428)]);
+  await resume(original, { paymentMethods: serverMethods, orders: store.orders });
+  expect(findLine('tee')?.unavailable).toBe(true);
+  const plan = sale.discardPayBack();
+  expect(plan && 'refusal' in plan).toBe(true);
+  expect(plan && 'refusal' in plan && plan.refusal).toMatch(/\S/);
+  expect(plan).toEqual({ refusal: pos.DISCARD_SERVER_LEG });
+  await act(async () => { expect(await sale.discardAndPayBack()).toBe(pos.DISCARD_SERVER_LEG); });
+  const after = (await store.orders.findOne(original.id).exec())!.toJSON();
+  expect(after.payments[0].amountMinor).toBe(1428);
+  expect(after.payments[0].paidBackMinor).toBeUndefined();
+  expect(sale.paidBack).toBeNull();
+  expect(findLine('tee')).toBeDefined();
+});
+
+it('G4 a paid sale whose only item is gone, paid by a card method no longer listed, is refused a discard', async () => {
+  const original = await refusedSale([tee], [{ method: 'external', methodId: 'retired-card', amountMinor: 1428 }]);
+  await resume(original, { paymentMethods, orders: store.orders });
+  expect(findLine('tee')?.unavailable).toBe(true);
+  const plan = sale.discardPayBack();
+  const refusal = pos.discardLegNotRefundable();
+  expect(plan && 'refusal' in plan).toBe(true);
+  expect(plan && 'refusal' in plan && plan.refusal).toMatch(/\S/);
+  expect(plan).toEqual({ refusal });
+  await act(async () => { expect(await sale.discardAndPayBack()).toBe(refusal); });
+  const after = (await store.orders.findOne(original.id).exec())!.toJSON();
+  expect(after.payments[0].amountMinor).toBe(1428);
+  expect(after.payments[0].paidBackMinor).toBeUndefined();
+  expect(sale.paidBack).toBeNull();
+  expect(findLine('tee')).toBeDefined();
 });
 
 // TallyUI gap, TallyUI/tallyui#1895; update when the fix is pinned

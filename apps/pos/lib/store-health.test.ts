@@ -131,13 +131,13 @@ describe('attentionRows', () => {
 
   it('offers Retry for a refused sale with a requeueable code', () => {
     const order = { id: 'rejected', saleId: 'rejected', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-rejected', lines: [] as PosOrder['lines'],
-      syncStatus: 'rejected', error: { code: 'platform_error' } } as PosOrder;
+      syncStatus: 'rejected', payments: [] as PosOrder['payments'], error: { code: 'platform_error' } } as PosOrder;
     expect(attentionRows([order], undefined)).toEqual([{ order, reason: 'Refused by the store — platform_error', retry: true, rescue: false, handle: false }]);
   });
 
   it('does not offer Retry for an idempotency mismatch', () => {
     const order = { id: 'rejected', saleId: 'rejected', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-rejected', lines: [] as PosOrder['lines'],
-      syncStatus: 'rejected', error: { code: 'idempotency_mismatch' } } as PosOrder;
+      syncStatus: 'rejected', payments: [] as PosOrder['payments'], error: { code: 'idempotency_mismatch' } } as PosOrder;
     expect(attentionRows([order], undefined)).toEqual([{ order, reason: 'Refused by the store — idempotency_mismatch', retry: false, rescue: false, handle: false }]);
   });
 
@@ -164,7 +164,7 @@ describe('attentionRows', () => {
 
   it('keeps the newest-first order from needsAttention', () => {
     const rejected = { id: 'rejected', saleId: 'rejected', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-rejected', lines: [] as PosOrder['lines'],
-      syncStatus: 'rejected' } as PosOrder;
+      syncStatus: 'rejected', payments: [] as PosOrder['payments'] } as PosOrder;
     const pending = { id: 'pending', saleId: 'pending', createdAt: '2026-11-17T11:00:00Z', commandId: 'cmd-pending', lines: [] as PosOrder['lines'],
       syncStatus: 'pending' } as PosOrder;
     const stuck = { commandIds: ['cmd-pending'], since: 1, reason: 'HTTP 500', orders: [{ commandId: 'cmd-pending', since: 1, reason: 'HTTP 500' }] };
@@ -173,7 +173,7 @@ describe('attentionRows', () => {
 
   it('offers Send without the address, not Retry, for a tax_zone_mismatch refusal (u6)', () => {
     const order = { id: 'zone', saleId: 'zone', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-zone', lines: [] as PosOrder['lines'],
-      syncStatus: 'rejected', error: { code: 'tax_zone_mismatch', message: "The sale's address puts it in tax zone Denmark" } } as PosOrder;
+      syncStatus: 'rejected', payments: [] as PosOrder['payments'], error: { code: 'tax_zone_mismatch', message: "The sale's address puts it in tax zone Denmark" } } as PosOrder;
     expect(attentionRows([order], undefined)).toEqual([{ order, reason: TAX_ZONE_REFUSED_TEXT, retry: false, rescue: true, handle: false }]);
   });
 
@@ -252,7 +252,18 @@ describe('#707 admin-rejected sale', () => {
 const CLOCK = 'createdAt must be an RFC 3339 time with Z or an offset; payload.createdAt must be a time from 2020-01-01T00:00:00Z to 2026-11-23T10:00:00Z';
 
 describe('attentionReason and canSendAgain', () => {
-  const sale = { id: 'sale', saleId: 'sale', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-sale' } as PosOrder;
+  const sale = { id: 'sale', saleId: 'sale', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-sale', payments: [] as PosOrder['payments'] } as PosOrder;
+  const cash = { id: 'cash', method: 'cash', amountMinor: 1250 } as const;
+  const card = { id: 'card', method: 'external', methodId: 'card', amountMinor: 500 } as const;
+  const returnedCash = { ...cash, amountMinor: 0, paidBackMinor: 1250 };
+  it.each([
+    [[returnedCash, { ...card, amountMinor: 0, paidBackMinor: 500 }], 'Discarded — €17.50 paid back to the customer'],
+    [[returnedCash, { ...card, paidBackMinor: 0 }], 'Refused by the store — unknown_variant'],
+    [[cash, card], 'Refused by the store — unknown_variant'],
+  ] as const)('describes the refused sale with payments %o', (payments, reason) => {
+    expect(attentionReason({ ...sale, currency: 'EUR', syncStatus: 'rejected', error: { code: 'unknown_variant', message: 'Variant not found' }, payments: [...payments] })).toBe(reason);
+  });
+
   it.each([
     [{ syncStatus: 'rejected', error: { code: 'invalid_payload' } }, 'Refused by the store — invalid_payload', true],
     [{ syncStatus: 'rejected', error: { code: 'idempotency_mismatch' } }, 'Refused by the store — idempotency_mismatch', false],
