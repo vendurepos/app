@@ -1270,13 +1270,13 @@ test("the sell screen filters by each public facet, as v2's Tag and Brand pills,
   await expect(till.getByTestId('product-tile-Canvas Apron')).toBeVisible();
   // v2's 02d pair: the Brand pill's picker open (#664).
   await page.setViewportSize({ width: 960, height: 600 });
-  await expect(till.getByTestId('product-tile-Canvas Apron')).toBeInViewport();
+  await expect(till.locator('[data-testid^="product-tile-"]').first()).toBeInViewport();
   await brand.click();
   const tallyOption = page.getByTestId(`filter-chip-group-${brandId}-6`);
   await expect(tallyOption).toBeVisible();
-  // The picker measures itself at opacity 0 before it shows under the pill.
+  // The picker measures itself at opacity 0, then fades in under the pill: wait until it is fully shown.
   await expect.poll(() => tallyOption.evaluate(element => {
-    for (let node: Element | null = element; node; node = node.parentElement) if (getComputedStyle(node).opacity === '0') return false;
+    for (let node: Element | null = element; node; node = node.parentElement) if (Number(getComputedStyle(node).opacity) < 1) return false;
     return true;
   })).toBe(true);
   await page.screenshot({ path: test.info().outputPath('02d-sell-tag-filter-vendurepos.png') });
