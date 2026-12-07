@@ -2961,6 +2961,21 @@ test('the sign-in screen links to the demo', async ({ page }) => {
   expect(consoleErrors).toEqual([]);
 });
 
+test("a sign-in error shows the catalogue's English with its values filled, and the button reads Signing in… meanwhile (9.3)", async ({ page }) => {
+  await page.goto('/sign-in');
+  await page.getByTestId('sign-in-kind-api-key').click();
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  await page.route('http://127.0.0.1:9/**', async route => { await gate; await route.abort(); });
+  await page.getByTestId('sign-in-url').fill('http://127.0.0.1:9');
+  await page.getByTestId('sign-in-api_key').fill('not-a-key');
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('sign-in-submit')).toHaveText('Signing in…');
+  release();
+  await expect(page.getByTestId('sign-in-error')).toHaveText('Could not reach Vendure at http://127.0.0.1:9: Failed to fetch');
+  await expect(page.getByTestId('sign-in-submit')).toHaveText('Sign in');
+});
+
 test('the demo export serves a sitemap, a robots.txt that names it, and share tags with a canonical', async ({ page, request }) => {
   const sitemap = await request.get('/sitemap.xml');
   expect(sitemap.status()).toBe(200);

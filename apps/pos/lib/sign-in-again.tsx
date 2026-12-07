@@ -3,8 +3,10 @@ import { Button, Input, InputField, Text, VStack } from '@tallyui/components';
 import type { Session } from './session';
 import { useSession } from './session-context';
 import { POS_ACCESS_REFUSED_TEXT, signIn } from './sign-in';
+import { useAppT } from './use-app-t';
 
 export function SignInAgain({ session, onSignedIn, accessRefused }: { session: Session; onSignedIn(session: Session): void; accessRefused?: boolean }) {
+  const t = useAppT();
   const { setSignedIn } = useSession();
   const [secret, setSecret] = useState('');
   const deviceKey = session.kind === 'api-key';
@@ -17,7 +19,7 @@ export function SignInAgain({ session, onSignedIn, accessRefused }: { session: S
     const result = await signIn({
       url: session.url, ...(deviceKey ? { kind: 'api-key', api_key: secret } : { email: session.email, password: secret }),
       channel_token: session.channelToken, barcode_field: session.barcodeField,
-    });
+    }, { t });
     setPending(false);
     if (result.ok) {
       setSignedIn(result.session);

@@ -3,6 +3,7 @@ import {
 } from '@tallyui/connector-vendure';
 import { SignInError, StoreSettingsError } from '@tallyui/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { englishT as t } from './__fixtures__/app-t-en';
 import { checkBarcodeField } from './barcode-field';
 import { logout } from './logout';
 import { POS_ACCESS_REFUSED_TEXT, signIn } from './sign-in';
@@ -46,7 +47,7 @@ describe('a device key', () => {
   it('signs in with the trimmed key and device name and uses key headers throughout', async () => {
     vi.mocked(fetch).mockResolvedValue(Response.json({ device: { name: ' Front counter iPad ' } }));
     const signal = new AbortController().signal;
-    expect(await signIn({ ...keyValues, barcode_field: ' barcode ' }, { signal })).toEqual({
+    expect(await signIn({ ...keyValues, barcode_field: ' barcode ' }, { t, signal })).toEqual({
       ok: true, session: {
         kind: 'api-key', url: 'https://shop.example.com', channelToken: 'channel-1', apiKey: 'test-device-key',
         device: 'Front counter iPad', email: '', token: '', barcodeField: 'barcode', settings, stock,
@@ -64,13 +65,13 @@ describe('a device key', () => {
 
   it.each([{}, { device: { name: '  ' } }, { device: { name: 123 } }])('uses the fallback identity for %j', async (body) => {
     vi.mocked(fetch).mockResolvedValue(Response.json(body));
-    const result = await signIn(keyValues);
+    const result = await signIn(keyValues, { t });
     expect(result.ok && result.session.device).toBe('Device key');
   });
 
   it('uses the fallback identity when JSON is unreadable', async () => {
     vi.mocked(fetch).mockResolvedValue(new Response('not JSON'));
-    const result = await signIn(keyValues);
+    const result = await signIn(keyValues, { t });
     expect(result.ok && result.session.device).toBe('Device key');
   });
 
@@ -81,20 +82,20 @@ describe('a device key', () => {
     [500, 'The store answered HTTP 500 when checking the device key.'],
   ])('reports HTTP %i without reading settings', async (status, error) => {
     vi.mocked(fetch).mockResolvedValue(new Response(null, { status }));
-    expect(await signIn(keyValues)).toEqual({ ok: false, error });
+    expect(await signIn(keyValues, { t })).toEqual({ ok: false, error });
     expect(vendureStoreSettings).not.toHaveBeenCalled();
     expect(logout).not.toHaveBeenCalled();
   });
 
   it.each([undefined, '', '  '])('rejects empty key %j without fetching', async (api_key) => {
-    expect(await signIn({ ...keyValues, api_key })).toEqual({ ok: false, error: 'Enter the device key.' });
+    expect(await signIn({ ...keyValues, api_key }, { t })).toEqual({ ok: false, error: 'Enter the device key.' });
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('returns a settings failure without logout', async () => {
     vi.mocked(fetch).mockResolvedValue(Response.json({}));
     vi.mocked(vendureStoreSettings).mockRejectedValue(new StoreSettingsError('failed', 'Settings unavailable.'));
-    expect(await signIn(keyValues)).toEqual({
+    expect(await signIn(keyValues, { t })).toEqual({
       ok: false, error: 'Could not read the store settings: Settings unavailable. Check the channel token.',
     });
     expect(logout).not.toHaveBeenCalled();
@@ -102,7 +103,7 @@ describe('a device key', () => {
 
   it('reports a network error', async () => {
     vi.mocked(fetch).mockRejectedValue(new Error('Network unavailable.'));
-    expect(await signIn(keyValues)).toEqual({ ok: false, error: 'Could not reach Vendure at https://shop.example.com: Network unavailable.' });
+    expect(await signIn(keyValues, { t })).toEqual({ ok: false, error: 'Could not reach Vendure at https://shop.example.com: Network unavailable.' });
   });
 
   it.each(['info', 'settings', 'stock', 'barcode'])('rethrows AbortError at %s without logout', async (stage) => {
@@ -112,7 +113,7 @@ describe('a device key', () => {
     const operation = stage === 'info' ? fetch : stage === 'settings' ? vendureStoreSettings
       : stage === 'stock' ? vendureGlobalStockSettings : checkBarcodeField;
     vi.mocked(operation).mockRejectedValue(controller.signal.reason);
-    await expect(signIn({ ...keyValues, barcode_field: 'barcode' }, { signal: controller.signal })).rejects.toBe(controller.signal.reason);
+    await expect(signIn({ ...keyValues, barcode_field: 'barcode' }, { t, signal: controller.signal })).rejects.toBe(controller.signal.reason);
     expect(logout).not.toHaveBeenCalled();
   });
 });
@@ -123,7 +124,7 @@ describe('signIn', () => {
 
   it('refuses an account the plugin answers 403, logs its token out and reads no settings', async () => {
     vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 403 }));
-    expect(await signIn(values)).toEqual({ ok: false, error: POS_ACCESS_REFUSED_TEXT });
+    expect(await signIn(values, { t })).toEqual({ ok: false, error: POS_ACCESS_REFUSED_TEXT });
     expect(logout).toHaveBeenCalledExactlyOnceWith({ url: 'https://shop.example.com', token: 'test-token' });
     expect(vendureStoreSettings).not.toHaveBeenCalled();
     expect(vendureGlobalStockSettings).not.toHaveBeenCalled();
@@ -132,7 +133,7 @@ describe('signIn', () => {
   it.each([404, 500, new TypeError('Failed to fetch')])('signs in when /info is missing (404), fails (500) or is unreachable', async (response) => {
     if (response instanceof Error) vi.mocked(fetch).mockRejectedValue(response);
     else vi.mocked(fetch).mockResolvedValue(new Response(null, { status: response }));
-    expect((await signIn(values)).ok).toBe(true);
+    expect((await signIn(values, { t })).ok).toBe(true);
     expect(logout).not.toHaveBeenCalled();
   });
 
@@ -140,11 +141,11 @@ describe('signIn', () => {
     const error = new DOMException('aborted', 'AbortError');
     const signal = new AbortController().signal;
     vi.mocked(fetch).mockRejectedValue(error);
-    await expect(signIn(values, { signal })).rejects.toBe(error);
+    await expect(signIn(values, { t, signal })).rejects.toBe(error);
   });
 
   it('rejects an invalid barcode field before signing in', async () => {
-    expect(await signIn({ ...values, barcode_field: 'x{y}' })).toEqual({
+    expect(await signIn({ ...values, barcode_field: 'x{y}' }, { t })).toEqual({
       ok: false, error: 'Enter the custom field name, such as barcode.',
     });
     expect(vendureSignIn).not.toHaveBeenCalled();
@@ -155,7 +156,7 @@ describe('signIn', () => {
     ['a 256-character value', 'a'.repeat(256), 'Barcode field is too long: use at most 255 characters.'],
     ['a NUL character', 'bar\u0000code', 'Barcode field contains a NUL character; remove it.'],
   ])('rejects a barcode field with %s before signing in', async (_label, barcode_field, error) => {
-    expect(await signIn({ ...values, barcode_field })).toEqual({ ok: false, error });
+    expect(await signIn({ ...values, barcode_field }, { t })).toEqual({ ok: false, error });
     expect(vendureSignIn).not.toHaveBeenCalled();
     expect(checkBarcodeField).not.toHaveBeenCalled();
   });
@@ -167,7 +168,7 @@ describe('signIn', () => {
   ] as const)('reports barcode check %j and starts logout without waiting', async (check, error) => {
     vi.mocked(checkBarcodeField).mockResolvedValue(check);
     vi.mocked(logout).mockReturnValue(new Promise(() => {}));
-    expect(await signIn({ ...values, barcode_field: 'barcode' })).toEqual({
+    expect(await signIn({ ...values, barcode_field: 'barcode' }, { t })).toEqual({
       ok: false, error,
     });
     expect(logout).toHaveBeenCalledExactlyOnceWith({ url: 'https://shop.example.com', token: 'test-token' });
@@ -180,7 +181,7 @@ describe('signIn', () => {
       expect(vendureGlobalStockSettings).toHaveBeenCalledTimes(1);
       return 'ok';
     });
-    const result = await signIn({ ...values, barcode_field: ' barcode ' }, { signal });
+    const result = await signIn({ ...values, barcode_field: ' barcode ' }, { t, signal });
     expect(result.ok && result.session.barcodeField).toBe('barcode');
     expect(checkBarcodeField).toHaveBeenCalledExactlyOnceWith({
       connectorId: 'vendure', baseUrl: 'https://shop.example.com', signal,
@@ -190,14 +191,14 @@ describe('signIn', () => {
   });
 
   it.each([undefined, '   '])('omits barcode field %j without checking it', async (barcode_field) => {
-    const result = await signIn({ ...values, barcode_field });
+    const result = await signIn({ ...values, barcode_field }, { t });
     expect(result.ok && result.session.barcodeField).toBeUndefined();
     expect(checkBarcodeField).not.toHaveBeenCalled();
   });
 
   it('returns the full session and sends credentials and channel headers at the correct stages', async () => {
     const signal = new AbortController().signal;
-    expect(await signIn(values, { signal })).toEqual({
+    expect(await signIn(values, { t, signal })).toEqual({
       ok: true,
       session: {
         url: 'https://shop.example.com', email: 'cashier@example.com',
@@ -220,7 +221,7 @@ describe('signIn', () => {
   });
 
   it.each([undefined, '   '])('uses the default channel for %j', async (channel_token) => {
-    const result = await signIn({ ...values, channel_token });
+    const result = await signIn({ ...values, channel_token }, { t });
     expect(result.ok && result.session.channelToken).toBeUndefined();
     expect(vendureStoreSettings).toHaveBeenCalledWith({
       connectorId: 'vendure', baseUrl: 'https://shop.example.com', signal: undefined,
@@ -236,7 +237,7 @@ describe('signIn', () => {
     [new Error('Unexpected failure.'), 'Unexpected failure.'],
   ])('returns the sign-in failure message for %s', async (error, message) => {
     vi.mocked(vendureSignIn).mockRejectedValue(error);
-    expect(await signIn(values)).toEqual({ ok: false, error: message });
+    expect(await signIn(values, { t })).toEqual({ ok: false, error: message });
     expect(logout).not.toHaveBeenCalled();
     expect(vendureStoreSettings).not.toHaveBeenCalled();
     expect(vendureGlobalStockSettings).not.toHaveBeenCalled();
@@ -251,7 +252,7 @@ describe('signIn', () => {
     const message = 'Vendure GraphQL error: No Channel with the token "x" could be found';
     vi.mocked(stage === 'settings' ? vendureStoreSettings : vendureGlobalStockSettings)
       .mockRejectedValue(new StoreSettingsError('failed', message));
-    expect(await signIn({ ...values, channel_token })).toEqual({
+    expect(await signIn({ ...values, channel_token }, { t })).toEqual({
       ok: false, error: `Could not read the store settings: ${message}${hint}`,
     });
     expect(logout).toHaveBeenCalledExactlyOnceWith({
@@ -262,7 +263,7 @@ describe('signIn', () => {
   it('returns the settings error promptly when logout never resolves', async () => {
     vi.mocked(logout).mockReturnValue(new Promise(() => {}));
     vi.mocked(vendureStoreSettings).mockRejectedValue(new StoreSettingsError('failed', 'Settings unavailable.'));
-    expect(await signIn(values)).toEqual({
+    expect(await signIn(values, { t })).toEqual({
       ok: false, error: 'Could not read the store settings: Settings unavailable. Check the channel token.',
     });
     expect(logout).toHaveBeenCalledExactlyOnceWith({
@@ -279,7 +280,7 @@ describe('signIn', () => {
     [{ email: '   ' }, 'Enter your email and password.'],
     [{ email: undefined }, 'Enter your email and password.'],
   ])('rejects invalid fields %j before calling the connector', async (fields, error) => {
-    expect(await signIn({ ...values, ...fields })).toEqual({ ok: false, error });
+    expect(await signIn({ ...values, ...fields }, { t })).toEqual({ ok: false, error });
     expect(vendureSignIn).not.toHaveBeenCalled();
     expect(vendureStoreSettings).not.toHaveBeenCalled();
     expect(vendureGlobalStockSettings).not.toHaveBeenCalled();
@@ -291,7 +292,7 @@ describe('signIn', () => {
     const operation = stage === 'sign-in' ? vendureSignIn
       : stage === 'settings' ? vendureStoreSettings : stage === 'stock' ? vendureGlobalStockSettings : checkBarcodeField;
     vi.mocked(operation).mockRejectedValue(controller.signal.reason);
-    await expect(signIn({ ...values, barcode_field: 'barcode' }, { signal: controller.signal })).rejects.toBe(controller.signal.reason);
+    await expect(signIn({ ...values, barcode_field: 'barcode' }, { t, signal: controller.signal })).rejects.toBe(controller.signal.reason);
     if (stage === 'sign-in') expect(logout).not.toHaveBeenCalled();
     else expect(logout).toHaveBeenCalledExactlyOnceWith({
       url: 'https://shop.example.com', token: 'test-token',
@@ -305,7 +306,7 @@ describe('signIn', () => {
       controller.abort(abortError);
       throw new StoreSettingsError('failed', 'This operation was aborted');
     });
-    await expect(signIn(values, { signal: controller.signal })).rejects.toBe(abortError);
+    await expect(signIn(values, { t, signal: controller.signal })).rejects.toBe(abortError);
     expect(logout).toHaveBeenCalledExactlyOnceWith({
       url: 'https://shop.example.com', token: 'test-token',
     });

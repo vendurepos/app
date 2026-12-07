@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createVendureConnector, createVendureVariantFeedReplication, getVendureOrder, listVendureOrders, type VendureOrder } from '@tallyui/connector-vendure';
 import { isCommandBatchResponse, type AnyCommandEnvelope, type CommandEnvelope, type OrderCreatePayload, type RegisterCommandEnvelope } from '@tallyui/core';
 import { parseCommandResult } from '@tallyui/core/server';
+import { englishT } from '../__fixtures__/app-t-en';
 import { signIn } from '../sign-in';
 import { sessionContext, type Session } from '../session';
 import { orderTransport } from '../order-transport';
@@ -73,7 +74,7 @@ beforeEach(() => {
 afterEach(() => { installed.uninstall(); vi.unstubAllGlobals(); });
 
 async function signedIn(): Promise<Session> {
-  const outcome = await signIn({ url: DEMO_STORE_ORIGIN, ...DEMO_CREDENTIALS, channel_token: DEMO_CHANNEL_TOKEN, barcode_field: 'barcode' });
+  const outcome = await signIn({ url: DEMO_STORE_ORIGIN, ...DEMO_CREDENTIALS, channel_token: DEMO_CHANNEL_TOKEN, barcode_field: 'barcode' }, { t: englishT });
   expect(outcome.ok).toBe(true);
   if (!outcome.ok) throw new Error(outcome.error);
   return outcome.session;
@@ -101,9 +102,9 @@ async function mugStock(session: Session) {
 }
 
 it('signs in the public demo cashier and rejects the old demo credentials', async () => {
-  expect(await signIn({ url: DEMO_STORE_ORIGIN, email: 'cashier@demo.vendurepos.com', password: 'demo1234' }))
+  expect(await signIn({ url: DEMO_STORE_ORIGIN, email: 'cashier@demo.vendurepos.com', password: 'demo1234' }, { t: englishT }))
     .toMatchObject({ ok: true, session: { email: 'cashier@demo.vendurepos.com' } });
-  expect(await signIn({ url: DEMO_STORE_ORIGIN, email: 'demo@vendurepos.com', password: 'demo' }))
+  expect(await signIn({ url: DEMO_STORE_ORIGIN, email: 'demo@vendurepos.com', password: 'demo' }, { t: englishT }))
     .toEqual({ ok: false, error: 'Email or password is incorrect.' });
 });
 
@@ -114,7 +115,7 @@ it('signs in through the app, checks the barcode field and reads the seeded tax 
     taxRatesPpm: { default: 190000, '1': 190000, '2': 70000 },
     taxRateCodes: { default: 'Standard DE', '1': 'Standard DE', '2': 'Reduced DE' } });
   expect(session.stock).toEqual({ trackInventory: true, outOfStockThreshold: 0 });
-  expect(await signIn({ url: DEMO_STORE_ORIGIN, ...DEMO_CREDENTIALS, password: 'wrong' }))
+  expect(await signIn({ url: DEMO_STORE_ORIGIN, ...DEMO_CREDENTIALS, password: 'wrong' }, { t: englishT }))
     .toEqual({ ok: false, error: 'Email or password is incorrect.' });
   expect(await logout(session)).toBe('ok');
   expect(original).not.toHaveBeenCalled();
