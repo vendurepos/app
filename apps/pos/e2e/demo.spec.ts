@@ -1238,11 +1238,15 @@ test("the sell screen filters by each public facet, as v2's Tag and Brand pills,
   const brandId = DEMO_FACETS.find(f => f.code === 'brand')!.id;
   const brand = till.getByTestId(`filter-chip-group-${brandId}`);
   await expect(brand).toHaveText('Brand');
+  // v2's pill glyphs (02d): the folder on each facet pill, the shop on In Stock.
+  await expect(brand.getByTestId(`chip-icon-group-${brandId}`)).toBeVisible();
+  await expect(till.getByTestId('chip-icon-inStock')).toBeVisible();
   await expect(till.getByTestId(`filter-chip-group-${DEMO_FACETS.find(f => f.isPrivate)!.id}`)).toHaveCount(0);
   await expect(till.getByTestId(`filter-chip-group-${DEMO_FACETS.find(f => f.code === 'category')!.id}`)).toHaveCount(0);
   await brand.click();
   await page.getByTestId(`filter-chip-group-${brandId}-6`).click(); // Tally (lib/demo/facets.ts)
   await expect(brand).toHaveText('Tally');
+  await expect(brand.getByTestId(`chip-icon-group-${brandId}`)).toBeVisible();
   const tally = CATALOGUE.filter(p => demoBrand(p) === 'Tally').map(p => `product-tile-${p.name}`);
   await expect(till.getByTestId('product-tile-Canvas Apron')).toHaveCount(0);
   await expect.poll(() => till.locator('[data-testid^="product-tile-"]').evaluateAll(tiles => tiles.map(tile => tile.dataset.testid)))

@@ -90,3 +90,19 @@ export const RefreshIcon = createSvgIcon('RefreshIcon', () => (
     <Path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" />
   </>
 ));
+
+// Facet pills: tabler's `folder` (v2's Category, Tag and Brand pills, 02d); icon sets redraw it as their category glyph.
+export const FolderIcon = createSvgIcon('FolderIcon', () => (
+  <Path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2" />
+), 'category');
+
+// In Stock pill: tabler's `building-store` (v2's In Stock pill, 02d). ICON_NAMES has no shop, so every icon set keeps this drawing.
+export const StoreIcon = createSvgIcon('StoreIcon', () => (
+  <>
+    <Path d="M3 21l18 0" />
+    <Path d="M3 7v1a3 3 0 0 0 6 0v-1m0 1a3 3 0 0 0 6 0v-1m0 1a3 3 0 0 0 6 0v-1h-18l2 -4h14l2 4" />
+    <Path d="M5 21l0 -10.15" />
+    <Path d="M19 21l0 -10.15" />
+    <Path d="M9 21v-4a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v4" />
+  </>
+));
