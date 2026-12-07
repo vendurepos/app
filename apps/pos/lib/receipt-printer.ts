@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import {
-  createEscPosTransport, createPrintQueue, escpos, mintUuid, networkSinkFor,
+  createEscPosTransport, createPrintQueue, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, escpos, mintUuid,
+  networkSinkFor, receiptTemplateData,
   type PrintJob, type PrinterProfile, type ReceiptData,
 } from '@tallyui/pos';
 import { loadPrinterProfiles, loadTemplatePrinters, printerPaper } from './printer-profiles';
@@ -27,9 +28,7 @@ export function directPrinter(profiles: readonly PrinterProfile[], overrides: Re
 // address as it is now. One queue for the module: one printer prints one job at a time (v2's per-printer queue), and
 // a stalled printer never holds up another.
 const printers = new Map<string, PrinterProfile>();
-// No money format: the transport's default decides how money prints. It folds each figure to the printer's code page
-// and, where the symbol has no glyph there (€ on cp437), prints the currency code ("EUR 9.52"); the screen's
-// formatter would print "?9.52".
+// TallyUI's thermal template folds money to the printer's code page: on cp437 it prints "EUR 9.52", not "?9.52".
 const queue = createPrintQueue({
   transportFor: (id) => {
     const profile = printers.get(id)!;
@@ -37,10 +36,10 @@ const queue = createPrintQueue({
   },
 });
 
-async function send(profile: PrinterProfile, job: PrintJob): Promise<string | null> {
+async function send(profile: PrinterProfile, job: PrintJob | (() => PrintJob)): Promise<string | null> {
   printers.set(profile.id, profile);
   try {
-    await queue.print(profile.id, job);
+    await queue.print(profile.id, typeof job === 'function' ? job() : job);
     return null;
   } catch {
     // The queue rejects with toPrintError's PrintError for any failure; every code reads the same to the cashier.
@@ -49,9 +48,17 @@ async function send(profile: PrinterProfile, job: PrintJob): Promise<string | nu
   }
 }
 
+/** TallyUI's thermal receipt body for this printer's paper, as ESC/POS bytes, with the profile's options as the transport reads them. */
+export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptData): Uint8Array {
+  return encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES[printerPaper(profile)], receiptTemplateData(receipt), {
+    columns: profile.columns ?? 42, codePage: profile.codePage, cut: profile.autoCut ?? true,
+    openDrawer: profile.autoOpenDrawer ?? false, drawerConnector: profile.drawerConnector ?? 'pin2',
+  });
+}
+
 /** Prints `receipt` on `profile` through its queue; null once it printed, else the cashier's failure line. */
 export async function printReceiptTo(profile: PrinterProfile, receipt: ReceiptData): Promise<string | null> {
-  return send(profile, { id: mintUuid(), kind: 'receipt', receipt });
+  return send(profile, () => ({ id: mintUuid(), kind: 'receipt', bytes: thermalReceiptBytes(profile, receipt) }));
 }
 
 /** Prints a short test page (title, printer name, paper width), fed and cut; null or the failure line, as printReceiptTo. */
