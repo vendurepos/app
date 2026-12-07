@@ -5914,14 +5914,15 @@ test('a category without a collection image takes a tint, and All products is fi
   }
   expect(tints.size).toBe(5);
 
-  const [firstColor, secondColor, allColor] = await Promise.all([
-    browse.getByTestId('category-tile-cat1-face'), browse.getByTestId('category-tile-cat2-face'), allFace,
+  const [allColor, ...categoryColors] = await Promise.all([
+    allFace,
+    ...['cat1', 'cat2', 'cat3', 'cat4', 'cat5'].map(id => browse.getByTestId(`category-tile-${id}-face`)),
   ].map(face => face.evaluate(element => getComputedStyle(element).backgroundColor)));
-  expect(firstColor).not.toBe('rgba(0, 0, 0, 0)');
-  expect(secondColor).not.toBe('rgba(0, 0, 0, 0)');
-  expect(firstColor).not.toBe(secondColor);
-  expect(allColor).not.toBe(firstColor);
-  expect(allColor).not.toBe(secondColor);
+  for (const color of [allColor, ...categoryColors]) {
+    expect(color).not.toBe('rgba(0, 0, 0, 0)');
+  }
+  expect(new Set(categoryColors).size).toBe(5);
+  expect(categoryColors).not.toContain(allColor);
 
   // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/01-category-tiles-vendurepos.webp (cwebp -q 80), beside 02-sell-empty-wcpos.webp.
   await page.setViewportSize({ width: 960, height: 600 });
