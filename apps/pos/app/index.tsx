@@ -4,7 +4,7 @@ import { Redirect, Stack, useFocusEffect } from 'expo-router';
 import Constants from 'expo-constants';
 import {
   AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel, Tabs, TabsList,
-  SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow,
+  SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
   IconButton, ShortcutHelpSheet, ShortcutProvider, useTender,
 } from '@tallyui/components';
 import { ConnectorProvider, useStockOverlaid, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
@@ -45,7 +45,7 @@ import { HandOverConfirm } from '../lib/hand-over';
 import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef } from '../lib/live-sale';
 import { subscribeLogEntries, unreadErrorCount } from '../lib/log-buffer';
 import { logout } from '../lib/logout';
-import { SlidersIcon } from '../lib/nav-icons';
+import { FolderIcon, SlidersIcon, StoreIcon } from '../lib/nav-icons';
 import { loadOpenOrdersPosition } from '../lib/open-orders-position-setting';
 import { OrdersPanel, type OrdersScope } from '../lib/orders-panel';
 import { CustomersPanel } from '../lib/customers-panel';
@@ -129,6 +129,9 @@ const PRINT_FAILED_TOAST_MS = 10_000;
 const SEARCH_DEBOUNCE_MS = 250;
 /** The till's one built-in filter chip; the facet pills follow it (CHECKLIST 1.6). */
 const IN_STOCK_PILL = ['inStock'] as const;
+// v2's pill glyphs (02d): the shop on In Stock, the folder on each facet pill as on v2's Tag and Brand.
+const filterChipIcon = (chip: ProductFilterChip) => (chip === 'inStock' ? <StoreIcon /> : null);
+const filterGroupIcon = () => <FolderIcon />;
 // Fixed at load (nativeCamera never changes), so the hook order is stable.
 const useNativeCameraPermission = permissionHook(nativeCamera);
 
@@ -897,10 +900,12 @@ function Sale({
           showCategoryNav
           showViewToggle
           // v2's filter row: the In Stock pill, on by default (TallyUI's default filters), then one pill per public facet
-          // as v2's Tag and Brand pills (1.6c); On sale and Featured do not apply to Vendure (CHECKLIST 1.6).
+          // as v2's Tag and Brand pills (1.6c), each carrying v2's glyph; On sale and Featured do not apply to Vendure (CHECKLIST 1.6).
           showFilterBar
           filterChips={IN_STOCK_PILL}
           termPills={facetPills.termPills}
+          filterChipIcon={filterChipIcon}
+          filterGroupIcon={filterGroupIcon}
           loading={!lastSyncedAt && !error}
           products={products}
           searchText={catalogue.searchText}
