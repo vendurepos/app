@@ -11,6 +11,7 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { ScopedVariables, useUniwind } from 'uniwind';
 import { loadAppFonts } from '../lib/app-fonts';
+import { APP_CATALOGUES } from '../lib/app-strings';
 import { useStoredFont } from '../lib/font-setting';
 import { useStoredIcons } from '../lib/icon-setting';
 import { useStoredLanguage } from '../lib/language-setting';
@@ -46,7 +47,7 @@ export default function RootLayout() {
     <ScaleProvider scale={scale} scope={Platform.OS === 'web' ? undefined : ScopedVariables}>
       <FontProvider font={font} loadFonts={loadAppFonts}>
         <IconSetProvider set={ICON_SETS[resolveIconSet(icons)]}>
-          <I18nProvider locale={language}>
+          <I18nProvider locale={language} resources={APP_CATALOGUES}>
             <SessionProvider>
               <ScanHubProvider profiles={scannerProfiles} settings={scannerSettings} onError={reportScannerError}>
                 <StatusBar style={statusBarStyle(theme)} />
