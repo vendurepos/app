@@ -76,6 +76,8 @@ export const DEMO_REPORT_VERSION_KEY = 'vendurepos.demo.report_version';
 export const DEMO_COLLECTIONS_REFUSED_KEY = 'vendurepos.demo.collections_refused';
 // e2e only: no collection has a featured image, in the collections read or on the products, so every category tile takes its tint (CHECKLIST 1.5d).
 export const DEMO_COLLECTION_IMAGES_OFF_KEY = 'vendurepos.demo.collection_images_off';
+// e2e only: the collections read answers Coffee (cat1) with no featured image while its products keep it, as after the merchant removes the picture (#757).
+export const DEMO_COLLECTION_IMAGE_REMOVED_KEY = 'vendurepos.demo.collection_image_removed';
 // e2e only: the Gifts collection (cat5) answers as private (CHECKLIST 1.5c).
 export const DEMO_PRIVATE_COLLECTION_KEY = 'vendurepos.demo.private_collection';
 export const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
@@ -285,7 +287,8 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
           : DEMO_COLLECTION_IMAGES).map(collection => {
             const items = store.products().filter(product => product.collections.some(({ id }) => id === collection.id))
               .flatMap(product => product.variants.map(({ id }) => ({ id })));
-            const featuredAsset = storage.getItem(DEMO_COLLECTION_IMAGES_OFF_KEY) === '1' ? null : collection.featuredAsset;
+            const featuredAsset = storage.getItem(DEMO_COLLECTION_IMAGES_OFF_KEY) === '1'
+              || (collection.id === 'cat1' && storage.getItem(DEMO_COLLECTION_IMAGE_REMOVED_KEY) === '1') ? null : collection.featuredAsset;
             return { ...collection, featuredAsset, productVariants: { totalItems: items.length, items } };
           }), variables.options) }; break;
       case 'StoreSettingsTaxRates': data = { taxRates: { items: DEMO_RATES.filter(rate => rate.zoneId === variables.zoneId) } }; break;

@@ -102,7 +102,7 @@ describe('collection categories', () => {
     expect(withCollectionImages(derived, null)).toBeUndefined();
   });
 
-  it('keeps the connector image where the read has none, and the read image wins where both have one (1.5e)', () => {
+  it("the read's image wins, a read with no image clears the connector's, and a category the read does not name keeps it (1.5e, #757)", () => {
     const categories = [
       { id: '1', name: 'Coffee', imageUrl: 'https://store.test/connector/coffee.jpg' },
       { id: '2', name: 'Drinkware', imageUrl: 'https://store.test/connector/drinkware.jpg' },
@@ -111,9 +111,9 @@ describe('collection categories', () => {
     expect(withCollectionImages(categories, [
       { id: '1', name: 'Coffee', isPrivate: false, featuredAsset: { preview: 'https://store.test/assets/coffee__preview.jpg' } },
       { id: '2', name: 'Drinkware', isPrivate: false, featuredAsset: null },
-    ])).toEqual([
+    ])).toStrictEqual([
       { id: '1', name: 'Coffee', imageUrl: 'https://store.test/assets/coffee__preview.jpg' },
-      { id: '2', name: 'Drinkware', imageUrl: 'https://store.test/connector/drinkware.jpg' },
+      { id: '2', name: 'Drinkware' },
       { id: '3', name: 'Apparel', imageUrl: 'https://store.test/connector/apparel.jpg' },
     ]);
   });
