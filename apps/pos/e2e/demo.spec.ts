@@ -5901,7 +5901,7 @@ test('a category without a collection image takes a tint, and All products is fi
   await expect(browse.getByRole('button')).toHaveCount(categoryCount + 1);
   await expect(browse.locator('[data-testid^="category-tile-"][data-testid$="-image"]')).toHaveCount(0);
   const allFace = browse.getByTestId('category-tile-all-face');
-  await expect(allFace).toHaveClass(/\bbg-primary\b/);
+  await expect(allFace).toHaveClass(/(^|\s)bg-primary(\s|$)/);
   await expect(allFace).not.toHaveClass(/bg-tile-tint-/);
 
   const tintClass = /\bbg-tile-tint-[0-5]\b/;
