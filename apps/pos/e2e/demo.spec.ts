@@ -5940,6 +5940,24 @@ test('a category without a collection image takes a tint, and All products is fi
   expect(consoleErrors).toEqual([]);
 });
 
+test("a collection whose picture the merchant removed shows its tint, not the connector's older picture (#757)", async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  await page.goto('/demo');
+  await page.evaluate(() => localStorage.setItem('vendurepos.demo.collection_image_removed', '1'));
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await expect(page.getByTestId('category-tile-cat1-fallback')).toBeVisible();
+  await expect(page.getByTestId('category-tile-cat1-image')).toHaveCount(0);
+  await expect(page.getByTestId('category-tile-cat2-image')).toBeVisible();
+
+  // The worker turns this into docs/v2-parity/demo-pairs/01b-category-tile-image-removed-vendurepos.webp, beside 02-sell-empty-wcpos.webp.
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.screenshot({ path: test.info().outputPath('01b-category-tile-image-removed-vendurepos.png') });
+  await page.setViewportSize(devices['Desktop Chrome'].viewport);
+  expect(consoleErrors).toEqual([]);
+});
+
 test('a private Vendure collection is never a category the cashier browses, and its product still sells', async ({ page }) => {
   const consoleErrors: string[] = [];
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });

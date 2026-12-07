@@ -46,17 +46,19 @@ export async function listCollectionImages(context: SyncContext): Promise<Collec
 }
 
 /**
- * The categories Catalogue derives, in its order, each with its collection's image from the app's read by id; where
- * the read has no image the category keeps the connector's (`featuredAsset.preview`, CHECKLIST 1.5e), and the read's
- * wins where both have one. Null collections (the read failed or has not landed) give undefined, so Catalogue keeps
- * its own list, which carries the connector's images.
+ * For each category the read names, its preview wins, and no preview clears the connector's image (1.5e, #757).
+ * Categories the read does not name keep their connector images. A failed or pending read gives undefined,
+ * so Catalogue keeps its own list and images.
  */
 export function withCollectionImages(categories: readonly ProductCategory[], collections: readonly CollectionImage[] | null): ProductCategory[] | undefined {
   if (!collections) return undefined;
-  const images = new Map(collections.flatMap(c => c.featuredAsset?.preview ? [[String(c.id), c.featuredAsset.preview] as const] : []));
+  const images = new Map(collections.map(collection => [String(collection.id), collection.featuredAsset?.preview] as const));
   return categories.map(category => {
+    if (!images.has(category.id)) return category;
     const imageUrl = images.get(category.id);
-    return imageUrl ? { ...category, imageUrl } : category;
+    if (imageUrl) return { ...category, imageUrl };
+    const { imageUrl: _imageUrl, ...withoutImage } = category;
+    return withoutImage;
   });
 }
 
