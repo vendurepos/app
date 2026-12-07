@@ -5,16 +5,18 @@ import type { AuthField } from '@tallyui/core';
 import {
   Button, Card, CardContent, CardHeader, CardTitle, HStack, Input, InputField, Label, Text, VStack,
 } from '@tallyui/components';
+import { useAppT } from '../lib/app-strings';
 import { DEMO_MODE } from '../lib/demo/mode';
 import { useSession } from '../lib/session-context';
 import { useSignIn } from '../lib/use-sign-in';
 
 // The app's own setting (MVP §1.2), not the connector's.
-const BARCODE_FIELD: AuthField = {
-  key: 'barcode_field', label: 'Barcode field (optional)', placeholder: 'barcode', type: 'text',
+const BARCODE_FIELD: Omit<AuthField, 'label'> = {
+  key: 'barcode_field', placeholder: 'barcode', type: 'text',
 };
 
 export default function SignInScreen() {
+  const t = useAppT();
   const { session } = useSession();
   const [kind, setKind] = useState<VendureCredentialKind>('password');
   const [values, setValues] = useState<Record<string, string>>({});
@@ -24,24 +26,24 @@ export default function SignInScreen() {
 
   return (
     <VStack className="flex-1 items-center justify-center bg-background p-6">
-      <Stack.Screen options={{ title: 'Sign in' }} />
+      <Stack.Screen options={{ title: t('vendurepos.sign_in.title') }} />
       <Card className="w-full max-w-[420px]">
         <CardHeader>
-          <CardTitle aria-level={2}>Sign in to Vendure</CardTitle>
+          <CardTitle aria-level={2}>{t('vendurepos.sign_in.heading')}</CardTitle>
         </CardHeader>
         <CardContent>
           <VStack space="lg">
             <HStack space="sm">
               <Button testID="sign-in-kind-password" variant={kind === 'password' ? undefined : 'secondary'}
                 accessibilityState={{ selected: kind === 'password' }} onPress={() => setKind('password')}>
-                <Text>Email and password</Text>
+                <Text>{t('vendurepos.sign_in.kind_password')}</Text>
               </Button>
               <Button testID="sign-in-kind-api-key" variant={kind === 'api-key' ? undefined : 'secondary'}
                 accessibilityState={{ selected: kind === 'api-key' }} onPress={() => setKind('api-key')}>
-                <Text>Device key</Text>
+                <Text>{t('vendurepos.sign_in.kind_device_key')}</Text>
               </Button>
             </HStack>
-            {[...vendureAuth.fieldSets[kind], BARCODE_FIELD].map((field) => (
+            {[...vendureAuth.fieldSets[kind], { ...BARCODE_FIELD, label: t('vendurepos.sign_in.barcode_field') }].map((field) => (
               <VStack key={field.key} space="sm">
                 <Label nativeID={`sign-in-${field.key}-label`}>{field.label}</Label>
                 <Input>
@@ -68,10 +70,10 @@ export default function SignInScreen() {
               </Text>
             )}
             <Button testID="sign-in-submit" disabled={pending} onPress={() => void submit({ ...values, kind })}>
-              <Text>{pending ? 'Signing in…' : 'Sign in'}</Text>
+              <Text>{pending ? t('vendurepos.sign_in.submitting') : t('vendurepos.sign_in.submit')}</Text>
             </Button>
             {DEMO_MODE && (
-              <Link href="/demo" testID="sign-in-try-demo"><Text className="text-sm text-primary">Try the demo</Text></Link>
+              <Link href="/demo" testID="sign-in-try-demo"><Text className="text-sm text-primary">{t('vendurepos.sign_in.try_demo')}</Text></Link>
             )}
           </VStack>
         </CardContent>

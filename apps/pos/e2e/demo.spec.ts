@@ -2930,6 +2930,16 @@ test('the sign-in screen links to the demo', async ({ page }) => {
   await page.goto('/sign-in');
   await expect(page.getByTestId('sign-in-email')).toBeVisible();
   await expect(page.getByTestId('sign-in-try-demo')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Sign in to Vendure' })).toBeVisible();
+  await expect(page.getByTestId('sign-in-kind-password')).toHaveText('Email and password');
+  await expect(page.getByTestId('sign-in-kind-api-key')).toHaveText('Device key');
+  await expect(page.getByText('Barcode field (optional)')).toBeVisible();
+  await expect(page.getByTestId('sign-in-submit')).toHaveText('Sign in');
+  await expect(page.getByTestId('sign-in-try-demo')).toHaveText('Try the demo');
+  // The worker makes this docs/v2-parity/demo-pairs/12-sign-in-vendurepos.webp.
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.screenshot({ path: test.info().outputPath('12-sign-in-vendurepos.png') });
+  await page.setViewportSize(devices['Desktop Chrome'].viewport);
   await page.getByTestId('sign-in-try-demo').click();
   await expect(page).toHaveURL(/\/demo$/);
   await page.goto('/sign-in');
