@@ -1166,6 +1166,9 @@ test("the Products panel filters by In Stock and by category, as v2's filter pil
   await openRegister(page);
   await page.getByTestId('products-open').click();
   const panel = page.getByTestId('products-panel');
+  // v2's pill glyphs (08-products-wcpos): the shop on In Stock and the folder on Category.
+  await expect(panel.getByTestId('filter-chip-inStock').getByTestId('chip-icon-inStock')).toBeVisible();
+  await expect(panel.getByTestId('filter-chip-category').getByTestId('chip-icon-category')).toBeVisible();
   await expect(panel.getByTestId('filter-chip-inStock')).toHaveAttribute('aria-pressed', 'false');
   await expect(panel.getByTestId('filter-chip-featured')).toHaveCount(0);
   await page.getByTestId('products-search').fill('TALLY-MUG');
@@ -1208,6 +1211,7 @@ test("the Products panel filters by each public facet, one pill per facet, as v2
   const brand = panel.getByTestId(`products-facet-${brandId}`);
   await expect(brand).toBeVisible();
   await expect(brand).toHaveText('Brand');
+  await expect(brand.getByTestId(`products-facet-icon-${brandId}`)).toBeVisible();
   await expect(panel.getByTestId(`products-facet-${DEMO_FACETS.find(f => f.isPrivate)!.id}`)).toHaveCount(0);
   await expect(panel.getByTestId(`products-facet-${DEMO_FACETS.find(f => f.code === 'category')!.id}`)).toHaveCount(0);
   await expect(panel.getByTestId('products-facet-pills')).toHaveCSS('overflow-x', 'auto');
@@ -1225,6 +1229,7 @@ test("the Products panel filters by each public facet, one pill per facet, as v2
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
   await brand.click();
   await expect(brand).toHaveText('Brand');
+  await expect(brand.getByTestId(`products-facet-icon-${brandId}`)).toBeVisible();
   await expect(panel.getByTestId('products-count')).toHaveText(/^Showing 25 of /);
 });
 

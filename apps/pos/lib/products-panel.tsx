@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Image, Pressable, ScrollView, View } from 'react-native';
-import { Button, CategoryNav, DEFAULT_PRODUCT_FILTERS, FilterChip, HStack, IconButton, Input, InputField, ProductFilterBar, ProductTable, SearchInput, Switch, Text, VStack, type ProductTableColumn } from '@tallyui/components';
+import { Button, CategoryNav, DEFAULT_PRODUCT_FILTERS, FilterChip, HStack, IconButton, Input, InputField, ProductFilterBar, ProductTable, SearchInput, Switch, Text, VStack, type ProductFilterChip, type ProductTableColumn } from '@tallyui/components';
 import { currencySymbol, type ProductTraits } from '@tallyui/core';
 import { type ProductSort } from '@tallyui/pos';
 import { filterProductRows, groupProductRows, productCategories, productRows, productRowSortValue, sortProductRows, STOCK_STATUS_LABELS, type PanelRow, type ProductRow, type ProductRowFilters } from './product-rows';
 import { productFacets, usePublicFacetIds } from './product-facets';
 import { refreshCatalogue } from './catalogue';
-import { RefreshIcon } from './nav-icons';
+import { FolderIcon, RefreshIcon, StoreIcon } from './nav-icons';
 import { sessionContext, type Session } from './session';
 import { PRICE_INVALID_TEXT, STOCK_CHANGED_TEXT, STOCK_INVALID_TEXT, checkStockEdit, saveStock, saveVariantUpdate, useCatalogueEditable, variantUpdateInput, type ProductEdit } from './product-edit';
 
 // Rows shown at a time, as the Customers panel's page.
 const PAGE_SIZE = 25;
 const FILTER_CHIPS = ['inStock', 'category'] as const;
+// v2's pill glyphs (08-products-wcpos): the shop on In Stock, the folder on Category, as on the sell screen (app#759).
+const productChipIcon = (chip: ProductFilterChip) => (chip === 'inStock' ? <StoreIcon /> : chip === 'category' ? <FolderIcon /> : null);
 const ALL_CATEGORIES = 'all';
 
 function EditField({ testID, label, value, prefix, keyboardType, disabled, onSave }: {
@@ -118,6 +120,7 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
       <HStack dataSet={{ print: 'hide' }} className="items-center gap-2 border-b border-border px-4 py-2" testID="products-filters">
         {/* !grow-0: TallyUI's bar is a growing ScrollView, and RN-web's own flexGrow class outranks a plain grow-0; without it the facet pills start mid-row. */}
         <ProductFilterBar className="!grow-0" value={{ ...DEFAULT_PRODUCT_FILTERS, inStock: filters.inStock }} chips={FILTER_CHIPS}
+          chipIcon={productChipIcon}
           onChange={next => { setFilters(f => ({ ...f, inStock: next.inStock })); setLimit(PAGE_SIZE); }}
           onTermPress={() => { setFacetOpen(null); setCategoryOpen(open => !open); }} />
         {filters.categoryId ? <View testID="products-category-chip">
@@ -134,10 +137,11 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
                 setFilters(f => ({ ...f, facets: Object.fromEntries(Object.entries(f.facets ?? {}).filter(([id]) => id !== facet.id)) }));
                 setLimit(PAGE_SIZE);
               }} /> :
-                // The look of ProductFilterBar's Category chip, as v2's Tags and Brands pills (TallyUI exports no single chip).
+                // Match ProductFilterBar's Category chip, including v2's folder glyph on the Tags and Brands pills (TallyUI exports no single chip).
                 <Pressable role="button" aria-pressed={false}
                   onPress={() => { setCategoryOpen(false); setFacetOpen(open => open === facet.id ? null : facet.id); }}
-                  className="min-h-11 flex-row items-center rounded-full border border-border bg-card px-3">
+                  className="min-h-11 flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3">
+                  <View testID={`products-facet-icon-${facet.id}`} aria-hidden importantForAccessibility="no-hide-descendants"><FolderIcon className="text-foreground" /></View>
                   <Text className="text-sm text-foreground">{facet.name}</Text>
                 </Pressable>}
             </View>;
