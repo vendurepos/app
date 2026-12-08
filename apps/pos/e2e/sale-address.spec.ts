@@ -420,3 +420,13 @@ test('e14: picking a customer replaces the guest\'s typed address with the custo
   await expect(page.getByTestId('sale-customer')).toHaveCount(0);
   await expect(page.getByTestId('sale-address')).toHaveCount(0);
 });
+
+test('e15: a guest sale\'s Add address sits in the customer row and adds no row of its own', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  await sellToGuest(page);
+  // A row of its own pushed the open-register card under the sale tabs at 1280x720 (sign-in.spec.ts's closure test).
+  await expect(page.getByTestId('customer-row').getByTestId('sale-address-add')).toBeVisible();
+  await addAddress(page, DK_ADDRESS);
+  await expect(page.getByTestId('sale-address')).toBeVisible();
+  await expect(page.getByTestId('customer-row').getByTestId('sale-address')).toHaveCount(0);
+});

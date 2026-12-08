@@ -18,6 +18,8 @@ export function SaleCustomer({ sale, connector, session, onSettings, orderCreate
   taxZone?: TaxZone;
 }) {
   const [open, setOpen] = useState(false);
+  // The sale owns its addresses since TallyUI 6.18.0, so a guest sale takes one too, as in v2.
+  const pin = useSaleAddressPin(sale, session, !!taxZone, !!connector.searchCustomers && (orderCreate ?? 0) >= UNTAXED_ADDRESS_ORDER_CREATE_VERSION);
   if (!connector.searchCustomers) return null;
   const customer = sale.order.customer;
   const label = customer ? customer.name : 'Guest';
@@ -37,6 +39,8 @@ export function SaleCustomer({ sale, connector, session, onSettings, orderCreate
             <XIcon size={16} />
           </IconButton>
         ) : null}
+        {/* With no address, Add sits in this row: a row of its own pushed the open-register card under the tabs at 720 high. */}
+        {!pin.shown && pin.canEdit ? <Button testID="sale-address-add" variant="outline" size="sm" onPress={pin.edit}><Text>Add address</Text></Button> : null}
         {onSettings ? <>
           <View className="flex-1" />
           <IconButton testID="cart-settings-open" variant="ghost" size="sm" accessibilityLabel="Cart settings" onPress={onSettings}>
@@ -44,9 +48,7 @@ export function SaleCustomer({ sale, connector, session, onSettings, orderCreate
           </IconButton>
         </> : null}
       </HStack>
-      {/* The sale owns its addresses since TallyUI 6.18.0, so a guest sale takes one too, as in v2. */}
-      {(orderCreate ?? 0) >= UNTAXED_ADDRESS_ORDER_CREATE_VERSION
-        ? <SaleAddress key={`${sale.order.id}|${customer?.id ?? 'guest'}`} sale={sale} session={session} zoneKnown={!!taxZone} /> : null}
+      {pin.shown || (pin.editing && pin.editable) ? <SaleAddress pin={pin} /> : null}
       {open ? (
         <View testID="customer-picker" className="rounded-md border border-border p-3">
           <CustomerPicker
@@ -68,29 +70,42 @@ export function SaleCustomer({ sale, connector, session, onSettings, orderCreate
   );
 }
 
-/** The sale's address pin: shipping, else billing, with Edit and Remove in the cart; text only at any other stage. */
-function SaleAddress({ sale, session, zoneKnown }: { sale: ReturnType<typeof useSale>; session: Session; zoneKnown: boolean }) {
+type Editing = { value: AddressEditorValue; error?: string };
+
+/**
+ * The sale's address pin (shipping, else billing), on from order.create v11: Add, Edit and Remove in the cart only.
+ * `shown` is undefined while the pin is off, and nothing is fetched then.
+ */
+function useSaleAddressPin(sale: ReturnType<typeof useSale>, session: Session, zoneKnown: boolean, on: boolean) {
   const { billing, shipping } = liveSaleAddresses(sale.order);
-  const shown = shipping ?? billing, editable = sale.stage.kind === 'cart' && !sale.saving;
+  const shown = on ? shipping ?? billing : undefined, editable = on && sale.stage.kind === 'cart' && !sale.saving;
   // Without the store's countries there is no Add or Edit: a free-text country would be refused after payment.
   const countries = useSaleCountries(session, editable);
-  const [editing, setEditing] = useState<{ value: AddressEditorValue; error?: string } | null>(null);
+  // A new sale or customer closes the editor: the state carries its key, a stale one reads as closed and is dropped.
+  const key = `${sale.order.id}|${sale.order.customer?.id ?? 'guest'}`;
+  const [state, setState] = useState<(Editing & { key: string }) | null>(null);
+  if (state && state.key !== key) setState(null);
+  const editing: Editing | null = state?.key === key ? state : null;
+  const setEditing = (next: Editing | null) => setState(next && { ...next, key });
   const save = (value: AddressEditorValue) => {
     const addresses = saleAddresses(value);
     if ('error' in addresses) return setEditing({ value, error: addresses.error });
     setEditing(sale.setAddresses(addresses.billing, addresses.shipping) ? null : { value, error: ADDRESS_CHANGE_REFUSED });
   };
-  const canEdit = editable && zoneKnown && !!countries && !editing;
-  if (!shown && !canEdit && !editing) return null;
+  const edit = () => setEditing({ value: addressEditorValue({ billing, shipping }) });
+  const remove = () => { sale.setAddresses(undefined, undefined); setEditing(null); };
+  return { shown, editable, countries, editing, setEditing, save, edit, remove, canEdit: editable && zoneKnown && !!countries && !editing };
+}
+
+/** The pin below the customer row: the shown address with Edit and Remove, and the editor while it is open. */
+function SaleAddress({ pin: { shown, editable, countries, editing, setEditing, save, edit, remove, canEdit } }: { pin: ReturnType<typeof useSaleAddressPin> }) {
   return (
     <VStack className="gap-2">
-      <HStack className="items-center gap-2">
-        {shown ? <Text testID="sale-address" numberOfLines={1} className="flex-1 text-sm text-muted-foreground">{[shown.address1, shown.city, shown.country].filter(Boolean).join(', ')}</Text> : null}
-        {canEdit ? <Button testID={shown ? 'sale-address-edit' : 'sale-address-add'} variant="outline" size="sm"
-          onPress={() => setEditing({ value: addressEditorValue({ billing, shipping }) })}><Text>{shown ? 'Edit' : 'Add address'}</Text></Button> : null}
-        {shown && editable ? <Button testID="sale-address-remove" variant="ghost" size="sm"
-          onPress={() => { sale.setAddresses(undefined, undefined); setEditing(null); }}><Text>Remove</Text></Button> : null}
-      </HStack>
+      {shown ? <HStack className="items-center gap-2">
+        <Text testID="sale-address" numberOfLines={1} className="flex-1 text-sm text-muted-foreground">{[shown.address1, shown.city, shown.country].filter(Boolean).join(', ')}</Text>
+        {canEdit ? <Button testID="sale-address-edit" variant="outline" size="sm" onPress={edit}><Text>Edit</Text></Button> : null}
+        {editable ? <Button testID="sale-address-remove" variant="ghost" size="sm" onPress={remove}><Text>Remove</Text></Button> : null}
+      </HStack> : null}
       {editing && editable ? (
         <View className="gap-2 rounded-md border border-border p-3">
           <AddressEditor testID="sale-address-editor" value={editing.value} onChange={(value) => setEditing({ value })} countries={countries} />
