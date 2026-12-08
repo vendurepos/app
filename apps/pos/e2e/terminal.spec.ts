@@ -30,8 +30,13 @@ async function chooseReader(page: Page) {
 async function sale(page: Page, split = false) {
   await chooseReader(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
-  await expect(page.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  const mugLine = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  // A cold store can drop the first tap; tap again only while the cart has no mug, then insist on exactly one.
+  await expect(async () => {
+    if (await mugLine.count() === 0) await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await expect(mugLine).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(mugLine.getByTestId('quantity-popover-trigger')).toHaveText('1');
   if (split) {
     await page.getByTestId('product-tile-Tote Bag').click();
     await expect(page.getByTestId('cart-line-TOTE')).toBeVisible();

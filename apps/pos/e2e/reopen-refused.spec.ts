@@ -251,9 +251,15 @@ test('r6: a sale the store refused for a gone variant, paid by a listed card, is
   await openRegister(page);
   const mug = page.getByTestId('product-tile-Tally Fixture Mug');
   const tote = page.getByTestId('product-tile-Tote Bag');
-  await mug.click();
-  await tote.click();
   const cart = page.getByTestId('cart');
+  const mugLine = cart.getByTestId('cart-line-TALLY-MUG');
+  // A cold store can drop the first tap; tap again only while the cart has no mug, then insist on exactly one.
+  await expect(async () => {
+    if (await mugLine.count() === 0) await mug.click();
+    await expect(mugLine).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(mugLine.getByTestId('quantity-popover-trigger')).toHaveText('1');
+  await tote.click();
   await expect(cart.getByTestId('cart-line-TOTE')).toBeVisible();
   await checkout(page);
   await page.getByTestId('tender-method-card-terminal').click();
@@ -361,9 +367,14 @@ async function discardableSale(page: Page, method: 'cash' | 'card-terminal') {
   await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
   await openRegister(page);
   const tote = page.getByTestId('product-tile-Tote Bag');
-  await tote.click();
   const cart = page.getByTestId('cart');
-  await expect(cart.getByTestId('cart-line-TOTE')).toBeVisible();
+  const toteLine = cart.getByTestId('cart-line-TOTE');
+  // A cold store can drop the first tap; tap again only while the cart has no tote, then insist on exactly one.
+  await expect(async () => {
+    if (await toteLine.count() === 0) await tote.click();
+    await expect(toteLine).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(toteLine.getByTestId('quantity-popover-trigger')).toHaveText('1');
   await checkout(page);
   if (method === 'card-terminal') await page.getByTestId('tender-method-card-terminal').click();
   await takePayment(page);
