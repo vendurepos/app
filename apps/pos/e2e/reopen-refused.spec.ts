@@ -307,6 +307,8 @@ test('r6: a sale the store refused for a gone variant, paid by a listed card, is
   await expect(cart.getByTestId('cart-line-TOTE')).toHaveCount(0);
   await expect(page.getByTestId('open-sale-error')).toHaveCount(0);
   await checkout(page);
+  await expect(page.getByTestId('tender-pane').locator('[data-testid^="tender-leg-"][data-testid$="-status"]')).toBeVisible();
+  await expect(page.locator('[data-testid$="-held-void"]')).toHaveCount(0);
   await page.getByTestId('tender-complete').click();
   const paidBack = receipt.getByTestId('receipt-paid-back-0');
   await expect(paidBack).toBeVisible();

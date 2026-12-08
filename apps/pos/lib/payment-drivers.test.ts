@@ -121,3 +121,30 @@ it('h1: usePaymentDrivers settles with the saved reader after remounting', async
   expect(url).toBe(`${baseUrl}/tally/v1/terminal/status`);
   expect(JSON.parse(init!.body as string)).toStrictEqual({ methodId: method.id, readerId: 'tmr_X', paymentIntentId: 'pi_1', clientPaymentId: input.legId });
 });
+
+it.each([
+  ['U1: a PaymentIntent Stripe already cancelled', 200, { paymentIntentId: 'pi_7', state: 'cancelled' }, { ok: true }],
+  ['U2: a captured PaymentIntent', 409, { code: 'already_captured', message: 'taken', paymentIntentId: 'pi_7' }, { ok: false, reason: 'already_captured' }],
+  ['U3: a PaymentIntent a sale recorded', 409, { code: 'payment_recorded', message: 'recorded', paymentIntentId: 'pi_7' }, { ok: false, reason: 'payment_recorded' }],
+])('%s: Void from a fresh driver after a reload gives the store’s cancel answer', async (_name, status, body, expected) => {
+  terminalLegStore({ url: baseUrl }).save('leg-7', { methodId: 'stripe-terminal', readerId: 'tmr_X' });
+  const driver = driverForMethod(drivers([], terminalLegStore({ url: baseUrl })), method)!;
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(body, { status }));
+  vi.stubGlobal('fetch', fetch);
+  expect(await driver.void!({ legId: 'leg-7', providerRefs: { paymentIntentId: 'pi_7' }, amountMinor: 1250, currency: 'USD' })).toStrictEqual(expected);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [url, init] = fetch.mock.calls[0];
+  expect(url).toBe(`${baseUrl}/tally/v1/terminal/cancel`);
+  expect(JSON.parse(init!.body as string)).toStrictEqual({ methodId: 'stripe-terminal', readerId: 'tmr_X', paymentIntentId: 'pi_7', clientPaymentId: 'leg-7' });
+});
+
+it('U4: a store that fails the cancel with a 500 and a code never answers ok from a fresh driver', async () => {
+  const driver = driverForMethod(drivers([{ id: 'leg-7', methodId: 'stripe-terminal' }]), method)!;
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ code: 'internal_error', message: 'boom' }, { status: 500 }));
+  vi.stubGlobal('fetch', fetch);
+  const answer = await driver.void!({ legId: 'leg-7', providerRefs: { paymentIntentId: 'pi_7' }, amountMinor: 1250, currency: 'USD' })
+    .catch((error: unknown) => ({ ok: false as const, reason: String(error) }));
+  expect(answer.ok).not.toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toBe(`${baseUrl}/tally/v1/terminal/cancel`);
+});

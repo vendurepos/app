@@ -6,7 +6,7 @@ import { checkout, expectBalanceAsEntry, takePayment } from './checkout';
 import { openRegister } from './register';
 import { channel, cleanup, currency, deleteGoneReader, goneLabel, intent, intents, label, live, ordersFor, present, readerId, registerGoneReader, setup, store, stripe } from './stripe';
 
-type Command = { id: string; type: string; payload: { totalMinor: number; payments: { method: string; methodId?: string; amountMinor: number; reference?: string }[] } };
+type Command = { id: string; type: string; payload: { clientOrderId: string; totalMinor: number; payments: { method: string; methodId?: string; amountMinor: number; reference?: string }[] } };
 type Collect = { pi: string; leg: string; methodId: string };
 const timeout = 30_000;
 const card = { method: 'external', methodId: 'stripe-terminal' };
@@ -97,6 +97,41 @@ async function enableAutoPrint(page: Page, autoShow: boolean) {
   await expect(page.getByTestId('auto-show-receipt-toggle')).toHaveAttribute('aria-checked', 'true');
   if (!autoShow) await toggleAutoShow(page, false);
   await page.getByTestId('settings-back').click();
+}
+/** 9.7b: an authorised reader sale the store refuses for its total, reopened from Store health, parked, and resumed after a reload so the driver is fresh. */
+async function reopenedHold(page: Page) {
+  let orderId = '';
+  await firstOrder(page, (route, order) => {
+    orderId = order.payload.clientOrderId;
+    return route.fulfill({ status: 200, json: { results: [{ id: order.id, status: 'rejected',
+      error: { code: 'total_mismatch', message: "The order total does not match the store's" } }] } });
+  });
+  const total = await sale(page), { pi, leg } = await collect(page);
+  await present();
+  await completeToReceipt(page);
+  await expect(page.getByTestId('receipt-hold-notice')).toHaveText(RECEIPT_NOT_PAID_NOTICE, { timeout });
+  expect(intents.has(pi)).toBe(true);
+  expect((await intent(pi)).status).toBe('requires_capture');
+  await page.getByTestId('new-sale').click();
+  await page.getByTestId('store-health-open').click();
+  const panel = page.getByTestId('store-health-panel');
+  await panel.getByTestId(`store-health-attention-reopen-${orderId}`).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  // A live sale is not kept across a reload, only a parked one, so park it first.
+  await page.getByTestId('parked-open').click();
+  await page.getByTestId('parked-sales-park').click();
+  await expect(page.getByTestId(`parked-resume-${orderId}`)).toBeVisible();
+  expect((await intent(pi)).status).toBe('requires_capture');
+  await page.reload();
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${store}`);
+  await page.getByTestId('parked-open').click();
+  await page.getByTestId(`parked-resume-${orderId}`).click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible({ timeout });
+  await checkout(page);
+  const heldVoid = page.getByTestId(`tender-leg-${leg}-held-void`);
+  await expect(heldVoid).toBeVisible({ timeout });
+  return { orderId, total, pi, leg, heldVoid, panel };
 }
 const printCount = (page: Page) => page.evaluate(() => window.printCalls);
 async function expectNoPrint(page: Page) {
@@ -338,5 +373,48 @@ describe('live Stripe Terminal at the till', () => {
     const payload = await complete(page);
     expect(payload.payments).toMatchObject([{ method: 'cash', amountMinor: minor(total) }]);
     expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
+  });
+
+  test("c11 a reopened sale's card hold is cancelled from a fresh driver: Stripe cancels it, the order reads Discarded, and it cannot be reopened again (9.7b)", async ({ page }) => {
+    const { orderId, total, pi, leg, heldVoid, panel } = await reopenedHold(page);
+    const heldError = page.getByTestId(`tender-leg-${leg}-held-error`), status = page.getByTestId(`tender-leg-${leg}-status`);
+    await page.route('**/tally/v1/terminal/cancel', route => route.fulfill({ status: 500, json: { message: 'store down' } }));
+    await heldVoid.click();
+    await expect(heldError).toBeVisible({ timeout });
+    await expect(page.getByTestId(`tender-leg-${leg}`)).toBeVisible();
+    await expect(status).not.toHaveText('Cancelled');
+    expect((await intent(pi)).status).toBe('requires_capture');
+    await page.unroute('**/tally/v1/terminal/cancel');
+    await heldVoid.click();
+    await expect(status).toHaveText('Cancelled', { timeout });
+    expect((await intent(pi)).status).toBe('canceled');
+    await page.getByTestId('orders-open').click();
+    await page.getByTestId('orders-scope-till').click();
+    await page.getByTestId(`order-open-${orderId}`).click();
+    await expect(page.getByTestId('order-sheet-refused')).toHaveText(`Discarded — ${total} card payment cancelled before it was charged`);
+    await expect(page.getByTestId('order-sheet-reopen')).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('09-7b-held-cancelled-vendurepos.png') });
+    await page.getByTestId('order-sheet-close').click();
+    await page.getByTestId('store-health-open').click();
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId(`store-health-attention-${orderId}`)).toHaveCount(0);
+    await expect(panel.getByTestId(`store-health-attention-reopen-${orderId}`)).toHaveCount(0);
+  });
+
+  test('c12 a reopened hold already captured in Stripe stays, and says it was already taken (9.7b)', async ({ page }) => {
+    const { orderId, pi, leg, heldVoid, panel } = await reopenedHold(page);
+    await stripe('POST', `/payment_intents/${pi}/capture`);
+    try {
+      await heldVoid.click();
+      await expect(page.getByTestId(`tender-leg-${leg}-held-error`)).toContainText('already taken', { timeout });
+      await expect(page.getByTestId(`tender-leg-${leg}-status`)).not.toHaveText('Cancelled');
+      expect((await intent(pi)).status).toBe('succeeded');
+      await page.getByTestId('tender-ledger').screenshot({ path: test.info().outputPath('09-7b-held-already-taken-vendurepos.png') });
+      await page.getByTestId('store-health-open').click();
+      await expect(panel.getByTestId(`store-health-attention-${orderId}`)).toBeVisible();
+      await expect(panel.getByTestId(`store-health-attention-${orderId}`)).not.toContainText('Discarded');
+    } finally {
+      await stripe('POST', '/refunds', { payment_intent: pi });
+    }
   });
 });
