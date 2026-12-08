@@ -5,9 +5,9 @@ import Constants from 'expo-constants';
 import {
   AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel, Tabs, TabsList,
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
-  IconButton, ShortcutHelpSheet, ShortcutProvider, usePosProductColumns, useTender,
+  IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useTender,
 } from '@tallyui/components';
-import { ConnectorProvider, useStockOverlaid, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
+import { ConnectorProvider, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
@@ -643,11 +643,13 @@ function Sale({
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
   const [shownCount, setShownCount] = useState<number | null>(null);
   const { tableColumns, ...catalogueView } = useCatalogueView(settingsOpen);
-  // v2's POS table columns (CHECKLIST 1.9b), as chosen in Settings › General › Products.
-  const productColumns = usePosProductColumns(tableColumns);
   const catalogueFilters = useCatalogueFilters(settingsOpen);
   const categories = useCollectionCategories(products, shownTraits, collections);
   const facetPills = useFacetTermPills(session, shownTraits, products);
+  // v2's POS table columns (CHECKLIST 1.9b), as chosen in Settings › General › Products, over the same public-collection traits
+  // as the catalogue, so a private collection never shows under a product's name (#667).
+  const traitContext = useTraitContext();
+  const productColumns = useMemo(() => posProductColumns(facetPills.traits, traitContext, tableColumns), [facetPills.traits, traitContext, tableColumns]);
   const approvalSheet = useApprovalSheet({ session, register, capabilities });
   const identity = tillIdentity(session);
   const receiptContext = useMemo(() => sessionContext(session), [session]);

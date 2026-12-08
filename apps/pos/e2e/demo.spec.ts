@@ -6097,6 +6097,8 @@ test("the till's table view shows v2's POS columns and sorts by price (1.9b)", a
   await expect(mugRow.getByTestId('pos-product-under-categories')).toContainText(mug.category);
 
   await search.fill('');
+  await catalogue.getByTestId('category-tile-all').click();
+  await expect(rows.nth(1)).toBeVisible();
   const priceSort = catalogue.getByTestId('product-table-sort-price');
   await priceSort.click();
   await expect(priceSort).toContainText('▲');
@@ -6135,7 +6137,9 @@ test('Settings › General › Products turns the till table\'s SKU column back 
   await expectSignedIn(page);
   await expect(tableToggle.or(page.getByTestId('view-toggle-grid'))).toBeVisible();
   if (await tableToggle.isVisible()) await tableToggle.click();
+  await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
   await expect(skuHeader).toBeVisible();
+  await expect(catalogue.locator('[data-testid^="product-row-"]').filter({ hasText: 'Tally Fixture Mug' })).toContainText('TALLY-MUG');
 });
 
 test('The till opens on v2\'s category tiles, with All products first and a search from the root', async ({ page }) => {
