@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PrinterProfile, ReceiptData } from '@tallyui/pos';
-import { directPrinter, printedOn, printFailed, printFailedAfterClose, printReceiptTo, printTestTo } from './receipt-printer';
+import { DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, receiptTemplateData, type PrinterProfile, type ReceiptData } from '@tallyui/pos';
+import { directPrinter, printedOn, printFailed, printFailedAfterClose, printReceiptTo, printTestTo, thermalReceiptBytes } from './receipt-printer';
 
 // TEST-NET-1: never a real printer. The sinks read globalThis.fetch per request, so a stubbed fetch catches every job.
 const epson: PrinterProfile = { id: 'front', name: 'Front counter', connectionType: 'network', vendor: 'epson', address: '192.0.2.10', port: 9100, columns: 42 };
@@ -71,6 +71,32 @@ it('posts a receipt to the Star printer over WebPRNT', async () => {
   expect(init.method).toBe('POST');
 });
 
+it("prints TallyUI's 80 mm thermal body on an 80 mm printer", async () => {
+  expect(await printReceiptTo(epson, receipt)).toBeNull();
+  const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['80mm'], receiptTemplateData(receipt, { escposCodePage: 'cp437' }), { columns: 42 });
+  expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
+});
+
+it("prints TallyUI's 58 mm thermal body on a 58 mm printer", async () => {
+  expect(await printReceiptTo({ ...epson, columns: 32 }, receipt)).toBeNull();
+  const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['58mm'], receiptTemplateData(receipt, { escposCodePage: 'cp437' }), { columns: 32 });
+  expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
+});
+
+const hasCommand = (bytes: Uint8Array, command: number[]) => Buffer.from(bytes).includes(Buffer.from(command));
+
+it("cuts unless the printer's auto-cut is off", () => {
+  const cut = [0x1d, 0x56];
+  expect(hasCommand(thermalReceiptBytes(epson, receipt), cut)).toBe(true);
+  expect(hasCommand(thermalReceiptBytes({ ...epson, autoCut: false }, receipt), cut)).toBe(false);
+});
+
+it('pulses the drawer only when the printer opens it after a receipt', () => {
+  const pulse = [0x1b, 0x70];
+  expect(hasCommand(thermalReceiptBytes({ ...epson, autoOpenDrawer: true }, receipt), pulse)).toBe(true);
+  expect(hasCommand(thermalReceiptBytes(epson, receipt), pulse)).toBe(false);
+});
+
 it('says it cannot print, once, when the printer does not answer', async () => {
   fetchMock.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
   expect(await printReceiptTo(epson, receipt)).toBe(printFailed('Front counter'));
@@ -81,6 +107,11 @@ it('says it cannot print on an error answer', async () => {
   fetchMock.mockImplementation(async () => new Response('', { status: 500 }));
   expect(await printReceiptTo(epson, receipt)).toBe(printFailed('Front counter'));
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('says it cannot print when the receipt cannot be laid out for the printer', async () => {
+  expect(await printReceiptTo({ ...epson, codePage: 'constructor' }, receipt)).toBe(printFailed('Front counter'));
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it('prints euro amounts the printer can show, not "?"', async () => {
