@@ -73,13 +73,13 @@ it('posts a receipt to the Star printer over WebPRNT', async () => {
 
 it("prints TallyUI's 80 mm thermal body on an 80 mm printer", async () => {
   expect(await printReceiptTo(epson, receipt)).toBeNull();
-  const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['80mm'], receiptTemplateData(receipt), { columns: 42 });
+  const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['80mm'], receiptTemplateData(receipt, { escposCodePage: 'cp437' }), { columns: 42 });
   expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
 });
 
 it("prints TallyUI's 58 mm thermal body on a 58 mm printer", async () => {
   expect(await printReceiptTo({ ...epson, columns: 32 }, receipt)).toBeNull();
-  const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['58mm'], receiptTemplateData(receipt), { columns: 32 });
+  const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['58mm'], receiptTemplateData(receipt, { escposCodePage: 'cp437' }), { columns: 32 });
   expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
 });
 

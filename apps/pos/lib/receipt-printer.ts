@@ -28,7 +28,6 @@ export function directPrinter(profiles: readonly PrinterProfile[], overrides: Re
 // address as it is now. One queue for the module: one printer prints one job at a time (v2's per-printer queue), and
 // a stalled printer never holds up another.
 const printers = new Map<string, PrinterProfile>();
-// TallyUI's thermal template folds money to the printer's code page: on cp437 it prints "EUR 9.52", not "?9.52".
 const queue = createPrintQueue({
   transportFor: (id) => {
     const profile = printers.get(id)!;
@@ -50,7 +49,10 @@ async function send(profile: PrinterProfile, job: PrintJob | (() => PrintJob)): 
 
 /** TallyUI's thermal receipt body for this printer's paper, as ESC/POS bytes, with the profile's options as the transport reads them. */
 export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptData): Uint8Array {
-  return encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES[printerPaper(profile)], receiptTemplateData(receipt), {
+  return encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES[printerPaper(profile)], receiptTemplateData(receipt, {
+    // Money takes the printer's code page, so a currency symbol the page lacks prints as its ISO code (as encodeEscPos).
+    escposCodePage: profile.codePage ?? 'cp437',
+  }), {
     columns: profile.columns ?? 42, codePage: profile.codePage, cut: profile.autoCut ?? true,
     openDrawer: profile.autoOpenDrawer ?? false, drawerConnector: profile.drawerConnector ?? 'pin2',
   });
