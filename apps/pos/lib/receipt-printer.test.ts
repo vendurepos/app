@@ -109,6 +109,11 @@ it('says it cannot print on an error answer', async () => {
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
+it('says it cannot print when the receipt cannot be laid out for the printer', async () => {
+  expect(await printReceiptTo({ ...epson, codePage: 'constructor' }, receipt)).toBe(printFailed('Front counter'));
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
 it('prints euro amounts the printer can show, not "?"', async () => {
   // The transport's default folds € to the default code page (cp437 has no €) and falls back to the currency code.
   expect(await printReceiptTo(epson, receipt)).toBeNull();

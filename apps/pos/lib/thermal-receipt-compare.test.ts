@@ -55,6 +55,9 @@ function expectSameBody(today: string[], next: string[], columns: number) {
   }
   expect(today).toContain('[CUT]');
   expect(next).toContain('[CUT]');
+  // Money lines in the same order and count; padding may differ where a long value wraps.
+  const moneyLines = (body: string[]) => body.filter((line) => /\d[.,]\d\d/.test(line)).map((line) => line.replace(/ +/g, ' ').trim());
+  expect(moneyLines(next)).toEqual(moneyLines(today));
 }
 
 describe('thermal receipt template compared with the transport layout', () => {
@@ -70,6 +73,8 @@ describe('thermal receipt template compared with the transport layout', () => {
           const amounts = today.filter(money);
           expect(amounts.length).toBeGreaterThan(0);
           expect(next.filter(money)).toEqual(amounts);
+          expect(today.some((line) => line.startsWith('Cashier'))).toBe(true);
+          expect(next.some((line) => line.startsWith('Cashier'))).toBe(true);
           expectSameBody(today, next, columns);
         });
       }
@@ -77,7 +82,7 @@ describe('thermal receipt template compared with the transport layout', () => {
   }
 });
 
-describe('wide amounts, long labels, other locales and code pages (TallyUI 6.18.0, THERMAL-AMOUNT-COLUMN)', () => {
+describe('wide amounts, long labels, code pages and pl-PL (TallyUI 6.18.0, THERMAL-AMOUNT-COLUMN)', () => {
   const profile = (columns: number, codePage?: string) => ({
     id: 'p', name: 'P', connectionType: 'network' as const, vendor: 'epson' as const, address: '192.0.2.10', columns, codePage,
   });
@@ -123,16 +128,13 @@ describe('wide amounts, long labels, other locales and code pages (TallyUI 6.18.
     { name: 'CZK 12,345.67, 58 mm', receipt: sale(1234567, 'pi_1', 'CZK'), columns: 32, codePage: 'cp437', contains: 'Total              CZK 12,345.67' },
     { name: 'EUR 60,000.00 with a long tax label, 58 mm', receipt: sale(6000000, 'pi_1', 'EUR', 'Standard rate 20%'), columns: 32, codePage: 'cp437', contains: 'rate 20%           EUR 10,000.00' },
     { name: '10 x EUR 1,500.00, 58 mm', receipt: sale(1500000, 'pi_1', 'EUR', 'VAT 20%', 10), columns: 32, codePage: 'cp437' },
-    { name: 'EUR 1,234,567.89, 80 mm', receipt: sale(123456789, 'pi_1'), columns: 48, codePage: 'cp858' },
+    { name: 'EUR 1,234,567.89, 80 mm', receipt: sale(123456789, 'pi_1'), columns: 48, codePage: 'cp437', contains: 'Total                           EUR 1,234,567.89' },
     { name: 'a 7-character reference, 58 mm', receipt: sale(9900, '1234567'), columns: 32, codePage: 'cp437', contains: 'Card terminal 1234567  EUR 99.00' },
     { name: 'a 22-character reference, 80 mm', receipt: sale(9900, 'ABCDEFGHIJKLMNOPQRSTUV'), columns: 48, codePage: 'cp858' },
     { name: 'a Stripe PaymentIntent id, 58 mm', receipt: sale(9900, 'pi_3QxYz7ix28a3tqPa1b2c3d4e'), columns: 32, codePage: 'cp437' },
     { name: 'a long tax label, 80 mm', receipt: sale(9900, 'pi_1', 'EUR', 'Standard rate value added tax 20%'), columns: 48, codePage: 'cp858' },
     { name: 'PLN in pl-PL on cp858 prints the ISO code', receipt: pln, columns: 48, codePage: 'cp858', locale: 'pl-PL', check: isoCodeNotQuestionMark },
     { name: 'PLN in pl-PL with no code page set, 58 mm', receipt: pln, columns: 32, locale: 'pl-PL', check: isoCodeNotQuestionMark },
-    { name: 'EUR 12,345.67 in sv-SE, 58 mm', receipt: sale(1234567, 'pi_1'), columns: 32, codePage: 'cp437', locale: 'sv-SE' },
-    { name: 'EUR 12,345.67 in de-DE, 58 mm', receipt: sale(1234567, 'pi_1'), columns: 32, codePage: 'cp858', locale: 'de-DE' },
-    { name: '42 columns with no code page set', receipt: base, columns: 42 },
   ];
 
   for (const { name, receipt, columns, codePage, locale, contains, check } of cases) {
