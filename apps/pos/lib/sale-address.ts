@@ -11,7 +11,7 @@ import { adminRejected, canSendWithoutAddress } from './store-health';
 export type TaxZone = { byAddress: boolean; countries: string[]; strategy?: 'default' | 'address' | 'custom'; shippingOutside?: string[] };
 // Device storage for the store's last good /info taxZone (raw JSON), one per session key, as use-tender-methods.ts keeps its list.
 export const TAX_ZONE_KEY = 'vendurepos.tax_zone';
-export const ADDRESS_ZONE_BLOCK_TEXT = "This customer's address is outside this till's tax area, so the store would refuse the sale. Tap Remove address to take payment.";
+export const ADDRESS_ZONE_BLOCK_TEXT = "This sale's address is outside this till's tax area, so the store would refuse the sale. Tap Remove address to take payment.";
 export const ADDRESS_PART_TOO_LONG_TEXT = 'An address line can be at most 255 characters. Shorten it to save.';
 const ADDRESS_PART_MAX = 255; // Plugin order.create v11 refuses a longer address value, after payment (invalid_payload).
 type Sale = ReturnType<typeof useSale>;
@@ -129,7 +129,8 @@ export async function sendWithoutAddress(orders: RxCollection<PosOrder> | null, 
   await doc?.incrementalModify(data => {
     if (!canSendWithoutAddress(data) || !data.customer) return data;
     const { billing: _billing, shipping: _shipping, ...customer } = data.customer; modified = true;
-    return { ...data, customer };
+    // A guest sale has nothing left: null, TallyUI's guest form (pos_orders requires the key), never `customer: {}`.
+    return { ...data, customer: Object.keys(customer).length ? customer : null };
   });
   return modified && (await requeue([orderId])) > 0;
 }

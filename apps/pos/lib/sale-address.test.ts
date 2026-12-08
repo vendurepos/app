@@ -201,6 +201,16 @@ describe('sendWithoutAddress (u5)', () => {
     expect(requeue).toHaveBeenCalledWith(['o1']);
   });
 
+  it('u5g: a guest sale left with no customer fields goes back to the guest form (customer null, never {}), then requeues once', async () => {
+    const guest = order({ ...zone, customer: { billing: customer.billing, shipping: customer.shipping } });
+    const { data, orders } = collection([guest]);
+    const requeue = vi.fn(async () => 1);
+    expect(await sendWithoutAddress(orders, requeue, 'o1')).toBe(true);
+    expect(data.get('o1')!.customer).toBeNull();
+    expect(data.get('o1')).toStrictEqual({ ...guest, customer: null });
+    expect(requeue.mock.calls).toEqual([[['o1']]]);
+  });
+
   it.each([
     ['another code', order({ syncStatus: 'rejected', error: { code: 'invalid_payload', message: 'x' } })],
     ['a pending order', order({ syncStatus: 'pending' })],

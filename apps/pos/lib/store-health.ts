@@ -96,7 +96,7 @@ export function cashToHandBackMinor(order: PosOrder, refunds: readonly PosRefund
   return Math.max(0, taken - returned);
 }
 
-export const TAX_ZONE_REFUSED_TEXT = "Refused by the store — the customer's address is in another tax zone. Send it without the address.";
+export const TAX_ZONE_REFUSED_TEXT = "Refused by the store — the sale's address is in another tax zone. Send it without the address.";
 /** The plugin's refusal of a sale whose address moves the tax zone (5.2a): it goes again only without its address (sendWithoutAddress). */
 export const canSendWithoutAddress = (order: Pick<PosOrder, 'syncStatus' | 'error'>): boolean => order.syncStatus === 'rejected' && order.error?.code === 'tax_zone_mismatch';
 /** A refused sale that Retry can fix, excluding an admin rejection or an address that needs removing. */

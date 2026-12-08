@@ -9,16 +9,16 @@ const CHANNEL_TOKEN = 'vendurepos-dev-pos';
 const USERNAME = 'superadmin';
 const PASSWORD = 'superadmin';
 // apps/pos/lib/sale-address.ts and store-health.ts own these sentences; keep app code out of the e2e.
-const ADDRESS_ZONE_BLOCK_TEXT = "This customer's address is outside this till's tax area, so the store would refuse the sale. Tap Remove address to take payment.";
-const TAX_ZONE_REFUSED_TEXT = "Refused by the store — the customer's address is in another tax zone. Send it without the address.";
+const ADDRESS_ZONE_BLOCK_TEXT = "This sale's address is outside this till's tax area, so the store would refuse the sale. Tap Remove address to take payment.";
+const TAX_ZONE_REFUSED_TEXT = "Refused by the store — the sale's address is in another tax zone. Send it without the address.";
 // A default billing and shipping address in Denmark: outside the e2e store's default tax zone, Germany (dev/vendure-store/src/seed.ts).
 const DK_ADDRESS = { fullName: 'Dana Zone', streetLine1: '1 Havnegade', city: 'Copenhagen', postalCode: '1058', countryCode: 'DK' };
 const DE_ADDRESS = { fullName: 'Dana Zone', streetLine1: '5 Hafenstrasse', city: 'Hamburg', postalCode: '20457', countryCode: 'DE' };
 const PIN_TEXT = '1 Havnegade, Copenhagen, DK';
 
-type Sent = { id: string; type: string; payload: { clientOrderId: string; customer?: { billing?: unknown; shipping?: unknown } } };
+type Sent = { id: string; type: string; payload: { clientOrderId: string; customer?: { billing?: unknown; shipping?: unknown; customerId?: unknown; email?: unknown } } };
 
-async function routeTaxZone(page: Page, patch: { byAddress: boolean; strategy: 'address'; shippingOutside: string[] }) {
+async function routeTaxZone(page: Page, patch: { byAddress: boolean; strategy: 'address' | 'custom'; shippingOutside?: string[] }) {
   await page.route('**/tally/v1/info', async (route) => {
     const response = await route.fetch();
     const body = await response.json();
@@ -27,10 +27,10 @@ async function routeTaxZone(page: Page, patch: { byAddress: boolean; strategy: '
 }
 
 /**
- * Signs in, opens the register, makes a customer with the DK default address and puts the mug in the cart. Every
- * order.create the till sends is collected, so a sale's client order id is known.
+ * Signs in, opens the register and puts the mug in the cart of a guest sale. Every order.create the till sends is
+ * collected, so a sale's client order id is known.
  */
-async function sellToDkCustomer(page: Page, options?: { shipping?: typeof DK_ADDRESS }) {
+async function sellToGuest(page: Page) {
   const sent: Sent[] = [];
   page.on('request', (request) => {
     if (request.method() !== 'POST' || !request.url().endsWith('/tally/v1/commands')) return;
@@ -54,21 +54,8 @@ async function sellToDkCustomer(page: Page, options?: { shipping?: typeof DK_ADD
     expect(body.errors).toBeUndefined();
     return body.data;
   };
-  const email = `sale-address-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
-  const { createCustomer: { id } } = await admin('mutation ($input: CreateCustomerInput!) { createCustomer(input: $input) { ... on Customer { id } } }',
-    { input: { emailAddress: email, firstName: 'Dana', lastName: 'Zone' } });
-  const createAddress = 'mutation ($id: ID!, $input: CreateAddressInput!) { createCustomerAddress(customerId: $id, input: $input) { id } }';
-  await admin(createAddress, { id, input: { ...DK_ADDRESS, defaultBillingAddress: true, defaultShippingAddress: !options?.shipping } });
-  if (options?.shipping) await admin(createAddress, { id, input: { ...options.shipping, defaultBillingAddress: false, defaultShippingAddress: true } });
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
-  const pickCustomer = async () => {
-    await page.getByTestId('customer-chip').click();
-    const picker = page.getByTestId('customer-picker');
-    await picker.getByLabel('Search customers', { exact: true }).fill(email);
-    await picker.getByText(email, { exact: true }).click();
-    await expect(page.getByTestId('sale-customer')).toHaveText('Dana Zone');
-  };
   // Pays the cart in cash and resolves to the sale's client order id, once the till has sent it.
   const pay = async () => {
     const before = sent.length;
@@ -87,7 +74,41 @@ async function sellToDkCustomer(page: Page, options?: { shipping?: typeof DK_ADD
     await expect.poll(async () => (items = (await admin(query, { id: orderId })).orders.items).length, { timeout: 30_000 }).toBe(1);
     return items[0];
   };
-  return { sent, customerId: id as string, pickCustomer, pay, storeOrder };
+  return { sent, admin, pay, storeOrder };
+}
+
+/** sellToGuest, then a customer with the DK default address (and optionally another default shipping one) to pick. */
+async function sellToDkCustomer(page: Page, options?: { shipping?: typeof DK_ADDRESS }) {
+  const { admin, ...sale } = await sellToGuest(page);
+  const email = `sale-address-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
+  const { createCustomer: { id } } = await admin('mutation ($input: CreateCustomerInput!) { createCustomer(input: $input) { ... on Customer { id } } }',
+    { input: { emailAddress: email, firstName: 'Dana', lastName: 'Zone' } });
+  const createAddress = 'mutation ($id: ID!, $input: CreateAddressInput!) { createCustomerAddress(customerId: $id, input: $input) { id } }';
+  await admin(createAddress, { id, input: { ...DK_ADDRESS, defaultBillingAddress: true, defaultShippingAddress: !options?.shipping } });
+  if (options?.shipping) await admin(createAddress, { id, input: { ...options.shipping, defaultBillingAddress: false, defaultShippingAddress: true } });
+  const pickCustomer = async () => {
+    await page.getByTestId('customer-chip').click();
+    const picker = page.getByTestId('customer-picker');
+    await picker.getByLabel('Search customers', { exact: true }).fill(email);
+    await picker.getByText(email, { exact: true }).click();
+    await expect(page.getByTestId('sale-customer')).toHaveText('Dana Zone');
+  };
+  return { ...sale, customerId: id as string, pickCustomer };
+}
+
+/** Types an address into the cart pin's editor (AddressEditor testID sale-address-editor): billing, then shipping as its own copy, so both go out. */
+async function addAddress(page: Page, address: typeof DK_ADDRESS) {
+  const field = (part: string) => page.getByTestId(`sale-address-editor-billing-${part}`);
+  await page.getByTestId('sale-address-add').click();
+  await page.getByTestId('sale-address-editor-billing-add').click();
+  await field('address1').fill(address.streetLine1);
+  await field('city').fill(address.city);
+  await field('postcode').fill(address.postalCode);
+  await field('country').click();
+  await page.getByTestId(`sale-address-editor-billing-country-${address.countryCode}`).click();
+  await page.getByTestId('sale-address-editor-shipping-different').click();
+  await page.getByTestId('sale-address-save').click();
+  await expect(page.getByTestId('sale-address')).toHaveText(`${address.streetLine1}, ${address.city}, ${address.countryCode}`);
 }
 
 test('e1: a store that does not tax by address takes the DK customer\'s default address onto the order', async ({ page }) => {
@@ -136,10 +157,13 @@ test('e3: /info without taxZone leaves the pin empty and offers no Add', async (
     const { taxZone: _taxZone, ...body } = await response.json();
     await route.fulfill({ response, json: body });
   });
-  const { pickCustomer } = await sellToDkCustomer(page);
+  // The guest sale's pin reads the store's countries as it mounts (read once per session), so the read proves it is up.
   const countries = page.waitForResponse((response) => response.url() === `${STORE_URL}/admin-api` && response.request().method() === 'POST' && (response.request().postData() ?? '').includes('countries('));
-  await pickCustomer();
+  const { pickCustomer } = await sellToDkCustomer(page);
   await countries;
+  await expect(page.getByTestId('sale-address-add')).toHaveCount(0);
+  await expect(page.getByTestId('sale-address')).toHaveCount(0);
+  await pickCustomer();
   await expect(page.getByTestId('sale-address-add')).toHaveCount(0);
   await expect(page.getByTestId('sale-address-edit')).toHaveCount(0);
   await expect(page.getByTestId('sale-address')).toHaveCount(0);
@@ -223,11 +247,14 @@ test('e6: a store at order.create 10 gets no address pin, and the sale goes with
     const orderCreate = (body.contracts['order.create'] as number[]).filter((version) => version <= 10);
     await route.fulfill({ response, json: { ...body, contracts: { ...body.contracts, 'order.create': orderCreate } } });
   });
-  const { sent, pickCustomer, pay, storeOrder } = await sellToDkCustomer(page);
+  // Counted from sign-in, so the guest part of the sale is covered too.
   let countryReads = 0;
   page.on('request', (request) => {
     if (request.url() === `${STORE_URL}/admin-api` && (request.postData() ?? '').includes('countries(')) countryReads += 1;
   });
+  const { sent, pickCustomer, pay, storeOrder } = await sellToDkCustomer(page);
+  await expect(page.getByTestId('sale-address-add')).toHaveCount(0);
+  await expect(page.getByTestId('sale-address')).toHaveCount(0);
   await pickCustomer();
   await expect(page.getByTestId('sale-address')).toHaveCount(0);
   await expect(page.getByTestId('sale-address-add')).toHaveCount(0);
@@ -283,4 +310,123 @@ test('e9: under the stock address strategy a listed shipping country blocks chec
   await cart.getByTestId('address-block-remove').click();
   await expect(cart.getByTestId('address-block')).toHaveCount(0);
   await expect(cart.getByTestId('checkout')).toBeVisible();
+});
+
+const CUSTOM_ZONE = { byAddress: true, strategy: 'custom' } as const; // Taxes by address; the e2e store's zone is ['DE'].
+
+test('e10: a guest sale goes without an address, then takes one inside the zone that the store keeps, the total unchanged', async ({ page }) => {
+  test.setTimeout(4 * 60_000);
+  await routeTaxZone(page, CUSTOM_ZONE);
+  const { sent, pay, storeOrder } = await sellToGuest(page);
+  await expect(page.getByTestId('sale-address-add')).toBeVisible();
+  await expect(page.getByTestId('sale-address')).toHaveCount(0);
+  let before = sent.length;
+  await pay();
+  expect(sent[before].payload.customer?.billing).toBeUndefined();
+  expect(sent[before].payload.customer?.shipping).toBeUndefined();
+  await page.getByTestId('new-sale').click();
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  const total = await cart.getByTestId('cart-total').innerText();
+  await addAddress(page, DE_ADDRESS);
+  await expect(cart.getByTestId('checkout')).toBeVisible();
+  await expect(cart.getByTestId('address-block')).toHaveCount(0);
+  await expect(cart.getByTestId('cart-total')).toHaveText(total);
+  await expect(page.getByTestId('sale-customer')).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('cart-guest-address.png') });
+  before = sent.length;
+  const orderId = await pay();
+  const customer = sent[before].payload.customer;
+  expect(customer).toHaveProperty('billing');
+  expect(customer).toHaveProperty('shipping');
+  expect(customer).not.toHaveProperty('customerId');
+  expect(customer).not.toHaveProperty('email');
+  expect((await storeOrder(orderId)).shippingAddress).toEqual({ streetLine1: '5 Hafenstrasse', countryCode: 'DE' });
+});
+
+test('e11: a guest address outside the zone blocks checkout, and Remove sends the sale without one', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  await routeTaxZone(page, CUSTOM_ZONE);
+  const { sent, pay, storeOrder } = await sellToGuest(page);
+  await addAddress(page, DK_ADDRESS);
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('address-block')).toHaveText(ADDRESS_ZONE_BLOCK_TEXT);
+  await expect(cart.getByTestId('checkout')).toHaveCount(0);
+  await page.getByTestId('sale-address-remove').click();
+  await expect(page.getByTestId('sale-address-add')).toBeVisible();
+  await expect(cart.getByTestId('checkout')).toBeVisible();
+  await expect(cart.getByTestId('address-block')).toHaveCount(0);
+  await expect(page.getByTestId('sale-address')).toHaveCount(0);
+  const before = sent.length;
+  const orderId = await pay();
+  expect(sent[before].payload.customer?.billing).toBeUndefined();
+  expect(sent[before].payload.customer?.shipping).toBeUndefined();
+  const order = await storeOrder(orderId);
+  expect(order.shippingAddress.streetLine1 ?? null).toBeNull();
+  expect(order.billingAddress.streetLine1 ?? null).toBeNull();
+});
+
+test('e12: a store that does not tax by address takes a guest address outside the zone', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const { sent, pay, storeOrder } = await sellToGuest(page);
+  await addAddress(page, DK_ADDRESS);
+  await expect(page.getByTestId('cart').getByTestId('checkout')).toBeVisible();
+  await expect(page.getByTestId('cart').getByTestId('address-block')).toHaveCount(0);
+  const before = sent.length;
+  const orderId = await pay();
+  expect(sent[before].payload.customer).toHaveProperty('shipping');
+  const order = await storeOrder(orderId);
+  expect(order.shippingAddress).toEqual({ streetLine1: '1 Havnegade', countryCode: 'DK' });
+  expect(order.billingAddress).toEqual({ streetLine1: '1 Havnegade', countryCode: 'DK' });
+});
+
+test('e13: a guest sale with an address queued offline carries the address when it finally reaches the store', async ({ page }) => {
+  test.setTimeout(5 * 60_000);
+  await routeTaxZone(page, CUSTOM_ZONE);
+  // As offline.spec.ts does: the till's command sends fail as a dropped connection while offline; the rest of the store stays up.
+  let offline = false;
+  const passed: Sent[] = [];
+  await page.route('**/tally/v1/commands', (route) => {
+    if (offline) return route.abort('internetdisconnected');
+    if (route.request().method() === 'POST') passed.push(...(route.request().postDataJSON().commands as Sent[]).filter(({ type }) => type === 'order.create'));
+    return route.continue();
+  });
+  const { pay, storeOrder } = await sellToGuest(page);
+  await addAddress(page, DE_ADDRESS);
+  offline = true;
+  const orderId = await pay();
+  await expect(page.getByTestId('sync-status')).toContainText('waiting to sync');
+  expect(passed.some(({ payload }) => payload.clientOrderId === orderId)).toBe(false);
+  offline = false;
+  // At most the outbox's 60 s backoff cap, then the queued send.
+  const queued = () => passed.find(({ payload }) => payload.clientOrderId === orderId);
+  await expect.poll(queued, { timeout: 120_000 }).toBeTruthy();
+  const customer = queued()!.payload.customer;
+  expect(customer).toHaveProperty('billing');
+  expect(customer).toHaveProperty('shipping');
+  expect(customer).not.toHaveProperty('customerId');
+  expect((await storeOrder(orderId)).shippingAddress).toEqual({ streetLine1: '5 Hafenstrasse', countryCode: 'DE' });
+});
+
+test('e14: picking a customer replaces the guest\'s typed address with the customer\'s own; removing the customer leaves none', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const { pickCustomer } = await sellToDkCustomer(page);
+  await addAddress(page, DE_ADDRESS);
+  await pickCustomer();
+  await expect(page.getByTestId('sale-address')).toHaveText(PIN_TEXT);
+  await page.getByTestId('customer-remove').click();
+  await expect(page.getByTestId('sale-address-add')).toBeVisible();
+  await expect(page.getByTestId('sale-customer')).toHaveCount(0);
+  await expect(page.getByTestId('sale-address')).toHaveCount(0);
+});
+
+test('e15: a guest sale\'s Add address sits in the customer row and adds no row of its own', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  await sellToGuest(page);
+  // A row of its own pushed the open-register card under the sale tabs at 1280x720 (sign-in.spec.ts's closure test).
+  await expect(page.getByTestId('customer-row').getByTestId('sale-address-add')).toBeVisible();
+  await addAddress(page, DK_ADDRESS);
+  await expect(page.getByTestId('sale-address')).toBeVisible();
+  await expect(page.getByTestId('customer-row').getByTestId('sale-address')).toHaveCount(0);
 });
