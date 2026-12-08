@@ -3,7 +3,12 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { APP_CATALOGUES, APP_EN } from './app-strings';
 
-const SOURCES = { 'vendurepos.sign_in.': '../app/sign-in.tsx', 'vendurepos.sign_in_error.': './sign-in.ts' } as const;
+const SOURCES = {
+  'vendurepos.sign_in.': '../app/sign-in.tsx',
+  'vendurepos.sign_in_error.': './sign-in.ts',
+  'vendurepos.settings_language.': './language-settings.tsx',
+  'vendurepos.settings_general.': '../components/settings-panel.tsx',
+} as const;
 
 it('every app key sits under vendurepos. and has non-empty English', () => {
   for (const [key, value] of Object.entries(APP_EN)) {

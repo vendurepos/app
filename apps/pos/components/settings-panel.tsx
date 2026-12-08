@@ -33,6 +33,7 @@ import { boundRegisterId } from '../lib/till-ids';
 import { TileSizeSettings } from '../lib/tile-size-settings';
 import { SearchFieldsSettings } from '../lib/search-fields-settings';
 import { useCatalogueConnector } from '../lib/use-catalogue';
+import { useAppT } from '../lib/use-app-t';
 
 /** Help under the display page URL: the second screen opens that page, then shows the code the till confirms. */
 export const DISPLAY_URL_HELP = 'Open this page on the second screen, then enter the pairing code it shows.';
@@ -98,6 +99,7 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
   initialSection?: SettingsSectionId;
   initialCard?: SettingsCardId;
 }) {
+  const t = useAppT();
   const scroll = useRef<ScrollView>(null);
   const pendingCard = useRef<SettingsCardId | null>(initialCard ?? null);
   const [text, setText] = useState(() => String(loadScannerMinLength()));
@@ -231,23 +233,23 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
       <RegisterChoiceSettings session={session} tillUpdatesPending={tillUpdatesPending} />
       <LanguageSettings />
       <Card className="w-full max-w-[420px]">
-        <CardHeader><CardTitle aria-level={2}>Prices</CardTitle></CardHeader>
+        <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_general.prices_title')}</CardTitle></CardHeader>
         <CardContent>
-          <SettingsRow label="Price changes" description="Let cashiers change a line's price in the cart."
-            action={<Switch testID="price-edit-toggle" accessibilityLabel="Price changes" checked={canEditPrice}
+          <SettingsRow label={t('vendurepos.settings_general.price_changes')} description={t('vendurepos.settings_general.price_changes_help')}
+            action={<Switch testID="price-edit-toggle" accessibilityLabel={t('vendurepos.settings_general.price_changes')} checked={canEditPrice}
               onCheckedChange={(on) => { savePriceEditAllowed(on); setCanEditPrice(on); }} />} />
           <VStack space="sm" className="mt-4">
-            <Label nativeID="quick-discounts-label">Quick discounts (%)</Label>
+            <Label nativeID="quick-discounts-label">{t('vendurepos.settings_general.quick_discounts')}</Label>
             <Input><InputField testID="quick-discounts" value={quickText} onChangeText={setQuickText}
-              accessibilityLabel="Quick discounts (%)" accessibilityLabelledBy="quick-discounts-label" /></Input>
-            <Text className="text-sm text-muted-foreground">{"Offered on a line's price keypad, such as 5, 10, 15. Leave empty for none."}</Text>
+              accessibilityLabel={t('vendurepos.settings_general.quick_discounts')} accessibilityLabelledBy="quick-discounts-label" /></Input>
+            <Text className="text-sm text-muted-foreground">{t('vendurepos.settings_general.quick_discounts_help')}</Text>
             <Button testID="quick-discounts-save" onPress={() => {
               const result = parseQuickDiscounts(quickText);
               if (result.ok) { saveQuickDiscounts(result.values); setQuickText(formatQuickDiscounts(result.values)); }
               setQuickSaved(result.ok);
             }}><Text>Save</Text></Button>
             {quickSaved === true && <Text testID="quick-discounts-saved">Saved.</Text>}
-            {quickSaved === false && <Text testID="quick-discounts-error">Enter up to 6 whole percents from 1 to 100, such as 5, 10, 15.</Text>}
+            {quickSaved === false && <Text testID="quick-discounts-error">{t('vendurepos.settings_general.quick_discounts_error')}</Text>}
           </VStack>
         </CardContent>
       </Card>
@@ -261,25 +263,25 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
         <CartSideSettings key={cartKey} />
       </View>
       <Card className="w-full max-w-[420px]">
-        <CardHeader><CardTitle aria-level={2}>Open orders</CardTitle></CardHeader>
+        <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_general.open_orders_title')}</CardTitle></CardHeader>
         <CardContent>
-          <ToggleGroup type="single" accessibilityLabel="Open orders position" testID="open-orders-position" value={openOrdersPosition}
+          <ToggleGroup type="single" accessibilityLabel={t('vendurepos.settings_general.open_orders_position')} testID="open-orders-position" value={openOrdersPosition}
             onValueChange={(value) => { if (value === 'top' || value === 'bottom') { saveOpenOrdersPosition(value); setOpenOrdersPosition(value); } }}>
             {(['top', 'bottom'] as const).map((item) => (
               <ToggleGroupItem key={item} value={item} testID={`open-orders-${item}`} className={item === openOrdersPosition ? 'flex-1 bg-secondary' : 'flex-1'}>
-                <Text>{item === 'top' ? 'Top' : 'Bottom'}</Text>
+                <Text>{item === 'top' ? t('vendurepos.settings_general.open_orders_top') : t('vendurepos.settings_general.open_orders_bottom')}</Text>
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
         </CardContent>
       </Card>
-      <Button testID="cart-settings-restore" variant="outline" onPress={() => setRestoreOpen(true)}><Text>Restore default cart settings</Text></Button>
+      <Button testID="cart-settings-restore" variant="outline" onPress={() => setRestoreOpen(true)}><Text>{t('vendurepos.settings_general.restore_button')}</Text></Button>
       <Dialog open={restoreOpen} onOpenChange={setRestoreOpen}>
         <DialogContent testID="cart-settings-restore-confirm" className="max-w-md">
-          <DialogTitle>Restore the default cart settings?</DialogTitle>
-          <DialogDescription>{"On this device, the cart's side, sort, columns and open orders, the quick discounts, and Printing's show and print after each sale go back to their defaults."}</DialogDescription>
+          <DialogTitle>{t('vendurepos.settings_general.restore_title')}</DialogTitle>
+          <DialogDescription>{t('vendurepos.settings_general.restore_description')}</DialogDescription>
           <HStack space="sm" className="justify-end">
-            <Button testID="cart-settings-restore-cancel" variant="outline" onPress={() => setRestoreOpen(false)}><Text>Cancel</Text></Button>
+            <Button testID="cart-settings-restore-cancel" variant="outline" onPress={() => setRestoreOpen(false)}><Text>{t('vendurepos.settings_general.restore_cancel')}</Text></Button>
             <Button testID="cart-settings-restore-yes" variant="destructive" onPress={() => {
               resetCartSettings();
               setOpenOrdersPosition(loadOpenOrdersPosition());
@@ -289,17 +291,17 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
               setAutoPrint(loadAutoPrint());
               setCartKey(k => k + 1);
               setRestoreOpen(false);
-            }}><Text>Restore</Text></Button>
+            }}><Text>{t('vendurepos.settings_general.restore_confirm')}</Text></Button>
           </HStack>
         </DialogContent>
       </Dialog>
       {connector?.searchCustomers ? (
         <Card className="w-full max-w-[420px]">
-          <CardHeader><CardTitle aria-level={2}>Customers</CardTitle></CardHeader>
+          <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_general.customers_title')}</CardTitle></CardHeader>
           <CardContent>
             <VStack space="lg">
-              <Text testID="default-customer">Default customer: {defaultCustomer ? `${defaultCustomer.name}${defaultCustomer.email ? ` (${defaultCustomer.email})` : ''}` : 'none (guest sales)'}</Text>
-              <Text>Each new sale starts with this customer. Remove it from a sale for a guest sale.</Text>
+              <Text testID="default-customer">{t('vendurepos.settings_general.default_customer', { customer: defaultCustomer ? `${defaultCustomer.name}${defaultCustomer.email ? ` (${defaultCustomer.email})` : ''}` : t('vendurepos.settings_general.default_customer_none') })}</Text>
+              <Text>{t('vendurepos.settings_general.default_customer_help')}</Text>
               {pickingCustomer ? (
                 <View testID="default-customer-picker">
                   <CustomerPicker
@@ -318,13 +320,13 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
                   />
                 </View>
               ) : (
-                <Button testID="default-customer-choose" onPress={() => setPickingCustomer(true)}><Text>Choose a default customer</Text></Button>
+                <Button testID="default-customer-choose" onPress={() => setPickingCustomer(true)}><Text>{t('vendurepos.settings_general.default_customer_choose')}</Text></Button>
               )}
               {defaultCustomer ? (
                 <Button testID="default-customer-clear" variant="secondary" onPress={() => {
                   saveDefaultCustomer(session, null);
                   setDefaultCustomer(null);
-                }}><Text>No default customer</Text></Button>
+                }}><Text>{t('vendurepos.settings_general.default_customer_clear')}</Text></Button>
               ) : null}
             </VStack>
           </CardContent>
