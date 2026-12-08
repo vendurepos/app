@@ -44,9 +44,9 @@ export function SaleCustomer({ sale, connector, session, onSettings, orderCreate
           </IconButton>
         </> : null}
       </HStack>
-      {/* A guest sale gets no pin: TallyUI keeps addresses on a picked customer only. */}
-      {customer && (orderCreate ?? 0) >= UNTAXED_ADDRESS_ORDER_CREATE_VERSION
-        ? <SaleAddress key={`${sale.order.id}|${customer.id}`} sale={sale} session={session} zoneKnown={!!taxZone} /> : null}
+      {/* The sale owns its addresses since TallyUI 6.18.0, so a guest sale takes one too, as in v2. */}
+      {(orderCreate ?? 0) >= UNTAXED_ADDRESS_ORDER_CREATE_VERSION
+        ? <SaleAddress key={`${sale.order.id}|${customer?.id ?? 'guest'}`} sale={sale} session={session} zoneKnown={!!taxZone} /> : null}
       {open ? (
         <View testID="customer-picker" className="rounded-md border border-border p-3">
           <CustomerPicker
