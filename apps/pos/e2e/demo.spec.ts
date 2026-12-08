@@ -6047,7 +6047,7 @@ test("a private collection stays out of the category tiles when the next start's
   expect(consoleErrors).toEqual([]);
 });
 
-test("the catalogue's table view leaves a private collection out of its Category column (#667)", async ({ page }) => {
+test("the catalogue's table view leaves a private collection out of the categories under the name (#667)", async ({ page }) => {
   const consoleErrors: string[] = [];
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
   await page.goto('/demo');
@@ -6063,13 +6063,79 @@ test("the catalogue's table view leaves a private collection out of its Category
   const tote = CATALOGUE.find(product => product.slug === 'tote-bag')!;
   await search.fill(tote.variants[0].sku);
   const toteRow = rows.filter({ hasText: tote.name });
-  await expect(toteRow).toContainText('—');
+  await expect(toteRow).toBeVisible();
+  await expect(toteRow.getByTestId('pos-product-under-categories')).toHaveCount(0);
   await expect(toteRow).not.toContainText(tote.category);
 
   const biscuits = CATALOGUE.find(product => product.slug === 'chocolate-biscuits')!;
   await search.fill(biscuits.variants[0].sku);
-  await expect(rows.filter({ hasText: biscuits.name })).toContainText(biscuits.category);
+  await expect(rows.filter({ hasText: biscuits.name }).getByTestId('pos-product-under-categories')).toContainText(biscuits.category);
   expect(consoleErrors).toEqual([]);
+});
+
+test("the till's table view shows v2's POS columns and sorts by price (1.9b)", async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('view-toggle-table').click();
+
+  const catalogue = page.getByTestId('till-catalogue');
+  await expect(catalogue.getByTestId('product-table-sort-name')).toContainText('Product Name');
+  await expect(catalogue.getByTestId('product-table-sort-price')).toContainText('Price');
+  for (const id of ['sku', 'barcode', 'type', 'stock']) await expect(catalogue.getByTestId(`product-table-sort-${id}`)).toHaveCount(0);
+
+  const mug = CATALOGUE.find(product => product.variants[0].sku === 'TALLY-MUG')!;
+  const search = catalogue.getByPlaceholder('Search or scan barcode / SKU');
+  const rows = catalogue.locator('[data-testid^="product-row-"]');
+  await search.fill('TALLY-MUG');
+  const mugRow = rows.filter({ hasText: mug.name });
+  await expect(mugRow.getByTestId('pos-product-under-stock')).toContainText('In stock:');
+  await expect(mugRow.getByTestId('pos-product-under-categories')).toContainText(mug.category);
+
+  await search.fill('');
+  const priceSort = catalogue.getByTestId('product-table-sort-price');
+  await priceSort.click();
+  await expect(priceSort).toContainText('▲');
+  const price = async (row: Locator) => Number((await row.innerText()).match(/€(\d+\.\d{2})/)![1]);
+  await expect(async () => expect(await price(rows.nth(0))).toBeLessThanOrEqual(await price(rows.nth(1)))).toPass();
+  await page.screenshot({ path: test.info().outputPath('02f-table-columns-vendurepos.png') });
+  expect(consoleErrors).toEqual([]);
+});
+
+test('Settings › General › Products turns the till table\'s SKU column back on, kept for this till (1.9b)', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+
+  await openSettings(page, 'general');
+  const skuColumn = page.getByTestId('catalogue-settings-column-sku');
+  await expect(skuColumn).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByTestId('catalogue-settings-under-name-stock')).toHaveAttribute('aria-checked', 'true');
+  await skuColumn.click();
+  await expect(skuColumn).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('catalogue-settings-columns').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath('02f-table-columns-settings-vendurepos.png') });
+  await page.getByTestId('settings-back').click();
+
+  const catalogue = page.getByTestId('till-catalogue');
+  const tableToggle = page.getByTestId('view-toggle-table');
+  await tableToggle.click();
+  const skuHeader = catalogue.getByTestId('product-table-sort-sku');
+  await expect(skuHeader).toBeVisible();
+  await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
+  await expect(catalogue.locator('[data-testid^="product-row-"]').filter({ hasText: 'Tally Fixture Mug' })).toContainText('TALLY-MUG');
+
+  await page.reload();
+  await expectSignedIn(page);
+  await expect(tableToggle.or(page.getByTestId('view-toggle-grid'))).toBeVisible();
+  if (await tableToggle.isVisible()) await tableToggle.click();
+  await expect(skuHeader).toBeVisible();
 });
 
 test('The till opens on v2\'s category tiles, with All products first and a search from the root', async ({ page }) => {

@@ -5,7 +5,7 @@ import Constants from 'expo-constants';
 import {
   AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel, Tabs, TabsList,
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
-  IconButton, ShortcutHelpSheet, ShortcutProvider, useTender,
+  IconButton, ShortcutHelpSheet, ShortcutProvider, usePosProductColumns, useTender,
 } from '@tallyui/components';
 import { ConnectorProvider, useStockOverlaid, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
@@ -642,7 +642,9 @@ function Sale({
 }) {
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
   const [shownCount, setShownCount] = useState<number | null>(null);
-  const catalogueView = useCatalogueView(settingsOpen);
+  const { tableColumns, ...catalogueView } = useCatalogueView(settingsOpen);
+  // v2's POS table columns (CHECKLIST 1.9b), as chosen in Settings › General › Products.
+  const productColumns = usePosProductColumns(tableColumns);
   const catalogueFilters = useCatalogueFilters(settingsOpen);
   const categories = useCollectionCategories(products, shownTraits, collections);
   const facetPills = useFacetTermPills(session, shownTraits, products);
@@ -903,6 +905,7 @@ function Sale({
             viewfinder: nativeCamera?.Viewfinder, permission: cameraPermission }}
           showCategoryNav
           showViewToggle
+          columns={productColumns}
           // v2's filter row: the In Stock pill, on by default (TallyUI's default filters), then one pill per public facet
           // as v2's Tag and Brand pills (1.6c), each carrying v2's glyph; On sale and Featured do not apply to Vendure (CHECKLIST 1.6).
           showFilterBar
