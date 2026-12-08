@@ -3336,7 +3336,7 @@ test("Settings › General › Cart columns show an item's image and SKU, and Sp
     await expect(page.getByTestId(`cart-column-${option}`)).toBeEnabled();
     await expect(page.getByTestId(`cart-column-${option}`)).toHaveAttribute('aria-checked', 'true');
   }
-  await page.getByText('Columns', { exact: true }).scrollIntoViewIfNeeded();
+  await page.getByTestId('cart-column-quantity').scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath('04h-cart-columns-settings.png') });
   await page.getByTestId('settings-back').click();
   await expect(lines.getByTestId('cart-line-image')).toBeVisible();
@@ -6103,8 +6103,12 @@ test("the till's table view shows v2's POS columns and sorts by price (1.9b)", a
   await priceSort.click();
   await expect(priceSort).toContainText('▲');
   const price = async (row: Locator) => Number((await row.innerText()).match(/€(\d+\.\d{2})/)![1]);
-  await expect(async () => expect(await price(rows.nth(0))).toBeLessThanOrEqual(await price(rows.nth(1)))).toPass();
+  const firstFive = async () => Promise.all([0, 1, 2, 3, 4].map(n => price(rows.nth(n))));
+  await expect(async () => { const prices = await firstFive(); expect(prices).toEqual([...prices].sort((a, b) => a - b)); }).toPass();
   await page.screenshot({ path: test.info().outputPath('02f-table-columns-vendurepos.png') });
+  await priceSort.click();
+  await expect(priceSort).toContainText('▼');
+  await expect(async () => { const prices = await firstFive(); expect(prices).toEqual([...prices].sort((a, b) => b - a)); }).toPass();
   expect(consoleErrors).toEqual([]);
 });
 
@@ -6121,6 +6125,9 @@ test('Settings › General › Products turns the till table\'s SKU column back 
   await expect(page.getByTestId('catalogue-settings-under-name-stock')).toHaveAttribute('aria-checked', 'true');
   await skuColumn.click();
   await expect(skuColumn).toHaveAttribute('aria-checked', 'true');
+  const underCategories = page.getByTestId('catalogue-settings-under-name-categories');
+  await underCategories.click();
+  await expect(underCategories).toHaveAttribute('aria-checked', 'false');
   await page.getByTestId('catalogue-settings-columns').scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath('02f-table-columns-settings-vendurepos.png') });
   await page.getByTestId('settings-back').click();
@@ -6131,7 +6138,10 @@ test('Settings › General › Products turns the till table\'s SKU column back 
   const skuHeader = catalogue.getByTestId('product-table-sort-sku');
   await expect(skuHeader).toBeVisible();
   await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
-  await expect(catalogue.locator('[data-testid^="product-row-"]').filter({ hasText: 'Tally Fixture Mug' })).toContainText('TALLY-MUG');
+  const mugRow = catalogue.locator('[data-testid^="product-row-"]').filter({ hasText: 'Tally Fixture Mug' });
+  await expect(mugRow).toContainText('TALLY-MUG');
+  await expect(mugRow.getByTestId('pos-product-under-stock')).toBeVisible();
+  await expect(mugRow.getByTestId('pos-product-under-categories')).toHaveCount(0);
 
   await page.reload();
   await expectSignedIn(page);
@@ -6139,7 +6149,9 @@ test('Settings › General › Products turns the till table\'s SKU column back 
   if (await tableToggle.isVisible()) await tableToggle.click();
   await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
   await expect(skuHeader).toBeVisible();
-  await expect(catalogue.locator('[data-testid^="product-row-"]').filter({ hasText: 'Tally Fixture Mug' })).toContainText('TALLY-MUG');
+  await expect(mugRow).toContainText('TALLY-MUG');
+  await expect(mugRow.getByTestId('pos-product-under-stock')).toBeVisible();
+  await expect(mugRow.getByTestId('pos-product-under-categories')).toHaveCount(0);
 });
 
 test('The till opens on v2\'s category tiles, with All products first and a search from the root', async ({ page }) => {
