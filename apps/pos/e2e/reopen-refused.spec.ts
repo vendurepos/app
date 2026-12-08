@@ -25,8 +25,13 @@ async function startSale(page: Page) {
   await page.getByTestId('sign-in-submit').click();
   await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
-  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  // A cold store can drop the first tap; tap again only while the cart has no mug, then insist on exactly one.
+  const mugLine = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  await expect(async () => {
+    if (await mugLine.count() === 0) await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await expect(mugLine).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(mugLine.getByTestId('quantity-popover-trigger')).toHaveText('1');
 
   let refused: string | undefined;
   const refuse = async (route: Route) => {
@@ -109,6 +114,7 @@ test('r1: a split sale the store refused for its total is reopened from Store he
   await page.getByTestId('store-health-open').click();
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId('store-health-attention')).toHaveCount(0, { timeout: 30_000 });
+  expect(sent).toHaveLength(2);
 });
 
 test('r2: the order sheet reopens a sale the store refused for its total', async ({ page }) => {

@@ -403,8 +403,9 @@ describe('live Stripe Terminal at the till', () => {
 
   test('c12 a reopened hold already captured in Stripe stays, and says it was already taken (9.7b)', async ({ page }) => {
     const { orderId, pi, leg, heldVoid, panel } = await reopenedHold(page);
-    await stripe('POST', `/payment_intents/${pi}/capture`);
+    let passed = false;
     try {
+      await stripe('POST', `/payment_intents/${pi}/capture`);
       await heldVoid.click();
       await expect(page.getByTestId(`tender-leg-${leg}-held-error`)).toContainText('already taken', { timeout });
       await expect(page.getByTestId(`tender-leg-${leg}-status`)).not.toHaveText('Cancelled');
@@ -413,8 +414,14 @@ describe('live Stripe Terminal at the till', () => {
       await page.getByTestId('store-health-open').click();
       await expect(panel.getByTestId(`store-health-attention-${orderId}`)).toBeVisible();
       await expect(panel.getByTestId(`store-health-attention-${orderId}`)).not.toContainText('Discarded');
+      passed = true;
     } finally {
-      await stripe('POST', '/refunds', { payment_intent: pi });
+      // Refund only a captured intent, and never let a cleanup error hide the body's own failure.
+      try {
+        if ((await intent(pi)).status === 'succeeded') await stripe('POST', '/refunds', { payment_intent: pi });
+      } catch (error) {
+        if (passed) throw error;
+      }
     }
   });
 });
