@@ -446,6 +446,7 @@ The active channel's POS sales and refunds in a time range, every figure but dis
   Refunds are not netted. Rows are sorted by sales, highest first, then by cashier id, the null cashier last.
 
   And `brands` (vendurepos/app#645), one row per brand with a sold line in the range: `facetValueId` and `name` of the product's value in the public facet coded `brand` (the lowest id when a product has several); `quantity`; `salesMinor`, the products' line basis, so a brand's row is the sum of its products' rows. A product with no brand value counts in no row. Rows are sorted by sales, then name, then facet value id.
+- `GET /tally/v1/reports/sales/v6` (same permissions and query as v5) answers v5's report with `version` 6 and `online` (vendurepos/app#641): `orderCount` and `salesMinor` of the channel's orders with no `tallyClientOrderId`, placed in the range (`orderPlacedAt`), not `Cancelled`, in the channel's currency. That is storefront orders, and dashboard draft orders once placed. `salesMinor` is the same per-order total as `orders.salesMinor`; refunds are not netted. `online` is null when the query names `registerId` or `cashierId`, since an online order has neither. These orders are in no other figure. On a store that splits orders across sellers (a custom `OrderSellerStrategy`), a checkout counts once in each channel (vendurepos/app#784). The default channel, and any channel that shares the default channel's seller, sees the aggregate order: the count and total of the whole checkout. A seller channel (any channel but the default one whose seller is not the default channel's seller, including a channel with no seller) sees only its own seller orders, its own share, wherever the checkout was placed, and never an aggregate order. A seller order that a strategy assigns to a channel of the default seller counts in no channel; its takings count only in the default channel, through the aggregate order. So a seller never sees another seller's takings in its Online figure (vendurepos/app#789). A cancelled checkout is in no view, even though Vendure leaves its seller orders uncancelled. A store with no `OrderSellerStrategy` is unchanged.
 
 ### Receipt email: POST /tally/v1/orders/:code/receipt-email
 
@@ -466,6 +467,25 @@ The till's stock edit (10.2): it sets a variant's saleable stock only while the 
 | 503 | `stock_busy` | a sale held the stock past the lock timeout; nothing is written |
 
 `/tally/v1/info` does not list the route; a plugin without it answers 404 with Vendure's own body, which has no `code`.
+
+### Product edit: /tally/v1/products/:id/edit
+
+The till's product edit (10.2n, TallyUI/tallyui#2031): TallyUI's `ProductEdit` contract, which connector-vendure passes through unchanged. `:id` and `variantId` are Admin API ids, and only a product and variant in the active channel are found. The routes accept `TallyPosSell`, `CreateOrder`, `UpdateCatalog` or `UpdateProduct`; without `UpdateCatalog` or `UpdateProduct` the read answers `{ snapshot: null }` and a write is refused `forbidden`, never with Vendure's own 403.
+
+- `GET …/edit[?variantId=<id>]` answers `200 { snapshot }`. A product target has `name` (in the request's language) and `status` (`enabled` or `disabled`; disabled leaves the till), and, when the product has exactly one variant in the channel, that variant's keys. A variant target has only the variant's keys: `sku` (Vendure's empty SKU reads as `null`), `basePrice` (the channel's default currency and tax basis), `stockOnHand` (on-hand, not saleable, only with exactly one stock level at the channel's locations) and `manageStock` (`on`, `off` or `inherit`).
+- `readOnly` gives the reasons for `categories` (collections are filter-based in Vendure) and `meta` (custom fields are edited in the Vendure Admin). There is no `salePrice`.
+- `POST …/edit` with `{ variantId?, change }` writes one field. `change` is `{ field, from, to }` (with `basis` for `basePrice` and `locationId` for `stockOnHand`). The record is locked (stock as a sale locks it), the value is read fresh and compared:
+
+| Answer | When |
+|---|---|
+| 200 `{ status: 'saved', snapshot }` | written through Vendure's own services |
+| 200 `{ status: 'already', snapshot }` | the store already holds `to`; nothing is written |
+| 200 `{ status: 'conflict', snapshot }` | the store's value is not `from`; the price basis or stock location changed; or the fresh target no longer has the field (a name sent to a variant, a variant key sent to a product with several variants); nothing is written. As TallyUI's `decideProductEdit`, `already` is decided first, then `conflict`, and a status outside the options only after both |
+| 200 `{ status: 'refused', code }` | `forbidden`, `invalid` (bad body, a read-only field, an empty or NUL-holding SKU or name, a status outside the options) or `not_found` |
+| 404 | `product_not_found` or `variant_not_found` (the read only) |
+| 503 | `busy`: a sale or another edit held the record past the lock timeout, or the write deadlocked with an Admin edit; nothing is written |
+
+`/tally/v1/info` does not list the routes; a plugin without them answers 404 with Vendure's own body, which has no `code`.
 
 ### Customer display: pairing and signalling
 

@@ -111,8 +111,8 @@ export function useSaleAddressPrefill(sale: Sale, session: Session, taxZone: Tax
   return { settle: () => { const now = saleRef.current.order; if (now.customer?.id) prefillSettled.add(`${now.id}|${now.customer.id}`); } };
 }
 const countryReads = new WeakMap<Session, Promise<NonNullable<AddressFieldsProps['countries']>>>();
-/** The store's countries, read once per session; undefined until read and when the read fails (dropped, so the next mount asks again). */
-export function useSaleCountries(session: Session, wanted: boolean): AddressFieldsProps['countries'] {
+/** The store's countries: a good read is made once per session; undefined until read and when the read fails (dropped, and asked again when `retryKey` changes: a new sale or customer). */
+export function useSaleCountries(session: Session, wanted: boolean, retryKey: string): AddressFieldsProps['countries'] {
   const [countries, setCountries] = useState<AddressFieldsProps['countries']>();
   useEffect(() => {
     if (!wanted) return;
@@ -120,7 +120,7 @@ export function useSaleCountries(session: Session, wanted: boolean): AddressFiel
     if (!read) { countryReads.set(session, read = readCountries(sessionContext(session))); read.catch(() => countryReads.delete(session)); }
     read.then(list => { if (live) setCountries(list); }, () => { if (live) setCountries(undefined); });
     return () => { live = false; };
-  }, [session, wanted]);
+  }, [session, wanted, retryKey]);
   return countries;
 }
 /** The tax_zone_mismatch rescue: deletes that one order's addresses in the till's own outbox (pos_orders, never replicated), then requeues it. */

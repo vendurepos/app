@@ -14,6 +14,7 @@ import { TALLY_RECEIPT_EMAIL, TallyReceiptEmailController, receiptEmailCaps } fr
 import { TallyRegistersController } from './api/registers.controller';
 import { TallyReportsController } from './api/reports.controller';
 import { TallyShopHistoryEntryResolver, TallyShopRefundResolver } from './api/shop-api';
+import { TallyProductEditController } from './api/product-edit.controller';
 import { TallyStockEditController } from './api/stock-edit.controller';
 import { TallyTerminalController } from './api/terminal.controller';
 import { orderCustomFields, orderLineCustomFields, registerOrderIndexes } from './config/custom-fields';
@@ -39,6 +40,7 @@ import { MovedOrderAddresses } from './service/moved-order-addresses';
 import { OrderCreateService } from './service/order-create.service';
 import { PaymentMethodsService } from './service/payment-methods.service';
 import { PendingRefundReconciler } from './service/pending-refund-reconciler';
+import { ProductEditService } from './service/product-edit.service';
 import { ReceiptEmailLimits } from './service/receipt-email-limits.service';
 import { RegisterApprovalService } from './service/register-approval.service';
 import { RegisterService, TALLY_PLUGIN_OPTIONS } from './service/register.service';
@@ -118,10 +120,10 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   imports: [PluginCommonModule],
   entities: [TallyCommand, ...REGISTER_ENTITIES, ...DISPLAY_ENTITIES, TallyReceiptEmailWindow],
   controllers: [TallyInfoController, TallyCommandsController, TallyRegistersController, TallyReportsController, TallyDisplaysController, TallyReceiptEmailController,
-    TallyStockEditController, TallyCouponsController, TallyTerminalController],
+    TallyStockEditController, TallyProductEditController, TallyCouponsController, TallyTerminalController],
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
     PendingRefundReconciler,
-    CouponPricingService, TallyTerminalService,
+    CouponPricingService, TallyTerminalService, ProductEditService,
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },
     { provide: TALLY_RECEIPT_EMAIL, useFactory: () => receiptEmailCaps(TallyPosPlugin.options.receiptEmail) }],

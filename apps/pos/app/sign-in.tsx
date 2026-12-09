@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ScrollView } from 'react-native';
 import { Link, Redirect, Stack } from 'expo-router';
 import { vendureAuth, type VendureCredentialKind } from '@tallyui/connector-vendure';
 import type { AuthField } from '@tallyui/core';
@@ -25,7 +26,9 @@ export default function SignInScreen() {
   if (session) return <Redirect href="/" />;
 
   return (
-    <VStack className="flex-1 items-center justify-center bg-background p-6">
+    // A short screen scrolls from the top; a tall one still centres the card (#765).
+    <ScrollView className="flex-1 bg-background" contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+    <VStack className="flex-1 items-center justify-center p-6">
       <Stack.Screen options={{ title: t('vendurepos.sign_in.title') }} />
       <Card className="w-full max-w-[420px]">
         <CardHeader>
@@ -79,5 +82,6 @@ export default function SignInScreen() {
         </CardContent>
       </Card>
     </VStack>
+    </ScrollView>
   );
 }

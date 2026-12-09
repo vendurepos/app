@@ -138,13 +138,16 @@ it("answers /info's permissions with the approve permission, and without it for 
 // The seeded till sales' days (seeds 2 and 3); the storefront order (seed 1) is on 2025-12-28.
 const SEED_DAYS = { from: '2025-12-28T00:00:00.000Z', to: '2025-12-31T00:00:00.000Z', timezone: 'UTC' };
 
-it('answers the v5 sales report from the seeded till sales in exact cents, without the storefront order', async () => {
+it('answers the v6 sales report from the seeded till sales in exact cents, with the storefront order only as online', async () => {
   const session = await signedIn();
   const outcome = await fetchSalesReport(session, SEED_DAYS);
   expect(outcome.status).toBe('ok');
   if (outcome.status !== 'ok') throw new Error(outcome.status);
   const { report } = outcome;
-  expect(report).toMatchObject({ version: 5, ...SEED_DAYS, currencyCode: 'EUR', registerId: null, cashierId: null, productsTruncated: false });
+  expect(report).toMatchObject({ version: 6, ...SEED_DAYS, currencyCode: 'EUR', registerId: null, cashierId: null, productsTruncated: false });
+  // The storefront order (seed 1) is online, on the same per-order total as orders.salesMinor, and in no till figure below.
+  const web = new DemoStore(storage).order('1') as unknown as VendureOrder;
+  expect('online' in report ? report.online : undefined).toEqual({ orderCount: 1, salesMinor: web.subTotalWithTax + web.shippingWithTax });
   // ESP-250 €8.99 + FIL-500 €12.99 at 7% (tax 154, total 23.52), and TOTE €14.99 at 19% (tax 285, total 17.84).
   expect(report.orders).toEqual({ count: 2, salesMinor: 4136, taxMinor: 439, discountsMinor: 0, itemCount: 3, medianMinor: 2068, largestMinor: 2352 });
   expect(report.byMethod).toEqual([{ method: 'cash', salesMinor: 4136, refundsMinor: 0, orderCount: 2, refundCount: 0 }]);
@@ -184,7 +187,7 @@ it('answers the v5 sales report from the seeded till sales in exact cents, witho
   expect(original).not.toHaveBeenCalled();
 });
 
-it("the till's catalogue join names the same category as the store's v5 report for each seeded till sale", async () => {
+it("the till's catalogue join names the same category as the store's v6 report for each seeded till sale", async () => {
   const session = await signedIn();
   const context = sessionContext(session);
   const connector = createVendureConnector({ barcodeField: 'barcode' });
@@ -201,7 +204,7 @@ it("the till's catalogue join names the same category as the store's v5 report f
   const collections = await listCollectionImages(context);
   const join = catalogueJoin(products, traits, collections);
   const outcome = await fetchSalesReport(session, SEED_DAYS);
-  if (outcome.status !== 'ok' || outcome.report.version !== 5) throw new Error('Expected the v5 sales report');
+  if (outcome.status !== 'ok' || outcome.report.version !== 6) throw new Error('Expected the v6 sales report');
   const { report } = outcome;
   const storeCategories = report.categories.map(({ collectionId, name }) => ({ id: collectionId, name }));
   const tillCategories = new Map<string, { id: string; name: string }>();
@@ -217,7 +220,7 @@ it("the till's catalogue join names the same category as the store's v5 report f
   expect(new Set(tillCategories.values())).toEqual(new Set(storeCategories));
 });
 
-it('filters the v5 report by register and cashier, and answers 403 under the report_forbidden key', async () => {
+it('filters the v6 report by register and cashier, with no online figure, and answers 403 under the report_forbidden key', async () => {
   const session = await signedIn();
   const report = async (filter: { registerId?: string; cashierId?: string }) => {
     const outcome = await fetchSalesReport(session, { ...SEED_DAYS, ...filter });
@@ -232,6 +235,8 @@ it('filters the v5 report by register and cashier, and answers 403 under the rep
   const front = await report({ registerId: 'demo-front-counter' });
   expect(front.orders.count).toBe(0);
   expect(front.registerId).toBe('demo-front-counter');
+  expect('online' in front ? front.online : undefined).toBeNull();
+  expect('online' in nobody ? nobody.online : undefined).toBeNull();
   storage.setItem(DEMO_REPORT_FORBIDDEN_KEY, '1');
   expect(await fetchSalesReport(session, SEED_DAYS)).toEqual({ status: 'forbidden' });
 });
@@ -248,14 +253,14 @@ it('answers as a v4 plugin when the e2e report-version switch is 4 (#654)', asyn
   expect(outcome.report).not.toHaveProperty('brands');
 });
 
-it('P7: answers only the v5 report, with no cash rounding, and advertises no cashRounding', async () => {
+it('P7: answers only the v6 report, with no cash rounding, and advertises no cashRounding', async () => {
   const session = await signedIn();
-  for (const version of ['v4', 'v3']) {
+  for (const version of ['v5', 'v4', 'v3']) {
     const older = await fetch(`${session.url}/tally/v1/reports/sales/${version}?${new URLSearchParams(SEED_DAYS)}`, { headers: sessionContext(session).headers });
     expect(older.status).toBe(404);
   }
   const outcome = await fetchSalesReport(session, SEED_DAYS);
-  expect(outcome).toMatchObject({ status: 'ok', report: { version: 5,
+  expect(outcome).toMatchObject({ status: 'ok', report: { version: 6,
     cashRounding: { salesMinor: 0, orderCount: 0, unexplainedOrderCount: 0, refundedMinor: 0, refundCount: 0, netMinor: 0 } } });
   expect(DEMO_INFO).not.toHaveProperty('cashRounding');
   expect(original).not.toHaveBeenCalled();

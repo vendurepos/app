@@ -79,10 +79,10 @@ type Editing = { value: AddressEditorValue; error?: string };
 function useSaleAddressPin(sale: ReturnType<typeof useSale>, session: Session, zoneKnown: boolean, on: boolean) {
   const { billing, shipping } = liveSaleAddresses(sale.order);
   const shown = on ? shipping ?? billing : undefined, editable = on && sale.stage.kind === 'cart' && !sale.saving;
-  // Without the store's countries there is no Add or Edit: a free-text country would be refused after payment.
-  const countries = useSaleCountries(session, editable);
   // A new sale or customer closes the editor: the state carries its key, a stale one reads as closed and is dropped.
   const key = `${sale.order.id}|${sale.order.customer?.id ?? 'guest'}`;
+  // Without the store's countries there is no Add or Edit: a free-text country would be refused after payment.
+  const countries = useSaleCountries(session, editable, key);
   const [state, setState] = useState<(Editing & { key: string }) | null>(null);
   if (state && state.key !== key) setState(null);
   const editing: Editing | null = state?.key === key ? state : null;
