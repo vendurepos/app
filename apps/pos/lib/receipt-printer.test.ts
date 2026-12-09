@@ -108,6 +108,16 @@ it("prints the receipt's Order row on thermal paper: the store code the dialog's
   expect(bytes.includes(Buffer.from(order.id, 'latin1'))).toBe(false);
 });
 
+it('G5: labels the cashier row "Till" on thermal paper for a till session, and "Cashier" for staff', () => {
+  const latin1 = (text: string) => Buffer.from(text, 'latin1');
+  const till = Buffer.from(thermalReceiptBytes(epson, { ...receipt, header: { ...receipt.header, cashier: 'Front till', cashierKind: 'till' } }));
+  expect(till.includes(latin1('Till'))).toBe(true);
+  expect(till.includes(latin1('Front till'))).toBe(true);
+  expect(till.includes(latin1('Cashier'))).toBe(false);
+  const staff = Buffer.from(thermalReceiptBytes(epson, { ...receipt, header: { ...receipt.header, cashier: 'sam@shop.test' } }));
+  expect(staff.includes(latin1('Cashier'))).toBe(true);
+});
+
 it('says it cannot print, once, when the printer does not answer', async () => {
   fetchMock.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
   expect(await printReceiptTo(epson, receipt)).toBe(printFailed('Front counter'));

@@ -2041,6 +2041,15 @@ test('a till signs in with a device key, sells, and asks for a new key once the 
   await tender.getByTestId('tender-complete').click();
   await expect(page.getByTestId('receipt')).toBeVisible();
   await expect(page.getByTestId('receipt-order')).toContainText(`Till: ${name}`);
+  // G5 (TallyUI 6.22.0): the Standard paper labels the cashier row "Till" with the till's name, as the screen does.
+  await page.getByTestId('receipt-print').click();
+  await expect(page.getByTestId('receipt-template-select')).toHaveText('Standard receipt');
+  const preview = page.frameLocator('[data-testid="receipt-preview"]');
+  const row = (label: string) => preview.locator('tr').filter({ has: preview.getByRole('cell', { name: label, exact: true }) });
+  await expect(row('Till').locator('td').nth(1)).toHaveText(name);
+  await expect(row('Cashier')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('receipt-dialog')).toHaveCount(0);
   const response = await sent;
   expect(response.status()).toBe(200);
   const headers = await response.request().allHeaders();
