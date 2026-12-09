@@ -1,10 +1,10 @@
 import { Body, Controller, HttpCode, Param, Post, Res } from '@nestjs/common';
 import {
-  Allow, Ctx, GlobalSettingsService, Permission, ProductVariant, RequestContext, StockLevel, StockMovementService, TransactionalConnection,
+  Allow, Ctx, GlobalSettingsService, Permission, ProductVariant, RequestContext, StockMovementService, TransactionalConnection,
 } from '@vendure/core';
-import { RECIPE_LOCK_TIMEOUT } from '../service/command-ledger';
+import { lockChannelStockLevels } from '../service/channel-stock-lock';
 import { transientKind } from '../service/errors';
-import { OrderCreateService, STOCK_LOCK_TIMEOUT } from '../service/order-create.service';
+import { OrderCreateService } from '../service/order-create.service';
 import { MAX_INT4 } from '../service/value-ranges';
 
 type Answer = { status: number; body: Record<string, unknown> };
@@ -50,13 +50,7 @@ export class TallyStockEditController {
       return await this.connection.withTransaction(ctx, async tx => {
         const variant = await this.connection.findOneInChannel(tx, ProductVariant, variantId, tx.channelId);
         if (!variant || variant.deletedAt) return notFound;
-        const levels = this.connection.getRepository(tx, StockLevel);
-        await levels.query(`SET LOCAL lock_timeout = '${STOCK_LOCK_TIMEOUT}'`);
-        const rows = await levels.createQueryBuilder('level').innerJoin('level.stockLocation', 'location')
-          .innerJoin('location.channels', 'channel', 'channel.id = :channelId', { channelId: tx.channelId })
-          .where('level.productVariantId = :variantId', { variantId })
-          .orderBy('level.stockLocationId').setLock('pessimistic_write', undefined, ['level']).getMany();
-        await levels.query(`SET LOCAL lock_timeout = '${RECIPE_LOCK_TIMEOUT}'`);
+        const rows = await lockChannelStockLevels(this.connection, tx, variantId);
         if (rows.length !== 1) return refusal(409, 'stock_level_not_single', `Variant ${id} has ${rows.length} stock levels in this channel, not one`);
         const [{ stockOnHand, stockAllocated, stockLocationId }] = rows;
         // The app's stockTarget rule: the global threshold unless the variant opts out.
