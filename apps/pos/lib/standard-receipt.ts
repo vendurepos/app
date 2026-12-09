@@ -12,6 +12,11 @@ export function liveReceiptOrderNumber(code: string | null, posOrder: { id: stri
   return code?.trim() || orderReference(posOrder);
 }
 
+/** A device-key session is a till, so the cashier row reads "Till" (ReceiptConfig.cashierKind, TallyUI 6.22.0). */
+export function liveReceiptCashierKind(till: boolean | undefined): 'till' | 'staff' {
+  return till ? 'till' : 'staff';
+}
+
 /** Prints standardReceiptHtml(receipt) through the print dialog from TallyUI's print frame. Never rejects and never logs (the job holds the receipt). */
 export async function printStandardReceipt(receipt: ReceiptData, transport?: PrintTransport): Promise<void> {
   try {
