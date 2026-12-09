@@ -2,7 +2,7 @@ import { useState, type JSX } from 'react';
 import { Platform } from 'react-native';
 import { Button, Text, VStack } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
-import type { ServerCapabilities, SyncContext } from '@tallyui/core';
+import type { PaymentMethodDescriptor, ServerCapabilities, SyncContext } from '@tallyui/core';
 import { CurrencyProvider } from '@tallyui/pos';
 import { canEmailReceipt } from './receipt-email';
 import { EmailReceiptAction, ReceiptEmailPanel, receiptEmailDefault, useReceiptEmailToggle } from './receipt-email-action';
@@ -10,6 +10,8 @@ import { STORED_NOT_PAID_NOTICE, storedOrderNotPaid } from './receipt-hold';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
+import { printStandardReceipt } from './standard-receipt';
+import { StandardReceiptPreview } from './standard-receipt-preview';
 import { storedReceiptData } from './stored-receipt';
 
 /**
@@ -17,11 +19,11 @@ import { storedReceiptData } from './stored-receipt';
  * Email receipt is offered for a till's order only: the route refuses any other with 409 not_till_order.
  * Orders still awaiting payment show a notice instead of offering print or email.
  */
-export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilities, context }: {
+export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilities, context, paymentMethods }: {
   order: VendureOrder; store: string; pricesIncludeTax: boolean; onBack(): void;
-  capabilities?: ServerCapabilities; context?: SyncContext;
+  capabilities?: ServerCapabilities; context?: SyncContext; paymentMethods?: readonly PaymentMethodDescriptor[];
 }): JSX.Element {
-  const receipt = storedReceiptData(order, { storeName: store, pricesIncludeTax });
+  const receipt = storedReceiptData(order, { storeName: store, pricesIncludeTax, paymentMethods });
   const direct = useReceiptPrinter();
   const email = useReceiptEmailToggle();
   const notPaid = storedOrderNotPaid(order);
@@ -47,7 +49,7 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
               </Button>
             ) : null}
             {direct.status?.failed && !notPaid ? (
-              <Button testID="order-receipt-print-dialog" variant="secondary" onPress={() => window.print()}>
+              <Button testID="order-receipt-print-dialog" variant="secondary" onPress={() => void printStandardReceipt(receipt)}>
                 <Text>Print with the dialog</Text>
               </Button>
             ) : null}
@@ -73,12 +75,9 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
       ) : null}
       <ReceiptPrintSheet open={sheetOpen && !notPaid} onOpenChange={setSheetOpen} onPrint={(target) => {
         if (notPaid) return;
-        if (target === null) window.print(); else void direct.print(receipt, target);
+        if (target === null) void printStandardReceipt(receipt); else void direct.print(receipt, target);
       }}>
-        {/* The sheet draws through the root PortalHost, outside the CurrencyProvider above. */}
-        <CurrencyProvider currencyCode={receipt.currency}>
-          <ReceiptView {...view} testID="order-receipt-preview" />
-        </CurrencyProvider>
+        <StandardReceiptPreview receipt={receipt} testID="order-receipt-preview" />
       </ReceiptPrintSheet>
     </CurrencyProvider>
   );

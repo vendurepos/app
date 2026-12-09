@@ -1,6 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { VendureOrder } from '@tallyui/connector-vendure';
+import type { PaymentMethodDescriptor } from '@tallyui/core';
+import { standardReceiptHtml } from './standard-receipt';
 import { storedReceiptData } from './stored-receipt';
+
+// standard-receipt.ts loads @tallyui/components, which loads react-native: the same hooks as standard-receipt.test.ts.
+const hooks = await vi.hoisted(async () => {
+  const { createRequire, registerHooks } = await import('node:module');
+  const { pathToFileURL } = await import('node:url');
+  const web = pathToFileURL(createRequire(import.meta.url).resolve('react-native-web')).href;
+  const stubs: Record<string, string> = {
+    'react-native': web,
+    'react-native-svg': 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,G=n,Line=n,Path=n,Polyline=n,Rect=n;',
+    uniwind: 'data:text/javascript,export const useCSSVariable=()=>undefined,useResolveClassNames=()=>({});',
+  };
+  return registerHooks({ resolve: (specifier, context, next) => stubs[specifier] ? { url: stubs[specifier], shortCircuit: true } : next(specifier, context) });
+});
+afterAll(() => hooks.deregister());
 
 type Payment = NonNullable<VendureOrder['payments']>[number];
 type Line = { quantity: number; linePrice: number; linePriceWithTax: number; proratedLinePrice: number; proratedLinePriceWithTax: number };
@@ -184,5 +200,38 @@ describe('storedReceiptData', () => {
       }, { storeName: 'Store', pricesIncludeTax: false });
       expect(receipt.totals).not.toHaveProperty('taxExempt');
     }
+  });
+
+  // G2 (TallyUI 6.21.0): the reprint names a tender by its listed method's title, as the live receipt does; never cash or external.
+  const methods = [{ id: 'online-card', title: 'Mollie card' }, { id: 'cash', title: 'Till cash' }] as unknown as PaymentMethodDescriptor[];
+
+  it("G2: a stored non-till order's paper prints a listed method's title and an unlisted id humanised, never the raw code", () => {
+    const html = standardReceiptHtml(storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904,
+      payments: [payment(1404, { method: 'online-card', metadata: {} }), payment(500, { metadata: {} })] }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: methods }));
+    expect(html).toContain('>Mollie card<');
+    expect(html).not.toContain('Online card');
+    expect(html).toContain('>Tally pos<');
+    expect(html).not.toContain('online-card');
+    expect(html).not.toContain('tally-pos');
+  });
+
+  it("G2: withMethodTitle titles a tallyPayments method that is itself a listed code (a shape the till never records), and cash keeps TallyUI's own label", () => {
+    const tallyPayments = JSON.stringify([{ method: 'cash', amountMinor: 404 }, { method: 'online-card', amountMinor: 1500 }]);
+    const receipt = storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: methods });
+    expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 404 }, { method: 'online-card', amountMinor: 1500, methodTitle: 'Mollie card' }]);
+    const html = standardReceiptHtml(receipt);
+    expect(html).toContain('>Cash<');
+    expect(html).not.toContain('Till cash');
+  });
+
+  it("G2: a till order's real external leg (the listed code in methodId) has no methodTitle and prints Card terminal", () => {
+    const voucherMethods = [{ id: 'voucher', title: 'Gift voucher' }] as unknown as PaymentMethodDescriptor[];
+    const tallyPayments = JSON.stringify([{ method: 'external', methodId: 'voucher', amountMinor: 1904 }]);
+    const receipt = storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: voucherMethods });
+    expect(receipt.payments).toHaveLength(1);
+    expect(receipt.payments[0]).not.toHaveProperty('methodTitle');
+    const html = standardReceiptHtml(receipt);
+    expect(html).toContain('>Card terminal<');
+    expect(html).not.toContain('Gift voucher');
   });
 });

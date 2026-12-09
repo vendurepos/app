@@ -1,7 +1,7 @@
 import type { ReceiptTemplate } from '@tallyui/core';
 import { networkSinkFor, resolvePrinter, SYSTEM_PRINTER_ID, type PrinterProfile } from '@tallyui/pos';
 
-/** TallyUI's routing shape for a template: no body, as Standard prints the on-screen receipt (spec 9.5c D-3). */
+/** TallyUI's routing shape for a template: no body here, as Standard prints TallyUI's own template body, not the on-screen receipt (ADR 0012). */
 export type AppReceiptTemplate = Pick<ReceiptTemplate, 'id' | 'kind' | 'title' | 'engine' | 'paper'>;
 
 /** v2's receipt templates, this app's copy until TallyUI ships one (desk ruling, 9.5c). */

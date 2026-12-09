@@ -457,7 +457,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             session={session} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             capabilities={readSettingsCapabilities} onRefunded={reload} />}
             receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} onBack={back}
-              capabilities={readSettingsCapabilities} context={sessionContext(session)} />} /> : null}
+              capabilities={readSettingsCapabilities} context={sessionContext(session)} paymentMethods={tenderMethods} />} /> : null}
           <View className="flex-1" style={openOrder ? { display: 'none' } : undefined}>
             {/* OrdersList and the panel's count read the connector's discountsAreTaxedRows from this provider. */}
             <ConnectorProvider connector={connector}>
@@ -747,8 +747,8 @@ function Sale({
   // v2's "<name> added to cart" toast, for an add the sale took (never a refused one).
   const toast = useAddToast();
   // Auto-show receipt off (CHECKLIST 9.10): a finished sale goes straight to the next one, confirmed by a toast. The
-  // receipt still mounts for one commit, so SaleReceipt's auto-print (a child's effect, run before this one; window.print()
-  // returns once its dialog closes) prints it first.
+  // receipt still mounts for one commit, so SaleReceipt's auto-print (a child's effect, run before this one) prints it
+  // first: its print job holds its own receipt, so one commit is enough.
   // A card-reader sale goes on only after store confirmation and auto-print; if the store did not take it, the receipt stays.
   const saleDone = useAddToast();
   // A direct print that fails once its receipt has gone (Auto-show off, or New sale before the printer answered) shows
