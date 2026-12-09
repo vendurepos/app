@@ -5,13 +5,15 @@ import {
 import { loadShowOutOfStock, saveShowOutOfStock } from './show-out-of-stock-setting';
 import { loadTileSize, saveTileSize } from './tile-size-setting';
 import { loadTileFields, saveTileFields } from './tile-fields-setting';
+import { loadTableColumns, saveTableColumns } from './table-columns-setting';
 import { loadProductSortOption, saveProductSortOption, PRODUCT_SORT_OPTIONS } from './product-sort-setting';
 import { loadCategoryBrowse, loadVariationsStyle, saveCategoryBrowse, saveVariationsStyle, CATEGORY_BROWSE_OPTIONS, VARIATIONS_STYLE_OPTIONS } from './catalogue-browse-setting';
 
-/** Settings › Products: the tile size and tile fields (TallyUI's CatalogueSettingsForm), whether out-of-stock products show, the sort, Browse by and Variations, for this till. */
+/** Settings › Products: the tile size, tile fields and the table columns (TallyUI's CatalogueSettingsForm), whether out-of-stock products show, the sort, Browse by and Variations, for this till. */
 export function TileSizeSettings(): JSX.Element {
   const [tileSize, setTileSize] = useState(() => loadTileSize());
   const [tileFields, setTileFields] = useState(() => loadTileFields());
+  const [tableColumns, setTableColumns] = useState(() => loadTableColumns());
   const [showOutOfStock, setShowOutOfStock] = useState(() => loadShowOutOfStock());
   const [sortOption, setSortOption] = useState(() => loadProductSortOption());
   const [categoryBrowse, setCategoryBrowse] = useState(() => loadCategoryBrowse());
@@ -22,7 +24,8 @@ export function TileSizeSettings(): JSX.Element {
       <CardContent>
         <VStack space="lg">
           <CatalogueSettingsForm gridColumns={tileSize} onGridColumnsChange={(size) => { saveTileSize(size); setTileSize(size); }}
-            tileFields={tileFields} onTileFieldsChange={(next) => { saveTileFields(next); setTileFields(next); }} />
+            tileFields={tileFields} onTileFieldsChange={(next) => { saveTileFields(next); setTileFields(next); }}
+            tableColumns={tableColumns} onTableColumnsChange={(next) => { saveTableColumns(next); setTableColumns(next); }} />
           <SettingsRow label="Show out-of-stock products" description="Start the In Stock filter off, so sold-out products show in the grid."
             action={<Switch testID="show-out-of-stock-toggle" accessibilityLabel="Show out-of-stock products" checked={showOutOfStock}
               onCheckedChange={(on) => { saveShowOutOfStock(on); setShowOutOfStock(on); }} />} />

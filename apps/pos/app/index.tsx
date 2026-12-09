@@ -5,9 +5,9 @@ import Constants from 'expo-constants';
 import {
   AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel, Tabs, TabsList,
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
-  IconButton, ShortcutHelpSheet, ShortcutProvider, useTender,
+  IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useTender,
 } from '@tallyui/components';
-import { ConnectorProvider, useStockOverlaid, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
+import { ConnectorProvider, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
@@ -642,10 +642,14 @@ function Sale({
 }) {
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
   const [shownCount, setShownCount] = useState<number | null>(null);
-  const catalogueView = useCatalogueView(settingsOpen);
+  const { tableColumns, ...catalogueView } = useCatalogueView(settingsOpen);
   const catalogueFilters = useCatalogueFilters(settingsOpen);
   const categories = useCollectionCategories(products, shownTraits, collections);
   const facetPills = useFacetTermPills(session, shownTraits, products);
+  // v2's POS table columns (CHECKLIST 1.9b), as chosen in Settings › General › Products, over the same public-collection traits
+  // as the catalogue, so a private collection never shows under a product's name (#667).
+  const traitContext = useTraitContext();
+  const productColumns = useMemo(() => posProductColumns(facetPills.traits, traitContext, tableColumns), [facetPills.traits, traitContext, tableColumns]);
   const approvalSheet = useApprovalSheet({ session, register, capabilities });
   const identity = tillIdentity(session);
   const receiptContext = useMemo(() => sessionContext(session), [session]);
@@ -903,6 +907,7 @@ function Sale({
             viewfinder: nativeCamera?.Viewfinder, permission: cameraPermission }}
           showCategoryNav
           showViewToggle
+          columns={productColumns}
           // v2's filter row: the In Stock pill, on by default (TallyUI's default filters), then one pill per public facet
           // as v2's Tag and Brand pills (1.6c), each carrying v2's glyph; On sale and Featured do not apply to Vendure (CHECKLIST 1.6).
           showFilterBar
