@@ -1,6 +1,26 @@
-import { expect, it } from 'vitest';
-import { DEFAULT_RECEIPT_HTML_TEMPLATE, PrintError, receiptTemplateData, renderLogiclessTemplate, type PrintJob, type PrintTransport, type ReceiptData } from '@tallyui/pos';
-import { printStandardReceipt, standardReceiptHtml } from './standard-receipt';
+import { afterAll, expect, it, vi } from 'vitest';
+import { orderReference } from '@tallyui/components';
+import type { PaymentMethodDescriptor } from '@tallyui/core';
+import {
+  buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_HTML_TEMPLATE, PrintError, receiptTemplateData, renderLogiclessTemplate,
+  type PrintJob, type PrintTransport, type ReceiptData,
+} from '@tallyui/pos';
+import { liveReceiptOrderNumber, printStandardReceipt, standardReceiptHtml } from './standard-receipt';
+
+// liveReceiptOrderNumber uses @tallyui/components' orderReference, which loads react-native: resolve it to react-native-web
+// (and stub svg and uniwind) before the static imports above (vi.hoisted runs first), as unknown-variant-payback.test.ts does.
+const hooks = await vi.hoisted(async () => {
+  const { createRequire, registerHooks } = await import('node:module');
+  const { pathToFileURL } = await import('node:url');
+  const web = pathToFileURL(createRequire(import.meta.url).resolve('react-native-web')).href;
+  const stubs: Record<string, string> = {
+    'react-native': web,
+    'react-native-svg': 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,G=n,Line=n,Path=n,Polyline=n,Rect=n;',
+    uniwind: 'data:text/javascript,export const useCSSVariable=()=>undefined,useResolveClassNames=()=>({});',
+  };
+  return registerHooks({ resolve: (specifier, context, next) => stubs[specifier] ? { url: stubs[specifier], shortCircuit: true } : next(specifier, context) });
+});
+afterAll(() => hooks.deregister());
 
 // The shape of receipt-printer.test.ts's fixture: one cash line, tendered 10.00 for 9.52, so 0.48 change.
 const receipt = {
@@ -53,4 +73,56 @@ it('resolves when the transport refuses the print', async () => {
 it('resolves when the transport throws as it is called', async () => {
   const throwing: PrintTransport = { name: 'throwing', print: () => { throw new Error('no frame'); } };
   await expect(printStandardReceipt(receipt, throwing)).resolves.toBeUndefined();
+});
+
+/** The Order row's value: the template prints `<tr><td>Order</td><td …>{{order.number}}</td></tr>`. */
+const orderRow = (html: string) => /<tr><td>Order<\/td><td[^>]*>([^<]*)<\/td><\/tr>/.exec(html)?.[1];
+
+/** A live sale of one EUR 8.00 mug at 19 %, paid in full by `method`, as the till's builder snapshots it. */
+function liveSale(method: string) {
+  const builder = createOrderBuilder({ currency: 'EUR', taxContext: { getTaxRatePpm: () => 190_000, pricesIncludeTax: false } });
+  builder.addLine({ productId: 'mug', name: 'Tally Fixture Mug', sku: 'TALLY-MUG', unitPrice: { amount: 800, currency: 'EUR', taxInclusive: false }, quantity: 1 });
+  builder.addPayment({ method, amountMinor: builder.getSnapshot().totalMinor });
+  return builder.getSnapshot();
+}
+
+it('G1: the live Order row is the store code when known, else the screen\'s short reference, never the full local id', () => {
+  const posOrder = { id: 'local-0123456789abcdef' };
+  expect(liveReceiptOrderNumber('DEMO-12', posOrder)).toBe('DEMO-12');
+  expect(liveReceiptOrderNumber(null, posOrder)).toBe('89abcdef');
+  const numbered = { ...posOrder, serverRefs: { displayId: '42' } };
+  expect(liveReceiptOrderNumber(null, numbered)).toBe(orderReference(numbered));
+  expect(liveReceiptOrderNumber(null, numbered)).toBe('89abcdef · #42');
+});
+
+it('G1: the Standard paper prints the store code in the Order row, not the local order id', () => {
+  const order = liveSale('cash');
+  const posOrder = { id: order.id, payments: [] };
+  const html = standardReceiptHtml(buildReceiptData(order, { storeName: 'S', orderNumber: liveReceiptOrderNumber('DEMO-12', posOrder) }, posOrder));
+  expect(orderRow(html)).toBe('DEMO-12');
+  const unnumbered = standardReceiptHtml(buildReceiptData(order, { storeName: 'S', orderNumber: liveReceiptOrderNumber(null, posOrder) }, posOrder));
+  expect(orderRow(unnumbered)).toBe(order.id.slice(-8));
+  expect(order.id.length).toBeGreaterThan(8);
+});
+
+it("G2: the live Standard paper names a listed card method by its title, not its id", () => {
+  const methods = [{ id: 'card-sumup', title: 'SumUp card', kind: 'card' }] as unknown as PaymentMethodDescriptor[];
+  const html = standardReceiptHtml(buildReceiptData(liveSale('card-sumup'), { storeName: 'S', paymentMethods: methods }, { payments: [] }));
+  expect(html).toContain('>SumUp card<');
+  expect(html).not.toContain('card-sumup');
+  expect(html).not.toContain('Card sumup');
+});
+
+it('G3: two charged tax rates print a Total tax row above both rate rows; one rate equal to the tax prints none', () => {
+  const twoRates = { ...receipt, totals: { taxInclusive: false, subtotalMinor: 1699, discountMinor: 0, totalMinor: 1914, taxMinor: 215,
+    taxLines: [{ label: 'Standard DE', ratePpm: 190_000, amountMinor: 152 }, { label: 'Reduced DE', ratePpm: 70_000, amountMinor: 63 }] } } satisfies ReceiptData;
+  const data = receiptTemplateData(twoRates);
+  const html = standardReceiptHtml(twoRates);
+  const total = html.indexOf('>Total tax<');
+  expect(total).toBeGreaterThan(-1);
+  expect(html).toContain(data.taxTotal!.amount);
+  for (const rate of data.taxes) expect(html.indexOf(`>${rate.label}<`)).toBeGreaterThan(total);
+  const oneRate = { ...receipt, totals: { taxInclusive: false, subtotalMinor: 800, discountMinor: 0, totalMinor: 952, taxMinor: 152,
+    taxLines: [{ label: 'Standard DE', ratePpm: 190_000, amountMinor: 152 }] } } satisfies ReceiptData;
+  expect(standardReceiptHtml(oneRate)).not.toContain('Total tax');
 });

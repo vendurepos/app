@@ -12,7 +12,7 @@ This has two costs:
 - **The printed page depends on print CSS.** Every new element on the till needs a `print: 'hide'`, or it ends up on the customer's receipt.
 - **The printed page depends on what covers the till.** The print sheet's D-2 gates (`print-cover.ts`, the marker check in `receipt-print-sheet.tsx`) exist so that a dialog print does not print the till's next sale, a panel or an overlay.
 
-WCPOS v2 prints its Standard receipt from a logicless HTML template. TallyUI 6.20.0 ships that body as `DEFAULT_RECEIPT_HTML_TEMPLATE`. It renders over `receiptTemplateData` with `renderLogiclessTemplate`, and `createSystemPrintTransport` prints it from its own hidden frame.
+WCPOS v2 prints its Standard receipt from a logicless HTML template. TallyUI 6.21.0 ships that body as `DEFAULT_RECEIPT_HTML_TEMPLATE`. It renders over `receiptTemplateData` with `renderLogiclessTemplate`, and `createSystemPrintTransport` prints it from its own hidden frame.
 
 ## Decision
 
@@ -34,8 +34,12 @@ Why: the printed page must not depend on print CSS or on what covers the till, a
 
 ## Consequences
 
-- A paper receipt carries what TallyUI's body carries, with TallyUI's labels ("Cash" and "Card terminal" where the screen says "Cash tendered" and "Card"). Against the screen it adds the date, "Copy N" on a reprint, payment references, tax IDs and the note.
+- A paper receipt carries what TallyUI's body carries, with TallyUI's labels ("Cash" and "Card terminal" where the screen says "Cash tendered" and "Card"). Against the screen it adds the date, "Copy N" on a reprint, payment references, tax IDs, the note, and the cash rounding row among the charges.
 - The address and register rows print only when the app passes `storeAddress` and `registerName`. Today it passes neither, so neither prints, as on the old paper.
-- Where 6.20.0's body prints less than the screen did, the fix belongs in TallyUI (Decision point 3), and this slice waits for it (desk 2026-12-09): the live receipt's order reference, labels for tender methods other than cash and external, a tax total row, and the print frame's document mode (the preview and the print share HTML bytes, but the frame prints in quirks mode). The list is in app#793.
+- Where 6.20.0's body printed less than the screen did, TallyUI fixed it (Decision point 3, desk 2026-12-09; the list is in app#793), and the paper is on 6.21.0:
+  - **Order row (G1).** The live receipt passes `orderNumber` from `liveReceiptOrderNumber` (`lib/standard-receipt.ts`): the store's order code once the store has numbered the sale, else the screen's short reference (`orderReference`), never the full local id. A reprint prints the stored order's code as before.
+  - **Tender labels (G2).** A tender whose method is a listed payment method prints that method's title, on the live receipt and on the reprint (`storedReceiptData`); cash and external keep "Cash" and "Card terminal", and an unlisted id-shaped method is humanised ("tally-pos" prints "Tally pos").
+  - **Tax total (G3).** A "Total tax" row ("incl. Tax" on inclusive prices) prints above the rate rows, which are indented, when the charged rate rows alone do not show the tax; one charged rate equal to the tax prints as before.
+  - **Document mode (G4).** The print frame renders in standards mode, as the preview does, so its table cells take the same font size.
 - Native has no receipt print path today: Print receipt is drawn only on the web. The template transport is web-only here, so nothing on native changes.
 - Tests that recorded `window.print()` for receipts read TallyUI's print frame (`#tallyui-print-frame`) instead.

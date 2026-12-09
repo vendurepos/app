@@ -2,7 +2,7 @@ import { useState, type JSX } from 'react';
 import { Platform } from 'react-native';
 import { Button, Text, VStack } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
-import type { ServerCapabilities, SyncContext } from '@tallyui/core';
+import type { PaymentMethodDescriptor, ServerCapabilities, SyncContext } from '@tallyui/core';
 import { CurrencyProvider } from '@tallyui/pos';
 import { canEmailReceipt } from './receipt-email';
 import { EmailReceiptAction, ReceiptEmailPanel, receiptEmailDefault, useReceiptEmailToggle } from './receipt-email-action';
@@ -19,11 +19,11 @@ import { storedReceiptData } from './stored-receipt';
  * Email receipt is offered for a till's order only: the route refuses any other with 409 not_till_order.
  * Orders still awaiting payment show a notice instead of offering print or email.
  */
-export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilities, context }: {
+export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilities, context, paymentMethods }: {
   order: VendureOrder; store: string; pricesIncludeTax: boolean; onBack(): void;
-  capabilities?: ServerCapabilities; context?: SyncContext;
+  capabilities?: ServerCapabilities; context?: SyncContext; paymentMethods?: readonly PaymentMethodDescriptor[];
 }): JSX.Element {
-  const receipt = storedReceiptData(order, { storeName: store, pricesIncludeTax });
+  const receipt = storedReceiptData(order, { storeName: store, pricesIncludeTax, paymentMethods });
   const direct = useReceiptPrinter();
   const email = useReceiptEmailToggle();
   const notPaid = storedOrderNotPaid(order);

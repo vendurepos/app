@@ -2065,6 +2065,10 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   await expect(row('Total')).toContainText('€9.52');
   await expect(row('Cash')).toContainText('€10.00');
   await expect(row('Change')).toContainText('€0.48');
+  // G1 (TallyUI 6.21.0): the Order row is the store's code once the demo store numbers the sale, never the local id.
+  await expect(row('Order').locator('td').nth(1)).toHaveText(/^DEMO-\d+$/);
+  // G4: the preview's srcDoc renders in standards mode; the print frame must size its cells the same.
+  const previewCellFontSize = await preview.locator('td').first().evaluate((cell) => getComputedStyle(cell).fontSize);
   const previewHtml = await preview.locator('body').innerHTML();
   // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/11e-receipt-standard-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
@@ -2078,7 +2082,11 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
   expect(await page.evaluate(() => window.pagePrints)).toBe(0);
   // Byte for byte what the preview showed: both are standardReceiptHtml's one string, through the same parser.
-  expect(await page.evaluate(() => window.printedHtml[0])).toBe(previewHtml);
+  const printed = await page.evaluate(() => window.printedHtml[0]);
+  expect(printed).toBe(previewHtml);
+  expect(/<tr><td>Order<\/td><td[^>]*>([^<]*)<\/td><\/tr>/.exec(printed)?.[1]).toMatch(/^DEMO-\d+$/);
+  expect(await page.evaluate(() => window.printedModes)).toEqual(['CSS1Compat']);
+  expect(await page.evaluate(() => window.printedCellFontSizes)).toEqual([previewCellFontSize]);
 });
 
 test('an applied sale with a tax_rate_mismatch warning shows its till notice (app#528)', async ({ page }) => {
@@ -4613,6 +4621,7 @@ test('with printing after each sale on, the receipt prints once by itself', asyn
   await tender.getByTestId('tender-complete').click();
   await expect(page.getByTestId('receipt')).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
+  expect(await page.evaluate(() => window.printJobs)).toBe(1);
   // The auto print opens no sheet.
   await expect(page.getByTestId('receipt-dialog')).toHaveCount(0);
   await page.getByTestId('receipt-print').click();
@@ -4792,6 +4801,7 @@ test.describe('with a network printer', () => {
     expect(await page.getByTestId('print-failed-toast').count()).toBe(0);
     await page.getByTestId('receipt-print-dialog').click();
     await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
+    expect(await page.evaluate(() => window.printJobs)).toBe(1);
     expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
   });
 
@@ -4902,6 +4912,7 @@ test.describe('with a network printer', () => {
     expect(await page.evaluate(() => window.printJobs)).toBe(0);
     await page.getByTestId('order-receipt-print-dialog').click();
     await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
+    expect(await page.evaluate(() => window.printJobs)).toBe(1);
     expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
   });
 
