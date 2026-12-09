@@ -25,7 +25,7 @@ The front desk ruled on 2026-12-09 (option (a)).
    - the order reprint.
 
    A thermal template routed to the dialog prints this body too, which supersedes D-4. A thermal body in the dialog is R12's job.
-2. **One render path.** The print sheet's preview shows the same HTML. It comes from the same function with the same data, so what the cashier sees is what prints.
+2. **One render path.** The print sheet's preview shows the same HTML. It comes from the same function with the same data, so the preview and the paper are the same HTML.
 3. **No app copy.** The app keeps no copy or fork of the HTML. If the body lacks something the receipt must carry, it is fixed in TallyUI.
 4. **The unpaid bill keeps the page print, for this slice only.** Order details › Print still uses `window.print()` and the print style. Moving it to a template is the next item on CHECKLIST 9.5, so that two print paths do not become permanent.
 5. **The D-2 gates are unchanged.** A dialog print still goes only once the sheet has left and the receipt is still shown.
@@ -34,6 +34,8 @@ Why: the printed page must not depend on print CSS or on what covers the till, a
 
 ## Consequences
 
-- A paper receipt now carries what TallyUI's body carries: the store's address lines, the cashier and the register, beside the lines, totals, payments and change shown on screen. Its wording follows TallyUI's labels, such as "Cash" and "Card terminal" where the screen says "Cash tendered" and "Card".
+- A paper receipt carries what TallyUI's body carries, with TallyUI's labels ("Cash" and "Card terminal" where the screen says "Cash tendered" and "Card"). Against the screen it adds the date, "Copy N" on a reprint, payment references, tax IDs and the note.
+- The address and register rows print only when the app passes `storeAddress` and `registerName`. Today it passes neither, so neither prints, as on the old paper.
+- Where 6.20.0's body prints less than the screen did, the fix belongs in TallyUI (Decision point 3), and this slice waits for it (desk 2026-12-09): the live receipt's order reference, labels for tender methods other than cash and external, a tax total row, and the print frame's document mode (the preview and the print share HTML bytes, but the frame prints in quirks mode). The list is in app#793.
 - Native has no receipt print path today: Print receipt is drawn only on the web. The template transport is web-only here, so nothing on native changes.
 - Tests that recorded `window.print()` for receipts read TallyUI's print frame (`#tallyui-print-frame`) instead.
