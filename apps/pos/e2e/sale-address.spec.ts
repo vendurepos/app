@@ -430,3 +430,27 @@ test('e15: a guest sale\'s Add address sits in the customer row and adds no row 
   await expect(page.getByTestId('sale-address')).toBeVisible();
   await expect(page.getByTestId('customer-row').getByTestId('sale-address')).toHaveCount(0);
 });
+
+test('e16: a failed countries read is asked again when the customer is picked, so Edit comes back (#774)', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  // The store answers no countries read until the till is back; then one customer pick reads them once.
+  let down = true, countryReads = 0;
+  await page.route('**/admin-api', async (route) => {
+    if (down && route.request().method() === 'POST' && (route.request().postData() ?? '').includes('countries(')) {
+      return route.fulfill({ status: 500, body: 'down' });
+    }
+    return route.continue();
+  });
+  page.on('request', (request) => {
+    if (request.url() === `${STORE_URL}/admin-api` && request.method() === 'POST' && (request.postData() ?? '').includes('countries(')) countryReads += 1;
+  });
+  const { pickCustomer } = await sellToDkCustomer(page);
+  await expect.poll(() => countryReads).toBeGreaterThanOrEqual(1);
+  await expect(page.getByTestId('sale-address-add')).toHaveCount(0);
+  down = false;
+  const before = countryReads;
+  await pickCustomer();
+  await expect(page.getByTestId('sale-address')).toHaveText(PIN_TEXT);
+  await expect(page.getByTestId('sale-address-edit')).toBeVisible();
+  await expect.poll(() => countryReads).toBe(before + 1);
+});
