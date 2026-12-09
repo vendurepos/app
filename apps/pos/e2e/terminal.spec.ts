@@ -100,10 +100,11 @@ async function enableAutoPrint(page: Page, autoShow: boolean) {
   await page.getByTestId('settings-back').click();
 }
 const printCount = (page: Page) => page.evaluate(() => window.printCalls);
+const printJobs = (page: Page) => page.evaluate(() => window.printJobs);
 async function expectNoPrint(page: Page) {
   const print = page.getByTestId('receipt-print');
   if (await print.count()) await expect(print).toBeDisabled();
-  expect(await printCount(page)).toBe(0);
+  expect(await printJobs(page)).toBe(0);
 }
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -236,6 +237,7 @@ describe('live Stripe Terminal at the till', () => {
     await expect.poll(() => printCount(page)).toBe(1);
     await page.waitForTimeout(1000);
     expect(await printCount(page)).toBe(1);
+    expect(await printJobs(page)).toBe(1);
     await expect.poll(() => ordersFor(pi), { timeout }).toMatchObject([[{ ...settledCard, transactionId: pi }]]);
   });
 
@@ -252,7 +254,7 @@ describe('live Stripe Terminal at the till', () => {
       await expect(notice).toHaveText(RECEIPT_WAIT_NOTICE);
       await expect(notice).toBeVisible();
       await expect(page.getByTestId('sale-complete-toast')).toBeHidden();
-      expect(await printCount(page)).toBe(0);
+      expect(await printJobs(page)).toBe(0);
     } finally { order.release(); }
     await expect(page.getByTestId('sale-complete-toast')).toBeVisible({ timeout });
     // TallyUI's print frame prints its job 500 ms after the receipt handed it over.

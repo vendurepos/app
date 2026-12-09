@@ -2016,6 +2016,7 @@ test("a demo cashier reprints a finished sale's receipt from the order sheet and
   await expect(page.getByTestId('receipt-dialog')).toBeVisible();
   await page.getByTestId('receipt-print-button').click();
   await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
+  expect(await page.evaluate(() => window.printJobs)).toBe(1);
   expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
   expect(await page.evaluate(() => window.pagePrints)).toBe(0);
   // What the dialog printed: TallyUI's Standard body with the receipt's line and money, and none of the till around it.
@@ -2073,6 +2074,7 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
 
   await page.getByTestId('receipt-print-button').click();
   await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
+  expect(await page.evaluate(() => window.printJobs)).toBe(1);
   expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
   expect(await page.evaluate(() => window.pagePrints)).toBe(0);
   // Byte for byte what the preview showed: both are standardReceiptHtml's one string, through the same parser.
@@ -4776,7 +4778,7 @@ test.describe('with a network printer', () => {
     await doubleTap(page.getByTestId('receipt-print-button'));
     await expect(page.getByTestId('receipt-print-status')).toHaveText('Sent to Front counter.');
     expect(printer.posts).toBe(1);
-    expect(await page.evaluate(() => window.printCalls)).toBe(0);
+    expect(await page.evaluate(() => window.printJobs)).toBe(0);
     expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
     await expect(page.getByTestId('receipt-print-dialog')).toHaveCount(0);
     printer.reachable = false;
@@ -4809,7 +4811,7 @@ test.describe('with a network printer', () => {
     // A second job would POST only once the first resolved, so it could land just after this line: wait it out.
     await page.waitForTimeout(1000);
     expect(printer.posts).toBe(1);
-    expect(await page.evaluate(() => window.printCalls)).toBe(0);
+    expect(await page.evaluate(() => window.printJobs)).toBe(0);
     expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
     // The auto print opens no sheet.
     await expect(page.getByTestId('receipt-dialog')).toHaveCount(0);
@@ -4837,7 +4839,7 @@ test.describe('with a network printer', () => {
     await expect(page.getByTestId('receipt')).toHaveCount(0);
     await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
     expect(printer.posts).toBe(1);
-    expect(await page.evaluate(() => window.printCalls)).toBe(0);
+    expect(await page.evaluate(() => window.printJobs)).toBe(0);
     // The next add takes it away, well before its own 10 s timer would.
     await page.getByTestId('product-tile-Tally Fixture Mug').click();
     await expect(page.getByTestId('print-failed-toast')).toHaveCount(0, { timeout: 2000 });
@@ -4866,7 +4868,7 @@ test.describe('with a network printer', () => {
     release();
     await expect(page.getByTestId('print-failed-toast')).toHaveText(PRINTER_FAILED_AFTER_CLOSE);
     expect(printer.posts).toBe(1);
-    expect(await page.evaluate(() => window.printCalls)).toBe(0);
+    expect(await page.evaluate(() => window.printJobs)).toBe(0);
   });
 
   test("with an Epson network printer, a reprint from the order sheet goes to it, and the dialog when it can't", async ({ page }) => {
@@ -4897,7 +4899,7 @@ test.describe('with a network printer', () => {
     await page.getByTestId('receipt-print-button').click();
     await expect(page.getByTestId('order-receipt-print-status')).toHaveText(PRINTER_FAILED);
     expect(printer.posts).toBe(2);
-    expect(await page.evaluate(() => window.printCalls)).toBe(0);
+    expect(await page.evaluate(() => window.printJobs)).toBe(0);
     await page.getByTestId('order-receipt-print-dialog').click();
     await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
     expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
@@ -4953,7 +4955,7 @@ test.describe('with a network printer', () => {
     await page.getByTestId('receipt-print-button').click();
     await expect(page.getByTestId('receipt-print-status')).toHaveText('Sent to Front counter.');
     expect(printer.posts).toBe(1);
-    expect(await printCalls()).toBe(1);
+    expect(await page.evaluate(() => window.printJobs)).toBe(1);
     expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
   });
 
@@ -4981,7 +4983,7 @@ test.describe('with a network printer', () => {
     await expect(page.getByTestId('receipt-email-button')).toHaveCount(0);
     await expect(page.getByTestId('receipt-download-pdf-button')).toHaveCount(0);
     expect(printer.posts).toBe(0);
-    expect(await printCalls()).toBe(0);
+    expect(await page.evaluate(() => window.printJobs)).toBe(0);
     // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/12c-receipt-print-sheet-vendurepos.webp (cwebp -q 80).
     await page.setViewportSize({ width: 960, height: 600 });
     await page.mouse.move(480, 0);
@@ -5002,7 +5004,7 @@ test.describe('with a network printer', () => {
     await page.getByTestId('receipt-close-button').click();
     await expect(sheet).toHaveCount(0);
     expect(printer.posts).toBe(0);
-    expect(await printCalls()).toBe(1);
+    expect(await page.evaluate(() => window.printJobs)).toBe(1);
     // A template change puts the pick back to Auto, as v2.
     await receipt.getByTestId('receipt-print').click();
     await printerSelect.click();
@@ -5017,7 +5019,7 @@ test.describe('with a network printer', () => {
     await page.getByTestId('receipt-print-button').click();
     await expect(page.getByTestId('receipt-print-status')).toHaveText('Sent to Front counter.');
     expect(printer.posts).toBe(1);
-    expect(await printCalls()).toBe(1);
+    expect(await page.evaluate(() => window.printJobs)).toBe(1);
     // Nothing was saved to Settings › Printing.
     await openSettings(page, 'printing');
     await expect(page.getByTestId('template-row-thermal-80mm-printer')).toHaveText('Auto — Front counter');
@@ -5052,7 +5054,7 @@ test('New sale while the receipt sheet slides out drops its print dialog, so the
   // The dropped print would come with the sheet's unmount, already passed, and TallyUI's frame prints 500 ms after its
   // job: a moment more than that, then count.
   await page.waitForTimeout(1000);
-  expect(await page.evaluate(() => window.printCalls)).toBe(0);
+  expect(await page.evaluate(() => window.printJobs)).toBe(0);
 });
 
 test('Orders opened while the receipt sheet slides out drops its print dialog, so the panel is not printed', async ({ page }) => {
@@ -5064,7 +5066,7 @@ test('Orders opened while the receipt sheet slides out drops its print dialog, s
   await expect(page.getByTestId('receipt')).toBeHidden();
   await expect(page.getByTestId('receipt')).toHaveCount(1);
   await page.waitForTimeout(1000);
-  expect(await page.evaluate(() => window.printCalls)).toBe(0);
+  expect(await page.evaluate(() => window.printJobs)).toBe(0);
 });
 
 for (const [name, opener, overlay] of [
@@ -5080,7 +5082,7 @@ for (const [name, opener, overlay] of [
     await expect(page.getByTestId('receipt-dialog')).toHaveCount(0);
     await expect(page.getByTestId('receipt')).toHaveCount(1);
     await page.waitForTimeout(1000);
-    expect(await page.evaluate(() => window.printCalls)).toBe(0);
+    expect(await page.evaluate(() => window.printJobs)).toBe(0);
   });
 }
 

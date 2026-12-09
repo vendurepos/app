@@ -49,3 +49,8 @@ it('resolves when the transport refuses the print', async () => {
   const refusing: PrintTransport = { name: 'refusing', print: () => Promise.reject(new PrintError('unavailable', 'No document to print from')) };
   await expect(printStandardReceipt(receipt, refusing)).resolves.toBeUndefined();
 });
+
+it('resolves when the transport throws as it is called', async () => {
+  const throwing: PrintTransport = { name: 'throwing', print: () => { throw new Error('no frame'); } };
+  await expect(printStandardReceipt(receipt, throwing)).resolves.toBeUndefined();
+});

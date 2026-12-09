@@ -634,6 +634,7 @@ test('Print receipt prints the receipt alone through the browser', async ({ page
   await expect(page.getByTestId('receipt-dialog')).toBeVisible();
   await page.getByTestId('receipt-print-button').click();
   await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
+  expect(await page.evaluate(() => window.printJobs)).toBe(1);
   expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
   expect(await page.evaluate(() => window.pagePrints)).toBe(0);
   await page.getByTestId('register-bar-cashier').click();

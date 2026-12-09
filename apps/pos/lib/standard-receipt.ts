@@ -6,7 +6,11 @@ export function standardReceiptHtml(receipt: ReceiptData): string {
 }
 
 /** Prints standardReceiptHtml(receipt) through the print dialog from TallyUI's print frame. Never rejects and never logs (the job holds the receipt). */
-export function printStandardReceipt(receipt: ReceiptData, transport: PrintTransport = createSystemPrintTransport()): Promise<void> {
-  // A dialog print had no failure line before (window.print() never told), so a refused frame print is dropped too.
-  return transport.print({ id: mintUuid(), kind: 'receipt', html: standardReceiptHtml(receipt) }).catch(() => undefined);
+export async function printStandardReceipt(receipt: ReceiptData, transport: PrintTransport = createSystemPrintTransport()): Promise<void> {
+  try {
+    await transport.print({ id: mintUuid(), kind: 'receipt', html: standardReceiptHtml(receipt) });
+  } catch {
+    // A dialog print had no failure line before (window.print() never told), so a refused frame print is dropped too,
+    // and so is a throw from the render or the transport: the caller is the receipt's auto-print effect.
+  }
 }

@@ -1,20 +1,24 @@
 import type { Page } from '@playwright/test';
 
 declare global {
-  interface Window { printCalls: number; printsWithSheet: number; pagePrints: number; printedHtml: string[] }
+  interface Window { printJobs: number; printCalls: number; printsWithSheet: number; pagePrints: number; printedHtml: string[] }
 }
 
 /**
  * Playwright can't drive the OS print dialog, so every dialog print is recorded instead (ADR 0012): a receipt prints
  * from TallyUI's hidden print frame (#tallyui-print-frame), whose print() becomes a recorder that settles the transport
- * with the frame's afterprint. printCalls counts those prints; printedHtml keeps each frame's body HTML at print time;
- * printsWithSheet counts the ones whose job was handed over, or printed, while the print sheet was in the document.
+ * with the frame's afterprint. printJobs counts the receipts handed to that frame, as it is appended (the same moment as
+ * the hand-over); printCalls counts the frame prints that happened, 500 ms later (a later job removes an earlier frame
+ * before it prints). A check that nothing went to the dialog reads printJobs; a poll for a print may read either.
+ * printedHtml keeps each frame's body HTML at print time; printsWithSheet counts the prints whose job was handed over,
+ * or printed, while the print sheet was in the document.
  * window.print() (the page itself) only counts into pagePrints, which stays 0 for any receipt.
  * Installed on the current page, so a reload needs it again.
  */
 export async function recordPrints(page: Page): Promise<void> {
   await page.evaluate(() => {
     const sheetShown = () => document.querySelector('[data-testid="receipt-dialog"]') !== null;
+    window.printJobs = 0;
     window.printCalls = 0;
     window.printsWithSheet = 0;
     window.pagePrints = 0;
@@ -23,7 +27,10 @@ export async function recordPrints(page: Page): Promise<void> {
     new MutationObserver((records) => {
       for (const record of records) {
         for (const node of Array.from(record.addedNodes)) {
-          if (!(node instanceof HTMLIFrameElement) || node.id !== 'tallyui-print-frame' || node.contentWindow === null) continue;
+          if (!(node instanceof HTMLIFrameElement) || node.id !== 'tallyui-print-frame') continue;
+          // A job counts even if its frame never gets to print.
+          window.printJobs++;
+          if (node.contentWindow === null) continue;
           const frame = node;
           const frameWindow = node.contentWindow;
           // The transport writes the receipt into the frame as it appends it, and prints 500 ms later.
