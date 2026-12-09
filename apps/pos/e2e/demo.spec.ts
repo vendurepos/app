@@ -6086,14 +6086,14 @@ test("the till's table view shows v2's POS columns and sorts by price (1.9b)", a
   const catalogue = page.getByTestId('till-catalogue');
   await expect(catalogue.getByTestId('product-table-sort-name')).toContainText('Product Name');
   await expect(catalogue.getByTestId('product-table-sort-price')).toContainText('Price');
-  for (const id of ['sku', 'barcode', 'type', 'stock']) await expect(catalogue.getByTestId(`product-table-sort-${id}`)).toHaveCount(0);
+  for (const id of ['sku', 'barcode', 'type', 'stock', 'category']) await expect(catalogue.getByTestId(`product-table-sort-${id}`)).toHaveCount(0);
 
   const mug = CATALOGUE.find(product => product.variants[0].sku === 'TALLY-MUG')!;
   const search = catalogue.getByPlaceholder('Search or scan barcode / SKU');
   const rows = catalogue.locator('[data-testid^="product-row-"]');
   await search.fill('TALLY-MUG');
   const mugRow = rows.filter({ hasText: mug.name });
-  await expect(mugRow.getByTestId('pos-product-under-stock')).toContainText('In stock:');
+  await expect(mugRow.getByTestId('pos-product-under-stock')).toContainText('In Stock (');
   await expect(mugRow.getByTestId('pos-product-under-categories')).toContainText(mug.category);
 
   await search.fill('');
@@ -6112,7 +6112,7 @@ test("the till's table view shows v2's POS columns and sorts by price (1.9b)", a
   expect(consoleErrors).toEqual([]);
 });
 
-test('Settings › General › Products turns the till table\'s SKU column back on, kept for this till (1.9b)', async ({ page }) => {
+test('Settings › General › Products turns the till table\'s SKU and Categories columns back on, kept for this till (1.9b)', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
@@ -6125,6 +6125,10 @@ test('Settings › General › Products turns the till table\'s SKU column back 
   await expect(page.getByTestId('catalogue-settings-under-name-stock')).toHaveAttribute('aria-checked', 'true');
   await skuColumn.click();
   await expect(skuColumn).toHaveAttribute('aria-checked', 'true');
+  const categoryColumn = page.getByTestId('catalogue-settings-column-category');
+  await expect(categoryColumn).toHaveAttribute('aria-checked', 'false');
+  await categoryColumn.click();
+  await expect(categoryColumn).toHaveAttribute('aria-checked', 'true');
   const underCategories = page.getByTestId('catalogue-settings-under-name-categories');
   await underCategories.click();
   await expect(underCategories).toHaveAttribute('aria-checked', 'false');
@@ -6137,11 +6141,25 @@ test('Settings › General › Products turns the till table\'s SKU column back 
   await tableToggle.click();
   const skuHeader = catalogue.getByTestId('product-table-sort-sku');
   await expect(skuHeader).toBeVisible();
+  const categoryHeader = catalogue.getByTestId('product-table-sort-category');
+  await expect(categoryHeader).toBeVisible();
+  await expect(categoryHeader).toContainText('Categories');
   await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
   const mugRow = catalogue.locator('[data-testid^="product-row-"]').filter({ hasText: 'Tally Fixture Mug' });
   await expect(mugRow).toContainText('TALLY-MUG');
   await expect(mugRow.getByTestId('pos-product-under-stock')).toBeVisible();
   await expect(mugRow.getByTestId('pos-product-under-categories')).toHaveCount(0);
+
+  const rows = catalogue.locator('[data-testid^="product-row-"]');
+  await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('');
+  await catalogue.getByTestId('category-tile-all').click();
+  await categoryHeader.click();
+  await expect(categoryHeader).toContainText('▲');
+  await expect(async () => { await expect(rows.nth(0)).toContainText('Apparel'); }).toPass();
+  await categoryHeader.click();
+  await expect(categoryHeader).toContainText('▼');
+  await expect(async () => { await expect(rows.nth(0)).toContainText('Stationery'); }).toPass();
+  await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
 
   await page.reload();
   await expectSignedIn(page);
@@ -6149,6 +6167,7 @@ test('Settings › General › Products turns the till table\'s SKU column back 
   if (await tableToggle.isVisible()) await tableToggle.click();
   await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
   await expect(skuHeader).toBeVisible();
+  await expect(categoryHeader).toBeVisible();
   await expect(mugRow).toContainText('TALLY-MUG');
   await expect(mugRow.getByTestId('pos-product-under-stock')).toBeVisible();
   await expect(mugRow.getByTestId('pos-product-under-categories')).toHaveCount(0);

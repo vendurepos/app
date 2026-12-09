@@ -43,3 +43,10 @@ it('a stored object keeps its known switches over the default and drops unknown 
   });
   expect(columns.show).not.toHaveProperty('bogus');
 });
+
+it('a value stored before TallyUI 6.20.0 loads with the Categories column off', () => {
+  store.setItem(TABLE_COLUMNS_KEY, '{"show":{"sku":true},"underName":{}}');
+  const columns = loadTableColumns(store);
+  expect(columns.show.category).toBe(false);
+  expect(columns.show.sku).toBe(true);
+});
