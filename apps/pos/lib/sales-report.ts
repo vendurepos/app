@@ -38,7 +38,13 @@ export type SalesReportV5 = Omit<SalesReportV4, 'version'> & {
   cashiers: { cashierId: string | null; orderCount: number; salesMinor: number }[];
   brands: { facetValueId: string; name: string; quantity: number; salesMinor: number }[];
 };
-export type SalesReport = SalesReportV2 | SalesReportV3 | SalesReportV4 | SalesReportV5;
+// The plugin's TallySalesReportV6: v5 plus `online`, the range's placed, not cancelled orders that are not POS sales (app#641),
+// on orders.salesMinor's per-order total; in no other figure. Null under a register or cashier filter (an online order has neither).
+export type SalesReportV6 = Omit<SalesReportV5, 'version'> & {
+  version: 6;
+  online: { orderCount: number; salesMinor: number } | null;
+};
+export type SalesReport = SalesReportV2 | SalesReportV3 | SalesReportV4 | SalesReportV5 | SalesReportV6;
 export type SalesReportQuery = { from: string; to: string; timezone: string; registerId?: string; cashierId?: string };
 export type SalesReportOutcome =
   | { status: 'ok'; report: SalesReport }
@@ -51,10 +57,12 @@ type Init = { signal?: AbortSignal };
 export const fetchSalesReportV2 = (session: Session, query: SalesReportQuery, init?: Init) => fetchReport('v2', session, query, init);
 
 /**
- * v5 first; a plugin older than v5 (404) answers v4, one older than v4 answers v3, one older than v3 answers v2, and one
- * older than v2 is unsupported, as v2 alone answers. Any other answer (a refusal, an error) is final: it never falls back.
+ * v6 first; a plugin older than v6 (404) answers v5, and so on down to v2; one older than v2 is unsupported, as v2 alone
+ * answers. Any other answer (a refusal, an error) is final: it never falls back.
  */
 export async function fetchSalesReport(session: Session, query: SalesReportQuery, init?: Init): Promise<SalesReportOutcome> {
+  const v6 = await fetchReport('v6', session, query, init);
+  if (v6.status !== 'unsupported') return v6;
   const v5 = await fetchReport('v5', session, query, init);
   if (v5.status !== 'unsupported') return v5;
   const v4 = await fetchReport('v4', session, query, init);
@@ -63,7 +71,7 @@ export async function fetchSalesReport(session: Session, query: SalesReportQuery
   return v3.status === 'unsupported' ? fetchSalesReportV2(session, query, init) : v3;
 }
 
-async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5', session: Session, query: SalesReportQuery, init?: Init): Promise<SalesReportOutcome> {
+async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6', session: Session, query: SalesReportQuery, init?: Init): Promise<SalesReportOutcome> {
   const params = new URLSearchParams({ from: query.from, to: query.to, timezone: query.timezone });
   if (query.registerId !== undefined) params.set('registerId', query.registerId);
   if (query.cashierId !== undefined) params.set('cashierId', query.cashierId);

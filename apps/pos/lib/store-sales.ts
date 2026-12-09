@@ -1,6 +1,6 @@
 import type { SalesCardId, SalesOption } from '@tallyui/components';
 import { daysOf, type DayRange, type SalesFigures } from '@tallyui/pos';
-import type { SalesReport, SalesReportOutcome, SalesReportV4, SalesReportV5 } from './sales-report';
+import type { SalesReport, SalesReportOutcome, SalesReportV4, SalesReportV5, SalesReportV6 } from './sales-report';
 import type { OrderSpread } from './till-reports';
 
 export type Hourly = { hours: number[]; compareHours: number[] };
@@ -20,9 +20,11 @@ type Report = SalesReport;
 // v3 and later carry the median, largest and categories.
 const fromV3 = (r: Report): r is Exclude<Report, { version: 2 }> => r.version >= 3;
 // v4 and later carry the cash rounding.
-const fromV4 = (r: Report): r is SalesReportV4 | SalesReportV5 => r.version >= 4;
-// v5 carries the sales by till cashier.
-const fromV5 = (r: Report): r is SalesReportV5 => r.version >= 5;
+const fromV4 = (r: Report): r is SalesReportV4 | SalesReportV5 | SalesReportV6 => r.version >= 4;
+// v5 and later carry the sales by till cashier.
+const fromV5 = (r: Report): r is SalesReportV5 | SalesReportV6 => r.version >= 5;
+// v6 carries the placed orders that are not POS sales.
+const fromV6 = (r: Report): r is SalesReportV6 => r.version >= 6;
 export type ReportsView = {
   storeWide: boolean; figures: SalesFigures; hourly: Hourly | null; spread: Spread | null;
   hide: SalesCardId[]; statusOptions: SalesOption[]; tillOnly: string | null;
@@ -103,12 +105,19 @@ export function storeSalesFigures(report: Report, compareReport: Report | null, 
   }).sort((a, b) => b.taxMinor - a.taxMinor || codeUnit(a.key, b.key));
   const reportTotals = totals(report);
   const { grossMinor, orderCount } = reportTotals;
+  // In store is the report's POS gross; Online is v6's placed orders that are not POS sales. Shares are of the card's own
+  // total, because the hero and every other figure count POS sales only.
+  const online = fromV6(report) ? report.online : null;
+  const channel = [
+    ...(orderCount === 0 ? [] : [{ key: 'store', amountMinor: grossMinor, orders: orderCount }]),
+    ...(online && online.orderCount > 0 ? [{ key: 'online', amountMinor: online.salesMinor, orders: online.orderCount }] : []),
+  ];
+  const channelMinor = channel.reduce((sum, row) => sum + row.amountMinor, 0);
   return {
     range, totals: reportTotals,
     payments: { rows, takenMinor: rows.reduce((sum, row) => sum + (row.method === 'unpaid' ? 0 : row.amountMinor), 0) },
     products, categories, taxes,
-    // The plugin counts only POS sales, so all were sold in store; Vendure's other orders are in no figure of the report.
-    whereSold: { channel: orderCount === 0 ? [] : [{ key: 'store', amountMinor: grossMinor, orders: orderCount, share: grossMinor !== 0 ? 1 : 0 }] },
+    whereSold: { channel: channel.map((row) => ({ ...row, share: channelMinor !== 0 ? row.amountMinor / channelMinor : 0 })) },
     // Brands and cashiers come from v5 and are empty before it.
     cashiers: cashierRows(report, grossMinor),
     brands: fromV5(report) ? groupRows(report.brands.map((row) => ({ ...row, key: row.facetValueId || row.name }))) : [],

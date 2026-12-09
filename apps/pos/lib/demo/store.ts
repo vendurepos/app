@@ -5,7 +5,7 @@ import { barcodeOf, CATALOGUE, type CatalogueProduct } from './catalogue';
 import { demoFacetValues } from './facets';
 import { demoCategoryImage, demoProductImage } from './product-images';
 import type { TallyClosureRead } from '../closure-history';
-import type { SalesReportV2, SalesReportV3, SalesReportV5 } from '../sales-report';
+import type { SalesReportV2, SalesReportV3, SalesReportV5, SalesReportV6 } from '../sales-report';
 import type { ListedRegister } from '../register-choice';
 
 // All mutable demo data is saved together, including the command ledger.
@@ -538,10 +538,11 @@ export class DemoStore {
   }
 
   /**
-   * GET /tally/v1/reports/sales/v5, aggregated as the plugin's salesV5 (report.service.ts) does: till sales only (not the
+   * GET /tally/v1/reports/sales/v6, aggregated as the plugin's salesV6 (report.service.ts) does: till sales only (not the
    * storefront order), sale time in [from, to), the register and cashier filters, and each order's amounts from order().
+   * `online` is the storefront order (Shipped, never Cancelled) placed in the range, null under a register or cashier filter.
    */
-  salesReport(query: { from: string; to: string; timezone: string; registerId?: string; cashierId?: string }): SalesReportV5 {
+  salesReport(query: { from: string; to: string; timezone: string; registerId?: string; cashierId?: string }): SalesReportV6 {
     type Detail = { subTotal: number; subTotalWithTax: number; shipping: number; shippingWithTax: number;
       lines: { quantity: number; proratedLinePriceWithTax: number; productVariant: { id: string; name: string; sku: string } }[];
       taxSummary: { description: string; taxRate: number; taxBase: number; taxTotal: number }[] };
@@ -637,6 +638,11 @@ export class DemoStore {
       refundedSales.add(refund.orderId);
     }
     refunds.orderCount = refundedSales.size;
+    // The storefront order, placed (orderSummaries' orderPlacedAt) in the range, on the till sales' per-order total.
+    const web = this.state.orders.flatMap((payload, index) => payload.clientOrderId === DEMO_WEB_ORDER.clientOrderId && inRange(payload.createdAt)
+      ? [this.order(String(index + 1)) as unknown as Detail] : []);
+    const online: SalesReportV6['online'] = query.registerId !== undefined || query.cashierId !== undefined ? null
+      : { orderCount: web.length, salesMinor: web.reduce((sum, detail) => sum + detail.subTotalWithTax + detail.shippingWithTax, 0) };
     // A day is its hours' date in the same zone, so the day and hour rows add up alike.
     const byDay = new Map<string, SalesReportV2['byDay'][number]>();
     for (const hour of byHour.values()) {
@@ -651,7 +657,7 @@ export class DemoStore {
     const mid = totals.length >> 1;
     const medianMinor = !totals.length ? 0 : totals.length % 2 ? totals[mid] : Math.round((totals[mid - 1] + totals[mid]) / 2);
     return {
-      version: 5, from: query.from, to: query.to, timezone: query.timezone, currencyCode: 'EUR',
+      version: 6, from: query.from, to: query.to, timezone: query.timezone, currencyCode: 'EUR',
       registerId: query.registerId ?? null, cashierId: query.cashierId ?? null,
       orders: { ...orders, medianMinor, largestMinor: totals.length ? totals[totals.length - 1] : null }, refunds,
       categories: [...categories.values()].sort((a, b) => b.salesMinor - a.salesMinor || ascending(a.name, b.name)),
@@ -667,6 +673,7 @@ export class DemoStore {
         || ascending(a.cashierId ?? '', b.cashierId ?? '')),
       // The plugin's brands: each line under its product's public brand facet value, sales descending, then name, then id.
       brands: [...brands.values()].sort((a, b) => b.salesMinor - a.salesMinor || ascending(a.name, b.name) || ascending(a.facetValueId, b.facetValueId)),
+      online,
     };
   }
 

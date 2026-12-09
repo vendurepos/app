@@ -145,4 +145,20 @@ export class TallyReportsController {
     }
     return await this.reports.salesV5(ctx, query);
   }
+
+  /** `GET /tally/v1/reports/sales/v6`: v5's figures plus the placed orders that are not POS sales (vendurepos/app#641); v2's query and answers. */
+  @Get('reports/sales/v6')
+  @Allow(tallyPosSell.Permission)
+  async salesV6(@Ctx() ctx: RequestContext, @Query() raw: Record<string, unknown>, @Res({ passthrough: true }) res: StatusResponse) {
+    if (!ctx.userHasAllPermissions([tallyPosSell.Permission as Permission, Permission.ReadOrder])) {
+      res.status(403);
+      return { code: 'forbidden', message: 'The sales report needs TallyPosSell and ReadOrder' };
+    }
+    const query = validateSalesQueryV2(raw);
+    if ('message' in query) {
+      res.status(400);
+      return { code: 'invalid_query', message: query.message };
+    }
+    return await this.reports.salesV6(ctx, query);
+  }
 }
