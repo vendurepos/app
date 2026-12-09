@@ -2065,7 +2065,7 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   await expect(row('Cash')).toContainText('€10.00');
   await expect(row('Change')).toContainText('€0.48');
   const previewHtml = await preview.locator('body').innerHTML();
-  // The demo-pairs size; the PNG is made docs/screenshots/demo-pairs/11e-receipt-standard-vendurepos.webp (cwebp -q 80).
+  // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/11e-receipt-standard-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
   await page.mouse.move(480, 0);
   await page.screenshot({ path: test.info().outputPath('11e-receipt-standard-vendurepos.png') });
