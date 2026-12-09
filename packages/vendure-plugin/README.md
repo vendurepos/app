@@ -467,6 +467,25 @@ The till's stock edit (10.2): it sets a variant's saleable stock only while the 
 
 `/tally/v1/info` does not list the route; a plugin without it answers 404 with Vendure's own body, which has no `code`.
 
+### Product edit: /tally/v1/products/:id/edit
+
+The till's product edit (10.2n, TallyUI/tallyui#2031): TallyUI's `ProductEdit` contract, which connector-vendure passes through unchanged. `:id` and `variantId` are Admin API ids, and only a product and variant in the active channel are found. The routes accept `TallyPosSell`, `CreateOrder`, `UpdateCatalog` or `UpdateProduct`; without `UpdateCatalog` or `UpdateProduct` the read answers `{ snapshot: null }` and a write is refused `forbidden`, never with Vendure's own 403.
+
+- `GET …/edit[?variantId=<id>]` answers `200 { snapshot }`. A product target has `name` (in the request's language) and `status` (`enabled` or `disabled`; disabled leaves the till), and, when the product has exactly one variant in the channel, that variant's keys. A variant target has only the variant's keys: `sku` (Vendure's empty SKU reads as `null`), `basePrice` (the channel's default currency and tax basis), `stockOnHand` (on-hand, not saleable, only with exactly one stock level at the channel's locations) and `manageStock` (`on`, `off` or `inherit`).
+- `readOnly` gives the reasons for `categories` (collections are filter-based in Vendure) and `meta` (custom fields are edited in the Vendure Admin). There is no `salePrice`.
+- `POST …/edit` with `{ variantId?, change }` writes one field. `change` is `{ field, from, to }` (with `basis` for `basePrice` and `locationId` for `stockOnHand`). The record is locked (stock as a sale locks it), the value is read fresh and compared:
+
+| Answer | When |
+|---|---|
+| 200 `{ status: 'saved', snapshot }` | written through Vendure's own services |
+| 200 `{ status: 'already', snapshot }` | the store already holds `to`; nothing is written |
+| 200 `{ status: 'conflict', snapshot }` | the store's value is not `from`, or the price basis or stock location changed; nothing is written |
+| 200 `{ status: 'refused', code }` | `forbidden`, `invalid` (bad body, a read-only field, a field this target does not have) or `not_found` |
+| 404 | `product_not_found` or `variant_not_found` (the read only) |
+| 503 | `busy`: a sale or another edit held the record past the lock timeout; nothing is written |
+
+`/tally/v1/info` does not list the routes; a plugin without them answers 404 with Vendure's own body, which has no `code`.
+
 ### Customer display: pairing and signalling
 
 A till can pair a customer display on a second device (TallyUI ADR-085). The till-side routes under
