@@ -213,11 +213,17 @@ jobs:
 
   # Plan VA9, not a required check: the demo build (EXPO_PUBLIC_VENDUREPOS_DEMO=1) with its CSP and e2e/demo.spec.ts, no Vendure store.
   # The web smoke's secret and artifact rules apply.
+  # Two shards since 2026-12-09 (app#771): one run was 190 tests in 10.7m plus ~1.6m of setup, so ~7m a shard against the
+  # 12-minute limit. --fully-parallel lets --shard split the one spec file; the gate keeps the old check name and turns a cancelled shard red.
   demo-e2e:
-    name: Demo e2e (no backend)
+    name: Demo e2e (no backend) (shard ${{ matrix.shard }}/2)
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -246,8 +252,25 @@ jobs:
         run: pnpm --filter @vendurepos/pos exec playwright install chromium
       # Filtered like the install: the demo web export's build can print the licence token.
       - name: Demo e2e
-        run: '{ pnpm e2e:demo; } 2>&1 | grep -vi accessToken'
+        run: '{ pnpm e2e:demo --fully-parallel --shard=${{ matrix.shard }}/2; } 2>&1 | grep -vi accessToken'
         shell: bash
         # The bundle check compares the export with the licence token; it never prints it.
         env:
           RXDB_PREMIUM: ${{ secrets.RXDB_PREMIUM }}
+
+  # Skipped where the shards are skipped (fork PRs); on every other run a cancelled or failed shard turns it red.
+  demo-e2e-gate:
+    name: Demo e2e (no backend)
+    needs: demo-e2e
+    if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every e2e shard to pass
+        env:
+          E2E_RESULT: ${{ needs.demo-e2e.result }}
+        run: |
+          if [ "$E2E_RESULT" != "success" ]; then
+            echo "demo e2e shards result: $E2E_RESULT (expected success)" >&2
+            exit 1
+          fi
