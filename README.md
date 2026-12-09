@@ -66,6 +66,11 @@ See the [plugin reference](packages/vendure-plugin/README.md).
   can't run the till.
 - The manager's approval on register close is a typed name, not a verified
   sign-in.
+- Since TallyUI 6.20.0, voiding a held Stripe Terminal card payment keeps the
+  hold when Stripe answers that it does not know the payment or declines the
+  cancel. The cashier checks with Stripe, then releases the hold with
+  **Release payment**, which asks to confirm and names the payment intent.
+  No test covers that path yet; vendurepos/app#779 adds it.
 
 ## Getting started
 
