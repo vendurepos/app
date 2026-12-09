@@ -34,8 +34,10 @@ export class TallyProductEditController {
     try {
       return await this.edits.update(ctx, id, body);
     } catch (error) {
-      // 55P03 lock_not_available: a sale or another edit held the record past the lock timeout; the transaction rolled back.
-      if (transientKind(error) !== 'lock') throw error;
+      // 55P03 lock_not_available (a sale or another edit held the record past the lock timeout) or a deadlock, 40P01 or 40001
+      // (an Admin updateProduct takes the product and its translation in the other order): either way the transaction rolled back.
+      const kind = transientKind(error);
+      if (kind !== 'lock' && kind !== 'deadlock') throw error;
       res.status(503);
       return { code: 'busy', message: 'Another sale or edit holds this record; try again' };
     }

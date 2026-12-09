@@ -125,7 +125,7 @@ describe('10.2n: /tally/v1/products/:id/edit', () => {
     expect((await adminVariant(variantIds.mug[0])).stockLevels).toEqual([{ stockOnHand: 7 }]);
   });
 
-  it('8: manageStock and status on the print; a status outside the options is refused invalid', async () => {
+  it('8: manageStock and status on the print; a status outside the options is invalid from the current status, a conflict from a stale one', async () => {
     expect((await edit(products.print, { change: { field: 'manageStock', from: 'on', to: 'off' } })).body)
       .toMatchObject({ status: 'saved', snapshot: { manageStock: { value: 'off' } } });
     expect((await adminProduct(products.print)).variants[0].trackInventory).toBe('FALSE');
@@ -134,6 +134,9 @@ describe('10.2n: /tally/v1/products/:id/edit', () => {
     expect((await adminProduct(products.print)).enabled).toBe(false);
     expect((await edit(products.print, { change: { field: 'status', from: 'disabled', to: 'archived' } })).body)
       .toMatchObject({ status: 'refused', code: 'invalid' });
+    expect((await edit(products.print, { change: { field: 'status', from: 'enabled', to: 'archived' } })).body)
+      .toMatchObject({ status: 'conflict', snapshot: { status: { value: 'disabled' } } });
+    expect((await adminProduct(products.print)).enabled).toBe(false);
   });
 
   it('9: sku on the print to null is saved as Vendure\'s empty sku', async () => {
@@ -144,16 +147,82 @@ describe('10.2n: /tally/v1/products/:id/edit', () => {
 
   it('10: refused invalid, nothing written', async () => {
     const before = [await adminProduct(products.mug), await adminProduct(products.beans)];
+    const { name, variants: [{ sku }] } = before[0];
     for (const [product, body] of [
       [products.mug, { change: { field: 'categories', from: [], to: ['T_1'] } }],
       [products.mug, { change: { field: 'meta', key: 'a', from: null, to: 'b' } }],
       [products.mug, { change: { field: 'name', from: 'Mug', to: 'Mine' }, extra: 1 }],
       [products.mug, { change: { field: 'name', from: 'Mug', to: '   ' } }],
-      [products.beans, { variantId: variantIds.beans[1], change: { field: 'name', from: 'Beans', to: 'Mine' } }],
-      [products.beans, { change: { field: 'sku', from: 'beans-500', to: 'mine' } }],
+      [products.mug, { change: { field: 'sku', from: sku, to: '' } }],
+      [products.mug, { change: { field: 'name', from: name, to: `${name}\u0000` } }],
     ] as const) {
       expect((await edit(product, body)).body, JSON.stringify(body)).toMatchObject({ status: 'refused', code: 'invalid', message: expect.any(String) });
     }
     expect([await adminProduct(products.mug), await adminProduct(products.beans)]).toEqual(before);
+  });
+
+  it('11: a field the target lacks is a conflict with the fresh snapshot; nothing written', async () => {
+    const before = await adminProduct(products.beans);
+    const onVariant = await edit(products.beans, { variantId: variantIds.beans[1], change: { field: 'name', from: before.name, to: 'Mine' } });
+    expect(onVariant).toEqual({ status: 200, body: { status: 'conflict', snapshot: (await read(products.beans, variantIds.beans[1])).body.snapshot } });
+    expect(onVariant.body.snapshot).not.toHaveProperty('name');
+    const onProduct = await edit(products.beans, { change: { field: 'sku', from: before.variants[0].sku, to: 'mine' } });
+    expect(onProduct).toEqual({ status: 200, body: { status: 'conflict', snapshot: (await read(products.beans)).body.snapshot } });
+    expect(onProduct.body.snapshot).not.toHaveProperty('sku');
+    expect(await adminProduct(products.beans)).toEqual(before);
+  });
+
+  it('12: UpdateProduct alone, and UpdateCatalog alone, each read a snapshot and save a name', async () => {
+    for (const permission of ['UpdateProduct', 'UpdateCatalog']) {
+      const headers = await tokenWith([permission]);
+      const { name } = (await read(products.mug, undefined, headers)).body.snapshot;
+      const to = `${name.value} ${permission}`;
+      expect((await edit(products.mug, { change: { field: 'name', from: name.value, to } }, headers)).body, permission)
+        .toMatchObject({ status: 'saved', snapshot: { name: { value: to } } });
+      expect((await adminProduct(products.mug)).name).toBe(to);
+    }
+  });
+
+  it('13: a basePrice edit leaves the variant\'s price in a second currency unchanged', async () => {
+    const mug = variantIds.mug[0];
+    const { activeChannel } = await adminClient.query(parse('query { activeChannel { id defaultCurrencyCode availableCurrencyCodes } }'));
+    const main = activeChannel.defaultCurrencyCode, second = main === 'USD' ? 'EUR' : 'USD';
+    const updateChannel = (availableCurrencyCodes: string[]) => adminClient.query(parse(`mutation($input: UpdateChannelInput!) {
+      updateChannel(input: $input) { ... on Channel { id } } }`), { input: { id: activeChannel.id, availableCurrencyCodes } });
+    const setPrices = (prices: unknown[]) => adminClient.query(parse(`mutation($input: [UpdateProductVariantInput!]!) {
+      updateProductVariants(input: $input) { id } }`), { input: [{ id: mug, prices }] });
+    const priceIn = async (currency: string): Promise<{ currencyCode: string; price: number } | undefined> => (await adminClient.query(
+      parse('query($id: ID!) { productVariant(id: $id) { prices { currencyCode price } } }'), { id: mug }))
+      .productVariant.prices.find((price: { currencyCode: string }) => price.currencyCode === currency);
+    const base = (await priceIn(main))!.price;
+    await updateChannel([...new Set([...activeChannel.availableCurrencyCodes, main, second])]);
+    try {
+      await setPrices([{ currencyCode: second, price: base + 100 }]);
+      const secondBefore = await priceIn(second);
+      expect(secondBefore).toBeDefined();
+      expect((await edit(products.mug, { change: { field: 'basePrice', from: base, to: base + 50, basis: basis() } })).body)
+        .toMatchObject({ status: 'saved', snapshot: { basePrice: { amount: base + 50 } } });
+      expect((await priceIn(main))!.price).toBe(base + 50);
+      expect(await priceIn(second)).toEqual(secondBefore);
+    } finally {
+      await setPrices([{ currencyCode: main, price: base }, { currencyCode: second, price: base + 100, delete: true }]);
+      await updateChannel(activeChannel.availableCurrencyCodes);
+    }
+  });
+
+  it('14: a rename keeps the slug and the description', async () => {
+    const query = parse('query($id: ID!) { product(id: $id) { name slug description } }');
+    const original = (await adminClient.query(query, { id: products.mug })).product;
+    const setDescription = (description: string) => adminClient.query(parse('mutation($input: UpdateProductInput!) { updateProduct(input: $input) { id } }'),
+      { input: { id: products.mug, translations: [{ languageCode: 'en', description }] } });
+    await setDescription(`${original.description}<p>Kept by 14.</p>`); // the fixtures' descriptions are empty
+    try {
+      const before = (await adminClient.query(query, { id: products.mug })).product;
+      const to = `${before.name} renamed`;
+      expect((await edit(products.mug, { change: { field: 'name', from: before.name, to } })).body).toMatchObject({ status: 'saved' });
+      expect((await adminClient.query(query, { id: products.mug })).product).toEqual({ ...before, name: to });
+    } finally {
+      await setDescription(original.description);
+    }
   });
 });

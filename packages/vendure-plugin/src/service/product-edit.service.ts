@@ -63,8 +63,10 @@ function parseBody(body: unknown): { variantId?: string; change: ProductEditChan
     : field === 'stockOnHand' ? (from === null || count(from)) && count(to) && (change.locationId === null || typeof change.locationId === 'string')
     : field === 'manageStock' ? ['on', 'off', 'inherit'].includes(from as string) && (to === 'on' || to === 'off')
     // The name is written as sent; its trimmed length is 1 to MAX_STRING, and so, for the varchar(255) column, is its length.
-    : field === 'name' ? typeof from === 'string' && typeof to === 'string' && to.trim().length >= 1 && to.length <= MAX_STRING
-    : field === 'sku' ? (from === null || typeof from === 'string') && (to === null || (typeof to === 'string' && to.length <= MAX_STRING))
+    // Neither a name nor a sku may hold \u0000, which Postgres text cannot store; a sku of '' is invalid, as in TallyUI's core.
+    : field === 'name' ? typeof from === 'string' && typeof to === 'string' && to.trim().length >= 1 && to.length <= MAX_STRING && !to.includes('\u0000')
+    : field === 'sku' ? (from === null || typeof from === 'string')
+      && (to === null || (typeof to === 'string' && to !== '' && to.length <= MAX_STRING && !to.includes('\u0000')))
     : typeof from === 'string' && typeof to === 'string';
   if (!ok) return `The ${field} change's values are out of range or of the wrong type`;
   return { variantId: body.variantId as string | undefined, change: change as ProductEditChange };
@@ -118,21 +120,21 @@ export class ProductEditService {
       const variantField = !['name', 'status'].includes(change.field);
       if (!(change.field in snapshot) || (variantField && (locked === undefined || fresh.keysFrom === undefined || !idsAreEqual(locked, fresh.keysFrom)))
         || (change.field === 'stockOnHand' && levels?.length !== 1)) {
-        return invalid(`${change.field} is not editable on this target`);
+        return { status: 'conflict', snapshot }; // TallyUI's decideProductEdit: a field the fresh snapshot lacks is a conflict
       }
       if (change.field === 'basePrice'
         && (change.basis.currency !== snapshot.basePrice!.currency || change.basis.taxInclusive !== snapshot.basePrice!.taxInclusive)) {
         return { status: 'conflict', snapshot };
       }
       if (change.field === 'stockOnHand' && change.locationId !== snapshot.stockOnHand!.location?.id) return { status: 'conflict', snapshot };
-      if (change.field === 'status' && !snapshot.status!.options.some(option => option.value === change.to)) {
-        return invalid(`${change.to} is not a status of this product`);
-      }
-      // TallyUI's decideProductEdit: "already" before "conflict".
+      // TallyUI's decideProductEdit: "already" before "conflict", and both before the status options.
       const current = change.field === 'basePrice' ? snapshot.basePrice!.amount
         : change.field === 'stockOnHand' ? snapshot.stockOnHand!.quantity : snapshot[change.field]!.value;
       if (current === change.to) return { status: 'already', snapshot };
       if (current !== change.from) return { status: 'conflict', snapshot };
+      if (change.field === 'status' && !snapshot.status!.options.some(option => option.value === change.to)) {
+        return invalid(`${change.to} is not a status of this product`);
+      }
       const variantId = locked!;
       switch (change.field) {
         case 'name':
