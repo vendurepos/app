@@ -133,13 +133,13 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
   return (
     <SettingsLayout testID="settings-layout" navSlot={({ closeNav }) => (
       <View className="gap-1 p-2">
-        {sections.map(({ id, label }) => {
+        {sections.map(({ id, labelKey }) => {
           const selected = section === id;
           return (
             <Pressable key={id} testID={`settings-section-${id}`} accessibilityRole="tab"
               aria-selected={selected} className={`rounded-md px-3 py-2${selected ? ' bg-muted' : ''}`}
               onPress={() => { pendingCard.current = null; setSection(id); closeNav(); }}>
-              <Text className={`text-sm text-foreground${selected ? ' font-medium' : ''}`}>{label}</Text>
+              <Text className={`text-sm text-foreground${selected ? ' font-medium' : ''}`}>{t(labelKey)}</Text>
             </Pressable>
           );
         })}
@@ -171,9 +171,9 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
             </Input>
             <Text>{`From ${SCANNER_MIN_LENGTH_RANGE.min} to ${SCANNER_MIN_LENGTH_RANGE.max} characters. A shorter fast burst is treated as typing.`}</Text>
             <Button testID="settings-save" onPress={() => setSaved(/^\d+$/.test(text) && saveScannerMinLength(Number(text)))}>
-              <Text>Save</Text>
+              <Text>{t('vendurepos.settings_common.save')}</Text>
             </Button>
-            {saved === true && <Text testID="settings-saved">Saved.</Text>}
+            {saved === true && <Text testID="settings-saved">{t('vendurepos.settings_common.saved')}</Text>}
             {saved === false && <Text testID="settings-error">{`Enter a whole number from ${SCANNER_MIN_LENGTH_RANGE.min} to ${SCANNER_MIN_LENGTH_RANGE.max}.`}</Text>}
             <ScannerExtraSettings />
           </VStack>
@@ -183,24 +183,24 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
       </>}
       {section === 'register' && (
       <Card className="w-full max-w-[420px]">
-        <CardHeader><CardTitle aria-level={2}>Register</CardTitle></CardHeader>
+        <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_register.title')}</CardTitle></CardHeader>
         <CardContent>
           <VStack space="lg">
-            <Label nativeID="variance-limit-label">{"Count difference that needs a manager's approval"}</Label>
+            <Label nativeID="variance-limit-label">{t('vendurepos.settings_register.variance_limit')}</Label>
             <Input><InputField testID="variance-limit" keyboardType="decimal-pad" value={varianceText} onChangeText={setVarianceText}
-              accessibilityLabel="Count difference that needs a manager's approval" accessibilityLabelledBy="variance-limit-label" /></Input>
-            <Text>{"Leave empty for no approval. The approver's name is typed, not verified."}</Text>
+              accessibilityLabel={t('vendurepos.settings_register.variance_limit')} accessibilityLabelledBy="variance-limit-label" /></Input>
+            <Text>{t('vendurepos.settings_register.variance_limit_help')}</Text>
             <Button testID="variance-save" onPress={() => {
               const result = parseVarianceLimit(varianceText);
               if (result.ok) saveVarianceLimitMinor(result.minor);
               setVarianceSaved(result.ok);
-            }}><Text>Save</Text></Button>
-            {varianceSaved === true && <Text testID="variance-saved">Saved.</Text>}
-            {varianceSaved === false && <Text testID="variance-error">Enter an amount such as 5.00, or leave it empty.</Text>}
-            <Label nativeID="close-by-label">Close by</Label>
+            }}><Text>{t('vendurepos.settings_common.save')}</Text></Button>
+            {varianceSaved === true && <Text testID="variance-saved">{t('vendurepos.settings_common.saved')}</Text>}
+            {varianceSaved === false && <Text testID="variance-error">{t('vendurepos.settings_register.variance_limit_error')}</Text>}
+            <Label nativeID="close-by-label">{t('vendurepos.settings_register.close_by')}</Label>
             <Input><InputField testID="close-by-time" placeholder="21:30" value={closeByText} onChangeText={setCloseByText}
-              accessibilityLabel="Close by" accessibilityLabelledBy="close-by-label" /></Input>
-            <Text>This device offers Close register after this time, once the cart is empty (24-hour, such as 21:30). Each device keeps its own. Leave empty for none.</Text>
+              accessibilityLabel={t('vendurepos.settings_register.close_by')} accessibilityLabelledBy="close-by-label" /></Input>
+            <Text>{t('vendurepos.settings_register.close_by_help')}</Text>
             <Button testID="close-by-save" onPress={() => {
               const result = parseCloseBy(closeByText);
               if (result.ok) {
@@ -208,13 +208,13 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
                 setCloseByText(result.time ?? '');
               }
               setCloseBySaved(result.ok);
-            }}><Text>Save</Text></Button>
-            {closeBySaved === true && <Text testID="close-by-saved">Saved.</Text>}
-            {closeBySaved === false && <Text testID="close-by-error">Enter a time such as 21:30, or leave it empty.</Text>}
-            <Label nativeID="opening-float-label">Opening float</Label>
+            }}><Text>{t('vendurepos.settings_common.save')}</Text></Button>
+            {closeBySaved === true && <Text testID="close-by-saved">{t('vendurepos.settings_common.saved')}</Text>}
+            {closeBySaved === false && <Text testID="close-by-error">{t('vendurepos.settings_register.close_by_error')}</Text>}
+            <Label nativeID="opening-float-label">{t('vendurepos.settings_register.opening_float')}</Label>
             <Input><InputField testID="opening-float" keyboardType="decimal-pad" placeholder={formatOpeningFloat(10000, digits)} value={openingFloatText} onChangeText={setOpeningFloatText}
-              accessibilityLabel="Opening float" accessibilityLabelledBy="opening-float-label" /></Input>
-            <Text>Open register starts from this amount and offers it as a chip. Each device keeps its own. Leave empty for none.</Text>
+              accessibilityLabel={t('vendurepos.settings_register.opening_float')} accessibilityLabelledBy="opening-float-label" /></Input>
+            <Text>{t('vendurepos.settings_register.opening_float_help')}</Text>
             <Button testID="opening-float-save" onPress={() => {
               const result = parseOpeningFloat(openingFloatText, digits);
               if (result.ok) {
@@ -222,9 +222,9 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
                 setOpeningFloatText(formatOpeningFloat(result.minor, digits));
               }
               setOpeningFloatSaved(result.ok);
-            }}><Text>Save</Text></Button>
-            {openingFloatSaved === true && <Text testID="opening-float-saved">Saved.</Text>}
-            {openingFloatSaved === false && <Text testID="opening-float-error">Enter an amount such as 100.00, or leave it empty.</Text>}
+            }}><Text>{t('vendurepos.settings_common.save')}</Text></Button>
+            {openingFloatSaved === true && <Text testID="opening-float-saved">{t('vendurepos.settings_common.saved')}</Text>}
+            {openingFloatSaved === false && <Text testID="opening-float-error">{t('vendurepos.settings_register.opening_float_error')}</Text>}
           </VStack>
         </CardContent>
       </Card>
@@ -247,8 +247,8 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
               const result = parseQuickDiscounts(quickText);
               if (result.ok) { saveQuickDiscounts(result.values); setQuickText(formatQuickDiscounts(result.values)); }
               setQuickSaved(result.ok);
-            }}><Text>Save</Text></Button>
-            {quickSaved === true && <Text testID="quick-discounts-saved">Saved.</Text>}
+            }}><Text>{t('vendurepos.settings_common.save')}</Text></Button>
+            {quickSaved === true && <Text testID="quick-discounts-saved">{t('vendurepos.settings_common.saved')}</Text>}
             {quickSaved === false && <Text testID="quick-discounts-error">{t('vendurepos.settings_general.quick_discounts_error')}</Text>}
           </VStack>
         </CardContent>

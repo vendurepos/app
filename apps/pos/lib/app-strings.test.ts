@@ -8,6 +8,9 @@ const SOURCES = {
   'vendurepos.sign_in_error.': './sign-in.ts',
   'vendurepos.settings_language.': './language-settings.tsx',
   'vendurepos.settings_general.': '../components/settings-panel.tsx',
+  'vendurepos.settings_sections.': './settings-sections.ts',
+  'vendurepos.settings_register.': '../components/settings-panel.tsx',
+  'vendurepos.settings_common.': '../components/settings-panel.tsx',
 } as const;
 
 it('every app key sits under vendurepos. and has non-empty English', () => {
