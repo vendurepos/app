@@ -89,6 +89,14 @@ export type TallySalesReportV5 = Omit<TallySalesReportV4, 'version'> & {
   // row is the sum of its products' rows. salesMinor descending, then name, then facetValueId, code-unit ascending.
   brands: Array<{ facetValueId: string; name: string; quantity: number; salesMinor: number }>;
 };
+/** GET /tally/v1/reports/sales/v6: v5's report plus the range's placed orders that are not POS sales (vendurepos/app#641). */
+export type TallySalesReportV6 = Omit<TallySalesReportV5, 'version'> & {
+  version: 6;
+  // The channel's orders with no tallyClientOrderId, placed in [from, to), not Cancelled, in its default currency (storefront
+  // and placed draft orders), on orders.salesMinor's per-order total, refunds not netted; in no other figure of the report.
+  // null when the query names registerId or cashierId, since an online order has neither.
+  online: { orderCount: number; salesMinor: number } | null;
+};
 // Vendure has no brand field, so a store labels brands with a facet of this code; the app's till side reads the same code.
 const BRAND_FACET_CODE = 'brand';
 // loadV2's sold variants: every sold variant of the counted orders, unsliced, on the products' line basis.
@@ -406,6 +414,27 @@ export class ReportService {
       .sort((a, b) => b.salesMinor - a.salesMinor || Number(a.cashierId === null) - Number(b.cashierId === null)
         || ascending(a.cashierId ?? '', b.cashierId ?? ''));
     return { ...report, version: 5, cashiers, brands: await this.brands(ctx, sold) };
+  }
+
+  /** GET /tally/v1/reports/sales/v6: v5's report unchanged, plus the range's placed orders that are not POS sales. */
+  async salesV6(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV6> {
+    const report = await this.salesV5(ctx, query);
+    if (query.registerId !== undefined || query.cashierId !== undefined) return { ...report, version: 6, online: null };
+    // loadV2's per-order total; the channel join matches one row per order, so COUNT and SUM never double one.
+    const [row] = await this.connection.getRepository(ctx, Order).createQueryBuilder('o')
+      .select('COUNT(o.id)', 'count')
+      .addSelect('COALESCE(SUM(o.subTotalWithTax + o.shippingWithTax), 0)', 'sales')
+      .innerJoin('o.channels', 'channel')
+      .where('channel.id = :channelId', { channelId: ctx.channelId })
+      .andWhere('o.customFields.tallyClientOrderId IS NULL')
+      .andWhere('o.orderPlacedAt IS NOT NULL')
+      .andWhere('o.state != :cancelled', { cancelled: 'Cancelled' })
+      .andWhere('o.currencyCode = :currency', { currency: ctx.channel.defaultCurrencyCode })
+      // orderPlacedAt is timestamp without time zone holding the Node process's wall time, as tallySaleAt (SALE_AT).
+      .andWhere('(o.orderPlacedAt AT TIME ZONE :writerZone) >= CAST(:from AS timestamptz)', { writerZone: this.writerZone, from: query.from })
+      .andWhere('(o.orderPlacedAt AT TIME ZONE :writerZone) < CAST(:to AS timestamptz)', { to: query.to })
+      .getRawMany<{ count: string; sales: string | null }>();
+    return { ...report, version: 6, online: { orderCount: minor(row?.count), salesMinor: minor(row?.sales) } };
   }
 
   /** Returns the inferred walk and the keyed walk's changes for the candidate refunds on this side. */

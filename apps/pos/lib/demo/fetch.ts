@@ -81,8 +81,8 @@ export const DEMO_COLLECTION_IMAGE_REMOVED_KEY = 'vendurepos.demo.collection_ima
 // e2e only: the Gifts collection (cat5) answers as private (CHECKLIST 1.5c).
 export const DEMO_PRIVATE_COLLECTION_KEY = 'vendurepos.demo.private_collection';
 export const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
-// The plugin's v5 sales report route (reports.controller.ts).
-const SALES_REPORT_PATH = '/tally/v1/reports/sales/v5';
+// The plugin's v6 sales report route (reports.controller.ts).
+const SALES_REPORT_PATH = '/tally/v1/reports/sales/v6';
 const SALES_REPORT_V4_PATH = '/tally/v1/reports/sales/v4';
 // Vendure's Admin GraphQL route.
 const ADMIN_PATH = '/admin-api';
@@ -206,7 +206,7 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
       const report = store.salesReport({ from, to, timezone: search.get('timezone') ?? 'UTC',
         registerId: search.get('registerId') ?? undefined, cashierId: search.get('cashierId') ?? undefined });
       if (!reportV4) return reply(report);
-      const { cashiers: _cashiers, brands: _brands, ...rest } = report;
+      const { cashiers: _cashiers, brands: _brands, online: _online, ...rest } = report;
       return reply({ ...rest, version: 4 } satisfies SalesReportV4);
     }
     if (route !== ADMIN_PATH) return reply({ statusCode: NOT_FOUND, message: `Cannot ${request.method} ${route}`, error: 'Not Found' }, undefined, NOT_FOUND);

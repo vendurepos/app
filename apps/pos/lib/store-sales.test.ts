@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SalesFigures } from '@tallyui/pos';
-import type { SalesReportOutcome, SalesReportV2, SalesReportV4, SalesReportV5 } from './sales-report';
+import type { SalesReportOutcome, SalesReportV2, SalesReportV4, SalesReportV5, SalesReportV6 } from './sales-report';
 import { NO_MARGIN, reportsView, shownStore, storeAnswer, storeHourly, storeSalesFigures, type Spread, type StoreSales } from './store-sales';
 
 const DAY = { from: '2026-11-20', to: '2026-11-20' };
@@ -73,6 +73,37 @@ describe('storeSalesFigures', () => {
     expect(storeSalesFigures(report, null, DAY, BEFORE).whereSold.channel).toEqual([{ key: 'store', amountMinor: 0, orders: 3, share: 0 }]);
     report.orders.count = 0;
     expect(storeSalesFigures(report, null, DAY, BEFORE).whereSold.channel).toEqual([]);
+  });
+
+  // A v6 answer: POS gross 1000 over 2 orders, and 2 online orders of 3000.
+  const V6: SalesReportV6 = {
+    ...REPORT, version: 6, orders: { ...REPORT.orders, count: 2, salesMinor: 1000, medianMinor: 0, largestMinor: null }, categories: [],
+    cashRounding: { salesMinor: 0, orderCount: 0, unexplainedOrderCount: 0, refundedMinor: 0, refundCount: 0, netMinor: 0 },
+    cashiers: [], brands: [], online: { orderCount: 2, salesMinor: 3000 },
+  };
+
+  it('a v6 report adds an Online row after In store, with shares of the card\'s own total', () => {
+    const figures = storeSalesFigures(V6, null, DAY, BEFORE);
+    expect(figures.whereSold.channel).toEqual([
+      { key: 'store', amountMinor: 1000, orders: 2, share: 0.25 },
+      { key: 'online', amountMinor: 3000, orders: 2, share: 0.75 },
+    ]);
+    expect(figures.totals).toMatchObject({ grossMinor: 1000, orderCount: 2 });
+  });
+
+  it('no Online row when v6 says online is null', () => {
+    expect(storeSalesFigures({ ...V6, online: null }, null, DAY, BEFORE).whereSold.channel)
+      .toEqual([{ key: 'store', amountMinor: 1000, orders: 2, share: 1 }]);
+  });
+
+  it('no Online row when v6 counts no online orders', () => {
+    expect(storeSalesFigures({ ...V6, online: { orderCount: 0, salesMinor: 0 } }, null, DAY, BEFORE).whereSold.channel)
+      .toEqual([{ key: 'store', amountMinor: 1000, orders: 2, share: 1 }]);
+  });
+
+  it('a period with online orders and no POS sale shows only the Online row', () => {
+    const report: SalesReportV6 = { ...V6, orders: { ...V6.orders, count: 0, salesMinor: 0 } };
+    expect(storeSalesFigures(report, null, DAY, BEFORE).whereSold.channel).toEqual([{ key: 'online', amountMinor: 3000, orders: 2, share: 1 }]);
   });
 
   it('takes the tax headline from the sum of tax rows, not orders.taxMinor', () => {
