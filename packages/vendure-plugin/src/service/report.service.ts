@@ -420,9 +420,11 @@ export class ReportService {
   async salesV6(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV6> {
     const report = await this.salesV5(ctx, query);
     if (query.registerId !== undefined || query.cashierId !== undefined) return { ...report, version: 6, online: null };
-    const isDefault = idsAreEqual(ctx.channelId, (await this.channels.getDefaultChannel(ctx)).id);
+    // A seller channel's seller is not the default channel's seller; a channel with no seller is none.
+    const defaultSellerId = (await this.channels.getDefaultChannel(ctx)).sellerId;
+    const isSellerChannel = ctx.channel.sellerId != null && !idsAreEqual(ctx.channel.sellerId, defaultSellerId);
     // loadV2's per-order total. The channel join matches one row per counted order (one channel id) and the agg join at most
-    // one (by id); the seller-order check is an EXISTS, never a join, so COUNT and SUM never double an order.
+    // one (by id), so COUNT and SUM never double an order.
     const [row] = await this.connection.getRepository(ctx, Order).createQueryBuilder('o')
       .select('COUNT(o.id)', 'count')
       .addSelect('COALESCE(SUM(o.subTotalWithTax + o.shippingWithTax), 0)', 'sales')
@@ -435,12 +437,13 @@ export class ReportService {
       // orderPlacedAt is timestamp without time zone holding the Node process's wall time, as tallySaleAt (SALE_AT).
       .andWhere('(o.orderPlacedAt AT TIME ZONE :writerZone) >= CAST(:from AS timestamptz)', { writerZone: this.writerZone, from: query.from })
       .andWhere('(o.orderPlacedAt AT TIME ZONE :writerZone) < CAST(:to AS timestamptz)', { to: query.to })
-      // vendurepos/app#784: the default channel counts the Aggregate, never a Seller order; another channel counts its own Seller
-      // order of a checkout, else the Aggregate. A cancelled Aggregate's seller orders count nowhere (Vendure leaves them open).
+      // vendurepos/app#784, #789: a seller never sees another seller's takings in its Online figure. The default channel, and any
+      // channel that shares its seller, counts Regular and Aggregate orders, never a Seller order. A seller channel counts Regular
+      // orders and its own Seller orders, never an Aggregate. A cancelled Aggregate's seller orders count nowhere (Vendure leaves
+      // them open).
       .leftJoin(Order, 'agg', 'agg.id = o.aggregateOrderId')
-      .andWhere(qb => isDefault ? 'o.type != :seller' : `(o.type = :regular OR (o.type = :aggregate AND NOT EXISTS ${qb.subQuery()
-        .select('1').from(Order, 's').innerJoin('s.channels', 'sc').where('s.aggregateOrderId = o.id').andWhere('sc.id = :channelId')
-        .getQuery()}) OR (o.type = :seller AND agg.state != :cancelled))`, { regular: 'Regular', aggregate: 'Aggregate', seller: 'Seller' })
+      .andWhere(isSellerChannel ? '(o.type = :regular OR (o.type = :seller AND agg.state != :cancelled))' : 'o.type != :seller',
+        { regular: 'Regular', seller: 'Seller' })
       .getRawMany<{ count: string; sales: string | null }>();
     return { ...report, version: 6, online: { orderCount: minor(row?.count), salesMinor: minor(row?.sales) } };
   }
