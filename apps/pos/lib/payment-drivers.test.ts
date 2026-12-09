@@ -126,6 +126,9 @@ it.each([
   ['U1: a PaymentIntent Stripe already cancelled', 200, { paymentIntentId: 'pi_7', state: 'cancelled' }, { ok: true }],
   ['U2: a captured PaymentIntent', 409, { code: 'already_captured', message: 'taken', paymentIntentId: 'pi_7' }, { ok: false, reason: 'already_captured' }],
   ['U3: a PaymentIntent a sale recorded', 409, { code: 'payment_recorded', message: 'recorded', paymentIntentId: 'pi_7' }, { ok: false, reason: 'payment_recorded' }],
+  // The plugin answers 404 for a PaymentIntent with no record (terminal.service.ts refusal(404, 'unknown_payment')).
+  ['U5: a PaymentIntent the store has no record of', 404, { code: 'unknown_payment', message: 'no record', paymentIntentId: 'pi_7' }, { ok: false, reason: 'unknown_payment' }],
+  ['U6: a cancel the provider declined', 200, { paymentIntentId: 'pi_7', state: 'declined' }, { ok: false, reason: 'declined' }],
 ])('%s: Void from a fresh driver after a reload gives the store’s cancel answer', async (_name, status, body, expected) => {
   terminalLegStore({ url: baseUrl }).save('leg-7', { methodId: 'stripe-terminal', readerId: 'tmr_X' });
   const driver = driverForMethod(drivers([], terminalLegStore({ url: baseUrl })), method)!;

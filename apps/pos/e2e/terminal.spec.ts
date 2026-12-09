@@ -138,6 +138,15 @@ async function reopenedHold(page: Page) {
   await expect(heldVoid).toBeVisible({ timeout });
   return { orderId, total, pi, leg, heldVoid, panel };
 }
+/** 9.7b: an in-sale held card leg, as in c10: every terminal call fails until the ledger offers the held leg's Void. */
+async function heldLeg(page: Page) {
+  const total = await sale(page), { pi, leg } = await collect(page);
+  const heldVoid = page.getByTestId(`tender-leg-${leg}-held-void`);
+  await page.route('**/tally/v1/terminal/**', route => route.abort());
+  await expect(heldVoid).toBeVisible({ timeout });
+  await page.unroute('**/tally/v1/terminal/**');
+  return { total, pi, leg, heldVoid };
+}
 const printCount = (page: Page) => page.evaluate(() => window.printCalls);
 async function expectNoPrint(page: Page) {
   const print = page.getByTestId('receipt-print');
@@ -424,6 +433,89 @@ describe('live Stripe Terminal at the till', () => {
       // Refund only a captured intent, and never let a cleanup error hide the body's own failure.
       try {
         if ((await intent(pi)).status === 'succeeded') await stripe('POST', '/refunds', { payment_intent: pi });
+      } catch (error) {
+        if (passed) throw error;
+      }
+    }
+  });
+
+  test('c13 a held leg whose cancel the store has no record of offers Release payment, which confirms, names the intent and voids only at the till (9.7b)', async ({ page }) => {
+    const { total, pi, leg, heldVoid } = await heldLeg(page);
+    const status = page.getByTestId(`tender-leg-${leg}-status`), release = page.getByTestId(`tender-leg-${leg}-release`);
+    const dialog = page.getByTestId('tender-leg-release-dialog');
+    let cancels = 0, passed = false;
+    try {
+      // The plugin's answer for a PaymentIntent it has no record of (terminal.service.ts refusal(404, 'unknown_payment')), as U5.
+      await page.route('**/tally/v1/terminal/cancel', route => {
+        cancels += 1;
+        return route.fulfill({ status: 404, json: { code: 'unknown_payment', message: 'no record', paymentIntentId: pi } });
+      });
+      await heldVoid.click();
+      await expect(page.getByTestId(`tender-leg-${leg}-held-error`)).toHaveText('Check this card payment before you void it or take payment again. If the customer was charged, refund it with the card provider.', { timeout });
+      await expect(status).not.toHaveText('Cancelled');
+      expect((await intent(pi)).status).toBe('requires_capture');
+      expect(cancels).toBe(1);
+
+      await expect(release).toBeVisible();
+      await release.click();
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText('Release this card payment?');
+      await expect(dialog).toContainText(pi);
+      await page.getByTestId('tender-ledger').screenshot({ path: test.info().outputPath('09-7b-release-payment-vendurepos.png') });
+      await page.getByTestId('tender-leg-release-dialog-cancel').click();
+      await expect(dialog).toBeHidden();
+      await expect(release).toBeVisible();
+      await expect(status).not.toHaveText('Cancelled');
+
+      await release.click();
+      await page.getByTestId('tender-leg-release-dialog-confirm').click();
+      await expect(status).toHaveText('Cancelled');
+      await expect(page.getByTestId('tender-take')).toBeEnabled();
+      expect(cancels).toBe(1);
+      await page.getByTestId('tender-method-cash').click();
+      await takePayment(page);
+      const payload = await complete(page);
+      expect(payload.payments).toMatchObject([{ method: 'cash', amountMinor: minor(total) }]);
+      expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
+      passed = true;
+    } finally {
+      // The release left the hold in Stripe: cancel it, and never let a cleanup error hide the body's own failure.
+      try {
+        await page.unroute('**/tally/v1/terminal/cancel');
+        if ((await intent(pi)).status === 'requires_capture') await stripe('POST', `/payment_intents/${pi}/cancel`);
+      } catch (error) {
+        if (passed) throw error;
+      }
+    }
+  });
+
+  test('c14 a held leg whose cancel is declined keeps the hold with no Release payment; a real cancel then voids it (9.7b)', async ({ page }) => {
+    const { total, pi, leg, heldVoid } = await heldLeg(page);
+    const status = page.getByTestId(`tender-leg-${leg}-status`);
+    let passed = false;
+    try {
+      await page.route('**/tally/v1/terminal/cancel', route => route.fulfill({ status: 200, json: { paymentIntentId: pi, state: 'declined' } }));
+      await heldVoid.click();
+      await expect(page.getByTestId(`tender-leg-${leg}-held-error`)).toHaveText("The reader couldn't void it: declined", { timeout });
+      await expect(page.getByTestId(`tender-leg-${leg}-release`)).toHaveCount(0);
+      await expect(status).not.toHaveText('Cancelled');
+      expect((await intent(pi)).status).toBe('requires_capture');
+
+      await page.unroute('**/tally/v1/terminal/cancel');
+      await heldVoid.click();
+      await expect(status).toHaveText('Cancelled', { timeout });
+      expect((await intent(pi)).status).toBe('canceled');
+      await page.getByTestId('tender-method-cash').click();
+      await takePayment(page);
+      const payload = await complete(page);
+      expect(payload.payments).toMatchObject([{ method: 'cash', amountMinor: minor(total) }]);
+      expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
+      passed = true;
+    } finally {
+      // Cancel a hold the declined path left behind, and never let a cleanup error hide the body's own failure.
+      try {
+        await page.unroute('**/tally/v1/terminal/cancel');
+        if ((await intent(pi)).status === 'requires_capture') await stripe('POST', `/payment_intents/${pi}/cancel`);
       } catch (error) {
         if (passed) throw error;
       }
