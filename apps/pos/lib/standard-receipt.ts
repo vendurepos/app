@@ -6,9 +6,10 @@ export function standardReceiptHtml(receipt: ReceiptData): string {
   return renderLogiclessTemplate(DEFAULT_RECEIPT_HTML_TEMPLATE, receiptTemplateData(receipt));
 }
 
-/** The live receipt's Order row (ReceiptConfig.orderNumber): the store's order code once known, else the screen's short reference, never the full local id. */
+/** The live receipt's Order row (ReceiptConfig.orderNumber): the store's order code once known (a blank or whitespace-only code counts as unknown,
+ *  since TallyUI trims it to empty and prints the full local id), else the screen's short reference, never the full local id. */
 export function liveReceiptOrderNumber(code: string | null, posOrder: { id: string; serverRefs?: { displayId?: string } }): string {
-  return code ?? orderReference(posOrder);
+  return code?.trim() || orderReference(posOrder);
 }
 
 /** Prints standardReceiptHtml(receipt) through the print dialog from TallyUI's print frame. Never rejects and never logs (the job holds the receipt). */

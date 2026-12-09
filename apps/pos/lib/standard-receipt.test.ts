@@ -78,11 +78,11 @@ it('resolves when the transport throws as it is called', async () => {
 /** The Order row's value: the template prints `<tr><td>Order</td><td …>{{order.number}}</td></tr>`. */
 const orderRow = (html: string) => /<tr><td>Order<\/td><td[^>]*>([^<]*)<\/td><\/tr>/.exec(html)?.[1];
 
-/** A live sale of one EUR 8.00 mug at 19 %, paid in full by `method`, as the till's builder snapshots it. */
-function liveSale(method: string) {
+/** A live sale of one EUR 8.00 mug at 19 %, paid in full by `method` (with the listed code in `methodId` for a till leg), as the till's builder snapshots it. */
+function liveSale(method: string, methodId?: string) {
   const builder = createOrderBuilder({ currency: 'EUR', taxContext: { getTaxRatePpm: () => 190_000, pricesIncludeTax: false } });
   builder.addLine({ productId: 'mug', name: 'Tally Fixture Mug', sku: 'TALLY-MUG', unitPrice: { amount: 800, currency: 'EUR', taxInclusive: false }, quantity: 1 });
-  builder.addPayment({ method, amountMinor: builder.getSnapshot().totalMinor });
+  builder.addPayment({ method, ...(methodId !== undefined ? { methodId } : {}), amountMinor: builder.getSnapshot().totalMinor });
   return builder.getSnapshot();
 }
 
@@ -95,6 +95,12 @@ it('G1: the live Order row is the store code when known, else the screen\'s shor
   expect(liveReceiptOrderNumber(null, numbered)).toBe('89abcdef · #42');
 });
 
+it('G1: a whitespace-only store code counts as unknown: the Order row is the short reference', () => {
+  const posOrder = { id: 'local-0123456789abcdef' };
+  expect(liveReceiptOrderNumber('  ', posOrder)).toBe('89abcdef');
+  expect(liveReceiptOrderNumber('', posOrder)).toBe('89abcdef');
+});
+
 it('G1: the Standard paper prints the store code in the Order row, not the local order id', () => {
   const order = liveSale('cash');
   const posOrder = { id: order.id, payments: [] };
@@ -105,12 +111,24 @@ it('G1: the Standard paper prints the store code in the Order row, not the local
   expect(order.id.length).toBeGreaterThan(8);
 });
 
-it("G2: the live Standard paper names a listed card method by its title, not its id", () => {
+it("G2: TallyUI's rule for a payment whose method is itself a listed code (not a till leg): the paper prints its title, not its id", () => {
   const methods = [{ id: 'card-sumup', title: 'SumUp card', kind: 'card' }] as unknown as PaymentMethodDescriptor[];
   const html = standardReceiptHtml(buildReceiptData(liveSale('card-sumup'), { storeName: 'S', paymentMethods: methods }, { payments: [] }));
   expect(html).toContain('>SumUp card<');
   expect(html).not.toContain('card-sumup');
   expect(html).not.toContain('Card sumup');
+});
+
+it("G2: a real till leg (cash or external, the listed code in methodId) prints TallyUI's own label, never the listed title", () => {
+  const methods = [{ id: 'voucher', title: 'Gift voucher' }, { id: 'cash', title: 'Till cash' }] as unknown as PaymentMethodDescriptor[];
+  const voucher = standardReceiptHtml(buildReceiptData(liveSale('external', 'voucher'), { storeName: 'S', paymentMethods: methods }, { payments: [] }));
+  expect(voucher).toContain('>Card terminal<');
+  expect(voucher).not.toContain('Gift voucher');
+  expect(voucher).not.toContain('>voucher<');
+  expect(voucher).not.toContain('>Voucher<');
+  const cash = standardReceiptHtml(buildReceiptData(liveSale('cash', 'cash'), { storeName: 'S', paymentMethods: methods }, { payments: [] }));
+  expect(cash).toContain('>Cash<');
+  expect(cash).not.toContain('Till cash');
 });
 
 it('G3: two charged tax rates print a Total tax row above both rate rows; one rate equal to the tax prints none', () => {
@@ -121,6 +139,8 @@ it('G3: two charged tax rates print a Total tax row above both rate rows; one ra
   const total = html.indexOf('>Total tax<');
   expect(total).toBeGreaterThan(-1);
   expect(html).toContain(data.taxTotal!.amount);
+  expect(data.taxTotal!.amount).toBe('€2.15');
+  expect(html).toContain('>€2.15<');
   for (const rate of data.taxes) expect(html.indexOf(`>${rate.label}<`)).toBeGreaterThan(total);
   const oneRate = { ...receipt, totals: { taxInclusive: false, subtotalMinor: 800, discountMinor: 0, totalMinor: 952, taxMinor: 152,
     taxLines: [{ label: 'Standard DE', ratePpm: 190_000, amountMinor: 152 }] } } satisfies ReceiptData;

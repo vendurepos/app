@@ -215,12 +215,23 @@ describe('storedReceiptData', () => {
     expect(html).not.toContain('tally-pos');
   });
 
-  it("G2: a till order's tenders take the listed title, and cash keeps TallyUI's own label", () => {
+  it("G2: withMethodTitle titles a tallyPayments method that is itself a listed code (a shape the till never records), and cash keeps TallyUI's own label", () => {
     const tallyPayments = JSON.stringify([{ method: 'cash', amountMinor: 404 }, { method: 'online-card', amountMinor: 1500 }]);
     const receipt = storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: methods });
     expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 404 }, { method: 'online-card', amountMinor: 1500, methodTitle: 'Mollie card' }]);
     const html = standardReceiptHtml(receipt);
     expect(html).toContain('>Cash<');
     expect(html).not.toContain('Till cash');
+  });
+
+  it("G2: a till order's real external leg (the listed code in methodId) has no methodTitle and prints Card terminal", () => {
+    const voucherMethods = [{ id: 'voucher', title: 'Gift voucher' }] as unknown as PaymentMethodDescriptor[];
+    const tallyPayments = JSON.stringify([{ method: 'external', methodId: 'voucher', amountMinor: 1904 }]);
+    const receipt = storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: voucherMethods });
+    expect(receipt.payments).toHaveLength(1);
+    expect(receipt.payments[0]).not.toHaveProperty('methodTitle');
+    const html = standardReceiptHtml(receipt);
+    expect(html).toContain('>Card terminal<');
+    expect(html).not.toContain('Gift voucher');
   });
 });

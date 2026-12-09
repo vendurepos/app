@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, receiptTemplateData, type PrinterProfile, type ReceiptData } from '@tallyui/pos';
+import { buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, receiptTemplateData, type PrinterProfile, type ReceiptData } from '@tallyui/pos';
 import { directPrinter, printedOn, printFailed, printFailedAfterClose, printReceiptTo, printTestTo, thermalReceiptBytes } from './receipt-printer';
 
 // TEST-NET-1: never a real printer. The sinks read globalThis.fetch per request, so a stubbed fetch catches every job.
@@ -95,6 +95,17 @@ it('pulses the drawer only when the printer opens it after a receipt', () => {
   const pulse = [0x1b, 0x70];
   expect(hasCommand(thermalReceiptBytes({ ...epson, autoOpenDrawer: true }, receipt), pulse)).toBe(true);
   expect(hasCommand(thermalReceiptBytes(epson, receipt), pulse)).toBe(false);
+});
+
+it("prints the receipt's Order row on thermal paper: the store code the dialog's receipt carries, not the full local order id", () => {
+  // The same ReceiptData the dialog prints (buildReceiptData with ReceiptConfig.orderNumber, as the live sale passes it).
+  const builder = createOrderBuilder({ currency: 'EUR', taxContext: { getTaxRatePpm: () => 190_000, pricesIncludeTax: false } });
+  builder.addLine({ productId: 'mug', name: 'Tally Fixture Mug', sku: 'TALLY-MUG', unitPrice: { amount: 800, currency: 'EUR', taxInclusive: false }, quantity: 1 });
+  builder.addPayment({ method: 'cash', amountMinor: builder.getSnapshot().totalMinor });
+  const order = builder.getSnapshot();
+  const bytes = Buffer.from(thermalReceiptBytes(epson, buildReceiptData(order, { storeName: 'S', orderNumber: 'DEMO-12' }, { payments: [] })));
+  expect(bytes.includes(Buffer.from('DEMO-12', 'latin1'))).toBe(true);
+  expect(bytes.includes(Buffer.from(order.id, 'latin1'))).toBe(false);
 });
 
 it('says it cannot print, once, when the printer does not answer', async () => {

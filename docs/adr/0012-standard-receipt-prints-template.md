@@ -38,8 +38,12 @@ Why: the printed page must not depend on print CSS or on what covers the till, a
 - The address and register rows print only when the app passes `storeAddress` and `registerName`. Today it passes neither, so neither prints, as on the old paper.
 - Where 6.20.0's body printed less than the screen did, TallyUI fixed it (Decision point 3, desk 2026-12-09; the list is in app#793), and the paper is on 6.21.0:
   - **Order row (G1).** The live receipt passes `orderNumber` from `liveReceiptOrderNumber` (`lib/standard-receipt.ts`): the store's order code once the store has numbered the sale, else the screen's short reference (`orderReference`), never the full local id. A reprint prints the stored order's code as before.
-  - **Tender labels (G2).** A tender whose method is a listed payment method prints that method's title, on the live receipt and on the reprint (`storedReceiptData`); cash and external keep "Cash" and "Card terminal", and an unlisted id-shaped method is humanised ("tally-pos" prints "Tally pos").
+  - **Tender labels (G2).** A tender prints a listed method's title only when its payment method is that listed code, which in practice is a reprinted non-till order (`storedReceiptData`).
+    - Every till leg is `cash` or `external` with the listed code in `methodId`, and TallyUI labels it "Cash" or "Card terminal", on the live receipt and on the reprint. A voucher tile therefore prints "Card terminal".
+    - An unlisted id-shaped method is humanised ("tally-pos" prints "Tally pos").
+    - Whether a till leg should print its listed title is TallyUI's to decide (as in G5).
   - **Tax total (G3).** A "Total tax" row ("incl. Tax" on inclusive prices) prints above the rate rows, which are indented, when the charged rate rows alone do not show the tax; one charged rate equal to the tax prints as before.
   - **Document mode (G4).** The print frame renders in standards mode, as the preview does, so its table cells take the same font size.
+- Direct thermal paper prints the same receipt object, so on 6.21.0 its Order row also prints the store code or the short reference, and a reprinted non-till tender prints the listed title or the humanised id rather than the raw code.
 - Native has no receipt print path today: Print receipt is drawn only on the web. The template transport is web-only here, so nothing on native changes.
 - Tests that recorded `window.print()` for receipts read TallyUI's print frame (`#tallyui-print-frame`) instead.
