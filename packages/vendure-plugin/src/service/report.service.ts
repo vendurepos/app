@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Collection, FacetValue, Order, OrderLine, Payment, ProductVariant, RefundLine, RequestContext, ShippingLine, Surcharge, TransactionalConnection, translateEntity } from '@vendure/core';
+import { ChannelService, Collection, FacetValue, idsAreEqual, Order, OrderLine, Payment, ProductVariant, RefundLine, RequestContext, ShippingLine, Surcharge, TransactionalConnection, translateEntity } from '@vendure/core';
 import type { ID } from '@vendure/core';
 import { In } from 'typeorm';
 import type { SelectQueryBuilder } from 'typeorm';
@@ -204,7 +204,7 @@ export class ReportService {
   private readonly writerZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   private readonly rawPage = RAW_PAGE;
 
-  constructor(private connection: TransactionalConnection, private ids: OrderCreateService) {}
+  constructor(private connection: TransactionalConnection, private ids: OrderCreateService, private channels: ChannelService) {}
 
   async sales(ctx: RequestContext, query: SalesQuery): Promise<TallySalesReport> {
     const params = { timezone: query.timezone };
@@ -420,8 +420,9 @@ export class ReportService {
   async salesV6(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV6> {
     const report = await this.salesV5(ctx, query);
     if (query.registerId !== undefined || query.cashierId !== undefined) return { ...report, version: 6, online: null };
-    // loadV2's per-order total; the channel join matches one row per order, and the aggregate and aggChannel joins at most one
-    // each (one aggregate order; one channel id), so COUNT and SUM never double one.
+    const isDefault = idsAreEqual(ctx.channelId, (await this.channels.getDefaultChannel(ctx)).id);
+    // loadV2's per-order total. The channel join matches one row per counted order (one channel id) and the agg join at most
+    // one (by id); the seller-order check is an EXISTS, never a join, so COUNT and SUM never double an order.
     const [row] = await this.connection.getRepository(ctx, Order).createQueryBuilder('o')
       .select('COUNT(o.id)', 'count')
       .addSelect('COALESCE(SUM(o.subTotalWithTax + o.shippingWithTax), 0)', 'sales')
@@ -434,12 +435,12 @@ export class ReportService {
       // orderPlacedAt is timestamp without time zone holding the Node process's wall time, as tallySaleAt (SALE_AT).
       .andWhere('(o.orderPlacedAt AT TIME ZONE :writerZone) >= CAST(:from AS timestamptz)', { writerZone: this.writerZone, from: query.from })
       .andWhere('(o.orderPlacedAt AT TIME ZONE :writerZone) < CAST(:to AS timestamptz)', { to: query.to })
-      // vendurepos/app#784: a checkout split across sellers counts once per channel. A Seller order counts only where its
-      // Aggregate is not in the channel (a seller channel), and never once the Aggregate is cancelled (Vendure does not cancel
-      // the seller orders with it). Regular and Aggregate orders have no aggregateOrderId.
+      // vendurepos/app#784: the default channel counts the Aggregate, never a Seller order; another channel counts its own Seller
+      // order of a checkout, else the Aggregate. A cancelled Aggregate's seller orders count nowhere (Vendure leaves them open).
       .leftJoin(Order, 'agg', 'agg.id = o.aggregateOrderId')
-      .leftJoin('agg.channels', 'aggChannel', 'aggChannel.id = :channelId')
-      .andWhere('(o.aggregateOrderId IS NULL OR (agg.state != :cancelled AND aggChannel.id IS NULL))')
+      .andWhere(qb => isDefault ? 'o.type != :seller' : `(o.type = :regular OR (o.type = :aggregate AND NOT EXISTS ${qb.subQuery()
+        .select('1').from(Order, 's').innerJoin('s.channels', 'sc').where('s.aggregateOrderId = o.id').andWhere('sc.id = :channelId')
+        .getQuery()}) OR (o.type = :seller AND agg.state != :cancelled))`, { regular: 'Regular', aggregate: 'Aggregate', seller: 'Seller' })
       .getRawMany<{ count: string; sales: string | null }>();
     return { ...report, version: 6, online: { orderCount: minor(row?.count), salesMinor: minor(row?.sales) } };
   }
