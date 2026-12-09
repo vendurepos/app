@@ -420,9 +420,10 @@ export class ReportService {
   async salesV6(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV6> {
     const report = await this.salesV5(ctx, query);
     if (query.registerId !== undefined || query.cashierId !== undefined) return { ...report, version: 6, online: null };
-    // A seller channel's seller is not the default channel's seller; a channel with no seller is none.
-    const defaultSellerId = (await this.channels.getDefaultChannel(ctx)).sellerId;
-    const isSellerChannel = ctx.channel.sellerId != null && !idsAreEqual(ctx.channel.sellerId, defaultSellerId);
+    // A seller channel is any channel but the default one whose seller is not the default channel's seller, a channel with no
+    // seller included.
+    const defaultChannel = await this.channels.getDefaultChannel(ctx);
+    const isSellerChannel = !idsAreEqual(ctx.channelId, defaultChannel.id) && !idsAreEqual(ctx.channel.sellerId, defaultChannel.sellerId);
     // loadV2's per-order total. The channel join matches one row per counted order (one channel id) and the agg join at most
     // one (by id), so COUNT and SUM never double an order.
     const [row] = await this.connection.getRepository(ctx, Order).createQueryBuilder('o')

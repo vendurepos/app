@@ -49,7 +49,8 @@ const figure = (...orders: RawOrder[]) => ({ orderCount: orders.length, salesMin
  * vendurepos/app#784: two sellers' channels, seller-a selling the mug and seller-b the beans, and two storefront checkouts
  * in the default channel, each with one mug and one beans; the second checkout's aggregate is then cancelled. seller-a also
  * stocks the beans, and a third checkout of one mug and one beans is placed with seller-a's token, then a fourth of beans
- * only (vendurepos/app#789). A fifth of one mug and one beans is placed in regional, a channel of the default channel's seller.
+ * only (vendurepos/app#789). A fifth of one mug and one beans is placed in regional, a channel of the default channel's seller,
+ * and a sixth in unowned, a channel created with no seller.
  */
 describe('GET /tally/v1/reports/sales/v6 with split orders (vendurepos/app#784, #789)', () => {
   const strategy = new TestSellerStrategy();
@@ -60,9 +61,10 @@ describe('GET /tally/v1/reports/sales/v6 with split orders (vendurepos/app#784, 
   const { server, adminClient, shopClient, variantIds } = environment;
   let base: string;
   let superadmin: Record<string, string>;
-  const tokens = { 'seller-a': `seller-a-${randomUUID()}`, 'seller-b': `seller-b-${randomUUID()}`, regional: `regional-${randomUUID()}` };
+  const tokens = { 'seller-a': `seller-a-${randomUUID()}`, 'seller-b': `seller-b-${randomUUID()}`, regional: `regional-${randomUUID()}`,
+    unowned: `unowned-${randomUUID()}` };
   let range: { from: string; to: string };
-  let checkouts: [RawAggregate, RawAggregate, RawAggregate, RawAggregate, RawAggregate];
+  let checkouts: [RawAggregate, RawAggregate, RawAggregate, RawAggregate, RawAggregate, RawAggregate];
 
   beforeAll(async () => {
     await environment.init();
@@ -79,11 +81,11 @@ describe('GET /tally/v1/reports/sales/v6 with split orders (vendurepos/app#784, 
       assignProductsToChannel(input: $input) { id }
     }`), { input: { productIds, channelId, priceFactor: 1 } });
     const channelIds: Record<string, string> = {}, productIds: Record<string, string> = {};
-    async function createChannel(code: keyof typeof tokens, sellerId: string) {
+    async function createChannel(code: keyof typeof tokens, sellerId?: string) {
       const { createChannel: channel } = await adminClient.query<{ createChannel: { id: string } }>(parse(`mutation Channel($input: CreateChannelInput!) {
         createChannel(input: $input) { ... on Channel { id } ... on ErrorResult { message } }
       }`), { input: {
-        code, token: tokens[code], sellerId, defaultLanguageCode: activeChannel.defaultLanguageCode,
+        code, token: tokens[code], ...(sellerId === undefined ? {} : { sellerId }), defaultLanguageCode: activeChannel.defaultLanguageCode,
         pricesIncludeTax: activeChannel.pricesIncludeTax, defaultCurrencyCode: activeChannel.defaultCurrencyCode,
         availableCurrencyCodes: [activeChannel.defaultCurrencyCode],
         defaultTaxZoneId: activeChannel.defaultTaxZone.id, defaultShippingZoneId: activeChannel.defaultShippingZone.id,
@@ -103,15 +105,17 @@ describe('GET /tally/v1/reports/sales/v6 with split orders (vendurepos/app#784, 
       [channelIds[code], productIds[code]] = [channelId, productVariant.product.id];
       await assignProducts([productVariant.product.id], channelId);
     }
-    // seller-a also stocks the beans, and regional, a channel of the default channel's seller, sells both; each storefront
-    // needs the shipping method, the payment method and the stock location.
+    // seller-a also stocks the beans, and regional, a channel of the default channel's seller, and unowned, a channel with no
+    // seller, sell both; each storefront needs the shipping method, the payment method and the stock location.
     channelIds.regional = await createChannel('regional', activeChannel.seller.id);
+    channelIds.unowned = await createChannel('unowned');
     await assignProducts([productIds['seller-b']], channelIds['seller-a']);
     await assignProducts([productIds['seller-a'], productIds['seller-b']], channelIds.regional);
+    await assignProducts([productIds['seller-a'], productIds['seller-b']], channelIds.unowned);
     const { paymentMethods, stockLocations } = await adminClient.query<{ paymentMethods: { items: Array<{ id: string; code: string }> };
       stockLocations: { items: Array<{ id: string }> } }>(parse('query { paymentMethods { items { id code } } stockLocations { items { id } } }'));
     // One mutation per request: Vendure decodes ids by argument name across an operation, and each argument is called input.
-    for (const channelId of [channelIds['seller-a'], channelIds.regional]) {
+    for (const channelId of [channelIds['seller-a'], channelIds.regional, channelIds.unowned]) {
       for (const [field, input] of Object.entries({
         assignShippingMethodsToChannel: { channelId, shippingMethodIds: [storefront.standardShippingId] },
         assignPaymentMethodsToChannel: { channelId, paymentMethodIds: paymentMethods.items.filter(method => method.code === storefront.dummyPaymentCode).map(method => method.id) },
@@ -143,18 +147,20 @@ describe('GET /tally/v1/reports/sales/v6 with split orders (vendurepos/app#784, 
       cancelOrder(input: $input) { ... on Order { state } ... on ErrorResult { errorCode message } }
     }`), { input: { orderId: second, reason: 'test' } });
     expect(cancelOrder).toMatchObject({ state: 'Cancelled' });
-    let third: string, beansOnly: string, regional: string;
+    let third: string, beansOnly: string, regional: string, unowned: string;
     try {
       shopClient.setChannelToken(tokens['seller-a']);
       third = await checkout();
       beansOnly = await checkout(true);
       shopClient.setChannelToken(tokens.regional);
       regional = await checkout();
+      shopClient.setChannelToken(tokens.unowned);
+      unowned = await checkout();
     } finally {
       shopClient.setChannelToken(activeChannel.token);
     }
     checkouts = [await readAggregate(first), await readAggregate(second), await readAggregate(third),
-      await readAggregate(beansOnly), await readAggregate(regional)];
+      await readAggregate(beansOnly), await readAggregate(regional), await readAggregate(unowned)];
   });
   afterAll(() => server.destroy());
 
@@ -186,7 +192,7 @@ describe('GET /tally/v1/reports/sales/v6 with split orders (vendurepos/app#784, 
   }
 
   it('1. the default channel counts a split checkout once, at its aggregate, and a cancelled aggregate not at all', async () => {
-    const [placed, cancelled, sellerPlaced, beansOnly, regional] = checkouts;
+    const [placed, cancelled, sellerPlaced, beansOnly, regional, unowned] = checkouts;
     expect([placed.type, placed.state]).toEqual(['Aggregate', 'PaymentSettled']);
     const channelsOf = (aggregate: RawAggregate) =>
       aggregate.sellerOrders.map(order => `${order.type}:${order.channels.map(channel => channel.code).sort().join(',')}`).sort();
@@ -196,47 +202,59 @@ describe('GET /tally/v1/reports/sales/v6 with split orders (vendurepos/app#784, 
     expect(cancelled.sellerOrders.map(order => order.state)).not.toContain('Cancelled');
     expect(sellerPlaced.channels.map(channel => channel.code).sort()).toEqual(['__default_channel__', 'seller-a']);
     expect(channelsOf(sellerPlaced)).toEqual(channelsOf(placed));
-    expect((await v6()).online).toEqual(figure(placed, sellerPlaced, beansOnly, regional));
+    expect((await v6()).online).toEqual(figure(placed, sellerPlaced, beansOnly, regional, unowned));
   });
 
   it('2. seller channels A and B each count only their own seller order, wherever the checkout was placed', async () => {
-    const [placed, , sellerPlaced, beansOnly, regional] = checkouts;
+    const [placed, , sellerPlaced, beansOnly, regional, unowned] = checkouts;
     for (const code of ['seller-a', 'seller-b'] as const) {
       expect((await v6({ 'vendure-token': tokens[code] })).online, code)
-        .toEqual(figure(...sharesOf(code, placed, sellerPlaced, beansOnly, regional)));
+        .toEqual(figure(...sharesOf(code, placed, sellerPlaced, beansOnly, regional, unowned)));
     }
   });
 
   it("3. a two-seller checkout placed with seller-a's token counts a's share in seller-a and b's share in seller-b (vendurepos/app#789)", async () => {
-    const [placed, , sellerPlaced, beansOnly, regional] = checkouts;
+    const [placed, , sellerPlaced, beansOnly, regional, unowned] = checkouts;
     const [a, b] = [sellerOrder(sellerPlaced, 'seller-a'), sellerOrder(sellerPlaced, 'seller-b')];
     expect([codesOf(a), codesOf(b)]).toEqual([['__default_channel__', 'seller-a'], ['__default_channel__', 'seller-b']]);
     expect(total(a)).not.toBe(total(b));
     for (const [code, share] of [['seller-a', a], ['seller-b', b]] as const) {
-      // The channel's figure less its shares of the first, fourth and fifth checkouts is its share of this one.
-      expect(await added(code, ...sharesOf(code, placed, beansOnly, regional)), code).toEqual(figure(share));
+      // The channel's figure less its shares of the first, fourth, fifth and sixth checkouts is its share of this one.
+      expect(await added(code, ...sharesOf(code, placed, beansOnly, regional, unowned)), code).toEqual(figure(share));
     }
   });
 
   it("4. a beans-only checkout placed with seller-a's token counts in seller-b and default, never in seller-a", async () => {
-    const [placed, , sellerPlaced, beansOnly, regional] = checkouts;
+    const [placed, , sellerPlaced, beansOnly, regional, unowned] = checkouts;
     expect([beansOnly.type, codesOf(beansOnly), beansOnly.sellerOrders.map(codesOf)])
       .toEqual(['Aggregate', ['__default_channel__', 'seller-a'], [['__default_channel__', 'seller-b']]]);
-    const others = [placed, sellerPlaced, regional];
+    const others = [placed, sellerPlaced, regional, unowned];
     expect(await added('seller-a', ...sharesOf('seller-a', ...others))).toEqual(figure());
     expect(await added('seller-b', ...sharesOf('seller-b', ...others))).toEqual(figure(sellerOrder(beansOnly, 'seller-b')));
     expect(await added('default', ...others)).toEqual(figure(beansOnly));
   });
 
   it('5. a channel of the default seller counts a checkout placed in it at its aggregate, and each seller channel its share', async () => {
-    const [placed, , sellerPlaced, beansOnly, regional] = checkouts;
+    const [placed, , sellerPlaced, beansOnly, regional, unowned] = checkouts;
     expect([regional.type, codesOf(regional), regional.sellerOrders.map(codesOf).sort()]).toEqual(['Aggregate',
       ['__default_channel__', 'regional'], [['__default_channel__', 'seller-a'], ['__default_channel__', 'seller-b']]]);
     expect(await added('regional')).toEqual(figure(regional));
-    const others = [placed, sellerPlaced, beansOnly];
+    const others = [placed, sellerPlaced, beansOnly, unowned];
     for (const code of ['seller-a', 'seller-b'] as const) {
       expect(await added(code, ...sharesOf(code, ...others)), code).toEqual(figure(sellerOrder(regional, code)));
     }
     expect(await added('default', ...others)).toEqual(figure(regional));
+  });
+
+  it('6. a channel with no seller is a seller channel: a checkout placed in it counts there not at all, at its aggregate in default and its shares in each seller channel', async () => {
+    const [placed, , sellerPlaced, beansOnly, regional, unowned] = checkouts;
+    expect([unowned.type, codesOf(unowned), unowned.sellerOrders.map(codesOf).sort()]).toEqual(['Aggregate',
+      ['__default_channel__', 'unowned'], [['__default_channel__', 'seller-a'], ['__default_channel__', 'seller-b']]]);
+    expect(await added('unowned')).toEqual(figure());
+    const others = [placed, sellerPlaced, beansOnly, regional];
+    for (const code of ['seller-a', 'seller-b'] as const) {
+      expect(await added(code, ...sharesOf(code, ...others)), code).toEqual(figure(sellerOrder(unowned, code)));
+    }
+    expect(await added('default', ...others)).toEqual(figure(unowned));
   });
 });
