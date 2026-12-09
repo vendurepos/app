@@ -2947,6 +2947,11 @@ test('the sign-in screen links to the demo', async ({ page }) => {
   await expect(page.getByTestId('sign-in-try-demo')).toHaveText('Try the demo');
   // The worker makes this docs/v2-parity/demo-pairs/12-sign-in-vendurepos.webp.
   await page.setViewportSize({ width: 960, height: 600 });
+  // #765: at 960×600 the heading is whole at the top, and the demo link is reached by scrolling.
+  await expect(page.getByRole('heading', { level: 2, name: 'Sign in to Vendure' })).toBeInViewport({ ratio: 1 });
+  await page.getByTestId('sign-in-try-demo').scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('sign-in-try-demo')).toBeInViewport({ ratio: 1 });
+  await page.getByRole('heading', { level: 2, name: 'Sign in to Vendure' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath('12-sign-in-vendurepos.png') });
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
   await page.getByTestId('sign-in-try-demo').click();
