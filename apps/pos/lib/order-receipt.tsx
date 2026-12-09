@@ -10,6 +10,8 @@ import { STORED_NOT_PAID_NOTICE, storedOrderNotPaid } from './receipt-hold';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
+import { printStandardReceipt } from './standard-receipt';
+import { StandardReceiptPreview } from './standard-receipt-preview';
 import { storedReceiptData } from './stored-receipt';
 
 /**
@@ -47,7 +49,7 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
               </Button>
             ) : null}
             {direct.status?.failed && !notPaid ? (
-              <Button testID="order-receipt-print-dialog" variant="secondary" onPress={() => window.print()}>
+              <Button testID="order-receipt-print-dialog" variant="secondary" onPress={() => void printStandardReceipt(receipt)}>
                 <Text>Print with the dialog</Text>
               </Button>
             ) : null}
@@ -73,12 +75,9 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
       ) : null}
       <ReceiptPrintSheet open={sheetOpen && !notPaid} onOpenChange={setSheetOpen} onPrint={(target) => {
         if (notPaid) return;
-        if (target === null) window.print(); else void direct.print(receipt, target);
+        if (target === null) void printStandardReceipt(receipt); else void direct.print(receipt, target);
       }}>
-        {/* The sheet draws through the root PortalHost, outside the CurrencyProvider above. */}
-        <CurrencyProvider currencyCode={receipt.currency}>
-          <ReceiptView {...view} testID="order-receipt-preview" />
-        </CurrencyProvider>
+        <StandardReceiptPreview receipt={receipt} testID="order-receipt-preview" />
       </ReceiptPrintSheet>
     </CurrencyProvider>
   );

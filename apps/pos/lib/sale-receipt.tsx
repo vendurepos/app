@@ -11,6 +11,8 @@ import { autoPrintDue, receiptActions, useReceiptHold } from './receipt-hold';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { printFailedAfterClose, useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
+import { printStandardReceipt } from './standard-receipt';
+import { StandardReceiptPreview } from './standard-receipt-preview';
 
 /**
  * The completed sale's receipt, with paid-back money from the stored order; New sale starts the next one.
@@ -50,7 +52,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   // A direct printer takes the receipt (resolving to its failure line, or null); without one, the browser's print dialog does.
   const print = useMemo(() => {
     if (Platform.OS !== 'web' || receipt === null) return undefined;
-    if (printer === null) return () => { window.print(); return Promise.resolve(null); };
+    if (printer === null) return () => printStandardReceipt(receipt).then(() => null);
     return () => printDirect(receipt);
   }, [receipt, printer, printDirect]);
   useEffect(() => {
@@ -82,7 +84,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
               </Button>
             ) : null}
             {status?.failed && actions.print ? (
-              <Button testID="receipt-print-dialog" variant="secondary" onPress={() => window.print()}>
+              <Button testID="receipt-print-dialog" variant="secondary" onPress={() => void printStandardReceipt(receipt)}>
                 <Text>Print with the dialog</Text>
               </Button>
             ) : null}
@@ -113,13 +115,10 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
       ) : null}
       <ReceiptPrintSheet open={sheetOpen && actions.print} onOpenChange={setSheetOpen} onPrint={(target) => {
         if (!actions.print) return;
-        if (target === null) window.print();
+        if (target === null) void printStandardReceipt(receipt);
         else void printDirect(receipt, target).then((failure) => afterPrint(failure, target.name));
       }}>
-        {/* The sheet draws through the root PortalHost, outside the sale's CurrencyProvider. */}
-        <CurrencyProvider currencyCode={receipt.currency}>
-          <ReceiptView {...view} testID="receipt-preview" />
-        </CurrencyProvider>
+        <StandardReceiptPreview receipt={receipt} testID="receipt-preview" />
       </ReceiptPrintSheet>
     </>
   );

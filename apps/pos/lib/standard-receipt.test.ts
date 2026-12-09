@@ -1,0 +1,51 @@
+import { expect, it } from 'vitest';
+import { DEFAULT_RECEIPT_HTML_TEMPLATE, PrintError, receiptTemplateData, renderLogiclessTemplate, type PrintJob, type PrintTransport, type ReceiptData } from '@tallyui/pos';
+import { printStandardReceipt, standardReceiptHtml } from './standard-receipt';
+
+// The shape of receipt-printer.test.ts's fixture: one cash line, tendered 10.00 for 9.52, so 0.48 change.
+const receipt = {
+  schemaVersion: '1.4.0',
+  software: { name: 'VendurePOS', plugin_version: '', app_version: '', app_build: '', platform: 'web' },
+  register: { id: '', name: '' },
+  fiscal: { document_type: 'sale', is_reprint: false, reprint_count: 0, qr_payload: '' },
+  header: { storeName: 'Demo store', orderNumber: 'DEMO-1', date: '2026-11-22T10:00:00.000Z' },
+  lineItems: [{ name: 'Tally Fixture Mug', sku: 'TALLY-MUG', quantity: 1, unitPriceMinor: 952, lineTotalMinor: 952, displayAmountMinor: 952, displayDiscounts: [] }],
+  fees: [], shipping: [], discounts: [], orderDiscountMinor: 0,
+  totals: { taxInclusive: true, subtotalMinor: 952, discountMinor: 0, taxLines: [], taxMinor: 0, totalMinor: 952 },
+  payments: [{ method: 'cash', amountMinor: 1000 }], changeDueMinor: 48, footer: {}, currency: 'EUR',
+} satisfies ReceiptData;
+
+function recordingTransport(): PrintTransport & { jobs: PrintJob[] } {
+  const jobs: PrintJob[] = [];
+  return { name: 'recording', jobs, print: async (job) => { jobs.push(job); } };
+}
+
+it("renders TallyUI's Standard body, unchanged, over the receipt's template data", () => {
+  expect(standardReceiptHtml(receipt)).toBe(renderLogiclessTemplate(DEFAULT_RECEIPT_HTML_TEMPLATE, receiptTemplateData(receipt)));
+});
+
+it("carries the line, total, payment and change as the template data formats them", () => {
+  const data = receiptTemplateData(receipt);
+  const html = standardReceiptHtml(receipt);
+  expect(data.payments).toHaveLength(1);
+  for (const text of [data.lines[0].name, data.total, data.payments[0].method, data.payments[0].amount, data.change]) {
+    expect(text).not.toBe('');
+    expect(html).toContain(text);
+  }
+  expect(data.lines[0].name).toBe('Tally Fixture Mug');
+  expect(data.payments[0].method).toBe('Cash');
+});
+
+it('sends one receipt job whose html is the Standard body', async () => {
+  const transport = recordingTransport();
+  await printStandardReceipt(receipt, transport);
+  expect(transport.jobs).toHaveLength(1);
+  expect(transport.jobs[0].kind).toBe('receipt');
+  expect(transport.jobs[0].html).toBe(standardReceiptHtml(receipt));
+  expect(transport.jobs[0].id).not.toBe('');
+});
+
+it('resolves when the transport refuses the print', async () => {
+  const refusing: PrintTransport = { name: 'refusing', print: () => Promise.reject(new PrintError('unavailable', 'No document to print from')) };
+  await expect(printStandardReceipt(receipt, refusing)).resolves.toBeUndefined();
+});

@@ -1,11 +1,12 @@
 import { devices, expect, test, type Page, type Route } from '@playwright/test';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
+import { recordPrints } from './print-recorder';
 import { expectClosureCash, openAllProducts, openRegister } from './register';
 import { wedgeScan } from './wedge';
 
 declare global {
-  interface Window { cspViolations: string[]; printCalls: number; printsWithSheet: number }
+  interface Window { cspViolations: string[] }
 }
 
 let cspConsole: string[] = [];
@@ -628,36 +629,20 @@ test('Print receipt prints the receipt alone through the browser', async ({ page
   await tender.getByTestId('tender-complete').click();
   const receipt = page.getByTestId('receipt');
   await expect(receipt.getByTestId('receipt-total')).toHaveText('€9.52');
-  // Playwright can't drive the OS print dialog: window.print becomes a recorder. printsWithSheet counts the calls made
-  // while the print sheet is still in the document.
-  await page.evaluate(() => {
-    window.printCalls = 0;
-    window.printsWithSheet = 0;
-    window.print = () => {
-      window.printCalls++;
-      if (document.querySelector('[data-testid="receipt-dialog"]') !== null) window.printsWithSheet++;
-    };
-  });
+  await recordPrints(page);
   await receipt.getByTestId('receipt-print').click();
   await expect(page.getByTestId('receipt-dialog')).toBeVisible();
   await page.getByTestId('receipt-print-button').click();
   await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
   expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
+  expect(await page.evaluate(() => window.pagePrints)).toBe(0);
   await page.getByTestId('register-bar-cashier').click();
-  // What the dialog would print: the receipt's lines and figures, and none of the till around them.
-  await page.emulateMedia({ media: 'print' });
-  await expect(page.getByTestId('receipt-dialog')).toHaveCount(0);
-  await expect(receipt.getByText('1 × Tally Fixture Mug')).toBeVisible();
-  for (const id of ['receipt-subtotal', 'receipt-total', 'receipt-payment-cash', 'receipt-change']) {
-    await expect(receipt.getByTestId(id)).toBeVisible();
-  }
-  await expect(page.getByTestId('register-bar-name')).toBeHidden();
-  for (const id of ['signed-in-store', 'sign-out', 'checkout', 'product-tile-Tally Fixture Mug', 'new-sale', 'receipt-print']) {
-    await expect(page.getByTestId(id)).toBeHidden();
-  }
-  await expect(page.getByTestId('nav-rail')).toBeHidden();
-  // On screen, all of it is back (Checkout is hidden during tender and receipt).
-  await page.emulateMedia({ media: 'screen' });
+  // What the dialog printed: TallyUI's Standard body with the receipt's line and money, and none of the till around it.
+  const printed = await page.evaluate(() => window.printedHtml.at(-1) ?? '');
+  const money = await Promise.all(['receipt-total', 'receipt-payment-cash', 'receipt-change'].map((id) => receipt.getByTestId(id).innerText()));
+  for (const text of ['Tally Fixture Mug', ...money]) expect(printed).toContain(text);
+  for (const chrome of ['New sale', 'Print receipt', 'Sign out']) expect(printed).not.toContain(chrome);
+  // The till is all there on screen (Checkout is hidden during tender and receipt).
   await expect(page.getByTestId('register-bar-name')).toBeVisible();
   for (const id of ['signed-in-store', 'sign-out', 'product-tile-Tally Fixture Mug', 'new-sale', 'receipt-print']) {
     await expect(page.getByTestId(id)).toBeVisible();

@@ -3,6 +3,7 @@ import { RECEIPT_NOT_PAID_NOTICE, RECEIPT_WAIT_NOTICE } from '../lib/receipt-hol
 import { UNKNOWN_READER_ID } from '../lib/server-terminal-client';
 import { SESSION_KEY, sessionContext } from '../lib/session';
 import { checkout, expectBalanceAsEntry, takePayment } from './checkout';
+import { recordPrints } from './print-recorder';
 import { openRegister } from './register';
 import { channel, cleanup, currency, deleteGoneReader, goneLabel, intent, intents, label, live, ordersFor, present, readerId, registerGoneReader, setup, store, stripe } from './stripe';
 
@@ -117,10 +118,6 @@ describe('live Stripe Terminal at the till', () => {
   });
   test.beforeEach(async ({ page }) => {
     sent = []; collects = [];
-    await page.addInitScript(() => {
-      window.printCalls = 0;
-      window.print = () => { window.printCalls++; };
-    });
     page.on('response', async response => {
       const request = response.request();
       if (request.method() !== 'POST' || !response.url().startsWith(`${store}/tally/v1/terminal/`)) return;
@@ -143,6 +140,7 @@ describe('live Stripe Terminal at the till', () => {
     await page.getByTestId('sign-in-channel_token').fill(channel);
     await page.getByTestId('sign-in-submit').click();
     await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${store}`);
+    await recordPrints(page);
   });
 
   test('c1 Settings lists the online reader and remembers the selection', async ({ page }) => {
@@ -257,7 +255,8 @@ describe('live Stripe Terminal at the till', () => {
       expect(await printCount(page)).toBe(0);
     } finally { order.release(); }
     await expect(page.getByTestId('sale-complete-toast')).toBeVisible({ timeout });
-    expect(await printCount(page)).toBe(1);
+    // TallyUI's print frame prints its job 500 ms after the receipt handed it over.
+    await expect.poll(() => printCount(page)).toBe(1);
     await expect(page.getByTestId('receipt')).toHaveCount(0);
     const cart = page.getByTestId('cart');
     await expect(cart).toBeVisible();
