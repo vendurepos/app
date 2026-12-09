@@ -420,7 +420,8 @@ export class ReportService {
   async salesV6(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV6> {
     const report = await this.salesV5(ctx, query);
     if (query.registerId !== undefined || query.cashierId !== undefined) return { ...report, version: 6, online: null };
-    // loadV2's per-order total; the channel join matches one row per order, so COUNT and SUM never double one.
+    // loadV2's per-order total; the channel join matches one row per order, and the aggregate and aggChannel joins at most one
+    // each (one aggregate order; one channel id), so COUNT and SUM never double one.
     const [row] = await this.connection.getRepository(ctx, Order).createQueryBuilder('o')
       .select('COUNT(o.id)', 'count')
       .addSelect('COALESCE(SUM(o.subTotalWithTax + o.shippingWithTax), 0)', 'sales')
@@ -433,6 +434,12 @@ export class ReportService {
       // orderPlacedAt is timestamp without time zone holding the Node process's wall time, as tallySaleAt (SALE_AT).
       .andWhere('(o.orderPlacedAt AT TIME ZONE :writerZone) >= CAST(:from AS timestamptz)', { writerZone: this.writerZone, from: query.from })
       .andWhere('(o.orderPlacedAt AT TIME ZONE :writerZone) < CAST(:to AS timestamptz)', { to: query.to })
+      // vendurepos/app#784: a checkout split across sellers counts once per channel. A Seller order counts only where its
+      // Aggregate is not in the channel (a seller channel), and never once the Aggregate is cancelled (Vendure does not cancel
+      // the seller orders with it). Regular and Aggregate orders have no aggregateOrderId.
+      .leftJoin(Order, 'agg', 'agg.id = o.aggregateOrderId')
+      .leftJoin('agg.channels', 'aggChannel', 'aggChannel.id = :channelId')
+      .andWhere('(o.aggregateOrderId IS NULL OR (agg.state != :cancelled AND aggChannel.id IS NULL))')
       .getRawMany<{ count: string; sales: string | null }>();
     return { ...report, version: 6, online: { orderCount: minor(row?.count), salesMinor: minor(row?.sales) } };
   }
