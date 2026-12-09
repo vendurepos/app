@@ -479,10 +479,10 @@ The till's product edit (10.2n, TallyUI/tallyui#2031): TallyUI's `ProductEdit` c
 |---|---|
 | 200 `{ status: 'saved', snapshot }` | written through Vendure's own services |
 | 200 `{ status: 'already', snapshot }` | the store already holds `to`; nothing is written |
-| 200 `{ status: 'conflict', snapshot }` | the store's value is not `from`, or the price basis or stock location changed; nothing is written |
-| 200 `{ status: 'refused', code }` | `forbidden`, `invalid` (bad body, a read-only field, a field this target does not have) or `not_found` |
+| 200 `{ status: 'conflict', snapshot }` | the store's value is not `from`; the price basis or stock location changed; or the fresh target no longer has the field (a name sent to a variant, a variant key sent to a product with several variants); nothing is written. As TallyUI's `decideProductEdit`, `already` is decided first, then `conflict`, and a status outside the options only after both |
+| 200 `{ status: 'refused', code }` | `forbidden`, `invalid` (bad body, a read-only field, an empty or NUL-holding SKU or name, a status outside the options) or `not_found` |
 | 404 | `product_not_found` or `variant_not_found` (the read only) |
-| 503 | `busy`: a sale or another edit held the record past the lock timeout; nothing is written |
+| 503 | `busy`: a sale or another edit held the record past the lock timeout, or the write deadlocked with an Admin edit; nothing is written |
 
 `/tally/v1/info` does not list the routes; a plugin without them answers 404 with Vendure's own body, which has no `code`.
 
