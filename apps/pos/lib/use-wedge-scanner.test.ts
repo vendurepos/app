@@ -98,6 +98,97 @@ it('leaves a fast burst shorter than the minimum alone', () => {
   expect(onScan).not.toHaveBeenCalled();
 });
 
+/** A focused role="button", as react-native-web renders a Pressable, and the keys that reached it (bubble). */
+function focusedControl() {
+  const control = document.body.appendChild(document.createElement('div'));
+  control.tabIndex = 0;
+  control.setAttribute('role', 'button');
+  control.focus();
+  const seen: KeyboardEvent[] = [];
+  control.addEventListener('keydown', (event) => seen.push(event));
+  control.addEventListener('keyup', (event) => seen.push(event));
+  return { control, seen };
+}
+
+/** Presses and releases each of `keys` at `target`, `gapMs` before each keydown, as a keyboard or a wedge would. */
+function keyPresses(keys: string[], gapMs: number, target: Element) {
+  for (const key of keys) {
+    vi.advanceTimersByTime(gapMs);
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    target.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
+  }
+}
+
+it('a scanned space presses no focused control: only the first key of the burst reaches it, keydown and keyup', () => {
+  const { control, seen } = focusedControl();
+  keyPresses([...'TALLY 0001'], WEDGE_GAP_MS, control);
+  // The scan's Enter as a keydown alone: its keyup is not the scan's to stop.
+  type('', WEDGE_GAP_MS, control);
+  expect(onScan.mock.calls).toEqual([['TALLY 0001']]);
+  expect(seen.map((event) => [event.type, event.key])).toEqual([['keydown', 'T'], ['keyup', 'T']]);
+  expect(seen.some((event) => event.key === ' ')).toBe(false);
+});
+
+it('a space at human speed still presses the focused control', () => {
+  const { control, seen } = focusedControl();
+  keyPresses(['a', ' '], 100, control);
+  expect(seen.map((event) => [event.type, event.key])).toEqual([
+    ['keydown', 'a'], ['keyup', 'a'], ['keydown', ' '], ['keyup', ' '],
+  ]);
+  expect(seen.some((event) => event.defaultPrevented)).toBe(false);
+});
+
+it('an inactive scanner lets every key of a fast burst reach the focused control', () => {
+  unmount();
+  useWedgeScanner(onScan, false);
+  const { control, seen } = focusedControl();
+  keyPresses([...'TALLY 0001'], WEDGE_GAP_MS, control);
+  expect(seen.filter((event) => event.type === 'keydown')).toHaveLength(10);
+  expect(seen.filter((event) => event.type === 'keyup')).toHaveLength(10);
+  expect(seen.some((event) => event.defaultPrevented)).toBe(false);
+});
+
+it('a held key\'s auto-repeat is not a scan key: a held Space still ends its press with its keyup', () => {
+  const { control, seen } = focusedControl();
+  vi.advanceTimersByTime(100);
+  control.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+  for (let i = 0; i < 3; i++) {
+    vi.advanceTimersByTime(10);
+    control.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', repeat: true, bubbles: true, cancelable: true }));
+  }
+  control.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true }));
+  expect(seen.map((event) => [event.type, event.key])).toEqual([
+    ['keydown', ' '], ['keydown', ' '], ['keydown', ' '], ['keydown', ' '], ['keyup', ' '],
+  ]);
+  expect(seen.some((event) => event.defaultPrevented)).toBe(false);
+});
+
+it('a scan key whose keyup never came does not swallow a later typed key\'s keyup', () => {
+  const { control, seen } = focusedControl();
+  for (const key of 'TALLY 0001') {
+    vi.advanceTimersByTime(WEDGE_GAP_MS);
+    control.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  }
+  vi.advanceTimersByTime(100);
+  keyPresses([' '], 100, control);
+  const last = seen[seen.length - 1];
+  expect([last.type, last.key]).toEqual(['keyup', ' ']);
+  expect(last.defaultPrevented).toBe(false);
+});
+
+it('keys typed into a text field are not stopped, however fast', () => {
+  const input = document.body.appendChild(document.createElement('input'));
+  input.focus();
+  const seen: KeyboardEvent[] = [];
+  input.addEventListener('keydown', (event) => seen.push(event));
+  input.addEventListener('keyup', (event) => seen.push(event));
+  keyPresses([...'A B'], WEDGE_GAP_MS, input);
+  expect(seen.map((event) => [event.type, event.key])).toEqual([
+    ['keydown', 'A'], ['keyup', 'A'], ['keydown', ' '], ['keyup', ' '], ['keydown', 'B'], ['keyup', 'B'],
+  ]);
+  expect(seen.some((event) => event.defaultPrevented)).toBe(false);
+});
+
 it("reads the till's shortest scan at each Enter: with 5 stored, a fast 5-key burst is a scan", () => {
   type('12345', WEDGE_GAP_MS);
   expect(onScan).not.toHaveBeenCalled();
