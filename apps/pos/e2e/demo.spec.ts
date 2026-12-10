@@ -6146,6 +6146,34 @@ test("the till's table view shows v2's POS columns and sorts by price (1.9b)", a
   expect(consoleErrors).toEqual([]);
 });
 
+test('a scanned space does not press the focused table row (#798)', async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('view-toggle-table').click();
+
+  const catalogue = page.getByTestId('till-catalogue');
+  // The table renders its rows lazily, so find the mug by its SKU first.
+  await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
+  const mugRow = catalogue.locator('[data-testid^="product-row-"]').filter({ hasText: 'Tally Fixture Mug' });
+  await mugRow.click();
+  const cart = page.getByTestId('cart');
+  const mugLine = cart.getByTestId('cart-line-TALLY-MUG');
+  await expect(mugLine.getByTestId('quantity-popover-trigger')).toHaveText('1');
+  // The row keeps the focus, so a key that got past the scanner would press it: without this the test proves nothing.
+  await expect.poll(() => mugRow.evaluate(row => row.contains(document.activeElement))).toBe(true);
+
+  await wedgeScan(page, 'NO SUCH CODE');
+  await expect(page.getByTestId('scan-not-found')).toHaveText('No products match "NO SUCH CODE".');
+  await expect(mugLine.getByTestId('quantity-popover-trigger')).toHaveText('1');
+  await expect(cart.getByTestId('quantity-popover-trigger')).toHaveCount(1);
+  expect(consoleErrors).toEqual([]);
+});
+
 test('Settings › General › Products turns the till table\'s SKU and Categories columns back on, kept for this till (1.9b)', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/demo');

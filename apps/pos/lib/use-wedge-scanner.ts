@@ -29,8 +29,10 @@ function setValue(input: HTMLInputElement, value: string) {
 /**
  * Calls `onScan(code)` for a keyboard-wedge scan wherever the focus is: a burst of scanner-fast printable keys at least
  * as long as the till's scanner setting (WEDGE_MIN_LENGTH by default), ended by a scanner-fast Enter.
- * The scan's Enter goes no further, so it never presses a focused
- * button. As in WCPOS, a key typed into a text input, textarea or contenteditable belongs to the typist whatever its
+ * The scan's Enter, and outside a text field every scanner-fast key of the burst (keydown and keyup), go no further,
+ * so a scanned space or letter never presses a focused row, switch, tab or button (#798); the burst's first key,
+ * typed at any speed, still does.
+ * As in WCPOS, a key typed into a text input, textarea or contenteditable belongs to the typist whatever its
  * speed, and drops any burst begun outside it: a field handles its own Enter (the catalogue's search looks the code up).
  * A money field is the exception (Front desk, 2026-09-30: a barcode in an amount is a money error): a burst into it is
  * a scan too, and never reaches the field; typing at human speed stays typing.
@@ -46,6 +48,8 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     let burst = '';
+    // The burst's keys stopped on keydown, whose keyup is stopped too: a role="button" presses on the keyup (#798).
+    const stopped = new Set<string>();
     let lastKeyAt = -Infinity;
     // A run of keys into a money field: the field, and the keys kept out of it until the run proves not to be a scan.
     let field: HTMLInputElement | null = null;
@@ -75,6 +79,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       if (!activeRef.current) {
         flush();
         burst = '';
+        stopped.clear();
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -115,6 +120,11 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           held += event.key;
           clearTimeout(release);
           release = setTimeout(settleRun, WEDGE_KEY_GAP_MS);
+        } else if (fast) {
+          // Outside a text field, a scanner-fast key would press the focused control (a row, a switch, a tab) (#798).
+          event.preventDefault();
+          event.stopPropagation();
+          stopped.add(event.key);
         }
       } else if (event.key !== 'Shift') {
         // The named keys and shortcuts (Backspace, Delete, the arrows, Cmd+A) neither extend nor end a burst, but act on
@@ -122,12 +132,23 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         flush();
       }
     }
-    // Capture, so the scan's Enter is stopped before a focused control sees it.
+    function onKeyUp(event: KeyboardEvent) {
+      if (!activeRef.current) {
+        stopped.clear();
+        return;
+      }
+      if (!stopped.delete(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    // Capture, so the scan's Enter and the burst's keys, keyup included, are stopped before a focused control sees them.
     document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('keyup', onKeyUp, true);
     return () => {
       clearTimeout(release);
       clearTimeout(settle);
       document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('keyup', onKeyUp, true);
     };
   }, []);
 }
