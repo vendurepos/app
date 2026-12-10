@@ -3,6 +3,7 @@ import { Platform, View } from 'react-native';
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, HStack, Input, InputField, Label, Switch, Text, Textarea } from '@tallyui/components';
 import { ORDER_NOTE_MAX } from '@tallyui/core';
 import { injectPrintOnlyStyle } from './print-only-style';
+import { useAppT } from './use-app-t';
 
 /**
  * v2's Order details dialog (CHECKLIST 2.11), opened by the ⋮ beside Checkout: a side sheet from the left with Void and Close.
@@ -16,6 +17,7 @@ export function OrderDetailsSheet({ open, onOpenChange, onVoid, note, onNote, bi
   taxExempt?: { checked: boolean; onCheckedChange(on: boolean): void; error?: string | null };
   taxExemptReason?: { text: string; certificateId: string; onChange(next: { text: string; certificateId: string }): void; error?: string | null };
 }): JSX.Element {
+  const t = useAppT();
   useEffect(injectPrintOnlyStyle, []);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -24,29 +26,29 @@ export function OrderDetailsSheet({ open, onOpenChange, onVoid, note, onNote, bi
         className="left-0 right-auto top-0 h-full max-w-sm translate-x-0 translate-y-0 rounded-none border-0 border-r">
         <View dataSet={{ print: 'hide' }} className="flex-1 gap-4">
           <DialogHeader className="text-left">
-            <DialogTitle>Order details</DialogTitle>
-            <DialogDescription>Void drops this sale from the till. Nothing has been sent to the store.</DialogDescription>
+            <DialogTitle>{t('vendurepos.order_details.title')}</DialogTitle>
+            <DialogDescription>{t('vendurepos.order_details.description')}</DialogDescription>
           </DialogHeader>
           {onNote && <HStack space="md" className="items-start">
-            <Label nativeID="order-details-note-label" className="w-28 pt-2">Customer note</Label>
+            <Label nativeID="order-details-note-label" className="w-28 pt-2">{t('vendurepos.order_details.note')}</Label>
             <Textarea testID="order-details-note" className="flex-1" value={note} onChangeText={onNote} maxLength={ORDER_NOTE_MAX}
-              placeholder="Add customer note" accessibilityLabel="Customer note" accessibilityLabelledBy="order-details-note-label" />
+              placeholder={t('vendurepos.order_details.note_placeholder')} accessibilityLabel={t('vendurepos.order_details.note')} accessibilityLabelledBy="order-details-note-label" />
           </HStack>}
           {taxExempt ? <View className="gap-1">
             <View className="flex-row items-center justify-between">
-              <Label nativeID="order-tax-exempt-label">Tax exempt</Label>
-              <Switch testID="order-tax-exempt-switch" accessibilityLabel="Tax exempt" accessibilityLabelledBy="order-tax-exempt-label"
+              <Label nativeID="order-tax-exempt-label">{t('vendurepos.order_details.tax_exempt')}</Label>
+              <Switch testID="order-tax-exempt-switch" accessibilityLabel={t('vendurepos.order_details.tax_exempt')} accessibilityLabelledBy="order-tax-exempt-label"
                 checked={taxExempt.checked} onCheckedChange={taxExempt.onCheckedChange} />
             </View>
-            <Text className="text-sm text-muted-foreground">Removes all tax from this order, including fees and shipping.</Text>
+            <Text className="text-sm text-muted-foreground">{t('vendurepos.order_details.tax_exempt_hint')}</Text>
             {taxExempt.checked && taxExemptReason ? <>
-              <Label nativeID="order-tax-exempt-reason-label">Exemption reason (required)</Label>
+              <Label nativeID="order-tax-exempt-reason-label">{t('vendurepos.order_details.reason')}</Label>
               <Textarea testID="order-tax-exempt-reason-input" maxLength={200} value={taxExemptReason.text}
-                accessibilityLabel="Exemption reason (required)" accessibilityLabelledBy="order-tax-exempt-reason-label"
+                accessibilityLabel={t('vendurepos.order_details.reason')} accessibilityLabelledBy="order-tax-exempt-reason-label"
                 onChangeText={(text) => taxExemptReason.onChange({ text, certificateId: taxExemptReason.certificateId })} />
-              <Label nativeID="order-tax-exempt-certificate-label">Certificate number (optional)</Label>
+              <Label nativeID="order-tax-exempt-certificate-label">{t('vendurepos.order_details.certificate')}</Label>
               <Input><InputField testID="order-tax-exempt-certificate-input" maxLength={64} value={taxExemptReason.certificateId}
-                accessibilityLabel="Certificate number (optional)" accessibilityLabelledBy="order-tax-exempt-certificate-label"
+                accessibilityLabel={t('vendurepos.order_details.certificate')} accessibilityLabelledBy="order-tax-exempt-certificate-label"
                 onChangeText={(certificateId) => taxExemptReason.onChange({ text: taxExemptReason.text, certificateId })} /></Input>
               {taxExemptReason.error ? <Text accessibilityRole="alert" testID="order-tax-exempt-reason-error" className="text-sm text-destructive">{taxExemptReason.error}</Text> : null}
             </> : null}
@@ -59,14 +61,14 @@ export function OrderDetailsSheet({ open, onOpenChange, onVoid, note, onNote, bi
               setError(refusal);
               if (!refusal) onOpenChange(false);
             }}>
-              <Text className="text-destructive">Void</Text>
+              <Text className="text-destructive">{t('vendurepos.order_details.void')}</Text>
             </Button>
             <HStack space="sm">
               <Button testID="order-details-close" variant="outline" onPress={() => onOpenChange(false)}>
-                <Text>Close</Text>
+                <Text>{t('vendurepos.order_details.close')}</Text>
               </Button>
               {bill && Platform.OS === 'web' ? (
-                <Button testID="order-details-print" variant="outline" onPress={() => window.print()}><Text>Print</Text></Button>
+                <Button testID="order-details-print" variant="outline" onPress={() => window.print()}><Text>{t('vendurepos.order_details.print')}</Text></Button>
               ) : null}
             </HStack>
           </HStack>
