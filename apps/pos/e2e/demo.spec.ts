@@ -2253,6 +2253,8 @@ test("Reports shows the till's sale for today, and a scan closes it and adds", a
   await expect(page.getByTestId('card-categories')).toContainText('Drinkware');
   await expect(page.getByTestId('card-categories')).toContainText('€9.52');
   await expect(page.getByTestId('reports-categories-help')).toHaveText('Categories: a product in several collections counts in each.');
+  await expect(page.getByTestId('reports-print-summary')).toHaveText('Print summary');
+  await expect(page.getByTestId('reports-export-csv')).toHaveText('Export CSV');
   await expect(page.getByTestId('card-products')).toContainText('€9.52');
   await page.getByTestId('reports-print-summary').click();
   const summary = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
@@ -2733,6 +2735,7 @@ test('Reports opens on the drawer card: since, float + cash sales = expected, Pr
   await expect(drawer.getByTestId('reports-drawer-cash-sales')).toHaveText('Cash sales · 1 €9.52');
   await expect(drawer.getByTestId('reports-drawer-expected')).toHaveText('Expected in drawer €109.52');
 
+  await expect(drawer.getByTestId('reports-drawer-print-x')).toHaveText('Print X-report');
   await drawer.getByTestId('reports-drawer-print-x').click();
   await expect(page.frameLocator('#vendurepos-print').locator('p', { hasText: 'X report · Register open' })).toHaveCount(1);
   const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
@@ -2740,6 +2743,7 @@ test('Reports opens on the drawer card: since, float + cash sales = expected, Pr
   expect(printed).not.toContain(FAILED_REFUNDS_UNCHECKED_TEXT);
   await expect(drawer.getByTestId('reports-drawer-print-error')).toHaveCount(0);
 
+  await expect(drawer.getByTestId('reports-drawer-open-register')).toHaveAttribute('aria-label', 'Open the register panel');
   await drawer.getByTestId('reports-drawer-open-register').click();
   await expect(page.getByTestId('register-panel')).toBeVisible();
 });
@@ -4191,6 +4195,7 @@ test("Reports › Closures lists every register's closures and opens one to its 
   await card.getByTestId('open-register-button').click();
   await page.getByTestId('reports-open').click();
   const panel = page.getByTestId('reports-panel');
+  await expect(panel.getByTestId('reports-tab-closures')).toHaveText('Closures');
   await panel.getByTestId('reports-tab-closures').click();
   await expect(panel.getByTestId('closure-history-row-1')).toContainText('This device · Closure #1');
   // The period starts at Today (v2 10b): Front counter's closure of yesterday is not listed.
@@ -4248,6 +4253,7 @@ test("Reports › Closures lists every register's closures and opens one to its 
   await expect(panel.getByTestId('closure-detail')).toContainText('Cash counted €150.00');
   await panel.getByTestId('closure-detail-back').click();
   await expect(panel.getByTestId('closure-history-row-demo-front-counter-1')).toBeVisible();
+  await expect(panel.getByTestId('reports-tab-sales')).toHaveText('Sales');
   await panel.getByTestId('reports-tab-sales').click();
   await expect(panel.getByTestId('sales-room')).toBeVisible();
 });

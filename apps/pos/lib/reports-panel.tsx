@@ -4,6 +4,7 @@ import { Button, SalesCardPanel, SalesCards, SalesFiltersBar, Tabs, TabsList, Ta
 import type { PosOrder, PosRefundCollection } from '@tallyui/pos';
 import type { ProductTraits } from '@tallyui/core';
 import type { RxCollection } from 'rxdb';
+import type { AppT } from './app-strings';
 import { printLines } from './print-lines';
 import { useBrandFacetIds, withBrands } from './product-facets';
 import { cardPanel, panelCsvFileName, panelScope } from './reports-card-panels';
@@ -14,16 +15,16 @@ import type { Session } from './session';
 import type { CollectionImage } from './collection-categories';
 import { reportsView, type ReportsView } from './store-sales';
 import { TillSalesHero } from './till-sales-hero';
+import { useAppT } from './use-app-t';
 import { useFreshList } from './use-fresh-list';
 import { useStoreSales } from './use-store-sales';
 
 // The desk's 8.1q ruling: the store's Categories card counts a product in every collection it is in, and says so.
 // TallyUI 5.0.0's cards take no help text, so the app shows the line, as it shows the till-only caption.
-export const CATEGORIES_HELP_TEXT = 'Categories: a product in several collections counts in each.';
 
 /** The help line only over the store's Categories card (a v3 answer); the till view and a v2 answer have none. */
-export function categoriesHelp(view: Pick<ReportsView, 'storeWide' | 'hide'>): string | null {
-  return view.storeWide && !view.hide.includes('categories') ? CATEGORIES_HELP_TEXT : null;
+export function categoriesHelp(view: Pick<ReportsView, 'storeWide' | 'hide'>, t: AppT): string | null {
+  return view.storeWide && !view.hide.includes('categories') ? t('vendurepos.reports.categories_help') : null;
 }
 
 export function ReportsPanel({ session, orders, refunds, products, traits, collections, currency, timezone, drawer, closures, onOpenOrders }: {
@@ -32,6 +33,7 @@ export function ReportsPanel({ session, orders, refunds, products, traits, colle
   session: Session | null; orders: RxCollection<PosOrder> | null; refunds: PosRefundCollection | null; currency: string; timezone: string; drawer?: ReactNode; closures?: ReactNode;
   onOpenOrders: () => void;
 }) {
+  const t = useAppT();
   const [tab, setTab] = useState('sales');
   const [openCard, setOpenCard] = useState<SalesPanelId | null>(null);
   const orderList = useFreshList(orders);
@@ -66,7 +68,7 @@ export function ReportsPanel({ session, orders, refunds, products, traits, colle
   // The store's cashiers may never have sold on this till, so an id the filter does not list names itself.
   const storeCashierName = useMemo(() => storeCashierNameOf(cashierName), [cashierName]);
   const shownCashierName = view.storeWide ? storeCashierName : cashierName;
-  const categoriesHelpText = categoriesHelp(view);
+  const categoriesHelpText = categoriesHelp(view, t);
   useEffect(() => { if (openCard && view.hide.includes(openCard)) setOpenCard(null); }, [openCard, view.hide]);
   // The web downloads the period's figures as the closures sheet does: a Blob URL on an <a download>.
   const downloadCsv = (csv: string, filename: string) => {
@@ -90,8 +92,8 @@ export function ReportsPanel({ session, orders, refunds, products, traits, colle
       {closures ? (
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList dataSet={{ print: 'hide' }} className="m-2 flex-row">
-            <TabsTrigger testID="reports-tab-sales" value="sales" className="flex-1"><Text>Sales</Text></TabsTrigger>
-            <TabsTrigger testID="reports-tab-closures" value="closures" className="flex-1"><Text>Closures</Text></TabsTrigger>
+            <TabsTrigger testID="reports-tab-sales" value="sales" className="flex-1"><Text>{t('vendurepos.reports.tab_sales')}</Text></TabsTrigger>
+            <TabsTrigger testID="reports-tab-closures" value="closures" className="flex-1"><Text>{t('vendurepos.reports.tab_closures')}</Text></TabsTrigger>
           </TabsList>
         </Tabs>
       ) : null}
@@ -115,14 +117,14 @@ export function ReportsPanel({ session, orders, refunds, products, traits, colle
             <View className="flex-row gap-2">
               <Button testID="reports-print-summary" variant="secondary" onPress={() => {
                 setPrintFailed(false);
-                printLines('Sales summary', salesSummaryLines(view.figures, currency, view.tillOnly)).catch(() => setPrintFailed(true));
-              }}><Text>Print summary</Text></Button>
+                printLines(t('vendurepos.reports.print_title'), salesSummaryLines(view.figures, currency, view.tillOnly)).catch(() => setPrintFailed(true));
+              }}><Text>{t('vendurepos.reports.print_summary')}</Text></Button>
               {Platform.OS === 'web' ? (
-                <Button testID="reports-export-csv" variant="secondary" onPress={exportCsv}><Text>Export CSV</Text></Button>
+                <Button testID="reports-export-csv" variant="secondary" onPress={exportCsv}><Text>{t('vendurepos.reports.export_csv')}</Text></Button>
               ) : null}
             </View>
-            {printFailed ? <Text testID="reports-print-error" className="text-sm text-destructive">Printing failed. Try again.</Text> : null}
-            {exportFailed ? <Text testID="reports-export-error" className="text-sm text-destructive">Export failed. Try again.</Text> : null}
+            {printFailed ? <Text testID="reports-print-error" className="text-sm text-destructive">{t('vendurepos.reports.print_failed')}</Text> : null}
+            {exportFailed ? <Text testID="reports-export-error" className="text-sm text-destructive">{t('vendurepos.reports.export_failed')}</Text> : null}
           </View>
           <SalesCards figures={view.figures} currency={currency} hide={view.hide} cashierName={shownCashierName} onOpenCard={(card) => {
             const panel = cardPanel(card);

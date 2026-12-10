@@ -432,6 +432,20 @@ export const APP_EN = {
   'vendurepos.sale_customer.save': 'Save',
   'vendurepos.sale_customer.cancel': 'Cancel',
   'vendurepos.sale_customer.remove_address': 'Remove address',
+  'vendurepos.reports.categories_help': 'Categories: a product in several collections counts in each.',
+  'vendurepos.reports.tab_sales': 'Sales',
+  'vendurepos.reports.tab_closures': 'Closures',
+  'vendurepos.reports.print_title': 'Sales summary',
+  'vendurepos.reports.print_summary': 'Print summary',
+  'vendurepos.reports.export_csv': 'Export CSV',
+  'vendurepos.reports.print_failed': 'Printing failed. Try again.',
+  'vendurepos.reports.export_failed': 'Export failed. Try again.',
+  'vendurepos.reports_drawer.status': 'Register · Open since {since} · {cashier}',
+  'vendurepos.reports_drawer.float': 'Opening float {amount}',
+  'vendurepos.reports_drawer.cash_sales': 'Cash sales · {sales} {amount}',
+  'vendurepos.reports_drawer.expected': 'Expected in drawer {amount}',
+  'vendurepos.reports_drawer.print_x': 'Print X-report',
+  'vendurepos.reports_drawer.open_register': 'Open the register panel',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
