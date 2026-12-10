@@ -80,7 +80,7 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
     void readStorageUsed(typeof navigator === 'undefined' ? undefined : navigator.storage).then(result => { if (!cancelled) setStorageUsed(result); });
     return () => { cancelled = true; };
   }, []);
-  const blocked = redownloadBlocked(redownloading, totals.products);
+  const blocked = redownloadBlocked(redownloading, totals.products, t);
   const rows = [
     { key: 'products', name: t('vendurepos.store_health.row_products'), note: t('vendurepos.store_health.note_products'), count: productCount,
       server: totals.products, coverage: coveragePercent(productCount, totals.products) ?? (catalogueSynced ? 100 : 0) },
@@ -200,7 +200,7 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
       <Dialog open={confirming} onOpenChange={open => (open ? setConfirming(true) : closeConfirm())}>
         <DialogContent testID="store-health-redownload-confirm" className="max-w-md">
           <DialogTitle>{t('vendurepos.store_health.confirm_title')}</DialogTitle>
-          <DialogDescription>{redownloadSummary(productCount)}</DialogDescription>
+          <DialogDescription>{redownloadSummary(productCount, t)}</DialogDescription>
           <Text className="text-sm text-muted-foreground">
             {t('vendurepos.store_health.confirm_body')}
           </Text>
