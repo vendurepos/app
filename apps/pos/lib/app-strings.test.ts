@@ -29,6 +29,7 @@ const SOURCES = {
   'vendurepos.settings_appearance.': './theme-settings.tsx',
   'vendurepos.settings_sync_log.': './sync-log-card.tsx',
   'vendurepos.store_health.': './store-health-panel.tsx',
+  'vendurepos.sync_cadence.': './sync-cadence-card.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
