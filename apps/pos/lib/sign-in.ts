@@ -104,7 +104,7 @@ function rethrowAbort(error: unknown, signal: AbortSignal | undefined): void {
 }
 
 function storeReadError(reason: string, channelToken: string | undefined, t: AppT): string {
-  return t(channelToken ? 'vendurepos.sign_in_error.store_read_channel' : 'vendurepos.sign_in_error.store_read', { reason });
+  return channelToken ? t('vendurepos.sign_in_error.store_read_channel', { reason }) : t('vendurepos.sign_in_error.store_read', { reason });
 }
 
 async function signInWithDeviceKey(values: Record<string, string | undefined>, init: { t: AppT; signal?: AbortSignal }): Promise<SignInOutcome> {
