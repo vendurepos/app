@@ -3,13 +3,13 @@ import { Image, Pressable, ScrollView, View } from 'react-native';
 import { Button, CategoryNav, DEFAULT_PRODUCT_FILTERS, HStack, IconButton, Input, InputField, ProductFilterBar, ProductTable, SearchInput, Switch, Text, VStack, XIcon, type ProductFilterChip, type ProductTableColumn } from '@tallyui/components';
 import { currencySymbol, type ProductTraits } from '@tallyui/core';
 import { type ProductSort } from '@tallyui/pos';
-import { filterProductRows, groupProductRows, productCategories, productRows, productRowSortValue, sortProductRows, STOCK_STATUS_LABELS, type PanelRow, type ProductRow, type ProductRowFilters } from './product-rows';
+import { filterProductRows, groupProductRows, productCategories, productRows, productRowSortValue, sortProductRows, stockStatusText, type PanelRow, type ProductRow, type ProductRowFilters } from './product-rows';
 import { useAppT } from './use-app-t';
 import { productFacets, usePublicFacetIds } from './product-facets';
 import { refreshCatalogue } from './catalogue';
 import { FolderIcon, RefreshIcon, StoreIcon } from './nav-icons';
 import { sessionContext, type Session } from './session';
-import { PRICE_INVALID_TEXT, STOCK_CHANGED_TEXT, STOCK_INVALID_TEXT, checkStockEdit, saveStock, saveVariantUpdate, useCatalogueEditable, variantUpdateInput, type ProductEdit } from './product-edit';
+import { checkStockEdit, productEditText, saveStock, saveVariantUpdate, useCatalogueEditable, variantUpdateInput, type ProductEdit, type ProductEditError } from './product-edit';
 
 // Rows shown at a time, as the Customers panel's page.
 const PAGE_SIZE = 25;
@@ -50,17 +50,17 @@ function EditField({ testID, label, value, prefix, keyboardType, disabled, onSav
 export function ProductsPanel({ products, traits, currency, session, searchText }: { products: any[]; traits: ProductTraits; currency: string; session: Session; searchText?: (doc: any) => ReadonlyArray<string | number | null | undefined> }): JSX.Element {
   const t = useAppT();
   const { editable, priceEditable } = useCatalogueEditable(session, currency);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ProductEditError | null>(null);
   const save = useCallback(async (row: ProductRow, edit: ProductEdit): Promise<boolean> => {
     let input = variantUpdateInput(row.id, edit, currency);
     if (input && edit.field === 'stock') {
       const routed = await saveStock(sessionContext(session), row.id, row.stockText, edit.text);
-      if (routed !== false) { setError(routed); if (routed === null || routed === STOCK_CHANGED_TEXT) refreshCatalogue(); return routed === null; }
+      if (routed !== false) { setError(routed); if (routed === null || routed === 'stock_changed') refreshCatalogue(); return routed === null; }
       const checked = await checkStockEdit(sessionContext(session), row.id, edit, row.stockText);
-      if (typeof checked === 'string') { setError(checked); if (checked === STOCK_CHANGED_TEXT) refreshCatalogue(); return false; }
+      if (typeof checked === 'string') { setError(checked); if (checked === 'stock_changed') refreshCatalogue(); return false; }
       input = checked;
     }
-    if (!input) { setError(edit.field === 'price' ? PRICE_INVALID_TEXT : STOCK_INVALID_TEXT); return false; }
+    if (!input) { setError(edit.field === 'price' ? 'price_invalid' : 'stock_invalid'); return false; }
     const failure = await saveVariantUpdate(sessionContext(session), input); setError(failure);
     if (failure) return false;
     refreshCatalogue(); return true;
@@ -98,7 +98,7 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
     </VStack> : <Text>{row.stock}</Text> },
     { id: 'stockStatus', header: t('vendurepos.products.col_stock_status'), flex: 1.2, render: row => <HStack className="items-center gap-2">
       {row.stockStatus !== 'unknown' ? <View className={`h-2 w-2 rounded-full ${row.stockStatus === 'in_stock' ? 'bg-green-600' : row.stockStatus === 'out_of_stock' ? 'bg-destructive' : 'bg-amber-500'}`} /> : null}
-      <Text testID={`product-stock-status-${row.id}`}>{STOCK_STATUS_LABELS[row.stockStatus]}</Text>
+      <Text testID={`product-stock-status-${row.id}`}>{stockStatusText(row.stockStatus, t)}</Text>
     </HStack> },
     { id: 'categories', header: t('vendurepos.products.col_categories'), flex: 1.5, render: row => <Text numberOfLines={1} testID={`product-categories-${row.id}`}>{row.categories}</Text> },
     // Price 1.5, taken from Name: at 960 px a group's range ("€8.99 – €29.99") stays on one line (CHECKLIST 10.2l; v2's 08 wraps it, one line is our call).
@@ -174,7 +174,7 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
           {search.trim() ? t('vendurepos.products.empty_search') : filters.inStock || filters.categoryId || Object.keys(filters.facets ?? {}).length ? t('vendurepos.products.empty_filters') : t('vendurepos.products.empty_device')}
         </Text>
       } />
-      {error ? <Text testID="products-save-error" className="border-t border-border px-4 py-2 text-sm text-destructive">{error}</Text> : null}
+      {error ? <Text testID="products-save-error" className="border-t border-border px-4 py-2 text-sm text-destructive">{productEditText(error, t)}</Text> : null}
       {filtered.length > 0 ? <HStack className="items-center justify-between border-t border-border px-4 py-3">
         <HStack className="items-center gap-1">
           <Text testID="products-count">{t('vendurepos.products.count', { count: totalTop, shown: shownTop })}</Text>

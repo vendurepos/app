@@ -1,15 +1,23 @@
 import { useEffect, useState } from 'react';
 import { moneyFromDecimalString, type SyncContext } from '@tallyui/core';
+import type { AppT } from './app-strings';
 import { channelPermissions } from './channel-permissions';
 import { sessionContext, type Session } from './session';
 
 /** Vendure permissions that let a role change a variant's price, stock and stock tracking (updateProductVariants). */
 export const CATALOGUE_EDIT_PERMISSIONS = ['UpdateCatalog', 'UpdateProduct'];
-export const PRICE_INVALID_TEXT = 'Enter a price such as 9.50.';
-export const STOCK_INVALID_TEXT = 'Enter stock as a whole number, 0 or more.';
-export const PRODUCT_SAVE_FORBIDDEN_TEXT = "This till's role can't change the store's products. Ask the store's admin to add the Update catalog permission.";
-export const PRODUCT_SAVE_FAILED_TEXT = "Can't save this change to the store. Try again.";
-export const STOCK_CHANGED_TEXT = 'Stock changed in the store. Check the new figure and try again.';
+/** Why an inline product edit was not saved; productEditText gives its words. */
+export type ProductEditError = 'price_invalid' | 'stock_invalid' | 'forbidden' | 'failed' | 'stock_changed';
+
+export function productEditText(error: ProductEditError, t: AppT): string {
+  switch (error) {
+    case 'price_invalid': return t('vendurepos.product_edit.price_invalid');
+    case 'stock_invalid': return t('vendurepos.product_edit.stock_invalid');
+    case 'forbidden': return t('vendurepos.product_edit.forbidden');
+    case 'failed': return t('vendurepos.product_edit.failed');
+    case 'stock_changed': return t('vendurepos.product_edit.stock_changed');
+  }
+}
 /** One inline edit in the Products panel. */
 export type ProductEdit = { field: 'price'; text: string } | { field: 'stock'; text: string; target: StockTarget } | { field: 'manage'; on: boolean };
 /** Where a stock edit lands: the variant's one stock level, and what Vendure holds back from sale there (allocated units and the out-of-stock threshold). */
@@ -81,37 +89,37 @@ export async function freshStock(context: SyncContext, variantId: string): Promi
     return target && typeof onHand === 'number' ? { target, saleable: Math.max(onHand - target.stockAllocated - target.threshold, 0) } : null;
   } catch { return null; }
 }
-/** The write is absolute and another till may have sold since the sync: the stock input on the fresh target while the store's saleable figure is still the one shown, else why nothing is written. */
-export async function checkStockEdit(context: SyncContext, variantId: string, edit: ProductEdit & { field: 'stock' }, shown: string): Promise<VariantUpdateInput | string | null> {
+/** The write is absolute and another till may have sold since the sync: the stock input on the fresh target while the store's saleable figure is still the one shown, else the code for why nothing is written. */
+export async function checkStockEdit(context: SyncContext, variantId: string, edit: ProductEdit & { field: 'stock' }, shown: string): Promise<VariantUpdateInput | ProductEditError | null> {
   const fresh = await freshStock(context, variantId);
-  if (!fresh) return PRODUCT_SAVE_FAILED_TEXT;
-  return String(fresh.saleable) === shown ? variantUpdateInput(variantId, { ...edit, target: fresh.target }, '') : STOCK_CHANGED_TEXT;
+  if (!fresh) return 'failed';
+  return String(fresh.saleable) === shown ? variantUpdateInput(variantId, { ...edit, target: fresh.target }, '') : 'stock_changed';
 }
-export async function saveVariantUpdate(context: SyncContext, input: VariantUpdateInput): Promise<string | null> {
+export async function saveVariantUpdate(context: SyncContext, input: VariantUpdateInput): Promise<ProductEditError | null> {
   try {
     const query = 'mutation UpdateProductVariants($input: [UpdateProductVariantInput!]!) { updateProductVariants(input: $input) { id } }';
     const response = await fetch(`${context.baseUrl}/admin-api`, { method: 'POST',
       headers: { 'Content-Type': 'application/json', ...context.headers }, body: JSON.stringify({ query, variables: { input: [input] } }) });
-    if (response.status === 401 || response.status === 403) return PRODUCT_SAVE_FORBIDDEN_TEXT;
+    if (response.status === 401 || response.status === 403) return 'forbidden';
     const body = await response.json();
-    if (body.errors?.[0]?.extensions?.code === 'FORBIDDEN') return PRODUCT_SAVE_FORBIDDEN_TEXT;
-    return response.ok && !body.errors?.length ? null : PRODUCT_SAVE_FAILED_TEXT;
-  } catch { return PRODUCT_SAVE_FAILED_TEXT; }
+    if (body.errors?.[0]?.extensions?.code === 'FORBIDDEN') return 'forbidden';
+    return response.ok && !body.errors?.length ? null : 'failed';
+  } catch { return 'failed'; }
 }
-/** 10.2: the stock edit as one compare-and-set on the plugin's POST /tally/v1/variants/:id/stock (plugin README). null: saved; text: why not; false: a plugin without the route (a 404 with no `code`), so the caller takes checkStockEdit + saveVariantUpdate. */
-export async function saveStock(context: SyncContext, variantId: string, shown: string, text: string): Promise<string | null | false> {
+/** 10.2: the stock edit as one compare-and-set on the plugin's POST /tally/v1/variants/:id/stock (plugin README). null: saved; a code: why not; false: a plugin without the route (a 404 with no `code`), so the caller takes checkStockEdit + saveVariantUpdate. */
+export async function saveStock(context: SyncContext, variantId: string, shown: string, text: string): Promise<ProductEditError | null | false> {
   try {
     const saleable = Number(text.trim());
     const response = await fetch(`${context.baseUrl}/tally/v1/variants/${encodeURIComponent(variantId)}/stock`, { method: 'POST',
       headers: { 'Content-Type': 'application/json', ...context.headers }, body: JSON.stringify({ expectedSaleable: Number(shown), saleable }) });
-    if (response.status === 401 || response.status === 403) return PRODUCT_SAVE_FORBIDDEN_TEXT;
+    if (response.status === 401 || response.status === 403) return 'forbidden';
     const body = await response.json().catch(() => null);
     const code = typeof body?.code === 'string' ? body.code : undefined;
     if (response.status === 404 && !code) return false;
     // Saved only when the route echoes the figure sent: a 200 from anything else (a proxy's HTML page) wrote nothing.
-    if (response.ok) return body?.saleable === saleable ? null : PRODUCT_SAVE_FAILED_TEXT;
+    if (response.ok) return body?.saleable === saleable ? null : 'failed';
     // The store already holds the figure sent (a resend after a lost answer): the edit is saved.
-    if (response.status === 409 && code === 'stock_changed') return body.saleable === saleable ? null : STOCK_CHANGED_TEXT;
-    return PRODUCT_SAVE_FAILED_TEXT;
-  } catch { return PRODUCT_SAVE_FAILED_TEXT; }
+    if (response.status === 409 && code === 'stock_changed') return body.saleable === saleable ? null : 'stock_changed';
+    return 'failed';
+  } catch { return 'failed'; }
 }

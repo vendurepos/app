@@ -396,6 +396,14 @@ export const APP_EN = {
   'vendurepos.products.count_other': 'Showing {shown} of {count} products',
   'vendurepos.products.refresh': 'Refresh products',
   'vendurepos.products.show_more': 'Show more',
+  'vendurepos.product_edit.price_invalid': 'Enter a price such as 9.50.',
+  'vendurepos.product_edit.stock_invalid': 'Enter stock as a whole number, 0 or more.',
+  'vendurepos.product_edit.forbidden': "This till's role can't change the store's products. Ask the store's admin to add the Update catalog permission.",
+  'vendurepos.product_edit.failed': "Can't save this change to the store. Try again.",
+  'vendurepos.product_edit.stock_changed': 'Stock changed in the store. Check the new figure and try again.',
+  'vendurepos.stock_status.in_stock': 'In stock',
+  'vendurepos.stock_status.out_of_stock': 'Out of stock',
+  'vendurepos.stock_status.backorder': 'On backorder',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

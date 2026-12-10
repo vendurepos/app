@@ -1,5 +1,6 @@
 import { minorUnitDigits, moneyToMajor, resolvePrice, type ProductTraits, type StockStatus } from '@tallyui/core';
 import { catalogueEntries, searchProducts, sortProducts, variantPriceLabel, type ProductSort, type ProductSortValue } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import { stockTarget, type StockTarget, type VendureVariantStock } from './product-edit';
 
 /** One variant's row in the Products panel (CHECKLIST 10.2), with display and edit fields. */
@@ -28,9 +29,14 @@ export function productRowSortValue(row: ProductRow, field: string): ProductSort
 export function sortProductRows(rows: ProductRow[], sort: ProductSort | null): ProductRow[] { return sortProducts(rows, sort, productRowSortValue); }
 
 /** v2's stock-status labels (products table); unknown shows a dash. */
-export const STOCK_STATUS_LABELS: Record<StockStatus, string> = {
-  in_stock: 'In stock', out_of_stock: 'Out of stock', backorder: 'On backorder', unknown: '—',
-};
+export function stockStatusText(status: StockStatus, t: AppT): string {
+  switch (status) {
+    case 'in_stock': return t('vendurepos.stock_status.in_stock');
+    case 'out_of_stock': return t('vendurepos.stock_status.out_of_stock');
+    case 'backorder': return t('vendurepos.stock_status.backorder');
+    case 'unknown': return '—';
+  }
+}
 
 /** One row per variant in catalogue order, filtered by the till's own search; an exact SKU or barcode keeps that variant alone. */
 export function productRows<Doc>(products: Doc[], term: string, traits: ProductTraits<Doc>, currency: string, outOfStockThreshold: number, searchText?: (doc: Doc) => ReadonlyArray<string | number | null | undefined>): ProductRow[] {
