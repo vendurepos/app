@@ -266,6 +266,18 @@ export const APP_EN = {
   'vendurepos.store_health.confirm_body': "Nothing changes on your store. This till's sales, refunds, parked carts and closures stay on this device. Products can't be scanned or found until the download finishes.",
   'vendurepos.store_health.cancel': 'Cancel',
   'vendurepos.store_health.checking_store': 'Checking the store…',
+  'vendurepos.sync_cadence.title': 'Sync cadence',
+  'vendurepos.sync_cadence.description': 'How often this till checks the store for changes, and how many records each check may bring. Kept on this device. A new page size applies the next time the till starts.',
+  'vendurepos.sync_cadence.choice_standard': 'Standard (default)',
+  'vendurepos.sync_cadence.choice_eco': 'Eco',
+  'vendurepos.sync_cadence.choice_balanced': 'Balanced',
+  'vendurepos.sync_cadence.choice_realtime': 'Realtime',
+  'vendurepos.sync_cadence.choice_custom': 'Custom',
+  'vendurepos.sync_cadence.seconds': 'Check every (seconds)',
+  'vendurepos.sync_cadence.records': 'Records a check',
+  'vendurepos.sync_cadence.save': 'Save',
+  'vendurepos.sync_cadence.error': 'Enter whole numbers.',
+  'vendurepos.sync_cadence.limits': 'Between {min_seconds} s and {max_minutes} min, {min_records} to {max_records} records.',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
