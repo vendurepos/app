@@ -16,6 +16,7 @@ import {
 } from './order-list';
 import { fetchRegisters, registerFilterOptions, type ListedRegister } from './register-choice';
 import { sessionContext, type Session } from './session';
+import { useAppT } from './use-app-t';
 
 export type OrdersScope = 'store' | 'till';
 export function OrdersPanel({ session, timezone, scope, onScopeChange, till, registerId, cashier, onOpen }: {
@@ -26,6 +27,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
   registerId: string; cashier: string;
   onOpen: (row: PosOrder | OrderHistoryRow) => void;
 }): JSX.Element {
+  const t = useAppT();
   const wide = useWindowDimensions().width >= 640;
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<OrderFilterValue>({});
@@ -68,23 +70,32 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
       }).catch(() => { /* Keep the last options when the search fails. */ });
     }, ORDER_SEARCH_DEBOUNCE_MS);
   };
+  const columns = [
+    { id: 'status', label: t('vendurepos.orders.column_status') },
+    { id: 'order', label: t('vendurepos.orders.column_order') },
+    { id: 'customer', label: t('vendurepos.orders.column_customer') },
+    { id: 'date', label: t('vendurepos.orders.column_date') },
+    { id: 'cashier', label: t('vendurepos.orders.column_cashier') },
+    { id: 'payment', label: t('vendurepos.orders.column_payment') },
+    { id: 'total', label: t('vendurepos.orders.column_total') },
+  ];
   return (
     <VStack className="flex-1">
       <HStack dataSet={{ print: 'hide' }} className="flex-wrap items-center gap-2 border-b border-border px-4 py-2">
-        <ToggleGroup type="single" accessibilityLabel="Orders scope" value={scope} onValueChange={(value) => {
+        <ToggleGroup type="single" accessibilityLabel={t('vendurepos.orders.scope')} value={scope} onValueChange={(value) => {
           if (value === '') return;
           onScopeChange(value as OrdersScope);
         }}>
           <ToggleGroupItem value="store" testID="orders-scope-store" className={scope === 'store' ? 'bg-secondary' : undefined}>
-            <Text>All orders</Text>
+            <Text>{t('vendurepos.orders.scope_store')}</Text>
           </ToggleGroupItem>
           <ToggleGroupItem value="till" testID="orders-scope-till" className={scope === 'till' ? 'bg-secondary' : undefined}>
-            <Text>This till</Text>
+            <Text>{t('vendurepos.orders.scope_till')}</Text>
             {attention > 0 ? <Text testID="orders-scope-till-count" className="text-destructive font-semibold">{attention}</Text> : null}
           </ToggleGroupItem>
         </ToggleGroup>
         {scope === 'store' ? <View className="min-w-[200px] flex-1">
-          <SearchInput testID="orders-search" value={search} onChangeText={setSearch} placeholder="Order number or customer surname" />
+          <SearchInput testID="orders-search" value={search} onChangeText={setSearch} placeholder={t('vendurepos.orders.search_placeholder')} />
         </View> : null}
       </HStack>
       {scope === 'till' ? <OrdersList orders={till.orders} onRetry={till.onRetry} stuck={till.stuck}
@@ -101,7 +112,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
             <Text testID="orders-history-notice" className="flex-1 text-sm text-muted-foreground">{notice.text}</Text>
             {notice.retry ? (
               <Button testID="orders-history-retry" variant="secondary" size="sm" disabled={loading} onPress={reload}>
-                <Text>Try again</Text>
+                <Text>{t('vendurepos.orders.try_again')}</Text>
               </Button>
             ) : null}
           </HStack>
@@ -109,8 +120,8 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
         <ScrollView className="flex-1">
           <Table>
             {wide ? <TableHeader><TableRow>
-              {['Status', 'Order', 'Customer', 'Date', 'Cashier', 'Payment', 'Total'].map(label => (
-                <TableHead key={label} className={label === 'Total' ? 'items-end' : undefined}><Text>{label}</Text></TableHead>
+              {columns.map(column => (
+                <TableHead key={column.id} className={column.id === 'total' ? 'items-end' : undefined}><Text>{column.label}</Text></TableHead>
               ))}
             </TableRow></TableHeader> : null}
             <TableBody>
@@ -120,20 +131,20 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
               </Fragment>)}
             </TableBody>
           </Table>
-          {loading && rows.length === 0 ? <Text testID="orders-loading" className="p-4">Loading orders…</Text> : null}
+          {loading && rows.length === 0 ? <Text testID="orders-loading" className="p-4">{t('vendurepos.orders.loading')}</Text> : null}
           {!loading && rows.length === 0 && !notice ? <Text testID="orders-store-empty" className="p-4 text-muted-foreground">
             {search || Object.values(filters).some(value => value !== undefined)
-              ? 'No orders match this search and these filters.' : 'No orders on the store yet.'}
+              ? t('vendurepos.orders.no_match') : t('vendurepos.orders.empty')}
           </Text> : null}
           {rows.length > 0 ? <HStack className="items-center justify-between px-4 py-3">
             <HStack className="items-center gap-1">
-              <Text testID="orders-count">{`Showing ${orders.length} of ${totalItems} orders`}</Text>
-              <IconButton testID="orders-refresh" variant="ghost" size="sm" accessibilityLabel="Refresh orders" disabled={loading} onPress={reload}>
+              <Text testID="orders-count">{t('vendurepos.orders.count', { count: totalItems, shown: orders.length })}</Text>
+              <IconButton testID="orders-refresh" variant="ghost" size="sm" accessibilityLabel={t('vendurepos.orders.refresh')} disabled={loading} onPress={reload}>
                 <RefreshIcon size={16} />
               </IconButton>
             </HStack>
             {orders.length < totalItems ? <Button testID="orders-more" variant="secondary" size="sm" disabled={loading} onPress={loadMore}>
-              <Text>Show more</Text>
+              <Text>{t('vendurepos.orders.show_more')}</Text>
             </Button> : null}
           </HStack> : null}
         </ScrollView>
@@ -145,6 +156,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
 function OrderTableRowView({ row, wide, timezone, onOpen }: {
   row: OrderTableRow; wide: boolean; timezone: string; onOpen: (row: OrderHistoryRow) => void;
 }) {
+  const t = useAppT();
   const time = new Date(row.placedAt).toLocaleTimeString(undefined, {
     hour: '2-digit', minute: '2-digit', timeZone: timezone === 'device' ? undefined : timezone,
   });
@@ -152,12 +164,12 @@ function OrderTableRowView({ row, wide, timezone, onOpen }: {
   const via = <Text testID={`orders-via-${row.id}`} accessibilityLabel={ORDER_VIA_A11Y[row.via]}
     className="text-xs text-muted-foreground">{ORDER_VIA_LABEL[row.via]}</Text>;
   return (
-    <Pressable testID={`orders-row-${row.id}`} accessibilityRole="button" accessibilityLabel={`Order ${row.code}`} onPress={() => onOpen(row.history)}>
+    <Pressable testID={`orders-row-${row.id}`} accessibilityRole="button" accessibilityLabel={t('vendurepos.orders.row_label', { code: row.code })} onPress={() => onOpen(row.history)}>
       <TableRow>
         {wide ? <>
           <TableCell><OrderStatusBadge status={row.status} /></TableCell>
           <TableCell><Text className="font-medium">{row.code}</Text></TableCell>
-          <TableCell><Text className={row.customer === null ? 'text-muted-foreground' : undefined}>{row.customer ?? 'Guest'}</Text></TableCell>
+          <TableCell><Text className={row.customer === null ? 'text-muted-foreground' : undefined}>{row.customer ?? t('vendurepos.orders.guest')}</Text></TableCell>
           <TableCell><HStack className="items-center gap-2"><Text>{time}</Text>{via}</HStack></TableCell>
           <TableCell><Text>{row.cashierRef ?? ''}</Text></TableCell>
           <TableCell><Text>{row.paymentMethods}</Text></TableCell>
@@ -165,7 +177,7 @@ function OrderTableRowView({ row, wide, timezone, onOpen }: {
         </> : <TableCell className="gap-2">
           <HStack className="justify-between"><Text className="font-medium">{row.code}</Text><Text className="tabular-nums">{total}</Text></HStack>
           <HStack className="items-center gap-2"><OrderStatusBadge status={row.status} />
-            <Text className="text-muted-foreground">{`${row.customer ?? 'Guest'} · ${time}`}</Text>{via}
+            <Text className="text-muted-foreground">{t('vendurepos.orders.row_summary', { customer: row.customer ?? t('vendurepos.orders.guest'), time })}</Text>{via}
           </HStack>
         </TableCell>}
       </TableRow>

@@ -32,6 +32,9 @@ const SOURCES = {
   'vendurepos.sync_cadence.': ['./sync-cadence-card.tsx', './sync-cadence.ts'],
   'vendurepos.store_health_status.': './store-health.ts',
   'vendurepos.reopen.': ['./reopen-refused.ts', './sale-cart.tsx'],
+  'vendurepos.orders.': './orders-panel.tsx',
+  'vendurepos.order_details.': './order-details-sheet.tsx',
+  'vendurepos.order_receipt.': './order-receipt.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -131,4 +134,10 @@ it('a plural base key needs a numeric count', () => {
   // @ts-expect-error A string is not a numeric count.
   expect(() => englishT('vendurepos.store_health.attention', { count: '2' })).toThrow();
   expect(englishT('vendurepos.sync_cadence.title')).toBe('Sync cadence');
+});
+
+it('the Orders count reads its English form by count', () => {
+  expect(englishT('vendurepos.orders.count', { count: 3, shown: 3 })).toBe('Showing 3 of 3 orders');
+  expect(englishT('vendurepos.orders.count', { count: 1, shown: 1 })).toBe('Showing 1 of 1 order');
+  expect(englishT('vendurepos.orders.count', { count: 40, shown: 20 })).toBe('Showing 20 of 40 orders');
 });
