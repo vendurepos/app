@@ -6164,8 +6164,9 @@ test('a scanned space does not press the focused table row (#798)', async ({ pag
   const cart = page.getByTestId('cart');
   const mugLine = cart.getByTestId('cart-line-TALLY-MUG');
   await expect(mugLine.getByTestId('quantity-popover-trigger')).toHaveText('1');
-  // The row keeps the focus, so a key that got past the scanner would press it: without this the test proves nothing.
-  await expect.poll(() => mugRow.evaluate(row => row.contains(document.activeElement))).toBe(true);
+  // The row itself keeps the focus, so a key that got past the scanner would press it (TallyUI's row Space handler
+  // needs target === currentTarget): without this the test proves nothing.
+  await expect.poll(() => mugRow.evaluate(row => row === document.activeElement)).toBe(true);
 
   await wedgeScan(page, 'NO SUCH CODE');
   await expect(page.getByTestId('scan-not-found')).toHaveText('No products match "NO SUCH CODE".');

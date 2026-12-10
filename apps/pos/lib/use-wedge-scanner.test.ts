@@ -145,6 +145,35 @@ it('an inactive scanner lets every key of a fast burst reach the focused control
   keyPresses([...'TALLY 0001'], WEDGE_GAP_MS, control);
   expect(seen.filter((event) => event.type === 'keydown')).toHaveLength(10);
   expect(seen.filter((event) => event.type === 'keyup')).toHaveLength(10);
+  expect(seen.some((event) => event.defaultPrevented)).toBe(false);
+});
+
+it('a held key\'s auto-repeat is not a scan key: a held Space still ends its press with its keyup', () => {
+  const { control, seen } = focusedControl();
+  vi.advanceTimersByTime(100);
+  control.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+  for (let i = 0; i < 3; i++) {
+    vi.advanceTimersByTime(10);
+    control.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', repeat: true, bubbles: true, cancelable: true }));
+  }
+  control.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true }));
+  expect(seen.map((event) => [event.type, event.key])).toEqual([
+    ['keydown', ' '], ['keydown', ' '], ['keydown', ' '], ['keydown', ' '], ['keyup', ' '],
+  ]);
+  expect(seen.some((event) => event.defaultPrevented)).toBe(false);
+});
+
+it('a scan key whose keyup never came does not swallow a later typed key\'s keyup', () => {
+  const { control, seen } = focusedControl();
+  for (const key of 'TALLY 0001') {
+    vi.advanceTimersByTime(WEDGE_GAP_MS);
+    control.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  }
+  vi.advanceTimersByTime(100);
+  keyPresses([' '], 100, control);
+  const last = seen[seen.length - 1];
+  expect([last.type, last.key]).toEqual(['keyup', ' ']);
+  expect(last.defaultPrevented).toBe(false);
 });
 
 it('keys typed into a text field are not stopped, however fast', () => {

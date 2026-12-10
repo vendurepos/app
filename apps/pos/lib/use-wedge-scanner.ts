@@ -108,6 +108,8 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
         if (!fast) {
           flush();
+          // A new burst: a key stopped in an earlier one whose keyup never came no longer swallows a keyup.
+          stopped.clear();
           field = money;
           flushed = false;
         }
@@ -120,7 +122,8 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           held += event.key;
           clearTimeout(release);
           release = setTimeout(settleRun, WEDGE_KEY_GAP_MS);
-        } else if (fast) {
+        } else if (fast && !event.repeat) {
+          // A held key's auto-repeat is not a scan key: stopping it would swallow the keyup that ends its press.
           // Outside a text field, a scanner-fast key would press the focused control (a row, a switch, a tab) (#798).
           event.preventDefault();
           event.stopPropagation();
