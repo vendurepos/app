@@ -2,8 +2,10 @@ import { useEffect, useState, useSyncExternalStore, type JSX } from 'react';
 import { Platform, ScrollView, Share, View } from 'react-native';
 import { Button, Card, CardContent, CardHeader, CardTitle, HStack, Text, VStack } from '@tallyui/components';
 import { filterLogEntries, formatLogLine, logActorName, logCopyText, logEntries, markLogSeen, subscribeLogEntries, type LogFilter } from './log-buffer';
+import { useAppT } from './use-app-t';
 
 export function SyncLogCard(): JSX.Element {
+  const t = useAppT();
   const entries = useSyncExternalStore(subscribeLogEntries, logEntries, logEntries);
   useEffect(() => { markLogSeen(); }, [entries]);
   const [filter, setFilter] = useState<LogFilter>('all');
@@ -11,17 +13,17 @@ export function SyncLogCard(): JSX.Element {
   const shown = filterLogEntries(entries, filter);
   return (
     <Card className="w-full max-w-[420px]">
-      <CardHeader><CardTitle aria-level={2}>Sync log</CardTitle></CardHeader>
+      <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_sync_log.title')}</CardTitle></CardHeader>
       <CardContent>
         <VStack space="lg">
-          <Text>{"This till's last 500 sync events since the app opened, newest first."}</Text>
+          <Text>{t('vendurepos.settings_sync_log.help')}</Text>
           <HStack space="sm">
             <Button size="sm" testID="sync-log-filter-all" variant={filter === 'all' ? 'default' : 'secondary'}
-              onPress={() => { setFilter('all'); setCopied(null); }}><Text>All</Text></Button>
+              onPress={() => { setFilter('all'); setCopied(null); }}><Text>{t('vendurepos.settings_sync_log.filter_all')}</Text></Button>
             <Button size="sm" testID="sync-log-filter-actions" variant={filter === 'actions' ? 'default' : 'secondary'}
-              onPress={() => { setFilter('actions'); setCopied(null); }}><Text>Actions</Text></Button>
+              onPress={() => { setFilter('actions'); setCopied(null); }}><Text>{t('vendurepos.settings_sync_log.filter_actions')}</Text></Button>
             <Button size="sm" testID="sync-log-filter-errors" variant={filter === 'errors' ? 'default' : 'secondary'}
-              onPress={() => { setFilter('errors'); setCopied(null); }}><Text>Errors</Text></Button>
+              onPress={() => { setFilter('errors'); setCopied(null); }}><Text>{t('vendurepos.settings_sync_log.filter_errors')}</Text></Button>
           </HStack>
           {(Platform.OS !== 'web' || (typeof navigator !== 'undefined' && !!navigator.clipboard)) && (
             <Button testID="sync-log-copy" variant="secondary" onPress={() => {
@@ -31,10 +33,10 @@ export function SyncLogCard(): JSX.Element {
               } else {
                 void Share.share({ message: text });
               }
-            }}><Text>{Platform.OS === 'web' ? 'Copy' : 'Share'}</Text></Button>
+            }}><Text>{Platform.OS === 'web' ? t('vendurepos.settings_sync_log.copy') : t('vendurepos.settings_sync_log.share')}</Text></Button>
           )}
-          {copied === true && <Text testID="sync-log-copied">Copied.</Text>}
-          {copied === false && <Text testID="sync-log-copy-error">{"Couldn't copy the log."}</Text>}
+          {copied === true && <Text testID="sync-log-copied">{t('vendurepos.settings_sync_log.copied')}</Text>}
+          {copied === false && <Text testID="sync-log-copy-error">{t('vendurepos.settings_sync_log.copy_error')}</Text>}
           <View testID="sync-log">
             <ScrollView nestedScrollEnabled style={{ maxHeight: 360 }}>
               {shown.map((entry) => (
@@ -43,7 +45,7 @@ export function SyncLogCard(): JSX.Element {
                   {`${new Date(entry.timestamp).toLocaleTimeString()} ${formatLogLine(entry)}${logActorName(entry) !== null ? ` · ${logActorName(entry)}` : ''}`}
                 </Text>
               ))}
-              {shown.length === 0 && <Text testID="sync-log-empty">{filter === 'all' ? 'Nothing logged yet.' : filter === 'actions' ? 'No actions yet.' : 'No errors.'}</Text>}
+              {shown.length === 0 && <Text testID="sync-log-empty">{filter === 'all' ? t('vendurepos.settings_sync_log.empty_all') : filter === 'actions' ? t('vendurepos.settings_sync_log.empty_actions') : t('vendurepos.settings_sync_log.empty_errors')}</Text>}
             </ScrollView>
           </View>
         </VStack>
