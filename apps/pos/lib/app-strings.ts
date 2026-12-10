@@ -209,6 +209,18 @@ export const APP_EN = {
   'vendurepos.settings_appearance.font': 'Fonts',
   'vendurepos.settings_appearance.icons_help': "Icons sets the icon family the app uses on this device. Match theme uses the theme's own icons, which are Tabler.",
   'vendurepos.settings_appearance.icons': 'Icons',
+  'vendurepos.settings_sync_log.title': 'Sync log',
+  'vendurepos.settings_sync_log.help': "This till's last 500 sync events since the app opened, newest first.",
+  'vendurepos.settings_sync_log.filter_all': 'All',
+  'vendurepos.settings_sync_log.filter_actions': 'Actions',
+  'vendurepos.settings_sync_log.filter_errors': 'Errors',
+  'vendurepos.settings_sync_log.copy': 'Copy',
+  'vendurepos.settings_sync_log.share': 'Share',
+  'vendurepos.settings_sync_log.copied': 'Copied.',
+  'vendurepos.settings_sync_log.copy_error': "Couldn't copy the log.",
+  'vendurepos.settings_sync_log.empty_all': 'Nothing logged yet.',
+  'vendurepos.settings_sync_log.empty_actions': 'No actions yet.',
+  'vendurepos.settings_sync_log.empty_errors': 'No errors.',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 export type AppT = (key: AppStringKey, values?: Record<string, string | number>) => string;

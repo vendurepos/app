@@ -26,6 +26,7 @@ const SOURCES = {
   'vendurepos.settings_receipt_templates.': './printer-settings.tsx',
   'vendurepos.settings_tax.': ['./tax-settings-card.tsx', './tax-settings.ts'],
   'vendurepos.settings_appearance.': './theme-settings.tsx',
+  'vendurepos.settings_sync_log.': './sync-log-card.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
