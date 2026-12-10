@@ -123,3 +123,12 @@ it('a plural pair reads its English form by count', () => {
   expect(englishT('vendurepos.store_health.stuck', { count: 3 })).toBe('3 stuck');
   expect(englishT('vendurepos.store_health.retry')).toBe('Retry');
 });
+
+it('a plural base key needs a numeric count', () => {
+  expect(englishT('vendurepos.store_health.attention', { count: 2 })).toBe('2 records need attention');
+  // @ts-expect-error A plural base key requires a count.
+  expect(() => englishT('vendurepos.store_health.attention')).toThrow();
+  // @ts-expect-error A string is not a numeric count.
+  expect(() => englishT('vendurepos.store_health.attention', { count: '2' })).toThrow();
+  expect(englishT('vendurepos.sync_cadence.title')).toBe('Sync cadence');
+});
