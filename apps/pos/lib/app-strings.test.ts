@@ -22,12 +22,23 @@ const SOURCES = {
   'vendurepos.settings_direct_scanner.': './direct-scanner-settings.tsx',
   'vendurepos.settings_scanner_test.': './scanner-test-area.tsx',
   'vendurepos.settings_card_readers.': './card-reader-settings.tsx',
+  'vendurepos.settings_printers.': './printer-settings.tsx',
+  'vendurepos.settings_receipt_templates.': './printer-settings.tsx',
 } as const;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 /** A segment of English as a pattern that does not match inside an identifier, so `setVariationsStyle` holds no `Variations`. */
 function segmentPattern(segment: string): RegExp {
-  const escaped = segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(segment);
   return new RegExp('(?<![\\w$])' + escaped + '(?!\\w)');
+}
+
+/** Matches a catalogue value with template literal expressions in place of its placeholders. */
+function templatePattern(value: string): RegExp {
+  return new RegExp(value.split(/\{\w+\}/).map(escapeRegExp).join('\\$\\{[^}]*\\}'));
 }
 
 it('every app key sits under vendurepos. and has non-empty English', () => {
@@ -60,23 +71,17 @@ it('each screen reads its own keys and hard-codes none of their English', () => 
       if (prefix === 'vendurepos.settings_sections.') expect(source, key).toContain(`labelKey: '${key}'`);
       else expect(code, key).toMatch(new RegExp(`\\bt\\(\\s*'${key.replace(/\./g, '\\.')}'`));
       for (const literal of [`'${value}'`, `"${value}"`, `\`${value}\``, `>${value}<`, `'${value.replace(/'/g, "\\'")}'`]) expect(source, key).not.toContain(literal);
-      expect(flat, key).not.toContain(`>${value}<`);
-      for (const segment of value.split(/\{\w+\}/).map(part => part.trim())) {
-        if (segment.length < 10) continue;
-        const re = segmentPattern(segment);
-        expect(code, key).not.toMatch(re);
-        expect(flat, key).not.toMatch(re);
-      }
-      const entity = value.replace(/'/g, '&apos;');
-      if (entity !== value) {
-        expect(flat, key).not.toContain(`>${entity}<`);
-        for (const segment of entity.split(/\{\w+\}/).map(part => part.trim())) {
+      const forms = new Set([value, value.replace(/'/g, '&apos;'), value.replace(/'/g, '&#39;'), value.replace(/'/g, `{"'"}`)]);
+      for (const form of forms) {
+        expect(flat, key).not.toContain(`>${form}<`);
+        for (const segment of form.split(/\{\w+\}/).map(part => part.trim())) {
           if (segment.length < 10) continue;
           const re = segmentPattern(segment);
           expect(code, key).not.toMatch(re);
           expect(flat, key).not.toMatch(re);
         }
       }
+      if (/\{\w+\}/.test(value)) expect(code, key).not.toMatch(templatePattern(value));
     }
   }
 });
@@ -86,4 +91,6 @@ it('a segment inside an identifier is not hard-coded English, but the same words
   expect('<Text>Variations</Text>').toMatch(segmentPattern('Variations'));
   expect("'Sort products by'").toMatch(segmentPattern('Sort products by'));
   expect('Sort products by${x}').toMatch(segmentPattern('Sort products by'));
+  expect('`${template.title} printer`').toMatch(templatePattern('{title} printer'));
+  expect("t('vendurepos.settings_receipt_templates.printer', { title: template.title })").not.toMatch(templatePattern('{title} printer'));
 });
