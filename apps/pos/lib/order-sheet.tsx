@@ -50,11 +50,11 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
     <VStack testID="order-sheet" className="flex-1">
       <HStack dataSet={{ print: 'hide' }} className="border-b border-border px-4 py-2">
         <Button testID="order-sheet-close" variant="secondary" size="sm" onPress={onClose}>
-          <Text>Back to orders</Text>
+          <Text>{t('vendurepos.order_sheet.back')}</Text>
         </Button>
         {order && receipt && !showReceipt ? (
           <Button testID="order-sheet-receipt" variant="secondary" size="sm" onPress={() => setShowReceipt(true)}>
-            <Text>Receipt</Text>
+            <Text>{t('vendurepos.order_sheet.receipt')}</Text>
           </Button>
         ) : null}
       </HStack>
@@ -64,10 +64,10 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
       {refused ? (
         <HStack className="items-center border-b border-destructive bg-destructive/10 px-4 py-3" space="sm">
           <Text testID="order-sheet-refused" className="flex-1 font-semibold">{attentionReason(refused, t, undefined, refunds)}</Text>
-          {adminRejected(refused) && onMarkHandled ? <Button testID="order-sheet-handled" onPress={async () => { await onMarkHandled(refused.id); onClose(); }}><Text>Mark handled</Text></Button> : null}
+          {adminRejected(refused) && onMarkHandled ? <Button testID="order-sheet-handled" onPress={async () => { await onMarkHandled(refused.id); onClose(); }}><Text>{t('vendurepos.order_sheet.mark_handled')}</Text></Button> : null}
           {onRetry && resend ? (
             <Button testID={`order-sheet-${resend}`} disabled={sending} onPress={() => { setSending(true); void onRetry([refused.id]).then(onClose, () => setSending(false)); }}>
-              <Text>{resend === 'send-again' ? 'Retry' : 'Send without the address'}</Text>
+              <Text>{resend === 'send-again' ? t('vendurepos.order_sheet.retry') : t('vendurepos.order_sheet.send_without_address')}</Text>
             </Button>
           ) : null}
           {onReopen && canReopen(refused) ? <Button testID="order-sheet-reopen" disabled={reopening} onPress={async () => {
@@ -79,7 +79,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
               reopenInProgress.current = false;
               setReopening(false);
             }
-          }}><Text>Reopen</Text></Button> : null}
+          }}><Text>{t('vendurepos.order_sheet.reopen')}</Text></Button> : null}
           {reopenError ? <Text testID="order-sheet-reopen-error" className="text-sm text-destructive">{reopenError}</Text> : null}
         </HStack>
       ) : null}
@@ -91,14 +91,14 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
           <Text testID="order-sheet-notice" className="flex-1 text-sm text-muted-foreground">{notice.text}</Text>
           {notice.retry ? (
             <Button testID="order-sheet-retry" variant="secondary" size="sm" disabled={loading} onPress={reload}>
-              <Text>Try again</Text>
+              <Text>{t('vendurepos.order_sheet.try_again')}</Text>
             </Button>
           ) : null}
         </HStack>
       ) : null}
       {order && receipt && showReceipt ? receipt(order, () => setShowReceipt(false)) : order && view ? (
         <RecordTabs testID="order-sheet-tabs" json={order} copyText={ORDER_JSON_COPY}
-          tabs={[{ value: 'view', label: 'View', content: (
+          tabs={[{ value: 'view', label: t('vendurepos.order_sheet.tab_view'), content: (
         <OrderDetail testID="order-sheet-detail" orderNumber={view.orderNumber} status={view.status} lineItems={view.lineItems}
           subtotal={view.subtotal} tax={view.tax} total={view.total}
           customerSlot={(
@@ -110,7 +110,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
                 <VStack testID="order-sheet-fulfilments" className="mt-2">
                   {view.fulfilments.map(f => (
                     <Text key={f.id} testID={`order-sheet-fulfilment-${f.id}`} className="text-sm">
-                      <Text className="font-semibold">Fulfilment: </Text>{f.text}
+                      <Text className="font-semibold">{t('vendurepos.order_sheet.fulfilment')}: </Text>{f.text}
                     </Text>
                   ))}
                 </VStack>
@@ -129,8 +129,8 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
           )}
           paymentSlot={(
             <VStack>
-              <Text className="font-semibold">Payment</Text>
-              {view.payments.length === 0 ? <Text testID="order-sheet-no-payments">No payments yet</Text> : null}
+              <Text className="font-semibold">{t('vendurepos.order_sheet.payment')}</Text>
+              {view.payments.length === 0 ? <Text testID="order-sheet-no-payments">{t('vendurepos.order_sheet.no_payments')}</Text> : null}
               {view.payments.map(payment => (
                 <Fragment key={payment.id}>
                   <Text testID={`order-sheet-payment-${payment.id}`}>{payment.text}</Text>
@@ -139,8 +139,8 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
                   ))}
                 </Fragment>
               ))}
-              {([['total', 'Total', view.paymentTotals.total], ['paid', 'Paid', view.paymentTotals.paid],
-                ['refunded', 'Refunded', view.paymentTotals.refunded], ['remaining', 'Remaining', view.paymentTotals.remaining]] as const)
+              {([['total', t('vendurepos.order_sheet.total'), view.paymentTotals.total], ['paid', t('vendurepos.order_sheet.paid'), view.paymentTotals.paid],
+                ['refunded', t('vendurepos.order_sheet.refunded'), view.paymentTotals.refunded], ['remaining', t('vendurepos.order_sheet.remaining'), view.paymentTotals.remaining]] as const)
                 .map(([key, label, amount]) => amount === null ? null : (
                   <HStack key={key} testID={`order-sheet-payment-${key}`} className="justify-between">
                     <Text className={key === 'remaining' ? 'font-semibold' : undefined}>{label}</Text>

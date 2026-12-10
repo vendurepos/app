@@ -6,7 +6,7 @@ import type { PaymentMethodDescriptor, ServerCapabilities, SyncContext } from '@
 import { CurrencyProvider } from '@tallyui/pos';
 import { canEmailReceipt } from './receipt-email';
 import { EmailReceiptAction, ReceiptEmailPanel, receiptEmailDefault, useReceiptEmailToggle } from './receipt-email-action';
-import { STORED_NOT_PAID_NOTICE, storedOrderNotPaid } from './receipt-hold';
+import { storedOrderNotPaid } from './receipt-hold';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
@@ -63,7 +63,7 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
         )} />
       {notPaid ? (
         <VStack space="none" className="px-3 pb-3">
-          <Text testID="order-receipt-not-paid" className="text-destructive">{STORED_NOT_PAID_NOTICE}</Text>
+          <Text testID="order-receipt-not-paid" className="text-destructive">{t('vendurepos.order_receipt.not_paid')}</Text>
         </VStack>
       ) : null}
       {direct.status ? (

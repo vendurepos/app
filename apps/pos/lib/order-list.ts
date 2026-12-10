@@ -3,6 +3,7 @@ import type { OrderHistoryRow, OrderStatus } from '@tallyui/components';
 import type { OrderFilterField } from '@tallyui/core';
 import { listVendureOrderDetails, type VendureOrder, type VendureOrderListOptions } from '@tallyui/connector-vendure';
 import { orderFiltersQuery, type OrderFilterValue, type StoreDay } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import { orderHistoryNotice, orderStateLabel, toOrderHistoryRow, type OrderHistoryNotice } from './order-history';
 import { isWalkIn } from './customer-list';
 import { toOrderStatus } from './order-detail';
@@ -25,9 +26,6 @@ export type OrderTableRow = {
   customer: string | null; cashierRef: string | null; paymentMethods: string;
   totalMinor: number; currency: string; history: OrderHistoryRow; via: 'pos' | 'online';
 };
-// Front desk ruling 2026-11-21: v2's made-at marker, in words (POS / Online), not v2's icon.
-export const ORDER_VIA_LABEL: Record<'pos' | 'online', string> = { pos: 'POS', online: 'Online' };
-export const ORDER_VIA_A11Y: Record<'pos' | 'online', string> = { pos: 'Made at the till', online: 'Made online' };
 
 export function orderListOptions(query: OrderListQuery, timezone: string, skip: number): VendureOrderListOptions {
   const { filters, search } = query;
@@ -60,13 +58,13 @@ export function toOrderTableRow(order: VendureOrder, timezone: string): OrderTab
     via: order.customFields?.tallyClientOrderId ? 'pos' : 'online',
   };
 }
-export function groupOrdersByDay(rows: readonly OrderTableRow[], today: StoreDay): { day: StoreDay; label: string; rows: OrderTableRow[] }[] {
+export function groupOrdersByDay(rows: readonly OrderTableRow[], today: StoreDay, t: AppT): { day: StoreDay; label: string; rows: OrderTableRow[] }[] {
   const yesterday = new Date(`${today}T00:00:00Z`);
   yesterday.setUTCDate(yesterday.getUTCDate() - 1);
   const groups: { day: StoreDay; label: string; rows: OrderTableRow[] }[] = [];
   for (const row of rows) {
     if (groups.at(-1)?.day !== row.day) {
-      const label = row.day === today ? 'Today' : row.day === yesterday.toISOString().slice(0, 10) ? 'Yesterday'
+      const label = row.day === today ? t('vendurepos.order_list.today') : row.day === yesterday.toISOString().slice(0, 10) ? t('vendurepos.order_list.yesterday')
         : new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
           .format(new Date(`${row.day}T00:00:00Z`));
       groups.push({ day: row.day, label, rows: [] });
