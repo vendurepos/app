@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type JSX } from 'react';
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, InputField, Label, Text, VStack } from '@tallyui/components';
 import { checkSearchFields, loadSearchFields, NO_SEARCH_FIELDS, parseFieldNames, saveSearchFields } from './search-fields';
 import { sessionContext, type Session } from './session';
+import { useAppT } from './use-app-t';
 
 export function SearchFieldsSettings({ session }: { session: Session }): JSX.Element {
+  const t = useAppT();
   const [initial] = useState(() => loadSearchFields(session));
   const [productText, setProductText] = useState(initial.product.join(', '));
   const [variantText, setVariantText] = useState(initial.variant.join(', '));
@@ -22,7 +24,7 @@ export function SearchFieldsSettings({ session }: { session: Session }): JSX.Ele
     const product = parseFieldNames(productText);
     const variant = parseFieldNames(variantText);
     if (!product || !variant) {
-      setError('Enter up to 10 custom field names separated by commas, such as material, supplierCode.');
+      setError(t('vendurepos.settings_search_fields.invalid'));
       return;
     }
     if (!product.length && !variant.length) {
@@ -36,7 +38,7 @@ export function SearchFieldsSettings({ session }: { session: Session }): JSX.Ele
       } catch {
         if (mounted.current) {
           setChecking(false);
-          setError("Could not check the store's custom fields. Try again.");
+          setError(t('vendurepos.settings_search_fields.check_failed'));
         }
         return;
       }
@@ -53,19 +55,19 @@ export function SearchFieldsSettings({ session }: { session: Session }): JSX.Ele
 
   return (
     <Card className="w-full max-w-[420px]">
-      <CardHeader><CardTitle aria-level={2}>Product search</CardTitle></CardHeader>
+      <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_search_fields.title')}</CardTitle></CardHeader>
       <CardContent>
         <VStack space="sm">
-          <Text>{"Also search these custom fields of the store's products and variants. Separate names with commas, such as material, supplierCode."}</Text>
-          <Label nativeID="search-fields-product-label">Product custom fields</Label>
+          <Text>{t('vendurepos.settings_search_fields.help')}</Text>
+          <Label nativeID="search-fields-product-label">{t('vendurepos.settings_search_fields.product')}</Label>
           <Input><InputField testID="search-fields-product" value={productText} onChangeText={setProductText}
-            accessibilityLabel="Product custom fields" accessibilityLabelledBy="search-fields-product-label" /></Input>
-          <Label nativeID="search-fields-variant-label">Variant custom fields</Label>
+            accessibilityLabel={t('vendurepos.settings_search_fields.product')} accessibilityLabelledBy="search-fields-product-label" /></Input>
+          <Label nativeID="search-fields-variant-label">{t('vendurepos.settings_search_fields.variant')}</Label>
           <Input><InputField testID="search-fields-variant" value={variantText} onChangeText={setVariantText}
-            accessibilityLabel="Variant custom fields" accessibilityLabelledBy="search-fields-variant-label" /></Input>
-          <Button testID="search-fields-save" disabled={checking} onPress={save}><Text>Save</Text></Button>
+            accessibilityLabel={t('vendurepos.settings_search_fields.variant')} accessibilityLabelledBy="search-fields-variant-label" /></Input>
+          <Button testID="search-fields-save" disabled={checking} onPress={save}><Text>{t('vendurepos.settings_common.save')}</Text></Button>
           {error !== '' && <Text testID="search-fields-error">{error}</Text>}
-          {saved && <Text testID="search-fields-saved">Saved. The till downloads the catalogue again to read these fields.</Text>}
+          {saved && <Text testID="search-fields-saved">{t('vendurepos.settings_search_fields.saved')}</Text>}
         </VStack>
       </CardContent>
     </Card>

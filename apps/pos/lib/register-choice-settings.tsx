@@ -4,9 +4,11 @@ import { Card, CardContent, CardHeader, CardTitle, Text, VStack } from '@tallyui
 import { fetchRegisters, pickRefusal, registerChoices, type ListedRegister } from './register-choice';
 import { defaultStore, type Session } from './session';
 import { bindRegister, boundRegisterId, ownRegisterId } from './till-ids';
+import { useAppT } from './use-app-t';
 
-/** Settings › General: v2's "Which register is this device at?" (CHECKLIST 6.6). */
+/** Settings › General: v2's register picker, the register this device is at (CHECKLIST 6.6). */
 export function RegisterChoiceSettings({ session, tillUpdatesPending }: { session: Session; tillUpdatesPending?: number }): JSX.Element {
+  const t = useAppT();
   const [own] = useState(() => ownRegisterId(defaultStore()));
   const [bound, setBound] = useState(() => boundRegisterId(defaultStore()));
   const [listed, setListed] = useState<ListedRegister[]>([]);
@@ -30,11 +32,11 @@ export function RegisterChoiceSettings({ session, tillUpdatesPending }: { sessio
   }, [tillUpdatesPending]);
   return (
     <Card className="w-full max-w-[420px]">
-      <CardHeader><CardTitle aria-level={2}>Register</CardTitle></CardHeader>
+      <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_register_choice.title')}</CardTitle></CardHeader>
       <CardContent>
         <VStack space="sm">
-          <Text>Which register is this device at?</Text>
-          <View testID="register-choices" accessibilityRole="radiogroup" aria-label="Which register is this device at?">
+          <Text>{t('vendurepos.settings_register_choice.question')}</Text>
+          <View testID="register-choices" accessibilityRole="radiogroup" aria-label={t('vendurepos.settings_register_choice.question')}>
           {registerChoices(own, listed, new Date()).map((choice) => {
             const testID = choice.id === own ? 'register-choice-own' : `register-choice-${choice.id}`;
             return (
@@ -54,7 +56,7 @@ export function RegisterChoiceSettings({ session, tillUpdatesPending }: { sessio
           })}
           </View>
           {refusal ? <Text testID="register-choice-refused">{refusal}</Text> : null}
-          {failed ? <Text testID="register-choices-error" className="text-sm text-muted-foreground">Other registers show when the store can be reached.</Text> : null}
+          {failed ? <Text testID="register-choices-error" className="text-sm text-muted-foreground">{t('vendurepos.settings_register_choice.unreachable')}</Text> : null}
         </VStack>
       </CardContent>
     </Card>

@@ -8,9 +8,11 @@ import { loadTileFields, saveTileFields } from './tile-fields-setting';
 import { loadTableColumns, saveTableColumns } from './table-columns-setting';
 import { loadProductSortOption, saveProductSortOption, PRODUCT_SORT_OPTIONS } from './product-sort-setting';
 import { loadCategoryBrowse, loadVariationsStyle, saveCategoryBrowse, saveVariationsStyle, CATEGORY_BROWSE_OPTIONS, VARIATIONS_STYLE_OPTIONS } from './catalogue-browse-setting';
+import { useAppT } from './use-app-t';
 
 /** Settings › Products: the tile size, tile fields and the table columns (TallyUI's CatalogueSettingsForm), whether out-of-stock products show, the sort, Browse by and Variations, for this till. */
 export function TileSizeSettings(): JSX.Element {
+  const t = useAppT();
   const [tileSize, setTileSize] = useState(() => loadTileSize());
   const [tileFields, setTileFields] = useState(() => loadTileFields());
   const [tableColumns, setTableColumns] = useState(() => loadTableColumns());
@@ -20,17 +22,17 @@ export function TileSizeSettings(): JSX.Element {
   const [variationsStyle, setVariationsStyle] = useState(() => loadVariationsStyle());
   return (
     <Card className="w-full max-w-[420px]">
-      <CardHeader><CardTitle aria-level={2}>Products</CardTitle></CardHeader>
+      <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_products.title')}</CardTitle></CardHeader>
       <CardContent>
         <VStack space="lg">
           <CatalogueSettingsForm gridColumns={tileSize} onGridColumnsChange={(size) => { saveTileSize(size); setTileSize(size); }}
             tileFields={tileFields} onTileFieldsChange={(next) => { saveTileFields(next); setTileFields(next); }}
             tableColumns={tableColumns} onTableColumnsChange={(next) => { saveTableColumns(next); setTableColumns(next); }} />
-          <SettingsRow label="Show out-of-stock products" description="Start the In Stock filter off, so sold-out products show in the grid."
-            action={<Switch testID="show-out-of-stock-toggle" accessibilityLabel="Show out-of-stock products" checked={showOutOfStock}
+          <SettingsRow label={t('vendurepos.settings_products.out_of_stock')} description={t('vendurepos.settings_products.out_of_stock_help')}
+            action={<Switch testID="show-out-of-stock-toggle" accessibilityLabel={t('vendurepos.settings_products.out_of_stock')} checked={showOutOfStock}
               onCheckedChange={(on) => { saveShowOutOfStock(on); setShowOutOfStock(on); }} />} />
-          <Text>Sort products by. A table header in the till sorts until you come back.</Text>
-          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel="Sort products by" testID="product-sort"
+          <Text>{t('vendurepos.settings_products.sort_help')}</Text>
+          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel={t('vendurepos.settings_products.sort')} testID="product-sort"
             value={sortOption} onValueChange={(value) => {
               if (value === '') return;
               const found = PRODUCT_SORT_OPTIONS.find((option) => option.value === value)!;
@@ -45,8 +47,8 @@ export function TileSizeSettings(): JSX.Element {
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <Text>Browse by. Category tiles open on the categories, as v2; chips put them in a row above the products.</Text>
-          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel="Browse by" testID="category-browse-setting"
+          <Text>{t('vendurepos.settings_products.browse_help')}</Text>
+          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel={t('vendurepos.settings_products.browse')} testID="category-browse-setting"
             value={categoryBrowse} onValueChange={(value) => {
               const found = CATEGORY_BROWSE_OPTIONS.find((option) => option.value === value);
               if (found) { saveCategoryBrowse(found.value); setCategoryBrowse(found.value); }
@@ -58,8 +60,8 @@ export function TileSizeSettings(): JSX.Element {
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <Text>Variations. How a product with variants opens from its tile; the table always lists them.</Text>
-          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel="Variations" testID="variations-setting"
+          <Text>{t('vendurepos.settings_products.variations_help')}</Text>
+          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel={t('vendurepos.settings_products.variations')} testID="variations-setting"
             value={variationsStyle} onValueChange={(value) => {
               const found = VARIATIONS_STYLE_OPTIONS.find((option) => option.value === value);
               if (found) { saveVariationsStyle(found.value); setVariationsStyle(found.value); }

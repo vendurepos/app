@@ -15,7 +15,16 @@ const SOURCES = {
   'vendurepos.settings_printing.': '../components/settings-panel.tsx',
   'vendurepos.settings_display.': '../components/settings-panel.tsx',
   'vendurepos.settings_cart.': './cart-side-settings.tsx',
+  'vendurepos.settings_register_choice.': './register-choice-settings.tsx',
+  'vendurepos.settings_products.': './tile-size-settings.tsx',
+  'vendurepos.settings_search_fields.': './search-fields-settings.tsx',
 } as const;
+
+/** A segment of English as a pattern that does not match inside an identifier, so `setVariationsStyle` holds no `Variations`. */
+function segmentPattern(segment: string): RegExp {
+  const escaped = segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('(?<![\\w$])' + escaped + '(?![\\w$])');
+}
 
 it('every app key sits under vendurepos. and has non-empty English', () => {
   for (const [key, value] of Object.entries(APP_EN)) {
@@ -45,14 +54,21 @@ it('each screen reads its own keys and hard-codes none of their English', () => 
       if (!key.startsWith(prefix)) continue;
       // Section labels are data read by the panel; every other key is read through t(.
       if (prefix === 'vendurepos.settings_sections.') expect(source, key).toContain(`labelKey: '${key}'`);
-      else expect(source, key).toMatch(new RegExp(`\\bt\\(\\s*'${key.replace(/\./g, '\\.')}'`));
+      else expect(code, key).toMatch(new RegExp(`\\bt\\(\\s*'${key.replace(/\./g, '\\.')}'`));
       for (const literal of [`'${value}'`, `"${value}"`, `\`${value}\``, `>${value}<`, `'${value.replace(/'/g, "\\'")}'`]) expect(source, key).not.toContain(literal);
       expect(flat, key).not.toContain(`>${value}<`);
       for (const segment of value.split(/\{\w+\}/).map(part => part.trim())) {
         if (segment.length < 10) continue;
-        expect(code, key).not.toContain(segment);
-        expect(flat, key).not.toContain(segment);
+        const re = segmentPattern(segment);
+        expect(code, key).not.toMatch(re);
+        expect(flat, key).not.toMatch(re);
       }
     }
   }
+});
+
+it('a segment inside an identifier is not hard-coded English, but the same words as text are', () => {
+  expect('setVariationsStyle(x)').not.toMatch(segmentPattern('Variations'));
+  expect('<Text>Variations</Text>').toMatch(segmentPattern('Variations'));
+  expect("'Sort products by'").toMatch(segmentPattern('Sort products by'));
 });
