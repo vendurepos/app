@@ -31,6 +31,7 @@ const SOURCES = {
   'vendurepos.store_health.': './store-health-panel.tsx',
   'vendurepos.sync_cadence.': './sync-cadence-card.tsx',
   'vendurepos.store_health_status.': './store-health.ts',
+  'vendurepos.reopen.': ['./reopen-refused.ts', './sale-cart.tsx'],
 } as const;
 
 function escapeRegExp(text: string): string {

@@ -1,10 +1,10 @@
 import { createOrderBuilder, REOPEN_LINE_UNAVAILABLE, REOPEN_LINE_UNAVAILABLE_DISCARD, REOPEN_LINE_UNAVAILABLE_CANCEL,
   PAYMENT_IN_MOTION, REGISTER_CLOSING, ReopenRefusedOrderError, SALE_IN_TENDER, SALE_PARTLY_PAID, SALE_SAVING, type PosOrder } from '@tallyui/pos';
 import { describe, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import {
   goneLineText, openSaleRefusalText,
-  canReopen, reopenRefusedText, REOPEN_ALREADY_OPEN_TEXT, REOPEN_CHANGED_TEXT, REOPEN_COUPON_TEXT, REOPEN_FAILED_TEXT,
-  REOPEN_NOT_FOUND_TEXT, REOPEN_PAID_BACK_TEXT, REOPEN_REPLACED_TEXT, REOPEN_SESSION_CLOSED_TEXT, saleVariantGone, taxClassLookup, variantGoneLookup,
+  canReopen, reopenRefusedText, saleVariantGone, taxClassLookup, variantGoneLookup,
 } from './reopen-refused';
 
 describe('goneLineText', () => {
@@ -24,15 +24,19 @@ describe('goneLineText', () => {
 
 describe('openSaleRefusalText', () => {
   it.each([SALE_SAVING, REGISTER_CLOSING, SALE_PARTLY_PAID, PAYMENT_IN_MOTION, SALE_IN_TENDER])('explains that the sale is parked for %s', refusal => {
-    const text = openSaleRefusalText(refusal);
+    const text = openSaleRefusalText(refusal, englishT);
     expect(text.endsWith(' The sale is waiting in Parked.')).toBe(true);
     expect(text).not.toMatch(/[^.!?] The sale is waiting/);
   });
   it('does not say a missing sale is parked', () => {
-    expect(openSaleRefusalText('That parked sale is no longer there')).toBe('That parked sale is no longer there.');
+    expect(openSaleRefusalText('That parked sale is no longer there', englishT)).toBe('That parked sale is no longer there.');
   });
   it('does not double an existing period', () => {
-    expect(openSaleRefusalText(SALE_PARTLY_PAID)).not.toContain('..');
+    expect(openSaleRefusalText(SALE_PARTLY_PAID, englishT)).not.toContain('..');
+  });
+  it('puts the store\'s refusal before the parked sentence', () => {
+    const sentence = SALE_PARTLY_PAID.endsWith('.') ? SALE_PARTLY_PAID : `${SALE_PARTLY_PAID}.`;
+    expect(openSaleRefusalText(SALE_PARTLY_PAID, englishT)).toBe(sentence + ' The sale is waiting in Parked.');
   });
 });
 
@@ -53,27 +57,27 @@ describe('canReopen', () => {
 
 describe('reopenRefusedText', () => {
   it.each([
-    ['session_closed', REOPEN_SESSION_CLOSED_TEXT],
-    ['already_replaced', REOPEN_REPLACED_TEXT],
-    ['carried_draft_exists', REOPEN_ALREADY_OPEN_TEXT],
-    ['coupon_carry_inexact', REOPEN_COUPON_TEXT],
-    ['paid_back', REOPEN_PAID_BACK_TEXT],
-    ['not_found', REOPEN_NOT_FOUND_TEXT],
-    ['store_order', REOPEN_CHANGED_TEXT],
-    ['not_rejected', REOPEN_CHANGED_TEXT],
-    ['code_not_reopenable', REOPEN_CHANGED_TEXT],
+    ['session_closed', "This sale's register session has closed, so it can't be reopened here."],
+    ['already_replaced', 'This sale has already been sold again.'],
+    ['carried_draft_exists', 'This sale is already open in the cart or waiting in Parked.'],
+    ['coupon_carry_inexact', "This sale's coupon no longer applies. Reopen it from Orders › This till to sell it without the coupon."],
+    ['paid_back', "This sale already paid money back to the customer or cancelled a card payment, so it can't be reopened again. Ask a manager to settle it in the store."],
+    ['not_found', 'This sale is no longer on this till.'],
+    ['store_order', "This sale's status has changed, so it can't be reopened."],
+    ['not_rejected', "This sale's status has changed, so it can't be reopened."],
+    ['code_not_reopenable', "This sale's status has changed, so it can't be reopened."],
   ] as const)('explains %s', (reason, sentence) => {
-    const text = reopenRefusedText(new ReopenRefusedOrderError('o1', reason));
+    const text = reopenRefusedText(new ReopenRefusedOrderError('o1', reason), englishT);
     expect(text).toBe(sentence);
     expect(text).not.toContain(reason);
   });
   it('gives a retry message for an unknown reason', () => {
-    const text = reopenRefusedText(new ReopenRefusedOrderError('o1', 'something_new' as any));
-    expect(text).toBe(REOPEN_FAILED_TEXT);
+    const text = reopenRefusedText(new ReopenRefusedOrderError('o1', 'something_new' as any), englishT);
+    expect(text).toBe("The sale couldn't be reopened. Try again.");
     expect(text).not.toContain('something_new');
   });
   it('gives a retry message for other errors', () => {
-    expect(reopenRefusedText(new Error('boom'))).toBe(REOPEN_FAILED_TEXT);
+    expect(reopenRefusedText(new Error('boom'), englishT)).toBe("The sale couldn't be reopened. Try again.");
   });
 });
 

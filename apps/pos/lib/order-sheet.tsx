@@ -75,7 +75,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
             reopenInProgress.current = true;
             setReopening(true);
             setReopenError('');
-            try { await onReopen(refused.id); } catch (error) { setReopenError(reopenRefusedText(error)); } finally {
+            try { await onReopen(refused.id); } catch (error) { setReopenError(reopenRefusedText(error, t)); } finally {
               reopenInProgress.current = false;
               setReopening(false);
             }
