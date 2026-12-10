@@ -2147,6 +2147,7 @@ test('a discounted sale whose rounding line is inside the tolerance is not liste
   await form.getByLabel('Discount value').fill('1.00');
   await form.getByRole('button', { name: 'Apply' }).click();
   await expect(form).toHaveCount(0);
+  await expect(cart.getByTestId('checkout')).toHaveText('Checkout €49.97');
   await checkout(page);
   await expect(cart.getByTestId('cart-total')).toHaveText('€49.97');
   await typeAmount(page, '50.00');
