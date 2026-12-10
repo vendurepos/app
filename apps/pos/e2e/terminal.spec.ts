@@ -7,7 +7,7 @@ import { recordPrints } from './print-recorder';
 import { openRegister } from './register';
 import { channel, cleanup, currency, deleteGoneReader, goneLabel, intent, intents, label, live, ordersFor, present, readerId, registerGoneReader, setup, store, stripe } from './stripe';
 
-type Command = { id: string; type: string; payload: { totalMinor: number; payments: { method: string; methodId?: string; amountMinor: number; reference?: string }[] } };
+type Command = { id: string; type: string; payload: { clientOrderId: string; totalMinor: number; payments: { method: string; methodId?: string; amountMinor: number; reference?: string }[] } };
 type Collect = { pi: string; leg: string; methodId: string };
 const timeout = 30_000;
 const card = { method: 'external', methodId: 'stripe-terminal' };
@@ -31,8 +31,13 @@ async function chooseReader(page: Page) {
 async function sale(page: Page, split = false) {
   await chooseReader(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
-  await expect(page.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  const mugLine = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  // A cold store can drop the first tap; tap again only while the cart has no mug, then insist on exactly one.
+  await expect(async () => {
+    if (await mugLine.count() === 0) await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await expect(mugLine).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(mugLine.getByTestId('quantity-popover-trigger')).toHaveText('1');
   if (split) {
     await page.getByTestId('product-tile-Tote Bag').click();
     await expect(page.getByTestId('cart-line-TOTE')).toBeVisible();
@@ -58,7 +63,8 @@ async function complete(page: Page) {
   await completeToReceipt(page);
   await expect(page.getByTestId('receipt-print')).toBeEnabled({ timeout });
   await expect(page.getByTestId('receipt-hold-notice')).toHaveCount(0);
-  expect(sent).toHaveLength(1);
+  // TallyUI's receiptHold enables Print for a cash-ending sale before the outbox POSTs the order, so wait for the command.
+  await expect.poll(() => sent.length, { timeout }).toBe(1);
   return sent[0].payload;
 }
 
@@ -98,6 +104,52 @@ async function enableAutoPrint(page: Page, autoShow: boolean) {
   await expect(page.getByTestId('auto-show-receipt-toggle')).toHaveAttribute('aria-checked', 'true');
   if (!autoShow) await toggleAutoShow(page, false);
   await page.getByTestId('settings-back').click();
+}
+/** 9.7b: an authorised reader sale the store refuses for its total, reopened from Store health, parked, and resumed after a reload so the driver is fresh. */
+async function reopenedHold(page: Page) {
+  let orderId = '';
+  await firstOrder(page, (route, order) => {
+    orderId = order.payload.clientOrderId;
+    return route.fulfill({ status: 200, json: { results: [{ id: order.id, status: 'rejected',
+      error: { code: 'total_mismatch', message: "The order total does not match the store's" } }] } });
+  });
+  const total = await sale(page), { pi, leg } = await collect(page);
+  await present();
+  await completeToReceipt(page);
+  await expect(page.getByTestId('receipt-hold-notice')).toHaveText(RECEIPT_NOT_PAID_NOTICE, { timeout });
+  expect(intents.has(pi)).toBe(true);
+  expect((await intent(pi)).status).toBe('requires_capture');
+  await page.getByTestId('new-sale').click();
+  await page.getByTestId('store-health-open').click();
+  const panel = page.getByTestId('store-health-panel');
+  await panel.getByTestId(`store-health-attention-reopen-${orderId}`).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  // A live sale is not kept across a reload, only a parked one, so park it first.
+  await page.getByTestId('parked-open').click();
+  await page.getByTestId('parked-sales-park').click();
+  await expect(page.getByTestId(`parked-resume-${orderId}`)).toBeVisible();
+  expect((await intent(pi)).status).toBe('requires_capture');
+  await page.reload();
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${store}`);
+  await page.getByTestId('parked-open').click();
+  await page.getByTestId(`parked-resume-${orderId}`).click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible({ timeout });
+  await checkout(page);
+  const heldVoid = page.getByTestId(`tender-leg-${leg}-held-void`);
+  await expect(heldVoid).toBeVisible({ timeout });
+  return { orderId, total, pi, leg, heldVoid, panel };
+}
+/** 9.7b: an in-sale held card leg, as in c10: every terminal call fails until the ledger offers the held leg's Void. */
+async function heldLeg(page: Page) {
+  const total = await sale(page), { pi, leg } = await collect(page);
+  const heldVoid = page.getByTestId(`tender-leg-${leg}-held-void`);
+  await page.route('**/tally/v1/terminal/**', route => route.abort());
+  await expect(heldVoid).toBeVisible({ timeout });
+  await page.unroute('**/tally/v1/terminal/**');
+  const held = (await intent(pi)).status;
+  expect(['requires_payment_method', 'requires_capture']).toContain(held);
+  return { total, pi, leg, heldVoid, held };
 }
 const printCount = (page: Page) => page.evaluate(() => window.printCalls);
 const printJobs = (page: Page) => page.evaluate(() => window.printJobs);
@@ -339,5 +391,139 @@ describe('live Stripe Terminal at the till', () => {
     const payload = await complete(page);
     expect(payload.payments).toMatchObject([{ method: 'cash', amountMinor: minor(total) }]);
     expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
+  });
+
+  test("c11 a reopened sale's card hold is cancelled from a fresh driver: Stripe cancels it, the order reads Discarded, and it cannot be reopened again (9.7b)", async ({ page }) => {
+    const { orderId, total, pi, leg, heldVoid, panel } = await reopenedHold(page);
+    const heldError = page.getByTestId(`tender-leg-${leg}-held-error`), status = page.getByTestId(`tender-leg-${leg}-status`);
+    await page.route('**/tally/v1/terminal/cancel', route => route.fulfill({ status: 500, json: { message: 'store down' } }));
+    await heldVoid.click();
+    await expect(heldError).toBeVisible({ timeout });
+    await expect(page.getByTestId(`tender-leg-${leg}`)).toBeVisible();
+    await expect(status).not.toHaveText('Cancelled');
+    expect((await intent(pi)).status).toBe('requires_capture');
+    await page.unroute('**/tally/v1/terminal/cancel');
+    await heldVoid.click();
+    await expect(status).toHaveText('Cancelled', { timeout });
+    expect((await intent(pi)).status).toBe('canceled');
+    await page.getByTestId('orders-open').click();
+    await page.getByTestId('orders-scope-till').click();
+    await page.getByTestId(`order-open-${orderId}`).click();
+    await expect(page.getByTestId('order-sheet-refused')).toHaveText(`Discarded — ${total} card payment cancelled before it was charged`);
+    await expect(page.getByTestId('order-sheet-reopen')).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('09-7b-held-cancelled-vendurepos.png') });
+    await page.getByTestId('order-sheet-close').click();
+    await page.getByTestId('store-health-open').click();
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId(`store-health-attention-${orderId}`)).toHaveCount(0);
+    await expect(panel.getByTestId(`store-health-attention-reopen-${orderId}`)).toHaveCount(0);
+  });
+
+  test('c12 a reopened hold already captured in Stripe stays, and says it was already taken (9.7b)', async ({ page }) => {
+    const { orderId, pi, leg, heldVoid, panel } = await reopenedHold(page);
+    let passed = false;
+    try {
+      await stripe('POST', `/payment_intents/${pi}/capture`);
+      await heldVoid.click();
+      await expect(page.getByTestId(`tender-leg-${leg}-held-error`)).toContainText('already taken', { timeout });
+      await expect(page.getByTestId(`tender-leg-${leg}-status`)).not.toHaveText('Cancelled');
+      expect((await intent(pi)).status).toBe('succeeded');
+      await page.getByTestId('tender-ledger').screenshot({ path: test.info().outputPath('09-7b-held-already-taken-vendurepos.png') });
+      await page.getByTestId('store-health-open').click();
+      await expect(panel.getByTestId(`store-health-attention-${orderId}`)).toBeVisible();
+      await expect(panel.getByTestId(`store-health-attention-${orderId}`)).not.toContainText('Discarded');
+      passed = true;
+    } finally {
+      // Refund only a captured intent, and never let a cleanup error hide the body's own failure.
+      try {
+        if ((await intent(pi)).status === 'succeeded') await stripe('POST', '/refunds', { payment_intent: pi });
+      } catch (error) {
+        if (passed) throw error;
+      }
+    }
+  });
+
+  test('c13 a held leg whose cancel the store has no record of offers Release payment, which confirms, names the intent and voids only at the till (9.7b)', async ({ page }) => {
+    const { total, pi, leg, heldVoid } = await heldLeg(page);
+    const status = page.getByTestId(`tender-leg-${leg}-status`), release = page.getByTestId(`tender-leg-${leg}-release`);
+    const dialog = page.getByTestId('tender-leg-release-dialog');
+    let cancels = 0, passed = false;
+    try {
+      // The plugin's answer for a PaymentIntent it has no record of (terminal.service.ts refusal(404, 'unknown_payment')), as U5.
+      await page.route('**/tally/v1/terminal/cancel', route => {
+        cancels += 1;
+        return route.fulfill({ status: 404, json: { code: 'unknown_payment', message: 'no record' } });
+      });
+      await heldVoid.click();
+      await expect(page.getByTestId(`tender-leg-${leg}-held-error`)).toHaveText('Check this card payment before you void it or take payment again. If the customer was charged, refund it with the card provider.', { timeout });
+      await expect(status).not.toHaveText('Cancelled');
+      expect(cancels).toBe(1);
+
+      await expect(release).toBeVisible();
+      await release.click();
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText('Release this card payment?');
+      await expect(dialog).toContainText(pi);
+      await page.getByTestId('tender-ledger').screenshot({ path: test.info().outputPath('09-7b-release-payment-vendurepos.png') });
+      await page.getByTestId('tender-leg-release-dialog-cancel').click();
+      await expect(dialog).toBeHidden();
+      await expect(release).toBeVisible();
+      await expect(status).not.toHaveText('Cancelled');
+
+      await release.click();
+      await page.getByTestId('tender-leg-release-dialog-confirm').click();
+      await expect(status).toHaveText('Cancelled');
+      await expect(page.getByTestId('tender-take')).toBeEnabled();
+      expect(cancels).toBe(1);
+      await page.getByTestId('tender-method-cash').click();
+      await takePayment(page);
+      const payload = await complete(page);
+      expect(payload.payments).toMatchObject([{ method: 'cash', amountMinor: minor(total) }]);
+      expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
+      // Release voids only at the till, so no cancel is sent, even after the sale completes.
+      expect(cancels).toBe(1);
+      passed = true;
+    } finally {
+      // The release left the intent open in Stripe: cancel it, and never let a cleanup error hide the body's own failure.
+      try {
+        await page.unroute('**/tally/v1/terminal/cancel');
+        if (!['succeeded', 'canceled'].includes((await intent(pi)).status)) await stripe('POST', `/payment_intents/${pi}/cancel`);
+      } catch (error) {
+        if (passed) throw error;
+      }
+    }
+  });
+
+  test('c14 a held leg whose cancel is declined keeps the hold with no Release payment; a real cancel then voids it (9.7b)', async ({ page }) => {
+    const { total, pi, leg, heldVoid } = await heldLeg(page);
+    const status = page.getByTestId(`tender-leg-${leg}-status`);
+    let passed = false;
+    try {
+      // The plugin's cancel never answers `declined` today; this case guards TallyUI's handling of the answer.
+      await page.route('**/tally/v1/terminal/cancel', route => route.fulfill({ status: 200, json: { paymentIntentId: pi, state: 'declined' } }));
+      await heldVoid.click();
+      await expect(page.getByTestId(`tender-leg-${leg}-held-error`)).toHaveText("The reader couldn't void it: declined", { timeout });
+      await expect(page.getByTestId(`tender-leg-${leg}-release`)).toHaveCount(0);
+      await expect(status).not.toHaveText('Cancelled');
+
+      await page.unroute('**/tally/v1/terminal/cancel');
+      await heldVoid.click();
+      await expect(status).toHaveText('Cancelled', { timeout });
+      expect((await intent(pi)).status).toBe('canceled');
+      await page.getByTestId('tender-method-cash').click();
+      await takePayment(page);
+      const payload = await complete(page);
+      expect(payload.payments).toMatchObject([{ method: 'cash', amountMinor: minor(total) }]);
+      expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
+      passed = true;
+    } finally {
+      // Cancel a hold the declined path left behind, and never let a cleanup error hide the body's own failure.
+      try {
+        await page.unroute('**/tally/v1/terminal/cancel');
+        if (!['succeeded', 'canceled'].includes((await intent(pi)).status)) await stripe('POST', `/payment_intents/${pi}/cancel`);
+      } catch (error) {
+        if (passed) throw error;
+      }
+    }
   });
 });
