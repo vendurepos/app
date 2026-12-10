@@ -642,6 +642,7 @@ function Sale({
   /** Where this sale is published for the register's live-sale count. */
   liveSale: LiveSaleRef;
 }) {
+  const t = useAppT();
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
   const [shownCount, setShownCount] = useState<number | null>(null);
   const { tableColumns, ...catalogueView } = useCatalogueView(settingsOpen);
@@ -700,10 +701,10 @@ function Sale({
     if (openSaleId === null) return;
     onOpenSale();
     void sale.switchSale(openSaleId).then(refusal => {
-      setOpenSaleError(refusal ? openSaleRefusalText(refusal) : '');
+      setOpenSaleError(refusal ? openSaleRefusalText(refusal, t) : '');
       if (!refusal) setSwitchError('');
     });
-  }, [openSaleId, onOpenSale, sale]);
+  }, [openSaleId, onOpenSale, sale, t]);
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
   useEffect(() => onSaving(sale.saving), [sale.saving, onSaving]);
   useReportHeldPayment(sale, onHeldPayment);

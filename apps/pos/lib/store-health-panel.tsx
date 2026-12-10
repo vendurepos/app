@@ -144,7 +144,7 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
                         await onReopen(order.id);
                         setReopens(current => ({ ...current, [order.id]: { busy: false } }));
                       } catch (error) {
-                        setReopens(current => ({ ...current, [order.id]: { busy: false, error: reopenRefusedText(error) } }));
+                        setReopens(current => ({ ...current, [order.id]: { busy: false, error: reopenRefusedText(error, t) } }));
                       } finally {
                         reopening.current.delete(order.id);
                       }

@@ -10,6 +10,7 @@ import { createRoot } from 'react-dom/client';
 import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { DEMO_INFO } from './demo/store';
 import { parseTenderMethods } from './tender-methods';
 
@@ -132,7 +133,7 @@ it('P1 returns the removed gross in cash and refuses a second pay-back', async (
   const again = reopenOrder(stage.posOrder.id, true);
   await expect(again).rejects.toBeInstanceOf(pos.ReopenRefusedOrderError);
   await expect(again).rejects.toMatchObject({ reason: 'paid_back' });
-  expect(await again.catch(reopen.reopenRefusedText)).toBe(reopen.REOPEN_PAID_BACK_TEXT);
+  expect(await again.catch(error => reopen.reopenRefusedText(error, englishT))).toBe("This sale already paid money back to the customer or cancelled a card payment, so it can't be reopened again. Ask a manager to settle it in the store.");
 });
 
 it('P2 owes the removed gross to the named manual card terminal', async () => {
