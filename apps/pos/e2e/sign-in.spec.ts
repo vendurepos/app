@@ -2171,7 +2171,7 @@ test('fees, a shipping charge and a custom item, one with a tax class, are appli
   await form.getByLabel('Name', { exact: true }).fill('Courier 2');
   await form.getByLabel('Amount', { exact: true }).fill('3.00');
   await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
-  // lib/sale-cart.tsx's SHIPPING_SINGLE_REFUSAL.
+  // vendurepos.cart.shipping_single (lib/app-strings.ts).
   await expect(form.getByRole('alert')).toHaveText('This store takes one shipping charge per order.');
   await form.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(cart.getByTestId('cart-shipping-1')).toHaveCount(0);
