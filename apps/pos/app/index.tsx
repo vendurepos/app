@@ -87,6 +87,7 @@ import { errorDetail, orderStoreFailureMessage } from '../lib/storage-start-fail
 import { storeLabel } from '../lib/store-label';
 import { StoreHealthPanel } from '../lib/store-health-panel';
 import { attentionRows, changesWaiting, readyToSell } from '../lib/store-health';
+import { useAppT } from '../lib/use-app-t';
 import { syncNow } from '../lib/sync-now';
 import { useFreshList } from '../lib/use-fresh-list';
 import { SyncNowControl } from '../lib/sync-now-control';
@@ -145,6 +146,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const { width, height } = useWindowDimensions();
+  const t = useAppT();
   const wide = width >= WIDE_MIN_WIDTH;
   const framePhone = !wide || height < FRAME_WIDE_MIN_HEIGHT;
   const catalogue = useCatalogue(session);
@@ -481,13 +483,13 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {productsOpen ? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} searchText={catalogue.searchText} /> : null}
       {healthOpen ? <StoreHealthPanel
         session={session}
-        attention={attentionRows(outbox.recent, outbox.state.stuck, connector.discountsAreTaxedRows === true, refunds)}
+        attention={attentionRows(outbox.recent, outbox.state.stuck, t, connector.discountsAreTaxedRows === true, refunds)}
         onMarkHandled={(id) => outbox.markAttentionHandled(id)}
         onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined}
         onRetry={retry}
         onOpen={(order) => { setHealthOpen(false); setOrdersOpen(true); setOpenOrder(order); }}
         onViewLog={() => { setHealthOpen(false); setSettingsSection('sync-log'); setSettingsOpen(true); }}
-        ready={readyToSell({ catalogueSynced: !!catalogue.lastSyncedAt, signedOut: sessionEnded, settingsReady: saleSettings.status === 'ready', ordersOpen: outbox.orders !== null })}
+        ready={readyToSell({ catalogueSynced: !!catalogue.lastSyncedAt, signedOut: sessionEnded, settingsReady: saleSettings.status === 'ready', ordersOpen: outbox.orders !== null }, t)}
         waiting={changesWaiting(outbox.state, registerOutbox.state)} productCount={catalogue.products.length}
         variantCount={catalogue.products.reduce((total, product) => total + (Array.isArray(product.variants) ? product.variants.length : 0), 0)} catalogueSynced={!!catalogue.lastSyncedAt}
         collections={{ products: catalogue.productsCollection, orders: outbox.orders, refunds: registerStore?.refunds ?? null, parked: drafts, closures: registerStore?.closures ?? null }}
