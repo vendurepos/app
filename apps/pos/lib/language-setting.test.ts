@@ -12,7 +12,7 @@ beforeEach(() => {
   };
 });
 
-it('en by default', () => {
+it("'en' by default", () => {
   expect(loadLanguage(store)).toBe('en');
 });
 

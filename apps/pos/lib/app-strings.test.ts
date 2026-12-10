@@ -11,6 +11,9 @@ const SOURCES = {
   'vendurepos.settings_sections.': './settings-sections.ts',
   'vendurepos.settings_register.': '../components/settings-panel.tsx',
   'vendurepos.settings_common.': '../components/settings-panel.tsx',
+  'vendurepos.settings_barcode.': '../components/settings-panel.tsx',
+  'vendurepos.settings_printing.': '../components/settings-panel.tsx',
+  'vendurepos.settings_display.': '../components/settings-panel.tsx',
 } as const;
 
 it('every app key sits under vendurepos. and has non-empty English', () => {
@@ -33,12 +36,18 @@ it('each screen reads its own keys and hard-codes none of their English', () => 
   }
   for (const [prefix, path] of Object.entries(SOURCES)) {
     const source = readFileSync(resolve(__dirname, path), 'utf8');
+    // JSX text split over lines: newline runs become one space, then no space hugs a tag edge.
+    const flat = source.replace(/\s*\n\s*/g, ' ').replace(/>\s+/g, '>').replace(/\s+</g, '<');
     for (const [key, value] of Object.entries(APP_EN)) {
       if (!key.startsWith(prefix)) continue;
-      expect(source).toContain(`'${key}'`);
-      for (const literal of [`'${value}'`, `"${value}"`, `\`${value}\``, `>${value}<`]) expect(source).not.toContain(literal);
-      const placeholder = value.indexOf('{');
-      if (placeholder >= 10) expect(source).not.toContain(value.slice(0, placeholder));
+      // Section labels are data read by the panel; every other key is read through t(.
+      if (prefix === 'vendurepos.settings_sections.') expect(source).toContain(`labelKey: '${key}'`);
+      else expect(source, key).toMatch(new RegExp(`t\\(\\s*'${key.replace(/\./g, '\\.')}'`));
+      for (const literal of [`'${value}'`, `"${value}"`, `\`${value}\``, `>${value}<`, `'${value.replace(/'/g, "\\'")}'`]) expect(source, key).not.toContain(literal);
+      expect(flat, key).not.toContain(`>${value}<`);
+      if (/\{\w+\}/.test(value)) {
+        for (const segment of value.split(/\{\w+\}/).map(part => part.trim())) if (segment.length >= 10) expect(source, key).not.toContain(segment);
+      }
     }
   }
 });

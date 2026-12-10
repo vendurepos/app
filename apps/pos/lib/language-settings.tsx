@@ -12,7 +12,7 @@ export function LanguageSettings(): JSX.Element {
       <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_language.title')}</CardTitle></CardHeader>
       <CardContent>
         <VStack space="sm">
-          <Label nativeID="language-label">{t('vendurepos.settings_language.language')}</Label>
+          <Label>{t('vendurepos.settings_language.language')}</Label>
           <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel={t('vendurepos.settings_language.language')} testID="language"
             value={language} onValueChange={(value) => {
               if (value === '') return;
