@@ -5,6 +5,7 @@ import {
   StockLevel, StockLocation, StockMovementService, TransactionalConnection, idsAreEqual,
 } from '@vendure/core';
 import { lockChannelStockLevels } from './channel-stock-lock';
+import { pluginBug } from './errors';
 import { OrderCreateService } from './order-create.service';
 import { MAX_INT4, MAX_STRING } from './value-ranges';
 
@@ -157,8 +158,11 @@ export class ProductEditService {
           await this.stockMovements.adjustProductVariantStock(tx, variantId, [{ stockLocationId: levels![0].stockLocationId, stockOnHand: change.to }]);
           break;
       }
+      // The write is in; a target that vanished under the lock is a plugin bug, thrown so the write rolls back (#800):
+      // returning a refusal here would commit the write and tell the till it was not made.
       const saved = await this.build(tx, ids.product, ids.variant);
-      return typeof saved === 'string' ? notFound : { status: 'saved', snapshot: saved.snapshot };
+      if (typeof saved === 'string') pluginBug(`product edit: ${saved} ${saved === 'product' ? productId : input.variantId} vanished after its ${change.field} write`);
+      return { status: 'saved', snapshot: saved.snapshot };
     });
   }
 
