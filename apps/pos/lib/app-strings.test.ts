@@ -14,6 +14,7 @@ const SOURCES = {
   'vendurepos.settings_barcode.': '../components/settings-panel.tsx',
   'vendurepos.settings_printing.': '../components/settings-panel.tsx',
   'vendurepos.settings_display.': '../components/settings-panel.tsx',
+  'vendurepos.settings_cart.': './cart-side-settings.tsx',
 } as const;
 
 it('every app key sits under vendurepos. and has non-empty English', () => {
@@ -36,17 +37,21 @@ it('each screen reads its own keys and hard-codes none of their English', () => 
   }
   for (const [prefix, path] of Object.entries(SOURCES)) {
     const source = readFileSync(resolve(__dirname, path), 'utf8');
+    // Comments removed (a // after a colon stays, so https:// survives).
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
     // JSX text split over lines: newline runs become one space, then no space hugs a tag edge.
-    const flat = source.replace(/\s*\n\s*/g, ' ').replace(/>\s+/g, '>').replace(/\s+</g, '<');
+    const flat = code.replace(/\s*\n\s*/g, ' ').replace(/>\s+/g, '>').replace(/\s+</g, '<');
     for (const [key, value] of Object.entries(APP_EN)) {
       if (!key.startsWith(prefix)) continue;
       // Section labels are data read by the panel; every other key is read through t(.
-      if (prefix === 'vendurepos.settings_sections.') expect(source).toContain(`labelKey: '${key}'`);
-      else expect(source, key).toMatch(new RegExp(`t\\(\\s*'${key.replace(/\./g, '\\.')}'`));
+      if (prefix === 'vendurepos.settings_sections.') expect(source, key).toContain(`labelKey: '${key}'`);
+      else expect(source, key).toMatch(new RegExp(`\\bt\\(\\s*'${key.replace(/\./g, '\\.')}'`));
       for (const literal of [`'${value}'`, `"${value}"`, `\`${value}\``, `>${value}<`, `'${value.replace(/'/g, "\\'")}'`]) expect(source, key).not.toContain(literal);
       expect(flat, key).not.toContain(`>${value}<`);
-      if (/\{\w+\}/.test(value)) {
-        for (const segment of value.split(/\{\w+\}/).map(part => part.trim())) if (segment.length >= 10) expect(source, key).not.toContain(segment);
+      for (const segment of value.split(/\{\w+\}/).map(part => part.trim())) {
+        if (segment.length < 10) continue;
+        expect(code, key).not.toContain(segment);
+        expect(flat, key).not.toContain(segment);
       }
     }
   }
