@@ -62,7 +62,8 @@ async function complete(page: Page) {
   await completeToReceipt(page);
   await expect(page.getByTestId('receipt-print')).toBeEnabled({ timeout });
   await expect(page.getByTestId('receipt-hold-notice')).toHaveCount(0);
-  expect(sent).toHaveLength(1);
+  // TallyUI's receiptHold enables Print for a cash-ending sale before the outbox POSTs the order, so wait for the command.
+  await expect.poll(() => sent.length, { timeout }).toBe(1);
   return sent[0].payload;
 }
 
