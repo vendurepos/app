@@ -35,15 +35,15 @@ export async function signIn(
   let signedIn = false;
   let token = '';
   try {
-    ({ token } = await vendureSignIn(normalized.url, { email, password }, { signal: init?.signal }));
+    ({ token } = await vendureSignIn(normalized.url, { email, password }, { signal: init.signal }));
     signedIn = true;
     const session: Session = {
       url: normalized.url, channelToken, email, token, ...(barcodeField ? { barcodeField } : {}),
       settings: PROVISIONAL_SETTINGS, stock: PROVISIONAL_STOCK,
     };
-    const context = { ...sessionContext(session), signal: init?.signal };
+    const context = { ...sessionContext(session), signal: init.signal };
     try {
-      const response = await fetch(`${normalized.url}/tally/v1/info`, { headers: sessionContext(session).headers, signal: init?.signal });
+      const response = await fetch(`${normalized.url}/tally/v1/info`, { headers: sessionContext(session).headers, signal: init.signal });
       if (response.status === 403) {
         void logout({ url: normalized.url, token });
         return { ok: false, error: t('vendurepos.sign_in_error.access_refused') };
@@ -59,7 +59,7 @@ export async function signIn(
     return { ok: true, session: { ...session, settings: store.settings, stock: store.stock } };
   } catch (error) {
     if (signedIn) void logout({ url: normalized.url, token });
-    rethrowAbort(error, init?.signal);
+    rethrowAbort(error, init.signal);
     const message = error instanceof Error ? error.message : String(error);
     if (signedIn) return {
       ok: false,
@@ -104,7 +104,7 @@ function rethrowAbort(error: unknown, signal: AbortSignal | undefined): void {
 }
 
 function storeReadError(reason: string, channelToken: string | undefined, t: AppT): string {
-  return t(channelToken ? 'vendurepos.sign_in_error.store_read_channel' : 'vendurepos.sign_in_error.store_read', { reason });
+  return channelToken ? t('vendurepos.sign_in_error.store_read_channel', { reason }) : t('vendurepos.sign_in_error.store_read', { reason });
 }
 
 async function signInWithDeviceKey(values: Record<string, string | undefined>, init: { t: AppT; signal?: AbortSignal }): Promise<SignInOutcome> {
@@ -121,7 +121,7 @@ async function signInWithDeviceKey(values: Record<string, string | undefined>, i
   };
   let checkedKey = false;
   try {
-    const response = await fetch(`${normalized.url}/tally/v1/info`, { headers: sessionContext(provisional).headers, signal: init?.signal });
+    const response = await fetch(`${normalized.url}/tally/v1/info`, { headers: sessionContext(provisional).headers, signal: init.signal });
     if (response.status === 401 || response.status === 403) return { ok: false,
       error: t('vendurepos.sign_in_error.device_key_refused') };
     if (response.status === 404) return { ok: false, error: t('vendurepos.sign_in_error.plugin_missing') };
@@ -132,12 +132,12 @@ async function signInWithDeviceKey(values: Record<string, string | undefined>, i
     });
     const device = (typeof body?.device?.name === 'string' && body.device.name.trim()) || DEVICE_KEY_FALLBACK_NAME;
     checkedKey = true;
-    const context = { ...sessionContext(provisional), signal: init?.signal };
+    const context = { ...sessionContext(provisional), signal: init.signal };
     const store = await readStore(context, barcodeField, t);
     if (!store.ok) return { ok: false, error: store.error };
     return { ok: true, session: { ...provisional, device, settings: store.settings, stock: store.stock } };
   } catch (error) {
-    rethrowAbort(error, init?.signal);
+    rethrowAbort(error, init.signal);
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, error: checkedKey
       ? storeReadError(message, channelToken, t)

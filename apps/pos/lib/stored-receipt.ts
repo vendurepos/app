@@ -20,7 +20,14 @@ function storedTenders(raw: string | null | undefined): Tender[] | null {
   return readable ? parsed as Tender[] : null;
 }
 
-/** A stored Vendure order's receipt, with the payments and change the till recorded for it. */
+/** The listed method's title for a stored payment (descriptor id === method), never for cash or external: TallyUI's live rule (G2). */
+function withMethodTitle<P extends { method: string }>(payment: P, methods: ReceiptConfig['paymentMethods']): P & { methodTitle?: string } {
+  if (payment.method === 'cash' || payment.method === 'external') return payment;
+  const title = methods?.find(m => m.id === payment.method)?.title.trim();
+  return title ? { ...payment, methodTitle: title } : payment;
+}
+
+/** A stored Vendure order's receipt, with the payments and change the till recorded for it, named by `config.paymentMethods`. */
 export function storedReceiptData(order: VendureOrder, config: ReceiptConfig & { pricesIncludeTax: boolean }): ReceiptData {
   const { pricesIncludeTax, ...rest } = config;
   const receipt = buildReceiptDataFromStoreOrder(toVendureStoreOrder(order, pricesIncludeTax), rest);
@@ -41,7 +48,7 @@ export function storedReceiptData(order: VendureOrder, config: ReceiptConfig & {
       const applied = capped ? Math.min(amountMinor, remaining) : amountMinor;
       remaining -= applied;
       changeDueMinor += changeMinor ?? 0;
-      return [{ method, amountMinor: tenderedMinor ?? (capped ? applied + (changeMinor ?? 0) : applied), ...(reference ? { reference } : {}) }];
+      return [withMethodTitle({ method, amountMinor: tenderedMinor ?? (capped ? applied + (changeMinor ?? 0) : applied), ...(reference ? { reference } : {}) }, rest.paymentMethods)];
     });
     return {
       ...receipt,
@@ -51,7 +58,7 @@ export function storedReceiptData(order: VendureOrder, config: ReceiptConfig & {
   }
   const payments = (order.payments ?? []).filter(payment => !UNPAID_PAYMENT_STATES.includes(payment.state)).map((payment) => {
     const tender = (payment.metadata as { tender?: { method?: unknown } } | null | undefined)?.tender?.method;
-    return { method: typeof tender === 'string' && tender.length > 0 ? tender : payment.method, amountMinor: payment.amount };
+    return withMethodTitle({ method: typeof tender === 'string' && tender.length > 0 ? tender : payment.method, amountMinor: payment.amount }, rest.paymentMethods);
   });
   return { ...receipt, payments, changeDueMinor: 0 };
 }

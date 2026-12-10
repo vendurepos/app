@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SyncContext } from '@tallyui/core';
 import type { PosOrder, PosRefund } from '@tallyui/pos';
-import { TAX_ZONE_REFUSED_TEXT, adminRejected, attentionReason, attentionRows, canSendAgain, cashToHandBackMinor, changesWaiting, confirmRedownload, coveragePercent, formatCollectionSize, formatStorageUsed, readServerTotals, readStorageUsed, readyToSell, recordsOnDevice, redownloadBlocked, redownloadSummary, refusedFields } from './store-health';
+import { englishT } from './__fixtures__/app-t-en';
+import { adminRejected, attentionReason, attentionRows, canSendAgain, cashToHandBackMinor, changesWaiting, confirmRedownload, coveragePercent, formatCollectionSize, formatStorageUsed, readServerTotals, readStorageUsed, readyToSell, recordsOnDevice, redownloadBlocked, redownloadSummary, refusedFields } from './store-health';
 
 it('words storage used in B, KB, MB and GB, in steps of 1024', () => {
   expect(formatStorageUsed(512)).toBe('512 B');
@@ -29,9 +30,9 @@ it('reads storage used from the estimate, and null when it is missing or fails',
 });
 
 it("words Clear & re-download's confirm for no product, one and several", () => {
-  expect(redownloadSummary(0)).toBe('No products are on this device yet; they download again from your store.');
-  expect(redownloadSummary(1)).toBe('1 product is removed from this device and downloaded again from your store.');
-  expect(redownloadSummary(3)).toBe('3 products are removed from this device and downloaded again from your store.');
+  expect(redownloadSummary(0, englishT)).toBe('No products are on this device yet; they download again from your store.');
+  expect(redownloadSummary(1, englishT)).toBe('1 product is removed from this device and downloaded again from your store.');
+  expect(redownloadSummary(3, englishT)).toBe('3 products are removed from this device and downloaded again from your store.');
 });
 
 it.each([
@@ -40,13 +41,13 @@ it.each([
   [false, 0, null],
   [false, 5, null],
 ] as const)('blocks Clear & re-download (redownloading %s, server products %s) with %s', (redownloading, serverProducts, reason) => {
-  expect(redownloadBlocked(redownloading, serverProducts)).toBe(reason);
+  expect(redownloadBlocked(redownloading, serverProducts, englishT)).toBe(reason);
 });
 
 describe('readyToSell', () => {
   const ready = { catalogueSynced: true, signedOut: false, settingsReady: true, ordersOpen: true };
   it('is ready when all four facts are good', () => {
-    expect(readyToSell(ready)).toEqual({ ready: true });
+    expect(readyToSell(ready, englishT)).toEqual({ ready: true });
   });
   it.each([
     [{ signedOut: true }, 'The store refused this sign-in'],
@@ -54,10 +55,10 @@ describe('readyToSell', () => {
     [{ settingsReady: false }, "The store's settings are not read yet"],
     [{ ordersOpen: false }, 'The order store is not open yet'],
   ] as const)('reports the reason for %o', (fact, reason) => {
-    expect(readyToSell({ ...ready, ...fact })).toEqual({ ready: false, reason });
+    expect(readyToSell({ ...ready, ...fact }, englishT)).toEqual({ ready: false, reason });
   });
   it('reports refused sign-in before an unsynced catalogue', () => {
-    expect(readyToSell({ ...ready, signedOut: true, catalogueSynced: false })).toEqual({ ready: false, reason: 'The store refused this sign-in' });
+    expect(readyToSell({ ...ready, signedOut: true, catalogueSynced: false }, englishT)).toEqual({ ready: false, reason: 'The store refused this sign-in' });
   });
 });
 
@@ -117,35 +118,35 @@ describe('attentionRows', () => {
   } as PosOrder;
 
   it('lists a bridge of 2 when the two discounted lines count only once by default', () => {
-    expect(attentionRows([order], undefined)).toEqual([{ order, reason: 'Synced with a warning', retry: false, rescue: false, handle: false }]);
+    expect(attentionRows([order], undefined, englishT)).toEqual([{ order, reason: 'Synced with a warning', retry: false, rescue: false, handle: false }]);
   });
 
   it('omits a bridge of 2 when both discounts count as taxed rows', () => {
-    expect(attentionRows([order], undefined, true)).toEqual([]);
+    expect(attentionRows([order], undefined, englishT, true)).toEqual([]);
   });
 
   it('still lists a bridge of 3 when both discounts count as taxed rows', () => {
     const largerBridge = { ...order, warnings: [{ code: 'total_mismatch', expectedMinor: 1000, serverMinor: 997, bridgeMinor: 3 }] } as PosOrder;
-    expect(attentionRows([largerBridge], undefined, true)).toEqual([{ order: largerBridge, reason: 'Synced with a warning', retry: false, rescue: false, handle: false }]);
+    expect(attentionRows([largerBridge], undefined, englishT, true)).toEqual([{ order: largerBridge, reason: 'Synced with a warning', retry: false, rescue: false, handle: false }]);
   });
 
   it('offers Retry for a refused sale with a requeueable code', () => {
     const order = { id: 'rejected', saleId: 'rejected', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-rejected', lines: [] as PosOrder['lines'],
       syncStatus: 'rejected', payments: [] as PosOrder['payments'], error: { code: 'platform_error' } } as PosOrder;
-    expect(attentionRows([order], undefined)).toEqual([{ order, reason: 'Refused by the store — platform_error', retry: true, rescue: false, handle: false }]);
+    expect(attentionRows([order], undefined, englishT)).toEqual([{ order, reason: 'Refused by the store — platform_error', retry: true, rescue: false, handle: false }]);
   });
 
   it('does not offer Retry for an idempotency mismatch', () => {
     const order = { id: 'rejected', saleId: 'rejected', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-rejected', lines: [] as PosOrder['lines'],
       syncStatus: 'rejected', payments: [] as PosOrder['payments'], error: { code: 'idempotency_mismatch' } } as PosOrder;
-    expect(attentionRows([order], undefined)).toEqual([{ order, reason: 'Refused by the store — idempotency_mismatch', retry: false, rescue: false, handle: false }]);
+    expect(attentionRows([order], undefined, englishT)).toEqual([{ order, reason: 'Refused by the store — idempotency_mismatch', retry: false, rescue: false, handle: false }]);
   });
 
   it('shows the stuck reason for a pending order without Retry', () => {
     const order = { id: 'pending', saleId: 'pending', createdAt: '2026-11-17T11:00:00Z', commandId: 'cmd-pending', lines: [] as PosOrder['lines'],
       syncStatus: 'pending' } as PosOrder;
     const stuck = { commandIds: ['cmd-pending'], since: 1, reason: 'HTTP 500', orders: [{ commandId: 'cmd-pending', since: 1, reason: 'HTTP 500' }] };
-    expect(attentionRows([order], stuck)).toEqual([{ order, reason: "Can't reach the store — HTTP 500", retry: false, rescue: false, handle: false }]);
+    expect(attentionRows([order], stuck, englishT)).toEqual([{ order, reason: "Can't reach the store — HTTP 500", retry: false, rescue: false, handle: false }]);
   });
 
   it('omits pending orders that are not stuck and applied orders without warnings', () => {
@@ -153,13 +154,13 @@ describe('attentionRows', () => {
       syncStatus: 'pending' } as PosOrder;
     const applied = { id: 'applied', saleId: 'applied', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-applied', lines: [] as PosOrder['lines'],
       syncStatus: 'applied' } as PosOrder;
-    expect(attentionRows([pending, applied], undefined)).toEqual([]);
+    expect(attentionRows([pending, applied], undefined, englishT)).toEqual([]);
   });
 
   it('shows an applied sale taken after the register closed without Retry', () => {
     const order = { id: 'late', saleId: 'late', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-late', lines: [] as PosOrder['lines'],
       syncStatus: 'applied', lateSessionId: 's1' } as PosOrder;
-    expect(attentionRows([order], undefined)).toEqual([{ order, reason: 'Taken after the register closed', retry: false, rescue: false, handle: false }]);
+    expect(attentionRows([order], undefined, englishT)).toEqual([{ order, reason: 'Taken after the register closed', retry: false, rescue: false, handle: false }]);
   });
 
   it('keeps the newest-first order from needsAttention', () => {
@@ -168,17 +169,17 @@ describe('attentionRows', () => {
     const pending = { id: 'pending', saleId: 'pending', createdAt: '2026-11-17T11:00:00Z', commandId: 'cmd-pending', lines: [] as PosOrder['lines'],
       syncStatus: 'pending' } as PosOrder;
     const stuck = { commandIds: ['cmd-pending'], since: 1, reason: 'HTTP 500', orders: [{ commandId: 'cmd-pending', since: 1, reason: 'HTTP 500' }] };
-    expect(attentionRows([rejected, pending], stuck).map(row => row.order)).toEqual([pending, rejected]);
+    expect(attentionRows([rejected, pending], stuck, englishT).map(row => row.order)).toEqual([pending, rejected]);
   });
 
   it('offers Send without the address, not Retry, for a tax_zone_mismatch refusal (u6)', () => {
     const order = { id: 'zone', saleId: 'zone', createdAt: '2026-11-17T10:00:00Z', commandId: 'cmd-zone', lines: [] as PosOrder['lines'],
       syncStatus: 'rejected', payments: [] as PosOrder['payments'], error: { code: 'tax_zone_mismatch', message: "The sale's address puts it in tax zone Denmark" } } as PosOrder;
-    expect(attentionRows([order], undefined)).toEqual([{ order, reason: TAX_ZONE_REFUSED_TEXT, retry: false, rescue: true, handle: false }]);
+    expect(attentionRows([order], undefined, englishT)).toEqual([{ order, reason: "Refused by the store — the sale's address is in another tax zone. Send it without the address.", retry: false, rescue: true, handle: false }]);
   });
 
   it('returns no rows for no orders', () => {
-    expect(attentionRows([], undefined)).toEqual([]);
+    expect(attentionRows([], undefined, englishT)).toEqual([]);
   });
 });
 
@@ -209,7 +210,7 @@ describe('#707 admin-rejected sale', () => {
   ] as const)('%s', (_, payments, refunds, amount, money) => {
     const sale = { ...order, payments: [...payments] };
     expect(cashToHandBackMinor(sale, refunds)).toBe(amount);
-    expect(attentionReason(sale, undefined, refunds)).toBe(reason + (money ? `. Cash to hand back: ${money}` : ''));
+    expect(attentionReason(sale, englishT, undefined, refunds)).toBe(reason + (money ? `. Cash to hand back: ${money}` : ''));
   });
 
   it.each([
@@ -226,17 +227,17 @@ describe('#707 admin-rejected sale', () => {
     const sale = { ...order, payments: [...payments], error: value === undefined ? order.error
       : { ...order.error!, data: { ...order.error!.data, tillCashRefundedMinor: value } } };
     expect(cashToHandBackMinor(sale, refunds)).toBe(amount);
-    expect(attentionReason(sale, undefined, refunds)).toBe(reason + (money ? `. Cash to hand back: ${money}` : ''));
+    expect(attentionReason(sale, englishT, undefined, refunds)).toBe(reason + (money ? `. Cash to hand back: ${money}` : ''));
   });
 
   it('keeps the plain platform_error reason and owes no cash', () => {
     const sale = { ...order, error: { code: 'platform_error', message: 'note' } }, refunds = [refund({ cash: 300 })];
     expect(cashToHandBackMinor(sale, refunds)).toBe(0);
-    expect(attentionReason(sale, undefined, refunds)).toBe('Refused by the store — platform_error');
+    expect(attentionReason(sale, englishT, undefined, refunds)).toBe('Refused by the store — platform_error');
   });
   it('offers handling instead of Retry, until the command is handled', () => {
-    expect(attentionRows([order], undefined)).toEqual([{ order, reason: `${reason}. Cash to hand back: $10.00`, retry: false, rescue: false, handle: true }]);
-    expect(attentionRows([{ ...order, attentionHandledFor: order.commandId }], undefined)).toEqual([]);
+    expect(attentionRows([order], undefined, englishT)).toEqual([{ order, reason: `${reason}. Cash to hand back: $10.00`, retry: false, rescue: false, handle: true }]);
+    expect(attentionRows([{ ...order, attentionHandledFor: order.commandId }], undefined, englishT)).toEqual([]);
   });
   it.each([undefined, 'TALLY_ADMIN_REJECTED', null])('ignores malformed or missing error data: %s', data => {
     expect(adminRejected({ ...order, error: { ...order.error, data } } as unknown as PosOrder)).toBe(false);
@@ -245,7 +246,7 @@ describe('#707 admin-rejected sale', () => {
     const sale = { ...order, error: { code: 'platform_error', message: 'other', data: { platformCode: 'SOME_OTHER_CODE' } } };
     expect(adminRejected(sale)).toBe(false);
     expect(cashToHandBackMinor(sale, [])).toBe(0);
-    expect(attentionRows([sale], undefined)).toEqual([{ order: sale, reason: 'Refused by the store — platform_error', retry: true, rescue: false, handle: false }]);
+    expect(attentionRows([sale], undefined, englishT)).toEqual([{ order: sale, reason: 'Refused by the store — platform_error', retry: true, rescue: false, handle: false }]);
   });
 });
 
@@ -264,19 +265,25 @@ describe('attentionReason and canSendAgain', () => {
     [[returnedCash, { ...card, paidBackMinor: 0 }], 'Refused by the store — unknown_variant'],
     [[cash, card], 'Refused by the store — unknown_variant'],
   ] as const)('describes the refused sale with payments %o', (payments, reason) => {
-    expect(attentionReason({ ...sale, currency: 'EUR', syncStatus: 'rejected', error: { code: 'unknown_variant', message: 'Variant not found' }, payments: [...payments] })).toBe(reason);
+    expect(attentionReason({ ...sale, currency: 'EUR', syncStatus: 'rejected', error: { code: 'unknown_variant', message: 'Variant not found' }, payments: [...payments] }, englishT)).toBe(reason);
   });
 
   it.each([
     [{ syncStatus: 'rejected', error: { code: 'invalid_payload' } }, 'Refused by the store — invalid_payload', true],
     [{ syncStatus: 'rejected', error: { code: 'idempotency_mismatch' } }, 'Refused by the store — idempotency_mismatch', false],
     [{ syncStatus: 'pending' }, "Can't reach the store", false],
-    [{ syncStatus: 'rejected', error: { code: 'tax_zone_mismatch' } }, TAX_ZONE_REFUSED_TEXT, false],
+    [{ syncStatus: 'rejected', error: { code: 'tax_zone_mismatch' } }, "Refused by the store — the sale's address is in another tax zone. Send it without the address.", false],
     // Only a refusal offers Send without the address: a pending order that carries the code is still on its way.
     [{ syncStatus: 'pending', error: { code: 'tax_zone_mismatch' } }, "Can't reach the store", false],
   ] as const)('words %o as attentionRows did', (fields, reason, retry) => {
     const order = { ...sale, ...fields } as PosOrder;
-    expect([attentionReason(order), canSendAgain(order)]).toEqual([reason, retry]);
+    expect([attentionReason(order, englishT), canSendAgain(order)]).toEqual([reason, retry]);
+  });
+
+  it.each([
+    [{ code: 'invalid_payload', message: 'Invalid id; Invalid version' }, 'Refused by the store — invalid_payload'],
+  ] as const)('attentionReason words a refused sale by code and fields', (error, reason) => {
+    expect(attentionReason({ ...sale, syncStatus: 'rejected', error }, englishT)).toBe(reason);
   });
 
   it.each([
@@ -285,7 +292,7 @@ describe('attentionReason and canSendAgain', () => {
     [{ code: 'insufficient_stock', message: 'lines[0].quantity: short' }, 'Refused by the store — insufficient_stock'],
     [undefined, 'Refused by the store'],
   ])('names a refused sale %o by its code and refused fields', (error, reason) => {
-    expect(attentionReason({ ...sale, syncStatus: 'rejected', error } as PosOrder)).toBe(reason);
+    expect(attentionReason({ ...sale, syncStatus: 'rejected', error } as PosOrder, englishT)).toBe(reason);
   });
 });
 

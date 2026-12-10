@@ -1,0 +1,169 @@
+import { afterAll, expect, it, vi } from 'vitest';
+import { orderReference } from '@tallyui/components';
+import type { PaymentMethodDescriptor } from '@tallyui/core';
+import {
+  buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_HTML_TEMPLATE, PrintError, receiptTemplateData, renderLogiclessTemplate,
+  type PrintJob, type PrintTransport, type ReceiptData,
+} from '@tallyui/pos';
+import { liveReceiptCashierKind, liveReceiptOrderNumber, printStandardReceipt, standardReceiptHtml } from './standard-receipt';
+
+// liveReceiptOrderNumber uses @tallyui/components' orderReference, which loads react-native: resolve it to react-native-web
+// (and stub svg and uniwind) before the static imports above (vi.hoisted runs first), as unknown-variant-payback.test.ts does.
+const hooks = await vi.hoisted(async () => {
+  const { createRequire, registerHooks } = await import('node:module');
+  const { pathToFileURL } = await import('node:url');
+  const web = pathToFileURL(createRequire(import.meta.url).resolve('react-native-web')).href;
+  const stubs: Record<string, string> = {
+    'react-native': web,
+    'react-native-svg': 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,G=n,Line=n,Path=n,Polyline=n,Rect=n;',
+    uniwind: 'data:text/javascript,export const useCSSVariable=()=>undefined,useResolveClassNames=()=>({});',
+  };
+  return registerHooks({ resolve: (specifier, context, next) => stubs[specifier] ? { url: stubs[specifier], shortCircuit: true } : next(specifier, context) });
+});
+afterAll(() => hooks.deregister());
+
+// The shape of receipt-printer.test.ts's fixture: one cash line, tendered 10.00 for 9.52, so 0.48 change.
+const receipt = {
+  schemaVersion: '1.4.0',
+  software: { name: 'VendurePOS', plugin_version: '', app_version: '', app_build: '', platform: 'web' },
+  register: { id: '', name: '' },
+  fiscal: { document_type: 'sale', is_reprint: false, reprint_count: 0, qr_payload: '' },
+  header: { storeName: 'Demo store', orderNumber: 'DEMO-1', date: '2026-11-22T10:00:00.000Z' },
+  lineItems: [{ name: 'Tally Fixture Mug', sku: 'TALLY-MUG', quantity: 1, unitPriceMinor: 952, lineTotalMinor: 952, displayAmountMinor: 952, displayDiscounts: [] }],
+  fees: [], shipping: [], discounts: [], orderDiscountMinor: 0,
+  totals: { taxInclusive: true, subtotalMinor: 952, discountMinor: 0, taxLines: [], taxMinor: 0, totalMinor: 952 },
+  payments: [{ method: 'cash', amountMinor: 1000 }], changeDueMinor: 48, footer: {}, currency: 'EUR',
+} satisfies ReceiptData;
+
+function recordingTransport(): PrintTransport & { jobs: PrintJob[] } {
+  const jobs: PrintJob[] = [];
+  return { name: 'recording', jobs, print: async (job) => { jobs.push(job); } };
+}
+
+it("renders TallyUI's Standard body, unchanged, over the receipt's template data", () => {
+  expect(standardReceiptHtml(receipt)).toBe(renderLogiclessTemplate(DEFAULT_RECEIPT_HTML_TEMPLATE, receiptTemplateData(receipt)));
+});
+
+it("carries the line, total, payment and change as the template data formats them", () => {
+  const data = receiptTemplateData(receipt);
+  const html = standardReceiptHtml(receipt);
+  expect(data.payments).toHaveLength(1);
+  for (const text of [data.lines[0].name, data.total, data.payments[0].method, data.payments[0].amount, data.change]) {
+    expect(text).not.toBe('');
+    expect(html).toContain(text);
+  }
+  expect(data.lines[0].name).toBe('Tally Fixture Mug');
+  expect(data.payments[0].method).toBe('Cash');
+});
+
+it('sends one receipt job whose html is the Standard body', async () => {
+  const transport = recordingTransport();
+  await printStandardReceipt(receipt, transport);
+  expect(transport.jobs).toHaveLength(1);
+  expect(transport.jobs[0].kind).toBe('receipt');
+  expect(transport.jobs[0].html).toBe(standardReceiptHtml(receipt));
+  expect(transport.jobs[0].id).not.toBe('');
+});
+
+it('resolves when the transport refuses the print', async () => {
+  const refusing: PrintTransport = { name: 'refusing', print: () => Promise.reject(new PrintError('unavailable', 'No document to print from')) };
+  await expect(printStandardReceipt(receipt, refusing)).resolves.toBeUndefined();
+});
+
+it('resolves when the transport throws as it is called', async () => {
+  const throwing: PrintTransport = { name: 'throwing', print: () => { throw new Error('no frame'); } };
+  await expect(printStandardReceipt(receipt, throwing)).resolves.toBeUndefined();
+});
+
+/** The Order row's value: the template prints `<tr><td>Order</td><td …>{{order.number}}</td></tr>`. */
+const orderRow = (html: string) => /<tr><td>Order<\/td><td[^>]*>([^<]*)<\/td><\/tr>/.exec(html)?.[1];
+
+/** A live sale of one EUR 8.00 mug at 19 %, paid in full by `method` (with the listed code in `methodId` for an external till leg; the cash leg sends none), as the till's builder snapshots it. */
+function liveSale(method: string, methodId?: string) {
+  const builder = createOrderBuilder({ currency: 'EUR', taxContext: { getTaxRatePpm: () => 190_000, pricesIncludeTax: false } });
+  builder.addLine({ productId: 'mug', name: 'Tally Fixture Mug', sku: 'TALLY-MUG', unitPrice: { amount: 800, currency: 'EUR', taxInclusive: false }, quantity: 1 });
+  builder.addPayment({ method, ...(methodId !== undefined ? { methodId } : {}), amountMinor: builder.getSnapshot().totalMinor });
+  return builder.getSnapshot();
+}
+
+it('G1: the live Order row is the store code when known, else the screen\'s short reference, never the full local id', () => {
+  const posOrder = { id: 'local-0123456789abcdef' };
+  expect(liveReceiptOrderNumber('DEMO-12', posOrder)).toBe('DEMO-12');
+  expect(liveReceiptOrderNumber(null, posOrder)).toBe('89abcdef');
+  const numbered = { ...posOrder, serverRefs: { displayId: '42' } };
+  expect(liveReceiptOrderNumber(null, numbered)).toBe(orderReference(numbered));
+  expect(liveReceiptOrderNumber(null, numbered)).toBe('89abcdef · #42');
+});
+
+it('G1: a whitespace-only store code counts as unknown: the Order row is the short reference', () => {
+  const posOrder = { id: 'local-0123456789abcdef' };
+  expect(liveReceiptOrderNumber('  ', posOrder)).toBe('89abcdef');
+  expect(liveReceiptOrderNumber('', posOrder)).toBe('89abcdef');
+});
+
+it('G1: the Standard paper prints the store code in the Order row, not the local order id', () => {
+  const order = liveSale('cash');
+  const posOrder = { id: order.id, payments: [] };
+  const html = standardReceiptHtml(buildReceiptData(order, { storeName: 'S', orderNumber: liveReceiptOrderNumber('DEMO-12', posOrder) }, posOrder));
+  expect(orderRow(html)).toBe('DEMO-12');
+  const unnumbered = standardReceiptHtml(buildReceiptData(order, { storeName: 'S', orderNumber: liveReceiptOrderNumber(null, posOrder) }, posOrder));
+  expect(orderRow(unnumbered)).toBe(order.id.slice(-8));
+  expect(order.id.length).toBeGreaterThan(8);
+});
+
+it("G2: TallyUI's rule for a payment whose method is itself a listed code (not a till leg): the paper prints its title, not its id", () => {
+  const methods = [{ id: 'card-sumup', title: 'SumUp card', kind: 'card' }] as unknown as PaymentMethodDescriptor[];
+  const html = standardReceiptHtml(buildReceiptData(liveSale('card-sumup'), { storeName: 'S', paymentMethods: methods }, { payments: [] }));
+  expect(html).toContain('>SumUp card<');
+  expect(html).not.toContain('card-sumup');
+  expect(html).not.toContain('Card sumup');
+});
+
+it("G2: a real till leg (cash, or external with the listed code in methodId) prints TallyUI's own label, never the listed title", () => {
+  const methods = [{ id: 'voucher', title: 'Gift voucher' }, { id: 'cash', title: 'Till cash' }] as unknown as PaymentMethodDescriptor[];
+  const voucherSale = liveSale('external', 'voucher');
+  expect(voucherSale.payments[0].methodId).toBe('voucher');
+  const voucher = standardReceiptHtml(buildReceiptData(voucherSale, { storeName: 'S', paymentMethods: methods }, { payments: [] }));
+  expect(voucher).toContain('>Card terminal<');
+  expect(voucher).not.toContain('Gift voucher');
+  expect(voucher).not.toContain('>voucher<');
+  expect(voucher).not.toContain('>Voucher<');
+  const cash = standardReceiptHtml(buildReceiptData(liveSale('cash'), { storeName: 'S', paymentMethods: methods }, { payments: [] }));
+  expect(cash).toContain('>Cash<');
+  expect(cash).not.toContain('Till cash');
+});
+
+it('G3: two charged tax rates print a Total tax row above both rate rows; one rate equal to the tax prints none', () => {
+  const twoRates = { ...receipt, totals: { taxInclusive: false, subtotalMinor: 1699, discountMinor: 0, totalMinor: 1914, taxMinor: 215,
+    taxLines: [{ label: 'Standard DE', ratePpm: 190_000, amountMinor: 152 }, { label: 'Reduced DE', ratePpm: 70_000, amountMinor: 63 }] } } satisfies ReceiptData;
+  const data = receiptTemplateData(twoRates);
+  const html = standardReceiptHtml(twoRates);
+  const total = html.indexOf('>Total tax<');
+  expect(total).toBeGreaterThan(-1);
+  expect(html).toContain(data.taxTotal!.amount);
+  expect(data.taxTotal!.amount).toBe('€2.15');
+  expect(html).toContain('>€2.15<');
+  for (const rate of data.taxes) expect(html.indexOf(`>${rate.label}<`)).toBeGreaterThan(total);
+  const oneRate = { ...receipt, totals: { taxInclusive: false, subtotalMinor: 800, discountMinor: 0, totalMinor: 952, taxMinor: 152,
+    taxLines: [{ label: 'Standard DE', ratePpm: 190_000, amountMinor: 152 }] } } satisfies ReceiptData;
+  expect(standardReceiptHtml(oneRate)).not.toContain('Total tax');
+});
+
+/** Every `<tr><td>label</td><td …>value</td></tr>` row of the Standard paper, as [label, value]. */
+const rows = (html: string) => [...html.matchAll(/<tr><td>([^<]*)<\/td><td[^>]*>([^<]*)<\/td><\/tr>/g)].map((m) => [m[1], m[2]]);
+
+it('G5: a device-key session is a till; any other session is staff', () => {
+  expect(liveReceiptCashierKind(true)).toBe('till');
+  expect(liveReceiptCashierKind(false)).toBe('staff');
+  expect(liveReceiptCashierKind(undefined)).toBe('staff');
+});
+
+it('G5: on a till session the Standard paper labels the cashier row "Till" with the till\'s name; a staff session\'s says "Cashier"', () => {
+  const order = liveSale('cash');
+  const till = rows(standardReceiptHtml(buildReceiptData(order, { storeName: 'S', cashier: 'Front till', cashierKind: liveReceiptCashierKind(true) }, { payments: [] })));
+  expect(till).toContainEqual(['Till', 'Front till']);
+  expect(till.some(([label]) => label === 'Cashier')).toBe(false);
+  const staff = rows(standardReceiptHtml(buildReceiptData(order, { storeName: 'S', cashier: 'sam@shop.test', cashierKind: liveReceiptCashierKind(false) }, { payments: [] })));
+  expect(staff).toContainEqual(['Cashier', 'sam@shop.test']);
+  expect(staff.some(([label]) => label === 'Till')).toBe(false);
+});

@@ -1,4 +1,5 @@
 import type { SyncCadence, SyncCadencePreset } from '@tallyui/database';
+import type { AppT } from './app-strings';
 import { defaultStore, type KeyValueStore } from './session';
 
 export const SYNC_CADENCE_KEY = 'vendurepos.sync.cadence';
@@ -59,8 +60,18 @@ export function onSyncCadenceChange(listener: (cadence: AppSyncCadence) => void)
   return () => { listeners.delete(listener); };
 }
 
-export function cadenceSummary(cadence: AppSyncCadence): string {
+export function cadenceSummary(cadence: AppSyncCadence, t: AppT): string {
   const ms = cadence.checkIntervalMs;
-  const interval = ms % 60_000 === 0 && ms >= 120_000 ? `${ms / 60_000} min` : `${Math.round(ms / 1000)} s`;
-  return `Every ${interval}, ${cadence.choice === 'standard' ? 'up to ' : ''}${cadence.pullBatchSize ?? STANDARD_PAGE_RECORDS} records a check, ${Math.round(3_600_000 / ms)} checks an hour`;
+  const records = cadence.pullBatchSize ?? STANDARD_PAGE_RECORDS;
+  const checks = Math.round(3_600_000 / ms);
+  const seconds = Math.round(ms / 1000);
+  if (cadence.choice === 'standard') {
+    // The standard cadence is always 60 s (STANDARD_CHECK_INTERVAL_MS), so it has no minutes form.
+    return t('vendurepos.sync_cadence.summary_standard', { seconds, records, checks });
+  }
+  if (ms % 60_000 === 0 && ms >= 120_000) {
+    const minutes = ms / 60_000;
+    return t('vendurepos.sync_cadence.summary_minutes', { minutes, records, checks });
+  }
+  return t('vendurepos.sync_cadence.summary_seconds', { seconds, records, checks });
 }

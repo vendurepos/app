@@ -10,8 +10,9 @@ import { lineActionIds } from './cart-line-actions';
 import { cartShowsPrice } from './cart-price-column';
 import { cartTotals } from './cart-totals';
 import { OrderDetailsSheet } from './order-details-sheet';
-import { DISCARD_PAY_BACK_HINT, goneLineText } from './reopen-refused';
+import { goneLineText } from './reopen-refused';
 import { SaleBill } from './sale-receipt';
+import { useAppT } from './use-app-t';
 import { MIN_ORDER_CREATE_CHARGES, MIN_ORDER_CREATE_NOTE } from './use-sale-settings';
 import { loadQuickDiscounts } from './quick-discounts-setting';
 import { loadCartColumns } from './cart-columns-setting';
@@ -65,6 +66,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
   /** useTender's per-unit picker: a locked cart draws TallyUI's PickStepper in each pickable line, as TallyUI's Cart does. */
   picker?: TenderPicker;
 }) {
+  const t = useAppT();
   const format = useCurrencyFormatter();
   const { order } = sale;
   // No hint while a gate replaces Checkout: it would point at a button that is not there.
@@ -222,7 +224,8 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
         <VStack space="none" className="gap-1.5 py-1">
           {discard && ('refusal' in discard
             ? <Text testID="cart-discard-pay-back-refused" className="px-3 text-sm text-destructive">{discard.refusal}</Text>
-            : <Text testID="cart-discard-pay-back-hint" className="px-3 text-sm text-muted-foreground">{DISCARD_PAY_BACK_HINT}</Text>)}
+            // This app has its own cart; the discard-and-pay-back button belongs to TallyUI's TenderPane.
+            : <Text testID="cart-discard-pay-back-hint" className="px-3 text-sm text-muted-foreground">{t('vendurepos.reopen.discard_pay_back_hint')}</Text>)}
           {removeError || sale.error || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{removeError || sale.error || payError}</Text> : null}
           {reasonAlert && sale.taxExemptReasonMissing ? <>
             <Text accessibilityRole="alert" testID="cart-tax-exempt-reason-alert" className="text-sm text-destructive">Add the exemption reason in Order details before payment.</Text>

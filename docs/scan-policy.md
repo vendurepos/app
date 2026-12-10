@@ -14,7 +14,9 @@ except in a non-money text field, and handled by the `useWedgeScanner` callback 
 callback checks, in this order: close any open panel; an unknown code; the register counting or closing; a payment
 taken; the receipt or a tender; then add. "Adds, line lit up" means the cart line for the item is highlighted
 briefly (`cart-line-highlight-<SKU>`); "Cart tab lights up" means the narrow Cart tab's count and total tick up and
-the tab is highlighted (`tab-cart-highlight`) while the Products tab stays shown.
+the tab is highlighted (`tab-cart-highlight`) while the Products tab stays shown. Outside a text field, every
+scanner-fast key of the burst, keyup included, also goes no further, so a space or letter in a code never presses the
+focused table row, switch, tab or button (#798); only the burst's first key, which nothing tells from typing, reaches it.
 
 A camera scan (web, the Products search's camera button, TallyUI's `CameraScannerPanel`) goes through the same
 `onScan` in `Sale` as a wedge scan, so every row below applies. It is not affix-stripped. A partial read under the

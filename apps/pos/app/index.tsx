@@ -87,6 +87,7 @@ import { errorDetail, orderStoreFailureMessage } from '../lib/storage-start-fail
 import { storeLabel } from '../lib/store-label';
 import { StoreHealthPanel } from '../lib/store-health-panel';
 import { attentionRows, changesWaiting, readyToSell } from '../lib/store-health';
+import { useAppT } from '../lib/use-app-t';
 import { syncNow } from '../lib/sync-now';
 import { useFreshList } from '../lib/use-fresh-list';
 import { SyncNowControl } from '../lib/sync-now-control';
@@ -145,6 +146,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const { width, height } = useWindowDimensions();
+  const t = useAppT();
   const wide = width >= WIDE_MIN_WIDTH;
   const framePhone = !wide || height < FRAME_WIDE_MIN_HEIGHT;
   const catalogue = useCatalogue(session);
@@ -457,7 +459,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             session={session} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             capabilities={readSettingsCapabilities} onRefunded={reload} />}
             receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} onBack={back}
-              capabilities={readSettingsCapabilities} context={sessionContext(session)} />} /> : null}
+              capabilities={readSettingsCapabilities} context={sessionContext(session)} paymentMethods={tenderMethods} />} /> : null}
           <View className="flex-1" style={openOrder ? { display: 'none' } : undefined}>
             {/* OrdersList and the panel's count read the connector's discountsAreTaxedRows from this provider. */}
             <ConnectorProvider connector={connector}>
@@ -481,13 +483,13 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {productsOpen ? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} searchText={catalogue.searchText} /> : null}
       {healthOpen ? <StoreHealthPanel
         session={session}
-        attention={attentionRows(outbox.recent, outbox.state.stuck, connector.discountsAreTaxedRows === true, refunds)}
+        attention={attentionRows(outbox.recent, outbox.state.stuck, t, connector.discountsAreTaxedRows === true, refunds)}
         onMarkHandled={(id) => outbox.markAttentionHandled(id)}
         onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined}
         onRetry={retry}
         onOpen={(order) => { setHealthOpen(false); setOrdersOpen(true); setOpenOrder(order); }}
         onViewLog={() => { setHealthOpen(false); setSettingsSection('sync-log'); setSettingsOpen(true); }}
-        ready={readyToSell({ catalogueSynced: !!catalogue.lastSyncedAt, signedOut: sessionEnded, settingsReady: saleSettings.status === 'ready', ordersOpen: outbox.orders !== null })}
+        ready={readyToSell({ catalogueSynced: !!catalogue.lastSyncedAt, signedOut: sessionEnded, settingsReady: saleSettings.status === 'ready', ordersOpen: outbox.orders !== null }, t)}
         waiting={changesWaiting(outbox.state, registerOutbox.state)} productCount={catalogue.products.length}
         variantCount={catalogue.products.reduce((total, product) => total + (Array.isArray(product.variants) ? product.variants.length : 0), 0)} catalogueSynced={!!catalogue.lastSyncedAt}
         collections={{ products: catalogue.productsCollection, orders: outbox.orders, refunds: registerStore?.refunds ?? null, parked: drafts, closures: registerStore?.closures ?? null }}
@@ -640,6 +642,7 @@ function Sale({
   /** Where this sale is published for the register's live-sale count. */
   liveSale: LiveSaleRef;
 }) {
+  const t = useAppT();
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
   const [shownCount, setShownCount] = useState<number | null>(null);
   const { tableColumns, ...catalogueView } = useCatalogueView(settingsOpen);
@@ -698,10 +701,10 @@ function Sale({
     if (openSaleId === null) return;
     onOpenSale();
     void sale.switchSale(openSaleId).then(refusal => {
-      setOpenSaleError(refusal ? openSaleRefusalText(refusal) : '');
+      setOpenSaleError(refusal ? openSaleRefusalText(refusal, t) : '');
       if (!refusal) setSwitchError('');
     });
-  }, [openSaleId, onOpenSale, sale]);
+  }, [openSaleId, onOpenSale, sale, t]);
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
   useEffect(() => onSaving(sale.saving), [sale.saving, onSaving]);
   useReportHeldPayment(sale, onHeldPayment);
@@ -747,8 +750,8 @@ function Sale({
   // v2's "<name> added to cart" toast, for an add the sale took (never a refused one).
   const toast = useAddToast();
   // Auto-show receipt off (CHECKLIST 9.10): a finished sale goes straight to the next one, confirmed by a toast. The
-  // receipt still mounts for one commit, so SaleReceipt's auto-print (a child's effect, run before this one; window.print()
-  // returns once its dialog closes) prints it first.
+  // receipt still mounts for one commit, so SaleReceipt's auto-print (a child's effect, run before this one) prints it
+  // first: its print job holds its own receipt, so one commit is enough.
   // A card-reader sale goes on only after store confirmation and auto-print; if the store did not take it, the receipt stays.
   const saleDone = useAddToast();
   // A direct print that fails once its receipt has gone (Auto-show off, or New sale before the printer answered) shows

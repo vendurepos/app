@@ -1,15 +1,16 @@
 import { listVendureOrders } from '@tallyui/connector-vendure';
 import { formatMoney, type SyncContext } from '@tallyui/core';
 import { discardedWithPayBack, isRequeueable, needsAttention, summarizeOutboxHealth, tillPayments, type OutboxState, type PosOrder, type PosRefund } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 
 export type ReadyToSell = { ready: true } | { ready: false; reason: string };
 
 /** Store health's "Ready to sell" (CHECKLIST 10.3): a sale can be taken and kept on this device, whether or not the store answers. */
-export function readyToSell(facts: { catalogueSynced: boolean; signedOut: boolean; settingsReady: boolean; ordersOpen: boolean }): ReadyToSell {
-  if (facts.signedOut) return { ready: false, reason: 'The store refused this sign-in' };
-  if (!facts.catalogueSynced) return { ready: false, reason: 'The catalogue has not synced yet' };
-  if (!facts.settingsReady) return { ready: false, reason: "The store's settings are not read yet" };
-  if (!facts.ordersOpen) return { ready: false, reason: 'The order store is not open yet' };
+export function readyToSell(facts: { catalogueSynced: boolean; signedOut: boolean; settingsReady: boolean; ordersOpen: boolean }, t: AppT): ReadyToSell {
+  if (facts.signedOut) return { ready: false, reason: t('vendurepos.store_health_status.not_ready_signed_out') };
+  if (!facts.catalogueSynced) return { ready: false, reason: t('vendurepos.store_health_status.not_ready_catalogue') };
+  if (!facts.settingsReady) return { ready: false, reason: t('vendurepos.store_health_status.not_ready_settings') };
+  if (!facts.ordersOpen) return { ready: false, reason: t('vendurepos.store_health_status.not_ready_orders') };
   return { ready: true };
 }
 
@@ -96,7 +97,6 @@ export function cashToHandBackMinor(order: PosOrder, refunds: readonly PosRefund
   return Math.max(0, taken - returned);
 }
 
-export const TAX_ZONE_REFUSED_TEXT = "Refused by the store — the sale's address is in another tax zone. Send it without the address.";
 /** The plugin's refusal of a sale whose address moves the tax zone (5.2a): it goes again only without its address (sendWithoutAddress). */
 export const canSendWithoutAddress = (order: Pick<PosOrder, 'syncStatus' | 'error'>): boolean => order.syncStatus === 'rejected' && order.error?.code === 'tax_zone_mismatch';
 /** A refused sale that Retry can fix, excluding an admin rejection or an address that needs removing. */
@@ -118,45 +118,55 @@ export function refusedFields(error: { code?: string; message?: string } | undef
 }
 
 /** Distinguishes money paid back to the customer from card holds cancelled before charge. */
-export function paidBackText(order: PosOrder): string {
+export function paidBackText(order: PosOrder, t: AppT): string {
   const [paid, held] = order.payments.reduce(([paid, held], leg) => [paid + (leg.paidBackMinor ?? 0), held + (leg.holdCancelledMinor ?? 0)], [0, 0]);
-  return 'Discarded — ' + [(paid > 0 || held === 0) && `${formatMoney({ amount: paid, currency: order.currency })} paid back to the customer`, held > 0 && `${formatMoney({ amount: held, currency: order.currency })} card payment cancelled before it was charged`].filter(Boolean).join('; ');
+  const showPaid = paid > 0 || held === 0;
+  const showHeld = held > 0;
+  if (showPaid && showHeld) return t('vendurepos.store_health_status.discarded_both', {
+    paid: String(formatMoney({ amount: paid, currency: order.currency })), held: String(formatMoney({ amount: held, currency: order.currency })),
+  });
+  if (showPaid) return t('vendurepos.store_health_status.discarded_paid_back', { paid: String(formatMoney({ amount: paid, currency: order.currency })) });
+  return t('vendurepos.store_health_status.discarded_held', { held: String(formatMoney({ amount: held, currency: order.currency })) });
 }
 
-/** Why an order needs attention, in Store health's words; `stuck` gives a pending sale's reason. */
-export function attentionReason(order: PosOrder, stuck?: OutboxState['stuck'], refunds: readonly PosRefund[] = []): string {
-  if (discardedWithPayBack(order)) return paidBackText(order);
+/** Why an order needs attention, in Store health's words from `t`; `stuck` gives a pending sale's reason. */
+export function attentionReason(order: PosOrder, t: AppT, stuck?: OutboxState['stuck'], refunds: readonly PosRefund[] = []): string {
+  if (discardedWithPayBack(order)) return paidBackText(order, t);
   if (adminRejected(order)) {
     const amount = cashToHandBackMinor(order, refunds);
-    return "Rejected by the store's admin" + (amount > 0 ? `. Cash to hand back: ${formatMoney({ amount, currency: order.currency })}` : '');
+    return amount > 0 ? t('vendurepos.store_health_status.admin_rejected_cash', { amount: String(formatMoney({ amount, currency: order.currency })) })
+      : t('vendurepos.store_health_status.admin_rejected');
   }
   const entry = stuck?.orders.find((entry) => entry.commandId === order.commandId);
-  if (canSendWithoutAddress(order)) return TAX_ZONE_REFUSED_TEXT;
+  if (canSendWithoutAddress(order)) return t('vendurepos.store_health_status.tax_zone');
   if (order.syncStatus === 'rejected') {
+    const code = order.error?.code;
+    if (!code) return t('vendurepos.store_health_status.refused');
     const fields = refusedFields(order.error);
-    return 'Refused by the store' + (order.error?.code ? ` — ${order.error.code}` : '') + (fields.length ? `: ${fields.join(', ')}` : '');
+    return fields.length ? t('vendurepos.store_health_status.refused_code_fields', { code, fields: fields.join(', ') })
+      : t('vendurepos.store_health_status.refused_code', { code });
   }
-  if (order.syncStatus === 'pending') return "Can't reach the store" + (entry ? ` — ${entry.reason}` : '');
-  return order.lateSessionId !== undefined ? 'Taken after the register closed' : 'Synced with a warning';
+  if (order.syncStatus === 'pending') return entry ? t('vendurepos.store_health_status.unreachable_reason', { reason: entry.reason }) : t('vendurepos.store_health_status.unreachable');
+  return order.lateSessionId !== undefined ? t('vendurepos.store_health_status.late') : t('vendurepos.store_health_status.warning');
 }
 
 /** Store health's "needs attention" records (CHECKLIST 10.3): the orders the Orders panel counts (needsAttention), each with
- * the outbox's reason and the actions available on the till.
+ * the outbox's reason worded by `t` and the actions available on the till.
  * As in needsAttention, the connector's discountsAreTaxedRows flag tells ADR-048's T to count discounted lines. */
-export function attentionRows(orders: PosOrder[], stuck: OutboxState['stuck'], discountsAreTaxedRows = false, refunds: readonly PosRefund[] = []): AttentionRow[] {
-  return needsAttention(orders, { stuckCommandIds: stuck?.commandIds, discountsAreTaxedRows }).map(order => ({ order, reason: attentionReason(order, stuck, refunds), retry: canSendAgain(order), rescue: canSendWithoutAddress(order), handle: adminRejected(order) }));
+export function attentionRows(orders: PosOrder[], stuck: OutboxState['stuck'], t: AppT, discountsAreTaxedRows = false, refunds: readonly PosRefund[] = []): AttentionRow[] {
+  return needsAttention(orders, { stuckCommandIds: stuck?.commandIds, discountsAreTaxedRows }).map(order => ({ order, reason: attentionReason(order, t, stuck, refunds), retry: canSendAgain(order), rescue: canSendWithoutAddress(order), handle: adminRejected(order) }));
 }
 
 /** Clear & re-download's confirm (CHECKLIST 10.3): how many products leave this device and download again from the store. */
-export function redownloadSummary(count: number): string {
-  if (count === 0) return 'No products are on this device yet; they download again from your store.';
-  return `${count} ${count === 1 ? 'product is' : 'products are'} removed from this device and downloaded again from your store.`;
+export function redownloadSummary(count: number, t: AppT): string {
+  if (count === 0) return t('vendurepos.store_health_status.redownload_none');
+  return t('vendurepos.store_health_status.redownload_summary', { count });
 }
 
 /** Why Clear & re-download is off: mid-run, or the store has not answered (an offline till must not clear what it cannot re-download). */
-export function redownloadBlocked(redownloading: boolean, serverProducts: number | null): string | null {
-  if (redownloading) return 'Re-downloading…';
-  if (serverProducts === null) return 'Needs your store to answer, so the products can download again.';
+export function redownloadBlocked(redownloading: boolean, serverProducts: number | null, t: AppT): string | null {
+  if (redownloading) return t('vendurepos.store_health_status.redownloading');
+  if (serverProducts === null) return t('vendurepos.store_health_status.redownload_offline');
   return null;
 }
 

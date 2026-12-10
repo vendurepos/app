@@ -9,6 +9,7 @@ import { fetchRegisters, type ListedRegister } from './register-choice';
 import { canReopen, reopenRefusedText } from './reopen-refused';
 import type { Session } from './session';
 import { adminRejected, attentionReason, canSendAgain, canSendWithoutAddress } from './store-health';
+import { useAppT } from './use-app-t';
 
 // v2's JSON view copies a node's JSON; web only, where the browser offers a clipboard (as the sync log's Copy).
 const ORDER_JSON_COPY = Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard
@@ -27,6 +28,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
   /** The loaded order's receipt, shown in place of the detail after Receipt; back returns to the detail. */
   receipt?: (order: VendureOrder, back: () => void) => ReactNode;
 }): JSX.Element {
+  const t = useAppT();
   const target = orderDetailTarget(row);
   const { order, notice, loading, reload } = useOrderDetail(session, 'orderId' in target ? target.orderId : null);
   const notes = useOrderNotes(session, 'orderId' in target ? target.orderId : null);
@@ -61,7 +63,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
       ) : null}
       {refused ? (
         <HStack className="items-center border-b border-destructive bg-destructive/10 px-4 py-3" space="sm">
-          <Text testID="order-sheet-refused" className="flex-1 font-semibold">{attentionReason(refused, undefined, refunds)}</Text>
+          <Text testID="order-sheet-refused" className="flex-1 font-semibold">{attentionReason(refused, t, undefined, refunds)}</Text>
           {adminRejected(refused) && onMarkHandled ? <Button testID="order-sheet-handled" onPress={async () => { await onMarkHandled(refused.id); onClose(); }}><Text>Mark handled</Text></Button> : null}
           {onRetry && resend ? (
             <Button testID={`order-sheet-${resend}`} disabled={sending} onPress={() => { setSending(true); void onRetry([refused.id]).then(onClose, () => setSending(false)); }}>
@@ -73,7 +75,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
             reopenInProgress.current = true;
             setReopening(true);
             setReopenError('');
-            try { await onReopen(refused.id); } catch (error) { setReopenError(reopenRefusedText(error)); } finally {
+            try { await onReopen(refused.id); } catch (error) { setReopenError(reopenRefusedText(error, t)); } finally {
               reopenInProgress.current = false;
               setReopening(false);
             }

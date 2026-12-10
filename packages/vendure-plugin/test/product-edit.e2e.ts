@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { parse } from 'graphql';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ProductEditService } from '../src/service/product-edit.service';
 import { createPluginTestEnvironment } from './env';
 
 // 10.2n (TallyUI/tallyui#2031): GET and POST /tally/v1/products/:id/edit, TallyUI's ProductEdit contract, one field per write,
@@ -223,6 +224,24 @@ describe('10.2n: /tally/v1/products/:id/edit', () => {
       expect((await adminClient.query(query, { id: products.mug })).product).toEqual({ ...before, name: to });
     } finally {
       await setDescription(original.description);
+    }
+  });
+
+  it('15: a target that vanishes after the write is an error and the write rolls back, never a committed not_found (#800)', async () => {
+    const service = server.app.get(ProductEditService) as never as { build: (...args: unknown[]) => Promise<unknown> };
+    const original = service.build.bind(service);
+    let calls = 0;
+    // Call 1 is locate's read, call 2 the fresh read under the lock, call 3 the post-write re-read, which misses here.
+    const build = vi.spyOn(service, 'build').mockImplementation((...args: unknown[]) => (++calls === 3 ? Promise.resolve('product') : original(...args)));
+    try {
+      const response = await edit(products.mug, { change: { field: 'name', from: 'Mug', to: 'Mug 800' } });
+      expect(build).toHaveBeenCalledTimes(3);
+      expect(response.status).toBe(500);
+      expect(response.body).not.toMatchObject({ status: 'saved' });
+      expect(response.body).not.toMatchObject({ status: 'refused' });
+      expect((await adminProduct(products.mug)).name).toBe('Mug');
+    } finally {
+      build.mockRestore();
     }
   });
 });
