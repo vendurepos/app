@@ -11,8 +11,10 @@ import { FONT_LABELS, loadFont, saveFont } from './font-setting';
 import { ICON_LABELS, loadIcons, saveIcons } from './icon-setting';
 import { loadScale, saveScale } from './scale-setting';
 import { applyTheme, loadTheme, saveTheme } from './theme-setting';
+import { useAppT } from './use-app-t';
 
 export function ThemeSettings(): JSX.Element {
+  const t = useAppT();
   const [theme, setTheme] = useState(() => loadTheme());
   const [scale, setScale] = useState(() => loadScale());
   const [font, setFont] = useState(() => loadFont());
@@ -20,11 +22,11 @@ export function ThemeSettings(): JSX.Element {
   useEffect(() => { loadAppFonts(ALL_FONT_FAMILIES).catch(() => undefined); }, []);
   return (
     <Card className="w-full max-w-[420px]">
-      <CardHeader><CardTitle aria-level={2}>Appearance</CardTitle></CardHeader>
+      <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_appearance.title')}</CardTitle></CardHeader>
       <CardContent>
         <VStack space="lg">
-          <Text>{"Choose how the app looks on this device. System follows the device's light or dark mode."}</Text>
-          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel="Theme" testID="theme"
+          <Text>{t('vendurepos.settings_appearance.help')}</Text>
+          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel={t('vendurepos.settings_appearance.theme')} testID="theme"
             value={theme} onValueChange={(value) => {
               if (value === '') return;
               const theme = UI_THEMES.find((theme) => theme === value)!;
@@ -34,12 +36,12 @@ export function ThemeSettings(): JSX.Element {
             }}>
             {UI_THEMES.map((item) => (
               <ToggleGroupItem key={item} value={item} testID={`theme-${item}`} className={item === theme ? 'bg-secondary' : undefined}>
-                <Text>{item === 'system' ? 'System' : item === 'light' ? 'Light' : 'Dark'}</Text>
+                <Text>{item === 'system' ? t('vendurepos.settings_appearance.theme_system') : item === 'light' ? t('vendurepos.settings_appearance.theme_light') : t('vendurepos.settings_appearance.theme_dark')}</Text>
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <Text>{"Scale sets the size of text and controls. Auto picks one from the window's width."}</Text>
-          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel="Scale" testID="scale"
+          <Text>{t('vendurepos.settings_appearance.scale_help')}</Text>
+          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel={t('vendurepos.settings_appearance.scale')} testID="scale"
             value={scale} onValueChange={(value) => {
               if (value === '') return;
               const scale = UI_SCALES.find((scale) => scale === value)!;
@@ -48,12 +50,12 @@ export function ThemeSettings(): JSX.Element {
             }}>
             {UI_SCALES.map((item) => (
               <ToggleGroupItem key={item} value={item} testID={`scale-${item}`} className={item === scale ? 'bg-secondary' : undefined}>
-                <Text>{item === 'auto' ? 'Auto' : item === 'compact' ? 'Compact' : item === 'regular' ? 'Regular' : 'Spacious'}</Text>
+                <Text>{item === 'auto' ? t('vendurepos.settings_appearance.scale_auto') : item === 'compact' ? t('vendurepos.settings_appearance.scale_compact') : item === 'regular' ? t('vendurepos.settings_appearance.scale_regular') : t('vendurepos.settings_appearance.scale_spacious')}</Text>
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <Text testID="font-help">{"Fonts sets the typeface of the app's text on this device. Match theme uses the theme's own type, which is the system font."}</Text>
-          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel="Fonts" testID="font"
+          <Text testID="font-help">{t('vendurepos.settings_appearance.font_help')}</Text>
+          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel={t('vendurepos.settings_appearance.font')} testID="font"
             value={font} onValueChange={(value) => {
               if (value === '') return;
               const id = FONT_SETTINGS.find((id) => id === value)!;
@@ -66,8 +68,8 @@ export function ThemeSettings(): JSX.Element {
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <Text testID="icons-help">{"Icons sets the icon family the app uses on this device. Match theme uses the theme's own icons, which are Tabler."}</Text>
-          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel="Icons" testID="icons"
+          <Text testID="icons-help">{t('vendurepos.settings_appearance.icons_help')}</Text>
+          <ToggleGroup type="single" className="flex-wrap justify-start" accessibilityLabel={t('vendurepos.settings_appearance.icons')} testID="icons"
             value={icons} onValueChange={(value) => {
               if (value === '') return;
               const id = ICON_SETTINGS.find((id) => id === value)!;

@@ -24,6 +24,8 @@ const SOURCES = {
   'vendurepos.settings_card_readers.': './card-reader-settings.tsx',
   'vendurepos.settings_printers.': './printer-settings.tsx',
   'vendurepos.settings_receipt_templates.': './printer-settings.tsx',
+  'vendurepos.settings_tax.': ['./tax-settings-card.tsx', './tax-settings.ts'],
+  'vendurepos.settings_appearance.': './theme-settings.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -38,7 +40,7 @@ function segmentPattern(segment: string): RegExp {
 
 /** Matches a catalogue value with template literal expressions in place of its placeholders. */
 function templatePattern(value: string): RegExp {
-  return new RegExp(value.split(/\{\w+\}/).map(escapeRegExp).join('\\$\\{[^}]*\\}'));
+  return new RegExp(value.split(/\{\w+\}/).map(escapeRegExp).join('\\$\\{[^\\n]*?\\}'));
 }
 
 it('every app key sits under vendurepos. and has non-empty English', () => {
@@ -59,8 +61,9 @@ it('each screen reads its own keys and hard-codes none of their English', () => 
   for (const key of Object.keys(APP_EN)) {
     expect(Object.keys(SOURCES).filter(prefix => key.startsWith(prefix)), key).toHaveLength(1);
   }
-  for (const [prefix, path] of Object.entries(SOURCES)) {
-    const source = readFileSync(resolve(__dirname, path), 'utf8');
+  for (const [prefix, paths] of Object.entries(SOURCES)) {
+    const files = typeof paths === 'string' ? [paths] : paths;
+    const source = files.map(path => readFileSync(resolve(__dirname, path), 'utf8')).join('\n');
     // Comments removed (a // after a colon stays, so https:// survives).
     const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
     // JSX text split over lines: newline runs become one space, then no space hugs a tag edge.
@@ -81,7 +84,7 @@ it('each screen reads its own keys and hard-codes none of their English', () => 
           expect(flat, key).not.toMatch(re);
         }
       }
-      if (/\{\w+\}/.test(value)) expect(code, key).not.toMatch(templatePattern(value));
+      if (/\{\w+\}/.test(value) && value.replace(/\{\w+\}/g, '').trim() !== '') expect(code, key).not.toMatch(templatePattern(value));
     }
   }
 });
@@ -92,5 +95,7 @@ it('a segment inside an identifier is not hard-coded English, but the same words
   expect("'Sort products by'").toMatch(segmentPattern('Sort products by'));
   expect('Sort products by${x}').toMatch(segmentPattern('Sort products by'));
   expect('`${template.title} printer`').toMatch(templatePattern('{title} printer'));
+  expect('`${f({ a })} printer`').toMatch(templatePattern('{title} printer'));
+  expect('`Tax category ${key}`').toMatch(templatePattern('Tax category {id}'));
   expect("t('vendurepos.settings_receipt_templates.printer', { title: template.title })").not.toMatch(templatePattern('{title} printer'));
 });
