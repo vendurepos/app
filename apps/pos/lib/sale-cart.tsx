@@ -20,7 +20,6 @@ import { loadCartSort, sortCartLines } from './cart-sort-setting';
 
 // Vendure keeps one ShippingLine per order, and the plugin refuses a second as `shipping_single` (docs/adr/0005-order-create-v5.md).
 const MAX_SHIPPING_LINES = 1;
-export const SHIPPING_SINGLE_REFUSAL = 'This store takes one shipping charge per order.';
 
 /** A label and its amount on one line, as the cart, tender and receipt show their figures. */
 export function MoneyRow({ label, amount, testID, strong = false }: { label: string; amount: string; testID: string; strong?: boolean }) {
@@ -39,12 +38,13 @@ export function MoneyRow({ label, amount, testID, strong = false }: { label: str
 export function TaxRows({ label, amount, testID, rates }: {
   label: string; amount: string; testID: string; rates: { key: string; name: string; amount: string }[];
 }) {
+  const t = useAppT();
   return (
     <>
       <MoneyRow label={label} amount={amount} testID={testID} />
       {rates.map((rate) => (
         <HStack key={rate.key} space="none" className="-mt-1 justify-between pl-4">
-          <Text className="text-xs text-muted-foreground">incl. {rate.name}</Text>
+          <Text className="text-xs text-muted-foreground">{t('vendurepos.cart.tax_incl', { name: rate.name })}</Text>
           <Text testID={`${testID}-${rate.key}`} className="text-xs text-muted-foreground">{rate.amount}</Text>
         </HStack>
       ))}
@@ -128,7 +128,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
     <View className="flex-1 min-h-0" onLayout={(event) => setCartWidth(event.nativeEvent.layout.width)}>
     <CartColumnHeads showPrice={showPrice} columns={columns} picking={picker !== undefined} />
     <CartPanel testID="cart" items={sortCartLines(order.lineItems, sort)}
-      emptyState={<Text className="p-3 text-sm text-muted-foreground">Tap a product to add it to the sale.</Text>}
+      emptyState={<Text className="p-3 text-sm text-muted-foreground">{t('vendurepos.cart.empty')}</Text>}
       afterItems={empty && !chargesOffered ? undefined : (
         <VStack space="none" className="gap-2 py-2">
           {(['fees', 'shipping'] as const).map((kind) => order[kind]?.map((charge, index) => (
@@ -137,22 +137,22 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
               <Text testID={`cart-${kind === 'fees' ? 'fee' : 'shipping'}-${index}-amount`} className="text-sm">
                 {money(order.display[kind]!.find((row) => row.id === charge.id)!.amountMinor)}
               </Text>
-              {!locked && <Button variant="outline" size="sm" accessibilityLabel={`Remove ${charge.name}`} onPress={() => {
+              {!locked && <Button variant="outline" size="sm" accessibilityLabel={t('vendurepos.cart.remove_charge', { name: charge.name })} onPress={() => {
                 const refusal = kind === 'fees' ? sale.removeFee(charge.id) : sale.removeShipping(charge.id);
                 setRemoveError(typeof refusal === 'string' ? refusal : null);
-              }}><Text>Remove</Text></Button>}
+              }}><Text>{t('vendurepos.cart.remove')}</Text></Button>}
             </HStack>
           )))}
           {!empty && <>
             {order.discounts.length ? (
               <View testID="order-discounts" pointerEvents={locked ? 'none' : undefined}>
                 <DiscountChips discounts={order.discounts} amounts={orderAmounts} currency={order.currency} onRemove={sale.removeDiscount}
-                  prefix="Order discount" />
+                  prefix={t('vendurepos.cart.order_discount')} />
               </View>
             ) : null}
-            {!locked && (discountForm(null, 'Order discount') ?? (
+            {!locked && (discountForm(null, t('vendurepos.cart.order_discount')) ?? (
               <Button testID="order-discount" variant="outline" size="sm" className="mx-3 self-start" onPress={() => setForm({ lineId: null })}>
-                <Text>Order discount</Text>
+                <Text>{t('vendurepos.cart.order_discount')}</Text>
               </Button>
             ))}
           </>}
@@ -163,7 +163,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
             <ChargeForm currency={order.currency} lineTax={sale.capabilities?.lineTax} taxClasses={taxClasses} shippingTaxFromStore={false}
               allowPercent pricesIncludeTax={order.pricesIncludeTax || sale.capabilities?.chargeTaxMode ? order.pricesIncludeTax : undefined}
               onClose={() => setForm(null)} onApply={({ kind, name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax }) => {
-                if (kind === 'shipping' && (order.shipping?.length ?? 0) >= MAX_SHIPPING_LINES) return SHIPPING_SINGLE_REFUSAL;
+                if (kind === 'shipping' && (order.shipping?.length ?? 0) >= MAX_SHIPPING_LINES) return t('vendurepos.cart.shipping_single');
                 const result = kind === 'custom' ? sale.addCustomLine({ name, priceMinor: amountMinor, taxStatus, taxClass })
                   : kind === 'fee' ? sale.addFee({ name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax })
                   : sale.addShipping({ name, amountMinor, taxStatus, taxClass, amountIncludesTax });
@@ -171,7 +171,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
               }} />
           ) : (
             <Button testID="add-charge" variant="outline" size="sm" className="mx-3 self-start" onPress={() => { setRemoveError(null); setForm({ lineId: null, kind: 'charge' }); }}>
-              <Text>Add charge</Text>
+              <Text>{t('vendurepos.cart.add_charge')}</Text>
             </Button>
           ))}
         </VStack>
@@ -195,9 +195,9 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
               onApply={(quantity) => { sale.setQuantity(line.id, quantity); return null; }}
               actions={lineActionIds({ canEditPrice, priceShown: showPrice }).map((id) => {
                 switch (id) {
-                  case 'discount': return { id, label: 'Discount', onPress: () => setForm({ lineId: line.id }) };
-                  case 'price': return { id, label: 'Price', onPress: () => setForm({ lineId: line.id, kind: 'price' }) };
-                  case 'remove': return { id, label: 'Remove', destructive: true, onPress: () => sale.remove(line.id) };
+                  case 'discount': return { id, label: t('vendurepos.cart.discount'), onPress: () => setForm({ lineId: line.id }) };
+                  case 'price': return { id, label: t('vendurepos.cart.price'), onPress: () => setForm({ lineId: line.id, kind: 'price' }) };
+                  case 'remove': return { id, label: t('vendurepos.cart.remove'), destructive: true, onPress: () => sale.remove(line.id) };
                 }
               })} />}
             priceSlot={!locked && canEditPrice ? <LinePopover kind="price" lineName={line.name} currency={order.currency} value={line.unitPriceMinor}
@@ -212,7 +212,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
                 onRemove={sale.removeDiscount} />
             </View>
           ) : null}
-          {!locked && discountForm(line.id, `Discount on ${line.name}`)}
+          {!locked && discountForm(line.id, t('vendurepos.cart.line_discount', { name: line.name }))}
           {!locked && canEditPrice && form?.lineId === line.id && form.kind === 'price' && (
             <PriceForm lineName={line.name} currency={order.currency} currentMinor={line.unitPriceMinor}
               onApply={(minor) => { const refusal = sale.setUnitPrice(line.id, minor); if (!refusal) setForm(null); return refusal; }}
@@ -228,28 +228,28 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
             : <Text testID="cart-discard-pay-back-hint" className="px-3 text-sm text-muted-foreground">{t('vendurepos.reopen.discard_pay_back_hint')}</Text>)}
           {removeError || sale.error || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{removeError || sale.error || payError}</Text> : null}
           {reasonAlert && sale.taxExemptReasonMissing ? <>
-            <Text accessibilityRole="alert" testID="cart-tax-exempt-reason-alert" className="text-sm text-destructive">Add the exemption reason in Order details before payment.</Text>
-            <Button testID="cart-tax-exempt-reason-open" variant="outline" size="sm" className="self-start" onPress={() => openDetails(true)}><Text>Order details</Text></Button>
+            <Text accessibilityRole="alert" testID="cart-tax-exempt-reason-alert" className="text-sm text-destructive">{t('vendurepos.cart.tax_exempt_reason_alert')}</Text>
+            <Button testID="cart-tax-exempt-reason-open" variant="outline" size="sm" className="self-start" onPress={() => openDetails(true)}><Text>{t('vendurepos.cart.order_details')}</Text></Button>
           </> : null}
-          {row('Subtotal', totals.subtotalMinor, 'cart-subtotal')}
+          {row(t('vendurepos.cart.subtotal'), totals.subtotalMinor, 'cart-subtotal')}
           {/* TallyUI's display figures (ADR-063), exclusive: subtotal − discount + tax = total. */}
           {order.display.discountMinor > 0
-            ? <MoneyRow label="Discount" amount={`−${money(order.display.discountMinor)}`} testID="cart-discount" /> : null}
+            ? <MoneyRow label={t('vendurepos.cart.discount')} amount={`−${money(order.display.discountMinor)}`} testID="cart-discount" /> : null}
           <TaxRows label={totals.taxLabel} amount={money(totals.taxMinor)} testID="cart-tax"
             rates={totals.taxRows.map((tax) => ({ key: tax.label, name: tax.name, amount: money(tax.amountMinor) }))} />
           <HStack space="none" className="mt-1 border-t border-border pt-2" />
-          {row('Total', totals.totalMinor, 'cart-total', true)}
+          {row(t('vendurepos.cart.total'), totals.totalMinor, 'cart-total', true)}
           {/* v2's checkout summary ends Total / Paid / Remaining (CHECKLIST 3.1); captured legs only, as v2's countsTowardPaid. */}
-          {locked && row('Paid', capturedMinor(order.payments), 'cart-paid')}
-          {locked && row('Remaining', Math.max(0, totals.totalMinor - capturedMinor(order.payments)), 'cart-remaining', true)}
+          {locked && row(t('vendurepos.cart.paid'), capturedMinor(order.payments), 'cart-paid')}
+          {locked && row(t('vendurepos.cart.remaining'), Math.max(0, totals.totalMinor - capturedMinor(order.payments)), 'cart-remaining', true)}
           {!locked && (
             <HStack space="sm" className="mt-2 items-center">
-              <Button testID="order-details-open" variant="outline" accessibilityLabel="Order details" onPress={() => openDetails(true)}>
+              <Button testID="order-details-open" variant="outline" accessibilityLabel={t('vendurepos.cart.order_details')} onPress={() => openDetails(true)}>
                 <Text>⋮</Text>
               </Button>
               <View className="flex-1">{payGate ?? (
                 <Button testID="checkout" disabled={empty} onPress={checkoutNow}>
-                  <Text>{`Checkout ${money(totals.totalMinor)}`}</Text>
+                  <Text>{t('vendurepos.cart.checkout', { amount: money(totals.totalMinor) })}</Text>
                 </Button>
               )}</View>
             </HStack>
