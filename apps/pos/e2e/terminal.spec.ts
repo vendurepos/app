@@ -145,7 +145,9 @@ async function heldLeg(page: Page) {
   await page.route('**/tally/v1/terminal/**', route => route.abort());
   await expect(heldVoid).toBeVisible({ timeout });
   await page.unroute('**/tally/v1/terminal/**');
-  return { total, pi, leg, heldVoid };
+  const held = (await intent(pi)).status;
+  expect(['requires_payment_method', 'requires_capture']).toContain(held);
+  return { total, pi, leg, heldVoid, held };
 }
 const printCount = (page: Page) => page.evaluate(() => window.printCalls);
 async function expectNoPrint(page: Page) {
@@ -440,7 +442,7 @@ describe('live Stripe Terminal at the till', () => {
   });
 
   test('c13 a held leg whose cancel the store has no record of offers Release payment, which confirms, names the intent and voids only at the till (9.7b)', async ({ page }) => {
-    const { total, pi, leg, heldVoid } = await heldLeg(page);
+    const { total, pi, leg, heldVoid, held } = await heldLeg(page);
     const status = page.getByTestId(`tender-leg-${leg}-status`), release = page.getByTestId(`tender-leg-${leg}-release`);
     const dialog = page.getByTestId('tender-leg-release-dialog');
     let cancels = 0, passed = false;
@@ -453,7 +455,8 @@ describe('live Stripe Terminal at the till', () => {
       await heldVoid.click();
       await expect(page.getByTestId(`tender-leg-${leg}-held-error`)).toHaveText('Check this card payment before you void it or take payment again. If the customer was charged, refund it with the card provider.', { timeout });
       await expect(status).not.toHaveText('Cancelled');
-      expect((await intent(pi)).status).toBe('requires_capture');
+      // No card was presented, so the intent need not be awaiting capture.
+      expect((await intent(pi)).status).toBe(held);
       expect(cancels).toBe(1);
 
       await expect(release).toBeVisible();
@@ -477,12 +480,13 @@ describe('live Stripe Terminal at the till', () => {
       const payload = await complete(page);
       expect(payload.payments).toMatchObject([{ method: 'cash', amountMinor: minor(total) }]);
       expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
+      expect((await intent(pi)).status).toBe(held);
       passed = true;
     } finally {
-      // The release left the hold in Stripe: cancel it, and never let a cleanup error hide the body's own failure.
+      // The release left the intent open in Stripe: cancel it, and never let a cleanup error hide the body's own failure.
       try {
         await page.unroute('**/tally/v1/terminal/cancel');
-        if ((await intent(pi)).status === 'requires_capture') await stripe('POST', `/payment_intents/${pi}/cancel`);
+        if (!['succeeded', 'canceled'].includes((await intent(pi)).status)) await stripe('POST', `/payment_intents/${pi}/cancel`);
       } catch (error) {
         if (passed) throw error;
       }
@@ -490,7 +494,7 @@ describe('live Stripe Terminal at the till', () => {
   });
 
   test('c14 a held leg whose cancel is declined keeps the hold with no Release payment; a real cancel then voids it (9.7b)', async ({ page }) => {
-    const { total, pi, leg, heldVoid } = await heldLeg(page);
+    const { total, pi, leg, heldVoid, held } = await heldLeg(page);
     const status = page.getByTestId(`tender-leg-${leg}-status`);
     let passed = false;
     try {
@@ -499,7 +503,7 @@ describe('live Stripe Terminal at the till', () => {
       await expect(page.getByTestId(`tender-leg-${leg}-held-error`)).toHaveText("The reader couldn't void it: declined", { timeout });
       await expect(page.getByTestId(`tender-leg-${leg}-release`)).toHaveCount(0);
       await expect(status).not.toHaveText('Cancelled');
-      expect((await intent(pi)).status).toBe('requires_capture');
+      expect((await intent(pi)).status).toBe(held);
 
       await page.unroute('**/tally/v1/terminal/cancel');
       await heldVoid.click();
@@ -515,7 +519,7 @@ describe('live Stripe Terminal at the till', () => {
       // Cancel a hold the declined path left behind, and never let a cleanup error hide the body's own failure.
       try {
         await page.unroute('**/tally/v1/terminal/cancel');
-        if ((await intent(pi)).status === 'requires_capture') await stripe('POST', `/payment_intents/${pi}/cancel`);
+        if (!['succeeded', 'canceled'].includes((await intent(pi)).status)) await stripe('POST', `/payment_intents/${pi}/cancel`);
       } catch (error) {
         if (passed) throw error;
       }
