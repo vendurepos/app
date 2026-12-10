@@ -9,9 +9,11 @@ import {
 } from './printer-profiles';
 import { printedOn, printTestTo } from './receipt-printer';
 import { RECEIPT_TEMPLATES, templatePrinterLabel } from './receipt-templates';
+import { useAppT } from './use-app-t';
 
 /** Settings › Printing: the printers set up on this device (TallyUI's PrinterProfile, kept in the device store), with a Test print for an Epson or Star network printer, and the printer each receipt template prints to. */
 export function PrinterSettings(): JSX.Element {
+  const t = useAppT();
   const [printers, setPrinters] = useState(() => loadPrinterProfiles());
   // Each receipt template's printer on this device (template id to printer id); a template with no entry is Auto.
   const [routing, setRouting] = useState(() => loadTemplatePrinters());
@@ -65,83 +67,83 @@ export function PrinterSettings(): JSX.Element {
     setFormOpen(false);
   }
   return <>
-    <Label>Printers</Label>
-    <Text>Printers set up on this device.</Text>
-    {printers.length === 0 && <Text testID="printers-empty">No printers set up. Receipts print through the print dialog.</Text>}
+    <Label>{t('vendurepos.settings_printers.title')}</Label>
+    <Text>{t('vendurepos.settings_printers.help')}</Text>
+    {printers.length === 0 && <Text testID="printers-empty">{t('vendurepos.settings_printers.empty')}</Text>}
     {printers.map((profile) => <VStack key={profile.id} testID="printer-row" space="sm">
       <Text testID="printer-name-text">{profile.name}</Text>
       <Text testID="printer-summary">{printerSummary(profile)}</Text>
       <HStack space="sm">
-        <Button testID="printer-edit" variant="outline" onPress={() => openForm(profile)}><Text>Edit</Text></Button>
+        <Button testID="printer-edit" variant="outline" onPress={() => openForm(profile)}><Text>{t('vendurepos.settings_printers.edit')}</Text></Button>
         <Button testID="printer-remove" variant="outline" onPress={() => {
           removePrinterProfile(profile.id);
           setPrinters(loadPrinterProfiles());
-        }}><Text>Remove</Text></Button>
+        }}><Text>{t('vendurepos.settings_printers.remove')}</Text></Button>
         {/* Native has no print path yet, as with the receipts' Print button. */}
         {Platform.OS === 'web' && networkSinkFor(profile) !== null &&
           <Button testID="printer-test" variant="outline" disabled={tests[profile.id]?.busy === true}
-            onPress={() => void testPrint(profile)}><Text>Test print</Text></Button>}
+            onPress={() => void testPrint(profile)}><Text>{t('vendurepos.settings_printers.test_print')}</Text></Button>}
       </HStack>
       {tests[profile.id]?.text !== undefined && <Text testID="printer-test-status">{tests[profile.id].text}</Text>}
     </VStack>)}
-    {!formOpen ? <Button testID="printer-add" onPress={() => openForm()}><Text>Add printer</Text></Button> :
+    {!formOpen ? <Button testID="printer-add" onPress={() => openForm()}><Text>{t('vendurepos.settings_printers.add')}</Text></Button> :
       <VStack testID="printer-form" space="sm">
-        <Label nativeID="printer-name-label">Name</Label>
+        <Label nativeID="printer-name-label">{t('vendurepos.settings_printers.name')}</Label>
         <Input><InputField testID="printer-name" accessibilityLabelledBy="printer-name-label"
           maxLength={40} value={name} onChangeText={setName} /></Input>
-        <Text>Connection</Text>
-        <ToggleGroup testID="printer-connection" type="single" accessibilityLabel="Connection" value={connection}
+        <Text>{t('vendurepos.settings_printers.connection')}</Text>
+        <ToggleGroup testID="printer-connection" type="single" accessibilityLabel={t('vendurepos.settings_printers.connection')} value={connection}
           onValueChange={(value) => { if (value !== '') setConnection(value as SavedPrinterConnection); }}>
           {PRINTER_CONNECTIONS.map((item) => <ToggleGroupItem key={item.value} value={item.value}
             testID={`printer-connection-${item.value}`} accessibilityLabel={item.label}
             className={connection === item.value ? 'bg-secondary' : undefined}><Text>{item.label}</Text></ToggleGroupItem>)}
         </ToggleGroup>
         {connection === 'network' && <>
-          <Text>Printer make</Text>
-          <ToggleGroup testID="printer-vendor" type="single" accessibilityLabel="Printer make" value={vendor}
+          <Text>{t('vendurepos.settings_printers.make')}</Text>
+          <ToggleGroup testID="printer-vendor" type="single" accessibilityLabel={t('vendurepos.settings_printers.make')} value={vendor}
             onValueChange={(value) => { if (value !== '') setVendor(value as SavedPrinterVendor); }}>
             {PRINTER_VENDORS.map((item) => <ToggleGroupItem key={item.value} value={item.value}
               testID={`printer-vendor-${item.value}`} accessibilityLabel={item.label}
               className={vendor === item.value ? 'bg-secondary' : undefined}><Text>{item.label}</Text></ToggleGroupItem>)}
           </ToggleGroup>
         </>}
-        <Label nativeID="printer-address-label">{connection === 'network' ? 'IP address' : connection === 'bluetooth' ? 'Bluetooth address' : 'USB path'}</Label>
+        <Label nativeID="printer-address-label">{connection === 'network' ? t('vendurepos.settings_printers.address_network') : connection === 'bluetooth' ? t('vendurepos.settings_printers.address_bluetooth') : t('vendurepos.settings_printers.address_usb')}</Label>
         <Input><InputField testID="printer-address" accessibilityLabelledBy="printer-address-label"
           autoCapitalize="none" autoCorrect={false} value={address} onChangeText={setAddress} /></Input>
         {connection === 'network' && <>
-          <Label nativeID="printer-port-label">Port</Label>
+          <Label nativeID="printer-port-label">{t('vendurepos.settings_printers.port')}</Label>
           <Input><InputField testID="printer-port" accessibilityLabelledBy="printer-port-label"
             keyboardType="number-pad" value={port} onChangeText={setPort} /></Input>
         </>}
-        <Text>Paper width</Text>
-        <ToggleGroup testID="printer-paper" type="single" accessibilityLabel="Paper width" value={paper}
+        <Text>{t('vendurepos.settings_printers.paper')}</Text>
+        <ToggleGroup testID="printer-paper" type="single" accessibilityLabel={t('vendurepos.settings_printers.paper')} value={paper}
           onValueChange={(value) => { if (value !== '') setPaper(value as ReceiptPaper); }}>
           {(['58mm', '80mm'] as const).map((item) => <ToggleGroupItem key={item} value={item}
-            testID={`printer-paper-${item}`} accessibilityLabel={item === '58mm' ? '58 mm' : '80 mm'}
-            className={paper === item ? 'bg-secondary' : undefined}><Text>{item === '58mm' ? '58 mm' : '80 mm'}</Text></ToggleGroupItem>)}
+            testID={`printer-paper-${item}`} accessibilityLabel={item === '58mm' ? t('vendurepos.settings_printers.paper_narrow') : t('vendurepos.settings_printers.paper_wide')}
+            className={paper === item ? 'bg-secondary' : undefined}><Text>{item === '58mm' ? t('vendurepos.settings_printers.paper_narrow') : t('vendurepos.settings_printers.paper_wide')}</Text></ToggleGroupItem>)}
         </ToggleGroup>
-        <Button testID="printer-save" disabled={name.trim() === ''} onPress={save}><Text>Save</Text></Button>
-        <Button testID="printer-cancel" variant="outline" onPress={() => setFormOpen(false)}><Text>Cancel</Text></Button>
+        <Button testID="printer-save" disabled={name.trim() === ''} onPress={save}><Text>{t('vendurepos.settings_printers.save')}</Text></Button>
+        <Button testID="printer-cancel" variant="outline" onPress={() => setFormOpen(false)}><Text>{t('vendurepos.settings_printers.cancel')}</Text></Button>
         {connection === 'network' && vendor === 'generic' && <Text testID="printer-vendor-help">
-          Receipts go to Epson and Star network printers directly. Other printers print through the print dialog.</Text>}
+          {t('vendurepos.settings_printers.vendor_help')}</Text>}
       </VStack>}
     <VStack testID="receipt-templates" space="sm">
-      <Label>Receipt templates</Label>
-      <Text>Choose which printer each template prints to.</Text>
+      <Label>{t('vendurepos.settings_receipt_templates.title')}</Label>
+      <Text>{t('vendurepos.settings_receipt_templates.help')}</Text>
       {RECEIPT_TEMPLATES.map((template) => {
         const { id } = template;
         // Auto, each printer the app reaches directly, then the dialog. Standard always prints through the dialog.
-        const items = [{ value: 'auto', label: 'Auto' },
+        const items = [{ value: 'auto', label: t('vendurepos.settings_receipt_templates.auto') },
           ...printers.filter((profile) => networkSinkFor(profile) !== null).map((profile) => ({ value: profile.id, label: profile.name })),
-          { value: SYSTEM_PRINTER_ID, label: 'Print dialog' }];
+          { value: SYSTEM_PRINTER_ID, label: t('vendurepos.settings_receipt_templates.print_dialog') }];
         // A choice for a removed printer reads as Auto, as its label does.
         const selected = items.some((item) => item.value === routing[id]) ? routing[id] : 'auto';
         return <HStack key={id} testID={`template-row-${id}`} space="sm" className="flex-wrap items-center">
           <Text testID={`template-row-${id}-title`} className="flex-1">{template.title}</Text>
-          <Text testID={`template-row-${id}-type`}>{template.engine === 'html' ? 'HTML' : template.paper === '58mm' ? 'Thermal 58 mm' : 'Thermal 80 mm'}</Text>
+          <Text testID={`template-row-${id}-type`}>{template.engine === 'html' ? t('vendurepos.settings_receipt_templates.type_html') : template.paper === '58mm' ? t('vendurepos.settings_receipt_templates.type_thermal_narrow') : t('vendurepos.settings_receipt_templates.type_thermal_wide')}</Text>
           <Text testID={`template-row-${id}-printer`}>{templatePrinterLabel(template, printers, routing)}</Text>
           {template.engine === 'thermal' &&
-            <ToggleGroup testID={`template-printer-${id}`} type="single" accessibilityLabel={`${template.title} printer`} value={selected}
+            <ToggleGroup testID={`template-printer-${id}`} type="single" accessibilityLabel={t('vendurepos.settings_receipt_templates.printer', { title: template.title })} value={selected}
               onValueChange={(value) => {
                 if (value === '') return;
                 saveTemplatePrinter(id, value === 'auto' ? null : value);
@@ -154,6 +156,6 @@ export function PrinterSettings(): JSX.Element {
         </HStack>;
       })}
     </VStack>
-    <Text>Receipts print on the printer their template goes to. Without an Epson or Star network printer, they print through the print dialog.</Text>
+    <Text>{t('vendurepos.settings_receipt_templates.footer')}</Text>
   </>;
 }
