@@ -317,5 +317,9 @@ export const APP_EN = {
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
 export type AppPluralKey = { [K in AppStringKey]: K extends `${infer Base}_one` ? Base : never }[AppStringKey];
-export type AppT = (key: AppStringKey | AppPluralKey, values?: Record<string, string | number>) => string;
+/** A plural pair's base key needs a numeric count; without one i18next shows the raw key. */
+export type AppT = {
+  (key: AppStringKey, values?: Record<string, string | number>): string;
+  (key: AppPluralKey, values: { count: number } & Record<string, string | number>): string;
+};
 export const APP_CATALOGUES: Catalogues = { en: APP_EN };
