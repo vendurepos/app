@@ -33,7 +33,7 @@ export function SyncCadenceCard(): JSX.Element {
               }}>
               <Text className="text-sm text-foreground">{{ standard: t('vendurepos.sync_cadence.choice_standard'), eco: t('vendurepos.sync_cadence.choice_eco'), balanced: t('vendurepos.sync_cadence.choice_balanced'), realtime: t('vendurepos.sync_cadence.choice_realtime'), custom: t('vendurepos.sync_cadence.choice_custom') }[value]}</Text>
               {value !== 'custom' ? <Text testID={`sync-cadence-${value}-summary`} className="text-sm text-muted-foreground">
-                {cadenceSummary(value === 'standard' ? STANDARD_SYNC_CADENCE : { choice: value, ...CADENCE_PRESETS[value] })}
+                {cadenceSummary(value === 'standard' ? STANDARD_SYNC_CADENCE : { choice: value, ...CADENCE_PRESETS[value] }, t)}
               </Text> : null}
             </Pressable>
           ))}
@@ -57,7 +57,7 @@ export function SyncCadenceCard(): JSX.Element {
           }}><Text>{t('vendurepos.sync_cadence.save')}</Text></Button>
           {error ? <Text testID="sync-cadence-custom-error">{t('vendurepos.sync_cadence.error')}</Text> : null}
           <Text testID="sync-cadence-custom-summary" className="text-sm text-muted-foreground">
-            {cadence.choice === 'custom' ? cadenceSummary(cadence) : t('vendurepos.sync_cadence.limits', {
+            {cadence.choice === 'custom' ? cadenceSummary(cadence, t) : t('vendurepos.sync_cadence.limits', {
               min_seconds: CADENCE_LIMITS.checkIntervalMs.min / 1000,
               max_minutes: CADENCE_LIMITS.checkIntervalMs.max / 60000,
               min_records: CADENCE_LIMITS.pullBatchSize.min,

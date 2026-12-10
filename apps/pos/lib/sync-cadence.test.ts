@@ -1,5 +1,6 @@
 import { SYNC_CADENCE_LIMITS, SYNC_CADENCE_PRESETS } from '@tallyui/database';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import type { KeyValueStore } from './session';
 import { CADENCE_LIMITS, CADENCE_PRESETS, STANDARD_SYNC_CADENCE, SYNC_CADENCE_KEY, cadenceSummary, clampCadence, loadSyncCadence, onSyncCadenceChange, saveSyncCadence, type AppSyncCadence } from './sync-cadence';
 
@@ -70,8 +71,10 @@ it('summarises each choice', () => {
     [{ choice: 'balanced', ...CADENCE_PRESETS.balanced }, 'Every 60 s, 50 records a check, 60 checks an hour'],
     [{ choice: 'realtime', ...CADENCE_PRESETS.realtime }, 'Every 10 s, 75 records a check, 360 checks an hour'],
     [{ choice: 'custom', checkIntervalMs: 5000, pullBatchSize: 100 }, 'Every 5 s, 100 records a check, 720 checks an hour'],
+    [{ choice: 'custom', checkIntervalMs: 120000, pullBatchSize: 10 }, 'Every 2 min, 10 records a check, 30 checks an hour'],
+    [{ choice: 'custom', checkIntervalMs: 90000, pullBatchSize: 40 }, 'Every 90 s, 40 records a check, 40 checks an hour'],
   ];
-  for (const [cadence, summary] of examples) expect(cadenceSummary(cadence)).toBe(summary);
+  for (const [cadence, summary] of examples) expect(cadenceSummary(cadence, englishT)).toBe(summary);
 });
 
 it('refuses a non-finite custom number', () => {
