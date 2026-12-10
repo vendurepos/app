@@ -35,6 +35,8 @@ const SOURCES = {
   'vendurepos.orders.': './orders-panel.tsx',
   'vendurepos.order_details.': './order-details-sheet.tsx',
   'vendurepos.order_receipt.': './order-receipt.tsx',
+  'vendurepos.order_list.': './order-list.ts',
+  'vendurepos.order_sheet.': './order-sheet.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {

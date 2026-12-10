@@ -11,7 +11,7 @@ import { needsAttention, type OrderFilterValue, type OutboxState, type PosOrder 
 import { isWalkIn } from './customer-list';
 import { RefreshIcon } from './nav-icons';
 import {
-  groupOrdersByDay, ORDER_SEARCH_DEBOUNCE_MS, ORDER_STATUS_OPTIONS, ORDER_VIA_A11Y, ORDER_VIA_LABEL, storeDayOf,
+  groupOrdersByDay, ORDER_SEARCH_DEBOUNCE_MS, ORDER_STATUS_OPTIONS, storeDayOf,
   toOrderTableRow, useOrderList, VENDURE_ORDER_FILTER_FIELDS, type OrderListQuery, type OrderTableRow,
 } from './order-list';
 import { fetchRegisters, registerFilterOptions, type ListedRegister } from './register-choice';
@@ -44,7 +44,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
   const query = useMemo<OrderListQuery>(() => ({ search, filters }), [search, filters]);
   const { orders, totalItems, notice, loading, loadMore, reload } = useOrderList(session, scope === 'store', query, timezone);
   const rows = useMemo(() => orders.map(order => toOrderTableRow(order, timezone)), [orders, timezone]);
-  const groups = groupOrdersByDay(rows, storeDayOf(new Date().toISOString(), timezone));
+  const groups = groupOrdersByDay(rows, storeDayOf(new Date().toISOString(), timezone), t);
   const discountsAreTaxedRows = useOptionalConnector()?.discountsAreTaxedRows === true;
   const attention = needsAttention(till.orders, { stuckCommandIds: till.stuck?.commandIds, discountsAreTaxedRows }).length;
   const [customers, setCustomers] = useState<OrderFilterOption[]>([]);
@@ -161,8 +161,9 @@ function OrderTableRowView({ row, wide, timezone, onOpen }: {
     hour: '2-digit', minute: '2-digit', timeZone: timezone === 'device' ? undefined : timezone,
   });
   const total = formatMoney({ amount: row.totalMinor, currency: row.currency });
-  const via = <Text testID={`orders-via-${row.id}`} accessibilityLabel={ORDER_VIA_A11Y[row.via]}
-    className="text-xs text-muted-foreground">{ORDER_VIA_LABEL[row.via]}</Text>;
+  // Front desk ruling 2026-11-21: v2's made-at marker, in words (POS / Online), not v2's icon.
+  const via = <Text testID={`orders-via-${row.id}`} accessibilityLabel={row.via === 'pos' ? t('vendurepos.orders.made_at_till') : t('vendurepos.orders.made_online')}
+    className="text-xs text-muted-foreground">{row.via === 'pos' ? t('vendurepos.orders.via_pos') : t('vendurepos.orders.via_online')}</Text>;
   return (
     <Pressable testID={`orders-row-${row.id}`} accessibilityRole="button" accessibilityLabel={t('vendurepos.orders.row_label', { code: row.code })} onPress={() => onOpen(row.history)}>
       <TableRow>

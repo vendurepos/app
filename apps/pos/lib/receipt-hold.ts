@@ -5,7 +5,6 @@ import { toOrderStatus } from './order-detail';
 
 export const RECEIPT_WAIT_NOTICE = 'Not paid yet: the store has not confirmed the card payment. Printing waits until it does.';
 export const RECEIPT_NOT_PAID_NOTICE = 'Not paid: the store did not take the card payment. Check this sale in Orders before giving a receipt.';
-export const STORED_NOT_PAID_NOTICE = 'This order is not paid yet, so it has no receipt to print or email.';
 
 /** What the live receipt offers under a hold. */
 export interface ReceiptActions { print: boolean; email: boolean; notice: string | null; noticePrints: boolean }
