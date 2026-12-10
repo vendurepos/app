@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { APP_CATALOGUES, APP_EN } from './app-strings';
+import { englishT } from './__fixtures__/app-t-en';
 
 const SOURCES = {
   'vendurepos.sign_in.': '../app/sign-in.tsx',
@@ -27,6 +28,7 @@ const SOURCES = {
   'vendurepos.settings_tax.': ['./tax-settings-card.tsx', './tax-settings.ts'],
   'vendurepos.settings_appearance.': './theme-settings.tsx',
   'vendurepos.settings_sync_log.': './sync-log-card.tsx',
+  'vendurepos.store_health.': './store-health-panel.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -53,6 +55,15 @@ it('every app key sits under vendurepos. and has non-empty English', () => {
   }
 });
 
+it('plural pairs come whole and carry their count', () => {
+  for (const [key, value] of Object.entries(APP_EN)) {
+    if (!/_(one|other)$/.test(key)) continue;
+    const partner = key.replace(/_(one|other)$/, key.endsWith('_one') ? '_other' : '_one');
+    expect(partner in APP_EN, key).toBe(true);
+    expect(value, key).toContain('{count}');
+  }
+});
+
 it('the root catalogue is the English one, and English only', () => {
   expect(Object.keys(APP_CATALOGUES)).toEqual(['en']);
   expect(APP_CATALOGUES.en).toBe(APP_EN);
@@ -71,9 +82,10 @@ it('each screen reads its own keys and hard-codes none of their English', () => 
     const flat = code.replace(/\s*\n\s*/g, ' ').replace(/>\s+/g, '>').replace(/\s+</g, '<');
     for (const [key, value] of Object.entries(APP_EN)) {
       if (!key.startsWith(prefix)) continue;
+      const read = key.replace(/_(one|other)$/, '');
       // Section labels are data read by the panel; every other key is read through t(.
       if (prefix === 'vendurepos.settings_sections.') expect(source, key).toContain(`labelKey: '${key}'`);
-      else expect(code, key).toMatch(new RegExp(`\\bt\\(\\s*'${key.replace(/\./g, '\\.')}'`));
+      else expect(code, key).toMatch(new RegExp(`\\bt\\(\\s*'${read.replace(/\./g, '\\.')}'`));
       for (const literal of [`'${value}'`, `"${value}"`, `\`${value}\``, `>${value}<`, `'${value.replace(/'/g, "\\'")}'`]) expect(source, key).not.toContain(literal);
       const forms = new Set([value, value.replace(/'/g, '&apos;'), value.replace(/'/g, '&#39;'), value.replace(/'/g, `{"'"}`)]);
       for (const form of forms) {
@@ -99,4 +111,12 @@ it('a segment inside an identifier is not hard-coded English, but the same words
   expect('`${f({ a })} printer`').toMatch(templatePattern('{title} printer'));
   expect('`Tax category ${key}`').toMatch(templatePattern('Tax category {id}'));
   expect("t('vendurepos.settings_receipt_templates.printer', { title: template.title })").not.toMatch(templatePattern('{title} printer'));
+});
+
+it('a plural pair reads its English form by count', () => {
+  expect(englishT('vendurepos.store_health.attention', { count: 1 })).toBe('1 record needs attention');
+  expect(englishT('vendurepos.store_health.attention', { count: 2 })).toBe('2 records need attention');
+  expect(englishT('vendurepos.store_health.attention', { count: 0 })).toBe('0 records need attention');
+  expect(englishT('vendurepos.store_health.stuck', { count: 3 })).toBe('3 stuck');
+  expect(englishT('vendurepos.store_health.retry')).toBe('Retry');
 });

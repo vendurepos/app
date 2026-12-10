@@ -7,6 +7,7 @@ import { formatMoney } from '@tallyui/core';
 import { measureCollectionBytes } from '@tallyui/database';
 import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
+import { useAppT } from './use-app-t';
 import { canReopen, reopenRefusedText } from './reopen-refused';
 import { sessionContext, type Session } from './session';
 import { SyncCadenceCard } from './sync-cadence-card';
@@ -20,6 +21,7 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
   onReopen?: (orderId: string) => Promise<void>;
   onViewLog: () => void; onCheckNow: () => Promise<void>; onRedownload: () => Promise<void>; redownloading: boolean;
 }): JSX.Element {
+  const t = useAppT();
   const [checking, setChecking] = useState(false);
   const [reopens, setReopens] = useState<Record<string, { busy: boolean; error?: string }>>({});
   const reopening = useRef<Set<string>>(new Set());
@@ -80,60 +82,60 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
   }, []);
   const blocked = redownloadBlocked(redownloading, totals.products);
   const rows = [
-    { key: 'products', name: 'Products', note: 'the whole catalogue, kept in step with the store', count: productCount,
+    { key: 'products', name: t('vendurepos.store_health.row_products'), note: t('vendurepos.store_health.note_products'), count: productCount,
       server: totals.products, coverage: coveragePercent(productCount, totals.products) ?? (catalogueSynced ? 100 : 0) },
     // v2 13d's "↳ Variations": every variant on both sides, as Products counts every product.
-    { key: 'variants', name: '↳ Variants', note: null, count: variantCount, server: totals.variants, coverage: coveragePercent(variantCount, totals.variants) },
-    { key: 'orders', name: 'Orders', note: "this till's sales on the device · the store's orders on the server", count: counts.orders,
+    { key: 'variants', name: t('vendurepos.store_health.row_variants'), note: null, count: variantCount, server: totals.variants, coverage: coveragePercent(variantCount, totals.variants) },
+    { key: 'orders', name: t('vendurepos.store_health.row_orders'), note: t('vendurepos.store_health.note_orders'), count: counts.orders,
       server: totals.orders, coverage: coveragePercent(counts.orders, totals.orders) },
-    { key: 'refunds', name: 'Refunds', note: 'refunds taken on this till', count: counts.refunds, server: null, coverage: null },
-    { key: 'parked', name: 'Parked sales', note: 'carts parked on this till', count: counts.parked, server: null, coverage: null },
-    { key: 'closures', name: 'Closures', note: "this register's Z reports", count: counts.closures, server: null, coverage: null },
+    { key: 'refunds', name: t('vendurepos.store_health.row_refunds'), note: t('vendurepos.store_health.note_refunds'), count: counts.refunds, server: null, coverage: null },
+    { key: 'parked', name: t('vendurepos.store_health.row_parked'), note: t('vendurepos.store_health.note_parked'), count: counts.parked, server: null, coverage: null },
+    { key: 'closures', name: t('vendurepos.store_health.row_closures'), note: t('vendurepos.store_health.note_closures'), count: counts.closures, server: null, coverage: null },
   ];
   return (
     <VStack testID="store-health-panel" className="flex-1">
       <ScrollView contentContainerClassName="p-4">
         <Card>
           <CardHeader>
-            <CardTitle>Store health</CardTitle>
-            <CardDescription>Your store, on this device — sales keep working even if your server does not.</CardDescription>
+            <CardTitle>{t('vendurepos.store_health.title')}</CardTitle>
+            <CardDescription>{t('vendurepos.store_health.description')}</CardDescription>
           </CardHeader>
           <CardContent>
             <HStack className="flex-wrap border-b border-border pb-4" space="xl">
               <VStack>
                 <Text testID="store-health-ready" className={`text-lg font-semibold ${ready.ready ? 'text-success' : 'text-warning'}`}>
-                  {ready.ready ? '✓ Ready to sell' : 'Not ready to sell'}
+                  {ready.ready ? t('vendurepos.store_health.ready') : t('vendurepos.store_health.not_ready')}
                 </Text>
                 <Text testID="store-health-ready-detail" className="text-xs text-muted-foreground">
-                  {ready.ready ? 'catalogue & register on this device' : ready.reason}
+                  {ready.ready ? t('vendurepos.store_health.ready_detail') : ready.reason}
                 </Text>
               </VStack>
               <VStack>
                 <Text testID="store-health-records" className="text-lg font-semibold">{recordsOnDevice([productCount, ...Object.values(counts)])}</Text>
-                <Text className="text-xs text-muted-foreground">records on this device</Text>
+                <Text className="text-xs text-muted-foreground">{t('vendurepos.store_health.records')}</Text>
               </VStack>
               {storageUsed !== null ? <VStack>
                 <Text testID="store-health-storage" className="text-lg font-semibold">{formatStorageUsed(storageUsed)}</Text>
-                <Text className="text-xs text-muted-foreground">storage used</Text>
+                <Text className="text-xs text-muted-foreground">{t('vendurepos.store_health.storage')}</Text>
               </VStack> : null}
               <VStack>
                 <Text testID="store-health-waiting" className={`text-lg font-semibold ${waiting > 0 ? 'text-destructive' : ''}`}>{waiting}</Text>
-                <Text className="text-xs text-muted-foreground">changes waiting to send</Text>
+                <Text className="text-xs text-muted-foreground">{t('vendurepos.store_health.waiting')}</Text>
               </VStack>
             </HStack>
             {attention.length > 0 ? (
               <VStack testID="store-health-attention" className="mt-4 rounded-md border border-destructive bg-destructive/10 p-4" space="sm">
                 <Text testID="store-health-attention-title" className="font-semibold">
-                  {`${attention.length} ${attention.length === 1 ? 'record needs' : 'records need'} attention`}
+                  {t('vendurepos.store_health.attention', { count: attention.length })}
                 </Text>
                 {attention.map(({ order, reason, retry, rescue, handle }) => (
                   <HStack key={order.id} testID={`store-health-attention-${order.id}`} className="flex-wrap items-center" space="sm">
-                    <Text className="flex-1">{`Order ${orderReference(order)} · ${formatMoney({ amount: order.totalMinor, currency: order.currency })} — ${reason}`}</Text>
-                    <Button testID={`store-health-attention-open-${order.id}`} variant="ghost" size="sm" onPress={() => onOpen(order)}><Text>Fix record</Text></Button>
-                    {retry ? <Button testID={`store-health-attention-retry-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>Retry</Text></Button> : null}
-                    {handle && onMarkHandled ? <Button testID={`store-health-attention-handled-${order.id}`} size="sm" onPress={() => void onMarkHandled(order.id)}><Text>Mark handled</Text></Button> : null}
+                    <Text className="flex-1">{t('vendurepos.store_health.attention_row', { reference: orderReference(order), total: String(formatMoney({ amount: order.totalMinor, currency: order.currency })), reason })}</Text>
+                    <Button testID={`store-health-attention-open-${order.id}`} variant="ghost" size="sm" onPress={() => onOpen(order)}><Text>{t('vendurepos.store_health.fix')}</Text></Button>
+                    {retry ? <Button testID={`store-health-attention-retry-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>{t('vendurepos.store_health.retry')}</Text></Button> : null}
+                    {handle && onMarkHandled ? <Button testID={`store-health-attention-handled-${order.id}`} size="sm" onPress={() => void onMarkHandled(order.id)}><Text>{t('vendurepos.store_health.mark_handled')}</Text></Button> : null}
                     {/* onRetry is app/index.tsx's retryOrders: it sends this one without its address. */}
-                    {rescue ? <Button testID={`store-health-attention-send-without-address-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>Send without the address</Text></Button> : null}
+                    {rescue ? <Button testID={`store-health-attention-send-without-address-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>{t('vendurepos.store_health.send_without_address')}</Text></Button> : null}
                     {onReopen && canReopen(order) ? <Button testID={`store-health-attention-reopen-${order.id}`} size="sm" disabled={reopens[order.id]?.busy} onPress={async () => {
                       if (reopening.current.has(order.id)) return;
                       reopening.current.add(order.id);
@@ -146,34 +148,34 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
                       } finally {
                         reopening.current.delete(order.id);
                       }
-                    }}><Text>Reopen</Text></Button> : null}
+                    }}><Text>{t('vendurepos.store_health.reopen')}</Text></Button> : null}
                     {reopens[order.id]?.error ? <Text testID={`store-health-attention-reopen-error-${order.id}`} className="w-full text-sm text-destructive">{reopens[order.id].error}</Text> : null}
                   </HStack>
                 ))}
                 {/* v2's View log ›: once per callout, whatever the rows; it opens Settings › Sync log. */}
                 <Button testID="store-health-attention-view-log" variant="link" size="sm" className="self-start px-0" onPress={onViewLog}>
-                  <Text>View log ›</Text>
+                  <Text>{t('vendurepos.store_health.view_log')}</Text>
                 </Button>
               </VStack>
             ) : null}
             <Table className="mt-4">
               <TableHeader><TableRow>
-                <TableHead><Text>Collection</Text></TableHead>
-                <TableHead className="w-28"><Text className="text-right">On device</Text></TableHead>
-                <TableHead className="w-28"><Text className="text-right">On server</Text></TableHead>
-                <TableHead className="w-28"><Text className="text-right">Coverage</Text></TableHead>
-                <TableHead className="w-24"><Text className="text-right">Size</Text></TableHead>
+                <TableHead><Text>{t('vendurepos.store_health.column_collection')}</Text></TableHead>
+                <TableHead className="w-28"><Text className="text-right">{t('vendurepos.store_health.column_on_device')}</Text></TableHead>
+                <TableHead className="w-28"><Text className="text-right">{t('vendurepos.store_health.column_on_server')}</Text></TableHead>
+                <TableHead className="w-28"><Text className="text-right">{t('vendurepos.store_health.column_coverage')}</Text></TableHead>
+                <TableHead className="w-24"><Text className="text-right">{t('vendurepos.store_health.column_size')}</Text></TableHead>
               </TableRow></TableHeader>
               <TableBody>{rows.map(row => <View key={row.key} testID={`store-health-row-${row.key}`}><TableRow>
                 <TableCell><VStack space="none">
                   <HStack space="sm" className="items-center">
                     <Text className="font-medium">{row.name}</Text>
-                    {row.key === 'orders' && attention.length > 0 ? <Badge testID="store-health-stuck-orders" variant="destructive" label={`${attention.length} stuck`} /> : null}
+                    {row.key === 'orders' && attention.length > 0 ? <Badge testID="store-health-stuck-orders" variant="destructive" label={t('vendurepos.store_health.stuck', { count: attention.length })} /> : null}
                   </HStack>
                   {row.note ? <Text className="text-xs text-muted-foreground">{row.note}</Text> : null}
                   {row.key === 'products' ? <Button testID="store-health-redownload" variant="link" size="sm" className="self-start px-0"
                     disabled={blocked !== null} onPress={() => setConfirming(true)}>
-                    <Text>{redownloading ? 'Re-downloading…' : 'Clear & re-download'}</Text>
+                    <Text>{redownloading ? t('vendurepos.store_health.redownloading') : t('vendurepos.store_health.redownload')}</Text>
                   </Button> : null}
                   {row.key === 'products' && !redownloading && blocked !== null
                     ? <Text testID="store-health-redownload-blocked" className="text-xs text-muted-foreground">{blocked}</Text> : null}
@@ -182,14 +184,14 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
                 <TableCell className="w-28"><Text testID={`store-health-server-${row.key}`} className="text-right text-muted-foreground">{row.server ?? '—'}</Text></TableCell>
                 {/* TallyUI's Progress drops value from its Root, so aria-valuenow is passed itself. */}
                 <TableCell className="w-28 items-end">{row.coverage === null
-                  ? <Text className="text-muted-foreground">this till</Text>
+                  ? <Text className="text-muted-foreground">{t('vendurepos.store_health.this_till')}</Text>
                   : <Progress testID={`store-health-coverage-${row.key}`} value={row.coverage} aria-valuenow={row.coverage} className="h-2 w-20" />}</TableCell>
                 <TableCell className="w-24"><Text testID={`store-health-size-${row.key}`} className={`text-right${row.key === 'variants' ? ' text-muted-foreground' : ''}`}>
-                  {row.key === 'variants' ? 'in Products' : formatCollectionSize(sizes[row.key as keyof typeof sizes])}</Text></TableCell>
+                  {row.key === 'variants' ? t('vendurepos.store_health.in_products') : formatCollectionSize(sizes[row.key as keyof typeof sizes])}</Text></TableCell>
               </TableRow></View>)}</TableBody>
             </Table>
             <Button testID="store-health-check-now" variant="outline" className="mt-4 self-start" disabled={checking} onPress={() => void checkNow()}>
-              <Text>{checking ? 'Checking…' : 'Check everything now'}</Text>
+              <Text>{checking ? t('vendurepos.store_health.checking') : t('vendurepos.store_health.check_now')}</Text>
             </Button>
           </CardContent>
         </Card>
@@ -197,15 +199,15 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
       </ScrollView>
       <Dialog open={confirming} onOpenChange={open => (open ? setConfirming(true) : closeConfirm())}>
         <DialogContent testID="store-health-redownload-confirm" className="max-w-md">
-          <DialogTitle>Clear and re-download the products?</DialogTitle>
+          <DialogTitle>{t('vendurepos.store_health.confirm_title')}</DialogTitle>
           <DialogDescription>{redownloadSummary(productCount)}</DialogDescription>
           <Text className="text-sm text-muted-foreground">
-            {"Nothing changes on your store. This till's sales, refunds, parked carts and closures stay on this device. Products can't be scanned or found until the download finishes."}
+            {t('vendurepos.store_health.confirm_body')}
           </Text>
           <HStack space="sm" className="justify-end">
-            <Button testID="store-health-redownload-cancel" variant="outline" onPress={closeConfirm}><Text>Cancel</Text></Button>
+            <Button testID="store-health-redownload-cancel" variant="outline" onPress={closeConfirm}><Text>{t('vendurepos.store_health.cancel')}</Text></Button>
             <Button testID="store-health-redownload-yes" variant="destructive" disabled={checkingStore} onPress={() => void confirmYes()}>
-              <Text>{checkingStore ? 'Checking the store…' : 'Clear & re-download'}</Text>
+              <Text>{checkingStore ? t('vendurepos.store_health.checking_store') : t('vendurepos.store_health.redownload')}</Text>
             </Button>
           </HStack>
         </DialogContent>
