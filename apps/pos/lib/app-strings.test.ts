@@ -18,12 +18,16 @@ const SOURCES = {
   'vendurepos.settings_register_choice.': './register-choice-settings.tsx',
   'vendurepos.settings_products.': './tile-size-settings.tsx',
   'vendurepos.settings_search_fields.': './search-fields-settings.tsx',
+  'vendurepos.settings_scanner_extras.': './scanner-extra-settings.tsx',
+  'vendurepos.settings_direct_scanner.': './direct-scanner-settings.tsx',
+  'vendurepos.settings_scanner_test.': './scanner-test-area.tsx',
+  'vendurepos.settings_card_readers.': './card-reader-settings.tsx',
 } as const;
 
 /** A segment of English as a pattern that does not match inside an identifier, so `setVariationsStyle` holds no `Variations`. */
 function segmentPattern(segment: string): RegExp {
   const escaped = segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp('(?<![\\w$])' + escaped + '(?![\\w$])');
+  return new RegExp('(?<![\\w$])' + escaped + '(?!\\w)');
 }
 
 it('every app key sits under vendurepos. and has non-empty English', () => {
@@ -63,6 +67,16 @@ it('each screen reads its own keys and hard-codes none of their English', () => 
         expect(code, key).not.toMatch(re);
         expect(flat, key).not.toMatch(re);
       }
+      const entity = value.replace(/'/g, '&apos;');
+      if (entity !== value) {
+        expect(flat, key).not.toContain(`>${entity}<`);
+        for (const segment of entity.split(/\{\w+\}/).map(part => part.trim())) {
+          if (segment.length < 10) continue;
+          const re = segmentPattern(segment);
+          expect(code, key).not.toMatch(re);
+          expect(flat, key).not.toMatch(re);
+        }
+      }
     }
   }
 });
@@ -71,4 +85,5 @@ it('a segment inside an identifier is not hard-coded English, but the same words
   expect('setVariationsStyle(x)').not.toMatch(segmentPattern('Variations'));
   expect('<Text>Variations</Text>').toMatch(segmentPattern('Variations'));
   expect("'Sort products by'").toMatch(segmentPattern('Sort products by'));
+  expect('Sort products by${x}').toMatch(segmentPattern('Sort products by'));
 });
