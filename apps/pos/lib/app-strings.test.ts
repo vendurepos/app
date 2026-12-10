@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { APP_CATALOGUES, APP_EN } from './app-strings';
 import { englishT } from './__fixtures__/app-t-en';
+import { productEditText } from './product-edit';
+import { stockStatusText } from './product-rows';
 
 const SOURCES = {
   'vendurepos.sign_in.': '../app/sign-in.tsx',
@@ -38,6 +40,8 @@ const SOURCES = {
   'vendurepos.order_list.': './order-list.ts',
   'vendurepos.order_sheet.': './order-sheet.tsx',
   'vendurepos.products.': './products-panel.tsx',
+  'vendurepos.product_edit.': './product-edit.ts',
+  'vendurepos.stock_status.': './product-rows.ts',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -149,4 +153,16 @@ it('the Products count and variation count read their English form by count', ()
   expect(englishT('vendurepos.products.count', { count: 25, shown: 25 })).toBe('Showing 25 of 25 products');
   expect(englishT('vendurepos.products.count', { count: 1, shown: 1 })).toBe('Showing 1 of 1 product');
   expect(englishT('vendurepos.products.variations', { count: 3 })).toBe('3 variations');
+});
+
+it('each product-edit refusal and stock status reads its English', () => {
+  expect(productEditText('price_invalid', englishT)).toBe('Enter a price such as 9.50.');
+  expect(productEditText('stock_invalid', englishT)).toBe('Enter stock as a whole number, 0 or more.');
+  expect(productEditText('forbidden', englishT)).toBe("This till's role can't change the store's products. Ask the store's admin to add the Update catalog permission.");
+  expect(productEditText('failed', englishT)).toBe("Can't save this change to the store. Try again.");
+  expect(productEditText('stock_changed', englishT)).toBe('Stock changed in the store. Check the new figure and try again.');
+  expect(stockStatusText('in_stock', englishT)).toBe('In stock');
+  expect(stockStatusText('out_of_stock', englishT)).toBe('Out of stock');
+  expect(stockStatusText('backorder', englishT)).toBe('On backorder');
+  expect(stockStatusText('unknown', englishT)).toBe('—');
 });

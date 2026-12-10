@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SyncContext } from '@tallyui/core';
-import { PRODUCT_SAVE_FAILED_TEXT, PRODUCT_SAVE_FORBIDDEN_TEXT, STOCK_CHANGED_TEXT, canEditCatalogue, catalogueEditable, checkStockEdit, saveStock, saveVariantUpdate,
+import { canEditCatalogue, catalogueEditable, checkStockEdit, saveStock, saveVariantUpdate,
   stockTarget, variantUpdateInput } from './product-edit';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -111,10 +111,10 @@ it('writes stock from the fresh allocated and threshold, not the synced ones', a
 
 it("refuses a stock write when the fresh saleable figure differs from the row's", async () => {
   vi.stubGlobal('fetch', level20());
-  expect(await checkStockEdit(context, '7', synced, '15')).toBe(STOCK_CHANGED_TEXT);
+  expect(await checkStockEdit(context, '7', synced, '15')).toBe('stock_changed');
   // Saleable never goes below 0, as the connector's variantStock shows it: on hand 5 less allocated 4 less threshold 3 is 0.
   vi.stubGlobal('fetch', level20({ stockLevels: [{ stockLocationId: '3', stockOnHand: 5, stockAllocated: 4 }] }));
-  expect(await checkStockEdit(context, '7', synced, '-2')).toBe(STOCK_CHANGED_TEXT);
+  expect(await checkStockEdit(context, '7', synced, '-2')).toBe('stock_changed');
   expect(await checkStockEdit(context, '7', synced, '0')).toEqual({ id: '7', stockLevels: [{ stockLocationId: '3', stockOnHand: 17 }] });
 });
 
@@ -125,7 +125,7 @@ it('writes nothing when the stock refetch fails', async () => {
     respond({ data: { productVariant: { stockLevels: [] }, globalSettings: { outOfStockThreshold: 0 } } }),
   ]) {
     vi.stubGlobal('fetch', reply);
-    expect(await checkStockEdit(context, '7', synced, '13')).toBe(PRODUCT_SAVE_FAILED_TEXT);
+    expect(await checkStockEdit(context, '7', synced, '13')).toBe('failed');
     expect(reply).toHaveBeenCalledTimes(1);
   }
 });
@@ -136,9 +136,9 @@ it('saves one variant update and names a refusal', async () => {
   expect(await saveVariantUpdate(context, { id: '7', price: 950 })).toBeNull();
   expect(JSON.parse((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).variables.input).toEqual([{ id: '7', price: 950 }]);
   vi.stubGlobal('fetch', respond({ errors: [{ message: 'x', extensions: { code: 'FORBIDDEN' } }] }));
-  expect(await saveVariantUpdate(context, { id: '7', price: 950 })).toBe(PRODUCT_SAVE_FORBIDDEN_TEXT);
+  expect(await saveVariantUpdate(context, { id: '7', price: 950 })).toBe('forbidden');
   vi.stubGlobal('fetch', respond({ errors: [{ message: 'boom' }] }));
-  expect(await saveVariantUpdate(context, { id: '7', price: 950 })).toBe(PRODUCT_SAVE_FAILED_TEXT);
+  expect(await saveVariantUpdate(context, { id: '7', price: 950 })).toBe('failed');
 });
 
 it('saves stock as one compare-and-set POST on the plugin route', async () => {
@@ -155,19 +155,19 @@ it('saves stock as one compare-and-set POST on the plugin route', async () => {
 
 it.each([
   [200, { saleable: 9, stockOnHand: 9 }, null],
-  [200, '<html>ok</html>', PRODUCT_SAVE_FAILED_TEXT],
-  [200, { saleable: 8, stockOnHand: 8 }, PRODUCT_SAVE_FAILED_TEXT],
-  [409, { code: 'stock_changed', message: 'x', saleable: 3 }, STOCK_CHANGED_TEXT],
+  [200, '<html>ok</html>', 'failed'],
+  [200, { saleable: 8, stockOnHand: 8 }, 'failed'],
+  [409, { code: 'stock_changed', message: 'x', saleable: 3 }, 'stock_changed'],
   [409, { code: 'stock_changed', message: 'x', saleable: 9 }, null],
   [404, { statusCode: 404, message: 'Cannot POST /tally/v1/variants/7/stock', error: 'Not Found' }, false],
   [404, 'Cannot POST /tally/v1/variants/7/stock', false],
-  [404, { code: 'variant_not_found', message: 'x' }, PRODUCT_SAVE_FAILED_TEXT],
-  [503, { code: 'stock_busy', message: 'x' }, PRODUCT_SAVE_FAILED_TEXT],
-  [503, { statusCode: 503, message: 'Service Unavailable' }, PRODUCT_SAVE_FAILED_TEXT],
-  [409, { code: 'stock_level_not_single', message: 'x' }, PRODUCT_SAVE_FAILED_TEXT],
-  [400, { code: 'invalid_payload', message: 'x' }, PRODUCT_SAVE_FAILED_TEXT],
-  [403, { message: 'Forbidden' }, PRODUCT_SAVE_FORBIDDEN_TEXT],
-  [401, {}, PRODUCT_SAVE_FORBIDDEN_TEXT],
+  [404, { code: 'variant_not_found', message: 'x' }, 'failed'],
+  [503, { code: 'stock_busy', message: 'x' }, 'failed'],
+  [503, { statusCode: 503, message: 'Service Unavailable' }, 'failed'],
+  [409, { code: 'stock_level_not_single', message: 'x' }, 'failed'],
+  [400, { code: 'invalid_payload', message: 'x' }, 'failed'],
+  [403, { message: 'Forbidden' }, 'forbidden'],
+  [401, {}, 'forbidden'],
 ])('answers a stock route %i %j with %j', async (status, body, expected) => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })));
   expect(await saveStock(context, '7', '5', '9')).toBe(expected);
@@ -175,5 +175,5 @@ it.each([
 
 it('answers a failed stock route fetch with the save failure', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
-  expect(await saveStock(context, '7', '5', '9')).toBe(PRODUCT_SAVE_FAILED_TEXT);
+  expect(await saveStock(context, '7', '5', '9')).toBe('failed');
 });

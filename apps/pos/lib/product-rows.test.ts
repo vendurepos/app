@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createVendureConnector, vendureProductTraits } from '@tallyui/connector-vendure';
-import { filterProductRows, groupProductRows, productCategories, productRows, productRowSortValue, sortProductRows, STOCK_STATUS_LABELS, type ProductRow } from './product-rows';
+import { filterProductRows, groupProductRows, productCategories, productRows, productRowSortValue, sortProductRows, type ProductRow } from './product-rows';
 
 const variant = (id: string, sku: string, price: number, name: string, stockOnHand?: number) =>
   ({ id, name, sku, price, currencyCode: 'EUR', enabled: true, trackInventory: stockOnHand === undefined ? 'FALSE' : 'TRUE', stockOnHand });
@@ -54,12 +54,6 @@ describe('productRows', () => {
     expect(rows[1].categoryIds).toEqual([]);
     expect(rows[0].stockStatus).toBe('in_stock');
     expect(rows[2].stockStatus).toBe('out_of_stock');
-  });
-
-  it('labels all four stock statuses as in v2', () => {
-    expect(STOCK_STATUS_LABELS).toEqual({
-      in_stock: 'In stock', out_of_stock: 'Out of stock', backorder: 'On backorder', unknown: '—',
-    });
   });
 
   it('keeps each Espresso Beans variant\'s own id, price and stock edit values', () => {
