@@ -37,16 +37,17 @@ const SOURCES = {
   'vendurepos.order_receipt.': './order-receipt.tsx',
   'vendurepos.order_list.': './order-list.ts',
   'vendurepos.order_sheet.': './order-sheet.tsx',
+  'vendurepos.products.': './products-panel.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** A segment of English as a pattern that does not match inside an identifier, so `setVariationsStyle` holds no `Variations`. */
+/** A segment of English as a pattern that does not match inside an identifier, so `setVariationsStyle` holds no `Variations`. A testID's kebab-case (`product-variations-1`) and a key's dots (`vendurepos.products.variations`) count as identifier too. */
 function segmentPattern(segment: string): RegExp {
   const escaped = escapeRegExp(segment);
-  return new RegExp('(?<![\\w$])' + escaped + '(?!\\w)');
+  return new RegExp('(?<![\\w$.-])' + escaped + '(?![\\w-])');
 }
 
 /** Matches a catalogue value with template literal expressions in place of its placeholders. */
@@ -142,4 +143,10 @@ it('the Orders count reads its English form by count', () => {
   expect(englishT('vendurepos.orders.count', { count: 3, shown: 3 })).toBe('Showing 3 of 3 orders');
   expect(englishT('vendurepos.orders.count', { count: 1, shown: 1 })).toBe('Showing 1 of 1 order');
   expect(englishT('vendurepos.orders.count', { count: 40, shown: 20 })).toBe('Showing 20 of 40 orders');
+});
+
+it('the Products count and variation count read their English form by count', () => {
+  expect(englishT('vendurepos.products.count', { count: 25, shown: 25 })).toBe('Showing 25 of 25 products');
+  expect(englishT('vendurepos.products.count', { count: 1, shown: 1 })).toBe('Showing 1 of 1 product');
+  expect(englishT('vendurepos.products.variations', { count: 3 })).toBe('3 variations');
 });

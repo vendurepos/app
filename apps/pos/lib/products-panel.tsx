@@ -4,6 +4,7 @@ import { Button, CategoryNav, DEFAULT_PRODUCT_FILTERS, HStack, IconButton, Input
 import { currencySymbol, type ProductTraits } from '@tallyui/core';
 import { type ProductSort } from '@tallyui/pos';
 import { filterProductRows, groupProductRows, productCategories, productRows, productRowSortValue, sortProductRows, STOCK_STATUS_LABELS, type PanelRow, type ProductRow, type ProductRowFilters } from './product-rows';
+import { useAppT } from './use-app-t';
 import { productFacets, usePublicFacetIds } from './product-facets';
 import { refreshCatalogue } from './catalogue';
 import { FolderIcon, RefreshIcon, StoreIcon } from './nav-icons';
@@ -47,6 +48,7 @@ function EditField({ testID, label, value, prefix, keyboardType, disabled, onSav
 }
 
 export function ProductsPanel({ products, traits, currency, session, searchText }: { products: any[]; traits: ProductTraits; currency: string; session: Session; searchText?: (doc: any) => ReadonlyArray<string | number | null | undefined> }): JSX.Element {
+  const t = useAppT();
   const { editable, priceEditable } = useCatalogueEditable(session, currency);
   const [error, setError] = useState<string | null>(null);
   const save = useCallback(async (row: ProductRow, edit: ProductEdit): Promise<boolean> => {
@@ -71,39 +73,39 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
     return next;
   }), []);
   const COLUMNS = useMemo<ProductTableColumn<PanelRow>[]>(() => [
-    { id: 'image', header: 'Image', hideHeader: true, flex: 0.6, render: row => row.imageUrl ?
+    { id: 'image', header: t('vendurepos.products.col_image'), hideHeader: true, flex: 0.6, render: row => row.imageUrl ?
       <Image source={{ uri: row.imageUrl }} testID={`product-image-${row.id}`} accessibilityLabel={row.name}
         resizeMode="cover" className="h-10 w-10 rounded" /> : <View testID={`product-image-${row.id}`} className="h-10 w-10 rounded bg-muted" /> },
-    { id: 'name', header: 'Name', flex: 2.5, sortValue: row => productRowSortValue(row, 'name'), render: row => row.group ? <VStack className="items-start gap-0.5">
+    { id: 'name', header: t('vendurepos.products.col_name'), flex: 2.5, sortValue: row => productRowSortValue(row, 'name'), render: row => row.group ? <VStack className="items-start gap-0.5">
       <Text>{row.name}</Text>
       {/* v2's per-attribute lines (10.2m); v2's values are filter links, ours are plain text since they do nothing. */}
       {row.optionSummary.length ? <VStack testID={`product-options-${row.group.productId}`}>
         {row.optionSummary.map(option => <Text key={option.name} className="text-xs text-muted-foreground">{`${option.name}: ${option.values.join(', ')}`}</Text>)}
       </VStack> : null}
       <Pressable testID={`product-variations-${row.group.productId}`} accessibilityRole="button" aria-expanded={row.group.open}
-        accessibilityLabel={`Show variations of ${row.name}`} onPress={() => toggle(row.group!.productId)}>
-        <Text className="text-sm text-primary">{`${row.group.count} variations ${row.group.open ? '⌄' : '›'}`}</Text>
+        accessibilityLabel={t('vendurepos.products.show_variations', { name: row.name })} onPress={() => toggle(row.group!.productId)}>
+        <Text className="text-sm text-primary">{`${t('vendurepos.products.variations', { count: row.group.count })} ${row.group.open ? '⌄' : '›'}`}</Text>
       </Pressable>
     </VStack> : <Text className={row.childOf ? 'pl-6' : undefined}>{row.name}</Text> },
-    { id: 'sku', header: 'SKU', sortValue: row => productRowSortValue(row, 'sku'), render: row => <Text>{row.sku}</Text> },
-    { id: 'stock', header: 'Stock', align: 'center', flex: 1, sortValue: row => productRowSortValue(row, 'stock'), render: row => editable && !row.group ? <VStack className="items-center gap-1">
-      <EditField testID={`product-stock-${row.id}`} label={`Stock of ${row.name}`} value={row.stockText} keyboardType="number-pad"
+    { id: 'sku', header: t('vendurepos.products.col_sku'), sortValue: row => productRowSortValue(row, 'sku'), render: row => <Text>{row.sku}</Text> },
+    { id: 'stock', header: t('vendurepos.products.col_stock'), align: 'center', flex: 1, sortValue: row => productRowSortValue(row, 'stock'), render: row => editable && !row.group ? <VStack className="items-center gap-1">
+      <EditField testID={`product-stock-${row.id}`} label={t('vendurepos.products.stock_of', { name: row.name })} value={row.stockText} keyboardType="number-pad"
         disabled={!row.managed || !row.stockTarget}
         onSave={text => row.stockTarget ? save(row, { field: 'stock', text, target: row.stockTarget }) : Promise.resolve(false)} />
-      <HStack className="items-center gap-1"><Switch size="sm" testID={`product-manage-${row.id}`} accessibilityLabel={`Manage stock of ${row.name}`}
+      <HStack className="items-center gap-1"><Switch size="sm" testID={`product-manage-${row.id}`} accessibilityLabel={t('vendurepos.products.manage_stock_of', { name: row.name })}
         checked={row.managed} onCheckedChange={on => { void save(row, { field: 'manage', on }); }} />
-        <Text className="text-xs text-muted-foreground">Manage</Text></HStack>
+        <Text className="text-xs text-muted-foreground">{t('vendurepos.products.manage')}</Text></HStack>
     </VStack> : <Text>{row.stock}</Text> },
-    { id: 'stockStatus', header: 'Stock status', flex: 1.2, render: row => <HStack className="items-center gap-2">
+    { id: 'stockStatus', header: t('vendurepos.products.col_stock_status'), flex: 1.2, render: row => <HStack className="items-center gap-2">
       {row.stockStatus !== 'unknown' ? <View className={`h-2 w-2 rounded-full ${row.stockStatus === 'in_stock' ? 'bg-green-600' : row.stockStatus === 'out_of_stock' ? 'bg-destructive' : 'bg-amber-500'}`} /> : null}
       <Text testID={`product-stock-status-${row.id}`}>{STOCK_STATUS_LABELS[row.stockStatus]}</Text>
     </HStack> },
-    { id: 'categories', header: 'Categories', flex: 1.5, render: row => <Text numberOfLines={1} testID={`product-categories-${row.id}`}>{row.categories}</Text> },
+    { id: 'categories', header: t('vendurepos.products.col_categories'), flex: 1.5, render: row => <Text numberOfLines={1} testID={`product-categories-${row.id}`}>{row.categories}</Text> },
     // Price 1.5, taken from Name: at 960 px a group's range ("€8.99 – €29.99") stays on one line (CHECKLIST 10.2l; v2's 08 wraps it, one line is our call).
-    { id: 'price', header: 'Price', align: 'right', flex: 1.5, sortValue: row => productRowSortValue(row, 'price'), render: row => priceEditable && !row.group ?
-      <EditField testID={`product-price-${row.id}`} label={`Price of ${row.name}`} prefix={currencySymbol(currency)} value={row.priceText}
+    { id: 'price', header: t('vendurepos.products.col_price'), align: 'right', flex: 1.5, sortValue: row => productRowSortValue(row, 'price'), render: row => priceEditable && !row.group ?
+      <EditField testID={`product-price-${row.id}`} label={t('vendurepos.products.price_of', { name: row.name })} prefix={currencySymbol(currency)} value={row.priceText}
         keyboardType="decimal-pad" onSave={text => save(row, { field: 'price', text })} /> : <Text testID={row.group ? `product-price-range-${row.group.productId}` : undefined}>{row.price}</Text> },
-  ], [editable, priceEditable, save, currency, toggle]);
+  ], [editable, priceEditable, save, currency, toggle, t]);
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [sort, setSort] = useState<ProductSort | null>(null);
@@ -124,7 +126,7 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
     <VStack testID="products-panel" className="flex-1">
       <HStack dataSet={{ print: 'hide' }} className="items-center border-b border-border px-4 py-2">
         <View className="min-w-[200px] flex-1">
-          <SearchInput testID="products-search" value={search} onChangeText={value => { setSearch(value); setLimit(PAGE_SIZE); }} placeholder="Name, SKU or barcode" />
+          <SearchInput testID="products-search" value={search} onChangeText={value => { setSearch(value); setLimit(PAGE_SIZE); }} placeholder={t('vendurepos.products.search_placeholder')} />
         </View>
       </HStack>
       <HStack dataSet={{ print: 'hide' }} className="items-center gap-2 border-b border-border px-4 py-2" testID="products-filters">
@@ -134,7 +136,7 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
           onChange={next => { setFilters(f => ({ ...f, inStock: next.inStock })); setLimit(PAGE_SIZE); }}
           onTermPress={() => { setFacetOpen(null); setCategoryOpen(open => !open); }} />
         {filters.categoryId ? <View testID="products-category-chip">
-          <PickedPill label={categories.find(category => category.id === filters.categoryId)?.name ?? 'Category'} iconTestID="products-category-chip-icon"
+          <PickedPill label={categories.find(category => category.id === filters.categoryId)?.name ?? t('vendurepos.products.category')} iconTestID="products-category-chip-icon"
             onClear={() => { setFilters(f => ({ ...f, categoryId: null })); setLimit(PAGE_SIZE); }} />
         </View> : null}
         {/* Many facets scroll sideways; the row never wraps the panel taller (Front desk ruling, 2026-11-21). */}
@@ -159,7 +161,7 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
         </ScrollView> : null}
       </HStack>
       {categoryOpen ? <View testID="products-category-picker" className="border-b border-border px-4 py-2">
-        <CategoryNav categories={[{ id: ALL_CATEGORIES, name: 'All categories' }, ...categories]} orientation="horizontal"
+        <CategoryNav categories={[{ id: ALL_CATEGORIES, name: t('vendurepos.products.all_categories') }, ...categories]} orientation="horizontal"
           selectedId={filters.categoryId ?? ALL_CATEGORIES}
           onSelect={id => { setFilters(f => ({ ...f, categoryId: id === ALL_CATEGORIES ? null : id })); setLimit(PAGE_SIZE); setCategoryOpen(false); }} />
       </View> : null}
@@ -169,19 +171,19 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
       </View> : null}
       <ProductTable items={shown} columns={COLUMNS} sort={sort} onSortChange={next => { setSort(next); setLimit(PAGE_SIZE); }} sortItems={false} showUnsellable emptyState={
         <Text testID="products-empty" className="p-4 text-muted-foreground">
-          {search.trim() ? 'No products match this search.' : filters.inStock || filters.categoryId || Object.keys(filters.facets ?? {}).length ? 'No products match these filters.' : 'No products on this device yet.'}
+          {search.trim() ? t('vendurepos.products.empty_search') : filters.inStock || filters.categoryId || Object.keys(filters.facets ?? {}).length ? t('vendurepos.products.empty_filters') : t('vendurepos.products.empty_device')}
         </Text>
       } />
       {error ? <Text testID="products-save-error" className="border-t border-border px-4 py-2 text-sm text-destructive">{error}</Text> : null}
       {filtered.length > 0 ? <HStack className="items-center justify-between border-t border-border px-4 py-3">
         <HStack className="items-center gap-1">
-          <Text testID="products-count">{`Showing ${shownTop} of ${totalTop} products`}</Text>
-          <IconButton testID="products-refresh" variant="ghost" size="sm" accessibilityLabel="Refresh products" onPress={() => { refreshCatalogue(); }}>
+          <Text testID="products-count">{t('vendurepos.products.count', { count: totalTop, shown: shownTop })}</Text>
+          <IconButton testID="products-refresh" variant="ghost" size="sm" accessibilityLabel={t('vendurepos.products.refresh')} onPress={() => { refreshCatalogue(); }}>
             <RefreshIcon size={16} />
           </IconButton>
         </HStack>
         {shownTop < totalTop ? <Button testID="products-more" variant="secondary" size="sm" onPress={() => setLimit((n) => n + PAGE_SIZE)}>
-          <Text>Show more</Text>
+          <Text>{t('vendurepos.products.show_more')}</Text>
         </Button> : null}
       </HStack> : null}
     </VStack>

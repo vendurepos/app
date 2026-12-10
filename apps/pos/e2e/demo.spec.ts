@@ -1097,7 +1097,7 @@ test("the Products panel lists the catalogue's variants with SKU, price and stoc
 
   await page.getByTestId('products-search').fill('TALLY-MUG');
   await expect(panel.locator('[data-testid^="product-row-"]')).toHaveCount(1);
-  await expect(page.getByTestId('products-count')).toHaveText('Showing 1 of 1 products');
+  await expect(page.getByTestId('products-count')).toHaveText('Showing 1 of 1 product');
   for (const text of ['Tally Fixture Mug', 'TALLY-MUG']) await expect(mug).toContainText(text);
   await expect(mug.getByTestId(`product-price-${MUG_VARIANT_ID}`)).toHaveValue('8.00');
   await expect(mug.getByTestId(`product-stock-${MUG_VARIANT_ID}`)).toHaveValue(String(MUG_SEED_STOCK));
