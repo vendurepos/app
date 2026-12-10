@@ -35,32 +35,28 @@ import { SearchFieldsSettings } from '../lib/search-fields-settings';
 import { useCatalogueConnector } from '../lib/use-catalogue';
 import { useAppT } from '../lib/use-app-t';
 
-/** Help under the display page URL: the second screen opens that page, then shows the code the till confirms. */
-export const DISPLAY_URL_HELP = 'Open this page on the second screen, then enter the pairing code it shows.';
-/** Help under the display device id: an administrator finds this till by it in `tallyDisplayDevices` before a reset. */
-export const DISPLAY_DEVICE_ID_HELP = 'An administrator who resets this till\'s customer display finds it by this id.';
-
 /** Web only: the display page's URL for this store, to copy or open (native has no hosted origin). */
 function DisplayUrlRow({ storeUrl }: { storeUrl: string }) {
+  const t = useAppT();
   const [copied, setCopied] = useState<boolean | null>(null);
   const url = displayPageUrl(window.location.origin, storeUrl);
   return (
     <Card testID="display-url-row" className="w-full max-w-[420px]">
       <CardContent className="pt-6">
         <VStack space="sm">
-          <Text className="font-medium">Display page URL</Text>
+          <Text className="font-medium">{t('vendurepos.settings_display.url')}</Text>
           <Text testID="display-url" selectable className="text-sm">{url}</Text>
           <HStack space="sm">
             {typeof navigator !== 'undefined' && !!navigator.clipboard && (
               <Button testID="display-url-copy" size="sm" variant="secondary"
-                onPress={() => navigator.clipboard.writeText(url).then(() => setCopied(true), () => setCopied(false))}><Text>Copy URL</Text></Button>
+                onPress={() => navigator.clipboard.writeText(url).then(() => setCopied(true), () => setCopied(false))}><Text>{t('vendurepos.settings_display.copy_url')}</Text></Button>
             )}
             <Button testID="display-url-open" size="sm" variant="secondary"
-              onPress={() => { window.open(url, '_blank', 'noopener'); }}><Text>Open in browser</Text></Button>
+              onPress={() => { window.open(url, '_blank', 'noopener'); }}><Text>{t('vendurepos.settings_display.open_url')}</Text></Button>
           </HStack>
-          {copied === true && <Text testID="display-url-copied">Copied.</Text>}
-          {copied === false && <Text testID="display-url-copy-error">{"Couldn't copy the URL."}</Text>}
-          <Text className="text-sm text-muted-foreground">{DISPLAY_URL_HELP}</Text>
+          {copied === true && <Text testID="display-url-copied">{t('vendurepos.settings_display.copied')}</Text>}
+          {copied === false && <Text testID="display-url-copy-error">{t('vendurepos.settings_display.copy_error')}</Text>}
+          <Text className="text-sm text-muted-foreground">{t('vendurepos.settings_display.url_help')}</Text>
         </VStack>
       </CardContent>
     </Card>
@@ -69,6 +65,7 @@ function DisplayUrlRow({ storeUrl }: { storeUrl: string }) {
 
 /** Settings › Customer display over the till's handles; leaving it cancels a pairing, so no code stays showing. */
 function CustomerDisplaySection({ handles, storeUrl }: { handles: TillCustomerDisplay; storeUrl: string }) {
+  const t = useAppT();
   const { pairing, service } = handles;
   useEffect(() => () => pairing.cancel(), [pairing]);
   return (
@@ -80,9 +77,9 @@ function CustomerDisplaySection({ handles, storeUrl }: { handles: TillCustomerDi
       <Card testID="display-device-id-row" className="w-full max-w-[420px]">
         <CardContent className="pt-6">
           <VStack space="sm">
-            <Text className="font-medium">{"This till's display device id"}</Text>
+            <Text className="font-medium">{t('vendurepos.settings_display.device_id')}</Text>
             <Text testID="display-device-id" selectable className="text-sm">{handles.deviceId}</Text>
-            <Text className="text-sm text-muted-foreground">{DISPLAY_DEVICE_ID_HELP}</Text>
+            <Text className="text-sm text-muted-foreground">{t('vendurepos.settings_display.device_id_help')}</Text>
           </VStack>
         </CardContent>
       </Card>
@@ -154,32 +151,32 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
       {section === 'barcode' && <>
       <Card className="w-full max-w-[420px]">
         <CardHeader>
-          <CardTitle aria-level={2}>Scanner</CardTitle>
+          <CardTitle aria-level={2}>{t('vendurepos.settings_barcode.title')}</CardTitle>
         </CardHeader>
         <CardContent>
           <VStack space="lg">
-            <Label nativeID="scanner-min-length-label">Shortest barcode the scanner reads</Label>
+            <Label nativeID="scanner-min-length-label">{t('vendurepos.settings_barcode.min_length')}</Label>
             <Input>
               <InputField
                 testID="scanner-min-length"
-                accessibilityLabel="Shortest barcode the scanner reads"
+                accessibilityLabel={t('vendurepos.settings_barcode.min_length')}
                 accessibilityLabelledBy="scanner-min-length-label"
                 keyboardType="number-pad"
                 value={text}
                 onChangeText={setText}
               />
             </Input>
-            <Text>{`From ${SCANNER_MIN_LENGTH_RANGE.min} to ${SCANNER_MIN_LENGTH_RANGE.max} characters. A shorter fast burst is treated as typing.`}</Text>
+            <Text>{t('vendurepos.settings_barcode.min_length_help', { min: SCANNER_MIN_LENGTH_RANGE.min, max: SCANNER_MIN_LENGTH_RANGE.max })}</Text>
             <Button testID="settings-save" onPress={() => setSaved(/^\d+$/.test(text) && saveScannerMinLength(Number(text)))}>
               <Text>{t('vendurepos.settings_common.save')}</Text>
             </Button>
             {saved === true && <Text testID="settings-saved">{t('vendurepos.settings_common.saved')}</Text>}
-            {saved === false && <Text testID="settings-error">{`Enter a whole number from ${SCANNER_MIN_LENGTH_RANGE.min} to ${SCANNER_MIN_LENGTH_RANGE.max}.`}</Text>}
+            {saved === false && <Text testID="settings-error">{t('vendurepos.settings_barcode.min_length_error', { min: SCANNER_MIN_LENGTH_RANGE.min, max: SCANNER_MIN_LENGTH_RANGE.max })}</Text>}
             <ScannerExtraSettings />
           </VStack>
         </CardContent>
       </Card>
-      <Text testID="settings-barcode-field">Barcode custom field: {session.barcodeField ?? 'none'}. Set when signing in.</Text>
+      <Text testID="settings-barcode-field">{t('vendurepos.settings_barcode.barcode_field', { field: session.barcodeField ?? t('vendurepos.settings_barcode.barcode_field_none') })}</Text>
       </>}
       {section === 'register' && (
       <Card className="w-full max-w-[420px]">
@@ -336,15 +333,15 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
       {section === 'tax' && <TaxSettings settings={session.settings} />}
       {section === 'printing' ? (
         <Card className="w-full max-w-[420px]">
-          <CardHeader><CardTitle aria-level={2}>Printing</CardTitle></CardHeader>
+          <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_printing.title')}</CardTitle></CardHeader>
           <CardContent>
             <VStack space="lg">
               <PrinterSettings />
-              <SettingsRow label="Show receipt after each sale" description="When off, a finished sale goes straight to a new one."
-                action={<Switch testID="auto-show-receipt-toggle" accessibilityLabel="Show receipt after each sale" checked={autoShowReceipt}
+              <SettingsRow label={t('vendurepos.settings_printing.show_receipt')} description={t('vendurepos.settings_printing.show_receipt_help')}
+                action={<Switch testID="auto-show-receipt-toggle" accessibilityLabel={t('vendurepos.settings_printing.show_receipt')} checked={autoShowReceipt}
                   onCheckedChange={(on) => { saveAutoShowReceipt(on); setAutoShowReceipt(on); }} />} />
-              <SettingsRow label="Print after each sale" description="Open the print dialog when a sale's receipt shows."
-                action={<Switch testID="auto-print-toggle" accessibilityLabel="Print after each sale" checked={autoPrint}
+              <SettingsRow label={t('vendurepos.settings_printing.auto_print')} description={t('vendurepos.settings_printing.auto_print_help')}
+                action={<Switch testID="auto-print-toggle" accessibilityLabel={t('vendurepos.settings_printing.auto_print')} checked={autoPrint}
                   onCheckedChange={(on) => { saveAutoPrint(on); setAutoPrint(on); }} />} />
             </VStack>
           </CardContent>
@@ -356,7 +353,7 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
       {section === 'sync-log' && <SyncLogCard />}
       {/* The till's panel closes; the /settings route goes back (app/settings.tsx). */}
       <Button testID="settings-back" variant="secondary" onPress={onClose}>
-        <Text>Back to the till</Text>
+        <Text>{t('vendurepos.settings_common.back')}</Text>
       </Button>
     </VStack>
     </ScrollView>
