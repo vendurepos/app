@@ -11,17 +11,23 @@ if [[ -z "${E2E_HOSTED_USERNAME:-}" || -z "${E2E_HOSTED_PASSWORD:-}" ]]; then
 fi
 
 for arg in "$@"; do
-  case "$arg" in
-    --trace*|--debug|--ui|--headed)
-      echo 'e2e-hosted-store: --trace, --debug, --ui and --headed are refused; they can record the tester login' >&2
-      exit 2
-      ;;
-  esac
+  if [[ "$arg" != --list ]]; then
+    echo 'e2e-hosted-store: the only argument allowed is --list; anything else can record the tester login' >&2
+    exit 2
+  fi
 done
 
 (
   cd apps/pos
   out=$(mktemp -d "${TMPDIR:-/tmp}/e2e-hosted-store.XXXXXXXX")
   trap 'rm -rf "$out"' EXIT
-  E2E_HOSTED_STORE=1 E2E_BASE_URL="${E2E_BASE_URL:-https://app.vendurepos.com}" E2E_HOSTED_STORE_URL="${E2E_HOSTED_STORE_URL:-https://demo-api.vendurepos.com}" pnpm exec playwright test --output "$out" "$@"
+  runner_env=(PATH="${PATH-}" HOME="${HOME-}" TMPDIR="${TMPDIR-}" LANG="${LANG-}" USER="${USER-}")
+  if [[ -n "${PLAYWRIGHT_BROWSERS_PATH-}" ]]; then
+    runner_env+=(PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH")
+  fi
+  # Rebuild the environment so DEBUG, DEBUG_FILE, PWDEBUG and other Playwright switches in the caller's shell cannot log or record the login.
+  env -i "${runner_env[@]}" E2E_HOSTED_STORE=1 E2E_BASE_URL="${E2E_BASE_URL:-https://app.vendurepos.com}" \
+    E2E_HOSTED_STORE_URL="${E2E_HOSTED_STORE_URL:-https://demo-api.vendurepos.com}" \
+    E2E_HOSTED_USERNAME="$E2E_HOSTED_USERNAME" E2E_HOSTED_PASSWORD="$E2E_HOSTED_PASSWORD" \
+    pnpm exec playwright test --output "$out" "$@"
 )

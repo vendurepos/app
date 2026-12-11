@@ -23,6 +23,7 @@ async function enterSecret(page: Page, testId: string, value: string) {
 }
 
 test('hosted demo: sign in, park, resume, cash sale, order read back', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
   const sent: Sent[] = [];
   page.on('request', (request) => {
     if (request.method() !== 'POST' || !request.url().endsWith('/tally/v1/commands')) return;
