@@ -41,7 +41,7 @@ The store runs on the VPS that also hosts WCPOS production. On 2026-09-24 a work
 4. It creates `vendurepos_demo` if the database is missing.
 5. On an empty database, it runs the dev store's seed with the hosted settings, then copies the result to `vendurepos_demo_golden`.
 6. On a seeded database, it refuses to start in two cases:
-   - **The golden copy is missing.** The first boot did not finish, and the fix is to reseed from empty. The smoke drops the golden copy and proves the server does not come up.
+   - **The golden copy is missing.** The first boot did not finish, and the fix is to reseed from empty. `reset.sh` refuses without a golden copy, so the desk drops the database by hand with the container stopped: `psql -d postgres -c 'DROP DATABASE vendurepos_demo'`. The next start seeds afresh. The smoke drops the golden copy and proves the server does not come up.
    - **A `superadmin` user exists.** Vendure never changes an existing superadmin's password, so a database seeded with dev credentials stays insecure whatever Coolify says. The fix is to reseed it from empty.
 
 The store's own hosted guard (app#835) also refuses dev defaults for the superadmin password, cookie secret, API debug, database password and CORS list.
@@ -52,10 +52,10 @@ The store's own hosted guard (app#835) also refuses dev defaults for the superad
 - names only `vendurepos_demo` and `vendurepos_demo_golden`, as constants. It never takes a database name from the environment.
 - refuses (exit 2), before any database call, when `VENDURE_DB_NAME` is not `vendurepos_demo`, when `VENDURE_DB_HOST` is not the demo host, or when `DATABASE_URL` is set. The store reads only the split `VENDURE_DB_*` settings, so those are what "DATABASE_URL host/db" means here.
 - forces its own `PGHOST`, `PGDATABASE` and the rest, so inherited libpq variables cannot redirect it.
-- **guards the server:** it lists the server's non-template databases and refuses if any is outside {`postgres`, `vendurepos_demo`, `vendurepos_demo_golden`}. It also refuses if the `postgres` database holds any user table, or if the golden copy is missing. A server holding anything else is not the demo's own Postgres, whatever its name. `start.sh` runs the same guard, without the golden-copy check.
+- **guards the server:** it lists the server's non-template databases and refuses if any is outside {`postgres`, `vendurepos_demo`, `vendurepos_demo_golden`}. It also refuses if the golden copy is missing, or if the `postgres` database holds any table. The count reads `pg_class`, not `information_schema`, which shows only the tables the role may read. A server holding anything else is not the demo's own Postgres, whatever its name. `start.sh` runs the same guard, without the golden-copy check.
 - runs `DROP DATABASE vendurepos_demo WITH (FORCE)`, then `CREATE DATABASE vendurepos_demo TEMPLATE vendurepos_demo_golden`. Then it signals PID 1, and the container's restart policy brings the server back on the fresh copy.
 
-`deploy/demo-backend/test/reset.test.ts` proves each refusal with a stub `psql` that logs every call. The wrong database, wrong host and `DATABASE_URL` cases make no call at all. The foreign-database, tables-in-`postgres` and missing-golden cases query the server and issue no `DROP`. An inherited `PGDATABASE=wcpos` never reaches a statement. Six mutations of the guard each fail their test. `smoke.sh` repeats the wrong-database refusal against a real Postgres and checks that the demo database survives it.
+`deploy/demo-backend/test/reset.test.ts` proves each refusal with a stub `psql` that logs every call. The wrong database, wrong host and `DATABASE_URL` cases make no call at all. The foreign-database, tables-in-`postgres` and missing-golden cases query the server and issue no `DROP`. An inherited `PGDATABASE=wcpos` never reaches a statement. Six mutations of the guard each fail their test. `test/start.test.ts` does the same for `start.sh`: each tester-setting refusal makes no database call, each server refusal and the half-seeded refusal never seed or start, and the fresh and seeded paths run in the right order. `smoke.sh` repeats the wrong-database refusal against a real Postgres and checks that the demo database survives it.
 
 **The demo host is exact.** The constant is `vpdemo-postgres` in `start.sh`, `reset.sh`, `smoke.sh` and the Dockerfile's `VENDURE_DB_HOST`. Coolify names a database container by its uuid, and the house rule forbids network aliases on the shared network. So the desk creates the Postgres resource first and passes its internal hostname to the worker. A one-line PR per file sets it before the first deploy. A guard that matched a pattern would be weaker than one that matches a name.
 
@@ -79,9 +79,11 @@ This is the app bug the desk's condition names, filed as app#836. Its proposed f
 
 ### Accounts and secrets
 
-**The superadmin.** The username and password are Coolify secret variables, also kept in the keychain under service `vendurepos-demo`. Vendure looks the username up on every boot. If no superadmin has that username, it creates one, so **changing the username in Coolify creates a second superadmin**. The password is used only when the account is created; after that, the stored hash is what counts.
+**The superadmin.** The username and password are Coolify secret variables, also kept in the keychain under service `vendurepos-demo`. Vendure looks the username up on every boot. If no user (soft-deleted ones included) has that identifier, it creates a superadmin, so **changing the username in Coolify creates a second superadmin**. The password is used only when the account is created; after that, the stored hash is what counts.
 
 This differs from the proposal, which kept the password out of Coolify. Vendure's bootstrap reads it from the config, and the image seeds itself on first start, so it must be there for that boot. Once the golden copy exists, the desk may replace the Coolify password with any non-default string; the database keeps the original. The username must never change.
+
+All demo secrets are ASCII. The scripts trim ASCII whitespace and count bytes, while the store's own checks trim Unicode whitespace and count characters. With ASCII secrets the two agree.
 
 **The cookie secret and database password** are Coolify secret variables.
 

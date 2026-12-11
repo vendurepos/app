@@ -32,7 +32,7 @@ guard_server() {
     esac
   done <<< "$databases"
   local tables
-  tables=$(psql -X -tA -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema')")
+  tables=$(psql -X -tA -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r','p') and n.nspname not in ('pg_catalog','information_schema') and n.nspname not like 'pg_toast%'")
   [[ $tables == 0 ]] || { echo "reset: $DEMO_HOST's postgres database holds tables; this is not the demo server" >&2; exit 2; }
   grep -Fxq "$GOLDEN_DB" <<< "$databases" || { echo 'reset: no golden copy' >&2; exit 2; }
 }

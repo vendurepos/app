@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 const allowed = 'postgres\nvendurepos_demo\nvendurepos_demo_golden';
 const listing = 'select datname from pg_database where not datistemplate';
-const tables = "select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema')";
+const tables = "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r','p') and n.nspname not in ('pg_catalog','information_schema') and n.nspname not like 'pg_toast%'";
 const drop = 'DROP DATABASE vendurepos_demo WITH (FORCE)';
 const restore = 'CREATE DATABASE vendurepos_demo TEMPLATE vendurepos_demo_golden';
 
@@ -18,7 +18,7 @@ function runReset(overrides: Record<string, string> = {}) {
     writeFileSync(join(dir, 'psql'), `#!/bin/sh
 printf '%s\\n' "$*" >> "$STUB_LOG"
 case "$*" in
-  *information_schema*) printf '%s\\n' "\${STUB_POSTGRES_TABLES:-0}" ;;
+  *pg_class*) printf '%s\\n' "\${STUB_POSTGRES_TABLES:-0}" ;;
   *pg_database*) printf '%s\\n' "$STUB_DATABASES" ;;
 esac
 `, { mode: 0o755 });
