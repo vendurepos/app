@@ -55,6 +55,8 @@ const SOURCES = {
   'vendurepos.receipt_templates.': './receipt-templates.ts',
   'vendurepos.printer_profiles.': './printer-profiles.ts',
   'vendurepos.receipt_printer.': './receipt-printer.ts',
+  'vendurepos.font_setting.': './font-setting.ts',
+  'vendurepos.icon_setting.': './icon-setting.ts',
 } as const;
 
 function escapeRegExp(text: string): string {

@@ -1,14 +1,20 @@
 import { useSyncExternalStore } from 'react';
 import { FONT_SETTINGS } from '@tallyui/theme';
 import { defaultStore, type KeyValueStore } from './session';
+import type { AppT } from './app-strings';
 
 export const FONT_KEY = 'vendurepos.ui.font';
 export type FontSetting = (typeof FONT_SETTINGS)[number];
-export const FONT_LABELS: Record<FontSetting, string> = {
-  auto: 'Match theme', system: 'System',
+/** Typeface names are proper nouns: they stay as written in every language. */
+const FONT_NAMES: Record<Exclude<FontSetting, 'auto' | 'system'>, string> = {
   instrument: 'DM Sans · Instrument Serif', grotesk: 'Space Grotesk',
   fraunces: 'DM Sans · Fraunces', manrope: 'Manrope',
 };
+export function fontLabel(font: FontSetting, t: AppT): string {
+  if (font === 'auto') return t('vendurepos.font_setting.match_theme');
+  if (font === 'system') return t('vendurepos.font_setting.system');
+  return FONT_NAMES[font];
+}
 const listeners = new Set<() => void>();
 
 export function loadFont(store: KeyValueStore = defaultStore()): FontSetting {

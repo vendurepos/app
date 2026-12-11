@@ -523,6 +523,9 @@ export const APP_EN = {
   'vendurepos.receipt_printer.sent_to': 'Sent to {name}.',
   'vendurepos.receipt_printer.failed': "Can't print on {name}. Check that it is on and on this network, then try again, or print with the dialog.",
   'vendurepos.receipt_printer.failed_after_close': "Can't print on {name}. Check that it is on and on this network, then reprint it from Orders.",
+  'vendurepos.font_setting.match_theme': 'Match theme',
+  'vendurepos.font_setting.system': 'System',
+  'vendurepos.icon_setting.match_theme': 'Match theme',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

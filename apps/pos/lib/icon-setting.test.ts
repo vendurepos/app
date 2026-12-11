@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ICON_SETTINGS } from '@tallyui/components';
-import { ICONS_KEY, loadIcons, saveIcons, subscribeIcons } from './icon-setting';
+import { englishT } from './__fixtures__/app-t-en';
+import { ICONS_KEY, iconLabel, loadIcons, saveIcons, subscribeIcons } from './icon-setting';
 import type { KeyValueStore } from './session';
 
 vi.mock('@tallyui/components', () => ({ ICON_SETTINGS: ['auto', 'tabler', 'hugeicons', 'phosphor'] }));
@@ -40,4 +41,10 @@ it('notifies on save and stops after unsubscribe', () => {
   unsubscribe();
   saveIcons('auto', store);
   expect(listener).toHaveBeenCalledTimes(1);
+});
+
+it('names each icon family as before', () => {
+  expect(Object.fromEntries(ICON_SETTINGS.map((icons) => [icons, iconLabel(icons, englishT)]))).toEqual({
+    auto: 'Match theme', tabler: 'Tabler', hugeicons: 'Hugeicons', phosphor: 'Phosphor',
+  });
 });

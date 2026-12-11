@@ -4609,6 +4609,9 @@ test('Settings › Theme sets the fonts from the bundled faces, and keeps the ch
   await expectSignedIn(page);
   await openSettings(page, 'theme');
   await expect(page.getByTestId('font-auto')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('font-auto')).toHaveText('Match theme');
+  await expect(page.getByTestId('font-system')).toHaveText('System');
+  await expect(page.getByTestId('font-instrument')).toHaveText('DM Sans · Instrument Serif');
   const expectedFaces = Object.entries(FONT_FACES).flatMap(([family, faces]) =>
     faces.map(({ weight, style }) => `${family}|${weight}|${style ?? 'normal'}`)).sort();
   await expect.poll(() => page.evaluate(() => {
@@ -4635,6 +4638,8 @@ test('Settings › Theme sets the icons, and keeps the choice after a reload', a
   await expectSignedIn(page);
   await openSettings(page, 'theme');
   await expect(page.getByTestId('icons-auto')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('icons-auto')).toHaveText('Match theme');
+  await expect(page.getByTestId('icons-hugeicons')).toHaveText('Hugeicons');
   const svgOf = (id: string) => page.getByTestId(id).locator('svg').first().evaluate(svg => svg.outerHTML);
   const shellSvg = () => svgOf('settings-open');
   const before = await shellSvg();

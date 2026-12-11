@@ -7,8 +7,8 @@ import {
 } from '@tallyui/components';
 import { UI_SCALES, UI_THEMES } from '@tallyui/pos';
 import { ALL_FONT_FAMILIES, loadAppFonts } from './app-fonts';
-import { FONT_LABELS, loadFont, saveFont } from './font-setting';
-import { ICON_LABELS, loadIcons, saveIcons } from './icon-setting';
+import { fontLabel, loadFont, saveFont } from './font-setting';
+import { iconLabel, loadIcons, saveIcons } from './icon-setting';
 import { loadScale, saveScale } from './scale-setting';
 import { applyTheme, loadTheme, saveTheme } from './theme-setting';
 import { useAppT } from './use-app-t';
@@ -64,7 +64,7 @@ export function ThemeSettings(): JSX.Element {
             }}>
             {FONT_SETTINGS.map((id) => (
               <ToggleGroupItem key={id} value={id} testID={`font-${id}`} className={id === font ? 'bg-secondary' : undefined}>
-                <Text style={id === 'auto' ? undefined : fontFamilyStyle(TYPE_SETS[id].body, Platform.OS === 'web')}>{FONT_LABELS[id]}</Text>
+                <Text style={id === 'auto' ? undefined : fontFamilyStyle(TYPE_SETS[id].body, Platform.OS === 'web')}>{fontLabel(id, t)}</Text>
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
@@ -78,7 +78,7 @@ export function ThemeSettings(): JSX.Element {
             }}>
             {ICON_SETTINGS.map((id) => (
               <ToggleGroupItem key={id} value={id} testID={`icons-${id}`} className={`h-auto py-1${id === icons ? ' bg-secondary' : ''}`}>
-                <Text>{ICON_LABELS[id]}</Text>
+                <Text>{iconLabel(id, t)}</Text>
                 <IconSetProvider set={ICON_SETS[resolveIconSet(id)]}>
                   <View testID={`icons-${id}-samples`} className="flex-row gap-2">
                     <ShoppingCartIcon size={16} className="text-foreground" />
