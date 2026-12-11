@@ -29,7 +29,7 @@ case "$*" in
 esac
 `, { mode: 0o755 });
     writeFileSync(join(dir, 'pg_isready'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    writeFileSync(join(dir, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    writeFileSync(join(dir, 'sleep'), `#!/bin/sh\nprintf 'sleep %s\\n' "$*" >> "$STUB_LOG"\nexit "\${STUB_SLEEP_STATUS:-0}"\n`, { mode: 0o755 });
     // The function shadows the builtin; the PATH stub catches /usr/bin/env kill.
     // Neither covers command -p kill or /bin/kill, so reset.sh must call plain kill.
     writeFileSync(join(dir, 'kill'), `#!/bin/sh\nprintf 'kill %s\\n' "$*" >> "$STUB_LOG"\n`, { mode: 0o755 });
@@ -113,17 +113,25 @@ describe('hosted demo reset', () => {
   it('retries a failed restore once and succeeds', () => {
     const result = runReset({ STUB_CREATE_FAILS: '1' });
     expect(result.status).toBe(0);
-    const psql = result.calls.filter(call => !call.startsWith('kill '));
+    expect(result.calls.filter(call => call.startsWith('sleep '))).toEqual(['sleep 2']);
+    const psql = result.calls.filter(call => !call.startsWith('kill ') && !call.startsWith('sleep '));
     expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore, restore]);
   });
 
-  it('restarts on an empty database when the restore fails twice', () => {
+  it('retries the restore even when the pause is interrupted', () => {
+    const result = runReset({ STUB_CREATE_FAILS: '1', STUB_SLEEP_STATUS: '130' });
+    expect(result.status).toBe(0);
+    const psql = result.calls.filter(call => !call.startsWith('kill ') && !call.startsWith('sleep '));
+    expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore, restore]);
+  });
+
+  it('restarts with the demo missing when the restore fails twice', () => {
     const result = runReset({ STUB_CREATE_FAILS: '2', DEMO_RESET_NO_RESTART: '' });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('could not restore vendurepos_demo from vendurepos_demo_golden');
-    const psql = result.calls.filter(call => !call.startsWith('kill '));
+    const psql = result.calls.filter(call => !call.startsWith('kill ') && !call.startsWith('sleep '));
     expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore, restore]);
-    expect(result.calls).toEqual([...psql, 'kill -TERM 1']);
+    expect(result.calls).toEqual([...psql.slice(0, 4), 'sleep 2', psql[4], 'kill -TERM 1']);
   });
 
   it('does not restart on a double failure when restarts are off', () => {
@@ -135,7 +143,7 @@ describe('hosted demo reset', () => {
   it('restarts once after a successful restore', () => {
     const result = runReset({ DEMO_RESET_NO_RESTART: '' });
     expect(result.status).toBe(0);
-    const psql = result.calls.filter(call => !call.startsWith('kill '));
+    const psql = result.calls.filter(call => !call.startsWith('kill ') && !call.startsWith('sleep '));
     expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore]);
     expect(result.calls).toEqual([...psql, 'kill -TERM 1']);
   });
@@ -143,7 +151,7 @@ describe('hosted demo reset', () => {
   it('does not restore or restart when the drop fails', () => {
     const result = runReset({ STUB_DROP_FAILS: '1', DEMO_RESET_NO_RESTART: '' });
     expect(result.status).toBe(1);
-    const psql = result.calls.filter(call => !call.startsWith('kill '));
+    const psql = result.calls.filter(call => !call.startsWith('kill ') && !call.startsWith('sleep '));
     expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop]);
     expect(result.calls).toEqual(psql);
   });
