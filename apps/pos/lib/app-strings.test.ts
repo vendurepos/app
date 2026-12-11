@@ -44,6 +44,8 @@ const SOURCES = {
   'vendurepos.stock_status.': './product-rows.ts',
   'vendurepos.cart.': './sale-cart.tsx',
   'vendurepos.sale_customer.': './sale-customer.tsx',
+  'vendurepos.reports.': './reports-panel.tsx',
+  'vendurepos.reports_drawer.': './reports-drawer-card.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -174,4 +176,11 @@ it("the cart's placeholder strings read their English", () => {
   expect(englishT('vendurepos.cart.remove_charge', { name: 'Courier' })).toBe('Remove Courier');
   expect(englishT('vendurepos.cart.line_discount', { name: 'Blue mug' })).toBe('Discount on Blue mug');
   expect(englishT('vendurepos.cart.tax_incl', { name: 'Standard VAT' })).toBe('incl. Standard VAT');
+});
+
+it("the Reports drawer card's placeholder strings read their English", () => {
+  expect(englishT('vendurepos.reports_drawer.status', { since: '09:30', cashier: 'Sam' })).toBe('Register · Open since 09:30 · Sam');
+  expect(englishT('vendurepos.reports_drawer.float', { amount: '€100.00' })).toBe('Opening float €100.00');
+  expect(englishT('vendurepos.reports_drawer.cash_sales', { sales: 2, amount: '€9.52' })).toBe('Cash sales · 2 €9.52');
+  expect(englishT('vendurepos.reports_drawer.expected', { amount: '€109.52' })).toBe('Expected in drawer €109.52');
 });
