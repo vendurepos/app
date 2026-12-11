@@ -68,6 +68,8 @@ const SOURCES = {
   'vendurepos.sales_summary.': './sales-summary-lines.ts',
   'vendurepos.store_sales.': './store-sales.ts',
   'vendurepos.till_reports.': './till-reports.ts',
+  'vendurepos.handover_slip.': './handover-slip.ts',
+  'vendurepos.hand_over.': './hand-over.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
