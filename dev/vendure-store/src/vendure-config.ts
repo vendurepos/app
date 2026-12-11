@@ -11,6 +11,7 @@ import { DashboardPlugin } from '@vendure/dashboard/plugin';
 import { TallyPosPlugin } from '@vendurepos/plugin';
 import path from 'path';
 import {
+  API_DEBUG,
   COOKIE_SECRET,
   CORS_ORIGINS,
   DB_HOST,
@@ -32,8 +33,8 @@ export const config: VendureConfig = {
     adminApiPath: 'admin-api',
     shopApiPath: 'shop-api',
     cors: { origin: CORS_ORIGINS, credentials: true },
-    adminApiDebug: true,
-    shopApiDebug: true,
+    adminApiDebug: API_DEBUG,
+    shopApiDebug: API_DEBUG,
   },
   authOptions: {
     tokenMethod: ['bearer', 'cookie', 'api-key'],
