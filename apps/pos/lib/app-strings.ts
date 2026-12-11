@@ -557,6 +557,10 @@ export const APP_EN = {
   'vendurepos.order_detail.refund_in_progress': 'In progress',
   'vendurepos.order_detail.refunded': 'Refunded {amount} · {state}',
   'vendurepos.order_detail.tracking': 'Tracking {code}',
+  'vendurepos.order_notes.note': 'Note',
+  'vendurepos.order_notes.staff_note': 'Staff note',
+  'vendurepos.tender.cash': 'Cash',
+  'vendurepos.tender.card': 'Card',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

@@ -110,7 +110,8 @@ import { useCardReaderConnection } from '../lib/card-readers';
 import { useWedgeScanner } from '../lib/use-wedge-scanner';
 import { createScanDedupe } from '../lib/device-scanner';
 import { useDeviceScans } from '../lib/use-device-scans';
-import { tenderName, unsyncedNote, zReportLines } from '../lib/z-report';
+import { tenderLabel } from '../lib/tender-label';
+import { unsyncedNote, zReportLines } from '../lib/z-report';
 
 // Stamped on each closure; the plugin needs a non-empty softwareVersion.
 const APP_VERSION = Constants.expoConfig?.version ?? 'unknown';
@@ -650,6 +651,7 @@ function Sale({
   liveSale: LiveSaleRef;
 }) {
   const t = useAppT();
+  const methodTitle = useCallback((method: string) => tenderLabel(method, t), [t]);
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
   const [shownCount, setShownCount] = useState<number | null>(null);
   const { tableColumns, ...catalogueView } = useCatalogueView(settingsOpen);
@@ -678,7 +680,7 @@ function Sale({
   });
   usePublishLiveSale(liveSale, sale);
   // The store name only: a display never shows the cashier or the register (Front desk ruling 4, 2026-11-18).
-  useSaleDisplay(customerDisplay, { order: sale.order, stage: sale.stage }, { receipt: { storeName: storeLabel(session), paymentMethods: tenderMethods }, methodTitle: tenderName, declinedMessage: 'Payment declined' });
+  useSaleDisplay(customerDisplay, { order: sale.order, stage: sale.stage }, { receipt: { storeName: storeLabel(session), paymentMethods: tenderMethods }, methodTitle, declinedMessage: 'Payment declined' });
   useDefaultCustomer(sale, session);
   const taxZone = useTaxZone(session);
   const prefill = useSaleAddressPrefill(sale, session, taxZone, capabilities?.orderCreate);

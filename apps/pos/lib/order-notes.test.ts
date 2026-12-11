@@ -1,12 +1,22 @@
 import type { SyncContext } from '@tallyui/core';
 import { afterEach, expect, it, vi } from 'vitest';
-import { listOrderNotes, ORDER_NOTES_QUERY, ORDER_NOTE_OPTIONS, toOrderNotes } from './order-notes';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
+import { listOrderNotes, noteLabel, ORDER_NOTES_QUERY, ORDER_NOTE_OPTIONS, toOrderNotes } from './order-notes';
 
 const context: SyncContext = {
   connectorId: 'vendure', baseUrl: 'https://shop.example.com',
   headers: { Authorization: 'Bearer test-token' }, signal: new AbortController().signal,
 };
 afterEach(() => vi.unstubAllGlobals());
+
+it('labels a public note and a staff note from the catalogue', () => {
+  const keyT = ((key: string) => key) as AppT;
+  expect(noteLabel(false, keyT)).toBe('vendurepos.order_notes.note');
+  expect(noteLabel(true, keyT)).toBe('vendurepos.order_notes.staff_note');
+  expect(noteLabel(false, englishT)).toBe('Note');
+  expect(noteLabel(true, englishT)).toBe('Staff note');
+});
 
 it('toOrderNotes keeps order, maps public and staff notes, trims text and drops missing, non-string or blank notes', () => {
   expect(toOrderNotes([

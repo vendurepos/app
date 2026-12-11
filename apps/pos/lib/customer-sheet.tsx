@@ -10,7 +10,7 @@ import { useCustomerFields } from './customer-fields';
 import { addressEditorChange, CUSTOMER_ADDRESS_REMOVE_UNSAVED_TEXT, removableAddresses, removeConfirmText, removeCustomerAddress, savedAddressName, savedAddressRole, useSavedAddresses } from './customer-address-remove';
 import { addCustomerNote, useCustomerNotes } from './customer-notes';
 import { useCustomerOrders } from './customer-orders';
-import { STAFF_NOTE_LABEL } from './order-notes';
+import { noteLabel } from './order-notes';
 import { sessionContext, type Session } from './session';
 import { useAppT } from './use-app-t';
 
@@ -150,7 +150,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
         </HStack>)}
       </VStack>}
       {row !== null && <VStack testID="customer-sheet-notes" className="gap-1 px-4">
-        {notes.map(item => <Text key={item.id} testID={`customer-sheet-note-${item.id}`} className="text-sm">{`${STAFF_NOTE_LABEL}: ${item.text}`}</Text>)}
+        {notes.map(item => <Text key={item.id} testID={`customer-sheet-note-${item.id}`} className="text-sm">{`${noteLabel(true, t)}: ${item.text}`}</Text>)}
         <HStack space="sm" className="items-center">
           <TextInput testID="customer-sheet-note-input" accessibilityLabel={t('vendurepos.customer_sheet.note_label')} placeholder={t('vendurepos.customer_sheet.note_placeholder')} value={note}
             onChangeText={text => { setNote(text); setNoteError(null); }} className="flex-1 rounded-md border border-input px-3 py-2 text-sm" />
