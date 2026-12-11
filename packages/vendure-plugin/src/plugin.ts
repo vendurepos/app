@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { OnApplicationBootstrap } from '@nestjs/common';
 import {
   defaultFulfillmentProcess, defaultRefundProcess,
+  SettingsStoreScopes,
   Channel, Customer, Logger, PluginCommonModule, ProcessContext, RequestContextService, TransactionalConnection, VendurePlugin,
 } from '@vendure/core';
 import type { Middleware } from '@vendure/core';
@@ -45,6 +46,7 @@ import { ReceiptEmailLimits } from './service/receipt-email-limits.service';
 import { RegisterApprovalService } from './service/register-approval.service';
 import { RegisterService, TALLY_PLUGIN_OPTIONS } from './service/register.service';
 import { RefundService } from './service/refund.service';
+import { STORE_EPOCH_FIELD, STORE_EPOCH_NAMESPACE, StoreEpochService } from './service/store-epoch.service';
 import { ReportService } from './service/report.service';
 import { StoreSetupService } from './service/store-setup.service';
 import { TallyTerminalService } from './service/terminal.service';
@@ -122,7 +124,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   controllers: [TallyInfoController, TallyCommandsController, TallyRegistersController, TallyReportsController, TallyDisplaysController, TallyReceiptEmailController,
     TallyStockEditController, TallyProductEditController, TallyCouponsController, TallyTerminalController],
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
-    PendingRefundReconciler,
+    PendingRefundReconciler, StoreEpochService,
     CouponPricingService, TallyTerminalService, ProductEditService,
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },
@@ -140,6 +142,11 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
     }
     const byName = (a: { name: string }, b: { name: string }) => a.name === b.name;
     const byCode = (a: { code: string }, b: { code: string }) => a.code === b.code;
+    config.settingsStoreFields = {
+      ...config.settingsStoreFields,
+      [STORE_EPOCH_NAMESPACE]: withMissing(config.settingsStoreFields?.[STORE_EPOCH_NAMESPACE] ?? [],
+        [{ name: STORE_EPOCH_FIELD, scope: SettingsStoreScopes.global, readonly: true }], byName),
+    };
     config.customFields.Order = withMissing(config.customFields.Order, orderCustomFields, byName);
     config.customFields.OrderLine = withMissing(config.customFields.OrderLine, orderLineCustomFields, byName);
     config.schedulerOptions.tasks = withMissing(config.schedulerOptions.tasks ?? [], [tallyReconcilePendingRefundsTask], (a, b) => a.id === b.id);

@@ -395,6 +395,12 @@ Version 4 is version 3 with one addition: `register.closure.submit` may carry `o
 - The closure row stores the three figures as sent, or `null` for each one the till left out. The plugin does not check them against the session's `countedFloatMinor` or against each other, and they change no expected figure, variance or approval.
 - The register read does not return them yet.
 
+### Store epoch: GET /tally/v1/info storeEpoch
+
+`storeEpoch` is a UUID shared by all tills for this store. Vendure keeps it under the settings store key `tallyPos.storeEpoch`.
+A database restore script should delete that row right after the restore. The next `/tally/v1/info` read mints a new epoch.
+At sign-in, a till that previously saw this store under a different epoch clears that store's local data.
+
 ### Register read: GET /tally/v1/registers/:id
 
 A till or back office reads one register of the active channel, to show or reprint past Z reports from the server. The route needs the same permission as the command route (`TallyPosSell` or `CreateOrder`) and writes nothing.

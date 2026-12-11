@@ -15,8 +15,11 @@ import { taxRoundingFor } from '../service/tax-rounding';
 import type { TaxRounding } from '../service/tax-rounding';
 import { shippingOutside, taxesByAddress, taxZoneStrategyKind, type TaxZoneStrategyKind } from '../service/tax-zone-info';
 import { sessionChannelPermissions } from '../service/session-permissions';
+import { StoreEpochService } from '../service/store-epoch.service';
 
 export type TallyInfo = { contracts: { 'order.create': number[]; register: number[]; 'order.refund': number[] }; taxRounding: TaxRounding;
+  /** #836: changes when the store's database is replaced, e.g. the demo reset; a till that saw another epoch for this store clears its local data. */
+  storeEpoch: string;
   /** 5.2a: whether the tax zone can follow the order's address, and the channel's default tax zone's country codes.
    * `strategy` names the configured strategy, and `shippingOutside` (stock address strategy only) lists the zone member codes (countries, and any province codes) that, as a shipping country code, move a sale out of the till's zone; a shipping country not listed stays in it. */
   taxZone: { byAddress: boolean; countries: string[]; strategy: TaxZoneStrategyKind; shippingOutside?: string[] };
@@ -48,6 +51,7 @@ export class TallyInfoController {
     @Inject(TALLY_RECEIPT_EMAIL) private readonly receiptEmail: ReceiptEmailCaps, // 12.1a: init({ receiptEmail })
     @Inject(TALLY_PLUGIN_OPTIONS) private readonly options: RegisterApprovalOptions,
     private readonly paymentMethods: PaymentMethodsService, private readonly zones: ZoneService,
+    private readonly storeEpoch: StoreEpochService,
   ) {
     const { taxOptions, entityOptions } = configService;
     this.taxRounding = taxRoundingFor({
@@ -67,6 +71,7 @@ export class TallyInfoController {
     const taxExempt = TAX_EXEMPT_SUPPORT.taxExempt && !ctx.channel.pricesIncludeTax && ctx.userHasPermissions([tallyPosTaxExempt.Permission]);
     const info: TallyInfo = { contracts: { 'order.create': [...ADVERTISED_ORDER_CREATE_VERSIONS], register: [...REGISTER_VERSIONS],
       'order.refund': [...ORDER_REFUND_VERSIONS] }, taxRounding: this.taxRounding,
+      storeEpoch: await this.storeEpoch.current(ctx),
       taxZone: { byAddress: this.taxByAddress, countries: this.zoneCountries(ctx, zones), strategy: this.strategyKind,
         ...(this.strategyKind === 'address' ? { shippingOutside: await shippingOutside(ctx, this.strategy, zones, ctx.channel) } : {}) },
       maxShippingLines: MAX_SHIPPING_LINES, // ADR 0005 ruling (b): one shipping charge per order.
