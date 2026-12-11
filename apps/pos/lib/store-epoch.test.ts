@@ -136,6 +136,36 @@ it('waits while a refund is in flight', async () => {
   expect(kv.getItem(storeEpochKey(session))).toBe('old');
 });
 
+it.each([
+  ['holds a captured payment', JSON.stringify({ payments: [{ method: 'cash', amountMinor: 500, status: 'captured' }] })],
+  ['holds a payment in motion', JSON.stringify({ payments: [{ method: 'card', amountMinor: 500, status: 'authorized' }] })],
+  ['cannot be read', '{not json'],
+])('waits while a parked sale %s', async (_, data) => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  await store.orders.database.collections.order_drafts.insert({ id: 'draft-1', data });
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+  const again = await open();
+  expect((await again.orders.database.collections.order_drafts.findOne('draft-1').exec())?.get('data')).toBe(data);
+  await again.close();
+});
+
+it('clears parked sales that hold no payment', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  const drafts = store.orders.database.collections.order_drafts;
+  await drafts.insert({ id: 'empty', data: JSON.stringify({ payments: [] }) });
+  await drafts.insert({ id: 'locked', data: JSON.stringify({ payments: [{ method: 'card', amountMinor: 500, status: 'captured', locked: true }] }) });
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(kv.getItem(storeEpochKey(session))).toBe('new');
+  const again = await open();
+  expect(await again.orders.database.collections.order_drafts.find().exec()).toEqual([]);
+  await again.close();
+});
+
 it("clears this store's data and records the new epoch when nothing is unsent", async () => {
   kv.setItem(storeEpochKey(session), 'old');
   const scope = `${session.url}|${session.channelToken}`;

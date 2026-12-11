@@ -34,8 +34,8 @@ it('signs in with no notice when the epoch is unchanged', async () => {
 
 it('signs in with the waiting notice and its count', async () => {
   for (const [unsent, notice] of [
-    [1, 'The store changed since this till last signed in. 1 record on this till is still waiting to send; the till refreshes at the first sign-in after it is sent.'],
-    [3, 'The store changed since this till last signed in. 3 records on this till are still waiting to send; the till refreshes at the first sign-in after they are sent.'],
+    [1, 'The store changed since this till last signed in. 1 record on this till is still waiting to send or parked with a payment; the till refreshes at the first sign-in after it is settled.'],
+    [3, 'The store changed since this till last signed in. 3 records on this till are still waiting to send or parked with a payment; the till refreshes at the first sign-in after they are settled.'],
   ] as const) {
     vi.mocked(settleStoreEpoch).mockResolvedValueOnce({ kind: 'waiting', unsent });
     expect(await settleSignIn(signedIn, englishT, { platform, kv })).toEqual({ ok: true, notice });
@@ -67,7 +67,7 @@ it('refuses SignInAgain when the epoch changed, and logs the new token out', () 
   const device: Session = { ...session, kind: 'api-key', apiKey: 'device-key' };
   const key = storeEpochKey(device);
   kv.setItem(key, 'previous');
-  expect(signInAgainRefusal({ ...signedIn, session: device }, englishT, kv)).toBe('The store changed since this till signed in. Sign out, then sign in again; anything waiting to send stays on this till.');
+  expect(signInAgainRefusal({ ...signedIn, session: device }, englishT, kv)).toBe('The store changed since this till signed in. Sign out, then sign in again; anything waiting to send or parked with a payment stays on this till.');
   expect(logout).toHaveBeenCalledWith(device);
   expect(kv.getItem(key)).toBe('previous');
 });

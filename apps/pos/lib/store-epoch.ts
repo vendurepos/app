@@ -4,6 +4,7 @@ import { appStorage } from './app-storage';
 import { databaseName } from './catalogue';
 import { displayStoreId } from './customer-display';
 import { DEFAULT_CUSTOMER_KEY } from './default-customer';
+import { draftHoldsMoney } from './discard-parked';
 import { openOrderStore, ordersDatabaseName, removeOrderStore, type OrderStore } from './orders-db';
 import { loadSearchFields } from './search-fields';
 import { defaultStore, type KeyValueStore, type Session } from './session';
@@ -34,16 +35,17 @@ export function storeEpochChanged(store: OrderStore, served: string | undefined,
   return stored !== null && stored !== served;
 }
 
-/** Counts sales, register commands and refunds whose money has not settled yet. */
+/** Counts unsettled sales, register commands and refunds, and parked sales holding a payment or unreadable. */
 export async function countUnsent(store: OrderStore, platform: string): Promise<number> {
   const { orders, close } = await openOrderStore(ordersDatabaseName(store), platform);
   try {
-    const { register_commands, pos_refunds } = orders.database.collections;
+    const { register_commands, pos_refunds, order_drafts: drafts } = orders.database.collections;
     const sales = await countFresh(orders, { syncStatus: 'pending' });
     const commands = await countFresh(register_commands, { syncStatus: 'pending' });
     // Use a find because no refund index answers this count.
     const refunds = await readFresh(pos_refunds, { selector: { status: 'pending' } }).then((found) => found.length);
-    return sales + commands + refunds;
+    const parked = (await readFresh<{ data: string }>(drafts, { selector: {} })).filter((draft) => draftHoldsMoney(draft.data)).length;
+    return sales + commands + refunds + parked;
   } finally {
     await close();
   }

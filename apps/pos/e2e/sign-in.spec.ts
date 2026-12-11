@@ -1873,7 +1873,7 @@ test('with a sale waiting to send, a changed epoch signs in with the count and k
   setEpoch('e2e-epoch-2');
   await signInAfterSignOut(page);
   const notice = page.getByTestId('store-epoch-notice');
-  await expect(notice).toHaveText('The store changed since this till last signed in. 1 record on this till is still waiting to send; the till refreshes at the first sign-in after it is sent.');
+  await expect(notice).toHaveText('The store changed since this till last signed in. 1 record on this till is still waiting to send or parked with a payment; the till refreshes at the first sign-in after it is settled.');
   await expect(syncStatus).toContainText('1 sale waiting to sync');
   const panel = page.getByTestId('orders-panel');
   const rows = panel.getByTestId(/^order-row-/);
@@ -1922,7 +1922,7 @@ test('signing in again in place on a changed store epoch is refused; signing out
   setEpoch('e2e-epoch-2');
   await page.getByTestId('sign-in-again-password').fill(PASSWORD);
   await page.getByTestId('sign-in-again-submit').click();
-  await expect(page.getByTestId('sign-in-again-error')).toHaveText('The store changed since this till signed in. Sign out, then sign in again; anything waiting to send stays on this till.');
+  await expect(page.getByTestId('sign-in-again-error')).toHaveText('The store changed since this till signed in. Sign out, then sign in again; anything waiting to send or parked with a payment stays on this till.');
   await expect(signInAgain).toBeVisible();
   await page.getByTestId('register-bar-cashier').click();
   await page.getByTestId('sign-out').click();

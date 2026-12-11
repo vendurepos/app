@@ -16,6 +16,12 @@ function draftPayments(data: unknown): HeldLeg[] | null {
   return payments as HeldLeg[];
 }
 
+/** The till must keep any parked sale the cashier may not discard. */
+export function draftHoldsMoney(data: unknown): boolean {
+  const payments = draftPayments(data);
+  return payments === null || holdsPayment(payments);
+}
+
 /**
  * Removes a parked sale, unless it holds a payment: the register's Z counts a parked sale's payment through its draft,
  * so removing the draft would take money already taken off the Z. A reopened sale's locked store legs don't stop it, as
