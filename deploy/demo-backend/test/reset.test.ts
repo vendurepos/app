@@ -42,7 +42,7 @@ esac
       env: {
         BASH_ENV: bashEnv,
         PATH: `${dir}:${process.env.PATH}`, STUB_LOG: log, STUB_DATABASES: allowed,
-        VENDURE_DB_NAME: 'vendurepos_demo', VENDURE_DB_HOST: 'vpdemo-postgres', VENDURE_DB_PORT: '5432',
+        VENDURE_DB_NAME: 'vendurepos_demo', VENDURE_DB_HOST: 'jo4egtgpi9ee9bp3eradpr9t', VENDURE_DB_PORT: '5432',
         VENDURE_DB_USERNAME: 'vendure', VENDURE_DB_PASSWORD: 'stub', DEMO_RESET_NO_RESTART: '1', ...overrides,
       },
     });
@@ -71,7 +71,7 @@ describe('hosted demo reset', () => {
   it('lists but never changes a server holding a foreign database', () => {
     const result = runReset({ STUB_DATABASES: `${allowed}\nwcpos` });
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain('vpdemo-postgres holds wcpos; this is not the demo server');
+    expect(result.stderr).toContain('jo4egtgpi9ee9bp3eradpr9t holds wcpos; this is not the demo server');
     expect(result.calls).toEqual([expect.stringContaining(listing)]);
     expect(result.calls[0]).not.toMatch(/DROP|CREATE/i);
   });
@@ -87,7 +87,7 @@ describe('hosted demo reset', () => {
   it('refuses to change a server with tables in postgres', () => {
     const result = runReset({ STUB_POSTGRES_TABLES: '3' });
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain("reset: vpdemo-postgres's postgres database holds tables; this is not the demo server");
+    expect(result.stderr).toContain("reset: jo4egtgpi9ee9bp3eradpr9t's postgres database holds tables; this is not the demo server");
     expect(result.calls.join('\n')).not.toMatch(/DROP|CREATE/i);
   });
 

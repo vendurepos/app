@@ -4,8 +4,8 @@ set -euo pipefail
 readonly DEMO_DB=vendurepos_demo
 # The pristine copy against which reset order counts are checked.
 readonly GOLDEN_DB=vendurepos_demo_golden
-# The demo Postgres's hostname on the Coolify network; the desk changes this line if Coolify names it differently.
-readonly DEMO_HOST=vpdemo-postgres
+# Coolify's hostname for the vpdemo-postgres resource (its uuid; ADR 0013). Recreating that resource changes it.
+readonly DEMO_HOST=jo4egtgpi9ee9bp3eradpr9t
 # The only other non-template database allowed on this server.
 readonly ADMIN_DB=postgres
 
