@@ -526,6 +526,15 @@ export const APP_EN = {
   'vendurepos.font_setting.match_theme': 'Match theme',
   'vendurepos.font_setting.system': 'System',
   'vendurepos.icon_setting.match_theme': 'Match theme',
+  'vendurepos.order_history.forbidden': "This till can't read the store's orders: its role lacks the Read order permission. Ask the store's admin to add it.",
+  'vendurepos.order_history.failed': "Can't load the store's orders.",
+  'vendurepos.order_detail.not_synced': "This sale hasn't reached the store yet. You can open it here once it has synced.",
+  'vendurepos.order_detail.gone': "This order isn't in the store any more.",
+  'vendurepos.order_detail.failed': "Can't load this order.",
+  'vendurepos.order_detail.guest': 'Guest',
+  'vendurepos.order_detail.today': 'Today',
+  'vendurepos.order_detail.yesterday': 'Yesterday',
+  'vendurepos.order_sheet.loading': 'Loading the order…',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

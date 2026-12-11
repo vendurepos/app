@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import { ConnectorUnauthorizedError } from '@tallyui/core';
 import type { VendureOrderSummary } from '@tallyui/connector-vendure';
-import { ORDER_HISTORY_FAILED_TEXT, ORDER_HISTORY_FORBIDDEN_TEXT, orderHistoryNotice, orderStateLabel, toOrderHistoryRow } from './order-history';
+import { englishT } from './__fixtures__/app-t-en';
+import { orderHistoryNotice, orderStateLabel, toOrderHistoryRow } from './order-history';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 
 it('labels Vendure order states as words', () => {
@@ -33,15 +34,15 @@ it('maps a POS sale and an admin order to history rows', () => {
 });
 
 it('reports missing Read order permission without a retry', () => {
-  expect(orderHistoryNotice(new ConnectorUnauthorizedError('x', 403)))
-    .toEqual({ text: ORDER_HISTORY_FORBIDDEN_TEXT, retry: false });
+  expect(orderHistoryNotice(new ConnectorUnauthorizedError('x', 403), englishT))
+    .toEqual({ text: "This till can't read the store's orders: its role lacks the Read order permission. Ask the store's admin to add it.", retry: false });
 });
 
 it('reports an ended session without a retry', () => {
-  expect(orderHistoryNotice(new ConnectorUnauthorizedError('x', 401)))
+  expect(orderHistoryNotice(new ConnectorUnauthorizedError('x', 401), englishT))
     .toEqual({ text: SESSION_ENDED_TEXT, retry: false });
 });
 
 it('offers a retry for other history failures', () => {
-  expect(orderHistoryNotice(new Error('boom'))).toEqual({ text: ORDER_HISTORY_FAILED_TEXT, retry: true });
+  expect(orderHistoryNotice(new Error('boom'), englishT)).toEqual({ text: "Can't load the store's orders.", retry: true });
 });

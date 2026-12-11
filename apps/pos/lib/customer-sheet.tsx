@@ -40,7 +40,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const { notes, reload } = useCustomerNotes(session, open && row ? row.id : null);
   const account = useCustomerAccount(session, open && row ? row.id : null);
   const fields = useCustomerFields(session, open && row ? row.id : null);
-  const orders = useCustomerOrders(session, open && row ? row.id : null);
+  const orders = useCustomerOrders(session, open && row ? row.id : null, t);
   const [addressVersion, setAddressVersion] = useState(0);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);

@@ -342,7 +342,7 @@ it('seeds three historic server orders without changing the till stock baseline'
 
 it('lists the seeded orders newest first through the real connector, then a sale, and the seeds again after Reset demo', async () => {
   const session = await signedIn();
-  const seeded = await loadOrderHistory(session);
+  const seeded = await loadOrderHistory(session, englishT);
   expect(seeded).toHaveProperty('orders');
   if (!('orders' in seeded)) throw new Error(seeded.notice.text);
   expect(seeded.orders.map(order => order.id)).toEqual(['3', '2', '1']);
@@ -357,7 +357,7 @@ it('lists the seeded orders newest first through the real connector, then a sale
   expect(limited.totalItems).toBe(3);
   expect((await send(session, ORDER))[0].status).toBe('applied');
   expect(seeded.orders[0].totalWithTax).toBe(JSON.parse(values.get(DEMO_STORAGE_KEY)!).orders[2].totalMinor);
-  const sold = await loadOrderHistory(session);
+  const sold = await loadOrderHistory(session, englishT);
   expect(sold).toHaveProperty('orders');
   if (!('orders' in sold)) throw new Error(sold.notice.text);
   expect(sold.orders[0]).toMatchObject({
@@ -365,7 +365,7 @@ it('lists the seeded orders newest first through the real connector, then a sale
     customFields: { tallyClientOrderId: 'order' },
   });
   installed.reset();
-  expect(await loadOrderHistory(session)).toEqual(seeded);
+  expect(await loadOrderHistory(session, englishT)).toEqual(seeded);
   expect(original).not.toHaveBeenCalled();
 });
 
@@ -931,7 +931,7 @@ it('refunds an uneven line a unit at a time in shares that add up to the line to
 
 it('lists full order details newest first through the real connector', async () => {
   const session = await signedIn();
-  const result = await loadOrderPage(session, { search: '', filters: {} }, 'UTC', 0);
+  const result = await loadOrderPage(session, { search: '', filters: {} }, 'UTC', 0, englishT);
   expect('orders' in result).toBe(true);
   if (!('orders' in result)) throw new Error(result.notice.text);
   expect(result.orders.map(order => order.id)).toEqual(['3', '2', '1']);
@@ -941,7 +941,7 @@ it('lists full order details newest first through the real connector', async () 
 
 it('seeds every till order with the demo cashier; the storefront order has none', async () => {
   const session = await signedIn();
-  const result = await loadOrderPage(session, { search: '', filters: {} }, 'UTC', 0);
+  const result = await loadOrderPage(session, { search: '', filters: {} }, 'UTC', 0, englishT);
   expect('orders' in result).toBe(true);
   if (!('orders' in result)) throw new Error(result.notice.text);
   for (const order of result.orders) {
@@ -979,7 +979,7 @@ it('lists, searches and pages the store\'s customers through the demo', async ()
 });
 
 it.each([['demo-000002', ['2']], ['LOVELACE', ['3']], ['zzz', []]] as const)('searches order codes and customer names: %s', async (search, ids) => {
-  const result = await loadOrderPage(await signedIn(), { search, filters: {} }, 'UTC', 0);
+  const result = await loadOrderPage(await signedIn(), { search, filters: {} }, 'UTC', 0, englishT);
   expect('orders' in result).toBe(true);
   if (!('orders' in result)) throw new Error(result.notice.text);
   expect(result.orders.map(order => order.id)).toEqual(ids);
@@ -987,14 +987,14 @@ it.each([['demo-000002', ['2']], ['LOVELACE', ['3']], ['zzz', []]] as const)('se
 });
 
 it.each([['PaymentSettled', 2], ['Shipped', 1], ['Cancelled', 0]] as const)('filters orders by status: %s', async (status, count) => {
-  const result = await loadOrderPage(await signedIn(), { search: '', filters: { status } }, 'UTC', 0);
+  const result = await loadOrderPage(await signedIn(), { search: '', filters: { status } }, 'UTC', 0, englishT);
   expect(result).toMatchObject({ orders: expect.any(Array), totalItems: count });
   if (!('orders' in result)) throw new Error(result.notice.text);
   expect(result.orders).toHaveLength(count);
 });
 
 it.each([['c1', ['3']], ['c999', []]] as const)('lists orders for customer: %s', async (customerId, ids) => {
-  const result = await loadOrderPage(await signedIn(), { search: '', filters: { customerId } }, 'UTC', 0);
+  const result = await loadOrderPage(await signedIn(), { search: '', filters: { customerId } }, 'UTC', 0, englishT);
   expect('orders' in result).toBe(true);
   if (!('orders' in result)) throw new Error(result.notice.text);
   expect(result.orders.map(order => order.id)).toEqual(ids);
@@ -1002,14 +1002,14 @@ it.each([['c1', ['3']], ['c999', []]] as const)('lists orders for customer: %s',
 });
 
 it('filters orders by the inclusive store date range', async () => {
-  const result = await loadOrderPage(await signedIn(), { search: '', filters: { dateRange: { from: '2025-12-29', to: '2025-12-29' } } }, 'UTC', 0);
+  const result = await loadOrderPage(await signedIn(), { search: '', filters: { dateRange: { from: '2025-12-29', to: '2025-12-29' } } }, 'UTC', 0, englishT);
   expect('orders' in result).toBe(true);
   if (!('orders' in result)) throw new Error(result.notice.text);
   expect(result.orders.map(order => order.id)).toEqual(['2']);
 });
 
 it('pages orders with the total count before slicing', async () => {
-  const result = await loadOrderPage(await signedIn(), { search: '', filters: {} }, 'UTC', 2);
+  const result = await loadOrderPage(await signedIn(), { search: '', filters: {} }, 'UTC', 2, englishT);
   expect('orders' in result).toBe(true);
   if (!('orders' in result)) throw new Error(result.notice.text);
   expect(result.orders.map(order => order.id)).toEqual(['1']);
@@ -1023,7 +1023,7 @@ it('filters a posted sale by register and cashier custom fields', async () => {
     [{ registerId: 'register' }, ['4']], [{ registerId: 'other' }, []],
     [{ cashierId: 'cashier-1' }, ['4']], [{ cashierId: 'other' }, []],
   ] as const) {
-    const result = await loadOrderPage(session, { search: '', filters }, 'UTC', 0);
+    const result = await loadOrderPage(session, { search: '', filters }, 'UTC', 0, englishT);
     expect('orders' in result).toBe(true);
     if (!('orders' in result)) throw new Error(result.notice.text);
     expect(result.orders.map(order => order.id)).toEqual(ids);

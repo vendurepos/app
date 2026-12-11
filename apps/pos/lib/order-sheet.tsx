@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import { Button, HStack, OrderDetail, RecordTabs, Text, VStack, type OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { PosOrder, PosRefund } from '@tallyui/pos';
-import { ORDER_LOADING_TEXT, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
+import { orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
 import { NOTE_LABEL, STAFF_NOTE_LABEL, useOrderNotes } from './order-notes';
 import { fetchRegisters, type ListedRegister } from './register-choice';
 import { canReopen, reopenRefusedText } from './reopen-refused';
@@ -29,8 +29,8 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
   receipt?: (order: VendureOrder, back: () => void) => ReactNode;
 }): JSX.Element {
   const t = useAppT();
-  const target = orderDetailTarget(row);
-  const { order, notice, loading, reload } = useOrderDetail(session, 'orderId' in target ? target.orderId : null);
+  const target = orderDetailTarget(row, t);
+  const { order, notice, loading, reload } = useOrderDetail(session, 'orderId' in target ? target.orderId : null, t);
   const notes = useOrderNotes(session, 'orderId' in target ? target.orderId : null);
   const [showReceipt, setShowReceipt] = useState(false);
   const view = order ? orderDetailView(order) : null;
@@ -84,7 +84,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
         </HStack>
       ) : null}
       {loading && !order ? (
-        <Text testID="order-sheet-loading" className="px-4 py-2 text-sm text-muted-foreground">{ORDER_LOADING_TEXT}</Text>
+        <Text testID="order-sheet-loading" className="px-4 py-2 text-sm text-muted-foreground">{t('vendurepos.order_sheet.loading')}</Text>
       ) : null}
       {notice ? (
         <HStack className="items-center border-b border-border px-4 py-2" space="sm">
@@ -103,7 +103,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
           subtotal={view.subtotal} tax={view.tax} total={view.total}
           customerSlot={(
             <VStack>
-              <Text testID="order-sheet-customer" className="font-medium">{orderCustomerName(order)}</Text>
+              <Text testID="order-sheet-customer" className="font-medium">{orderCustomerName(order, t)}</Text>
               <Text testID="order-sheet-meta" className="text-sm text-muted-foreground">{orderHeaderMeta(order, { timezone, now: new Date(), registers, t })}</Text>
               <Text testID="order-sheet-state" className="text-sm text-muted-foreground">{view.state}</Text>
               {view.fulfilments.length > 0 ? (

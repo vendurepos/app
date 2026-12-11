@@ -6,9 +6,8 @@ import type { PosOrder } from '@tallyui/pos';
 import { englishT } from './__fixtures__/app-t-en';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 import {
-  ORDER_DETAIL_FAILED_TEXT, ORDER_NOT_SYNCED_TEXT, orderCustomerName, orderHeaderMeta, orderDetailNotice, orderDetailTarget, orderDetailView, toOrderStatus,
+  orderCustomerName, orderHeaderMeta, orderDetailNotice, orderDetailTarget, orderDetailView, toOrderStatus,
 } from './order-detail';
-import { ORDER_HISTORY_FORBIDDEN_TEXT } from './order-history';
 
 const historyRow: OrderHistoryRow = {
   id: 'store-7', reference: 'ABC123', placedAt: '2026-01-02T03:04:05.000Z', totalMinor: 2856, currency: 'EUR',
@@ -23,10 +22,10 @@ const money = (amount: number) => formatMoney({ amount, currency: 'EUR' });
 
 it('names the customer, calls absent and walk-in customers Guest, and uses email for an empty name', () => {
   const customer = { id: 'c1', firstName: 'Ada', lastName: 'Lovelace', emailAddress: 'ada@x' };
-  expect(orderCustomerName({ customer })).toBe('Ada Lovelace');
-  expect(orderCustomerName({ customer: null })).toBe('Guest');
-  expect(orderCustomerName({ customer: { ...customer, emailAddress: 'walk-in@vendurepos.invalid' } })).toBe('Guest');
-  expect(orderCustomerName({ customer: { ...customer, firstName: '', lastName: '', emailAddress: 'x@y.z' } })).toBe('x@y.z');
+  expect(orderCustomerName({ customer }, englishT)).toBe('Ada Lovelace');
+  expect(orderCustomerName({ customer: null }, englishT)).toBe('Guest');
+  expect(orderCustomerName({ customer: { ...customer, emailAddress: 'walk-in@vendurepos.invalid' } }, englishT)).toBe('Guest');
+  expect(orderCustomerName({ customer: { ...customer, firstName: '', lastName: '', emailAddress: 'x@y.z' } }, englishT)).toBe('x@y.z');
 });
 
 it('formats the sale instant in the store timezone, with the cashier and only a multi-register store’s register', () => {
@@ -60,22 +59,22 @@ it('formats the sale instant in the store timezone, with the cashier and only a 
 });
 
 it('opens a store order by its Vendure id', () => {
-  expect(orderDetailTarget(historyRow)).toEqual({ orderId: 'store-7' });
-  expect(orderDetailTarget({ ...historyRow, clientOrderId: 'client-9' })).toEqual({ orderId: 'store-7' });
+  expect(orderDetailTarget(historyRow, englishT)).toEqual({ orderId: 'store-7' });
+  expect(orderDetailTarget({ ...historyRow, clientOrderId: 'client-9' }, englishT)).toEqual({ orderId: 'store-7' });
 });
 
 it('opens a synced till sale by its server order id', () => {
   const sale = tillSale({ syncStatus: 'applied', serverRefs: { orderId: 'T_42', displayId: 'XYZ', totalMinor: 2856 } });
-  expect(orderDetailTarget(sale)).toEqual({ orderId: 'T_42' });
+  expect(orderDetailTarget(sale, englishT)).toEqual({ orderId: 'T_42' });
 });
 
 it('notes a pending or rejected till sale instead of opening it', () => {
-  expect(orderDetailTarget(tillSale({ syncStatus: 'pending' }))).toEqual({ note: ORDER_NOT_SYNCED_TEXT });
-  expect(orderDetailTarget(tillSale({ syncStatus: 'rejected' }))).toEqual({ note: ORDER_NOT_SYNCED_TEXT });
+  expect(orderDetailTarget(tillSale({ syncStatus: 'pending' }), englishT)).toEqual({ note: "This sale hasn't reached the store yet. You can open it here once it has synced." });
+  expect(orderDetailTarget(tillSale({ syncStatus: 'rejected' }), englishT)).toEqual({ note: "This sale hasn't reached the store yet. You can open it here once it has synced." });
   // Only an applied sale opens, and only once it carries the store's order id.
-  expect(orderDetailTarget(tillSale({ syncStatus: 'rejected', serverRefs: { orderId: 'T_1', totalMinor: 1 } })))
-    .toEqual({ note: ORDER_NOT_SYNCED_TEXT });
-  expect(orderDetailTarget(tillSale({ syncStatus: 'applied' }))).toEqual({ note: ORDER_NOT_SYNCED_TEXT });
+  expect(orderDetailTarget(tillSale({ syncStatus: 'rejected', serverRefs: { orderId: 'T_1', totalMinor: 1 } }), englishT))
+    .toEqual({ note: "This sale hasn't reached the store yet. You can open it here once it has synced." });
+  expect(orderDetailTarget(tillSale({ syncStatus: 'applied' }), englishT)).toEqual({ note: "This sale hasn't reached the store yet. You can open it here once it has synced." });
 });
 
 it('maps Vendure order states to the detail badge', () => {
@@ -224,8 +223,14 @@ it("lists the order's discount, fee, rounding and shipping under Items, and they
 });
 
 it('says an order that is gone, a refused read and a failed read in words', () => {
-  expect(orderDetailNotice(new ConnectorUnauthorizedError('x', 403)))
-    .toEqual({ text: ORDER_HISTORY_FORBIDDEN_TEXT, retry: false });
-  expect(orderDetailNotice(new ConnectorUnauthorizedError('x', 401))).toEqual({ text: SESSION_ENDED_TEXT, retry: false });
-  expect(orderDetailNotice(new Error('boom'))).toEqual({ text: ORDER_DETAIL_FAILED_TEXT, retry: true });
+  expect(orderDetailNotice(new ConnectorUnauthorizedError('x', 403), englishT))
+    .toEqual({ text: "This till can't read the store's orders: its role lacks the Read order permission. Ask the store's admin to add it.", retry: false });
+  expect(orderDetailNotice(new ConnectorUnauthorizedError('x', 401), englishT)).toEqual({ text: SESSION_ENDED_TEXT, retry: false });
+  expect(orderDetailNotice(new Error('boom'), englishT)).toEqual({ text: "Can't load this order.", retry: true });
+});
+
+it('the order sheet header and notices read their English', () => {
+  expect(orderDetailNotice(new Error('boom'), englishT).text).toBe("Can't load this order.");
+  expect(englishT('vendurepos.order_detail.gone')).toBe("This order isn't in the store any more.");
+  expect(englishT('vendurepos.order_sheet.loading')).toBe('Loading the order…');
 });
