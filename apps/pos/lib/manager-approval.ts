@@ -1,8 +1,10 @@
 import type { ServerCapabilities } from '@tallyui/core';
 import { closureVariance } from '@tallyui/pos';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
-import { STORE_UNREACHABLE_TEXT } from './remote-x-report';
 import { sessionContext, type Session } from './session';
+
+// English until the approval sheet's own 9.3 slice moves its messages to the catalogue (CHECKLIST 9.3, Left).
+const STORE_UNREACHABLE_TEXT = "Couldn't reach the store.";
 
 /** The store checks a manager's sign-in (#332): contract 3, the store's registerApproval, and a session the store holds. */
 export function usesStoreApproval(capabilities: ServerCapabilities | undefined, liveAtStore: boolean): boolean {

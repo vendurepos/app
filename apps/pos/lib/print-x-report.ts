@@ -1,7 +1,7 @@
 import { recordRegisterFact, type Actor, type RegisterSessionCollection, type useRegisterSession } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { printLines } from './print-lines';
-import { failedRefundsAtPrint, FAILED_REFUNDS_UNCHECKED_TEXT } from './remote-x-report';
+import { failedRefundsAtPrint } from './remote-x-report';
 import type { Session } from './session';
 import { xReportLines } from './x-report';
 
@@ -26,8 +26,8 @@ export function printXReport(register: ReturnType<typeof useRegisterSession>, { 
       session, expected: register.expected, movements: register.movements, salesCount: register.salesCount, blind: register.blind,
       ...(failedRefunds === 'unchecked' ? {} : { failedRefunds }),
     }, { store, currency, timezone, printedAt: new Date().toISOString() }, t);
-    if (failedRefunds === 'unchecked') lines.push(FAILED_REFUNDS_UNCHECKED_TEXT);
-    await printLines('X report', lines);
+    if (failedRefunds === 'unchecked') lines.push(t('vendurepos.x_report_notice.failed_refunds_unchecked'));
+    await printLines(t('vendurepos.print_title.x_report'), lines);
     recordRegisterFact({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
   })().finally(() => {
     if (inFlight?.run === run) inFlight = null;

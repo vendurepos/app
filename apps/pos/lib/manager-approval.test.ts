@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerCapabilities } from '@tallyui/core';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 import { approvalVariance, requestManagerApproval, requestReapproval, usesStoreApproval } from './manager-approval';
-import { STORE_UNREACHABLE_TEXT } from './remote-x-report';
 import { sessionContext, type Session } from './session';
 
 const session = { url: 'https://shop.example.com', token: 'till-token', channelToken: 'chan' } as Session;
@@ -77,7 +76,7 @@ describe('requestManagerApproval', () => {
 
   it('says the store is unreachable when fetch rejects', async () => {
     fetchMock.mockRejectedValue(new TypeError(`failed ${PASSWORD}`));
-    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, message: STORE_UNREACHABLE_TEXT });
+    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, message: "Couldn't reach the store." });
   });
 
   it.each([

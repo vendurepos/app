@@ -2,14 +2,16 @@ import type { RegisterSession, RegisterSessionCollection, useRegisterSession } f
 import { recordRegisterFact } from '@tallyui/pos';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import { printLines } from './print-lines';
 import { printXReport } from './print-x-report';
-import { FAILED_REFUNDS_READ_TIMEOUT_MS, FAILED_REFUNDS_UNCHECKED_TEXT } from './remote-x-report';
+import { FAILED_REFUNDS_READ_TIMEOUT_MS } from './remote-x-report';
 import { sessionContext, type Session } from './session';
 
 vi.mock('./print-lines', () => ({ printLines: vi.fn() }));
 vi.mock('@tallyui/pos', async (importActual) => ({ ...await importActual<typeof import('@tallyui/pos')>(), recordRegisterFact: vi.fn() }));
 
+const UNCHECKED = "Failed card refunds: not checked (couldn't read this session from the store)";
 const session = {
   id: 'session-1', register_id: 'drawer-1', store_key: 'vendurepos_orders_0000abcd', status: 'open',
   business_day: '2026-09-30', opened_at_gmt: '2026-09-30T07:00:00.000Z', opened_by: 'cashier@example.com',
@@ -132,7 +134,7 @@ it.each([
   vi.mocked(recordRegisterFact).mockClear();
   fetchMock.mockImplementationOnce(read);
   await printXReport(register(), label === 'same device, no local sessions' ? { ...context, sessions: null } : context);
-  expect(printedLines()).toEqual([...baseline, FAILED_REFUNDS_UNCHECKED_TEXT]);
+  expect(printedLines()).toEqual([...baseline, UNCHECKED]);
   expect(recordRegisterFact).toHaveBeenCalledWith({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
 });
 
@@ -140,7 +142,14 @@ it('prints the unchecked notice when the local session lookup rejects', async ()
   const sessions = { findOne: () => ({ exec: async () => { throw new Error('read failed'); } }) } as unknown as RegisterSessionCollection;
   fetchMock.mockResolvedValueOnce(Response.json({ session: { id: 'store-session-9', deviceId: 'till-device-1', status: 'open', failedRefunds: [failedRefund] } }));
   await printXReport(register(), { ...context, sessions });
-  expect(printedLines().at(-1)).toBe(FAILED_REFUNDS_UNCHECKED_TEXT);
+  expect(printedLines().at(-1)).toBe(UNCHECKED);
+});
+
+it('reads its print title and unchecked notice from the catalogue', async () => {
+  const keyT = ((key: string) => key) as AppT;
+  fetchMock.mockResolvedValueOnce(Response.json({ session: { id: 'store-session-9', deviceId: 'till-device-1', status: 'open', failedRefunds: [failedRefund] } }));
+  await printXReport(register(), { ...context, sessions: null, t: keyT });
+  expect(printLines).toHaveBeenCalledWith('vendurepos.print_title.x_report', expect.arrayContaining(['vendurepos.x_report_notice.failed_refunds_unchecked']));
 });
 
 it('aborts a stalled read, prints the unchecked notice and records dispatch', async () => {
@@ -153,7 +162,7 @@ it('aborts a stalled read, prints the unchecked notice and records dispatch', as
   expect(printLines).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   await printing;
-  expect(printedLines().at(-1)).toBe(FAILED_REFUNDS_UNCHECKED_TEXT);
+  expect(printedLines().at(-1)).toBe(UNCHECKED);
   expect(recordRegisterFact).toHaveBeenCalledWith({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
 });
 
