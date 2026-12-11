@@ -507,6 +507,19 @@ export const APP_EN = {
   'vendurepos.settings_scanner_test.key_space': 'Space',
   'vendurepos.settings_scanner_test.key_char': '"{char}"',
   'vendurepos.settings_scanner_test.key_gap': '{label} · {ms} ms',
+  'vendurepos.receipt_templates.standard': 'Standard receipt',
+  'vendurepos.receipt_templates.thermal_wide': 'Thermal receipt (80 mm)',
+  'vendurepos.receipt_templates.thermal_narrow': 'Thermal receipt (58 mm)',
+  'vendurepos.receipt_templates.print_dialog': 'Print dialog',
+  'vendurepos.receipt_templates.auto_printer': 'Auto — {name}',
+  'vendurepos.printer_profiles.network': 'Network',
+  'vendurepos.printer_profiles.bluetooth': 'Bluetooth',
+  'vendurepos.printer_profiles.usb': 'USB',
+  'vendurepos.printer_profiles.epson': 'Epson',
+  'vendurepos.printer_profiles.star': 'Star',
+  'vendurepos.printer_profiles.other': 'Other',
+  'vendurepos.printer_profiles.paper_narrow': '58 mm',
+  'vendurepos.printer_profiles.paper_wide': '80 mm',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

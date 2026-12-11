@@ -4,9 +4,8 @@ import { ReceiptSheet } from '@tallyui/components';
 import type { PrinterProfile } from '@tallyui/pos';
 import { loadPrinterProfiles, loadTemplatePrinters } from './printer-profiles';
 import { coveredByDialog } from './print-cover';
-import { PRINT_DIALOG, RECEIPT_TEMPLATES, routablePrinters, sheetPrinter, sheetTemplateId, templatePrinter } from './receipt-templates';
-
-const TEMPLATES = RECEIPT_TEMPLATES.map(({ id, title }) => ({ id, title }));
+import { PRINT_DIALOG, printerName, RECEIPT_TEMPLATES, routablePrinters, sheetPrinter, sheetTemplateId, templatePrinter, templateTitle } from './receipt-templates';
+import { useAppT } from './use-app-t';
 
 type SheetState = { profiles: PrinterProfile[]; overrides: Record<string, string>; templateId: string; manualPrinterId: string | null };
 const CLOSED: SheetState = { profiles: [], overrides: {}, templateId: 'standard', manualPrinterId: null };
@@ -27,6 +26,7 @@ function WhenGone({ gone }: { gone: RefObject<() => void> }) {
 export function ReceiptPrintSheet({ open, onOpenChange, onPrint, children }: {
   open: boolean; onOpenChange(open: boolean): void; onPrint(printer: PrinterProfile | null): void; children: ReactNode;
 }): JSX.Element {
+  const t = useAppT();
   const [opened, setOpened] = useState(false);
   const [sheet, setSheet] = useState(CLOSED);
   // Read once each time the sheet opens: the printers and Settings › Printing's routing, never written from here.
@@ -41,6 +41,7 @@ export function ReceiptPrintSheet({ open, onOpenChange, onPrint, children }: {
   const { profiles, overrides, templateId, manualPrinterId } = sheet;
   const template = RECEIPT_TEMPLATES.find((each) => each.id === templateId) ?? RECEIPT_TEMPLATES[0];
   const printers = routablePrinters(profiles);
+  const templates = RECEIPT_TEMPLATES.map((each) => ({ id: each.id, title: templateTitle(each, t) }));
   const pickable = template.engine === 'thermal' && printers.some((printer) => printer !== PRINT_DIALOG);
   // Print's target, taken when the content unmounts; a second Print before then replaces it, so one close is one print.
   const pending = useRef<{ printer: PrinterProfile | null } | null>(null);
@@ -63,14 +64,14 @@ export function ReceiptPrintSheet({ open, onOpenChange, onPrint, children }: {
   return (
     <>
     <View ref={marker} pointerEvents="none" aria-hidden dataSet={{ print: 'hide' }} style={{ position: 'absolute', width: 0, height: 0 }} />
-    <ReceiptSheet open={open} title="Print receipt" templates={TEMPLATES} templateId={templateId}
+    <ReceiptSheet open={open} title="Print receipt" templates={templates} templateId={templateId}
       // Close, the X, Escape or the scrim: nothing prints.
       onOpenChange={(next) => { if (!next) pending.current = null; onOpenChange(next); }}
       // v2 resets the pick when the template changes.
       onTemplateChange={(id) => setSheet({ ...sheet, templateId: id, manualPrinterId: null })}
-      printers={pickable ? printers : undefined} printerId={manualPrinterId}
-      autoPrinterName={templatePrinter(template, profiles, overrides)?.name ?? PRINT_DIALOG.name}
-      onPrinterChange={(id) => setSheet({ ...sheet, manualPrinterId: id })} printerLabel={PRINT_DIALOG.name}
+      printers={pickable ? printers.map((printer) => ({ id: printer.id, name: printerName(printer, t) })) : undefined} printerId={manualPrinterId}
+      autoPrinterName={printerName(templatePrinter(template, profiles, overrides) ?? PRINT_DIALOG, t)}
+      onPrinterChange={(id) => setSheet({ ...sheet, manualPrinterId: id })} printerLabel={printerName(PRINT_DIALOG, t)}
       onPrint={() => {
         pending.current = { printer: sheetPrinter(template, profiles, overrides, manualPrinterId) };
         onOpenChange(false);

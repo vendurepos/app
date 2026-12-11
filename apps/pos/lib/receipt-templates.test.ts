@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import { SYSTEM_PRINTER_ID, type PrinterProfile } from '@tallyui/pos';
+import { englishT } from './__fixtures__/app-t-en';
 import {
-  PRINT_DIALOG, RECEIPT_TEMPLATES, receiptPrinter, routablePrinters, sheetPrinter, sheetTemplateId, templatePrinter, templatePrinterLabel,
+  PRINT_DIALOG, printerName, RECEIPT_TEMPLATES, receiptPrinter, routablePrinters, sheetPrinter, sheetTemplateId, templatePrinter, templatePrinterLabel, templateTitle,
 } from './receipt-templates';
 
 // TEST-NET-1 addresses: never a real printer.
@@ -50,11 +51,17 @@ it('prints through the dialog when every thermal template is routed there', () =
 });
 
 it('labels each row as v2 does', () => {
-  expect(templatePrinterLabel(thermal80, [epson80], {})).toBe('Auto — Front counter');
-  expect(templatePrinterLabel(thermal80, [], {})).toBe('Auto — Print dialog');
-  expect(templatePrinterLabel(thermal80, [epson80], { 'thermal-80mm': SYSTEM_PRINTER_ID })).toBe('Print dialog');
-  expect(templatePrinterLabel(thermal80, [epson80], { 'thermal-80mm': epson80.id })).toBe('Front counter');
-  expect(templatePrinterLabel(standard, [epson80], {})).toBe('Print dialog');
+  expect(templatePrinterLabel(thermal80, [epson80], {}, englishT)).toBe('Auto — Front counter');
+  expect(templatePrinterLabel(thermal80, [], {}, englishT)).toBe('Auto — Print dialog');
+  expect(templatePrinterLabel(thermal80, [epson80], { 'thermal-80mm': SYSTEM_PRINTER_ID }, englishT)).toBe('Print dialog');
+  expect(templatePrinterLabel(thermal80, [epson80], { 'thermal-80mm': epson80.id }, englishT)).toBe('Front counter');
+  expect(templatePrinterLabel(standard, [epson80], {}, englishT)).toBe('Print dialog');
+});
+
+it('titles each template and names the dialog as v2 does', () => {
+  expect(RECEIPT_TEMPLATES.map((template) => templateTitle(template, englishT))).toEqual(['Standard receipt', 'Thermal receipt (80 mm)', 'Thermal receipt (58 mm)']);
+  expect(printerName(PRINT_DIALOG, englishT)).toBe('Print dialog');
+  expect(printerName(epson80, englishT)).toBe('Front counter');
 });
 
 it("opens the print sheet on the template today's Print receipt follows, the default printer first", () => {

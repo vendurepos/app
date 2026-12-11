@@ -1,9 +1,10 @@
 import { beforeEach, expect, it } from 'vitest';
 import type { PrinterProfile } from '@tallyui/pos';
+import { englishT } from './__fixtures__/app-t-en';
 import type { KeyValueStore } from './session';
 import {
-  loadPrinterProfiles, loadTemplatePrinters, PRINTER_PROFILES_KEY, printerPaper, printerSummary, removePrinterProfile,
-  savePrinterProfile, saveTemplatePrinter, TEMPLATE_PRINTERS_KEY,
+  connectionLabel, loadPrinterProfiles, loadTemplatePrinters, PRINTER_CONNECTIONS, PRINTER_PROFILES_KEY, PRINTER_VENDORS, printerPaper, printerSummary, removePrinterProfile,
+  savePrinterProfile, saveTemplatePrinter, TEMPLATE_PRINTERS_KEY, vendorLabel,
 } from './printer-profiles';
 
 let store: KeyValueStore;
@@ -86,12 +87,17 @@ it('drops an unknown vendor and keeps the rest of the profile', () => {
 });
 
 it('summarizes a network address with its make, port and paper width', () => {
-  expect(printerSummary(printer)).toBe('Network · Epson · 192.168.1.50:9100 · 80 mm');
-  expect(printerSummary({ ...printer, vendor: 'generic' })).toBe('Network · Other · 192.168.1.50:9100 · 80 mm');
+  expect(printerSummary(printer, englishT)).toBe('Network · Epson · 192.168.1.50:9100 · 80 mm');
+  expect(printerSummary({ ...printer, vendor: 'generic' }, englishT)).toBe('Network · Other · 192.168.1.50:9100 · 80 mm');
 });
 
 it('summarizes USB without an address', () => {
-  expect(printerSummary({ id: 'usb', name: 'USB printer', connectionType: 'usb', columns: 32 })).toBe('USB · 58 mm');
+  expect(printerSummary({ id: 'usb', name: 'USB printer', connectionType: 'usb', columns: 32 }, englishT)).toBe('USB · 58 mm');
+});
+
+it('names each connection and make as v2 does', () => {
+  expect(PRINTER_CONNECTIONS.map(({ value }) => connectionLabel(value, englishT))).toEqual(['Network', 'Bluetooth', 'USB']);
+  expect(PRINTER_VENDORS.map(({ value }) => vendorLabel(value, englishT))).toEqual(['Epson', 'Star', 'Other']);
 });
 
 it("round-trips each template's printer and Auto clears it", () => {
