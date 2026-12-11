@@ -706,7 +706,7 @@ function Sale({
     });
   }, [openSaleId, onOpenSale, sale, t]);
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
-  useEffect(() => onSaving(sale.saving), [sale.saving, onSaving]);
+  useEffect(() => onSaving(sale.saving || sale.switching), [sale.saving, sale.switching, onSaving]);
   useReportHeldPayment(sale, onHeldPayment);
   const wide = useWindowDimensions().width >= WIDE_MIN_WIDTH;
   const { stage } = sale;
