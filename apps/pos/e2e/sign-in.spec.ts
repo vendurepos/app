@@ -1034,9 +1034,14 @@ test("a customer display pairs on a second page, shows the till's cart, and a fo
     await display.getByTestId('display-pair').click();
     const displayCheck = display.getByTestId('display-check-code');
     await expect(displayCheck).toHaveText(/\S/);
-    const tillCheck = page.locator('[data-testid^="check-"]');
-    await expect(tillCheck).toHaveText((await displayCheck.textContent())!);
-    const claimId = (await tillCheck.getAttribute('data-testid'))!.slice('check-'.length);
+    // TallyUI 6.24.0 (39e59ba): the till no longer shows the check code; the cashier types the one the display shows.
+    const claim = page.locator('[data-testid^="claim-"]');
+    await expect(claim).toHaveCount(1);
+    const claimId = (await claim.getAttribute('data-testid'))!.slice('claim-'.length);
+    const checkCode = (await displayCheck.textContent())!;
+    await expect(page.getByTestId(`confirm-${claimId}`)).toBeDisabled();
+    await expect(page.getByTestId(`claim-${claimId}`)).not.toContainText(checkCode);
+    await page.getByTestId(`check-input-${claimId}`).fill(checkCode);
     await page.getByTestId(`confirm-${claimId}`).click();
     await expect(display.getByTestId('customer-display-idle')).toBeVisible({ timeout: 30_000 });
     // Paired, the page is the screen alone: not the pairing component's own paired view with its badge.
