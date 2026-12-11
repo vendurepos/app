@@ -22,17 +22,27 @@ The store runs on the VPS that also hosts WCPOS production. On 2026-09-24 a work
 
 **Runtime.** The image runs as `node` under `tini`. It includes `psql` and has a Shop API health check.
 
-**Publishing.** The `Demo backend image` workflow builds and smokes the image on every PR that touches the store, the plugin or `deploy/demo-backend`. On `main` it pushes `ghcr.io/vendurepos/demo-backend:<sha>`. There is no `latest` tag: a deploy is the desk naming a sha in Coolify. Nothing is built on the VPS.
+**Publishing.** The `Demo backend image` workflow builds and smokes the image on every PR that touches the store, the plugin or `deploy/demo-backend`. On `main`, after the smoke passes, a second job rebuilds the image from the same commit and pushes `ghcr.io/vendurepos/demo-backend:<sha>`. The pushed bytes are a rebuild, not the smoked image, so the smoke vouches for the commit rather than the exact layers. There is no `latest` tag: a deploy is the desk naming a sha in Coolify. Nothing is built on the VPS.
+
+**Pulling.** A new GHCR package is private. Before the first deploy, the desk either makes `demo-backend` public (the image holds no secrets: every credential comes from Coolify at run time) or gives Coolify a pull token scoped to `read:packages`.
 
 ### Start: seed once, keep a golden copy
 
 `start.sh` runs these steps in order:
-1. It refuses (exit 2) before any database call when the database name is not `vendurepos_demo`, the host is not the demo host, or the superadmin username is unset or `superadmin`.
+1. It refuses (exit 2) before any database call when:
+   - the database name is not `vendurepos_demo`;
+   - the host is not the demo host;
+   - the superadmin username is unset or `superadmin`;
+   - the tester settings fail the rules `seed-hosted.ts` applies (below).
+
+   Checking the tester settings before seeding means a bad tester password cannot leave a seeded store with no tester.
 2. It waits for Postgres.
 3. It runs the server guard (below).
 4. It creates `vendurepos_demo` if the database is missing.
 5. On an empty database, it runs the dev store's seed with the hosted settings, then copies the result to `vendurepos_demo_golden`.
-6. On a seeded database, it refuses to start while a `superadmin` user exists. Vendure never changes an existing superadmin's password, so a database seeded with dev credentials stays insecure whatever Coolify says. The fix is to reseed it from empty.
+6. On a seeded database, it refuses to start in two cases:
+   - **The golden copy is missing.** The first boot did not finish, and the fix is to reseed from empty. The smoke drops the golden copy and proves the server does not come up.
+   - **A `superadmin` user exists.** Vendure never changes an existing superadmin's password, so a database seeded with dev credentials stays insecure whatever Coolify says. The fix is to reseed it from empty.
 
 The store's own hosted guard (app#835) also refuses dev defaults for the superadmin password, cookie secret, API debug, database password and CORS list.
 
@@ -42,10 +52,10 @@ The store's own hosted guard (app#835) also refuses dev defaults for the superad
 - names only `vendurepos_demo` and `vendurepos_demo_golden`, as constants. It never takes a database name from the environment.
 - refuses (exit 2), before any database call, when `VENDURE_DB_NAME` is not `vendurepos_demo`, when `VENDURE_DB_HOST` is not the demo host, or when `DATABASE_URL` is set. The store reads only the split `VENDURE_DB_*` settings, so those are what "DATABASE_URL host/db" means here.
 - forces its own `PGHOST`, `PGDATABASE` and the rest, so inherited libpq variables cannot redirect it.
-- **guards the server:** it lists the server's non-template databases and refuses if any is outside {`postgres`, `vendurepos_demo`, `vendurepos_demo_golden`}. It also refuses if the golden copy is missing. A server holding anything else is not the demo's own Postgres, whatever its name.
+- **guards the server:** it lists the server's non-template databases and refuses if any is outside {`postgres`, `vendurepos_demo`, `vendurepos_demo_golden`}. It also refuses if the `postgres` database holds any user table, or if the golden copy is missing. A server holding anything else is not the demo's own Postgres, whatever its name. `start.sh` runs the same guard, without the golden-copy check.
 - runs `DROP DATABASE vendurepos_demo WITH (FORCE)`, then `CREATE DATABASE vendurepos_demo TEMPLATE vendurepos_demo_golden`. Then it signals PID 1, and the container's restart policy brings the server back on the fresh copy.
 
-`deploy/demo-backend/test/reset.test.ts` proves each refusal with a stub `psql` that logs every call. The wrong database, wrong host and `DATABASE_URL` cases make no call at all. The foreign-database and missing-golden cases list the databases and issue no `DROP`. An inherited `PGDATABASE=wcpos` never reaches a statement. Five mutations of the guard each fail their test. `smoke.sh` repeats the wrong-database refusal against a real Postgres and checks that the demo database survives it.
+`deploy/demo-backend/test/reset.test.ts` proves each refusal with a stub `psql` that logs every call. The wrong database, wrong host and `DATABASE_URL` cases make no call at all. The foreign-database, tables-in-`postgres` and missing-golden cases query the server and issue no `DROP`. An inherited `PGDATABASE=wcpos` never reaches a statement. Six mutations of the guard each fail their test. `smoke.sh` repeats the wrong-database refusal against a real Postgres and checks that the demo database survives it.
 
 **The demo host is exact.** The constant is `vpdemo-postgres` in `start.sh`, `reset.sh`, `smoke.sh` and the Dockerfile's `VENDURE_DB_HOST`. Coolify names a database container by its uuid, and the house rule forbids network aliases on the shared network. So the desk creates the Postgres resource first and passes its internal hostname to the worker. A one-line PR per file sets it before the first deploy. A guard that matched a pattern would be weaker than one that matches a name.
 
@@ -60,7 +70,7 @@ The desk administers the store through the Admin API with the superadmin. If a t
 ### The till after a reset: condition (a)
 
 The desk asked for a test of whether a reset clears the till. The existing e2e tests answer it: **it does not.**
-- An expired session (401 or 403) asks the user to sign in again in place and keeps the cart and the till's orders (`apps/pos/e2e/sign-in.spec.ts:314`, `:357`, `:1738`).
+- An expired session (401 or 403) asks the user to sign in again in place and keeps the cart and the till's orders (`apps/pos/e2e/sign-in.spec.ts:357`, `:1738`). A session revoked on the store stops the catalogue with a notice (`:314`) but removes nothing.
 - Only a manual sign-out removes the catalogue, and nothing removes the orders database, which is keyed by store URL and channel token.
 
 That is right for a dropped session, because those orders may hold unsent sales. A reset, though, also rolls the sequences back, so a kept order's server id can later name someone else's sale.
@@ -69,17 +79,17 @@ This is the app bug the desk's condition names, filed as app#836. Its proposed f
 
 ### Accounts and secrets
 
-**The superadmin.** The username and password are Coolify secret variables, also kept in the keychain under service `vendurepos-demo`. Vendure reads them only on the first boot, which creates the superadmin. After that the stored hash is what counts.
+**The superadmin.** The username and password are Coolify secret variables, also kept in the keychain under service `vendurepos-demo`. Vendure looks the username up on every boot. If no superadmin has that username, it creates one, so **changing the username in Coolify creates a second superadmin**. The password is used only when the account is created; after that, the stored hash is what counts.
 
-This differs from the proposal, which kept the password out of Coolify. Vendure's bootstrap reads it from the config, and the image seeds itself on first start, so it must be there for that boot. Once the golden copy exists, the desk may replace the Coolify value with any non-default string; the database keeps the original.
+This differs from the proposal, which kept the password out of Coolify. Vendure's bootstrap reads it from the config, and the image seeds itself on first start, so it must be there for that boot. Once the golden copy exists, the desk may replace the Coolify password with any non-default string; the database keeps the original. The username must never change.
 
 **The cookie secret and database password** are Coolify secret variables.
 
-**The tester administrator** is seeded on the first boot by `seed-hosted.ts`, before the golden copy, so every reset keeps it. Its credentials come from `VENDURE_DEMO_TESTER_USERNAME` and `VENDURE_DEMO_TESTER_PASSWORD`, which are Coolify secrets copied to `~/agent/private/vendurepos-demo.md`. `start.sh` refuses to start without them.
+**The tester administrator** is seeded on the first boot by `seed-hosted.ts`, before the golden copy, so every reset keeps it. Its credentials come from `VENDURE_DEMO_TESTER_USERNAME` and `VENDURE_DEMO_TESTER_PASSWORD`, which are Coolify secrets copied to `~/agent/private/vendurepos-demo.md`. `start.sh` refuses to start without them. It also refuses when the password is under 12 characters, when the password equals the username, or when the username belongs to the superadmin.
 
-The tester's only role is the plugin's `vendurepos-pos-till`. `hosted-check.ts` proves on every smoke, before and after a reset, that on the POS channel the tester:
-- holds `TallyPosSell`;
-- holds none of `SuperAdmin`, `UpdateSettings`, `CreateAdministrator`, `UpdateAdministrator`, `DeleteCatalog` or `TallyPosRefund`.
+The tester's only role is the plugin's `vendurepos-pos-till`. `hosted-check.ts` runs on every smoke, before and after a reset, and proves that the tester's permissions on the POS channel are exactly the plugin's `POS_TILL_PERMISSIONS` plus `Authenticated`, nothing more or less.
+
+`seed-hosted.ts` creates the role with a copy of the plugin's `tallyEnsurePosTillRole` logic, because that function lives behind an Admin API resolver. The equality check catches any drift between the copy and the plugin's list. The smoke signs the tester in but does not sell as the tester. The plugin smoke sells as the superadmin.
 
 The tester sells but cannot refund or approve a variance. A manager login for those flows is a later call.
 
@@ -99,14 +109,14 @@ The tester sells but cannot refund or approve a variance. A manager login for th
 
 | Container | Memory | CPU |
 |---|---|---|
-| Postgres | 124 MiB | 5 % |
-| Backend | 324 MiB | 15 % |
+| Postgres | 124–129 MiB | 5–7 % |
+| Backend | 318–327 MiB | 15–16 % |
 
 The workflow measures the same numbers on each CI run. The image is about 1.3 GB, built locally with the legacy builder, which ignores `Dockerfile.dockerignore`.
 
 ## Consequences
 
-- **Every merge that touches the store or the plugin proves the hosted image boots, seeds, sells, resets and refuses.** A deploy is a sha the workflow has already smoked.
+- **Every merge that touches the store or the plugin proves the hosted image boots, seeds, sells, resets and refuses.** A deploy is a commit the workflow has already smoked; the pushed image is a rebuild of it.
 - **A reset ends every session.** Signed-in tills get 401 and are asked to sign in again. Until app#836, their local orders outlive the server's.
 - **The guard is only as exact as its host constant.** Pointing the backend at another server takes a code change and a review, not a Coolify edit.
 - **Nothing in local dev or CI's dev-store runs changes.** The new files sit under `deploy/`. The one store change corrects `seed:check`, which had expected 30 products since ea455877 and missed the plugin's TALLY-CUSTOM-ITEM product; the dev flows never ran it.

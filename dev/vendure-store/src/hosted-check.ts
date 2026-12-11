@@ -1,3 +1,4 @@
+import { POS_TILL_PERMISSIONS } from '@vendurepos/plugin';
 import { POS_CHANNEL_CODE, POS_CHANNEL_TOKEN, SERVER_HOST, SERVER_PORT, SUPERADMIN_USERNAME } from './constants';
 import { readTesterEnv } from './store-env';
 
@@ -28,8 +29,12 @@ async function check() {
   if (body.errors?.length) throw new Error(JSON.stringify(body.errors));
   const permissions: string[] | undefined = body.data?.me?.channels.find((channel: { code: string }) => channel.code === POS_CHANNEL_CODE)?.permissions;
   if (!permissions?.includes('TallyPosSell')) throw new Error('Tester lacks TallyPosSell on the POS channel');
-  for (const forbidden of ['SuperAdmin', 'UpdateSettings', 'CreateAdministrator', 'UpdateAdministrator', 'DeleteCatalog', 'TallyPosRefund']) {
-    if (permissions.includes(forbidden)) throw new Error(`Tester has ${forbidden} on the POS channel`);
+  const expected = new Set([...POS_TILL_PERMISSIONS, 'Authenticated']);
+  const actual = new Set(permissions);
+  const extra = [...actual].filter(permission => !expected.has(permission));
+  const missing = [...expected].filter(permission => !actual.has(permission));
+  if (extra.length || missing.length) {
+    throw new Error(`Tester permissions on the POS channel differ from the POS till role: extra [${extra.join(', ')}] missing [${missing.join(', ')}]`);
   }
   console.log(`ok - tester ${username} signs in with the POS till role only`);
 }

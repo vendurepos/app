@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 const allowed = 'postgres\nvendurepos_demo\nvendurepos_demo_golden';
 const listing = 'select datname from pg_database where not datistemplate';
+const tables = "select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema')";
 const drop = 'DROP DATABASE vendurepos_demo WITH (FORCE)';
 const restore = 'CREATE DATABASE vendurepos_demo TEMPLATE vendurepos_demo_golden';
 
@@ -16,7 +17,10 @@ function runReset(overrides: Record<string, string> = {}) {
     writeFileSync(log, '');
     writeFileSync(join(dir, 'psql'), `#!/bin/sh
 printf '%s\\n' "$*" >> "$STUB_LOG"
-case "$*" in *pg_database*) printf '%s\\n' "$STUB_DATABASES" ;; esac
+case "$*" in
+  *information_schema*) printf '%s\\n' "\${STUB_POSTGRES_TABLES:-0}" ;;
+  *pg_database*) printf '%s\\n' "$STUB_DATABASES" ;;
+esac
 `, { mode: 0o755 });
     writeFileSync(join(dir, 'pg_isready'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     const { status, stderr } = spawnSync('bash', ['deploy/demo-backend/reset.sh'], {
@@ -61,21 +65,28 @@ describe('hosted demo reset', () => {
     const result = runReset({ STUB_DATABASES: 'postgres\nvendurepos_demo' });
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('no golden copy');
-    expect(result.calls).toEqual([expect.stringContaining(listing)]);
+    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, tables]);
     expect(result.calls[0]).not.toMatch(/DROP/i);
+  });
+
+  it('refuses to change a server with tables in postgres', () => {
+    const result = runReset({ STUB_POSTGRES_TABLES: '3' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("reset: vpdemo-postgres's postgres database holds tables; this is not the demo server");
+    expect(result.calls.join('\n')).not.toMatch(/DROP|CREATE/i);
   });
 
   it('only drops the demo and restores from its golden copy', () => {
     const result = runReset();
     expect(result.status).toBe(0);
-    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, drop, restore]);
+    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore]);
     for (const call of result.calls) expect(call.match(/(?:^| )-d (\S+)/g)).toEqual([' -d postgres']);
   });
 
   it('ignores inherited PGDATABASE when dropping and restoring', () => {
     const result = runReset({ PGDATABASE: 'wcpos' });
     expect(result.status).toBe(0);
-    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, drop, restore]);
+    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore]);
     expect(result.calls.join('\n')).not.toContain('wcpos');
   });
 

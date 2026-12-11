@@ -70,4 +70,21 @@ docker exec -e VENDURE_DB_NAME=vendure "$backend" /app/deploy/demo-backend/reset
 [[ $status == 2 ]]
 exists=$(docker exec "$postgres" psql -U vendure -d "$ADMIN_DB" -tAc "select 1 from pg_database where datname = '$DEMO_DB'")
 [[ $exists == 1 ]]
+
+docker stop "$backend" >/dev/null
+docker exec "$postgres" psql -U vendure -d "$ADMIN_DB" -c "DROP DATABASE $GOLDEN_DB"
+docker start "$backend" >/dev/null
+deadline=$((SECONDS + 90))
+until docker logs "$backend" 2>&1 | grep -F 'seeded but has no golden copy' >/dev/null; do
+  if (( SECONDS >= deadline )); then
+    docker logs --tail 40 "$backend" 2>&1 | sed -e "s/$password/[redacted]/g" -e "s/$admin_password/[redacted]/g" -e "s/$tester_password/[redacted]/g" -e "s/$cookie_secret/[redacted]/g" >&2
+    exit 1
+  fi
+  sleep 1
+done
+if curl -fs --max-time 2 -H 'content-type: application/json' --data '{"query":"{ __typename }"}' \
+  "http://127.0.0.1:$port/shop-api" | grep -Eq '"__typename"[[:space:]]*:[[:space:]]*"Query"'; then
+  echo 'smoke: a half-seeded store started' >&2
+  exit 1
+fi
 echo 'demo-backend smoke: ok'

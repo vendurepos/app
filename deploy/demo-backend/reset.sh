@@ -9,11 +9,19 @@ readonly DEMO_HOST=vpdemo-postgres
 # The only other non-template database allowed on this server.
 readonly ADMIN_DB=postgres
 
+trim() {
+  local value=$1
+  value=${value#"${value%%[![:space:]]*}"}
+  printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
+
 [[ ${VENDURE_DB_NAME:-} == "$DEMO_DB" ]] || { echo "reset: VENDURE_DB_NAME must be $DEMO_DB" >&2; exit 2; }
 [[ ${VENDURE_DB_HOST:-} == "$DEMO_HOST" ]] || { echo "reset: VENDURE_DB_HOST must be $DEMO_HOST" >&2; exit 2; }
 [[ -z ${DATABASE_URL:-} ]] || { echo 'reset: DATABASE_URL is set; this script reads only VENDURE_DB_*' >&2; exit 2; }
 unset PGHOSTADDR PGSERVICE
-export PGHOST="$VENDURE_DB_HOST" PGPORT="$VENDURE_DB_PORT" PGUSER="$VENDURE_DB_USERNAME" PGPASSWORD="$VENDURE_DB_PASSWORD" PGDATABASE="$ADMIN_DB"
+PGUSER=$(trim "$VENDURE_DB_USERNAME")
+PGPASSWORD=$(trim "$VENDURE_DB_PASSWORD")
+export PGHOST="$VENDURE_DB_HOST" PGPORT="$VENDURE_DB_PORT" PGUSER PGPASSWORD PGDATABASE="$ADMIN_DB"
 
 guard_server() {
   databases=$(psql -X --csv -t -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c 'select datname from pg_database where not datistemplate')
@@ -23,6 +31,9 @@ guard_server() {
       *) echo "reset: $DEMO_HOST holds $name; this is not the demo server" >&2; exit 2 ;;
     esac
   done <<< "$databases"
+  local tables
+  tables=$(psql -X -tA -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema')")
+  [[ $tables == 0 ]] || { echo "reset: $DEMO_HOST's postgres database holds tables; this is not the demo server" >&2; exit 2; }
   grep -Fxq "$GOLDEN_DB" <<< "$databases" || { echo 'reset: no golden copy' >&2; exit 2; }
 }
 guard_server
