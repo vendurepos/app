@@ -51,7 +51,12 @@ guard_server() {
 }
 guard_server
 if ! grep -Fxq "$DEMO_DB" <<< "$databases"; then
-  psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "CREATE DATABASE $DEMO_DB"
+  if grep -Fxq "$GOLDEN_DB" <<< "$databases"; then
+    # A failed reset leaves the demo missing beside its golden copy; restore it rather than reseed.
+    psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "CREATE DATABASE $DEMO_DB TEMPLATE $GOLDEN_DB"
+  else
+    psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "CREATE DATABASE $DEMO_DB"
+  fi
 fi
 channel=$(psql -X -v ON_ERROR_STOP=1 -d "$DEMO_DB" -tAc "select to_regclass('public.channel')")
 if [[ -z $channel ]]; then

@@ -83,6 +83,15 @@ describe('hosted demo start', () => {
     expect(result.calls.join('\n')).not.toMatch(/npm|CREATE|DROP/i);
   });
 
+  it('restores a missing demo from its golden copy without seeding', () => {
+    const result = runStart({ STUB_DATABASES: 'postgres\nvendurepos_demo_golden', STUB_CHANNEL: 'channel' });
+    expect(result.status).toBe(0);
+    expect(result.calls.filter(call => /CREATE DATABASE|^npm /.test(call))).toEqual([
+      expect.stringContaining('CREATE DATABASE vendurepos_demo TEMPLATE vendurepos_demo_golden'),
+    ]);
+    expect(result.calls.at(-1)).toBe('node --import tsx src/index.ts');
+  });
+
   it('seeds a fresh store and creates its golden copy before starting', () => {
     const result = runStart({ STUB_DATABASES: withoutGolden });
     expect(result.status).toBe(0);

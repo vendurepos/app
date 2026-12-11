@@ -51,10 +51,10 @@ restore() {
 }
 
 if ! restore; then
-  sleep "$RESTORE_RETRY_SECONDS"
+  sleep "$RESTORE_RETRY_SECONDS" || true
   if ! restore; then
-    echo "reset: could not restore $DEMO_DB from $GOLDEN_DB; restarting so start.sh reseeds it" >&2
-    restart 'restarting on an empty database'
+    echo "reset: could not restore $DEMO_DB from $GOLDEN_DB; restarting so start.sh restores it" >&2
+    restart 'restarting with the demo database missing'
     exit 1
   fi
 fi

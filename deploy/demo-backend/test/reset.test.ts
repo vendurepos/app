@@ -30,7 +30,9 @@ esac
 `, { mode: 0o755 });
     writeFileSync(join(dir, 'pg_isready'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     writeFileSync(join(dir, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    // Stand in for the Bash builtin so no test ever signals a real PID 1.
+    // The function shadows the builtin; the PATH stub catches /usr/bin/env kill.
+    // Neither covers command -p kill or /bin/kill, so reset.sh must call plain kill.
+    writeFileSync(join(dir, 'kill'), `#!/bin/sh\nprintf 'kill %s\\n' "$*" >> "$STUB_LOG"\n`, { mode: 0o755 });
     const bashEnv = join(dir, 'bash_env');
     writeFileSync(bashEnv, `kill() { printf 'kill %s\\n' "$*" >> "$STUB_LOG"; }\n`);
     const { status, stderr } = spawnSync('bash', ['deploy/demo-backend/reset.sh'], {
