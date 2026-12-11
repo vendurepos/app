@@ -686,6 +686,7 @@ test('the customer sheet body scrolls on a short screen; Save and Close stay on 
   // An empty address line 1 is refused before any request; the refusal shows on screen, not below the order history.
   await sheet.getByTestId('customer-form-addresses-billing-edit').click();
   await sheet.getByTestId('customer-form-addresses-billing-address1').fill('');
+  await expect(sheet.getByTestId('customer-sheet-address-unsaved')).toHaveText('Save or undo the address changes before removing an address.');
   await sheet.getByTestId('customer-sheet-save').click();
   await expect(sheet.getByTestId('customer-sheet-error')).toBeVisible();
   await expect(sheet.getByTestId('customer-sheet-error')).toBeInViewport();

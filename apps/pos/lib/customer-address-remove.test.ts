@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SyncContext } from '@tallyui/core';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
-import { addressEditorChange, CUSTOMER_ADDRESS_REMOVE_FORBIDDEN_TEXT, CUSTOMER_ADDRESS_REMOVE_UNREACHED_TEXT, DELETE_ADDRESS_MUTATION, readSavedAddresses, removableAddresses, removeConfirmText, removeCustomerAddress,
-  SAVED_ADDRESSES_QUERY, type SavedAddress } from './customer-address-remove';
+import { addressEditorChange, DELETE_ADDRESS_MUTATION, readSavedAddresses, removableAddresses, removeConfirmText, removeCustomerAddress,
+  SAVED_ADDRESSES_QUERY, savedAddressRole, type SavedAddress } from './customer-address-remove';
 
 const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -36,38 +38,73 @@ it('offers the default billing address first, then the default shipping one, and
 });
 
 it('names the address and says which address Vendure makes the default, or that there is none', () => {
-  const both = address('a1', true, true);
-  expect(removeConfirmText(both, [both], 'Ada Lovelace')).toEqual([
+  const both = address('a1', true, true), billing = address('a2', true, false), shipping = address('a3', false, true), other = address('a4', false, false);
+  expect(removeConfirmText(both, [both], 'Ada Lovelace', englishT)).toEqual([
     "Remove 12 Engine Row, London from Ada Lovelace's account in Vendure?",
     'It is the default billing and shipping address, and the customer has no other saved address.',
   ]);
-  expect(removeConfirmText(both, [both, address('a2', false, false)], 'Ada Lovelace')[1])
+  expect(removeConfirmText(both, [both, other], 'Ada Lovelace', englishT)[1])
     .toBe("It is the default billing and shipping address, so Vendure makes the customer's oldest other saved address the default.");
-  expect(removeConfirmText(address('a1', false, true), [address('a1', false, true)], 'Ada Lovelace')[1])
+  expect(removeConfirmText(billing, [billing, other], 'Ada Lovelace', englishT)[1])
+    .toBe("It is the default billing address, so Vendure makes the customer's oldest other saved address the default.");
+  expect(removeConfirmText(billing, [billing], 'Ada Lovelace', englishT)[1])
+    .toBe('It is the default billing address, and the customer has no other saved address.');
+  expect(removeConfirmText(shipping, [shipping, other], 'Ada Lovelace', englishT)[1])
+    .toBe("It is the default shipping address, so Vendure makes the customer's oldest other saved address the default.");
+  expect(removeConfirmText(shipping, [shipping], 'Ada Lovelace', englishT)[1])
     .toBe('It is the default shipping address, and the customer has no other saved address.');
   const noCity = { ...both, city: '' };
-  expect(removeConfirmText(noCity, [noCity], 'Ada Lovelace')[0]).toBe("Remove 12 Engine Row from Ada Lovelace's account in Vendure?");
+  expect(removeConfirmText(noCity, [noCity], 'Ada Lovelace', englishT)[0]).toBe("Remove 12 Engine Row from Ada Lovelace's account in Vendure?");
+});
+
+it('savedAddressRole names each role', () => {
+  expect(savedAddressRole(address('a1', true, true), englishT)).toBe('Billing and shipping');
+  expect(savedAddressRole(address('a2', true, false), englishT)).toBe('Billing');
+  expect(savedAddressRole(address('a3', false, true), englishT)).toBe('Shipping');
+  expect(englishT('vendurepos.customer_address_remove.row', { role: 'Billing', address: '12 Engine Row, London' })).toBe('Billing: 12 Engine Row, London');
 });
 
 it('removes one address and maps every refusal to its text', async () => {
   const fetchStub = vi.fn<typeof fetch>().mockResolvedValue(json({ data: { deleteCustomerAddress: { success: true } } }));
   vi.stubGlobal('fetch', fetchStub);
-  await expect(removeCustomerAddress(context, 'a1')).resolves.toEqual({ ok: true });
+  await expect(removeCustomerAddress(context, 'a1', englishT)).resolves.toEqual({ ok: true });
   expect(fetchStub.mock.calls[0][0]).toBe('https://store.test/admin-api');
   expect(JSON.parse(fetchStub.mock.calls[0][1]!.body as string)).toEqual({ query: DELETE_ADDRESS_MUTATION, variables: { id: 'a1' } });
 
   const answers: [Response | Error, unknown][] = [
-    [json({ errors: [{ message: 'Forbidden' }] }, 403), { error: CUSTOMER_ADDRESS_REMOVE_FORBIDDEN_TEXT }],
-    [json({ errors: [{ message: 'You are not currently authorized', extensions: { code: 'FORBIDDEN' } }], data: null }), { error: CUSTOMER_ADDRESS_REMOVE_FORBIDDEN_TEXT }],
+    [json({ errors: [{ message: 'Forbidden' }] }, 403), { error: "This till's role can't remove the store's customer addresses. Ask the store's admin to add the Delete customer permission." }],
+    [json({ errors: [{ message: 'You are not currently authorized', extensions: { code: 'FORBIDDEN' } }], data: null }), { error: "This till's role can't remove the store's customer addresses. Ask the store's admin to add the Delete customer permission." }],
     [new Response('', { status: 401 }), { error: SESSION_ENDED_TEXT }],
     [json({ errors: [{ message: 'Address is in use' }] }), { error: "The store didn't remove this address, so it is still saved: Address is in use." }],
     [json({ data: { deleteCustomerAddress: { success: false } } }), { error: "The store didn't remove this address, so it is still saved. Try again." }],
     [json({ errors: [{ message: 'No Address with the id "a1" could be found', extensions: { code: 'ENTITY_NOT_FOUND' } }], data: null }), { ok: true }],
-    [new TypeError('Failed to fetch'), { error: CUSTOMER_ADDRESS_REMOVE_UNREACHED_TEXT }],
+    [new TypeError('Failed to fetch'), { error: 'The till lost the store before it answered, so this address may not be removed. Close and reopen the customer to check.' }],
   ];
   for (const [answer, expected] of answers) {
     vi.stubGlobal('fetch', answer instanceof Error ? vi.fn().mockRejectedValue(answer) : vi.fn().mockResolvedValue(answer));
-    await expect(removeCustomerAddress(context, 'a1')).resolves.toEqual(expected);
+    await expect(removeCustomerAddress(context, 'a1', englishT)).resolves.toEqual(expected);
+  }
+});
+
+it('reads its lines from the catalogue', async () => {
+  const keyT = ((key: string) => key) as AppT;
+  const both = address('a1', true, true), billing = address('a2', true, false), shipping = address('a3', false, true);
+  expect(savedAddressRole(both, keyT)).toBe('vendurepos.customer_address_remove.role_billing_shipping');
+  expect(savedAddressRole(billing, keyT)).toBe('vendurepos.customer_address_remove.role_billing');
+  expect(savedAddressRole(shipping, keyT)).toBe('vendurepos.customer_address_remove.role_shipping');
+  expect(removeConfirmText(both, [both], 'Ada Lovelace', keyT)).toEqual([
+    'vendurepos.customer_address_remove.confirm_question', 'vendurepos.customer_address_remove.last_billing_shipping',
+  ]);
+  expect(removeConfirmText(shipping, [shipping, billing], 'Ada Lovelace', keyT)[1]).toBe('vendurepos.customer_address_remove.next_shipping');
+  const answers: [Response | Error, string][] = [
+    [json({}, 403), 'vendurepos.customer_address_remove.forbidden'],
+    [json({ errors: [{ message: 'Address is in use' }] }), 'vendurepos.customer_address_remove.failed_detail'],
+    [json({ data: { deleteCustomerAddress: { success: false } } }), 'vendurepos.customer_address_remove.failed_retry'],
+    [new TypeError('Failed to fetch'), 'vendurepos.customer_address_remove.unreached'],
+  ];
+  for (const [answer, error] of answers) {
+    vi.stubGlobal('fetch', answer instanceof Error ? vi.fn().mockRejectedValue(answer) : vi.fn().mockResolvedValue(answer));
+    await expect(removeCustomerAddress(context, 'a1', keyT)).resolves.toEqual({ error });
   }
 });
 
