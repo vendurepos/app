@@ -223,16 +223,21 @@ it('skips the reconcile below register 1', async () => {
   expect(reconcile).not.toHaveBeenCalled();
 });
 
-it.each(['register_approval_required', 'register_closure_exists'])('waits while a register command is refused: %s', async code => {
+it.each([
+  'register_session_unknown', undefined, 'register_approval_required', 'register_approval_invalid', 'register_closure_number_invalid',
+])('waits while a register command is refused: %s', async code => {
   kv.setItem(storeEpochKey(session), 'old');
   const store = await open();
-  await (await registerCommand(store)).incrementalPatch({ syncStatus: 'rejected', error: { code, message: code } });
+  await (await registerCommand(store)).incrementalPatch({ syncStatus: 'rejected', ...(code === undefined ? {} : { error: { code, message: code } }) });
   await store.close();
   expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
   expect(kv.getItem(storeEpochKey(session))).toBe('old');
 });
 
-it.each(['register_session_superseded', 'register_session_abandoned'])('clears a finally refused register command: %s', async code => {
+it.each([
+  'register_session_superseded', 'register_session_abandoned', 'register_session_already_open', 'register_closure_exists',
+  'register_session_closed', 'register_supersede_forbidden', 'idempotency_mismatch',
+])('clears a register command refused for good: %s', async code => {
   kv.setItem(storeEpochKey(session), 'old');
   const store = await open();
   await (await registerCommand(store)).incrementalPatch({ syncStatus: 'rejected', error: { code, message: code } });
