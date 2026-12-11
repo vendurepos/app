@@ -10,6 +10,8 @@ export const DEV_DEFAULTS: StoreEnv = {
   cookieSecret: 'vendurepos-dev-cookie-secret', dbHost: '127.0.0.1', dbUsername: 'vendure', dbPassword: 'vendure', apiDebug: true,
 };
 
+const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1'];
+
 /** Reads the hosted-store overrides (demo store, docs proposal); throws when a non-loopback host keeps a dev secret or debug. */
 export function readStoreEnv(env: Record<string, string | undefined>): StoreEnv {
   const origins = env.VENDURE_CORS_ORIGINS?.split(',').map(origin => origin.trim()).filter(Boolean);
@@ -26,11 +28,14 @@ export function readStoreEnv(env: Record<string, string | undefined>): StoreEnv 
     dbPassword: env.VENDURE_DB_PASSWORD?.trim() || DEV_DEFAULTS.dbPassword,
     apiDebug: debug === 'true',
   };
-  if (!['127.0.0.1', 'localhost', '::1'].includes(store.serverHost)) {
+  if (!LOOPBACK_HOSTS.includes(store.serverHost)) {
     const offenders: string[] = [];
     if (store.superadminPassword === DEV_DEFAULTS.superadminPassword) offenders.push('VENDURE_SUPERADMIN_PASSWORD');
     if (store.cookieSecret === DEV_DEFAULTS.cookieSecret) offenders.push('VENDURE_COOKIE_SECRET');
     if (store.apiDebug) offenders.push('VENDURE_API_DEBUG');
+    if (store.dbPassword === DEV_DEFAULTS.dbPassword && !LOOPBACK_HOSTS.includes(store.dbHost)) offenders.push('VENDURE_DB_PASSWORD');
+    if (store.corsOrigins.length === DEV_DEFAULTS.corsOrigins.length &&
+      store.corsOrigins.every((origin, index) => origin === DEV_DEFAULTS.corsOrigins[index])) offenders.push('VENDURE_CORS_ORIGINS');
     if (offenders.length) throw new Error(`Hosted store (VENDURE_HOST=${store.serverHost}) refuses dev defaults: ${offenders.join(', ')}`);
   }
   return store;

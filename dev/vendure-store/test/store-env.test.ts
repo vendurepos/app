@@ -45,18 +45,35 @@ describe('readStoreEnv', () => {
   });
 
   const hosted = { VENDURE_HOST: '0.0.0.0' };
+  const newSecrets = { VENDURE_SUPERADMIN_PASSWORD: 'demo-password', VENDURE_COOKIE_SECRET: 'demo-secret', VENDURE_API_DEBUG: 'false' };
   const refusal = 'Hosted store (VENDURE_HOST=0.0.0.0) refuses dev defaults: ';
 
   it('reports all unsafe hosted settings in order', () => {
-    expect(() => readStoreEnv(hosted)).toThrow(new Error(refusal + 'VENDURE_SUPERADMIN_PASSWORD, VENDURE_COOKIE_SECRET, VENDURE_API_DEBUG'));
+    expect(() => readStoreEnv({ ...hosted, VENDURE_DB_HOST: 'db' }))
+      .toThrow(new Error(refusal + 'VENDURE_SUPERADMIN_PASSWORD, VENDURE_COOKIE_SECRET, VENDURE_API_DEBUG, VENDURE_DB_PASSWORD, VENDURE_CORS_ORIGINS'));
     expect(() => readStoreEnv({ ...hosted, VENDURE_SUPERADMIN_PASSWORD: 'demo-password' }))
-      .toThrow(new Error(refusal + 'VENDURE_COOKIE_SECRET, VENDURE_API_DEBUG'));
+      .toThrow(new Error(refusal + 'VENDURE_COOKIE_SECRET, VENDURE_API_DEBUG, VENDURE_CORS_ORIGINS'));
   });
 
   it('accepts a hosted bind with new secrets and debug disabled', () => {
     expect(readStoreEnv({
-      ...hosted, VENDURE_SUPERADMIN_PASSWORD: 'demo-password', VENDURE_COOKIE_SECRET: 'demo-secret', VENDURE_API_DEBUG: 'false',
+      ...hosted, ...newSecrets, VENDURE_CORS_ORIGINS: 'https://app.vendurepos.com', VENDURE_DB_HOST: 'db', VENDURE_DB_PASSWORD: 'demo-db',
     }).serverHost).toBe('0.0.0.0');
+  });
+
+  it('refuses the dev DB password only for a non-loopback DB host', () => {
+    const env = { ...hosted, ...newSecrets, VENDURE_CORS_ORIGINS: 'https://app.vendurepos.com' };
+    expect(() => readStoreEnv({ ...env, VENDURE_DB_HOST: 'db' })).toThrow(new Error(refusal + 'VENDURE_DB_PASSWORD'));
+    expect(() => readStoreEnv({ ...env, VENDURE_DB_HOST: '127.0.0.1' })).not.toThrow();
+  });
+
+  it('refuses the dev CORS list on a hosted bind', () => {
+    expect(() => readStoreEnv({ ...hosted, ...newSecrets })).toThrow(new Error(refusal + 'VENDURE_CORS_ORIGINS'));
+  });
+
+  it('guards the IPv6 wildcard bind and recognizes a padded dev password', () => {
+    expect(() => readStoreEnv({ VENDURE_HOST: '::' })).toThrow(/^Hosted store \(VENDURE_HOST=::\) refuses dev defaults: VENDURE_SUPERADMIN_PASSWORD,/);
+    expect(() => readStoreEnv({ ...hosted, VENDURE_SUPERADMIN_PASSWORD: ' superadmin ' })).toThrow(refusal + 'VENDURE_SUPERADMIN_PASSWORD');
   });
 
   it.each(['localhost', '::1'])('allows dev settings on %s', host => {
