@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { FONT_SETTINGS } from '@tallyui/theme';
-import { FONT_KEY, loadFont, saveFont, subscribeFont } from './font-setting';
+import { englishT } from './__fixtures__/app-t-en';
+import { FONT_KEY, fontLabel, loadFont, saveFont, subscribeFont } from './font-setting';
 import type { KeyValueStore } from './session';
 
 let store: KeyValueStore;
@@ -38,4 +39,12 @@ it('notifies on save and stops after unsubscribe', () => {
   unsubscribe();
   saveFont('auto', store);
   expect(listener).toHaveBeenCalledTimes(1);
+});
+
+it('names each font as before', () => {
+  expect(Object.fromEntries(FONT_SETTINGS.map((font) => [font, fontLabel(font, englishT)]))).toEqual({
+    auto: 'Match theme', system: 'System',
+    instrument: 'DM Sans · Instrument Serif', grotesk: 'Space Grotesk',
+    fraunces: 'DM Sans · Fraunces', manrope: 'Manrope',
+  });
 });
