@@ -235,6 +235,17 @@ it('the register names and statuses read their English', () => {
   expect(englishT('vendurepos.register_choice.open_since_on', { time: '14:38', device: 'Till two' })).toBe('Open since 14:38 on Till two');
 });
 
+it("the closures list's placeholder strings read their English", () => {
+  expect(englishT('vendurepos.closure_history.detail_title', { register: 'Front counter', number: 1 })).toBe('Front counter · Closure #1');
+  expect(englishT('vendurepos.closure_history.row', { register: 'This device', number: 2, closed: '12 Dec 2026, 09:30' })).toBe('This device · Closure #2 · 12 Dec 2026, 09:30');
+  expect(englishT('vendurepos.closure_history.open_since', { register: 'Till two', since: '09:30' })).toBe('Till two · Open since 09:30');
+  expect(englishT('vendurepos.closure_history.counting_since', { register: 'Till two', since: '09:30' })).toBe('Till two · Counting since 09:30');
+  expect(englishT('vendurepos.closure_history.print_x_label', { register: 'Till two' })).toBe('Print X-report for Till two');
+  expect(englishT('vendurepos.closure_history.list_sales', { amount: '€245.50' })).toBe('Sales €245.50');
+  expect(englishT('vendurepos.closure_history.list_cash_at_open', { amount: '€120.00' })).toBe('Cash at open €120.00');
+  expect(englishT('vendurepos.closure_history.list_cash_at_close', { amount: '€150.00' })).toBe('Cash at close €150.00');
+});
+
 it('the Product search check messages read their English', () => {
   expect(englishT('vendurepos.search_fields.no_product_field', { name: 'supplierCode' })).toBe(`This store's products have no custom field named "supplierCode".`);
   expect(englishT('vendurepos.search_fields.no_variant_field', { name: 'material' })).toBe(`This store's product variants have no custom field named "material".`);

@@ -121,11 +121,11 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   const openClosure = merged.find((row) => row.id === openId);
   if (openRow && openClosure) return (
     <View testID="closure-detail" className="gap-2">
-      <Text testID="closure-detail-title" className="font-semibold">{`${openRow.register} · Closure #${openRow.number}`}</Text>
+      <Text testID="closure-detail-title" className="font-semibold">{t('vendurepos.closure_history.detail_title', { register: openRow.register, number: openRow.number })}</Text>
       <ScrollView className="max-h-96">{zReportLines(openClosure, { store, currency, timezone, printedAt: new Date().toISOString() }, t).map((line, at) => <Text key={at}>{line}</Text>)}</ScrollView>
       {error ? <Text testID="closure-history-print-error" className="text-destructive">{error}</Text> : null}
-      <Button testID="closure-detail-print" variant="secondary" onPress={() => printCopy(openClosure.id)}><Text>Print again</Text></Button>
-      <Button testID="closure-detail-back" variant="secondary" onPress={() => setOpenId(null)}><Text>Back</Text></Button>
+      <Button testID="closure-detail-print" variant="secondary" onPress={() => printCopy(openClosure.id)}><Text>{t('vendurepos.closure_history.print_again')}</Text></Button>
+      <Button testID="closure-detail-back" variant="secondary" onPress={() => setOpenId(null)}><Text>{t('vendurepos.closure_history.back')}</Text></Button>
     </View>
   );
   // This till's own session is read locally (the server has it only once the outbox sends the open); left out, the server's is used.
@@ -135,9 +135,11 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
     .filter((row) => !filters?.registerId || row.registerId === filters.registerId);
   const openFloats = openRows.map((row) => row.registerId === registerId && ownSession ? ownSession.counted_float_minor : remote.floats[row.registerId]);
   const summary = closureSummary(merged, { open: openRows.length, openFloats, storeKey, currency, timezone, today, blind, filters });
-  const tiles = [['discrepancy', 'Discrepancy', summary.discrepancy, 'counted − expected'], ['sessions', 'Sessions', summary.sessions, summary.sessionsNote],
-    ['cash-at-open', 'Cash at open', summary.cashAtOpen, 'floats'], ['cash-activity', 'Cash activity', summary.cashActivity, 'sales − refunds ± movements'],
-    ['cash-at-close', 'Cash at close', summary.cashAtClose, 'counted']];
+  const tiles = [['discrepancy', t('vendurepos.closure_history.tile_discrepancy'), summary.discrepancy, t('vendurepos.closure_history.tile_discrepancy_note')],
+    ['sessions', t('vendurepos.closure_history.tile_sessions'), summary.sessions, summary.sessionsNote],
+    ['cash-at-open', t('vendurepos.closure_history.tile_cash_at_open'), summary.cashAtOpen, t('vendurepos.closure_history.tile_cash_at_open_note')],
+    ['cash-activity', t('vendurepos.closure_history.tile_cash_activity'), summary.cashActivity, t('vendurepos.closure_history.tile_cash_activity_note')],
+    ['cash-at-close', t('vendurepos.closure_history.tile_cash_at_close'), summary.cashAtClose, t('vendurepos.closure_history.tile_cash_at_close_note')]];
   // The closed rows by close day, in list order (newest first).
   const days = rows.reduce<{ day: string; label: string; rows: ClosureHistoryRow[] }[]>((groups, row) => {
     const last = groups[groups.length - 1];
@@ -149,12 +151,12 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
       <View testID="closures-filters" className="flex-row flex-wrap items-start gap-2">
         <DateRangeMenu testID="closures-filter-period" value={period} onChange={setPeriod} timezone={timezone} />
         <FilterSelect id="closures-filter-cashier" value={cashier} onChange={setCashier}
-          options={[{ value: 'all', label: 'All cashiers' }, ...closureCashiers(merged, { storeKey, timezone, today }).map((value) => ({ value, label: value }))]} />
+          options={[{ value: 'all', label: t('vendurepos.closure_history.all_cashiers') }, ...closureCashiers(merged, { storeKey, timezone, today }).map((value) => ({ value, label: value }))]} />
         <FilterSelect id="closures-filter-register" value={register} onChange={setRegister}
-          options={[{ value: 'all', label: 'All registers' }, { value: registerId, label: t('vendurepos.register_choice.this_device') },
+          options={[{ value: 'all', label: t('vendurepos.closure_history.all_registers') }, { value: registerId, label: t('vendurepos.register_choice.this_device') },
             ...Object.entries(remote.names).filter(([id]) => id !== registerId).map(([value, label]) => ({ value, label }))]} />
         {Platform.OS === 'web' && !blind && rows.length > 0 ? (
-          <Button testID="closure-history-export" variant="secondary" className="ml-auto" onPress={exportCsv}><Text>Export CSV</Text></Button>
+          <Button testID="closure-history-export" variant="secondary" className="ml-auto" onPress={exportCsv}><Text>{t('vendurepos.closure_history.export_csv')}</Text></Button>
         ) : null}
       </View>
       <View className="flex-row flex-wrap gap-4">
@@ -169,29 +171,31 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
       <View className="rounded-md border border-border">
         <Tabs value={filter} onValueChange={setFilter}>
           <TabsList className="m-2 flex-row self-start">
-            <TabsTrigger testID="closures-filter-all" value="all"><Text>All</Text></TabsTrigger>
-            <TabsTrigger testID="closures-filter-open" value="open"><Text>Open</Text></TabsTrigger>
-            <TabsTrigger testID="closures-filter-closed" value="closed"><Text>Closed</Text></TabsTrigger>
+            <TabsTrigger testID="closures-filter-all" value="all"><Text>{t('vendurepos.closure_history.filter_all')}</Text></TabsTrigger>
+            <TabsTrigger testID="closures-filter-open" value="open"><Text>{t('vendurepos.closure_history.filter_open')}</Text></TabsTrigger>
+            <TabsTrigger testID="closures-filter-closed" value="closed"><Text>{t('vendurepos.closure_history.filter_closed')}</Text></TabsTrigger>
           </TabsList>
         </Tabs>
         <View className="flex-row gap-2 border-b border-border px-4 py-2">
-          {['Closure', 'Expected', 'Counted', 'Result'].map((head, at) => (
+          {[t('vendurepos.closure_history.head_closure'), t('vendurepos.closure_history.head_expected'), t('vendurepos.closure_history.head_counted'), t('vendurepos.closure_history.head_result')].map((head, at) => (
             <Text key={head} className={`text-xs uppercase text-muted-foreground ${at === 0 ? 'flex-1' : CELL}`}>{head}</Text>
           ))}
           {!blind ? <View className={PRINT} /> : null}
         </View>
         {filter !== 'closed' ? openRows.map((row) => (
           <View key={row.registerId} testID={`closures-open-${row.registerId}`} className="flex-row items-center gap-2 border-b border-border px-4 py-3">
-            <Text className="flex-1">{`${row.register} · ${row.status === 'open' ? 'Open' : 'Counting'} since ${row.since}`}</Text>
+            <Text className="flex-1">{row.status === 'open'
+              ? t('vendurepos.closure_history.open_since', { register: row.register, since: row.since })
+              : t('vendurepos.closure_history.counting_since', { register: row.register, since: row.since })}</Text>
             {session && xReportOffered(row.registerId, { ownRegisterId: registerId, status: row.status, printable: remote.printable }) ? (
-              <Button testID={`closures-open-print-x-${row.registerId}`} variant="secondary" accessibilityLabel={`Print X-report for ${row.register}`}
-                onPress={() => printRemoteX(row)}><Text>Print X-report</Text></Button>
+              <Button testID={`closures-open-print-x-${row.registerId}`} variant="secondary" accessibilityLabel={t('vendurepos.closure_history.print_x_label', { register: row.register })}
+                onPress={() => printRemoteX(row)}><Text>{t('vendurepos.closure_history.print_x')}</Text></Button>
             ) : null}
           </View>
         )) : null}
         {filter !== 'closed' && xNotice?.text ? <Text testID="closures-open-notice" className="px-4 py-3">{xNotice.text}</Text> : null}
-        {filter !== 'closed' && xNotice?.retry ? <Button testID="closures-open-retry" variant="secondary" className="mx-4 mb-3 self-start" onPress={() => printRemoteX(xNotice)}><Text>Retry</Text></Button> : null}
-        {filter === 'open' && openRows.length === 0 ? <Text testID="closures-open-empty" className="px-4 py-3">No register is open.</Text> : null}
+        {filter !== 'closed' && xNotice?.retry ? <Button testID="closures-open-retry" variant="secondary" className="mx-4 mb-3 self-start" onPress={() => printRemoteX(xNotice)}><Text>{t('vendurepos.closure_history.retry')}</Text></Button> : null}
+        {filter === 'open' && openRows.length === 0 ? <Text testID="closures-open-empty" className="px-4 py-3">{t('vendurepos.closure_history.open_empty')}</Text> : null}
         {filter !== 'open' ? days.map((group) => (
           <View key={group.day} testID={`closures-day-${group.day}`}>
             <Text className="border-b border-border bg-muted px-4 py-2 text-sm font-medium">{group.label}</Text>
@@ -199,18 +203,18 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
               <View key={row.id} className="flex-row items-center gap-2 border-b border-border px-4 py-3">
                 <Pressable testID={`closure-history-open-${suffix(row)}`} disabled={blind} accessibilityRole="button" onPress={() => setOpenId(row.id)}
                   className="flex-1 flex-row gap-2">
-                  <Text testID={`closure-history-row-${suffix(row)}`} className="flex-1">{`${row.register} · Closure #${row.number} · ${row.closedAt}`}</Text>
+                  <Text testID={`closure-history-row-${suffix(row)}`} className="flex-1">{t('vendurepos.closure_history.row', { register: row.register, number: row.number, closed: row.closedAt })}</Text>
                   {[row.expected, row.cashAtClose, row.variance].map((cell, at) => <Text key={at} className={CELL}>{cell}</Text>)}
                 </Pressable>
                 {!blind ? (
                   <Button testID={`closure-history-print-${suffix(row)}`} variant="secondary" className={PRINT}
-                    accessibilityLabel={t('vendurepos.closure_history.print_again_label', { number: row.number })} onPress={() => printCopy(row.id)}><Text>Print again</Text></Button>
+                    accessibilityLabel={t('vendurepos.closure_history.print_again_label', { number: row.number })} onPress={() => printCopy(row.id)}><Text>{t('vendurepos.closure_history.print_again')}</Text></Button>
                 ) : null}
               </View>
             ))}
           </View>
         )) : null}
-        {filter === 'all' && rows.length === 0 ? <Text testID="closure-history-empty" className="px-4 py-3">No closures in this period.</Text> : null}
+        {filter === 'all' && rows.length === 0 ? <Text testID="closure-history-empty" className="px-4 py-3">{t('vendurepos.closure_history.empty_period')}</Text> : null}
       </View>
     </View>
   ) : null;
@@ -221,25 +225,27 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
           <View key={row.id}>
             <Pressable testID={`closure-history-open-${suffix(row)}`} disabled={blind} accessibilityRole="button" onPress={() => setOpenId(row.id)}>
               <Text testID={`closure-history-row-${suffix(row)}`}>
-                {`${row.register} · Closure #${row.number} · ${row.closedAt}${row.salesTotal ? ` · Sales ${row.salesTotal}` : ''}`
-                  + `${row.cashAtOpen ? ` · Cash at open ${row.cashAtOpen}` : ''}${row.cashAtClose ? ` · Cash at close ${row.cashAtClose}` : ''}`
-                  + `${row.variance ? ` · ${row.variance}` : ''}`}
+                {[t('vendurepos.closure_history.row', { register: row.register, number: row.number, closed: row.closedAt }),
+                  row.salesTotal ? t('vendurepos.closure_history.list_sales', { amount: row.salesTotal }) : '',
+                  row.cashAtOpen ? t('vendurepos.closure_history.list_cash_at_open', { amount: row.cashAtOpen }) : '',
+                  row.cashAtClose ? t('vendurepos.closure_history.list_cash_at_close', { amount: row.cashAtClose }) : '',
+                  row.variance].filter(Boolean).join(' · ')}
               </Text>
             </Pressable>
             {!blind ? (
               <Button testID={`closure-history-print-${suffix(row)}`} variant="secondary"
                 accessibilityLabel={t('vendurepos.closure_history.print_again_label', { number: row.number })} onPress={() => printCopy(row.id)}>
-                <Text>Print again</Text>
+                <Text>{t('vendurepos.closure_history.print_again')}</Text>
               </Button>
             ) : null}
           </View>
         ))}
-        {rows.length === 0 ? <Text testID="closure-history-empty">No closures in the last 92 days.</Text> : null}
+        {rows.length === 0 ? <Text testID="closure-history-empty">{t('vendurepos.closure_history.empty_92_days')}</Text> : null}
       </ScrollView>}
-      {remoteError ? <Text testID="closure-history-remote-error">{"Other registers' closures could not be loaded."}</Text> : null}
+      {remoteError ? <Text testID="closure-history-remote-error">{t('vendurepos.closure_history.remote_error')}</Text> : null}
       {error ? <Text testID="closure-history-print-error" className="text-destructive">{error}</Text> : null}
       {view !== 'table' && Platform.OS === 'web' && !blind && rows.length > 0 ? (
-        <Button testID="closure-history-export" variant="secondary" onPress={exportCsv}><Text>Export CSV</Text></Button>
+        <Button testID="closure-history-export" variant="secondary" onPress={exportCsv}><Text>{t('vendurepos.closure_history.export_csv')}</Text></Button>
       ) : null}
     </>
   );
@@ -249,16 +255,17 @@ export function ClosureHistory({ closures, session, register, registerId, storeK
   closures: ClosureCollection | null; session: Session | null; register: ReturnType<typeof useRegisterSession>; registerId: string | null | undefined;
   storeKey: string; store: string; currency: string; timezone: string; open: boolean; onOpenChange: (open: boolean) => void;
 }) {
+  const t = useAppT();
   if (!closures || !registerId || !register.lastClosure) return null;
   return (
     <>
-      <Button testID="closure-history-open" variant="secondary" onPress={() => onOpenChange(true)}><Text>Closures</Text></Button>
+      <Button testID="closure-history-open" variant="secondary" onPress={() => onOpenChange(true)}><Text>{t('vendurepos.closure_history.open_button')}</Text></Button>
       {open ? (
         <Dialog open onOpenChange={onOpenChange}>
           <DialogContent testID="closure-history">
-            <DialogTitle>Closures</DialogTitle>
+            <DialogTitle>{t('vendurepos.closure_history.title')}</DialogTitle>
             <ClosureList closures={closures} session={session} registerId={registerId} storeKey={storeKey} store={store} currency={currency} timezone={timezone} blind={register.blind} active={open} ownSession={register.session} />
-            <Button testID="closure-history-close" onPress={() => onOpenChange(false)}><Text>Close</Text></Button>
+            <Button testID="closure-history-close" onPress={() => onOpenChange(false)}><Text>{t('vendurepos.closure_history.close')}</Text></Button>
           </DialogContent>
         </Dialog>
       ) : null}
