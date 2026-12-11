@@ -42,7 +42,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
   }, [session]);
   const registerOptions = useMemo(() => registerFilterOptions(registerId, registers, t), [registerId, registers, t]);
   const query = useMemo<OrderListQuery>(() => ({ search, filters }), [search, filters]);
-  const { orders, totalItems, notice, loading, loadMore, reload } = useOrderList(session, scope === 'store', query, timezone);
+  const { orders, totalItems, notice, loading, loadMore, reload } = useOrderList(session, scope === 'store', query, timezone, t);
   const rows = useMemo(() => orders.map(order => toOrderTableRow(order, timezone)), [orders, timezone]);
   const groups = groupOrdersByDay(rows, storeDayOf(new Date().toISOString(), timezone), t);
   const discountsAreTaxedRows = useOptionalConnector()?.discountsAreTaxedRows === true;

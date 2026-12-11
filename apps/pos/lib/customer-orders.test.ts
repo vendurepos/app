@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { CUSTOMER_ORDERS_TAKE, loadCustomerOrders } from './customer-orders';
-import { ORDER_HISTORY_FAILED_TEXT, ORDER_HISTORY_FORBIDDEN_TEXT } from './order-history';
+import { englishT } from './__fixtures__/app-t-en';
 import type { Session } from './session';
 
 const session = { url: 'https://shop.example.com', email: 'till@example.com', token: 'test-token', settings: {}, stock: { trackInventory: true, outOfStockThreshold: 0 } } as Session;
@@ -10,7 +10,7 @@ it("loadCustomerOrders reads that customer's 5 newest orders and returns the ite
   const items = [{ id: '7', code: 'ABC7' }, { id: '3', code: 'ABC3' }];
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: { customer: { orders: { items, totalItems: 2 } } } }));
   vi.stubGlobal('fetch', fetch);
-  expect(await loadCustomerOrders(session, 'c1')).toEqual({ orders: items });
+  expect(await loadCustomerOrders(session, 'c1', englishT)).toEqual({ orders: items });
   expect(CUSTOMER_ORDERS_TAKE).toBe(5);
   expect(fetch).toHaveBeenCalledOnce();
   const { variables } = JSON.parse(fetch.mock.calls[0][1].body);
@@ -20,10 +20,10 @@ it("loadCustomerOrders reads that customer's 5 newest orders and returns the ite
 
 it('loadCustomerOrders answers a 403 with the forbidden notice', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({}, { status: 403 })));
-  expect(await loadCustomerOrders(session, 'c1')).toEqual({ notice: { text: ORDER_HISTORY_FORBIDDEN_TEXT, retry: false } });
+  expect(await loadCustomerOrders(session, 'c1', englishT)).toEqual({ notice: { text: "This till can't read the store's orders: its role lacks the Read order permission. Ask the store's admin to add it.", retry: false } });
 });
 
 it('loadCustomerOrders answers a network error with the failed notice and a retry', async () => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')));
-  expect(await loadCustomerOrders(session, 'c1')).toEqual({ notice: { text: ORDER_HISTORY_FAILED_TEXT, retry: true } });
+  expect(await loadCustomerOrders(session, 'c1', englishT)).toEqual({ notice: { text: "Can't load the store's orders.", retry: true } });
 });

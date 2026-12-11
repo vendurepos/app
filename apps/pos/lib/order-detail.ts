@@ -11,14 +11,9 @@ import { registerLabel, type ListedRegister } from './register-choice';
 import { sessionContext, type Session } from './session';
 import { fetchTillDiscounts, TALLY_DISCOUNT_SKU, type TillOrder } from './till-refund';
 
-export const ORDER_NOT_SYNCED_TEXT = "This sale hasn't reached the store yet. You can open it here once it has synced.";
-const ORDER_GONE_TEXT = "This order isn't in the store any more.";
-export const ORDER_DETAIL_FAILED_TEXT = "Can't load this order.";
-export const ORDER_LOADING_TEXT = 'Loading the order…';
-
-/** The order sheet's customer line: the customer's name, or "Guest" without one or for the plugin's walk-in. */
-export function orderCustomerName(order: Pick<VendureOrder, 'customer'>): string {
-  if (!order.customer || isWalkIn(order.customer)) return 'Guest';
+/** The order sheet's customer line: the customer's name, or the guest label without one or for the plugin's walk-in. */
+export function orderCustomerName(order: Pick<VendureOrder, 'customer'>, t: AppT): string {
+  if (!order.customer || isWalkIn(order.customer)) return t('vendurepos.order_detail.guest');
   return `${order.customer.firstName} ${order.customer.lastName}`.trim() || order.customer.emailAddress;
 }
 
@@ -30,7 +25,7 @@ export function orderHeaderMeta(order: Pick<VendureOrder, 'orderPlacedAt' | 'upd
   const day = storeDayOf(instant, timezone), today = storeDayOf(now.toISOString(), timezone);
   const yesterday = new Date(`${today}T00:00:00Z`);
   yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-  const label = day === today ? 'Today' : day === yesterday.toISOString().slice(0, 10) ? 'Yesterday'
+  const label = day === today ? t('vendurepos.order_detail.today') : day === yesterday.toISOString().slice(0, 10) ? t('vendurepos.order_detail.yesterday')
     : new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: tz }).format(new Date(instant));
   const parts = [label, new Date(instant).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', timeZone: tz }), order.customFields?.tallyCashierRef?.trim()].filter(Boolean);
   const id = order.customFields?.tallyRegisterId;
@@ -39,10 +34,10 @@ export function orderHeaderMeta(order: Pick<VendureOrder, 'orderPlacedAt' | 'upd
 }
 
 /** The Vendure id to read for a row, or the note shown instead when the store has no order for it yet. */
-export function orderDetailTarget(row: PosOrder | OrderHistoryRow): { orderId: string } | { note: string } {
+export function orderDetailTarget(row: PosOrder | OrderHistoryRow, t: AppT): { orderId: string } | { note: string } {
   if ('syncStatus' in row) {
     // The plugin sets serverRefs.orderId to the Vendure order's id when it applies the sale.
-    return row.syncStatus === 'applied' && row.serverRefs?.orderId ? { orderId: row.serverRefs.orderId } : { note: ORDER_NOT_SYNCED_TEXT };
+    return row.syncStatus === 'applied' && row.serverRefs?.orderId ? { orderId: row.serverRefs.orderId } : { note: t('vendurepos.order_detail.not_synced') };
   }
   return { orderId: row.id };
 }
@@ -119,13 +114,13 @@ export function orderDetailView(order: VendureOrder): OrderDetailView {
   };
 }
 
-/** Errors as OrderHistoryNotice: 401/403 as orderHistoryNotice says them, anything else ORDER_DETAIL_FAILED_TEXT with a retry. */
-export function orderDetailNotice(error: unknown): OrderHistoryNotice {
-  const notice = orderHistoryNotice(error);
-  return notice.retry ? { text: ORDER_DETAIL_FAILED_TEXT, retry: true } : notice;
+/** Errors as OrderHistoryNotice: 401/403 as orderHistoryNotice says them, anything else the failed text with a retry. */
+export function orderDetailNotice(error: unknown, t: AppT): OrderHistoryNotice {
+  const notice = orderHistoryNotice(error, t);
+  return notice.retry ? { text: t('vendurepos.order_detail.failed'), retry: true } : notice;
 }
 
-export function useOrderDetail(session: Session, orderId: string | null): {
+export function useOrderDetail(session: Session, orderId: string | null, t: AppT): {
   order: TillOrder | null; notice: OrderHistoryNotice | null; loading: boolean; reload(): void;
 } {
   const [order, setOrder] = useState<TillOrder | null>(null);
@@ -148,14 +143,14 @@ export function useOrderDetail(session: Session, orderId: string | null): {
         ? { ...found, tallyDiscounts: await fetchTillDiscounts(context, found.id) } : found).then(found => {
       if (cancelled) return;
       setOrder(found);
-      setNotice(found ? null : { text: ORDER_GONE_TEXT, retry: false });
+      setNotice(found ? null : { text: t('vendurepos.order_detail.gone'), retry: false });
       setLoading(false);
     }, (error: unknown) => {
       if (cancelled) return;
-      setNotice(orderDetailNotice(error));
+      setNotice(orderDetailNotice(error, t));
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [session, orderId, attempt]);
+  }, [session, orderId, attempt, t]);
   return { order, notice, loading, reload: () => setAttempt(value => value + 1) };
 }

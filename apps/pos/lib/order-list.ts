@@ -73,14 +73,14 @@ export function groupOrdersByDay(rows: readonly OrderTableRow[], today: StoreDay
   }
   return groups;
 }
-export async function loadOrderPage(session: Session, query: OrderListQuery, timezone: string, skip: number): Promise<{ orders: VendureOrder[]; totalItems: number } | { notice: OrderHistoryNotice }> {
+export async function loadOrderPage(session: Session, query: OrderListQuery, timezone: string, skip: number, t: AppT): Promise<{ orders: VendureOrder[]; totalItems: number } | { notice: OrderHistoryNotice }> {
   try {
     const { items, totalItems } = await listVendureOrderDetails(sessionContext(session), orderListOptions(query, timezone, skip));
     return { orders: items, totalItems };
-  } catch (error) { return { notice: orderHistoryNotice(error) }; }
+  } catch (error) { return { notice: orderHistoryNotice(error, t) }; }
 }
 
-export function useOrderList(session: Session, open: boolean, query: OrderListQuery, timezone: string): {
+export function useOrderList(session: Session, open: boolean, query: OrderListQuery, timezone: string, t: AppT): {
   orders: VendureOrder[]; totalItems: number; notice: OrderHistoryNotice | null; loading: boolean; loadMore(): void; reload(): void;
 } {
   const [orders, setOrders] = useState<VendureOrder[]>([]);
@@ -93,7 +93,7 @@ export function useOrderList(session: Session, open: boolean, query: OrderListQu
   const request = useCallback((skip: number) => {
     const id = ++counter.current;
     setLoading(true);
-    void loadOrderPage(session, { search, filters: JSON.parse(filters) }, timezone, skip).then(result => {
+    void loadOrderPage(session, { search, filters: JSON.parse(filters) }, timezone, skip, t).then(result => {
       if (id !== counter.current) return;
       if ('orders' in result) {
         setOrders(rows => skip === 0 ? result.orders : [...rows, ...result.orders.filter(order => !rows.some(row => row.id === order.id))]);
@@ -102,7 +102,7 @@ export function useOrderList(session: Session, open: boolean, query: OrderListQu
       } else setNotice(result.notice);
       setLoading(false);
     });
-  }, [session, search, filters, timezone]);
+  }, [session, search, filters, timezone, t]);
   useEffect(() => {
     // Only a search-only change waits; opening, filters and reloads run immediately.
     const inputs = [open, session, filters, timezone, attempt, search];

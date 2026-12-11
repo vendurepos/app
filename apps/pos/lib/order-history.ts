@@ -2,12 +2,11 @@ import type { OrderHistoryRow } from '@tallyui/components';
 import { ConnectorUnauthorizedError } from '@tallyui/core';
 import { listVendureOrders, type VendureOrderSummary } from '@tallyui/connector-vendure';
 import { sessionContext, type Session } from './session';
+import type { AppT } from './app-strings';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 
 // One page, newest first; the panel lists recent sales, not the store's whole history.
 const ORDER_HISTORY_TAKE = 25;
-export const ORDER_HISTORY_FORBIDDEN_TEXT = "This till can't read the store's orders: its role lacks the Read order permission. Ask the store's admin to add it.";
-export const ORDER_HISTORY_FAILED_TEXT = "Can't load the store's orders.";
 export type OrderHistoryNotice = { text: string; retry: boolean };
 
 /** Vendure's order state code as words: PaymentSettled → "Payment settled". Custom states use the same PascalCase form. */
@@ -26,19 +25,19 @@ export function toOrderHistoryRow(order: VendureOrderSummary): OrderHistoryRow {
   };
 }
 
-export function orderHistoryNotice(error: unknown): OrderHistoryNotice {
+export function orderHistoryNotice(error: unknown, t: AppT): OrderHistoryNotice {
   if (error instanceof ConnectorUnauthorizedError) {
-    return { text: error.status === 403 ? ORDER_HISTORY_FORBIDDEN_TEXT : SESSION_ENDED_TEXT, retry: false };
+    return { text: error.status === 403 ? t('vendurepos.order_history.forbidden') : SESSION_ENDED_TEXT, retry: false };
   }
-  return { text: ORDER_HISTORY_FAILED_TEXT, retry: true };
+  return { text: t('vendurepos.order_history.failed'), retry: true };
 }
 
-export async function loadOrderHistory(session: Session): Promise<{ orders: VendureOrderSummary[] } | { notice: OrderHistoryNotice }> {
+export async function loadOrderHistory(session: Session, t: AppT): Promise<{ orders: VendureOrderSummary[] } | { notice: OrderHistoryNotice }> {
   try {
     const { items } = await listVendureOrders(sessionContext(session), { take: ORDER_HISTORY_TAKE });
     return { orders: items };
   } catch (error) {
-    return { notice: orderHistoryNotice(error) };
+    return { notice: orderHistoryNotice(error, t) };
   }
 }
 
