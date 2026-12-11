@@ -2,6 +2,7 @@ import { vendureProductTraits } from '@tallyui/connector-vendure';
 import type { SyncContext } from '@tallyui/core';
 import { searchProducts } from '@tallyui/pos';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { checkSearchFields, loadSearchFields, NO_SEARCH_FIELDS, onSearchFieldsChange, parseFieldNames, saveSearchFields, searchFieldsKey, searchFieldsText } from './search-fields';
 import type { KeyValueStore } from './session';
 
@@ -92,7 +93,7 @@ describe('checkSearchFields', () => {
   }
   it.each(['string', 'localeString', 'text', 'localeText', 'int', 'float'])('accepts scalar %s using the authenticated config query', async type => {
     const fetch = config(type);
-    expect(await checkSearchFields(context, fields)).toEqual({ ok: true });
+    expect(await checkSearchFields(context, fields, englishT)).toEqual({ ok: true });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(`${context.baseUrl}/admin-api`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...context.headers }, signal: context.signal,
       body: JSON.stringify({ query: '{ globalSettings { serverConfig { entityCustomFields { entityName customFields { ... on CustomField { name type list } } } } } }' }),
@@ -103,22 +104,22 @@ describe('checkSearchFields', () => {
     [{ product: [], variant: ['material'] }, `This store's product variants have no custom field named "material".`],
   ] as const)('requires names on their own entity: %j', async (selection, error) => {
     config('string');
-    expect(await checkSearchFields(context, selection)).toEqual({ ok: false, error });
+    expect(await checkSearchFields(context, selection, englishT)).toEqual({ ok: false, error });
   });
   it.each([['text', true], ['relation', false]] as const)('rejects %s with list %s', async (type, list) => {
     config(type, list);
-    expect(await checkSearchFields(context, fields)).toEqual({ ok: false, error: 'The custom field "material" is not a single text or number field, so it cannot be searched.' });
+    expect(await checkSearchFields(context, fields, englishT)).toEqual({ ok: false, error: 'The custom field "material" is not a single text or number field, so it cannot be searched.' });
   });
   it.each([
     [new Response(null, { status: 500 }), 'HTTP 500'], [Response.json({ errors: [{ message: 'Not permitted' }] }), 'Not permitted'],
   ] as const)('reports a store error', async (response, message) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
-    expect(await checkSearchFields(context, fields)).toEqual({ ok: false, error: `Could not check the fields with the store (${message}). Try again when online.` });
+    expect(await checkSearchFields(context, fields, englishT)).toEqual({ ok: false, error: `Could not check the fields with the store (${message}). Try again when online.` });
   });
   it('reports network errors but propagates cancellation', async () => {
     const failure = new Error('offline');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(failure));
-    expect(await checkSearchFields(context, fields)).toEqual({ ok: false, error: 'Could not check the fields with the store (offline). Try again when online.' });
-    await expect(checkSearchFields({ ...context, signal: AbortSignal.abort() }, fields)).rejects.toBe(failure);
+    expect(await checkSearchFields(context, fields, englishT)).toEqual({ ok: false, error: 'Could not check the fields with the store (offline). Try again when online.' });
+    await expect(checkSearchFields({ ...context, signal: AbortSignal.abort() }, fields, englishT)).rejects.toBe(failure);
   });
 });

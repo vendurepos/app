@@ -34,7 +34,7 @@ export function SearchFieldsSettings({ session }: { session: Session }): JSX.Ele
       const fields = { product, variant };
       let result;
       try {
-        result = await checkSearchFields(sessionContext(session), fields);
+        result = await checkSearchFields(sessionContext(session), fields, t);
       } catch {
         if (mounted.current) {
           setChecking(false);
