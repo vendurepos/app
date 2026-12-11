@@ -178,6 +178,7 @@ it("lists every register's closures of this store, this device's and the others'
   ]);
   expect(rows[0]).toMatchObject({ registerId: 'drawer-2', salesTotal: '€245.50', cashAtOpen: '', cashAtClose: '€150.00', variance: 'Exact' });
   expect(closureHistoryRows([floated], { ...options, names })[0]).toMatchObject({ cashAtOpen: '€120.00' });
+  expect(closureHistoryRows([remote], { ...options, names: {} })[0].register).toBe(`Register ${remote.register_id.slice(0, 8)}`);
 });
 
 it("names another register in the closures CSV's Register column", () => {
