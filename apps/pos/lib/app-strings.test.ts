@@ -46,6 +46,8 @@ const SOURCES = {
   'vendurepos.sale_customer.': './sale-customer.tsx',
   'vendurepos.reports.': './reports-panel.tsx',
   'vendurepos.reports_drawer.': './reports-drawer-card.tsx',
+  'vendurepos.customers.': './customers-panel.tsx',
+  'vendurepos.customer_sheet.': './customer-sheet.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -183,4 +185,13 @@ it("the Reports drawer card's placeholder strings read their English", () => {
   expect(englishT('vendurepos.reports_drawer.float', { amount: '€100.00' })).toBe('Opening float €100.00');
   expect(englishT('vendurepos.reports_drawer.cash_sales', { sales: 2, amount: '€9.52' })).toBe('Cash sales · 2 €9.52');
   expect(englishT('vendurepos.reports_drawer.expected', { amount: '€109.52' })).toBe('Expected in drawer €109.52');
+});
+
+it("the Customers screen's placeholder strings read their English", () => {
+  expect(englishT('vendurepos.customers.sort_by', { label: 'Last name' })).toBe('Sort by Last name');
+  expect(englishT('vendurepos.customers.edit_name', { name: 'Ada Lovelace' })).toBe('Edit Ada Lovelace');
+  expect(englishT('vendurepos.customers.showing', { shown: 8, total: 10 })).toBe('Showing 8 of 10 customers');
+  expect(englishT('vendurepos.customer_sheet.title_edit', { name: 'Ada Lovelace' })).toBe('Edit Ada Lovelace');
+  expect(englishT('vendurepos.customer_sheet.remove_named', { name: '12 Engine Row' })).toBe('Remove 12 Engine Row');
+  expect(englishT('vendurepos.customer_sheet.order', { reference: 'DEMO-000004' })).toBe('Order DEMO-000004');
 });

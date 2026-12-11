@@ -8,12 +8,14 @@ import { useCustomerAccess } from './customer-edit';
 import { CustomerSheet } from './customer-sheet';
 import { RefreshIcon } from './nav-icons';
 import type { Session } from './session';
+import { useAppT } from './use-app-t';
 
 // Column widths for the wide table, header and cells alike: the avatar column fits its circle, and the email column is
 // twice as wide so an address does not wrap mid-word at 1280 (v2's table).
 const COLUMN_CLASS = ['w-16 flex-none', undefined, undefined, 'flex-[2]', undefined, undefined, 'w-20 flex-none'];
 
 export function CustomersPanel({ session, timezone, onOpenOrder }: { session: Session; timezone: string; onOpenOrder?: (row: OrderHistoryRow) => void }): JSX.Element {
+  const t = useAppT();
   const wide = useWindowDimensions().width >= 640;
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<CustomerSort>(DEFAULT_CUSTOMER_SORT);
@@ -27,23 +29,23 @@ export function CustomersPanel({ session, timezone, onOpenOrder }: { session: Se
     <VStack testID="customers-panel" className="flex-1">
       <HStack dataSet={{ print: 'hide' }} className="items-center border-b border-border px-4 py-2">
         <View className="min-w-[200px] flex-1">
-          <SearchInput testID="customers-search" value={search} onChangeText={setSearch} placeholder="Name, email or phone" />
+          <SearchInput testID="customers-search" value={search} onChangeText={setSearch} placeholder={t('vendurepos.customers.search_placeholder')} />
         </View>
-        {access.create && <Button testID="customers-add" variant="secondary" size="sm" className="ml-2" onPress={() => setSheet({ row: null })}><Text>Add customer</Text></Button>}
+        {access.create && <Button testID="customers-add" variant="secondary" size="sm" className="ml-2" onPress={() => setSheet({ row: null })}><Text>{t('vendurepos.customers.add')}</Text></Button>}
       </HStack>
       {notice ? <HStack dataSet={{ print: 'hide' }} className="items-center border-b border-border px-4 py-2" space="sm">
         <Text testID="customers-notice" className="flex-1 text-sm text-muted-foreground">{notice.text}</Text>
         {notice.retry ? <Button testID="customers-retry" variant="secondary" size="sm" disabled={loading} onPress={reload}>
-          <Text>Try again</Text>
+          <Text>{t('vendurepos.customers.retry')}</Text>
         </Button> : null}
       </HStack> : null}
       <ScrollView className="flex-1">
         <Table>
           {wide ? <TableHeader><TableRow>
-            {([{ label: '' }, { label: 'First name', field: 'firstName' }, { label: 'Last name', field: 'lastName' }, { label: 'Email', field: 'emailAddress' },
-              { label: 'Billing address' }, { label: 'Date created', field: 'createdAt' }, ...(access.update ? [{ label: '' }] : [])] as { label: string; field?: CustomerSortField }[]).map(({ label, field }, index) => (
+            {([{ label: '' }, { label: t('vendurepos.customers.col_first_name'), field: 'firstName' }, { label: t('vendurepos.customers.col_last_name'), field: 'lastName' }, { label: t('vendurepos.customers.col_email'), field: 'emailAddress' },
+              { label: t('vendurepos.customers.col_billing_address') }, { label: t('vendurepos.customers.col_date_created'), field: 'createdAt' }, ...(access.update ? [{ label: '' }] : [])] as { label: string; field?: CustomerSortField }[]).map(({ label, field }, index) => (
               <TableHead key={index} className={COLUMN_CLASS[index]} aria-sort={field ? (sort.field === field ? (sort.dir === 'ASC' ? 'ascending' : 'descending') : 'none') : undefined}>
-                {field ? <Pressable accessibilityRole="button" accessibilityLabel={'Sort by ' + label} testID={'customers-sort-' + field} onPress={() => setSort(current => nextCustomerSort(current, field))}>
+                {field ? <Pressable accessibilityRole="button" accessibilityLabel={t('vendurepos.customers.sort_by', { label })} testID={'customers-sort-' + field} onPress={() => setSort(current => nextCustomerSort(current, field))}>
                   <Text>{label}{sort.field === field ? (sort.dir === 'ASC' ? ' ▲' : ' ▼') : ''}</Text>
                 </Pressable> : <Text>{label}</Text>}</TableHead>
             ))}
@@ -51,7 +53,7 @@ export function CustomersPanel({ session, timezone, onOpenOrder }: { session: Se
           <TableBody>
             {customers.map(row => {
               const name = `${row.firstName} ${row.lastName}`.trim() || row.email;
-              const edit = access.update && <Button testID={`customers-edit-${row.id}`} variant="ghost" size="sm" accessibilityLabel={`Edit ${name}`} onPress={() => setSheet({ row })}><Text>Edit</Text></Button>;
+              const edit = access.update && <Button testID={`customers-edit-${row.id}`} variant="ghost" size="sm" accessibilityLabel={t('vendurepos.customers.edit_name', { name })} onPress={() => setSheet({ row })}><Text>{t('vendurepos.customers.edit')}</Text></Button>;
               const avatar = <Avatar className="h-9 w-9" tone="primary" fallback={avatarInitials(`${row.firstName} ${row.lastName}`.trim() || row.email)} />;
               // A demo saved before customers had dates has none until Reset demo; formatting an invalid date throws.
               const missingDate = !row.createdAt || Number.isNaN(Date.parse(row.createdAt));
@@ -80,19 +82,19 @@ export function CustomersPanel({ session, timezone, onOpenOrder }: { session: Se
             })}
           </TableBody>
         </Table>
-        {loading && customers.length === 0 ? <Text testID="customers-loading" className="p-4">Loading customers…</Text> : null}
+        {loading && customers.length === 0 ? <Text testID="customers-loading" className="p-4">{t('vendurepos.customers.loading')}</Text> : null}
         {!loading && customers.length === 0 && !notice ? <Text testID="customers-empty" className="p-4 text-muted-foreground">
-          {search.trim() ? 'No customers match this search.' : 'No customers on the store yet.'}
+          {search.trim() ? t('vendurepos.customers.empty_search') : t('vendurepos.customers.empty')}
         </Text> : null}
         {customers.length > 0 ? <HStack className="items-center justify-between px-4 py-3">
           <HStack className="items-center gap-1">
-            <Text testID="customers-count">{`Showing ${customers.length} of ${totalItems} customers`}</Text>
-            <IconButton testID="customers-refresh" variant="ghost" size="sm" accessibilityLabel="Refresh customers" disabled={loading} onPress={reload}>
+            <Text testID="customers-count">{t('vendurepos.customers.showing', { shown: customers.length, total: totalItems })}</Text>
+            <IconButton testID="customers-refresh" variant="ghost" size="sm" accessibilityLabel={t('vendurepos.customers.refresh')} disabled={loading} onPress={reload}>
               <RefreshIcon size={16} />
             </IconButton>
           </HStack>
           {customers.length < totalItems ? <Button testID="customers-more" variant="secondary" size="sm" disabled={loading} onPress={loadMore}>
-            <Text>Show more</Text>
+            <Text>{t('vendurepos.customers.more')}</Text>
           </Button> : null}
         </HStack> : null}
       </ScrollView>
