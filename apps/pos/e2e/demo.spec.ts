@@ -3973,6 +3973,53 @@ test('Sign out and Hand over wait while the sale holds a payment (#504)', async 
   await expect(page.getByTestId('demo-enter')).toBeVisible();
 });
 
+test('Sign out and Hand over wait while a sale switch is in flight (#510)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  const mugTab = page.getByRole('tab', { includeHidden: true }).filter({ hasText: 'Tally Fixture Mug' });
+  await expect(mugTab).toHaveAttribute('aria-selected', 'true');
+  await page.getByTestId('new-sale-tab').click();
+  await expect(mugTab).toHaveAttribute('aria-selected', 'false');
+  await page.getByTestId('product-tile-Filter Coffee').click();
+  await expect(page.getByRole('tab', { name: /Filter Coffee/ })).toHaveAttribute('aria-selected', 'true');
+
+  type LockWindow = Window & {
+    lockStates: { signOut: boolean; handOver: boolean; reason: string | null }[];
+    lockObserver: MutationObserver;
+  };
+  await page.evaluate(() => {
+    const target = window as Window as LockWindow;
+    target.lockStates = [];
+    const disabled = (el: Element | null) => el?.getAttribute('aria-disabled') === 'true' || el?.hasAttribute('disabled') === true;
+    const record = () => {
+      const signOut = document.querySelector('[data-testid="sign-out"]');
+      const handOver = document.querySelector('[data-testid="hand-over"]');
+      if (signOut || handOver) target.lockStates.push({
+        signOut: disabled(signOut),
+        handOver: disabled(handOver),
+        reason: document.querySelector('[data-testid="sign-out-locked"]')?.textContent ?? null,
+      });
+    };
+    target.lockObserver = new MutationObserver(record);
+    target.lockObserver.observe(document.body, { subtree: true, childList: true, attributes: true });
+    record();
+    Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]')).find((tab) => tab.textContent?.includes('Tally Fixture Mug'))!.click();
+    document.querySelector<HTMLElement>('[data-testid="register-bar-cashier"]')!.click();
+  });
+
+  const sheet = page.getByTestId('cashier-sheet');
+  await expect(mugTab).toHaveAttribute('aria-selected', 'true');
+  await expect(sheet.getByTestId('sign-out')).toBeEnabled();
+  const states = await page.evaluate(() => (window as Window as LockWindow).lockStates);
+  expect(states.length).toBeGreaterThan(0);
+  expect(states[0]).toEqual({ signOut: true, handOver: true, reason: 'Sign out waits until the sale is saved.' });
+  expect(states.at(-1)).toMatchObject({ signOut: false, handOver: false });
+  await page.evaluate(() => (window as Window as LockWindow).lockObserver.disconnect());
+});
+
 type HeldFetch = { holdInfo: boolean; heldInfo: (() => void)[]; heldLogout: (() => void)[] };
 
 // Holds the server's logout until released, so the sign-out window stays open (#508); with `info`, also holds the
