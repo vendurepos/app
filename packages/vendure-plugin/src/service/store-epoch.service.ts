@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { RequestContext, SettingsStoreEntry, TransactionalConnection } from '@vendure/core';
+import { InternalServerError, RequestContext, SettingsStoreEntry, TransactionalConnection } from '@vendure/core';
 
 /** Namespace of the settings key that reset.sh deletes after a restore. */
 export const STORE_EPOCH_NAMESPACE = 'tallyPos';
@@ -14,13 +14,22 @@ export class StoreEpochService {
   constructor(private readonly connection: TransactionalConnection) {}
 
   async current(ctx: RequestContext): Promise<string> {
-    const repository = this.connection.getRepository(ctx, SettingsStoreEntry);
+    // A read replica could lag behind a reset or a fresh mint.
+    const repository = this.connection.getRepository(ctx, SettingsStoreEntry, { replicationMode: 'master' });
     const where = { key: STORE_EPOCH_KEY, scope: '' };
     const existing = await repository.findOneBy(where);
-    if (existing) return existing.value;
+    if (existing) return this.epochValue(existing.value);
 
     await repository.createQueryBuilder().insert().into(SettingsStoreEntry)
-      .values(new SettingsStoreEntry({ ...where, value: randomUUID() })).orIgnore().execute();
-    return (await repository.findOneByOrFail(where)).value;
+      .values(new SettingsStoreEntry({ ...where, value: randomUUID() })).orIgnore()
+      // MySQL's ignored INSERT IGNORE returns no id, so TypeORM's re-select would throw. We read the stored row below.
+      .updateEntity(false).execute();
+    return this.epochValue((await repository.findOneByOrFail(where)).value);
+  }
+
+  private epochValue(value: unknown): string {
+    // A hand-edited row must never be served as an invalid epoch.
+    if (typeof value !== 'string' || value.length === 0) throw new InternalServerError('tallyPos.storeEpoch is not a string');
+    return value;
   }
 }

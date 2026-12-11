@@ -401,6 +401,9 @@ Version 4 is version 3 with one addition: `register.closure.submit` may carry `o
 A database restore script should delete that row right after the restore. The next `/tally/v1/info` read mints a new epoch.
 At sign-in, a till that previously saw this store under a different epoch clears that store's local data.
 
+Run `DELETE FROM settings_store_entry WHERE key = 'tallyPos.storeEpoch';` only after replacing the database. Deleting that row on a live store makes every till clear its local data for this store at its next sign-in.
+Rolling back below this plugin version or removing the plugin for more than 7 days lets Vendure's weekly orphaned settings cleanup delete the row. After re-upgrading, the next read mints a new epoch and tills clear their local data at sign-in.
+
 ### Register read: GET /tally/v1/registers/:id
 
 A till or back office reads one register of the active channel, to show or reprint past Z reports from the server. The route needs the same permission as the command route (`TallyPosSell` or `CreateOrder`) and writes nothing.
