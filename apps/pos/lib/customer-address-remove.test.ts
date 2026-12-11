@@ -61,7 +61,6 @@ it('savedAddressRole names each role', () => {
   expect(savedAddressRole(address('a1', true, true), englishT)).toBe('Billing and shipping');
   expect(savedAddressRole(address('a2', true, false), englishT)).toBe('Billing');
   expect(savedAddressRole(address('a3', false, true), englishT)).toBe('Shipping');
-  expect(englishT('vendurepos.customer_address_remove.row', { role: 'Billing', address: '12 Engine Row, London' })).toBe('Billing: 12 Engine Row, London');
 });
 
 it('removes one address and maps every refusal to its text', async () => {

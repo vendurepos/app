@@ -508,7 +508,6 @@ export const APP_EN = {
   'vendurepos.customer_address_remove.role_billing_shipping': 'Billing and shipping',
   'vendurepos.customer_address_remove.role_billing': 'Billing',
   'vendurepos.customer_address_remove.role_shipping': 'Shipping',
-  'vendurepos.customer_address_remove.row': '{role}: {address}',
   'vendurepos.customer_address_remove.confirm_question': "Remove {address} from {name}'s account in Vendure?",
   'vendurepos.customer_address_remove.next_billing_shipping': "It is the default billing and shipping address, so Vendure makes the customer's oldest other saved address the default.",
   'vendurepos.customer_address_remove.next_billing': "It is the default billing address, so Vendure makes the customer's oldest other saved address the default.",

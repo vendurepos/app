@@ -115,7 +115,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
       {row !== null && canRemoveAddress && removable.length > 0 && <VStack testID="customer-sheet-saved-addresses" className="gap-1 px-4">
         {removable.map(a => <VStack key={a.id} className="gap-1">
           <HStack testID={`customer-sheet-address-${a.id}`} className="items-center justify-between">
-            <Text className="flex-1 text-sm">{t('vendurepos.customer_address_remove.row', { role: savedAddressRole(a, t), address: savedAddressName(a) })}</Text>
+            <Text className="flex-1 text-sm">{`${savedAddressRole(a, t)}: ${savedAddressName(a)}`}</Text>
             <Button testID={`customer-sheet-address-remove-${a.id}`} variant="secondary" size="sm" accessibilityLabel={t('vendurepos.customer_sheet.remove_named', { name: savedAddressName(a) })}
               disabled={!online || saving || removing || confirming !== null || addressUnsaved} onPress={() => { setConfirming(a.id); setRemoveError(null); }}>
               <Text>{t('vendurepos.customer_sheet.remove')}</Text>
