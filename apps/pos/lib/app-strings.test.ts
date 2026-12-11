@@ -54,6 +54,7 @@ const SOURCES = {
   'vendurepos.card_readers.': './card-readers.ts',
   'vendurepos.receipt_templates.': './receipt-templates.ts',
   'vendurepos.printer_profiles.': './printer-profiles.ts',
+  'vendurepos.receipt_printer.': './receipt-printer.ts',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -240,4 +241,10 @@ it('the printing labels read their English', () => {
   expect(englishT('vendurepos.printer_profiles.other')).toBe('Other');
   expect(englishT('vendurepos.printer_profiles.paper_narrow')).toBe('58 mm');
   expect(englishT('vendurepos.printer_profiles.paper_wide')).toBe('80 mm');
+});
+
+it('the print status lines read their English', () => {
+  expect(englishT('vendurepos.receipt_printer.sent_to', { name: 'Front counter' })).toBe('Sent to Front counter.');
+  expect(englishT('vendurepos.receipt_printer.failed', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and on this network, then try again, or print with the dialog.");
+  expect(englishT('vendurepos.receipt_printer.failed_after_close', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and on this network, then reprint it from Orders.");
 });

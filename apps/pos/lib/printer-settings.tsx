@@ -43,9 +43,9 @@ export function PrinterSettings(): JSX.Element {
     if (testing.current.has(profile.id)) return;
     testing.current.add(profile.id);
     setTests((all) => ({ ...all, [profile.id]: { busy: true } }));
-    const failure = await printTestTo(profile);
+    const failure = await printTestTo(profile, t);
     testing.current.delete(profile.id);
-    setTests((all) => ({ ...all, [profile.id]: { busy: false, text: failure ?? printedOn(profile.name) } }));
+    setTests((all) => ({ ...all, [profile.id]: { busy: false, text: failure ?? printedOn(profile.name, t) } }));
   }
   function save() {
     const portNumber = Number(port);

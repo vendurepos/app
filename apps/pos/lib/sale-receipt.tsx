@@ -13,6 +13,7 @@ import { printFailedAfterClose, useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
 import { liveReceiptCashierKind, liveReceiptOrderNumber, printStandardReceipt } from './standard-receipt';
 import { StandardReceiptPreview } from './standard-receipt-preview';
+import { useAppT } from './use-app-t';
 
 /**
  * The completed sale's receipt, with paid-back money from the stored order; New sale starts the next one.
@@ -28,6 +29,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   onConfirmed?(orderId: string): void;
   orders?: RxCollection<PosOrder> | null; capabilities?: ServerCapabilities; context?: SyncContext;
 }) {
+  const t = useAppT();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -47,8 +49,8 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   const { printer, busy, status, print: printDirect } = useReceiptPrinter();
   // Only a direct print fails; the till's notice offers Orders, not the dialog button that went with the receipt.
   const afterPrint = useCallback((failure: string | null, name: string) => {
-    if (failure !== null && !mounted.current) onPrintFailedAfterClose?.(printFailedAfterClose(name));
-  }, [onPrintFailedAfterClose]);
+    if (failure !== null && !mounted.current) onPrintFailedAfterClose?.(printFailedAfterClose(name, t));
+  }, [onPrintFailedAfterClose, t]);
   const [sheetOpen, setSheetOpen] = useState(false);
   // A direct printer takes the receipt (resolving to its failure line, or null); without one, the browser's print dialog does.
   const print = useMemo(() => {
