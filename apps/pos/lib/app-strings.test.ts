@@ -74,6 +74,9 @@ const SOURCES = {
   'vendurepos.z_report.': './z-report.ts',
   'vendurepos.closure_copy.': './closure-history.ts',
   'vendurepos.closure_words.': './z-report.ts',
+  'vendurepos.x_report_notice.': ['./remote-x-report.ts', './print-x-report.ts'],
+  'vendurepos.print_title.': ['./print-x-report.ts', './closure-history-sheet.tsx', '../app/index.tsx'],
+  'vendurepos.closure_history.': './closure-history-sheet.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {

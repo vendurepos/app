@@ -7,7 +7,7 @@ import { DEMO_FACETS, demoBrand } from '../lib/demo/facets';
 import { DEMO_PUBLIC_NOTE, DEMO_STAFF_NOTE } from '../lib/demo/order-notes';
 import { DEMO_CUSTOMER_NOTE, DEMO_FRONT_COUNTER, DEMO_INFO_NO_METHODS_KEY, DEMO_STORAGE_KEY, DemoStore } from '../lib/demo/store';
 import { OPEN_REGISTER_TEXT } from '../lib/pay-gate';
-import { FAILED_REFUNDS_UNCHECKED_TEXT } from '../lib/remote-x-report';
+import { APP_EN } from '../lib/app-strings';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { recordPrints } from './print-recorder';
@@ -2754,9 +2754,10 @@ test('Reports opens on the drawer card: since, float + cash sales = expected, Pr
   await expect(drawer.getByTestId('reports-drawer-print-x')).toHaveText('Print X-report');
   await drawer.getByTestId('reports-drawer-print-x').click();
   await expect(page.frameLocator('#vendurepos-print').locator('p', { hasText: 'X report · Register open' })).toHaveCount(1);
+  await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', 'X report');
   const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
   expect(printed).toEqual(expect.arrayContaining(['X report · Register open', 'Opening float €100.00']));
-  expect(printed).not.toContain(FAILED_REFUNDS_UNCHECKED_TEXT);
+  expect(printed).not.toContain(APP_EN['vendurepos.x_report_notice.failed_refunds_unchecked']);
   await expect(drawer.getByTestId('reports-drawer-print-error')).toHaveCount(0);
 
   await expect(drawer.getByTestId('reports-drawer-open-register')).toHaveAttribute('aria-label', 'Open the register panel');
@@ -2896,6 +2897,7 @@ test('the demo signs in with one click, sells, runs a register day, keeps it ove
   await expect(page.getByTestId('closure-blind-counted')).toHaveCount(0);
   await sheet.getByTestId('closure-print').click();
   const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
+  await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', 'Z report #1');
   expect(printed).toEqual(expect.arrayContaining([
     'Z report · Closure #1', 'Sales 1', 'Sales total €19.04', 'Opening float €100.00', 'Cash sales €19.04',
     'Cash expected €119.04', 'Cash counted €119.04', 'Cash variance €0.00',
@@ -3785,7 +3787,7 @@ test('a demo till prints an X report mid-shift and stays open', async ({ page })
   expect(printed).toEqual(expect.arrayContaining([
     'X report · Register open', 'Sales 0', 'Opening float €100.00', 'Cash expected €100.00',
   ]));
-  expect(printed).not.toContain(FAILED_REFUNDS_UNCHECKED_TEXT);
+  expect(printed).not.toContain(APP_EN['vendurepos.x_report_notice.failed_refunds_unchecked']);
   await expect(panel.getByTestId('register-panel-print-error')).toHaveCount(0);
   await panel.getByTestId('register-panel-dismiss').click();
   await expect(page.getByTestId('register-open-panel')).toBeVisible();
@@ -4213,8 +4215,10 @@ test('a closed till lists its closures and reprints a Z as a copy', async ({ pag
   await page.mouse.move(480, 0);
   await page.screenshot({ path: test.info().outputPath('10c-closures-all-registers-vendurepos.png') });
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
+  await expect(history.getByTestId('closure-history-print-1')).toHaveAttribute('aria-label', 'Print Z report #1 again');
   await history.getByTestId('closure-history-print-1').click();
   const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
+  await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', 'Z report #1 (copy)');
   expect(printed[0]).toBe('Z report · Closure #1');
   expect(printed[1]).toMatch(/^Copy · printed /);
   expect(printed).toEqual(expect.arrayContaining(['Opening float €100.00', 'Cash expected €100.00', 'Cash counted €100.00']));
@@ -4282,6 +4286,7 @@ test("Reports › Closures lists every register's closures and opens one to its 
   const days = panel.locator('[data-testid^="closures-day-"]');
   await expect(days.first()).toContainText('Today');
   await expect(days.first().getByTestId('closure-history-row-1')).toBeVisible();
+  await expect(days.first().getByTestId('closure-history-print-1')).toHaveAttribute('aria-label', 'Print Z report #1 again');
   await expect(days).toHaveCount(1);
   await panel.getByTestId('closures-filter-open').click();
   await expect(openRow).toBeVisible();

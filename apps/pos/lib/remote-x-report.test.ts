@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 import {
-  cashMovementsFromRead, REGISTER_CLOSED_TEXT, remoteXReport, STORE_UNREACHABLE_TEXT, xReportOffered, type MovementRead,
+  cashMovementsFromRead, remoteXReport, xReportOffered, type MovementRead,
 } from './remote-x-report';
 import type { Session } from './session';
 
@@ -63,18 +64,28 @@ it('prints a failed refund after the unchanged expected amount', async () => {
 });
 
 it.each([
-  ['a rejected fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }), { notice: STORE_UNREACHABLE_TEXT, retry: true, refresh: false }],
+  ['a rejected fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }), { notice: "Couldn't reach the store.", retry: true, refresh: false }],
   ['401', answer(401), { notice: SESSION_ENDED_TEXT, retry: false, refresh: false }],
   ['403', answer(403), { notice: SESSION_ENDED_TEXT, retry: false, refresh: false }],
-  ['404', answer(404), { notice: REGISTER_CLOSED_TEXT, retry: false, refresh: true }],
-  ['500', answer(500), { notice: STORE_UNREACHABLE_TEXT, retry: true, refresh: false }],
-  ['no live session', answer(200, { session: null, closures: { items: [] } }), { notice: REGISTER_CLOSED_TEXT, retry: false, refresh: true }],
+  ['404', answer(404), { notice: 'This register has closed; its Z report is in the list.', retry: false, refresh: true }],
+  ['500', answer(500), { notice: "Couldn't reach the store.", retry: true, refresh: false }],
+  ['no live session', answer(200, { session: null, closures: { items: [] } }), { notice: 'This register has closed; its Z report is in the list.', retry: false, refresh: true }],
   ['a counting session', answer(200, { session: { ...live, status: 'counting' }, closures: { items: [] } }), { notice: null, retry: false, refresh: true }],
   ['an older plugin without movements', answer(200, { session: { ...live, movements: undefined }, closures: { items: [] } }),
     { notice: null, retry: false, refresh: true }],
 ])('answers %s with its notice', async (_name, fetch, expected) => {
   vi.stubGlobal('fetch', fetch);
   expect(await remoteXReport(session, 'drawer-2', context)).toEqual(expected);
+});
+
+it('reads its notices from the catalogue', async () => {
+  const keyT = ((key: string) => key) as AppT;
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+  expect(await remoteXReport(session, 'drawer-2', { ...context, t: keyT }))
+    .toEqual({ notice: 'vendurepos.x_report_notice.store_unreachable', retry: true, refresh: false });
+  vi.stubGlobal('fetch', answer(404));
+  expect(await remoteXReport(session, 'drawer-2', { ...context, t: keyT }))
+    .toEqual({ notice: 'vendurepos.x_report_notice.register_closed', retry: false, refresh: true });
 });
 
 it('keeps a void whose target is not in the read at its own amount and no reason', () => {

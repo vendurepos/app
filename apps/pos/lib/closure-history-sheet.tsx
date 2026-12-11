@@ -102,7 +102,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
     const closure = merged.find((row) => row.id === id);
     if (!closure) return;
     try {
-      await printLines(`Z report #${closure.number} (copy)`,
+      await printLines(t('vendurepos.print_title.z_report_copy', { number: closure.number }),
         zCopyLines(closure, { store, currency, timezone, printedAt: new Date().toISOString() }, t));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -114,7 +114,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
     if (!session) return;
     const answer = await remoteXReport(session, target.registerId, { store, currency, timezone, blind, printedAt: new Date().toISOString(), t });
     if ('notice' in answer) { setXNotice({ registerId: target.registerId, text: answer.notice, retry: answer.retry }); if (answer.refresh) setReload((count) => count + 1); return; }
-    try { await printLines('X report', answer.lines); } catch (e) { setError(e instanceof Error ? e.message : String(e)); return; }
+    try { await printLines(t('vendurepos.print_title.x_report'), answer.lines); } catch (e) { setError(e instanceof Error ? e.message : String(e)); return; }
     if (actor) recordRegisterFact({ kind: 'x-report-dispatched', sessionId: answer.sessionId, registerId: target.registerId, actor });
   };
   const openRow = rows.find((row) => row.id === openId);
@@ -204,7 +204,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
                 </Pressable>
                 {!blind ? (
                   <Button testID={`closure-history-print-${suffix(row)}`} variant="secondary" className={PRINT}
-                    accessibilityLabel={`Print Z report #${row.number} again`} onPress={() => printCopy(row.id)}><Text>Print again</Text></Button>
+                    accessibilityLabel={t('vendurepos.closure_history.print_again_label', { number: row.number })} onPress={() => printCopy(row.id)}><Text>Print again</Text></Button>
                 ) : null}
               </View>
             ))}
@@ -228,7 +228,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
             </Pressable>
             {!blind ? (
               <Button testID={`closure-history-print-${suffix(row)}`} variant="secondary"
-                accessibilityLabel={`Print Z report #${row.number} again`} onPress={() => printCopy(row.id)}>
+                accessibilityLabel={t('vendurepos.closure_history.print_again_label', { number: row.number })} onPress={() => printCopy(row.id)}>
                 <Text>Print again</Text>
               </Button>
             ) : null}

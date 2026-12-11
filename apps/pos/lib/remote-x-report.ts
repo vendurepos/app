@@ -4,9 +4,6 @@ import { SESSION_ENDED_TEXT } from './catalogue-status';
 import { sessionContext, type Session } from './session';
 import { xReportLines } from './x-report';
 
-export const REGISTER_CLOSED_TEXT = 'This register has closed; its Z report is in the list.';
-export const STORE_UNREACHABLE_TEXT = "Couldn't reach the store.";
-export const FAILED_REFUNDS_UNCHECKED_TEXT = "Failed card refunds: not checked (couldn't read this session from the store)";
 // The X print waits at most this long for the store, then prints without the list.
 export const FAILED_REFUNDS_READ_TIMEOUT_MS = 3000;
 export type FailedRefund = { refundId: string; method: string; amountMinor: number; observedAt: string };
@@ -74,7 +71,7 @@ export function xReportOffered(registerId: string, { ownRegisterId, status, prin
 export async function remoteXReport(session: Session, registerId: string, { store, currency, timezone, blind, printedAt, t }: {
   store: string; currency: string; timezone: string; blind: boolean; printedAt: string; t: AppT;
 }): Promise<RemoteXReport> {
-  const unreachable = { notice: STORE_UNREACHABLE_TEXT, retry: true, refresh: false }, closed = { notice: REGISTER_CLOSED_TEXT, retry: false, refresh: true };
+  const unreachable = { notice: t('vendurepos.x_report_notice.store_unreachable'), retry: true, refresh: false }, closed = { notice: t('vendurepos.x_report_notice.register_closed'), retry: false, refresh: true };
   const response = await fetch(`${session.url}/tally/v1/registers/${encodeURIComponent(registerId)}?take=1`, { headers: sessionContext(session).headers })
     .catch(() => null);
   if (!response) return unreachable;

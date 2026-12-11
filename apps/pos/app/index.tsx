@@ -318,7 +318,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const printZ = async () => {
     const closure = register.lastClosure;
     if (!closure) return;
-    await printLines(`Z report #${closure.number}`,
+    await printLines(t('vendurepos.print_title.z_report', { number: closure.number }),
       zReportLines(closure, { store: storeLabel(session), currency, timezone: TIMEZONE, printedAt: new Date().toISOString() }, t));
   };
 
