@@ -4,8 +4,8 @@ import { Button, CustomerForm, CustomerOrderHistory, Dialog, DialogContent, Dial
 import type { AddressEditorValue, OrderHistoryRow } from '@tallyui/components';
 import { formatMoney, type Customer } from '@tallyui/core';
 import { addressEditorValue, addressPatch, CUSTOMER_ADDRESS_VENDURE_TEXT, CUSTOMER_OFFLINE_TEXT, customerFormValues, customerPatch, saveCustomer, useCustomerAddresses } from './customer-edit';
-import { CUSTOMER_GROUPS_LABEL, CUSTOMER_GROUPS_HINT, customerGroupsText, type CustomerRow } from './customer-list';
-import { CUSTOMER_ACCOUNT_LABEL, useCustomerAccount } from './customer-account';
+import { customerGroupsText, type CustomerRow } from './customer-list';
+import { customerAccountText, useCustomerAccount } from './customer-account';
 import { useCustomerFields } from './customer-fields';
 import { addressEditorChange, CUSTOMER_ADDRESS_REMOVE_UNSAVED_TEXT, removableAddresses, removeConfirmText, removeCustomerAddress, savedAddressName, savedAddressRole, useSavedAddresses } from './customer-address-remove';
 import { addCustomerNote, useCustomerNotes } from './customer-notes';
@@ -133,20 +133,21 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
         {removeError && <Text testID="customer-sheet-address-error" accessibilityRole="alert" className="text-sm text-destructive">{removeError}</Text>}
       </VStack>}
       {groupsText !== null && <HStack testID="customer-sheet-groups" className="items-center justify-between px-4">
-        <Text className="w-20 text-sm text-muted-foreground">{CUSTOMER_GROUPS_LABEL}</Text>
+        <Text className="w-20 text-sm text-muted-foreground">{t('vendurepos.customer_sheet.groups_label')}</Text>
         <Text testID="customer-sheet-groups-value" className="flex-1 px-3 text-sm">{groupsText}</Text>
-        <Text className="text-xs text-muted-foreground">{CUSTOMER_GROUPS_HINT}</Text>
+        {/* v2's "Set in WordPress" for a field the till does not edit. */}
+        <Text className="text-xs text-muted-foreground">{t('vendurepos.customer_sheet.set_in_vendure')}</Text>
       </HStack>}
       {row !== null && account !== null && <HStack testID="customer-sheet-account" className="items-center justify-between px-4">
-        <Text className="w-20 text-sm text-muted-foreground">{CUSTOMER_ACCOUNT_LABEL}</Text>
-        <Text testID="customer-sheet-account-value" className="flex-1 px-3 text-sm">{account}</Text>
-        <Text className="text-xs text-muted-foreground">{CUSTOMER_GROUPS_HINT}</Text>
+        <Text className="w-20 text-sm text-muted-foreground">{t('vendurepos.customer_sheet.account_label')}</Text>
+        <Text testID="customer-sheet-account-value" className="flex-1 px-3 text-sm">{customerAccountText(account, t)}</Text>
+        <Text className="text-xs text-muted-foreground">{t('vendurepos.customer_sheet.set_in_vendure')}</Text>
       </HStack>}
       {row !== null && fields !== null && fields.length > 0 && <VStack testID="customer-sheet-fields" className="gap-1">
         {fields.map(field => <HStack key={field.name} testID={`customer-sheet-field-${field.name}`} className="items-center justify-between px-4">
           <Text className="w-20 text-sm text-muted-foreground">{field.label}</Text>
           <Text testID={`customer-sheet-field-${field.name}-value`} className="flex-1 px-3 text-sm">{field.value}</Text>
-          <Text className="text-xs text-muted-foreground">{CUSTOMER_GROUPS_HINT}</Text>
+          <Text className="text-xs text-muted-foreground">{t('vendurepos.customer_sheet.set_in_vendure')}</Text>
         </HStack>)}
       </VStack>}
       {row !== null && <VStack testID="customer-sheet-notes" className="gap-1 px-4">

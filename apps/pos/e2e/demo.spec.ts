@@ -654,6 +654,7 @@ test("the customer sheet shows the customer's groups read-only, as v2's role row
   await page.getByTestId('customers-edit-c3').click();
   await expect(sheet.getByTestId('customer-sheet-groups-value')).toHaveText('Coffee club, Trade');
   await expect(sheet.getByTestId('customer-sheet-groups').getByText('Set in Vendure', { exact: true })).toBeVisible();
+  await expect(sheet.getByTestId('customer-sheet-groups').getByText('Groups', { exact: true })).toBeVisible();
   await expect(sheet.getByTestId('customer-sheet-groups').getByRole('textbox')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('06f-customer-groups.png') });
   await page.getByTestId('customer-sheet-close').click();
@@ -702,6 +703,8 @@ test("the customer sheet shows the customer's account read-only, as v2's usernam
   const sheet = page.getByTestId('customer-sheet');
   await page.getByTestId('customers-edit-c3').click();
   await expect(sheet.getByTestId('customer-sheet-account-value')).toHaveText('Registered · email verified');
+  await expect(sheet.getByTestId('customer-sheet-account').getByText('Account', { exact: true })).toBeVisible();
+  await expect(sheet.getByTestId('customer-sheet-account').getByText('Set in Vendure', { exact: true })).toBeVisible();
   await expect(sheet.getByTestId('customer-sheet-account').getByRole('textbox')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('06h-customer-account.png') });
   await page.getByTestId('customer-sheet-close').click();

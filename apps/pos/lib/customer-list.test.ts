@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConnectorUnauthorizedError, type SyncContext } from '@tallyui/core';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
-import { CUSTOMERS_FAILED_TEXT, CUSTOMERS_FORBIDDEN_TEXT, DEFAULT_CUSTOMER_SORT, nextCustomerSort, customerListNotice, customerListOptions,
+import { DEFAULT_CUSTOMER_SORT, nextCustomerSort, customerListNotice, customerListOptions,
   customerGroupsText, customersReadable, isWalkIn, listVendureCustomerPage, toCustomerRow, WALK_IN_EMAIL, type VendureCustomerListItem } from './customer-list';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -126,7 +128,13 @@ it('an ended session or a failure keeps the door', async () => {
 });
 
 it('distinguishes a missing permission, an ended session and a retryable failure', () => {
-  expect(customerListNotice(new ConnectorUnauthorizedError('forbidden', 403))).toEqual({ text: CUSTOMERS_FORBIDDEN_TEXT, retry: false });
-  expect(customerListNotice(new ConnectorUnauthorizedError('unauthorized', 401))).toEqual({ text: SESSION_ENDED_TEXT, retry: false });
-  expect(customerListNotice(new Error('x'))).toEqual({ text: CUSTOMERS_FAILED_TEXT, retry: true });
+  expect(customerListNotice(new ConnectorUnauthorizedError('forbidden', 403), englishT)).toEqual({ text: "This till can't read the store's customers: its role lacks the Read customer permission. Ask the store's admin to add it.", retry: false });
+  expect(customerListNotice(new ConnectorUnauthorizedError('unauthorized', 401), englishT)).toEqual({ text: SESSION_ENDED_TEXT, retry: false });
+  expect(customerListNotice(new Error('x'), englishT)).toEqual({ text: "Can't load the store's customers.", retry: true });
+});
+
+it('reads its notices from the catalogue', () => {
+  const keyT = ((key: string) => key) as AppT;
+  expect(customerListNotice(new ConnectorUnauthorizedError('forbidden', 403), keyT)).toEqual({ text: 'vendurepos.customer_list.forbidden', retry: false });
+  expect(customerListNotice(new Error('x'), keyT)).toEqual({ text: 'vendurepos.customer_list.failed', retry: true });
 });

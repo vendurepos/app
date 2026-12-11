@@ -49,6 +49,8 @@ const SOURCES = {
   'vendurepos.reports_drawer.': './reports-drawer-card.tsx',
   'vendurepos.customers.': './customers-panel.tsx',
   'vendurepos.customer_sheet.': './customer-sheet.tsx',
+  'vendurepos.customer_list.': './customer-list.ts',
+  'vendurepos.customer_account.': './customer-account.ts',
   'vendurepos.register_choice.': ['./register-choice.ts', './register-switch.tsx', './closure-history.ts', './closure-history-sheet.tsx'],
   'vendurepos.search_fields.': './search-fields.ts',
   'vendurepos.card_readers.': './card-readers.ts',
