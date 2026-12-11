@@ -141,6 +141,14 @@ describe('cash rounding: order.create (ADR-094 P1b)', () => {
       expect(result.warnings).toBeUndefined();
       expect(result.totalWarnings).toBeUndefined();
     });
+
+    // #828: the till sends the cash amount net of change.
+    it('row 1c (#828): rounded cash with change given is applied, never underpaid', async () => {
+      const command = roundedSale(1003, [cash5(1005)], [{ index: 0, minor: 2 }]);
+      Object.assign(payloadOf(command).payments[0], { tenderedMinor: 2000, changeMinor: 995 });
+      const { result } = await expectApplied(command, 2);
+      expect(result.error).toBeUndefined();
+    });
   });
 
   describe('(b) splits', () => {
