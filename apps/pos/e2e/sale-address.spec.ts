@@ -16,6 +16,11 @@ const DK_ADDRESS = { fullName: 'Dana Zone', streetLine1: '1 Havnegade', city: 'C
 const DE_ADDRESS = { fullName: 'Dana Zone', streetLine1: '5 Hafenstrasse', city: 'Hamburg', postalCode: '20457', countryCode: 'DE' };
 const PIN_TEXT = '1 Havnegade, Copenhagen, DK';
 
+// The till polls /tally/v1/info; a route handler still fetching when the test ends fails the next test.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 type Sent = { id: string; type: string; payload: { clientOrderId: string; customer?: { billing?: unknown; shipping?: unknown; customerId?: unknown; email?: unknown } } };
 
 async function routeTaxZone(page: Page, patch: { byAddress: boolean; strategy: 'address' | 'custom'; shippingOutside?: string[] }) {
