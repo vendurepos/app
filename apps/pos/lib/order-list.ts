@@ -17,9 +17,9 @@ export const ORDER_SEARCH_DEBOUNCE_MS = 300;
 // These are what listVendureOrders can filter by. Payment method, store and created-via
 // are unsupported, so the screen shows no pill for them.
 export const VENDURE_ORDER_FILTER_FIELDS: readonly OrderFilterField[] = ['status', 'customerId', 'cashierId', 'registerId', 'dateRange'];
-export const ORDER_STATUS_OPTIONS: { value: string; label: string }[] = [
+export const orderStatusOptions = (t: AppT): { value: string; label: string }[] => [
   'PaymentAuthorized', 'PaymentSettled', 'PartiallyShipped', 'Shipped', 'PartiallyDelivered', 'Delivered', 'Cancelled',
-].map(value => ({ value, label: orderStateLabel(value) }));
+].map(value => ({ value, label: orderStateLabel(value, t) }));
 export type OrderListQuery = { search: string; filters: OrderFilterValue };
 export type OrderTableRow = {
   id: string; code: string; stateLabel: string; status: OrderStatus; placedAt: string; day: StoreDay;
@@ -47,14 +47,14 @@ export function paymentTenderName(payment: { method: string; metadata?: unknown 
   const method = (payment.metadata as { tender?: { method?: unknown } } | null)?.tender?.method;
   return tenderName(typeof method === 'string' && method.length > 0 ? method : payment.method);
 }
-export function toOrderTableRow(order: VendureOrder, timezone: string): OrderTableRow {
+export function toOrderTableRow(order: VendureOrder, timezone: string, t: AppT): OrderTableRow {
   const placedAt = order.orderPlacedAt ?? order.updatedAt;
   const payments = (order.payments ?? []).filter(payment => !['Declined', 'Error', 'Cancelled'].includes(payment.state)).map(paymentTenderName);
-  return { id: order.id, code: order.code, stateLabel: orderStateLabel(order.state), status: toOrderStatus(order.state),
+  return { id: order.id, code: order.code, stateLabel: orderStateLabel(order.state, t), status: toOrderStatus(order.state),
     placedAt, day: storeDayOf(placedAt, timezone),
     customer: !order.customer || isWalkIn(order.customer) ? null : `${order.customer.firstName} ${order.customer.lastName}`.trim() || order.customer.emailAddress,
     cashierRef: order.customFields?.tallyCashierRef ?? null, paymentMethods: [...new Set(payments)].join(', '),
-    totalMinor: order.totalWithTax, currency: order.currencyCode, history: toOrderHistoryRow(order),
+    totalMinor: order.totalWithTax, currency: order.currencyCode, history: toOrderHistoryRow(order, t),
     via: order.customFields?.tallyClientOrderId ? 'pos' : 'online',
   };
 }

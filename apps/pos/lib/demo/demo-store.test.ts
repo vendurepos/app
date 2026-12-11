@@ -391,7 +391,7 @@ it('reads a seeded order detail through sign-in and the real connector', async (
   expect(order!.lines[0]).toMatchObject({ productVariant: { sku: 'TALLY-MUG' }, quantity: 1,
     proratedLinePriceWithTax: 952, taxRate: 19 });
   expect(order!.payments![0]).toMatchObject({ amount: 952, state: 'Settled', method: 'cash', metadata: { tender: { method: 'cash' } } });
-  const view = orderDetailView(order!);
+  const view = orderDetailView(order!, englishT);
   expect(view.total).toBe('€9.52');
   expect(view.lineItems[0].total).toBe('€9.52');
 });

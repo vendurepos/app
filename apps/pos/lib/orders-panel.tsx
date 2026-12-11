@@ -11,7 +11,7 @@ import { needsAttention, type OrderFilterValue, type OutboxState, type PosOrder 
 import { isWalkIn } from './customer-list';
 import { RefreshIcon } from './nav-icons';
 import {
-  groupOrdersByDay, ORDER_SEARCH_DEBOUNCE_MS, ORDER_STATUS_OPTIONS, storeDayOf,
+  groupOrdersByDay, ORDER_SEARCH_DEBOUNCE_MS, orderStatusOptions, storeDayOf,
   toOrderTableRow, useOrderList, VENDURE_ORDER_FILTER_FIELDS, type OrderListQuery, type OrderTableRow,
 } from './order-list';
 import { fetchRegisters, registerFilterOptions, type ListedRegister } from './register-choice';
@@ -41,9 +41,10 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
     return () => { live = false; };
   }, [session]);
   const registerOptions = useMemo(() => registerFilterOptions(registerId, registers, t), [registerId, registers, t]);
+  const statusOptions = useMemo(() => orderStatusOptions(t), [t]);
   const query = useMemo<OrderListQuery>(() => ({ search, filters }), [search, filters]);
   const { orders, totalItems, notice, loading, loadMore, reload } = useOrderList(session, scope === 'store', query, timezone, t);
-  const rows = useMemo(() => orders.map(order => toOrderTableRow(order, timezone)), [orders, timezone]);
+  const rows = useMemo(() => orders.map(order => toOrderTableRow(order, timezone, t)), [orders, timezone, t]);
   const groups = groupOrdersByDay(rows, storeDayOf(new Date().toISOString(), timezone), t);
   const discountsAreTaxedRows = useOptionalConnector()?.discountsAreTaxedRows === true;
   const attention = needsAttention(till.orders, { stuckCommandIds: till.stuck?.commandIds, discountsAreTaxedRows }).length;
@@ -104,7 +105,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
         formatDate={(iso) => new Date(iso).toLocaleString()} onOpen={onOpen} /> : <>
         <View dataSet={{ print: 'hide' }} className="border-b border-border px-4 py-2">
           <OrderFilterBar fields={VENDURE_ORDER_FILTER_FIELDS} value={filters} onChange={setFilters} initial={{}}
-            timezone={timezone} onCustomerSearch={onCustomerSearch} options={{ status: ORDER_STATUS_OPTIONS,
+            timezone={timezone} onCustomerSearch={onCustomerSearch} options={{ status: statusOptions,
               customer: customerOptions, cashier: cashierOptions, register: registerOptions }} />
         </View>
         {notice ? (

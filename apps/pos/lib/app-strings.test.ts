@@ -59,6 +59,7 @@ const SOURCES = {
   'vendurepos.icon_setting.': './icon-setting.ts',
   'vendurepos.order_history.': './order-history.ts',
   'vendurepos.order_detail.': './order-detail.ts',
+  'vendurepos.order_state.': './order-history.ts',
 } as const;
 
 function escapeRegExp(text: string): string {

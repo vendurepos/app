@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import { englishT } from './__fixtures__/app-t-en';
-import { groupOrdersByDay, orderListOptions, ORDER_STATUS_OPTIONS, toOrderTableRow, VENDURE_ORDER_FILTER_FIELDS } from './order-list';
+import { groupOrdersByDay, orderListOptions, orderStatusOptions, toOrderTableRow, VENDURE_ORDER_FILTER_FIELDS } from './order-list';
 import { toOrderHistoryRow } from './order-history';
 
 const order: VendureOrder = {
@@ -19,7 +19,7 @@ const order: VendureOrder = {
 
 it('lists only supported filters and the placed-order status options', () => {
   expect(VENDURE_ORDER_FILTER_FIELDS).toEqual(['status', 'customerId', 'cashierId', 'registerId', 'dateRange']);
-  expect(ORDER_STATUS_OPTIONS).toEqual([
+  expect(orderStatusOptions(englishT)).toEqual([
     { value: 'PaymentAuthorized', label: 'Payment authorized' }, { value: 'PaymentSettled', label: 'Payment settled' },
     { value: 'PartiallyShipped', label: 'Partially shipped' }, { value: 'Shipped', label: 'Shipped' },
     { value: 'PartiallyDelivered', label: 'Partially delivered' }, { value: 'Delivered', label: 'Delivered' },
@@ -42,38 +42,38 @@ it('maps supported filters, trims search and converts inclusive store days to UT
 });
 
 it('maps customer, store day, tenders, status and history to a table row', () => {
-  expect(toOrderTableRow(order, 'America/New_York')).toEqual({ id: '2', code: 'AB12', stateLabel: 'Payment settled',
+  expect(toOrderTableRow(order, 'America/New_York', englishT)).toEqual({ id: '2', code: 'AB12', stateLabel: 'Payment settled',
     status: 'completed', placedAt: order.orderPlacedAt, day: '2026-11-16', customer: 'Ada Lovelace', cashierRef: 'ref-1',
-    paymentMethods: 'Cash, Card', totalMinor: 952, currency: 'EUR', history: toOrderHistoryRow(order), via: 'pos' });
-  expect(toOrderTableRow({ ...order, customer: null }, 'UTC').customer).toBeNull();
-  expect(toOrderTableRow({ ...order, customer: { ...order.customer!, firstName: '', lastName: '' } }, 'UTC').customer).toBe('ada@example.com');
-  const fallback = toOrderTableRow({ ...order, orderPlacedAt: null, customFields: undefined, payments: undefined }, 'UTC');
+    paymentMethods: 'Cash, Card', totalMinor: 952, currency: 'EUR', history: toOrderHistoryRow(order, englishT), via: 'pos' });
+  expect(toOrderTableRow({ ...order, customer: null }, 'UTC', englishT).customer).toBeNull();
+  expect(toOrderTableRow({ ...order, customer: { ...order.customer!, firstName: '', lastName: '' } }, 'UTC', englishT).customer).toBe('ada@example.com');
+  const fallback = toOrderTableRow({ ...order, orderPlacedAt: null, customFields: undefined, payments: undefined }, 'UTC', englishT);
   expect(fallback).toMatchObject({ placedAt: order.updatedAt, day: '2026-11-18', cashierRef: null, paymentMethods: '' });
 });
 
 it('marks an order POS when the till sent it, and Online otherwise', () => {
-  expect(toOrderTableRow({ ...order, customFields: { ...order.customFields!, tallyClientOrderId: 'c-1' } }, 'UTC').via).toBe('pos');
-  expect(toOrderTableRow({ ...order, customFields: { ...order.customFields!, tallyClientOrderId: null } }, 'UTC').via).toBe('online');
-  expect(toOrderTableRow({ ...order, customFields: undefined }, 'UTC').via).toBe('online');
+  expect(toOrderTableRow({ ...order, customFields: { ...order.customFields!, tallyClientOrderId: 'c-1' } }, 'UTC', englishT).via).toBe('pos');
+  expect(toOrderTableRow({ ...order, customFields: { ...order.customFields!, tallyClientOrderId: null } }, 'UTC', englishT).via).toBe('online');
+  expect(toOrderTableRow({ ...order, customFields: undefined }, 'UTC', englishT).via).toBe('online');
 });
 
 it("shows the plugin's walk-in as no customer, so its row reads Guest, and keeps a named customer's name", () => {
-  expect(toOrderTableRow({ ...order, customer: { ...order.customer!, firstName: '', lastName: '', emailAddress: 'walk-in@vendurepos.invalid' } }, 'UTC').customer).toBeNull();
-  expect(toOrderTableRow(order, 'UTC').customer).toBe('Ada Lovelace');
+  expect(toOrderTableRow({ ...order, customer: { ...order.customer!, firstName: '', lastName: '', emailAddress: 'walk-in@vendurepos.invalid' } }, 'UTC', englishT).customer).toBeNull();
+  expect(toOrderTableRow(order, 'UTC', englishT).customer).toBe('Ada Lovelace');
 });
 
 it('skips every unpaid state and falls back to the payment method for missing or empty tender methods', () => {
   const payment = order.payments![0];
-  expect(toOrderTableRow({ ...order, payments: ['Declined', 'Error', 'Cancelled'].map(state => ({ ...payment, state })) }, 'UTC').paymentMethods).toBe('');
+  expect(toOrderTableRow({ ...order, payments: ['Declined', 'Error', 'Cancelled'].map(state => ({ ...payment, state })) }, 'UTC', englishT).paymentMethods).toBe('');
   expect(toOrderTableRow({ ...order, payments: [
     { ...payment, method: 'cash', metadata: null }, { ...payment, method: 'external', metadata: { tender: { method: '' } } },
     { ...payment, method: 'voucher', metadata: { tender: { method: 7 } } },
-  ] }, 'UTC').paymentMethods).toBe('Cash, Card, voucher');
+  ] }, 'UTC', englishT).paymentMethods).toBe('Cash, Card, voucher');
 });
 
 it('groups consecutive days in row order with relative and dated labels', () => {
   const rows = ['2026-11-16', '2026-11-16', '2026-11-15', '2025-12-30', '2025-12-30'].map((day, index) =>
-    ({ ...toOrderTableRow(order, 'UTC'), id: String(index), day }));
+    ({ ...toOrderTableRow(order, 'UTC', englishT), id: String(index), day }));
   const groups = groupOrdersByDay(rows, '2026-11-16', englishT);
   expect(groups.map(group => group.label)).toEqual(['Today', 'Yesterday', expect.stringContaining('2025')]);
   expect(groups.map(group => group.rows)).toEqual([rows.slice(0, 2), rows.slice(2, 3), rows.slice(3)]);

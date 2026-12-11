@@ -4,7 +4,7 @@ import {
   mintUuid, RefundAnswerPendingError, refundNeedsAdminLine, submitOrderRefund,
   type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
 } from '@tallyui/pos';
-import { orderStateLabel } from './order-history';
+import { orderStateWords } from './order-history';
 
 export type RefundTill = { sessionId: string; registerId: string; deviceId: string; cashierRef: string };
 export type RefundDraft = { quantities: Readonly<Record<string, number>>; reason: string; restock: boolean };
@@ -230,7 +230,7 @@ export function refundMessage(attempt: RefundAttempt, currency: string): RefundM
         case 'nothing_to_refund': return message(REFUND_NOTHING_TEXT);
         case 'quantity_exceeds': return message(REFUND_QUANTITY_EXCEEDS_TEXT);
         case 'amount_mismatch': return message(REFUND_AMOUNT_MISMATCH_TEXT);
-        case 'order_state': return message(`The store can't refund an order that is ${orderStateLabel(String(error.data?.state ?? ''))}.`);
+        case 'order_state': return message(`The store can't refund an order that is ${orderStateWords(String(error.data?.state ?? ''))}.`);
         case 'not_till_order': return message(REFUND_NOT_TILL_ORDER_TEXT);
         case 'forbidden': return message(REFUND_FORBIDDEN_TEXT);
         case 'no_open_session': return message(REFUND_NO_SESSION_TEXT);

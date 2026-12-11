@@ -2,13 +2,36 @@ import { expect, it } from 'vitest';
 import { ConnectorUnauthorizedError } from '@tallyui/core';
 import type { VendureOrderSummary } from '@tallyui/connector-vendure';
 import { englishT } from './__fixtures__/app-t-en';
-import { orderHistoryNotice, orderStateLabel, toOrderHistoryRow } from './order-history';
+import type { AppT } from './app-strings';
+import { orderHistoryNotice, orderStateLabel, orderStateWords, toOrderHistoryRow } from './order-history';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 
-it('labels Vendure order states as words', () => {
-  expect(orderStateLabel('PaymentSettled')).toBe('Payment settled');
-  expect(orderStateLabel('ArrangingAdditionalPayment')).toBe('Arranging additional payment');
-  expect(orderStateLabel('Cancelled')).toBe('Cancelled');
+const codes = [
+  'Created', 'Draft', 'AddingItems', 'ArrangingPayment', 'PaymentAuthorized', 'PaymentSettled',
+  'PartiallyShipped', 'Shipped', 'PartiallyDelivered', 'Delivered', 'Modifying', 'ArrangingAdditionalPayment',
+  'Cancelled', 'Authorized', 'Settled', 'Declined', 'Error', 'Pending', 'Failed',
+];
+const keyT = ((key: string) => key) as AppT;
+
+it('reads each Vendure state code from the catalogue', () => {
+  const snake = [
+    'created', 'draft', 'adding_items', 'arranging_payment', 'payment_authorized', 'payment_settled',
+    'partially_shipped', 'shipped', 'partially_delivered', 'delivered', 'modifying', 'arranging_additional_payment',
+    'cancelled', 'authorized', 'settled', 'declined', 'error', 'pending', 'failed',
+  ];
+  codes.forEach((code, index) => expect(orderStateLabel(code, keyT)).toBe(`vendurepos.order_state.${snake[index]}`));
+});
+
+it('says each Vendure state code in the English it had', () => {
+  for (const code of codes) expect(orderStateLabel(code, englishT)).toBe(orderStateWords(code));
+  expect(orderStateLabel('PaymentSettled', englishT)).toBe('Payment settled');
+  expect(orderStateLabel('ArrangingAdditionalPayment', englishT)).toBe('Arranging additional payment');
+  expect(orderStateLabel('Cancelled', englishT)).toBe('Cancelled');
+});
+
+it('says a custom state in PascalCase words', () => {
+  expect(orderStateLabel('AwaitingPickup', englishT)).toBe('Awaiting pickup');
+  expect(orderStateLabel('AwaitingPickup', keyT)).toBe('Awaiting pickup');
 });
 
 it('maps a POS sale and an admin order to history rows', () => {
@@ -21,14 +44,14 @@ it('maps a POS sale and an admin order to history rows', () => {
     updatedAt: '2026-01-03T03:04:05.000Z', currencyCode: 'EUR', totalQuantity: 2, total: 1600,
     totalWithTax: 1904, customer: null, customFields,
   };
-  expect(toOrderHistoryRow(sale)).toEqual({
+  expect(toOrderHistoryRow(sale, englishT)).toEqual({
     id: 'store-1', clientOrderId: 'client-1', reference: 'ABC123', placedAt: '2026-01-02T03:04:05.000Z',
     totalMinor: 1904, currency: 'EUR', itemCount: 2, stateLabel: 'Payment settled',
   });
   const admin: VendureOrderSummary = {
     ...sale, id: 'store-2', orderPlacedAt: null, customFields: { ...customFields, tallyClientOrderId: null },
   };
-  const row = toOrderHistoryRow(admin);
+  const row = toOrderHistoryRow(admin, englishT);
   expect(row.placedAt).toBe(admin.updatedAt);
   expect('clientOrderId' in row).toBe(false);
 });

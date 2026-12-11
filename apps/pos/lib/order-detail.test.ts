@@ -110,7 +110,7 @@ const order = (() => {
 })();
 
 it("shows a Vendure order's lines, totals, payments and refunds as text", () => {
-  expect(orderDetailView(order)).toEqual({
+  expect(orderDetailView(order, englishT)).toEqual({
     orderNumber: 'ABC123',
     status: 'completed',
     lineItems: [
@@ -129,7 +129,7 @@ it("shows a Vendure order's lines, totals, payments and refunds as text", () => 
     state: '● Payment settled',
     fulfilments: [],
   });
-  expect(orderDetailView({ ...order, payments: undefined }).payments).toEqual([]);
+  expect(orderDetailView({ ...order, payments: undefined }, englishT).payments).toEqual([]);
 });
 
 it('counts both Settled and Pending refunds and labels the Pending one In progress', () => {
@@ -137,7 +137,7 @@ it('counts both Settled and Pending refunds and labels the Pending one In progre
   const view = orderDetailView({ ...order, payments: [{ ...payment, refunds: [
     { ...payment.refunds[0], id: 'r1', total: 952, state: 'Settled' },
     { ...payment.refunds[0], id: 'r2', total: 500, state: 'Pending' },
-  ] }] });
+  ] }] }, englishT);
   expect(view.payments[0].refunds.map(refund => refund.text)).toEqual([`Refunded ${money(952)} · Settled`, `Refunded ${money(500)} · In progress`]);
   expect(view.paymentTotals.refunded).toBe(money(1452));
 });
@@ -151,7 +151,7 @@ const bareOrder = (fields: Partial<VendureOrder>) => ({
 it('Payment totals count only settled and authorized payments, and Remaining never goes below zero', () => {
   const payment = (id: string, amount: number, state: string, refunds: { id: string; total: number; state: string }[] = []) =>
     ({ id, amount, state, method: 'external', refunds });
-  const on = (payments: unknown) => orderDetailView(bareOrder({ totalWithTax: 2856, payments } as Partial<VendureOrder>));
+  const on = (payments: unknown) => orderDetailView(bareOrder({ totalWithTax: 2856, payments } as Partial<VendureOrder>), englishT);
   // (a) The Declined payment is listed but not counted; a payment without tender metadata reads its method.
   const split = on([payment('p-1', 1000, 'Authorized'), payment('p-2', 1856, 'Declined')]);
   expect(split.paymentTotals).toEqual({ total: money(2856), paid: money(1000), refunded: null, remaining: money(1856) });
@@ -168,8 +168,8 @@ it('Payment totals count only settled and authorized payments, and Remaining nev
 });
 
 it("shows Vendure's order state in words", () => {
-  expect(orderDetailView(bareOrder({ state: 'PaymentSettled' })).state).toBe('● Payment settled');
-  expect(orderDetailView(bareOrder({ state: 'PartiallyShipped' })).state).toBe('● Partially shipped');
+  expect(orderDetailView(bareOrder({ state: 'PaymentSettled' }), englishT).state).toBe('● Payment settled');
+  expect(orderDetailView(bareOrder({ state: 'PartiallyShipped' }), englishT).state).toBe('● Partially shipped');
 });
 
 it('lists fulfilments only on an order the till did not create', () => {
@@ -178,12 +178,12 @@ it('lists fulfilments only on an order the till did not create', () => {
     { id: 'f2', state: 'Pending', method: 'Pickup', trackingCode: '' },
   ];
   const web = bareOrder({ fulfillments, customFields: { tallyClientOrderId: null } as VendureOrder['customFields'] });
-  expect(orderDetailView(web).fulfilments).toEqual([
+  expect(orderDetailView(web, englishT).fulfilments).toEqual([
     { id: 'f1', text: 'Courier · Shipped · Tracking ABC123' },
     { id: 'f2', text: 'Pickup · Pending' },
   ]);
   const till = { ...web, customFields: { ...web.customFields, tallyClientOrderId: 'client-1' } } as VendureOrder;
-  expect(orderDetailView(till).fulfilments).toEqual([]);
+  expect(orderDetailView(till, englishT).fulfilments).toEqual([]);
 });
 
 it("lists the order's discount, fee, rounding and shipping under Items, and they add up to Subtotal and Total", () => {
@@ -210,7 +210,7 @@ it("lists the order's discount, fee, rounding and shipping under Items, and they
   // Vendure counts surcharges in subTotalWithTax; totalWithTax adds the shipping.
   expect(1904 - 200 + 214 - 2).toBe(order.subTotalWithTax);
   expect(order.subTotalWithTax + 595).toBe(order.totalWithTax);
-  const view = orderDetailView(order);
+  const view = orderDetailView(order, englishT);
   expect(view.lineItems).toEqual([
     { name: 'Mug', quantity: 2, total: money(1904) },
     { name: 'POS discount', quantity: 1, total: money(-200) },
