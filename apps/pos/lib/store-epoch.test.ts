@@ -1,0 +1,373 @@
+import type { VendureOrder } from '@tallyui/connector-vendure';
+import { createTallyDatabase } from '@tallyui/database';
+import { closeSession, closureCommand, createOrderBuilder, finalizeOrder, markAttentionHandled, openSession, reconcileRegisterCommands, sessionOpenCommand, writeClosure, type PosRefund } from '@tallyui/pos';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { appStorage } from './app-storage';
+import { CARD_READER_KEY } from './card-readers';
+import { catalogueConnector, databaseName } from './catalogue';
+import { displayStoreId } from './customer-display';
+import { DEFAULT_CUSTOMER_KEY } from './default-customer';
+import * as ordersDb from './orders-db';
+import { loadSearchFields, saveSearchFields } from './search-fields';
+import type { KeyValueStore, Session } from './session';
+import { parseStoreEpoch, settleStoreEpoch, storeEpochChanged, storeEpochKey } from './store-epoch';
+import { TERMINAL_LEGS_KEY } from './terminal-legs';
+import { BOUND_REGISTER_ID_KEY, DEVICE_ID_KEY, DISPLAY_DEVICE_KEY_KEY, OWN_REGISTER_ID_KEY } from './till-ids';
+import { buildRefundEnvelope } from './till-refund';
+
+vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
+
+const platform = 'web';
+let session: Session;
+let kv: KeyValueStore;
+beforeEach(({ task }) => {
+  session = {
+    url: 'https://store.example', channelToken: task.name, email: 'cashier@example.com', token: 'token',
+    settings: { currency: 'EUR', pricesIncludeTax: false, taxRatesPpm: { default: 190000 } },
+    stock: { trackInventory: true, outOfStockThreshold: 2 },
+  };
+  const records = new Map<string, string>();
+  kv = {
+    getItem: key => records.get(key) ?? null,
+    setItem: (key, value) => { records.set(key, value); },
+    removeItem: key => { records.delete(key); },
+  };
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+const settle = (served?: string, overrides: Partial<Pick<Parameters<typeof settleStoreEpoch>[2], 'readCapabilities' | 'reconcile'>> = {}) =>
+  settleStoreEpoch(session, served, { kv, platform, readCapabilities: vi.fn().mockResolvedValue({ register: 0 }), ...overrides });
+const open = (store = session) => ordersDb.openOrderStore(ordersDb.ordersDatabaseName(store), platform);
+
+function cashSale() {
+  const builder = createOrderBuilder({ currency: 'EUR', taxContext: { getTaxRatePpm: () => 190000, pricesIncludeTax: false } });
+  builder.addLine({ productId: 'mug', variantId: '11', name: 'Mug', sku: 'MUG', unitPrice: { amount: 800, currency: 'EUR' } });
+  builder.addPayment({ method: 'cash', amountMinor: 1000 });
+  return finalizeOrder(builder.getSnapshot(), { registerId: 'register-1', cashierRef: session.email });
+}
+
+function registerSession(store: Awaited<ReturnType<typeof open>>) {
+  const register = ordersDb.registerCollections(store.orders)!;
+  return openSession(register.sessions, {
+    registerId: 'drawer-1', expectedFloatMinor: null, countedFloatMinor: 10000, openedBy: session.email,
+    businessDay: { year: 2026, month: 9, day: 30 }, storeKey: ordersDb.ordersDatabaseName(session),
+  });
+}
+
+async function registerCommand(store: Awaited<ReturnType<typeof open>>) {
+  const register = ordersDb.registerCollections(store.orders)!;
+  const storeKey = ordersDb.ordersDatabaseName(session);
+  await registerSession(store);
+  const [key] = await reconcileRegisterCommands({ ...register, host: register.sessions, storeKey, registerId: 'drawer-1' });
+  return register.commands.findOne(key).exec(true);
+}
+
+function refund(status: PosRefund['status']): PosRefund {
+  const order = {
+    id: 'order-1', customFields: { tallyClientOrderId: 'client-1' }, shippingWithTax: 0, payments: [], surcharges: [],
+    lines: [{ id: 'L1', quantity: 1, orderPlacedQuantity: 1, proratedUnitPriceWithTax: 952, proratedLinePriceWithTax: 952 }],
+  } as unknown as VendureOrder;
+  const envelope = buildRefundEnvelope(order, { quantities: { L1: 1 }, reason: 'Damaged', restock: true },
+    { sessionId: 's1', registerId: 'drawer-1', deviceId: 'd1', cashierRef: session.email });
+  return { id: envelope.payload.clientRefundId, commandId: envelope.id, orderId: 'order-1', sessionId: 's1', registerId: 'drawer-1',
+    envelope, status, createdAt: envelope.createdAt, updatedAt: envelope.createdAt };
+}
+
+const uuid = '75e76eb1-af63-4bdb-914d-c9c0ffc15155';
+it.each([
+  [{ storeEpoch: uuid }, uuid], [{}, undefined], [null, undefined], [12, undefined], [{ storeEpoch: 12 }, undefined],
+  [[], undefined], [{ storeEpoch: '' }, undefined], [{ storeEpoch: ' x' }, undefined], [{ storeEpoch: 'x'.repeat(201) }, undefined],
+] as const)('parseStoreEpoch(%j)', (body, expected) => {
+  expect(parseStoreEpoch(body)).toBe(expected);
+});
+
+it('does nothing when the store serves no epoch', async () => {
+  const get = vi.spyOn(kv, 'getItem');
+  const set = vi.spyOn(kv, 'setItem');
+  expect(await settle()).toEqual({ kind: 'unchanged' });
+  expect(get).not.toHaveBeenCalled();
+  expect(set).not.toHaveBeenCalled();
+});
+
+it('records the first epoch it sees and clears nothing', async () => {
+  const opened = vi.spyOn(ordersDb, 'openOrderStore');
+  const removed = vi.spyOn(ordersDb, 'removeOrderStore');
+  expect(storeEpochChanged(session, 'first', kv)).toBe(false);
+  expect(await settle('first')).toEqual({ kind: 'unchanged' });
+  expect(kv.getItem(storeEpochKey(session))).toBe('first');
+  expect(opened).not.toHaveBeenCalled();
+  expect(removed).not.toHaveBeenCalled();
+});
+
+it('does nothing when the epoch is unchanged', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const opened = vi.spyOn(ordersDb, 'openOrderStore');
+  const set = vi.spyOn(kv, 'setItem');
+  expect(storeEpochChanged(session, undefined, kv)).toBe(false);
+  expect(storeEpochChanged(session, 'old', kv)).toBe(false);
+  expect(storeEpochChanged(session, 'new', kv)).toBe(true);
+  expect(await settle('old')).toEqual({ kind: 'unchanged' });
+  expect(opened).not.toHaveBeenCalled();
+  expect(set).not.toHaveBeenCalled();
+});
+
+it('waits while a sale is unsent, keeps it and the old epoch', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  const sale = await store.orders.insert(cashSale());
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+  const again = await open();
+  expect((await again.orders.findOne(sale.id).exec())?.syncStatus).toBe('pending');
+  await again.close();
+});
+
+it('waits while a register command is unsent', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  await registerCommand(store);
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});
+
+it('reconciles register facts before counting', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  kv.setItem(BOUND_REGISTER_ID_KEY, 'drawer-1');
+  const store = await open();
+  const row = await registerSession(store);
+  await store.close();
+  const readCapabilities = vi.fn().mockResolvedValue({ register: 1 });
+  expect(await settle('new', { readCapabilities })).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(readCapabilities).toHaveBeenCalledExactlyOnceWith(session);
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+  const again = await open();
+  const command = await ordersDb.registerCollections(again.orders)!.commands.findOne(`session.open:${row.id}`).exec(true);
+  expect(command.syncStatus).toBe('pending');
+  await again.close();
+});
+
+it("never writes a command below the store's contract", async () => {
+  const deviceName = 'Front till';
+  const approval = 'store-approval';
+  session = { ...session, kind: 'api-key', device: deviceName };
+  kv.setItem(storeEpochKey(session), 'old');
+  kv.setItem(BOUND_REGISTER_ID_KEY, 'drawer-1');
+  const store = await open();
+  const register = ordersDb.registerCollections(store.orders)!;
+  const storeKey = ordersDb.ordersDatabaseName(session);
+  await reconcileRegisterCommands({ ...register, host: register.sessions, storeKey, registerId: 'drawer-1', registerContract: 3 });
+  const row = await registerSession(store);
+  const closed = await closeSession(register.sessions, row.id, { counted: { cash: 10000 }, closedBy: session.email, approval });
+  const closure = await writeClosure({ closures: register.closures, register: register.sessions, storeKey, session: closed,
+    counted: 10000, otherTenders: {}, movements: [], orders: [], softwareVersion: 'test' });
+  const openCommand = sessionOpenCommand(row, { deviceName, registerContract: 3 });
+  const submit = closureCommand(closure, { registerContract: 3, approval });
+  expect(openCommand.version).not.toBe(sessionOpenCommand(row).version);
+  await store.close();
+  expect(await settle('new', { readCapabilities: vi.fn().mockResolvedValue({ register: 3 }) })).toEqual({ kind: 'waiting', unsent: 3 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+  const again = await open();
+  const { commands } = ordersDb.registerCollections(again.orders)!;
+  expect(await commands.findOne(openCommand.key).exec(true)).toMatchObject({ version: openCommand.version, payload: { deviceName } });
+  expect((await commands.findOne(submit.key).exec(true)).version).toBe(submit.version);
+  await again.close();
+});
+
+it.each([
+  ['rejects', vi.fn().mockRejectedValue(new Error('offline'))],
+  ['is inconclusive', vi.fn().mockResolvedValue(undefined)],
+])('waits when the capabilities read fails: %s', async (_, readCapabilities) => {
+  kv.setItem(storeEpochKey(session), 'old');
+  kv.setItem(BOUND_REGISTER_ID_KEY, 'drawer-1');
+  const store = await open();
+  await registerSession(store);
+  await store.close();
+  expect(await settle('new', { readCapabilities })).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+  const again = await open();
+  expect(await ordersDb.registerCollections(again.orders)!.commands.find().exec()).toEqual([]);
+  await again.close();
+});
+
+it('waits when the reconcile throws', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  kv.setItem(BOUND_REGISTER_ID_KEY, 'drawer-1');
+  const reconcile = vi.fn().mockRejectedValue(new Error('failed to append'));
+  expect(await settle('new', { reconcile, readCapabilities: vi.fn().mockResolvedValue({ register: 1 }) })).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});
+
+it('skips the reconcile when no register is bound', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const readCapabilities = vi.fn().mockResolvedValue({ register: 1 });
+  const reconcile = vi.fn(reconcileRegisterCommands);
+  expect(await settle('new', { readCapabilities, reconcile })).toEqual({ kind: 'cleared' });
+  expect(kv.getItem(storeEpochKey(session))).toBe('new');
+  expect(readCapabilities).not.toHaveBeenCalled();
+  expect(reconcile).not.toHaveBeenCalled();
+  expect(kv.getItem(BOUND_REGISTER_ID_KEY)).toBeNull();
+});
+
+it('skips the reconcile below register 1', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  kv.setItem(BOUND_REGISTER_ID_KEY, 'drawer-1');
+  const store = await open();
+  await registerSession(store);
+  await store.close();
+  const reconcile = vi.fn(reconcileRegisterCommands);
+  expect(await settle('new', { reconcile })).toEqual({ kind: 'cleared' });
+  expect(kv.getItem(storeEpochKey(session))).toBe('new');
+  expect(reconcile).not.toHaveBeenCalled();
+});
+
+it.each(['register_approval_required', 'register_closure_exists'])('waits while a register command is refused: %s', async code => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  await (await registerCommand(store)).incrementalPatch({ syncStatus: 'rejected', error: { code, message: code } });
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});
+
+it.each(['register_session_superseded', 'register_session_abandoned'])('clears a finally refused register command: %s', async code => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  await (await registerCommand(store)).incrementalPatch({ syncStatus: 'rejected', error: { code, message: code } });
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(kv.getItem(storeEpochKey(session))).toBe('new');
+});
+
+it('waits while a refused sale needs attention', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  await store.orders.insert({ ...cashSale(), syncStatus: 'rejected' });
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});
+
+it('clears a refused sale marked handled', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  const sale = await store.orders.insert({ ...cashSale(), syncStatus: 'rejected' });
+  await markAttentionHandled(store.orders, sale.id);
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(kv.getItem(storeEpochKey(session))).toBe('new');
+});
+
+it('waits while a refund is unsent', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  await ordersDb.registerCollections(store.orders)!.refunds.insert(refund('unsent'));
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});
+
+it('waits while a refund is in flight', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  await ordersDb.registerCollections(store.orders)!.refunds.insert(refund('pending'));
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});
+
+it.each([
+  ['holds a captured payment', JSON.stringify({ payments: [{ method: 'cash', amountMinor: 500, status: 'captured' }] })],
+  ['holds a payment in motion', JSON.stringify({ payments: [{ method: 'card', amountMinor: 500, status: 'authorized' }] })],
+  ['cannot be read', '{not json'],
+])('waits while a parked sale %s', async (_, data) => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  await store.orders.database.collections.order_drafts.insert({ id: 'draft-1', data });
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+  const again = await open();
+  expect((await again.orders.database.collections.order_drafts.findOne('draft-1').exec())?.get('data')).toBe(data);
+  await again.close();
+});
+
+it('clears parked sales that hold no payment', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  const drafts = store.orders.database.collections.order_drafts;
+  await drafts.insert({ id: 'empty', data: JSON.stringify({ payments: [] }) });
+  await drafts.insert({ id: 'locked', data: JSON.stringify({ payments: [{ method: 'card', amountMinor: 500, status: 'captured', locked: true }] }) });
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(kv.getItem(storeEpochKey(session))).toBe('new');
+  const again = await open();
+  expect(await again.orders.database.collections.order_drafts.find().exec()).toEqual([]);
+  await again.close();
+});
+
+it("clears this store's data and records the new epoch when nothing is unsent", async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const scope = `${session.url}|${session.channelToken}`;
+  const stale = [`${DEFAULT_CUSTOMER_KEY}:${scope}`, `${TERMINAL_LEGS_KEY}:${scope}`, `${DISPLAY_DEVICE_KEY_KEY}:${displayStoreId(session)}`];
+  const kept = [`${CARD_READER_KEY}:${scope}`, DEVICE_ID_KEY, BOUND_REGISTER_ID_KEY, OWN_REGISTER_ID_KEY];
+  for (const key of [...stale, ...kept]) kv.setItem(key, 'saved');
+  const searchFields = { product: ['material'], variant: [] };
+  saveSearchFields(session, searchFields, kv);
+  const catalogue = () => createTallyDatabase({ name: databaseName({ ...session, searchFields }), connector: catalogueConnector(session), storage: appStorage() });
+  const before = await catalogue();
+  await before.products.insertLocal('marker', { value: 'old' });
+  await before.close();
+  const store = await open();
+  await store.orders.insert({ ...cashSale(), syncStatus: 'applied' });
+  const handled = await store.orders.insert({ ...cashSale(), syncStatus: 'rejected' });
+  await markAttentionHandled(store.orders, handled.id);
+  await (await registerCommand(store)).incrementalPatch({ syncStatus: 'applied' });
+  await ordersDb.registerCollections(store.orders)!.refunds.bulkInsert([refund('rejected')]);
+  await store.close();
+  const otherSession = { ...session, channelToken: 'other' };
+  const other = await open(otherSession);
+  const otherSale = await other.orders.insert(cashSale());
+  await other.close();
+
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(kv.getItem(storeEpochKey(session))).toBe('new');
+  for (const key of stale) expect(kv.getItem(key)).toBeNull();
+  for (const key of kept) expect(kv.getItem(key)).toBe('saved');
+  expect(loadSearchFields(session, kv)).toEqual(searchFields);
+  const after = await catalogue();
+  expect(await after.products.getLocal('marker')).toBeNull();
+  await after.close();
+  const cleared = await open();
+  expect(await cleared.orders.find().exec()).toEqual([]);
+  await cleared.close();
+  const preserved = await open(otherSession);
+  expect((await preserved.orders.findOne(otherSale.id).exec())?.syncStatus).toBe('pending');
+  await preserved.close();
+});
+
+it('clears at the first settle after the unsent sale is sent', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  const sale = await store.orders.insert(cashSale());
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  const sending = await open();
+  await (await sending.orders.findOne(sale.id).exec(true)).incrementalPatch({ syncStatus: 'applied' });
+  await sending.close();
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(kv.getItem(storeEpochKey(session))).toBe('new');
+  const cleared = await open();
+  expect(await cleared.orders.findOne(sale.id).exec()).toBeNull();
+  await cleared.close();
+});
+
+it('a failed removal rejects and keeps the old epoch', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const failure = new Error('removal failed');
+  vi.spyOn(ordersDb, 'removeOrderStore').mockRejectedValueOnce(failure);
+  await expect(settle('new')).rejects.toBe(failure);
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});

@@ -3,6 +3,7 @@ import { Button, Input, InputField, Text, VStack } from '@tallyui/components';
 import type { Session } from './session';
 import { useSession } from './session-context';
 import { POS_ACCESS_REFUSED_TEXT, signIn } from './sign-in';
+import { signInAgainRefusal } from './store-epoch-sign-in';
 import { useAppT } from './use-app-t';
 
 export function SignInAgain({ session, onSignedIn, accessRefused }: { session: Session; onSignedIn(session: Session): void; accessRefused?: boolean }) {
@@ -22,6 +23,11 @@ export function SignInAgain({ session, onSignedIn, accessRefused }: { session: S
     }, { t });
     setPending(false);
     if (result.ok) {
+      const refusal = signInAgainRefusal(result, t);
+      if (refusal !== null) {
+        setError(refusal);
+        return;
+      }
       setSignedIn(result.session);
       onSignedIn(result.session);
     } else {

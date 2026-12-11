@@ -44,6 +44,11 @@ describe('a device key', () => {
   beforeEach(() => { vi.stubGlobal('fetch', vi.fn()); });
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it('returns the store epoch served for a device key', async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json({ storeEpoch: 'device-epoch' }));
+    expect(await signIn(keyValues, { t })).toMatchObject({ ok: true, storeEpoch: 'device-epoch' });
+  });
+
   it('signs in with the trimmed key and device name and uses key headers throughout', async () => {
     vi.mocked(fetch).mockResolvedValue(Response.json({ device: { name: ' Front counter iPad ' } }));
     const signal = new AbortController().signal;
@@ -121,6 +126,18 @@ describe('a device key', () => {
 describe('signIn', () => {
   beforeEach(() => { vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ contracts: {} }))); });
   afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('returns the store epoch served for a password', async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json({ storeEpoch: 'password-epoch' }));
+    expect(await signIn(values, { t })).toMatchObject({ ok: true, storeEpoch: 'password-epoch' });
+  });
+
+  it('omits the storeEpoch key when the served epoch is empty', async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json({ storeEpoch: '' }));
+    const outcome = await signIn(values, { t });
+    expect(outcome.ok).toBe(true);
+    expect(outcome).not.toHaveProperty('storeEpoch');
+  });
 
   it('refuses an account the plugin answers 403, logs its token out and reads no settings', async () => {
     vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 403 }));

@@ -1,0 +1,99 @@
+import type { ServerCapabilities } from '@tallyui/core';
+import { countFresh, needsAttention, readFresh, reconcileRegisterCommands, type RegisterCommand } from '@tallyui/pos';
+import { removeRxDatabase } from 'rxdb';
+import { appStorage } from './app-storage';
+import { databaseName } from './catalogue';
+import { displayStoreId } from './customer-display';
+import { DEFAULT_CUSTOMER_KEY } from './default-customer';
+import { draftHoldsMoney } from './discard-parked';
+import { openOrderStore, ordersDatabaseName, registerCollections, removeOrderStore, type OrderStore } from './orders-db';
+import { loadSearchFields } from './search-fields';
+import { defaultStore, type KeyValueStore, type Session } from './session';
+import { TERMINAL_LEGS_KEY } from './terminal-legs';
+import { BOUND_REGISTER_ID_KEY, DISPLAY_DEVICE_KEY_KEY } from './till-ids';
+
+export const STORE_EPOCH_KEY = 'vendurepos.store_epoch';
+// The plugin mints a UUID; anything longer, padded or empty is treated as absent.
+export const MAX_STORE_EPOCH_LENGTH = 200;
+export type StoreEpochOutcome = { kind: 'unchanged' } | { kind: 'cleared' } | { kind: 'waiting'; unsent: number };
+type EpochDeps = { platform: string; kv?: KeyValueStore; readCapabilities: (session: Session) => Promise<ServerCapabilities | undefined>; reconcile?: typeof reconcileRegisterCommands };
+// Desk ruling 2026-12-11 (app#841): only these refusals are final. TallyUI's NON_BLOCKING_REJECTIONS, not exported in 6.24.0.
+const FINAL_REFUSALS = new Set(['register_session_superseded', 'register_session_abandoned']);
+
+/** Keeps the last settled epoch beside the identity of this store's orders database. */
+export function storeEpochKey(store: OrderStore): string {
+  return `${STORE_EPOCH_KEY}:${ordersDatabaseName(store)}`;
+}
+
+/** Treats a missing or malformed /info epoch as absent, as for an older plugin. */
+export function parseStoreEpoch(body: unknown): string | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !('storeEpoch' in body)) return undefined;
+  const epoch = body.storeEpoch;
+  return typeof epoch === 'string' && epoch.length > 0 && epoch.length <= MAX_STORE_EPOCH_LENGTH && epoch === epoch.trim() ? epoch : undefined;
+}
+
+/** Only a different known epoch signals that this store's data needs checking. */
+export function storeEpochChanged(store: OrderStore, served: string | undefined, kv: KeyValueStore = defaultStore()): boolean {
+  if (served === undefined) return false;
+  const stored = kv.getItem(storeEpochKey(store));
+  return stored !== null && stored !== served;
+}
+
+/** Counts everything a cashier can still act on. Reconcile first because register facts can precede their command rows. */
+export async function countUnsent(store: Session, { platform, kv = defaultStore(), readCapabilities, reconcile = reconcileRegisterCommands }: EpochDeps): Promise<number> {
+  const registerId = kv.getItem(BOUND_REGISTER_ID_KEY);
+  let capabilities: ServerCapabilities | undefined;
+  if (registerId) {
+    try { capabilities = await readCapabilities(store); } catch { capabilities = undefined; }
+  }
+  let unresolved = registerId && !capabilities ? 1 : 0;
+  const { orders, close } = await openOrderStore(ordersDatabaseName(store), platform);
+  try {
+    const { register_commands, pos_refunds, order_drafts: drafts } = orders.database.collections;
+    if (registerId && capabilities?.register !== undefined && capabilities.register >= 1) {
+      const register = registerCollections(orders)!;
+      try {
+        await reconcile({ ...register, host: register.sessions, storeKey: ordersDatabaseName(store), registerId, registerContract: capabilities.register,
+          deviceName: store.kind === 'api-key' ? store.device ?? null : null, observed: undefined });
+      } catch { unresolved++; }
+    }
+    const sales = await countFresh(orders, { syncStatus: 'pending' });
+    const commands = await countFresh(register_commands, { syncStatus: 'pending' });
+    const refused = (await readFresh<RegisterCommand>(register_commands, { selector: { syncStatus: 'rejected' } })).filter(row => !FINAL_REFUSALS.has(row.error?.code ?? '')).length;
+    const attention = needsAttention(await readFresh(orders, { selector: {} })).filter(row => row.syncStatus === 'rejected').length;
+    // Use a find because no refund index answers this count.
+    const refunds = await readFresh(pos_refunds, { selector: { status: { $in: ['pending', 'unsent'] } } }).then((found) => found.length);
+    const parked = (await readFresh<{ data: string }>(drafts, { selector: {} })).filter((draft) => draftHoldsMoney(draft.data)).length;
+    return unresolved + sales + commands + refused + refunds + attention + parked;
+  } finally {
+    await close();
+  }
+}
+
+/** Drops this store's old databases and server ids, not the merchant's till settings. */
+export async function clearStoreData(session: Session, kv: KeyValueStore = defaultStore()): Promise<void> {
+  await removeOrderStore(ordersDatabaseName(session));
+  await removeRxDatabase(databaseName({ ...session, searchFields: loadSearchFields(session, kv) }), appStorage());
+  const scope = `${session.url}|${session.channelToken ?? ''}`;
+  kv.removeItem(`${DEFAULT_CUSTOMER_KEY}:${scope}`);
+  kv.removeItem(`${TERMINAL_LEGS_KEY}:${scope}`);
+  kv.removeItem(`${DISPLAY_DEVICE_KEY_KEY}:${displayStoreId(session)}`);
+}
+
+/** Records a reset only once no money is unsent and the store's stale data is gone. */
+export async function settleStoreEpoch(session: Session, served: string | undefined, deps: EpochDeps): Promise<StoreEpochOutcome> {
+  if (served === undefined) return { kind: 'unchanged' };
+  const kv = deps.kv ?? defaultStore();
+  const key = storeEpochKey(session);
+  const stored = kv.getItem(key);
+  if (stored === null) {
+    kv.setItem(key, served);
+    return { kind: 'unchanged' };
+  }
+  if (stored === served) return { kind: 'unchanged' };
+  const unsent = await countUnsent(session, { ...deps, kv });
+  if (unsent > 0) return { kind: 'waiting', unsent };
+  await clearStoreData(session, kv);
+  kv.setItem(key, served);
+  return { kind: 'cleared' };
+}

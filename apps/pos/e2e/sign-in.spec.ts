@@ -1773,6 +1773,166 @@ test('signing in again in place keeps the cart and sells with the new session', 
   expect(cspConsole).toEqual([]);
 });
 
+/** #836: serves every /tally/v1/info read with `storeEpoch` replaced; the returned setter changes it, as a demo reset's reset.sh does. */
+async function serveStoreEpoch(page: Page, initial: string): Promise<(next: string) => void> {
+  let current = initial;
+  await page.route('**/tally/v1/info', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, storeEpoch: current } });
+  });
+  return (next) => { current = next; };
+}
+
+/** Store health's waiting count, sales and till updates together, is 0: nothing on this till is unsent. */
+async function expectNothingWaiting(page: Page) {
+  await page.getByTestId('store-health-open').click();
+  await expect(page.getByTestId('store-health-panel')).toBeVisible();
+  await expect(page.getByTestId('store-health-waiting')).toHaveText('0', { timeout: 30_000 });
+  await page.getByTestId('store-health-open').click();
+  await expect(page.getByTestId('store-health-panel')).toHaveCount(0);
+}
+
+async function signInAfterSignOut(page: Page) {
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(USERNAME);
+  await page.getByTestId('sign-in-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-submit').click();
+}
+
+test("a till signs in clean after the store's epoch changes: its old orders are gone and one line says the till refreshed", async ({ page }) => {
+  const setEpoch = await serveStoreEpoch(page, 'e2e-epoch-1');
+  await signIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await page.getByTestId('new-sale').click();
+  const panel = page.getByTestId('orders-panel');
+  const rows = panel.getByTestId(/^order-row-/);
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  await expect(rows.first()).toHaveText(/· Synced$/, { timeout: 60_000 });
+  await page.getByTestId('orders-open').click();
+  await expectNothingWaiting(page);
+  const notice = page.getByTestId('store-epoch-notice');
+  await expect(notice).toHaveCount(0);
+
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('sign-out').click();
+  setEpoch('e2e-epoch-2');
+  await signInAfterSignOut(page);
+  await expect(notice).toHaveText('The store changed since this till last signed in, so the till refreshed its copy of the store.');
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  await expect(panel).toBeVisible();
+  await expect(rows).toHaveCount(0);
+
+  const violations = await cspViolations(page);
+  await page.reload();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  await expect(panel).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  expect([...violations, ...await cspViolations(page)]).toEqual([]);
+  expect(cspConsole).toEqual([]);
+});
+
+test('with a sale waiting to send, a changed epoch signs in with the count and keeps the sale; once it reaches the store the next sign-in refreshes the till', async ({ page }) => {
+  test.setTimeout(4 * 60_000);
+  const setEpoch = await serveStoreEpoch(page, 'e2e-epoch-1');
+  await signIn(page);
+  await openRegister(page);
+  await expectNothingWaiting(page);
+  const sent: { type: string; payload: { clientOrderId: string } }[] = [];
+  await page.route('**/tally/v1/commands', (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const creates = route.request().postDataJSON().commands.filter(({ type }: { type: string }) => type === 'order.create');
+    if (creates.length === 0) return route.continue();
+    sent.push(...creates);
+    return route.abort();
+  });
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await page.getByTestId('new-sale').click();
+  const syncStatus = page.getByTestId('sync-status');
+  await expect(syncStatus).toContainText('1 sale waiting to sync');
+  await expect.poll(() => sent.length).toBeGreaterThan(0);
+  const orderId = sent[0].payload.clientOrderId;
+
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('sign-out').click();
+  setEpoch('e2e-epoch-2');
+  await signInAfterSignOut(page);
+  const notice = page.getByTestId('store-epoch-notice');
+  await expect(notice).toHaveText('The store changed since this till last signed in. 1 record on this till still needs sending or attention; the till refreshes at the first sign-in after it is settled.');
+  await expect(syncStatus).toContainText('1 sale waiting to sync');
+  const panel = page.getByTestId('orders-panel');
+  const rows = panel.getByTestId(/^order-row-/);
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  await expect(rows).toHaveCount(1);
+  await page.getByTestId('orders-open').click();
+  await page.unroute('**/tally/v1/commands');
+  await expect(syncStatus).toHaveCount(0, { timeout: 30_000 });
+  const token = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!).token;
+  const created = await page.request.post(`${STORE_URL}/admin-api`, {
+    headers: { Authorization: `Bearer ${token}`, 'vendure-token': CHANNEL_TOKEN },
+    data: {
+      query: 'query ($id: String!) { orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items { totalWithTax } } }',
+      variables: { id: orderId },
+    },
+  });
+  expect((await created.json()).data.orders.items).toHaveLength(1);
+
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('sign-out').click();
+  await signInAfterSignOut(page);
+  await expect(notice).toHaveText('The store changed since this till last signed in, so the till refreshed its copy of the store.');
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  await expect(panel).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  expect(await cspViolations(page)).toEqual([]);
+  expect(cspConsole).toEqual([]);
+});
+
+test('signing in again in place on a changed store epoch is refused; signing out and in refreshes the till', async ({ page }) => {
+  test.setTimeout(4 * 60_000);
+  const setEpoch = await serveStoreEpoch(page, 'e2e-epoch-1');
+  await signIn(page);
+  await openRegister(page);
+  await expectNothingWaiting(page);
+  const token = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!).token;
+  const logout = await page.request.post(`${STORE_URL}/admin-api`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { query: 'mutation { logout { success } }' },
+  });
+  expect((await logout.json()).data.logout.success).toBe(true);
+  const signInAgain = page.getByTestId('sign-in-again');
+  await expect(signInAgain).toBeVisible({ timeout: 150_000 });
+  setEpoch('e2e-epoch-2');
+  await page.getByTestId('sign-in-again-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-again-submit').click();
+  await expect(page.getByTestId('sign-in-again-error')).toHaveText('The store changed since this till signed in. Sign out, then sign in again; anything still needing sending or attention stays on this till.');
+  await expect(signInAgain).toBeVisible();
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('sign-out').click();
+  await signInAfterSignOut(page);
+  await expect(page.getByTestId('store-epoch-notice')).toHaveText('The store changed since this till last signed in, so the till refreshed its copy of the store.');
+  await expect(signInAgain).toHaveCount(0);
+  expect(await cspViolations(page)).toEqual([]);
+  expect(cspConsole).toEqual([]);
+});
+
 test('the customer sheet edits a billing field on the dev store and keeps every other address field', async ({ page }) => {
   test.setTimeout(4 * 60_000);
   await page.goto('/');

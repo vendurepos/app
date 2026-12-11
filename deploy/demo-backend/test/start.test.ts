@@ -86,8 +86,9 @@ describe('hosted demo start', () => {
   it('restores a missing demo from its golden copy without seeding', () => {
     const result = runStart({ STUB_DATABASES: 'postgres\nvendurepos_demo_golden', STUB_CHANNEL: 'channel' });
     expect(result.status).toBe(0);
-    expect(result.calls.filter(call => /CREATE DATABASE|^npm /.test(call))).toEqual([
+    expect(result.calls.filter(call => /CREATE DATABASE|DELETE FROM|^npm /.test(call))).toEqual([
       expect.stringContaining('CREATE DATABASE vendurepos_demo TEMPLATE vendurepos_demo_golden'),
+      "-X -v ON_ERROR_STOP=1 -d vendurepos_demo -c DELETE FROM settings_store_entry WHERE key = 'tallyPos.storeEpoch' AND scope = ''",
     ]);
     expect(result.calls.at(-1)).toBe('node --import tsx src/index.ts');
   });
@@ -101,6 +102,6 @@ describe('hosted demo start', () => {
       expect.stringContaining('CREATE DATABASE vendurepos_demo_golden TEMPLATE vendurepos_demo'),
       'node --import tsx src/index.ts',
     ]);
-    expect(result.calls.join('\n')).not.toMatch(/DROP/i);
+    expect(result.calls.join('\n')).not.toMatch(/DROP|DELETE FROM/i);
   });
 });
