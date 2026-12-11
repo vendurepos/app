@@ -234,6 +234,16 @@ it.each([
   expect(kv.getItem(storeEpochKey(session))).toBe('old');
 });
 
+it('an unknown refusal code waits', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  const code = 'register_refusal_added_later';
+  await (await registerCommand(store)).incrementalPatch({ syncStatus: 'rejected', error: { code, message: code } });
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});
+
 it.each([
   'register_session_superseded', 'register_session_abandoned', 'register_session_already_open', 'register_closure_exists',
   'register_session_closed', 'register_supersede_forbidden', 'idempotency_mismatch',

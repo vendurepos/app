@@ -1,5 +1,5 @@
 import type { ServerCapabilities } from '@tallyui/core';
-import { countFresh, isRegisterRequeueable, needsAttention, readFresh, reconcileRegisterCommands, type RegisterCommand } from '@tallyui/pos';
+import { countFresh, needsAttention, readFresh, reconcileRegisterCommands, type RegisterCommand } from '@tallyui/pos';
 import { removeRxDatabase } from 'rxdb';
 import { appStorage } from './app-storage';
 import { databaseName } from './catalogue';
@@ -17,9 +17,12 @@ export const STORE_EPOCH_KEY = 'vendurepos.store_epoch';
 export const MAX_STORE_EPOCH_LENGTH = 200;
 export type StoreEpochOutcome = { kind: 'unchanged' } | { kind: 'cleared' } | { kind: 'waiting'; unsent: number };
 type EpochDeps = { platform: string; kv?: KeyValueStore; readCapabilities: (session: Session) => Promise<ServerCapabilities | undefined>; reconcile?: typeof reconcileRegisterCommands };
-// Desk ruling 2026-12-11 (app#841 follow-up): count only refusals TallyUI can still recover, the predicate its register
-// outbox blocks on (not exported in 6.24.0): requeueable codes, plus these closure refusals it holds for the cashier.
-const RECOVERABLE_REFUSALS = new Set(['register_approval_required', 'register_approval_invalid', 'register_closure_number_invalid']);
+// Desk ruling 2026-12-11 (app#842): fail closed. A refused register command counts as unsent unless TallyUI never
+// rewrites its code; a missing or unknown code waits, so a code added later is never cleared uncounted.
+const FINAL_REFUSALS = new Set([
+  'register_session_superseded', 'register_session_abandoned', 'register_session_already_open', 'register_closure_exists',
+  'register_session_closed', 'register_supersede_forbidden', 'idempotency_mismatch',
+]);
 
 /** Keeps the last settled epoch beside the identity of this store's orders database. */
 export function storeEpochKey(store: OrderStore): string {
@@ -60,7 +63,7 @@ export async function countUnsent(store: Session, { platform, kv = defaultStore(
     }
     const sales = await countFresh(orders, { syncStatus: 'pending' });
     const commands = await countFresh(register_commands, { syncStatus: 'pending' });
-    const refused = (await readFresh<RegisterCommand>(register_commands, { selector: { syncStatus: 'rejected' } })).filter(row => RECOVERABLE_REFUSALS.has(row.error?.code ?? '') || isRegisterRequeueable(row.error?.code)).length;
+    const refused = (await readFresh<RegisterCommand>(register_commands, { selector: { syncStatus: 'rejected' } })).filter(row => !FINAL_REFUSALS.has(row.error?.code ?? '')).length;
     const attention = needsAttention(await readFresh(orders, { selector: {} })).filter(row => row.syncStatus === 'rejected').length;
     // Use a find because no refund index answers this count.
     const refunds = await readFresh(pos_refunds, { selector: { status: { $in: ['pending', 'unsent'] } } }).then((found) => found.length);
