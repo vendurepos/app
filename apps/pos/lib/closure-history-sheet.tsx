@@ -112,7 +112,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   const printRemoteX = async (target: { registerId: string }) => {
     setError(''); setXNotice(null);
     if (!session) return;
-    const answer = await remoteXReport(session, target.registerId, { store, currency, timezone, blind, printedAt: new Date().toISOString() });
+    const answer = await remoteXReport(session, target.registerId, { store, currency, timezone, blind, printedAt: new Date().toISOString(), t });
     if ('notice' in answer) { setXNotice({ registerId: target.registerId, text: answer.notice, retry: answer.retry }); if (answer.refresh) setReload((count) => count + 1); return; }
     try { await printLines('X report', answer.lines); } catch (e) { setError(e instanceof Error ? e.message : String(e)); return; }
     if (actor) recordRegisterFact({ kind: 'x-report-dispatched', sessionId: answer.sessionId, registerId: target.registerId, actor });

@@ -1,6 +1,7 @@
 import type { RegisterSession, RegisterSessionCollection, useRegisterSession } from '@tallyui/pos';
 import { recordRegisterFact } from '@tallyui/pos';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { printLines } from './print-lines';
 import { printXReport } from './print-x-report';
 import { FAILED_REFUNDS_READ_TIMEOUT_MS, FAILED_REFUNDS_UNCHECKED_TEXT } from './remote-x-report';
@@ -24,7 +25,7 @@ const storeSession: Session = {
   stock: { trackInventory: true, outOfStockThreshold: 0 },
 };
 const held = new Set<string>();
-const context = { store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', actor, deviceId: 'till-device-1',
+const context = { store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', actor, deviceId: 'till-device-1', t: englishT,
   sessions: { findOne: (id: string) => ({ exec: async () => (held.has(id) ? { id } : null) }) } as unknown as RegisterSessionCollection };
 const fetchMock = vi.fn<typeof fetch>();
 const printedLines = () => vi.mocked(printLines).mock.lastCall![1];

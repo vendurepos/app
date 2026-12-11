@@ -1,4 +1,5 @@
 import type { CashMovement } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 import { sessionContext, type Session } from './session';
 import { xReportLines } from './x-report';
@@ -70,8 +71,8 @@ export function xReportOffered(registerId: string, { ownRegisterId, status, prin
 }
 
 /** Reads the register's live session again and builds its X report, or the notice to show instead. */
-export async function remoteXReport(session: Session, registerId: string, { store, currency, timezone, blind, printedAt }: {
-  store: string; currency: string; timezone: string; blind: boolean; printedAt: string;
+export async function remoteXReport(session: Session, registerId: string, { store, currency, timezone, blind, printedAt, t }: {
+  store: string; currency: string; timezone: string; blind: boolean; printedAt: string; t: AppT;
 }): Promise<RemoteXReport> {
   const unreachable = { notice: STORE_UNREACHABLE_TEXT, retry: true, refresh: false }, closed = { notice: REGISTER_CLOSED_TEXT, retry: false, refresh: true };
   const response = await fetch(`${session.url}/tally/v1/registers/${encodeURIComponent(registerId)}?take=1`, { headers: sessionContext(session).headers })
@@ -87,6 +88,6 @@ export async function remoteXReport(session: Session, registerId: string, { stor
     session: { id: live.id, register_id: registerId, status: 'open', opened_at_gmt: live.openedAt, opened_by: live.openedBy, counted_float_minor: live.countedFloatMinor },
     expected: live.expected ?? {}, salesCount: live.salesCount, blind, movements: cashMovementsFromRead(live.id, live.movements),
     failedRefunds: Array.isArray(live.failedRefunds) ? live.failedRefunds : [],
-  }, { store, currency, timezone, printedAt });
+  }, { store, currency, timezone, printedAt }, t);
   return { lines, sessionId: live.id };
 }

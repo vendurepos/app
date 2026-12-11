@@ -1,4 +1,5 @@
 import { recordRegisterFact, type Actor, type RegisterSessionCollection, type useRegisterSession } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import { printLines } from './print-lines';
 import { failedRefundsAtPrint, FAILED_REFUNDS_UNCHECKED_TEXT } from './remote-x-report';
 import type { Session } from './session';
@@ -12,8 +13,8 @@ let inFlight: { sessionId: string; run: Promise<void> } | null = null;
  * records nothing, and the panel shows its "Printing failed" line. Without an open session it does nothing.
  * A second call while a print of the same session is running joins it.
  */
-export function printXReport(register: ReturnType<typeof useRegisterSession>, { store, storeSession, currency, timezone, actor, deviceId, sessions }: {
-  store: string; storeSession: Session; currency: string; timezone: string; actor: Actor; deviceId: string; sessions: RegisterSessionCollection | null;
+export function printXReport(register: ReturnType<typeof useRegisterSession>, { store, storeSession, currency, timezone, actor, deviceId, sessions, t }: {
+  store: string; storeSession: Session; currency: string; timezone: string; actor: Actor; deviceId: string; sessions: RegisterSessionCollection | null; t: AppT;
 }): Promise<void> {
   const { session } = register;
   if (session?.status !== 'open') return Promise.resolve();
@@ -24,7 +25,7 @@ export function printXReport(register: ReturnType<typeof useRegisterSession>, { 
     const lines = xReportLines({
       session, expected: register.expected, movements: register.movements, salesCount: register.salesCount, blind: register.blind,
       ...(failedRefunds === 'unchecked' ? {} : { failedRefunds }),
-    }, { store, currency, timezone, printedAt: new Date().toISOString() });
+    }, { store, currency, timezone, printedAt: new Date().toISOString() }, t);
     if (failedRefunds === 'unchecked') lines.push(FAILED_REFUNDS_UNCHECKED_TEXT);
     await printLines('X report', lines);
     recordRegisterFact({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
