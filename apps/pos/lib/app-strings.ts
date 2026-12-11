@@ -612,6 +612,15 @@ export const APP_EN = {
   'vendurepos.hand_over.print_title': 'Hand-over slip',
   'vendurepos.hand_over.target_name': 'another account',
   'vendurepos.hand_over.register': 'Register',
+  'vendurepos.x_report.title': 'X report · Register open',
+  'vendurepos.x_report.opened': 'Opened {datetime}',
+  'vendurepos.x_report.printed': 'Printed {datetime}',
+  'vendurepos.x_report.sales': 'Sales {sales}',
+  'vendurepos.x_report.opening_float': 'Opening float {amount}',
+  'vendurepos.x_report.movement': '{type} {amount} {reason}',
+  'vendurepos.x_report.movement_voided': '{type} {amount} {reason} (voided)',
+  'vendurepos.x_report.tender_expected': '{tender} expected {amount}',
+  'vendurepos.x_report.failed_refund': 'Card refund {amount} failed (observed {time}); retry it or pay it out another way',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

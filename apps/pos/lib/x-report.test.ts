@@ -1,5 +1,7 @@
 import type { CashMovement, RegisterSession } from '@tallyui/pos';
 import { expect, it } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import { xReportLines } from './x-report';
 
 const session = {
@@ -19,7 +21,7 @@ const register = { session, expected: { cash: 10452, external: 952 }, movements,
 const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T12:00:00.000Z' };
 
 it("prints the open session's figures so far", () => {
-  expect(xReportLines(register, context)).toEqual([
+  expect(xReportLines(register, context, englishT)).toEqual([
     'X report · Register open', 'http://127.0.0.1:3200', 'Opened Sep 30, 2026, 07:00', 'Printed Sep 30, 2026, 12:00',
     'Sales 2', 'Opening float €100.00', 'Paid out €5.00 Milk', 'Paid in €2.00 Change (voided)', 'Void €2.00 Change',
     'Cash expected €104.52', 'Card expected €9.52',
@@ -27,14 +29,14 @@ it("prints the open session's figures so far", () => {
 });
 
 it('prints no expected figures while the count is blind', () => {
-  expect(xReportLines({ ...register, blind: true }, context)).toEqual([
+  expect(xReportLines({ ...register, blind: true }, context, englishT)).toEqual([
     'X report · Register open', 'http://127.0.0.1:3200', 'Opened Sep 30, 2026, 07:00', 'Printed Sep 30, 2026, 12:00',
     'Sales 2', 'Opening float €100.00', 'Paid out €5.00 Milk', 'Paid in €2.00 Change (voided)', 'Void €2.00 Change',
   ]);
 });
 
 it('prints a session with no sales or movements', () => {
-  expect(xReportLines({ ...register, movements: [], salesCount: 0, expected: { cash: 10000 } }, context)).toEqual([
+  expect(xReportLines({ ...register, movements: [], salesCount: 0, expected: { cash: 10000 } }, context, englishT)).toEqual([
     'X report · Register open', 'http://127.0.0.1:3200', 'Opened Sep 30, 2026, 07:00', 'Printed Sep 30, 2026, 12:00',
     'Sales 0', 'Opening float €100.00', 'Cash expected €100.00',
   ]);
@@ -47,8 +49,8 @@ it('appends failed refunds in order without changing any figures, even for a bli
   ];
   const local = { ...context, timezone: 'Europe/Madrid' };
   for (const blind of [false, true]) {
-    const baseline = xReportLines({ ...register, blind }, local);
-    const lines = xReportLines({ ...register, blind, failedRefunds }, local);
+    const baseline = xReportLines({ ...register, blind }, local, englishT);
+    const lines = xReportLines({ ...register, blind, failedRefunds }, local, englishT);
     expect(baseline).toContain('Opened Sep 30, 2026, 09:00');
     expect(lines.slice(0, -2)).toEqual(baseline);
     expect(lines.slice(-2)).toEqual([
@@ -56,4 +58,16 @@ it('appends failed refunds in order without changing any figures, even for a bli
       'Card refund €4.52 failed (observed Sep 30, 2026, 11:15); retry it or pay it out another way',
     ]);
   }
+});
+
+it('reads every word of the X report from the catalogue', () => {
+  const keyT = ((key: string) => key) as AppT;
+  expect(xReportLines(register, context, keyT)).toEqual([
+    'vendurepos.x_report.title', 'http://127.0.0.1:3200', 'vendurepos.x_report.opened', 'vendurepos.x_report.printed',
+    'vendurepos.x_report.sales', 'vendurepos.x_report.opening_float', 'vendurepos.x_report.movement',
+    'vendurepos.x_report.movement_voided', 'vendurepos.x_report.movement', 'vendurepos.x_report.tender_expected',
+    'vendurepos.x_report.tender_expected',
+  ]);
+  expect(xReportLines({ ...register, failedRefunds: [{ method: 'stripe', amountMinor: 125, observedAt: session.opened_at_gmt }] }, context, keyT).at(-1))
+    .toBe('vendurepos.x_report.failed_refund');
 });

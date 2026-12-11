@@ -70,6 +70,7 @@ const SOURCES = {
   'vendurepos.till_reports.': './till-reports.ts',
   'vendurepos.handover_slip.': './handover-slip.ts',
   'vendurepos.hand_over.': './hand-over.tsx',
+  'vendurepos.x_report.': './x-report.ts',
 } as const;
 
 function escapeRegExp(text: string): string {

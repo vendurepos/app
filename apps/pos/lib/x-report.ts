@@ -1,6 +1,8 @@
 import { formatMoney, minorUnitDigits } from '@tallyui/core';
 import { buildXReportDocument, formatClosureDate, minorToDecimal, type CashMovement, type RegisterSession } from '@tallyui/pos';
-import { closureMoney, I18N, tenderName } from './z-report';
+import type { AppT } from './app-strings';
+import { tenderLabel } from './tender-label';
+import { closureMoney, I18N } from './z-report';
 
 export function xReportLines(
   { session, expected, movements, salesCount, blind, failedRefunds = [] }: {
@@ -8,6 +10,7 @@ export function xReportLines(
     failedRefunds?: readonly { method: string; amountMinor: number; observedAt: string }[];
   },
   { store, currency, timezone, printedAt }: { store: string; currency: string; timezone: string; printedAt: string },
+  t: AppT,
 ): string[] {
   const exponent = minorUnitDigits(currency);
   const { closure, order } = buildXReportDocument(session, {
@@ -20,19 +23,21 @@ export function xReportLines(
   });
   const { breakdowns } = closure;
   return [
-    'X report · Register open',
+    t('vendurepos.x_report.title'),
     store,
-    `Opened ${closure.opened_at.datetime}`,
-    `Printed ${order.printed.datetime}`,
-    `Sales ${salesCount}`,
-    `Opening float ${breakdowns.opening_float.counted_display}`,
-    ...breakdowns.movements.map((movement) =>
-      `${String(movement.type_label)} ${movement.amount_display} ${movement.reason}${movement.voided ? ' (voided)' : ''}`),
-    ...closure.tenders.map((tender) => `${tenderName(tender.name)} expected ${tender.expected_display}`),
+    t('vendurepos.x_report.opened', { datetime: closure.opened_at.datetime }),
+    t('vendurepos.x_report.printed', { datetime: order.printed.datetime }),
+    t('vendurepos.x_report.sales', { sales: salesCount }),
+    t('vendurepos.x_report.opening_float', { amount: breakdowns.opening_float.counted_display }),
+    ...breakdowns.movements.map((movement) => {
+      const values = { type: String(movement.type_label), amount: String(movement.amount_display), reason: String(movement.reason) };
+      return movement.voided ? t('vendurepos.x_report.movement_voided', values) : t('vendurepos.x_report.movement', values);
+    }),
+    ...closure.tenders.map((tender) => t('vendurepos.x_report.tender_expected', { tender: tenderLabel(tender.name, t), amount: String(tender.expected_display) })),
     ...failedRefunds.map(({ amountMinor, observedAt }) => {
       const money = formatMoney({ amount: amountMinor, currency }) ?? '';
       const time = formatClosureDate(observedAt, { timezone, locale: 'en' }).datetime;
-      return `Card refund ${money} failed (observed ${time}); retry it or pay it out another way`;
+      return t('vendurepos.x_report.failed_refund', { amount: money, time });
     }),
   ];
 }
