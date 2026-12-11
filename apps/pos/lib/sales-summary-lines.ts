@@ -1,27 +1,28 @@
 import { formatMoney } from '@tallyui/core';
 import type { SalesFigures } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 
 /**
  * The lines of v2's Reports "Print summary" for the shown period (CHECKLIST 8.1), plain text for printLines;
  * a `scope` line after the title marks figures as this till's own, not the store's (8.1n).
  */
-export function salesSummaryLines(figures: SalesFigures, currency: string, scope: string | null = null): string[] {
+export function salesSummaryLines(figures: SalesFigures, currency: string, t: AppT, scope: string | null = null): string[] {
   const money = (minor: number) => formatMoney({ amount: minor, currency }) ?? '';
   const { range, totals, refunds, payments } = figures;
   const lines = [
-    'Sales summary',
+    t('vendurepos.sales_summary.title'),
     ...(scope ? [scope] : []),
     range.from === range.to ? range.from : `${range.from} – ${range.to}`,
-    `Total ${money(totals.grossMinor)}`,
-    `Orders ${totals.orderCount}`,
-    `Average order ${money(totals.averageMinor)}`,
-    `Items ${totals.items}`,
-    `Discounts ${money(totals.discountMinor)}`,
-    `Tax ${money(totals.taxMinor)}`,
-    `Refunds ${refunds.count} · ${money(refunds.amountMinor)}`,
+    t('vendurepos.sales_summary.total', { amount: money(totals.grossMinor) }),
+    t('vendurepos.sales_summary.orders', { orders: totals.orderCount }),
+    t('vendurepos.sales_summary.average', { amount: money(totals.averageMinor) }),
+    t('vendurepos.sales_summary.items', { items: totals.items }),
+    t('vendurepos.sales_summary.discounts', { amount: money(totals.discountMinor) }),
+    t('vendurepos.sales_summary.tax', { amount: money(totals.taxMinor) }),
+    t('vendurepos.sales_summary.refunds', { refunds: refunds.count, amount: money(refunds.amountMinor) }),
   ];
   if (payments.rows.length > 0) {
-    lines.push('Payments', ...payments.rows.map((row) => `${row.label || row.method} ${money(row.amountMinor)}`));
+    lines.push(t('vendurepos.sales_summary.payments'), ...payments.rows.map((row) => `${row.label || row.method} ${money(row.amountMinor)}`));
   }
   return lines;
 }

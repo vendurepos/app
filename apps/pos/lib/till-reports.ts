@@ -5,14 +5,17 @@ import {
   type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures, type StoreDay,
 } from '@tallyui/pos';
 import type { StoreSales } from './store-sales';
+import type { AppT } from './app-strings';
 import type { CollectionImage } from './collection-categories';
 
 // The labels are the Orders panel's sync words.
-export const REPORT_STATUS_OPTIONS: SalesOption[] = [
-  { value: 'all', label: 'All' },
-  { value: 'applied', label: 'Synced' },
-  { value: 'pending', label: 'Waiting to sync' },
-];
+export function reportStatusOptions(t: AppT): SalesOption[] {
+  return [
+    { value: 'all', label: t('vendurepos.till_reports.status_all') },
+    { value: 'applied', label: t('vendurepos.till_reports.status_applied') },
+    { value: 'pending', label: t('vendurepos.till_reports.status_pending') },
+  ];
+}
 
 export function initialSalesFilters(now: Date, timezone: string): SalesFilters {
   return { preset: 'today', range: presetRange('today', now, timezone), compare: 'previous', status: 'all', cashierId: null, registerId: null };

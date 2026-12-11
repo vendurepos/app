@@ -1,15 +1,11 @@
 import type { SalesCardId, SalesOption } from '@tallyui/components';
 import { daysOf, type DayRange, type SalesFigures } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import type { SalesReport, SalesReportOutcome, SalesReportV4, SalesReportV5, SalesReportV6 } from './sales-report';
 import type { OrderSpread } from './till-reports';
 
 export type Hourly = { hours: number[]; compareHours: number[] };
 export type Spread = { current: OrderSpread; comparison: OrderSpread | undefined };
-// The v2 route has no sync status: every store order is on the server.
-export const STORE_STATUS_OPTIONS: SalesOption[] = [{ value: 'all', label: 'All' }];
-// Front desk ruling 3 (8.1f): the line over this till's own figures when the store's are not shown.
-export const TILL_ONLY = 'This till only';
-export const TILL_ONLY_OFFLINE = 'This till only, offline';
 export type StoreSales =
   | { status: 'loading' | 'offline' | 'forbidden' | 'unsupported' | 'error' }
   // categories: the report was v3 or later, so the Categories card has the store's figures (v2 has none, and hides it).
@@ -148,15 +144,18 @@ export function reportsView(
   store: StoreSales,
   till: () => { figures: SalesFigures; hourly: Hourly | null; spread: Spread },
   tillStatusOptions: SalesOption[],
+  t: AppT,
 ): ReportsView {
   if (store.status === 'ok') {
     const hide: SalesCardId[] = [...(store.brands ? [] : ['brands' as const]), ...(store.cashiers ? [] : ['cashiers' as const]), ...(store.categories ? [] : ['categories' as const])];
-    return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide, statusOptions: STORE_STATUS_OPTIONS, tillOnly: null };
+    // The v2 route has no sync status: every store order is on the server.
+    return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide, statusOptions: [{ value: 'all', label: t('vendurepos.store_sales.status_all') }], tillOnly: null };
   }
   const local = till();
+  // Front desk ruling 3 (8.1f): the line over this till's own figures when the store's are not shown.
   return {
     storeWide: false, figures: local.figures, hourly: local.hourly, spread: local.spread, hide: [], statusOptions: tillStatusOptions,
-    tillOnly: store.status === 'offline' || store.status === 'error' ? TILL_ONLY_OFFLINE : TILL_ONLY,
+    tillOnly: store.status === 'offline' || store.status === 'error' ? t('vendurepos.store_sales.till_only_offline') : t('vendurepos.store_sales.till_only'),
   };
 }
 
