@@ -8,7 +8,7 @@ import { orderHistoryNotice, orderStateLabel, toOrderHistoryRow, type OrderHisto
 import { isWalkIn } from './customer-list';
 import { toOrderStatus } from './order-detail';
 import { sessionContext, type Session } from './session';
-import { tenderName } from './z-report';
+import { tenderLabel } from './tender-label';
 
 // v2's table shows 20–25 rows before "load more"; Vendure allows up to 100.
 export const ORDER_PAGE_SIZE = 25;
@@ -43,13 +43,13 @@ export function storeDayOf(iso: string, timezone: string): StoreDay {
     year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 }
 /** A payment's tender in words: the till's metadata.tender.method when set, else Vendure's payment method. */
-export function paymentTenderName(payment: { method: string; metadata?: unknown }): string {
+export function paymentTenderName(payment: { method: string; metadata?: unknown }, t: AppT): string {
   const method = (payment.metadata as { tender?: { method?: unknown } } | null)?.tender?.method;
-  return tenderName(typeof method === 'string' && method.length > 0 ? method : payment.method);
+  return tenderLabel(typeof method === 'string' && method.length > 0 ? method : payment.method, t);
 }
 export function toOrderTableRow(order: VendureOrder, timezone: string, t: AppT): OrderTableRow {
   const placedAt = order.orderPlacedAt ?? order.updatedAt;
-  const payments = (order.payments ?? []).filter(payment => !['Declined', 'Error', 'Cancelled'].includes(payment.state)).map(paymentTenderName);
+  const payments = (order.payments ?? []).filter(payment => !['Declined', 'Error', 'Cancelled'].includes(payment.state)).map(payment => paymentTenderName(payment, t));
   return { id: order.id, code: order.code, stateLabel: orderStateLabel(order.state, t), status: toOrderStatus(order.state),
     placedAt, day: storeDayOf(placedAt, timezone),
     customer: !order.customer || isWalkIn(order.customer) ? null : `${order.customer.firstName} ${order.customer.lastName}`.trim() || order.customer.emailAddress,

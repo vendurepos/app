@@ -4,7 +4,7 @@ import { Button, HStack, OrderDetail, RecordTabs, Text, VStack, type OrderHistor
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { PosOrder, PosRefund } from '@tallyui/pos';
 import { orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
-import { NOTE_LABEL, STAFF_NOTE_LABEL, useOrderNotes } from './order-notes';
+import { noteLabel, useOrderNotes } from './order-notes';
 import { fetchRegisters, type ListedRegister } from './register-choice';
 import { canReopen, reopenRefusedText } from './reopen-refused';
 import type { Session } from './session';
@@ -120,7 +120,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
                 <VStack testID="order-sheet-notes" dataSet={{ print: 'hide' }} className="mt-2">
                   {notes.map(note => (
                     <Text key={note.id} testID={`order-sheet-order-note-${note.id}`} className="text-sm">
-                      <Text className="font-semibold">{note.staff ? STAFF_NOTE_LABEL : NOTE_LABEL}: </Text>{note.text}
+                      <Text className="font-semibold">{noteLabel(note.staff, t)}: </Text>{note.text}
                     </Text>
                   ))}
                 </VStack>

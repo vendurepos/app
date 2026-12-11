@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import { groupOrdersByDay, orderListOptions, orderStatusOptions, toOrderTableRow, VENDURE_ORDER_FILTER_FIELDS } from './order-list';
 import { toOrderHistoryRow } from './order-history';
 
@@ -16,6 +17,15 @@ const order: VendureOrder = {
     amount: 100, state: index === 3 ? 'Declined' : 'Settled', transactionId: '', createdAt: '2026-11-17T03:00:00.000Z',
     metadata: { tender: { method } }, refunds: [] })),
 };
+
+it('a catalogue key changes only the words of an order row, never a figure, id or code', () => {
+  const keyT = ((key: string) => key) as AppT;
+  const en = toOrderTableRow(order, 'UTC', englishT);
+  const keys = toOrderTableRow(order, 'UTC', keyT);
+  expect(keys.paymentMethods).toBe('vendurepos.tender.cash, vendurepos.tender.card');
+  expect({ ...keys, stateLabel: en.stateLabel, paymentMethods: en.paymentMethods, history: en.history }).toEqual(en);
+  expect(keys.history.id).toBe(en.history.id);
+});
 
 it('lists only supported filters and the placed-order status options', () => {
   expect(VENDURE_ORDER_FILTER_FIELDS).toEqual(['status', 'customerId', 'cashierId', 'registerId', 'dateRange']);

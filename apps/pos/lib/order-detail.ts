@@ -98,7 +98,7 @@ export function orderDetailView(order: VendureOrder, t: AppT): OrderDetailView {
     total: money(order.totalWithTax),
     payments: payments.map(payment => ({
       id: payment.id,
-      text: `${paymentTenderName(payment)} ${money(payment.amount)} · ${orderStateLabel(payment.state, t)}`,
+      text: `${paymentTenderName(payment, t)} ${money(payment.amount)} · ${orderStateLabel(payment.state, t)}`,
       refunds: payment.refunds.map(refund => ({ id: refund.id, text: t('vendurepos.order_detail.refunded', { amount: money(refund.total), state: refundStateLabel(refund.state, t) }) })),
     })),
     paymentTotals: {

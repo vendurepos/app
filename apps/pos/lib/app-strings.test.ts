@@ -60,6 +60,8 @@ const SOURCES = {
   'vendurepos.order_history.': './order-history.ts',
   'vendurepos.order_detail.': './order-detail.ts',
   'vendurepos.order_state.': './order-history.ts',
+  'vendurepos.order_notes.': './order-notes.ts',
+  'vendurepos.tender.': './tender-label.ts',
 } as const;
 
 function escapeRegExp(text: string): string {
