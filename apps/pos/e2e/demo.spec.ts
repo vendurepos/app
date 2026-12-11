@@ -4286,6 +4286,7 @@ test("Reports › Closures lists every register's closures and opens one to its 
   const days = panel.locator('[data-testid^="closures-day-"]');
   await expect(days.first()).toContainText('Today');
   await expect(days.first().getByTestId('closure-history-row-1')).toBeVisible();
+  await expect(days.first().getByTestId('closure-history-print-1')).toHaveAttribute('aria-label', 'Print Z report #1 again');
   await expect(days).toHaveCount(1);
   await panel.getByTestId('closures-filter-open').click();
   await expect(openRow).toBeVisible();
