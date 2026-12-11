@@ -79,6 +79,7 @@ type Editing = { value: AddressEditorValue; error?: string };
  * `shown` is undefined while the pin is off, and nothing is fetched then.
  */
 function useSaleAddressPin(sale: ReturnType<typeof useSale>, session: Session, zoneKnown: boolean, on: boolean) {
+  const t = useAppT();
   const { billing, shipping } = liveSaleAddresses(sale.order);
   const shown = on ? shipping ?? billing : undefined, editable = on && sale.stage.kind === 'cart' && !sale.saving;
   // A new sale or customer closes the editor: the state carries its key, a stale one reads as closed and is dropped.
@@ -90,7 +91,7 @@ function useSaleAddressPin(sale: ReturnType<typeof useSale>, session: Session, z
   const editing: Editing | null = state?.key === key ? state : null;
   const setEditing = (next: Editing | null) => setState(next && { ...next, key });
   const save = (value: AddressEditorValue) => {
-    const addresses = saleAddresses(value);
+    const addresses = saleAddresses(value, t);
     if ('error' in addresses) return setEditing({ value, error: addresses.error });
     setEditing(sale.setAddresses(addresses.billing, addresses.shipping) ? null : { value, error: ADDRESS_CHANGE_REFUSED });
   };

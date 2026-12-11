@@ -689,6 +689,7 @@ test('the customer sheet body scrolls on a short screen; Save and Close stay on 
   await sheet.getByTestId('customer-sheet-save').click();
   await expect(sheet.getByTestId('customer-sheet-error')).toBeVisible();
   await expect(sheet.getByTestId('customer-sheet-error')).toBeInViewport();
+  await expect(sheet.getByTestId('customer-sheet-error')).toHaveText('An address needs its first address line and its country.');
   await sheet.getByTestId('customer-sheet-close').click();
   await expect(sheet).toBeHidden();
 });
@@ -937,6 +938,7 @@ test('the Customers panel adds and edits customers on the store; a refused save 
   await page.context().setOffline(true);
   await page.getByTestId('customers-add').click();
   await expect(page.getByTestId('customer-sheet-offline')).toBeVisible();
+  await expect(page.getByTestId('customer-sheet-offline')).toHaveText('The till is offline. Customers are saved straight to the store, so connect to add or change one.');
   await sheet.getByPlaceholder('email@example.com', { exact: true }).fill('offline@demo.vendurepos.com');
   await expect(save).toBeDisabled();
   await page.context().setOffline(false);

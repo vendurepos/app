@@ -2,15 +2,12 @@ import { useEffect, useState } from 'react';
 import { ConnectorUnauthorizedError, CustomerServiceError, type Customer, type CustomerAddress, type CustomerInput, type CustomerPatch, type SyncContext } from '@tallyui/core';
 import { createVendureCustomer, listVendureCustomers, updateVendureCustomer } from '@tallyui/connector-vendure';
 import type { AddressEditorValue, AddressFieldsProps, CustomerFormValues } from '@tallyui/components';
+import type { AppT } from './app-strings';
 import type { CustomerRow } from './customer-list';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 import { channelPermissions } from './channel-permissions';
 import { sessionContext, type Session } from './session';
 
-export const CUSTOMER_EMAIL_REQUIRED_TEXT = "Enter the customer's email address.";
-export const CUSTOMER_OFFLINE_TEXT = 'The till is offline. Customers are saved straight to the store, so connect to add or change one.';
-export const CUSTOMER_SAVE_FORBIDDEN_TEXT = "This till's role can't add or change the store's customers. Ask the store's admin to add the Create customer and Update customer permissions.";
-export const CUSTOMER_SAVE_FAILED_TEXT = "The store didn't save this customer";
 export const CUSTOMER_CREATE_PERMISSION = 'CreateCustomer', CUSTOMER_UPDATE_PERMISSION = 'UpdateCustomer';
 // Vendure gates deleteCustomerAddress on DeleteCustomer, not UpdateCustomer.
 export const CUSTOMER_DELETE_PERMISSION = 'DeleteCustomer';
@@ -35,13 +32,13 @@ export function useCustomerAccess(session: Session): CustomerAccess {
 export function customerFormValues(row: CustomerRow | null): CustomerFormValues {
   return { firstName: row?.firstName ?? '', lastName: row?.lastName ?? '', email: row?.email ?? '', phone: row?.phone ?? '', address: '' };
 }
-export function customerInput(values: CustomerFormValues): CustomerInput | { error: string } {
+export function customerInput(values: CustomerFormValues, t: AppT): CustomerInput | { error: string } {
   const email = values.email.trim(), phone = values.phone.trim();
-  if (!email) return { error: CUSTOMER_EMAIL_REQUIRED_TEXT };
+  if (!email) return { error: t('vendurepos.customer_edit.email_required') };
   return { firstName: values.firstName.trim(), lastName: values.lastName.trim(), email, ...(phone ? { phone } : {}) };
 }
-export function customerPatch(row: CustomerRow, values: CustomerFormValues): CustomerPatch | { error: string } {
-  if (!values.email.trim()) return { error: CUSTOMER_EMAIL_REQUIRED_TEXT };
+export function customerPatch(row: CustomerRow, values: CustomerFormValues, t: AppT): CustomerPatch | { error: string } {
+  if (!values.email.trim()) return { error: t('vendurepos.customer_edit.email_required') };
   const patch: CustomerPatch = {};
   for (const field of ['firstName', 'lastName', 'email', 'phone'] as const) {
     const value = values[field].trim();
@@ -49,20 +46,15 @@ export function customerPatch(row: CustomerRow, values: CustomerFormValues): Cus
   }
   return patch;
 }
-export function customerSaveError(error: unknown): string {
-  if (error instanceof ConnectorUnauthorizedError) return error.status === 403 ? CUSTOMER_SAVE_FORBIDDEN_TEXT : SESSION_ENDED_TEXT;
+export function customerSaveError(error: unknown, t: AppT): string {
+  if (error instanceof ConnectorUnauthorizedError) return error.status === 403 ? t('vendurepos.customer_edit.save_forbidden') : SESSION_ENDED_TEXT;
   if (error instanceof CustomerServiceError) {
     if (error.code === 'invalid') return error.message;
-    if (error.code === 'network') return CUSTOMER_OFFLINE_TEXT;
-    if (error.code === 'server') return `${CUSTOMER_SAVE_FAILED_TEXT}: ${error.message.replace(/^Vendure (?:GraphQL|API) error: /, '')}.`;
+    if (error.code === 'network') return t('vendurepos.customer_edit.offline');
+    if (error.code === 'server') return t('vendurepos.customer_edit.save_failed_detail', { message: error.message.replace(/^Vendure (?:GraphQL|API) error: /, '') });
   }
-  return `${CUSTOMER_SAVE_FAILED_TEXT}. Try again.`;
+  return t('vendurepos.customer_edit.save_failed_retry');
 }
-export const CUSTOMER_ADDRESS_REQUIRED_TEXT = 'An address needs its first address line and its country.';
-export const CUSTOMER_ADDRESS_REMOVE_TEXT = "The till can't remove a saved address. Change it, or remove it in Vendure.";
-export const CUSTOMER_ADDRESS_AFTER_CREATE_TEXT = 'The customer was added without the address. Edit the customer to add it.';
-export const CUSTOMER_ADDRESS_VENDURE_TEXT = 'This store keeps extra address fields. Edit addresses in Vendure.';
-export const CUSTOMER_ADDRESS_STALE_TEXT = "This customer's addresses changed in Vendure. Close the sheet and open it again.";
 // The parts connector-vendure's toVendureAddressInput writes. Vendure keeps no address email, and its Address custom
 // fields are not among them (a store that has any edits addresses in Vendure, see addressEditorAllowed).
 export const ADDRESS_PARTS = ['firstName', 'lastName', 'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone'] as const;
@@ -77,16 +69,16 @@ export function addressEditorValue(stored: AddressEditorValue): AddressEditorVal
  * address goes out complete: untouched parts as stored, a cleared part as ''. An unchanged address is left out, which
  * leaves it as stored. "Same as billing" follows billing only for a customer that has a shipping address; none creates none.
  */
-export function addressPatch(stored: AddressEditorValue, edited: AddressEditorValue): AddressPatch | { error: string } {
+export function addressPatch(stored: AddressEditorValue, edited: AddressEditorValue, t: AppT): AddressPatch | { error: string } {
   const patch: AddressPatch = {};
   for (const kind of ['billing', 'shipping'] as const) {
     const before = stored[kind];
     const next = kind === 'shipping' && !edited.shipping && before ? edited.billing : edited[kind];
-    if (!next) { if (before) return { error: CUSTOMER_ADDRESS_REMOVE_TEXT }; continue; }
+    if (!next) { if (before) return { error: t('vendurepos.customer_edit.address_remove') }; continue; }
     if (sameAddress(next, before)) continue;
     const sent: CustomerAddress = {};
     for (const part of ADDRESS_PARTS) if (next[part] !== undefined || before?.[part] !== undefined) sent[part] = next[part] ?? '';
-    if (!sent.address1?.trim() || !sent.country) return { error: CUSTOMER_ADDRESS_REQUIRED_TEXT };
+    if (!sent.address1?.trim() || !sent.country) return { error: t('vendurepos.customer_edit.address_required') };
     patch[kind] = sent;
   }
   return patch;
@@ -146,24 +138,24 @@ async function addressesUnchanged(context: SyncContext, id: string, stored: Addr
   const fresh = await readCustomerAddresses(context, id).catch(error => { if (error instanceof ConnectorUnauthorizedError) throw error; return null; });
   return fresh !== null && sameAddress(fresh.billing, stored.billing) && sameAddress(fresh.shipping, stored.shipping);
 }
-export async function saveCustomer(context: SyncContext, row: CustomerRow | null, values: CustomerFormValues,
+export async function saveCustomer(context: SyncContext, row: CustomerRow | null, values: CustomerFormValues, t: AppT,
   addresses?: { stored: AddressEditorValue; edited: AddressEditorValue }): Promise<{ customer: Customer } | { error: string }> {
   try {
-    const address = addresses ? addressPatch(addresses.stored, addresses.edited) : {};
+    const address = addresses ? addressPatch(addresses.stored, addresses.edited, t) : {};
     if ('error' in address) return address;
     if (!row) {
-      const input = customerInput(values);
+      const input = customerInput(values, t);
       if ('error' in input) return input;
       const customer = await createVendureCustomer(context, input);
       if (Object.keys(address).length === 0) return { customer };
       // createVendureCustomer writes no address, so the addresses follow through the connector's update.
       try { return { customer: await updateVendureCustomer(context, customer.id, address) }; }
-      catch (error) { return { error: `${CUSTOMER_ADDRESS_AFTER_CREATE_TEXT} ${customerSaveError(error)}` }; }
+      catch (error) { return { error: `${t('vendurepos.customer_edit.address_after_create')} ${customerSaveError(error, t)}` }; }
     }
-    const patch = customerPatch(row, values);
+    const patch = customerPatch(row, values, t);
     if ('error' in patch) return patch;
-    if (Object.keys(patch).length + Object.keys(address).length === 0) return { error: 'Nothing to save.' };
-    if (Object.keys(address).length && !(await addressesUnchanged(context, row.id, addresses!.stored))) return { error: CUSTOMER_ADDRESS_STALE_TEXT };
+    if (Object.keys(patch).length + Object.keys(address).length === 0) return { error: t('vendurepos.customer_edit.nothing_to_save') };
+    if (Object.keys(address).length && !(await addressesUnchanged(context, row.id, addresses!.stored))) return { error: t('vendurepos.customer_edit.address_stale') };
     return { customer: await updateVendureCustomer(context, row.id, { ...patch, ...address }) };
-  } catch (error) { return { error: customerSaveError(error) }; }
+  } catch (error) { return { error: customerSaveError(error, t) }; }
 }

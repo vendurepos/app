@@ -3,9 +3,9 @@ import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { ADDRESS_PARTS, CUSTOMER_ADDRESS_REQUIRED_TEXT } from './customer-edit';
+import { ADDRESS_PARTS } from './customer-edit';
 import {
-  ADDRESS_PART_TOO_LONG_TEXT, addressBlocked, addressCopy, addressZoneBlockText, beginCheckout, claimPrefill, hasAddress, lateReadApplies, liveSaleAddresses, parseTaxZone, retryOrders, saleAddresses, sendWithoutAddress,
+  addressBlocked, addressCopy, addressZoneBlockText, beginCheckout, claimPrefill, hasAddress, lateReadApplies, liveSaleAddresses, parseTaxZone, retryOrders, saleAddresses, sendWithoutAddress,
 } from './sale-address';
 
 describe('liveSaleAddresses and hasAddress (6.18.0)', () => {
@@ -164,17 +164,21 @@ describe('address copy and save (u4)', () => {
     expect(addressCopy({ email: 'a@example.com' } as never)).toBeUndefined();
   });
   it('saves billing with shipping undefined for "Same as billing"', () => {
-    expect(saleAddresses({ billing: { address1: '1 Str', country: 'DK' } })).toEqual({ billing: { address1: '1 Str', country: 'DK' }, shipping: undefined });
+    expect(saleAddresses({ billing: { address1: '1 Str', country: 'DK' } }, englishT)).toEqual({ billing: { address1: '1 Str', country: 'DK' }, shipping: undefined });
   });
   it.each([
-    ['a missing address1', { billing: { city: 'Aarhus', country: 'DK' } }, CUSTOMER_ADDRESS_REQUIRED_TEXT],
-    ['a missing country', { shipping: { address1: '1 Str' } }, CUSTOMER_ADDRESS_REQUIRED_TEXT],
-    ['a 256-character part', { billing: { address1: '1 Str', country: 'DK', city: 'x'.repeat(256) } }, ADDRESS_PART_TOO_LONG_TEXT],
+    ['a missing address1', { billing: { city: 'Aarhus', country: 'DK' } }, 'An address needs its first address line and its country.'],
+    ['a missing country', { shipping: { address1: '1 Str' } }, 'An address needs its first address line and its country.'],
+    ['a 256-character part', { billing: { address1: '1 Str', country: 'DK', city: 'x'.repeat(256) } }, 'An address line can be at most 255 characters. Shorten it to save.'],
   ])('refuses %s', (_, value, error) => {
-    expect(saleAddresses(value)).toEqual({ error });
+    expect(saleAddresses(value, englishT)).toEqual({ error });
+  });
+  it('reads the too-long refusal from the catalogue', () => {
+    const keyT = ((key: string) => key) as AppT;
+    expect(saleAddresses({ billing: { address1: '1 Str', country: 'DK', city: 'x'.repeat(256) } }, keyT)).toEqual({ error: 'vendurepos.sale_address.part_too_long' });
   });
   it('takes a 255-character part', () => {
-    expect(saleAddresses({ billing: { address1: '1 Str', country: 'DK', city: 'x'.repeat(255) } })).not.toHaveProperty('error');
+    expect(saleAddresses({ billing: { address1: '1 Str', country: 'DK', city: 'x'.repeat(255) } }, englishT)).not.toHaveProperty('error');
   });
 });
 
