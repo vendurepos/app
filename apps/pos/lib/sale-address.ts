@@ -3,6 +3,7 @@ import type { AddressEditorValue, AddressFieldsProps } from '@tallyui/components
 import type { CustomerAddress } from '@tallyui/core';
 import { UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type PosOrder, type useSale } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
+import type { AppT } from './app-strings';
 import { ADDRESS_PARTS, CUSTOMER_ADDRESS_REQUIRED_TEXT, readCountries, readCustomerAddresses } from './customer-edit';
 import { defaultStore, sessionContext, sessionKey, type Session } from './session';
 import { adminRejected, canSendWithoutAddress } from './store-health';
@@ -11,7 +12,8 @@ import { adminRejected, canSendWithoutAddress } from './store-health';
 export type TaxZone = { byAddress: boolean; countries: string[]; strategy?: 'default' | 'address' | 'custom'; shippingOutside?: string[] };
 // Device storage for the store's last good /info taxZone (raw JSON), one per session key, as use-tender-methods.ts keeps its list.
 export const TAX_ZONE_KEY = 'vendurepos.tax_zone';
-export const ADDRESS_ZONE_BLOCK_TEXT = "This sale's address is outside this till's tax area, so the store would refuse the sale. Tap Remove address to take payment.";
+/** Why Checkout is refused while the sale's address is outside the till's tax area. */
+export const addressZoneBlockText = (t: AppT): string => t('vendurepos.sale_address.zone_block');
 export const ADDRESS_PART_TOO_LONG_TEXT = 'An address line can be at most 255 characters. Shorten it to save.';
 const ADDRESS_PART_MAX = 255; // Plugin order.create v11 refuses a longer address value, after payment (invalid_payload).
 type Sale = ReturnType<typeof useSale>;
@@ -54,11 +56,11 @@ export function addressBlocked(taxZone: TaxZone | undefined, orderCreate: number
   return [billing?.country, shipping?.country].some(country => !!country && !taxZone.countries.includes(country));
 }
 /** Checkout's address guard: settle the prefill, then refuse a blocked sale before any tender starts. */
-export async function beginCheckout({ settle, blocked, start, setError }: {
-  settle(): void; blocked: boolean; start(): Promise<string | undefined>; setError(error: string | undefined): void;
+export async function beginCheckout({ settle, blocked, start, setError, t }: {
+  settle(): void; blocked: boolean; start(): Promise<string | undefined>; setError(error: string | undefined): void; t: AppT;
 }): Promise<void> {
   settle(); // From here a late customer read never pins an address: the sale keeps the one it has now.
-  if (blocked) return setError(ADDRESS_ZONE_BLOCK_TEXT);
+  if (blocked) return setError(addressZoneBlockText(t));
   setError(undefined);
   setError(await start());
 }

@@ -7,7 +7,11 @@ import { createElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { cartTabLabel, cartTotals, chargeTaxClasses } from './cart-totals';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
+import { cartTabLabel, cartTotals, chargeTaxClasses, taxRateName, taxRowKey } from './cart-totals';
+
+const keyT = ((key: string) => key) as AppT;
 
 // The dev store (dev/vendure-store/src/seed.ts): Germany, Standard 19 % (category 1, the default) and Reduced 7 %
 // (category 2), prices excluding tax, and /info's per_rate_group_items / half_up (vendurepos #60).
@@ -48,7 +52,7 @@ describe('the cart under the store tax settings', () => {
     builder.addFee({ name: 'Gift wrap', amountMinor: 200, taxClass: '2' });
     builder.addShipping({ name: 'Courier', amountMinor: 500 });
     const order = builder.getSnapshot();
-    const totals = cartTotals(order);
+    const totals = cartTotals(order, englishT);
     expect(totals.taxRows).toEqual([
       { label: 'Standard DE 19%', name: 'Standard DE 19%', amountMinor: 247 },
       { label: 'Reduced DE 7%', name: 'Reduced DE 7%', amountMinor: 14 },
@@ -66,7 +70,7 @@ describe('the cart under the store tax settings', () => {
     const mug = { id: 'mug', name: 'Tally Fixture Mug', variants: [{ ...variant('11', 'TALLY-MUG', 672, '1'), priceWithTax: 800 }] };
     addEntryToCart(builder, catalogueEntries([mug], inclusiveTraits)[0], inclusiveTraits, 'EUR');
     builder.addFee({ name: 'Service', amountMinor: 99, taxClass: '2', amountIncludesTax: false });
-    const totals = cartTotals(builder.getSnapshot());
+    const totals = cartTotals(builder.getSnapshot(), englishT);
     // Vendure's default per_line_items (per_rate_group_items splits any order with an inclusive line per_order, by exact tax,
     // TallyUI #310). Mug 800 incl. 19 %: net 672, tax 128; Service 99 excl. 7 % = 6.93 -> 7 (as gross: 99 - 93 net = 6).
     expect(totals.taxRows.map(({ name, amountMinor }) => [name, amountMinor])).toEqual([['Standard DE 19%', 128], ['Reduced DE 7%', 7]]);
@@ -79,7 +83,7 @@ describe('the cart under the store tax settings', () => {
     addEntryToCart(builder, entry('TALLY-MUG'), traits, 'EUR');
     builder.addFee({ name: 'Service', amountMinor: 99, taxClass: '2' });
     // Service 99 excl. 7 % = 6.93 -> 7 (in the inclusive mode it would be 99 - 93 net = 6).
-    expect(cartTotals(builder.getSnapshot()).taxRows.map(({ name, amountMinor }) => [name, amountMinor])).toEqual([['Standard DE 19%', 152], ['Reduced DE 7%', 7]]);
+    expect(cartTotals(builder.getSnapshot(), englishT).taxRows.map(({ name, amountMinor }) => [name, amountMinor])).toEqual([['Standard DE 19%', 152], ['Reduced DE 7%', 7]]);
   });
 
   it('offers category ids as tax classes in key order, excluding the default', () => {
@@ -98,7 +102,7 @@ describe('the cart under the store tax settings', () => {
     expect(order.lineItems.map((line) => [line.name, line.quantity])).toEqual([['Tally Fixture Mug', 1], ['Espresso Beans · 250 g', 3]]);
     let expected = taxFiguresForBasket('EUR', false, [basketLine(800, 1, standard), basketLine(899, 3, reduced)], ROUNDING);
     // 152 + 188.79 -> 189: per_order would give 340.79 -> 341 too.
-    expect(cartTotals(order)).toEqual({
+    expect(cartTotals(order, englishT)).toEqual({
       subtotalMinor: 3497, taxMinor: 341, totalMinor: 3838, taxLabel: 'Tax',
       taxRows: [
         { label: 'Standard DE 19%', name: 'Standard DE 19%', amountMinor: 152 }, { label: 'Reduced DE 7%', name: 'Reduced DE 7%', amountMinor: 189 },
@@ -112,11 +116,11 @@ describe('the cart under the store tax settings', () => {
     order = builder.getSnapshot();
     expected = taxFiguresForBasket('EUR', false,
       [basketLine(800, 1, standard), basketLine(899, 3, reduced), basketLine(599, 2, standard)], ROUNDING);
-    expect(cartTotals(order)).toMatchObject({ subtotalMinor: expected.subtotalMinor, taxMinor: expected.taxMinor, totalMinor: expected.totalMinor });
+    expect(cartTotals(order, englishT)).toMatchObject({ subtotalMinor: expected.subtotalMinor, taxMinor: expected.taxMinor, totalMinor: expected.totalMinor });
     expect([expected.subtotalMinor, expected.taxMinor, expected.totalMinor]).toEqual([4695, 569, 5264]);
     expect(taxFiguresForBasket('EUR', false,
       [basketLine(800, 1, standard), basketLine(899, 3, reduced), basketLine(599, 2, standard)]).taxMinor).toBe(568);
-    expect(cartTotals(order).taxRows).toEqual(expected.taxByRate.map(({ code, ratePpm, amountMinor }) =>
+    expect(cartTotals(order, englishT).taxRows).toEqual(expected.taxByRate.map(({ code, ratePpm, amountMinor }) =>
       ({ label: `${code} ${ratePpm / 10_000}%`, name: `${code} ${ratePpm / 10_000}%`, amountMinor })));
 
     // The cart's − at quantity 1 sets 0, which takes the line off.
@@ -126,7 +130,7 @@ describe('the cart under the store tax settings', () => {
     expect(order.lineItems.map((line) => line.name)).toEqual(['Espresso Beans · 250 g', 'Postcard Set']);
     // Standard 1198 x 19 % = 227.62 -> 228, Reduced 189: 417; per_order 416.41 -> 416.
     expect([expected.subtotalMinor, expected.taxMinor, expected.totalMinor]).toEqual([3895, 417, 4312]);
-    expect(cartTotals(order)).toEqual({
+    expect(cartTotals(order, englishT)).toEqual({
       subtotalMinor: 3895, taxMinor: 417, totalMinor: 4312, taxLabel: 'Tax',
       taxRows: [
         { label: 'Reduced DE 7%', name: 'Reduced DE 7%', amountMinor: 189 }, { label: 'Standard DE 19%', name: 'Standard DE 19%', amountMinor: 228 },
@@ -134,11 +138,32 @@ describe('the cart under the store tax settings', () => {
     });
   });
 
+  it('a catalogue key changes only the words of the cart totals, never a figure or a testID key', () => {
+    const builder = createOrderBuilder({ currency: 'EUR', taxContext: saleTaxContext() });
+    addEntryToCart(builder, entry('TALLY-MUG'), traits, 'EUR');
+    builder.updateQuantity(addEntryToCart(builder, entry('ESP-250'), traits, 'EUR'), 3);
+    const order = builder.getSnapshot();
+    const en = cartTotals(order, englishT);
+    const keys = cartTotals(order, keyT);
+    expect(keys.taxLabel).toBe('vendurepos.cart_totals.tax');
+    expect({ ...keys, taxLabel: en.taxLabel }).toEqual(en);
+  });
+
+  it('keys a tax rate by its code and names a rate with no code from the catalogue', () => {
+    expect(taxRowKey(true, 'Standard DE', 190000)).toBe('incl. Standard DE 19%');
+    expect(taxRowKey(false, 'Reduced DE', 70000)).toBe('Reduced DE 7%');
+    expect(taxRowKey(false, undefined, 70000)).toBe('rate 7%');
+    expect(taxRateName('Standard DE', 190000, keyT)).toBe('Standard DE 19%');
+    expect(taxRateName(undefined, 70000, englishT)).toBe('Tax 7%');
+    expect(taxRateName(undefined, 70000, keyT)).toBe('vendurepos.cart_totals.unnamed_rate');
+  });
+
   it('shows a single Tax exempt row and no tax on an exempt mug', () => {
     const builder = createOrderBuilder({ currency: 'EUR', taxContext: saleTaxContext() });
     addEntryToCart(builder, entry('TALLY-MUG'), traits, 'EUR');
     builder.setTaxExempt(true);
-    expect(cartTotals(builder.getSnapshot())).toMatchObject({ taxLabel: 'Tax exempt', taxRows: [], taxMinor: 0, subtotalMinor: 800, totalMinor: 800 });
+    expect(cartTotals(builder.getSnapshot(), englishT)).toMatchObject({ taxLabel: 'Tax exempt', taxRows: [], taxMinor: 0, subtotalMinor: 800, totalMinor: 800 });
+    expect(cartTotals(builder.getSnapshot(), keyT).taxLabel).toBe('vendurepos.cart_totals.tax_exempt');
   });
 
   it("gives each line's tax the store's rate name, which per_rate_group_items groups by", () => {
@@ -151,10 +176,11 @@ describe('the cart under the store tax settings', () => {
   it("labels the narrow layout's Cart tab with the item count, the sum of quantities, and the total", () => {
     const builder = createOrderBuilder({ currency: 'EUR', taxContext: saleTaxContext() });
     const format = ({ amount, currency }: { amount: number; currency: string }) => `${currency} ${amount}`;
-    expect(cartTabLabel(builder.getSnapshot(), format)).toBe('Cart (0) · EUR 0');
+    expect(cartTabLabel(builder.getSnapshot(), format, englishT)).toBe('Cart (0) · EUR 0');
     addEntryToCart(builder, entry('TALLY-MUG'), traits, 'EUR');
     builder.updateQuantity(addEntryToCart(builder, entry('ESP-250'), traits, 'EUR'), 3);
     // Four items: 800 + 3 x 899 = 3497, plus 341 tax (above) = 3838.
-    expect(cartTabLabel(builder.getSnapshot(), format)).toBe('Cart (4) · EUR 3838');
+    expect(cartTabLabel(builder.getSnapshot(), format, englishT)).toBe('Cart (4) · EUR 3838');
+    expect(cartTabLabel(builder.getSnapshot(), format, keyT)).toBe('vendurepos.cart_totals.tab');
   });
 });

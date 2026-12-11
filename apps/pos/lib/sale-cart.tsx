@@ -77,7 +77,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
   const [cartWidth, setCartWidth] = useState<number>();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const showPrice = cartShowsPrice({ cartWidth, windowWidth, windowHeight });
-  const totals = cartTotals(order);
+  const totals = cartTotals(order, t);
   const row = (label: string, amount: number, testID: string, strong = false) =>
     <MoneyRow key={testID} label={label} amount={money(amount)} testID={testID} strong={strong} />;
   const empty = !order.lineItems.length; // Checkout stays disabled: the plugin refuses a fees-only order (ADR 0005).

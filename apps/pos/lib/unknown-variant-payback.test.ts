@@ -11,6 +11,7 @@ import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
+import { APP_CATALOGUES } from './app-strings';
 import { DEMO_INFO } from './demo/store';
 import { parseTenderMethods } from './tender-methods';
 
@@ -109,9 +110,11 @@ async function complete() {
   return sale.stage;
 }
 async function expectPaidBackRow(receipt: ReceiptData, label: string, amount: string) {
+  const { I18nProvider } = await import('@tallyui/components');
   const { ReceiptView } = await import('./receipt-view');
-  await act(async () => root.render(createElement(pos.CurrencyProvider, { currencyCode: 'EUR', locale: 'en-IE' } as Parameters<Pos['CurrencyProvider']>[0],
-    createElement(ReceiptView, { receipt, testID: 'receipt', lineDiscountLabel: () => '' }))));
+  await act(async () => root.render(createElement(I18nProvider, { locale: 'en', resources: APP_CATALOGUES } as Parameters<typeof I18nProvider>[0],
+    createElement(pos.CurrencyProvider, { currencyCode: 'EUR', locale: 'en-IE' } as Parameters<Pos['CurrencyProvider']>[0],
+      createElement(ReceiptView, { receipt, testID: 'receipt', lineDiscountLabel: () => '' })))));
   const cell = host.querySelector('[data-testid="receipt-paid-back-0"]');
   expect(cell?.textContent).toBe(amount);
   expect(cell?.parentElement?.textContent).toBe(label + amount);
