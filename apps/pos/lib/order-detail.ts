@@ -62,8 +62,8 @@ export type OrderDetailView = {
 };
 
 /** #598: a Pending refund was ordered at the card processor but has not settled yet. */
-export function refundStateLabel(state: string): string {
-  return state === 'Pending' ? 'In progress' : orderStateLabel(state);
+export function refundStateLabel(state: string, t: AppT): string {
+  return state === 'Pending' ? t('vendurepos.order_detail.refund_in_progress') : orderStateLabel(state, t);
 }
 
 /**
@@ -74,7 +74,7 @@ export function refundStateLabel(state: string): string {
  * Vendure keeps totalWithTax after a refund, so a refund never makes money due again.
  * State is Vendure's order state in words ("● Shipped"); fulfilments are listed only for an order the till did not create.
  */
-export function orderDetailView(order: VendureOrder): OrderDetailView {
+export function orderDetailView(order: VendureOrder, t: AppT): OrderDetailView {
   const money = (amount: number) => formatMoney({ amount, currency: order.currencyCode }) ?? '';
   const payments = order.payments ?? [];
   const paid = payments.filter(p => p.state === 'Settled' || p.state === 'Authorized').reduce((sum, p) => sum + p.amount, 0);
@@ -98,18 +98,18 @@ export function orderDetailView(order: VendureOrder): OrderDetailView {
     total: money(order.totalWithTax),
     payments: payments.map(payment => ({
       id: payment.id,
-      text: `${paymentTenderName(payment)} ${money(payment.amount)} · ${orderStateLabel(payment.state)}`,
-      refunds: payment.refunds.map(refund => ({ id: refund.id, text: `Refunded ${money(refund.total)} · ${refundStateLabel(refund.state)}` })),
+      text: `${paymentTenderName(payment)} ${money(payment.amount)} · ${orderStateLabel(payment.state, t)}`,
+      refunds: payment.refunds.map(refund => ({ id: refund.id, text: t('vendurepos.order_detail.refunded', { amount: money(refund.total), state: refundStateLabel(refund.state, t) }) })),
     })),
     paymentTotals: {
       total: money(order.totalWithTax), paid: money(paid), refunded: refunded > 0 ? money(refunded) : null,
       remaining: money(Math.max(0, order.totalWithTax - paid)),
     },
-    state: `● ${orderStateLabel(order.state)}`,
+    state: `● ${orderStateLabel(order.state, t)}`,
     // The till fulfils its own sales at create (order.create), so only an order from elsewhere, e.g. the storefront, lists its fulfilments (Front desk ruling, 2026-11-21).
     fulfilments: order.customFields?.tallyClientOrderId ? [] : (order.fulfillments ?? []).map(f => ({
       id: f.id,
-      text: `${f.method} · ${orderStateLabel(f.state)}${f.trackingCode.trim() ? ` · Tracking ${f.trackingCode}` : ''}`,
+      text: `${f.method} · ${orderStateLabel(f.state, t)}${f.trackingCode.trim() ? ` · ${t('vendurepos.order_detail.tracking', { code: f.trackingCode })}` : ''}`,
     })),
   };
 }

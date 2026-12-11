@@ -33,7 +33,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
   const { order, notice, loading, reload } = useOrderDetail(session, 'orderId' in target ? target.orderId : null, t);
   const notes = useOrderNotes(session, 'orderId' in target ? target.orderId : null);
   const [showReceipt, setShowReceipt] = useState(false);
-  const view = order ? orderDetailView(order) : null;
+  const view = order ? orderDetailView(order, t) : null;
   const refused = 'syncStatus' in row && row.syncStatus === 'rejected' ? row : null;
   const resend = refused && onRetry ? canSendAgain(refused) ? 'send-again' : canSendWithoutAddress(refused) ? 'send-without-address' : null : null;
   const [sending, setSending] = useState(false);

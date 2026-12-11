@@ -26,7 +26,7 @@ export function useCustomerOrders(session: Session, customerId: string | null, t
     if (customerId === null) return;
     let cancelled = false;
     void loadCustomerOrders(session, customerId, t).then(result => {
-      if (!cancelled) setState('orders' in result ? { orders: result.orders.map(toOrderHistoryRow) } : result);
+      if (!cancelled) setState('orders' in result ? { orders: result.orders.map(order => toOrderHistoryRow(order, t)) } : result);
     });
     return () => { cancelled = true; };
   }, [session, customerId, t]);
