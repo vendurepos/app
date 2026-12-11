@@ -103,7 +103,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
     if (!closure) return;
     try {
       await printLines(`Z report #${closure.number} (copy)`,
-        zCopyLines(closure, { store, currency, timezone, printedAt: new Date().toISOString() }));
+        zCopyLines(closure, { store, currency, timezone, printedAt: new Date().toISOString() }, t));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -122,7 +122,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   if (openRow && openClosure) return (
     <View testID="closure-detail" className="gap-2">
       <Text testID="closure-detail-title" className="font-semibold">{`${openRow.register} · Closure #${openRow.number}`}</Text>
-      <ScrollView className="max-h-96">{zReportLines(openClosure, { store, currency, timezone, printedAt: new Date().toISOString() }).map((line, at) => <Text key={at}>{line}</Text>)}</ScrollView>
+      <ScrollView className="max-h-96">{zReportLines(openClosure, { store, currency, timezone, printedAt: new Date().toISOString() }, t).map((line, at) => <Text key={at}>{line}</Text>)}</ScrollView>
       {error ? <Text testID="closure-history-print-error" className="text-destructive">{error}</Text> : null}
       <Button testID="closure-detail-print" variant="secondary" onPress={() => printCopy(openClosure.id)}><Text>Print again</Text></Button>
       <Button testID="closure-detail-back" variant="secondary" onPress={() => setOpenId(null)}><Text>Back</Text></Button>

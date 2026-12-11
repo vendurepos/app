@@ -71,6 +71,8 @@ const SOURCES = {
   'vendurepos.handover_slip.': './handover-slip.ts',
   'vendurepos.hand_over.': './hand-over.tsx',
   'vendurepos.x_report.': './x-report.ts',
+  'vendurepos.z_report.': './z-report.ts',
+  'vendurepos.closure_copy.': './closure-history.ts',
 } as const;
 
 function escapeRegExp(text: string): string {

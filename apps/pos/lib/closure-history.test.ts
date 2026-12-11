@@ -123,8 +123,8 @@ it('lists, sums and exports only the closures the filters show, as v2 10b', () =
 
 it('marks a reprinted Z as a copy', () => {
   const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T18:15:00.000Z' };
-  expect(zCopyLines(closure, context)).toEqual([
-    'Z report · Closure #3', 'Copy · printed Sep 30, 2026, 18:15', ...zReportLines(closure, context).slice(1),
+  expect(zCopyLines(closure, context, englishT)).toEqual([
+    'Z report · Closure #3', 'Copy · printed Sep 30, 2026, 18:15', ...zReportLines(closure, context, englishT).slice(1),
   ]);
 });
 
@@ -158,10 +158,10 @@ it("maps a read's float into the opening float breakdown; an older read keeps no
 
 it("prints another register's Z copy without the lines its read lacks", () => {
   const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T18:15:00.000Z' };
-  const lines = zCopyLines(remote, context);
+  const lines = zCopyLines(remote, context, englishT);
   expect(lines.filter((line) => line.includes('undefined') || line.startsWith('Opening float'))).toEqual([]);
   expect(lines).toEqual(expect.arrayContaining(['Sales total €245.50', 'Cash expected €150.00', 'Cash counted €150.00', 'Cash variance €0.00']));
-  expect(zCopyLines(floated, context)).toContain('Opening float €120.00');
+  expect(zCopyLines(floated, context, englishT)).toContain('Opening float €120.00');
 });
 
 it("keeps the local copy of a closure the server also has, and adds other registers' after the local ones", () => {
@@ -260,5 +260,5 @@ it('4.3c: maps a blind read without tillExpected, expected, variance or paid in/
   const blind = { ...options, names, blind: true };
   expect(closureHistoryRows([mapped], blind)[0]).toMatchObject({ expected: '', variance: '', cashAtClose: '' });
   expect(closureSummary([mapped], { ...blind, open: 0 })).toMatchObject({ discrepancy: '—', cashActivity: '—' });
-  expect(() => zCopyLines(mapped, { store: 'Shop', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T18:15:00.000Z' })).not.toThrow();
+  expect(() => zCopyLines(mapped, { store: 'Shop', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T18:15:00.000Z' }, englishT)).not.toThrow();
 });

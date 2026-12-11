@@ -319,7 +319,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     const closure = register.lastClosure;
     if (!closure) return;
     await printLines(`Z report #${closure.number}`,
-      zReportLines(closure, { store: storeLabel(session), currency, timezone: TIMEZONE, printedAt: new Date().toISOString() }));
+      zReportLines(closure, { store: storeLabel(session), currency, timezone: TIMEZONE, printedAt: new Date().toISOString() }, t));
   };
 
   async function handleSignOut() {
@@ -563,7 +563,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             <Portal name="closure-unsynced">
               <View className="fixed left-1/2 top-4 z-50 -translate-x-1/2 rounded-md border border-border bg-background px-4 py-2">
                 <VStack>
-                  {register.lastClosure.unsynced_count > 0 ? <Text testID="closure-unsynced">{unsyncedNote(register.lastClosure.unsynced_count)}</Text> : null}
+                  {register.lastClosure.unsynced_count > 0 ? <Text testID="closure-unsynced">{unsyncedNote(register.lastClosure.unsynced_count, t)}</Text> : null}
                   {/* A blind cashier sees what they counted, never the expected figure or the variance (Front desk ruling, 2026-11-21). */}
                   {register.blind ? <Text testID="closure-blind-counted">{blindClosureText(register.lastClosure.counted.cash ?? 0, currency)}</Text> : null}
                 </VStack>
