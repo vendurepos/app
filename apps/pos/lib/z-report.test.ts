@@ -49,6 +49,13 @@ it('says the still-syncing note in English by count', () => {
   expect(unsyncedNote(0, englishT)).toBe('0 orders still syncing');
 });
 
+it('prints a voided movement in English, marked voided', () => {
+  const voided = { ...closure, breakdowns: { ...closure.breakdowns,
+    movements: [{ ...(closure.breakdowns.movements as Record<string, unknown>[])[0], voided_by: 'movement-2' }] } };
+  expect(zReportLines(voided, context, englishT)).toContain('Paid out €5.00 Milk (voided)');
+  expect(zReportLines(voided, context, englishT)).not.toContain('Paid out €5.00 Milk');
+});
+
 it("prints the closure document's own figures", () => {
   expect(zReportLines(closure, context, englishT)).toEqual([
     'Z report · Closure #3', 'http://127.0.0.1:3200', 'Opened Sep 30, 2026, 07:00', 'Closed Sep 30, 2026, 17:00',
