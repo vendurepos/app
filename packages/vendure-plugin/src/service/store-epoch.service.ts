@@ -14,8 +14,8 @@ export class StoreEpochService {
   constructor(private readonly connection: TransactionalConnection) {}
 
   async current(ctx: RequestContext): Promise<string> {
-    // A read replica could lag behind a reset or a fresh mint.
-    const repository = this.connection.getRepository(ctx, SettingsStoreEntry, { replicationMode: 'master' });
+    // Not replicationMode 'master': in @vendure/core 3.7 that opens a query runner per call and never releases it.
+    const repository = this.connection.getRepository(ctx, SettingsStoreEntry);
     const where = { key: STORE_EPOCH_KEY, scope: '' };
     const existing = await repository.findOneBy(where);
     if (existing) return this.epochValue(existing.value);
