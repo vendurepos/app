@@ -240,7 +240,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
             ) : null}
           </View>
         ))}
-        {rows.length === 0 ? <Text testID="closure-history-empty">{t('vendurepos.closure_history.empty_92_days')}</Text> : null}
+        {rows.length === 0 ? <Text testID="closure-history-empty">{t('vendurepos.closure_history.empty_recent')}</Text> : null}
       </ScrollView>}
       {remoteError ? <Text testID="closure-history-remote-error">{t('vendurepos.closure_history.remote_error')}</Text> : null}
       {error ? <Text testID="closure-history-print-error" className="text-destructive">{error}</Text> : null}

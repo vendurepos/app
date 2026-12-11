@@ -726,7 +726,7 @@ export const APP_EN = {
   'vendurepos.closure_history.list_sales': 'Sales {amount}',
   'vendurepos.closure_history.list_cash_at_open': 'Cash at open {amount}',
   'vendurepos.closure_history.list_cash_at_close': 'Cash at close {amount}',
-  'vendurepos.closure_history.empty_92_days': 'No closures in the last 92 days.',
+  'vendurepos.closure_history.empty_recent': 'No closures in the last 92 days.',
   'vendurepos.closure_history.remote_error': "Other registers' closures could not be loaded.",
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
