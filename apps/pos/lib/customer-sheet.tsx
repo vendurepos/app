@@ -7,7 +7,7 @@ import { addressEditorValue, addressPatch, customerFormValues, customerPatch, sa
 import { customerGroupsText, type CustomerRow } from './customer-list';
 import { customerAccountText, useCustomerAccount } from './customer-account';
 import { useCustomerFields } from './customer-fields';
-import { addressEditorChange, CUSTOMER_ADDRESS_REMOVE_UNSAVED_TEXT, removableAddresses, removeConfirmText, removeCustomerAddress, savedAddressName, savedAddressRole, useSavedAddresses } from './customer-address-remove';
+import { addressEditorChange, removableAddresses, removeConfirmText, removeCustomerAddress, savedAddressName, savedAddressRole, useSavedAddresses } from './customer-address-remove';
 import { addCustomerNote, useCustomerNotes } from './customer-notes';
 import { useCustomerOrders } from './customer-orders';
 import { noteLabel } from './order-notes';
@@ -82,7 +82,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
     const request = ++removeCounter.current;
     setRemoving(true);
     try {
-      const result = await removeCustomerAddress(sessionContext(session), confirming);
+      const result = await removeCustomerAddress(sessionContext(session), confirming, t);
       if (request !== removeCounter.current) return;
       setConfirming(null);
       if ('ok' in result) { setAddressVersion(version => version + 1); onAddressRemoved?.(); } else setRemoveError(result.error);
@@ -115,21 +115,21 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
       {row !== null && canRemoveAddress && removable.length > 0 && <VStack testID="customer-sheet-saved-addresses" className="gap-1 px-4">
         {removable.map(a => <VStack key={a.id} className="gap-1">
           <HStack testID={`customer-sheet-address-${a.id}`} className="items-center justify-between">
-            <Text className="flex-1 text-sm">{`${savedAddressRole(a)}: ${savedAddressName(a)}`}</Text>
+            <Text className="flex-1 text-sm">{`${savedAddressRole(a, t)}: ${savedAddressName(a)}`}</Text>
             <Button testID={`customer-sheet-address-remove-${a.id}`} variant="secondary" size="sm" accessibilityLabel={t('vendurepos.customer_sheet.remove_named', { name: savedAddressName(a) })}
               disabled={!online || saving || removing || confirming !== null || addressUnsaved} onPress={() => { setConfirming(a.id); setRemoveError(null); }}>
               <Text>{t('vendurepos.customer_sheet.remove')}</Text>
             </Button>
           </HStack>
           {confirming === a.id && <VStack testID="customer-sheet-address-confirm" className="gap-2 rounded-md border border-border p-3">
-            {removeConfirmText(a, saved ?? [], name).map(line => <Text key={line} className="text-sm">{line}</Text>)}
+            {removeConfirmText(a, saved ?? [], name, t).map(line => <Text key={line} className="text-sm">{line}</Text>)}
             <HStack space="sm">
               <Button testID="customer-sheet-address-confirm-remove" variant="destructive" size="sm" disabled={!online || removing || saving || addressUnsaved} onPress={remove}><Text>{t('vendurepos.customer_sheet.remove_address')}</Text></Button>
               <Button testID="customer-sheet-address-confirm-keep" variant="outline" size="sm" disabled={removing} onPress={() => setConfirming(null)}><Text>{t('vendurepos.customer_sheet.keep')}</Text></Button>
             </HStack>
           </VStack>}
         </VStack>)}
-        {addressUnsaved && <Text testID="customer-sheet-address-unsaved" className="text-xs text-muted-foreground">{CUSTOMER_ADDRESS_REMOVE_UNSAVED_TEXT}</Text>}
+        {addressUnsaved && <Text testID="customer-sheet-address-unsaved" className="text-xs text-muted-foreground">{t('vendurepos.customer_address_remove.unsaved')}</Text>}
         {removeError && <Text testID="customer-sheet-address-error" accessibilityRole="alert" className="text-sm text-destructive">{removeError}</Text>}
       </VStack>}
       {groupsText !== null && <HStack testID="customer-sheet-groups" className="items-center justify-between px-4">
