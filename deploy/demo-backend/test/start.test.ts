@@ -31,7 +31,7 @@ esac
       encoding: 'utf8',
       env: {
         PATH: `${dir}:${process.env.PATH}`, STUB_LOG: log, STUB_DATABASES: allowed,
-        VENDURE_DB_NAME: 'vendurepos_demo', VENDURE_DB_HOST: 'vpdemo-postgres', VENDURE_DB_PORT: '5432',
+        VENDURE_DB_NAME: 'vendurepos_demo', VENDURE_DB_HOST: 'jo4egtgpi9ee9bp3eradpr9t', VENDURE_DB_PORT: '5432',
         VENDURE_DB_USERNAME: 'vendure', VENDURE_DB_PASSWORD: 'dbpassword-test',
         VENDURE_SUPERADMIN_USERNAME: superadmin, VENDURE_DEMO_TESTER_USERNAME: tester,
         VENDURE_DEMO_TESTER_PASSWORD: 'tester-password-1', ...overrides,

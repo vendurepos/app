@@ -18,7 +18,7 @@ ENV NODE_ENV=production \
     VENDURE_PORT=3000 \
     VENDURE_DB_PORT=5432 \
     VENDURE_DB_NAME=vendurepos_demo \
-    VENDURE_DB_HOST=vpdemo-postgres \
+    VENDURE_DB_HOST=jo4egtgpi9ee9bp3eradpr9t \
     VENDURE_DISABLE_TELEMETRY=true
 USER node
 WORKDIR /app/store

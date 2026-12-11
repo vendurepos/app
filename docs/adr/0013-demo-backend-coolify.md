@@ -58,7 +58,7 @@ The store's own hosted guard (app#835) also refuses dev defaults for the superad
 
 `deploy/demo-backend/test/reset.test.ts` proves each refusal with a stub `psql` that logs every call. The wrong database, wrong host and `DATABASE_URL` cases make no call at all. The foreign-database, tables-in-`postgres` and missing-golden cases query the server and issue no `DROP`. An inherited `PGDATABASE=wcpos` never reaches a statement. Six mutations of the guard each fail their test. The restore cases use a `psql` stub whose `CREATE` fails once or twice: one failure is retried and exits 0, and two failures restart and exit 1. Stubs for `sleep` and `kill` (a shell function and a PATH file) mean no test pauses or signals a real PID 1. `test/start.test.ts` does the same for `start.sh`: each tester-setting refusal makes no database call, each server refusal and the half-seeded refusal never seed or start, the fresh and seeded paths run in the right order, and a demo missing beside its golden copy is restored from that copy without seeding. `smoke.sh` repeats the wrong-database refusal against a real Postgres and checks that the demo database survives it.
 
-**The demo host is exact.** The constant is `vpdemo-postgres` in `start.sh`, `reset.sh`, `smoke.sh` and the Dockerfile's `VENDURE_DB_HOST`. Coolify names a database container by its uuid, and the house rule forbids network aliases on the shared network. So the desk creates the Postgres resource first and passes its internal hostname to the worker. A one-line PR per file sets it before the first deploy. A guard that matched a pattern would be weaker than one that matches a name.
+**The demo host is exact.** The constant in `start.sh`, `reset.sh`, `smoke.sh` and the Dockerfile's `VENDURE_DB_HOST` is `jo4egtgpi9ee9bp3eradpr9t`, the uuid the desk read from Coolify after creating `vpdemo-postgres` in project `vendurepos-demo` on 2026-12-11. Coolify names each database container by its uuid, and the house rule forbids aliases on the shared network, so the uuid is the database's only DNS name there. Deleting and recreating `vpdemo-postgres` gives it a new uuid and requires a new one-way PR changing the constant in all four places before the backend can start or reset. The CI smoke gives its throwaway Postgres this name as a network alias on its own network. A guard that matched a pattern would be weaker than one that matches a name.
 
 ### The dashboard is not served: condition (c)
 
@@ -103,7 +103,7 @@ The tester sells but cannot refund or approve a variance. A manager login for th
 | Resource | Setting |
 |---|---|
 | Backend | `vpdemo-backend` from `ghcr.io/vendurepos/demo-backend:<sha>`, restart policy `always` (the reset depends on it) |
-| Database | `vpdemo-postgres` on `postgres:16-alpine`, never a production tag, with no published port |
+| Database | `vpdemo-postgres` on `postgres:16-alpine`, never a production tag, with no published port; hostname jo4egtgpi9ee9bp3eradpr9t (its uuid) |
 | Domain | `demo-api.vendurepos.com` |
 | Limits | memory and CPU set by the desk |
 | Rollback | stop and delete the two `vpdemo-` resources |
