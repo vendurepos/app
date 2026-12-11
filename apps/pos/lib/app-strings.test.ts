@@ -73,6 +73,7 @@ const SOURCES = {
   'vendurepos.x_report.': './x-report.ts',
   'vendurepos.z_report.': './z-report.ts',
   'vendurepos.closure_copy.': './closure-history.ts',
+  'vendurepos.closure_words.': './z-report.ts',
 } as const;
 
 function escapeRegExp(text: string): string {

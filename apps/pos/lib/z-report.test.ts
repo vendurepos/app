@@ -2,7 +2,7 @@ import { TAX_ROUNDING_MIXED_NOTE, type Closure } from '@tallyui/pos';
 import { expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { unsyncedNote, zReportLines } from './z-report';
+import { closureWords, unsyncedNote, zReportLines } from './z-report';
 
 // A closure as writeClosure freezes it: a float of 100.00, a cash and a card sale of 9.52 at 19 %, a paid out of 5.00,
 // and the cash counted exactly.
@@ -54,6 +54,25 @@ it('prints a voided movement in English, marked voided', () => {
     movements: [{ ...(closure.breakdowns.movements as Record<string, unknown>[])[0], voided_by: 'movement-2' }] } };
   expect(zReportLines(voided, context, englishT)).toContain('Paid out €5.00 Milk (voided)');
   expect(zReportLines(voided, context, englishT)).not.toContain('Paid out €5.00 Milk');
+});
+
+it('reads the closure words TallyUI prints from the catalogue', () => {
+  expect(closureWords(englishT)).toEqual({
+    over: 'over', short: 'short', exact: 'exact', paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No sale', void: 'Void',
+  });
+  const keyT = ((key: string) => key) as AppT;
+  expect(closureWords(keyT)).toEqual({
+    over: 'vendurepos.closure_words.over', short: 'vendurepos.closure_words.short', exact: 'vendurepos.closure_words.exact',
+    paid_in: 'vendurepos.closure_words.paid_in', paid_out: 'vendurepos.closure_words.paid_out',
+    no_sale: 'vendurepos.closure_words.no_sale', void: 'vendurepos.closure_words.void',
+  });
+  const words = { ...closure, breakdowns: { ...closure.breakdowns, movements: [
+    { ...(closure.breakdowns.movements as Record<string, unknown>[])[0], type: 'paid_in', reason: 'Change' },
+    { ...(closure.breakdowns.movements as Record<string, unknown>[])[0], id: 'movement-3', type: 'no_sale', amountMinor: 0, reason: 'Drawer' },
+  ] } };
+  const lines = zReportLines(words, context, englishT);
+  expect(lines).toContain('Paid in €5.00 Change');
+  expect(lines.some((line) => line.startsWith('No sale ') && line.endsWith(' Drawer'))).toBe(true);
 });
 
 it("prints the closure document's own figures", () => {
