@@ -1,20 +1,34 @@
 import { PAPER_COLUMNS, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import { defaultStore, type KeyValueStore } from './session';
 
 export const PRINTER_PROFILES_KEY = 'vendurepos.printer.profiles';
 export type SavedPrinterConnection = 'network' | 'bluetooth' | 'usb';
-export const PRINTER_CONNECTIONS: ReadonlyArray<{ value: SavedPrinterConnection; label: string }> = [
-  { value: 'network', label: 'Network' },
-  { value: 'bluetooth', label: 'Bluetooth' },
-  { value: 'usb', label: 'USB' },
+export const PRINTER_CONNECTIONS: ReadonlyArray<{ value: SavedPrinterConnection }> = [
+  { value: 'network' },
+  { value: 'bluetooth' },
+  { value: 'usb' },
 ];
 export type SavedPrinterVendor = NonNullable<PrinterProfile['vendor']>;
 // A network printer's make; PrinterProfile reads a missing vendor as `generic`.
-export const PRINTER_VENDORS: readonly { value: SavedPrinterVendor; label: string }[] = [
-  { value: 'epson', label: 'Epson' },
-  { value: 'star', label: 'Star' },
-  { value: 'generic', label: 'Other' },
+export const PRINTER_VENDORS: readonly { value: SavedPrinterVendor }[] = [
+  { value: 'epson' },
+  { value: 'star' },
+  { value: 'generic' },
 ];
+
+/** A connection's name as the cashier reads it. */
+export function connectionLabel(connection: SavedPrinterConnection, t: AppT): string {
+  if (connection === 'bluetooth') return t('vendurepos.printer_profiles.bluetooth');
+  return connection === 'usb' ? t('vendurepos.printer_profiles.usb') : t('vendurepos.printer_profiles.network');
+}
+
+/** A network printer's make as the cashier reads it; `generic` reads as Other. */
+export function vendorLabel(vendor: SavedPrinterVendor, t: AppT): string {
+  if (vendor === 'epson') return t('vendurepos.printer_profiles.epson');
+  return vendor === 'star' ? t('vendurepos.printer_profiles.star') : t('vendurepos.printer_profiles.other');
+}
+
 export const DEFAULT_PRINTER_PORT = 9100; // v2's default raw-print port, as PrinterProfile's doc says.
 
 // An unknown vendor is dropped, not the printer: the rest of the profile still holds.
@@ -53,12 +67,14 @@ export function printerPaper(profile: PrinterProfile): ReceiptPaper {
   return profile.columns === PAPER_COLUMNS['58mm'] ? '58mm' : '80mm';
 }
 
-export function printerSummary(profile: PrinterProfile): string {
+export function printerSummary(profile: PrinterProfile, t: AppT): string {
   const network = profile.connectionType === 'network';
   const address = profile.address && network && profile.port ? `${profile.address}:${profile.port}` : profile.address;
-  return [PRINTER_CONNECTIONS.find(({ value }) => value === profile.connectionType)?.label,
-    network ? PRINTER_VENDORS.find(({ value }) => value === (profile.vendor ?? 'generic'))?.label : undefined,
-    address, printerPaper(profile) === '58mm' ? '58 mm' : '80 mm'].filter(Boolean).join(' · ');
+  const connection = PRINTER_CONNECTIONS.find(({ value }) => value === profile.connectionType)?.value;
+  const vendor = network ? PRINTER_VENDORS.find(({ value }) => value === (profile.vendor ?? 'generic'))?.value : undefined;
+  return [connection && connectionLabel(connection, t), vendor && vendorLabel(vendor, t), address,
+    printerPaper(profile) === '58mm' ? t('vendurepos.printer_profiles.paper_narrow') : t('vendurepos.printer_profiles.paper_wide')]
+    .filter(Boolean).join(' · ');
 }
 
 export const TEMPLATE_PRINTERS_KEY = 'vendurepos.printer.templatePrinters';

@@ -52,6 +52,8 @@ const SOURCES = {
   'vendurepos.register_choice.': ['./register-choice.ts', './register-switch.tsx', './closure-history.ts', './closure-history-sheet.tsx'],
   'vendurepos.search_fields.': './search-fields.ts',
   'vendurepos.card_readers.': './card-readers.ts',
+  'vendurepos.receipt_templates.': './receipt-templates.ts',
+  'vendurepos.printer_profiles.': './printer-profiles.ts',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -222,4 +224,20 @@ it('the card reader rows and scanner key names read their English', () => {
   expect(englishT('vendurepos.settings_scanner_test.key_space')).toBe('Space');
   expect(englishT('vendurepos.settings_scanner_test.key_char', { char: 'T' })).toBe('"T"');
   expect(englishT('vendurepos.settings_scanner_test.key_gap', { label: '"T"', ms: '3' })).toBe('"T" · 3 ms');
+});
+
+it('the printing labels read their English', () => {
+  expect(englishT('vendurepos.receipt_templates.standard')).toBe('Standard receipt');
+  expect(englishT('vendurepos.receipt_templates.thermal_wide')).toBe('Thermal receipt (80 mm)');
+  expect(englishT('vendurepos.receipt_templates.thermal_narrow')).toBe('Thermal receipt (58 mm)');
+  expect(englishT('vendurepos.receipt_templates.print_dialog')).toBe('Print dialog');
+  expect(englishT('vendurepos.receipt_templates.auto_printer', { name: 'Front counter' })).toBe('Auto — Front counter');
+  expect(englishT('vendurepos.printer_profiles.network')).toBe('Network');
+  expect(englishT('vendurepos.printer_profiles.bluetooth')).toBe('Bluetooth');
+  expect(englishT('vendurepos.printer_profiles.usb')).toBe('USB');
+  expect(englishT('vendurepos.printer_profiles.epson')).toBe('Epson');
+  expect(englishT('vendurepos.printer_profiles.star')).toBe('Star');
+  expect(englishT('vendurepos.printer_profiles.other')).toBe('Other');
+  expect(englishT('vendurepos.printer_profiles.paper_narrow')).toBe('58 mm');
+  expect(englishT('vendurepos.printer_profiles.paper_wide')).toBe('80 mm');
 });
