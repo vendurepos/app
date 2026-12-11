@@ -786,7 +786,7 @@ it('reads and writes customer addresses through the app and real connector: a bi
   expect((await readCountries(context)).map(country => country.value)).toEqual(['DE', 'GB', 'US']);
   const stored = (await readCustomerAddresses(context, 'c3'))!;
   expect(stored.billing).toEqual({ firstName: 'Alan Turing', company: 'Bombe Works', address1: '7 Enigma Lane', city: 'Wilmslow', postcode: 'SK9 1AA', country: 'GB' });
-  const page = await loadCustomerPage(session, 'alan@', 0);
+  const page = await loadCustomerPage(session, 'alan@', 0, englishT);
   if (!('customers' in page)) throw new Error('customers not listed');
   const row = page.customers[0]!;
   const billing = { ...stored.billing, city: 'Manchester' };
@@ -958,7 +958,7 @@ it("the demo store answers Store health's server totals", async () => {
 
 it('lists, searches and pages the store\'s customers through the demo', async () => {
   const session = await signedIn();
-  const result = await loadCustomerPage(session, '', 0);
+  const result = await loadCustomerPage(session, '', 0, englishT);
   if (!('customers' in result)) throw new Error(result.notice.text);
   expect(result.totalItems).toBe(8);
   expect(result.customers.map(customer => customer.lastName)).toEqual(['Hopper', 'Johnson', 'Knuth', 'Liskov', 'Lovelace', 'Mead', 'Turing', 'Vaughan']);
@@ -968,11 +968,11 @@ it('lists, searches and pages the store\'s customers through the demo', async ()
   expect(result.customers.find(customer => customer.lastName === 'Turing')?.groups).toEqual(['Coffee club', 'Trade']);
   expect(result.customers.find(customer => customer.lastName === 'Lovelace')?.groups).toEqual(['Coffee club']);
   expect(result.customers.find(customer => customer.lastName === 'Hopper')?.groups).toEqual([]);
-  const searched = await loadCustomerPage(session, 'MEAD', 0);
+  const searched = await loadCustomerPage(session, 'MEAD', 0, englishT);
   if (!('customers' in searched)) throw new Error(searched.notice.text);
   expect(searched.totalItems).toBe(1);
   expect(searched.customers.map(customer => customer.lastName)).toEqual(['Mead']);
-  const later = await loadCustomerPage(session, '', 5);
+  const later = await loadCustomerPage(session, '', 5, englishT);
   if (!('customers' in later)) throw new Error(later.notice.text);
   expect(later.totalItems).toBe(8);
   expect(later.customers.map(customer => customer.lastName)).toEqual(['Mead', 'Turing', 'Vaughan']);

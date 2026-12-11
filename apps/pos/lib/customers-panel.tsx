@@ -21,7 +21,7 @@ export function CustomersPanel({ session, timezone, onOpenOrder }: { session: Se
   const [sort, setSort] = useState<CustomerSort>(DEFAULT_CUSTOMER_SORT);
   const access = useCustomerAccess(session);
   const [sheet, setSheet] = useState<{ row: CustomerRow | null } | null>(null);
-  const { customers, totalItems, notice, loading, loadMore, reload } = useCustomerList(session, true, search, sort);
+  const { customers, totalItems, notice, loading, loadMore, reload } = useCustomerList(session, true, search, t, sort);
   const dateFormat = new Intl.DateTimeFormat(undefined, {
     day: 'numeric', month: 'short', year: 'numeric', timeZone: timezone === 'device' ? undefined : timezone,
   });

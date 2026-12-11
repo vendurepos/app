@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectorUnauthorizedError, type SyncContext } from '@tallyui/core';
+import type { AppT } from './app-strings';
 import type { OrderHistoryNotice } from './order-history';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 import { sessionContext, type Session } from './session';
@@ -13,13 +14,6 @@ export const WALK_IN_EMAIL = 'walk-in@vendurepos.invalid';
 export function isWalkIn(customer: { email?: string | null; emailAddress?: string | null } | null | undefined): boolean {
   return customer?.email === WALK_IN_EMAIL || customer?.emailAddress === WALK_IN_EMAIL;
 }
-// A missing customer permission needs the store admin's help.
-export const CUSTOMERS_FORBIDDEN_TEXT = "This till can't read the store's customers: its role lacks the Read customer permission. Ask the store's admin to add it.";
-// Other failures can be retried from the list.
-export const CUSTOMERS_FAILED_TEXT = "Can't load the store's customers.";
-export const CUSTOMER_GROUPS_LABEL = 'Groups';
-// v2's "Set in WordPress" for a field the till does not edit.
-export const CUSTOMER_GROUPS_HINT = 'Set in Vendure';
 
 export type VendureCustomerAddress = {
   fullName?: string | null; company?: string | null; streetLine1?: string | null; streetLine2?: string | null;
@@ -122,20 +116,20 @@ export function useCustomersReadable(session: Session): boolean {
   }, [session]);
   return readable;
 }
-export function customerListNotice(error: unknown): OrderHistoryNotice {
+export function customerListNotice(error: unknown, t: AppT): OrderHistoryNotice {
   if (error instanceof ConnectorUnauthorizedError) {
-    return { text: error.status === 403 ? CUSTOMERS_FORBIDDEN_TEXT : SESSION_ENDED_TEXT, retry: false };
+    return { text: error.status === 403 ? t('vendurepos.customer_list.forbidden') : SESSION_ENDED_TEXT, retry: false };
   }
-  return { text: CUSTOMERS_FAILED_TEXT, retry: true };
+  return { text: t('vendurepos.customer_list.failed'), retry: true };
 }
-export async function loadCustomerPage(session: Session, search: string, skip: number, sort = DEFAULT_CUSTOMER_SORT): Promise<{ customers: CustomerRow[]; totalItems: number } | { notice: OrderHistoryNotice }> {
+export async function loadCustomerPage(session: Session, search: string, skip: number, t: AppT, sort = DEFAULT_CUSTOMER_SORT): Promise<{ customers: CustomerRow[]; totalItems: number } | { notice: OrderHistoryNotice }> {
   try {
     const { items, totalItems } = await listVendureCustomerPage(sessionContext(session), customerListOptions(search, skip, sort));
     return { customers: items.map(toCustomerRow), totalItems };
-  } catch (error) { return { notice: customerListNotice(error) }; }
+  } catch (error) { return { notice: customerListNotice(error, t) }; }
 }
 
-export function useCustomerList(session: Session, open: boolean, search: string, sort = DEFAULT_CUSTOMER_SORT): {
+export function useCustomerList(session: Session, open: boolean, search: string, t: AppT, sort = DEFAULT_CUSTOMER_SORT): {
   customers: CustomerRow[]; totalItems: number; notice: OrderHistoryNotice | null; loading: boolean; loadMore(): void; reload(): void;
 } {
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
@@ -148,7 +142,7 @@ export function useCustomerList(session: Session, open: boolean, search: string,
     counter.current += 1;
     const id = counter.current;
     setLoading(true);
-    void loadCustomerPage(session, search, skip, sort).then(result => {
+    void loadCustomerPage(session, search, skip, t, sort).then(result => {
       if (id !== counter.current) return;
       if ('customers' in result) {
         setCustomers(rows => skip === 0 ? result.customers : [...rows, ...result.customers.filter(customer => !rows.some(row => row.id === customer.id))]);
@@ -157,7 +151,7 @@ export function useCustomerList(session: Session, open: boolean, search: string,
       } else setNotice(result.notice);
       setLoading(false);
     });
-  }, [session, search, sort]);
+  }, [session, search, t, sort]);
   useEffect(() => {
     // Only a search-only change waits; opening and reloads run immediately.
     const inputs = [open, session, attempt, sort, search];
