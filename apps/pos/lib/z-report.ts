@@ -3,8 +3,16 @@ import { buildClosureDocument, type Closure } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { tenderLabel } from './tender-label';
 
-// The document's words for a variance and a movement's type (ClosureContext.i18n).
-export const I18N = { over: 'over', short: 'short', exact: 'exact', paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No sale', void: 'Void' };
+/** The words TallyUI's closure documents take as `i18n`: the cash-movement types and the variance words, from the app catalogue. */
+export const closureWords = (t: AppT) => ({
+  over: t('vendurepos.closure_words.over'),
+  short: t('vendurepos.closure_words.short'),
+  exact: t('vendurepos.closure_words.exact'),
+  paid_in: t('vendurepos.closure_words.paid_in'),
+  paid_out: t('vendurepos.closure_words.paid_out'),
+  no_sale: t('vendurepos.closure_words.no_sale'),
+  void: t('vendurepos.closure_words.void'),
+});
 
 // The document carries decimal strings; an absent figure stays blank.
 export const closureMoney = (currency: string) => (value: string): string =>
@@ -25,7 +33,7 @@ export function zReportLines(closure: Closure, { store, currency, timezone, prin
 }, t: AppT): string[] {
   const exponent = minorUnitDigits(currency);
   const { closure: z } = buildClosureDocument(closure, {
-    store: { name: store }, currency, timezone, locale: 'en', printedAt, exponent, formatMoney: closureMoney(currency), i18n: I18N,
+    store: { name: store }, currency, timezone, locale: 'en', printedAt, exponent, formatMoney: closureMoney(currency), i18n: closureWords(t),
   });
   const { breakdowns } = z;
   return [

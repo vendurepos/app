@@ -2,7 +2,7 @@ import { formatMoney, minorUnitDigits } from '@tallyui/core';
 import { buildXReportDocument, formatClosureDate, minorToDecimal, type CashMovement, type RegisterSession } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { tenderLabel } from './tender-label';
-import { closureMoney, I18N } from './z-report';
+import { closureMoney, closureWords } from './z-report';
 
 export function xReportLines(
   { session, expected, movements, salesCount, blind, failedRefunds = [] }: {
@@ -14,7 +14,7 @@ export function xReportLines(
 ): string[] {
   const exponent = minorUnitDigits(currency);
   const { closure, order } = buildXReportDocument(session, {
-    store: { name: store }, currency, timezone, locale: 'en', printedAt, exponent, formatMoney: closureMoney(currency), i18n: I18N,
+    store: { name: store }, currency, timezone, locale: 'en', printedAt, exponent, formatMoney: closureMoney(currency), i18n: closureWords(t),
     expected: blind ? {} : expected,
     breakdowns: {
       movements: movements.map((m) => ({ ...m, amount: minorToDecimal(m.amountMinor, exponent) })),

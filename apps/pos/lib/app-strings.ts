@@ -641,6 +641,13 @@ export const APP_EN = {
   'vendurepos.z_report.unsynced_one': '{count} order still syncing',
   'vendurepos.z_report.unsynced_other': '{count} orders still syncing',
   'vendurepos.closure_copy.printed': 'Copy · printed {datetime}',
+  'vendurepos.closure_words.over': 'over',
+  'vendurepos.closure_words.short': 'short',
+  'vendurepos.closure_words.exact': 'exact',
+  'vendurepos.closure_words.paid_in': 'Paid in',
+  'vendurepos.closure_words.paid_out': 'Paid out',
+  'vendurepos.closure_words.no_sale': 'No sale',
+  'vendurepos.closure_words.void': 'Void',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
