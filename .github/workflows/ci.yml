@@ -137,7 +137,8 @@ jobs:
     # Fork PRs get no RXDB_PREMIUM secret, so the licensed install cannot run there.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    # The suite passes in about 11.7 min (Dec 2026); 12 cancelled it before Playwright printed failures (#627).
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v5
         with:

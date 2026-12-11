@@ -9,6 +9,11 @@ const CHANNEL_TOKEN = 'vendurepos-dev-pos';
 const USERNAME = 'superadmin';
 const PASSWORD = 'superadmin';
 
+// The till polls /tally/v1/info; a route handler still fetching when the test ends fails the next test.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 type Sent = { id: string; type: string; payload: { clientOrderId: string } };
 
 async function startSale(page: Page) {

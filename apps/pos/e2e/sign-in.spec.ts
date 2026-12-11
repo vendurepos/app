@@ -28,6 +28,11 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+// The till polls /tally/v1/info; a route handler still fetching when the test ends fails the next test.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 async function cspViolations(page: Page) {
   return page.evaluate(() => window.cspViolations);
 }
@@ -2590,6 +2595,7 @@ for (const rewriteInfo of [false, true]) { test(rewriteInfo
       expect(advertised.length).toBeGreaterThan(0);
       expect(advertised.every((value) => value === false)).toBe(true);
     } finally {
+      await Promise.all(context.pages().map((p) => p.unrouteAll({ behavior: 'ignoreErrors' })));
       await context.close();
     }
   } finally {
@@ -2773,6 +2779,7 @@ for (const withCapability of [false, true]) { test(withCapability
       const onStore = async () => (await admin(ORDER_ON_STORE, { id: sent[0].payload.clientOrderId })).orders.items;
       await expect.poll(onStore, { timeout: 30_000 }).toMatchObject([{ totalWithTax: 1500, surcharges: [{ sku: 'TALLY-FEE' }] }]);
     } finally {
+      await Promise.all(context.pages().map((p) => p.unrouteAll({ behavior: 'ignoreErrors' })));
       await context.close();
     }
   } finally {
