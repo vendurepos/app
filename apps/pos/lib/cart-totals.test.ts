@@ -75,6 +75,9 @@ describe('the cart under the store tax settings', () => {
     // TallyUI #310). Mug 800 incl. 19 %: net 672, tax 128; Service 99 excl. 7 % = 6.93 -> 7 (as gross: 99 - 93 net = 6).
     expect(totals.taxRows.map(({ name, amountMinor }) => [name, amountMinor])).toEqual([['Standard DE 19%', 128], ['Reduced DE 7%', 7]]);
     expect(totals.taxRows.reduce((sum, row) => sum + row.amountMinor, 0)).toBe(totals.taxMinor);
+    // An inclusive store reads "incl." before the tax label and keys each row's testID with it; the name under Tax has none.
+    expect(totals.taxLabel).toBe('incl. Tax');
+    expect(totals.taxRows.map(({ label }) => label)).toEqual(['incl. Standard DE 19%', 'incl. Reduced DE 7%']);
   });
 
   it("splits a fee entered without a mode in the store's mode", () => {
