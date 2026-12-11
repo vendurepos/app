@@ -83,6 +83,7 @@ import { defaultStore, sessionContext, tillIdentity, type Session } from '../lib
 import { useSession } from '../lib/session-context';
 import { SignInAgain } from '../lib/sign-in-again';
 import { signOutLockReason } from '../lib/sign-out-lock';
+import { useSwitchLock } from '../lib/switch-lock';
 import { errorDetail, orderStoreFailureMessage } from '../lib/storage-start-failure';
 import { storeLabel } from '../lib/store-label';
 import { StoreHealthPanel } from '../lib/store-health-panel';
@@ -706,7 +707,8 @@ function Sale({
     });
   }, [openSaleId, onOpenSale, sale, t]);
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
-  useEffect(() => onSaving(sale.saving || sale.switching), [sale.saving, sale.switching, onSaving]);
+  const switchLocked = useSwitchLock(sale.switching);
+  useEffect(() => onSaving(sale.saving || switchLocked), [sale.saving, switchLocked, onSaving]);
   useReportHeldPayment(sale, onHeldPayment);
   const wide = useWindowDimensions().width >= WIDE_MIN_WIDTH;
   const { stage } = sale;
