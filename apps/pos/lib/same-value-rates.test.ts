@@ -10,6 +10,7 @@ import { createElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { cartTotals } from './cart-totals';
 
 const ROUNDING = { granularity: 'per_rate_group_items', mode: 'half_up' } as const;
@@ -67,20 +68,20 @@ describe('two same-value tax rates under different names', () => {
     const settings = await storeSettings();
     expect(settings.taxRateCodes).toEqual({ '1': 'Standard DK', '2': 'Reduced DK', default: 'Standard DK' });
     const order = basket(settings);
-    expect(cartTotals(order)).toEqual({
+    expect(cartTotals(order, englishT)).toEqual({
       subtotalMinor: 204, taxMinor: 52, totalMinor: 256, taxLabel: 'Tax',
       taxRows: [
         { label: 'Standard DK 25%', name: 'Standard DK 25%', amountMinor: 26 },
         { label: 'Reduced DK 25%', name: 'Reduced DK 25%', amountMinor: 26 },
       ],
     });
-    expect(cartTotals(order).taxMinor).toBe(vendureOrderLevelTax(lines));
+    expect(cartTotals(order, englishT).taxMinor).toBe(vendureOrderLevelTax(lines));
     expect(order.lineItems.map((item) => item.taxLines.map(({ code }) => code))).toEqual([['Standard DK'], ['Reduced DK']]);
   });
 
   it('without the rate names the till merges the two rates and is a cent off Vendure', async () => {
     const order = basket({ ...await storeSettings(), taxRateCodes: undefined });
-    expect(cartTotals(order).taxMinor).toBe(51);
+    expect(cartTotals(order, englishT).taxMinor).toBe(51);
     expect(vendureOrderLevelTax(lines)).toBe(52);
   });
 });

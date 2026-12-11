@@ -5,7 +5,7 @@ import type { TallyConnector } from '@tallyui/core';
 import { ADDRESS_CHANGE_REFUSED, UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type useSale } from '@tallyui/pos';
 import { addressEditorValue } from './customer-edit';
 import { isWalkIn } from './customer-list';
-import { ADDRESS_ZONE_BLOCK_TEXT, liveSaleAddresses, saleAddresses, useSaleCountries, type TaxZone } from './sale-address';
+import { addressZoneBlockText, liveSaleAddresses, saleAddresses, useSaleCountries, type TaxZone } from './sale-address';
 import { sessionContext, type Session } from './session';
 import { SlidersIcon } from './nav-icons';
 import { useAppT } from './use-app-t';
@@ -128,7 +128,7 @@ export function AddressZoneGate({ sale }: { sale: ReturnType<typeof useSale> }) 
   const t = useAppT();
   return (
     <VStack className="gap-2 rounded-md border border-destructive bg-destructive/10 p-3">
-      <Text testID="address-block" className="text-sm">{ADDRESS_ZONE_BLOCK_TEXT}</Text>
+      <Text testID="address-block" className="text-sm">{addressZoneBlockText(t)}</Text>
       <Button testID="address-block-remove" variant="secondary" size="sm" disabled={sale.saving}
         onPress={() => sale.setAddresses(undefined, undefined)}><Text>{t('vendurepos.sale_customer.remove_address')}</Text></Button>
     </VStack>

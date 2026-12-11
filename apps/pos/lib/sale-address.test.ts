@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import { ADDRESS_PARTS, CUSTOMER_ADDRESS_REQUIRED_TEXT } from './customer-edit';
 import {
-  ADDRESS_PART_TOO_LONG_TEXT, ADDRESS_ZONE_BLOCK_TEXT, addressBlocked, addressCopy, beginCheckout, claimPrefill, hasAddress, lateReadApplies, liveSaleAddresses, parseTaxZone, retryOrders, saleAddresses, sendWithoutAddress,
+  ADDRESS_PART_TOO_LONG_TEXT, addressBlocked, addressCopy, addressZoneBlockText, beginCheckout, claimPrefill, hasAddress, lateReadApplies, liveSaleAddresses, parseTaxZone, retryOrders, saleAddresses, sendWithoutAddress,
 } from './sale-address';
 
 describe('liveSaleAddresses and hasAddress (6.18.0)', () => {
@@ -90,14 +92,18 @@ describe('beginCheckout (u8)', () => {
   const run = async (blocked: boolean) => {
     const calls: unknown[][] = [];
     await beginCheckout({
-      settle: () => { calls.push(['settle']); }, blocked,
+      settle: () => { calls.push(['settle']); }, blocked, t: englishT,
       start: async () => { calls.push(['start']); return 'tender refused'; },
       setError: (error) => { calls.push(['setError', error]); },
     });
     return calls;
   };
   it('refuses a blocked sale after settling, and never starts a tender', async () => {
-    expect(await run(true)).toEqual([['settle'], ['setError', ADDRESS_ZONE_BLOCK_TEXT]]);
+    expect(await run(true)).toEqual([['settle'], ['setError', "This sale's address is outside this till's tax area, so the store would refuse the sale. Tap Remove address to take payment."]]);
+  });
+  it('reads the address-zone sentence from the catalogue', () => {
+    const keyT = ((key: string) => key) as AppT;
+    expect(addressZoneBlockText(keyT)).toBe('vendurepos.sale_address.zone_block');
   });
   it('settles, clears the error, starts the tender and shows its result', async () => {
     expect(await run(false)).toEqual([['settle'], ['setError', undefined], ['start'], ['setError', 'tender refused']]);

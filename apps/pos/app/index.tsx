@@ -740,7 +740,7 @@ function Sale({
   }, [stage.kind, onReceipt]);
   const [payError, setPayError] = useState<string>();
   async function checkout() {
-    await beginCheckout({ settle: prefill.settle, blocked: addressBlock, setError: setPayError,
+    await beginCheckout({ settle: prefill.settle, blocked: addressBlock, setError: setPayError, t,
       start: () => startTenderInSession(register, sale, 'cash', (id) => setTenderDrawer((current) => current ?? id)) });
   }
   const format = useCurrencyFormatter();
@@ -896,7 +896,7 @@ function Sale({
               {highlight === 'tab' ? (
                 <View testID="tab-cart-highlight" pointerEvents="none" className="absolute inset-0 rounded-sm border border-primary bg-primary/10" />
               ) : null}
-              <Text>{cartTabLabel(sale.order, format)}</Text>
+              <Text>{cartTabLabel(sale.order, format, t)}</Text>
             </TabsTrigger>
           </TabsList>
         </Tabs>

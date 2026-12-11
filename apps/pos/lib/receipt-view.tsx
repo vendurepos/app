@@ -1,26 +1,28 @@
 import { useEffect, type JSX, type ReactNode } from 'react';
 import { HStack, injectPrintStyle, Text, VStack } from '@tallyui/components';
 import { useCurrencyFormatter, type ReceiptData } from '@tallyui/pos';
-import { taxRowLabel } from './cart-totals';
+import { taxRateName, taxRowKey } from './cart-totals';
 import { MoneyRow, TaxRows } from './sale-cart';
+import { useAppT } from './use-app-t';
 
 /** A receipt's layout, shared by the live sale's receipt and a stored order's reprint; every testid is built from testID. */
 export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscountLabel, actions, bill }: {
   receipt: ReceiptData; testID: string; orderLine?: string; customer?: string;
   lineDiscountLabel(lineIndex: number, discountIndex: number): string; actions?: ReactNode;
-  /** An unpaid bill (CHECKLIST 2.11b): titled "Bill — not paid", with no order number, payments or change. */ bill?: boolean;
+  /** An unpaid bill (CHECKLIST 2.11b): titled as a bill, with no order number, payments or change. */ bill?: boolean;
 }): JSX.Element {
+  const t = useAppT();
   const format = useCurrencyFormatter();
   // TallyUI's print style, as its Receipt: what carries print: 'hide' stays off the page, so the receipt prints alone.
   useEffect(injectPrintStyle, []);
   const money = (amount: number) => format({ amount, currency: receipt.currency });
   const { totals } = receipt;
-  const taxLabel = `${totals.taxInclusive ? 'incl. ' : ''}Tax`;
+  const taxLabel = totals.taxInclusive ? t('vendurepos.receipt.tax_inclusive') : t('vendurepos.receipt.tax');
   return (
     <VStack testID={testID} space="none" className="gap-1.5 p-3">
       <Text className="font-semibold">{receipt.header.storeName}</Text>
-      {bill ? <Text testID={`${testID}-title`} className="font-semibold">Bill — not paid</Text> : <Text testID={`${testID}-order`} className="text-xs text-muted-foreground">{orderLine}</Text>}
-      {customer ? <Text testID={`${testID}-customer`} className="text-xs text-muted-foreground">Customer: {customer}</Text> : null}
+      {bill ? <Text testID={`${testID}-title`} className="font-semibold">{t('vendurepos.receipt.bill_title')}</Text> : <Text testID={`${testID}-order`} className="text-xs text-muted-foreground">{orderLine}</Text>}
+      {customer ? <Text testID={`${testID}-customer`} className="text-xs text-muted-foreground">{t('vendurepos.receipt.customer', { name: customer })}</Text> : null}
       {receipt.lineItems.map((line, index) => (
         <VStack key={index} space="none" className="border-b border-border py-1">
           <HStack space="sm" className="justify-between">
@@ -39,26 +41,26 @@ export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscount
         </VStack>
       ))}
       {receipt.orderDiscountMinor > 0
-        ? <MoneyRow label="Order discount" amount={`−${money(receipt.orderDiscountMinor)}`} testID={`${testID}-order-discount`} /> : null}
-      <MoneyRow label="Subtotal" amount={money(totals.subtotalMinor)} testID={`${testID}-subtotal`} />
-      {totals.discountMinor > 0 ? <MoneyRow label="Discount" amount={`−${money(totals.discountMinor)}`} testID={`${testID}-discount`} /> : null}
+        ? <MoneyRow label={t('vendurepos.receipt.order_discount')} amount={`−${money(receipt.orderDiscountMinor)}`} testID={`${testID}-order-discount`} /> : null}
+      <MoneyRow label={t('vendurepos.receipt.subtotal')} amount={money(totals.subtotalMinor)} testID={`${testID}-subtotal`} />
+      {totals.discountMinor > 0 ? <MoneyRow label={t('vendurepos.receipt.discount')} amount={`−${money(totals.discountMinor)}`} testID={`${testID}-discount`} /> : null}
       {/* The subtotal excludes charges (TallyUI ADR-075), so they sit between it and the tax. */}
       {receipt.fees.map((charge, index) => <MoneyRow key={`fee-${index}`} label={charge.name} amount={money(charge.amountMinor)} testID={`${testID}-fee-${index}`} />)}
       {receipt.shipping.map((charge, index) => <MoneyRow key={`shipping-${index}`} label={charge.name} amount={money(charge.amountMinor)} testID={`${testID}-shipping-${index}`} />)}
-      {totals.taxExempt ? <MoneyRow label="Tax exempt" amount={money(totals.taxMinor)} testID={`${testID}-tax`} /> :
+      {totals.taxExempt ? <MoneyRow label={t('vendurepos.receipt.tax_exempt')} amount={money(totals.taxMinor)} testID={`${testID}-tax`} /> :
       <TaxRows label={taxLabel} amount={money(totals.taxMinor)} testID={`${testID}-tax`} rates={totals.taxLines.map((tax) => ({
-        key: taxRowLabel(totals.taxInclusive, tax.code, tax.ratePpm), name: taxRowLabel(false, tax.code, tax.ratePpm),
+        key: taxRowKey(totals.taxInclusive, tax.code, tax.ratePpm), name: taxRateName(tax.code, tax.ratePpm, t),
         amount: money(tax.amountMinor),
       }))} />}
-      <MoneyRow label="Total" amount={money(totals.totalMinor)} testID={`${testID}-total`} strong />
+      <MoneyRow label={t('vendurepos.receipt.total')} amount={money(totals.totalMinor)} testID={`${testID}-total`} strong />
       {!bill && <>
       {receipt.payments.map((payment, index) => (
-        <MoneyRow key={index} label={payment.method === 'cash' ? 'Cash tendered' : 'Card'} amount={money(payment.amountMinor)}
+        <MoneyRow key={index} label={payment.method === 'cash' ? t('vendurepos.receipt.cash_tendered') : t('vendurepos.receipt.card')} amount={money(payment.amountMinor)}
           testID={`${testID}-payment-${payment.method}`} />
       ))}
-      <MoneyRow label="Change" amount={money(receipt.changeDueMinor)} testID={`${testID}-change`} strong />
+      <MoneyRow label={t('vendurepos.receipt.change')} amount={money(receipt.changeDueMinor)} testID={`${testID}-change`} strong />
       {receipt.paidBack?.map((entry, index) => (
-        <MoneyRow key={index} label={entry.kind === 'cash_returned' ? 'Cash returned' : `Refund owed to ${entry.methodTitle ?? 'this payment method'}`}
+        <MoneyRow key={index} label={entry.kind === 'cash_returned' ? t('vendurepos.receipt.cash_returned') : entry.methodTitle !== undefined ? t('vendurepos.receipt.refund_owed', { method: entry.methodTitle }) : t('vendurepos.receipt.refund_owed_unknown')}
           amount={money(entry.amountMinor)} testID={`${testID}-paid-back-${index}`} />
       ))}
       </>}
