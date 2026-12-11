@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { boundRegisterLabel, headerPlace, holdsRegister, pickRefusal, registerChoices, registerFilterOptions, registerLabel, registerStatus, registerTitle, setTillHoldsSession, type ListedRegister } from './register-choice';
 
 const now = new Date(2026, 10, 17, 18, 0);
@@ -8,10 +9,10 @@ const listedRegister = (id: string, session: ListedRegister['session'] = null): 
 
 describe('registerLabel', () => {
   it("names a register by its last device, else by the first 8 of its id", () => {
-    expect(registerLabel({ id: 'a', lastDeviceName: 'Front till' })).toBe('Front till');
+    expect(registerLabel({ id: 'a', lastDeviceName: 'Front till' }, englishT)).toBe('Front till');
     const id = '0193abcd-1111-7000-8000-000000000000';
-    expect(registerLabel({ id, lastDeviceName: null })).toBe('Register 0193abcd');
-    expect(registerLabel({ id, lastDeviceName: '  ' })).toBe('Register 0193abcd');
+    expect(registerLabel({ id, lastDeviceName: null }, englishT)).toBe('Register 0193abcd');
+    expect(registerLabel({ id, lastDeviceName: '  ' }, englishT)).toBe('Register 0193abcd');
   });
 });
 
@@ -42,20 +43,20 @@ describe('registerTitle', () => {
 it('the header names the bound register only when the store lists more than one', () => {
   const front = { id: 'front', lastDeviceName: 'Front till' };
   const unnamed = { id: '0123456789abcdef', lastDeviceName: null };
-  expect(headerPlace([], front.id)).toStrictEqual({ multiRegister: false });
-  expect(headerPlace([front], front.id)).toStrictEqual({ multiRegister: false });
-  expect(headerPlace([front, unnamed], front.id)).toStrictEqual({ multiRegister: true, registerName: 'Front till' });
-  expect(headerPlace([front, unnamed], unnamed.id)).toStrictEqual({ multiRegister: true, registerName: 'Register 01234567' });
-  expect(headerPlace([front, unnamed], 'fedcba9876543210')).toStrictEqual({ multiRegister: true, registerName: 'Register fedcba98' });
+  expect(headerPlace([], front.id, englishT)).toStrictEqual({ multiRegister: false });
+  expect(headerPlace([front], front.id, englishT)).toStrictEqual({ multiRegister: false });
+  expect(headerPlace([front, unnamed], front.id, englishT)).toStrictEqual({ multiRegister: true, registerName: 'Front till' });
+  expect(headerPlace([front, unnamed], unnamed.id, englishT)).toStrictEqual({ multiRegister: true, registerName: 'Register 01234567' });
+  expect(headerPlace([front, unnamed], 'fedcba9876543210', englishT)).toStrictEqual({ multiRegister: true, registerName: 'Register fedcba98' });
 });
 
 describe('registerStatus', () => {
   it('says since when and on which device a register is open', () => {
-    expect(registerStatus(undefined, now)).toBeNull();
-    expect(registerStatus(listedRegister('a'), now)).toBeNull();
+    expect(registerStatus(undefined, now, englishT)).toBeNull();
+    expect(registerStatus(listedRegister('a'), now, englishT)).toBeNull();
     const session = { status: 'open' as const, openedAt: at, openedBy: null, deviceName: 'Till two' };
-    expect(registerStatus(listedRegister('a', session), now)).toBe('Open since 14:38 on Till two');
-    expect(registerStatus(listedRegister('a', { ...session, deviceName: null }), now)).toBe('Open since 14:38');
+    expect(registerStatus(listedRegister('a', session), now, englishT)).toBe('Open since 14:38 on Till two');
+    expect(registerStatus(listedRegister('a', { ...session, deviceName: null }), now, englishT)).toBe('Open since 14:38');
   });
 });
 
@@ -63,11 +64,11 @@ describe('registerChoices', () => {
   it("puts this device's own register first, then the others in the list's order", () => {
     const own = listedRegister('own', { status: 'open', openedAt: at, openedBy: null, deviceName: 'Till own' });
     const [b, c] = [listedRegister('b'), listedRegister('c')];
-    const choices = registerChoices('own', [b, own, c], now);
+    const choices = registerChoices('own', [b, own, c], now, englishT);
     expect(choices.map(choice => choice.id)).toEqual(['own', 'b', 'c']);
-    expect(choices[0]).toEqual({ id: 'own', label: 'This device', status: registerStatus(own, now) });
+    expect(choices[0]).toEqual({ id: 'own', label: 'This device', status: registerStatus(own, now, englishT) });
     expect(choices[1]).toEqual({ id: 'b', label: 'Till b', status: null });
-    const unlisted = registerChoices('mine', [b, c], now);
+    const unlisted = registerChoices('mine', [b, c], now, englishT);
     expect(unlisted.map(choice => choice.id)).toEqual(['mine', 'b', 'c']);
     expect(unlisted[0]).toEqual({ id: 'mine', label: 'This device', status: null });
   });
@@ -75,7 +76,7 @@ describe('registerChoices', () => {
 
 describe('registerFilterOptions', () => {
   it('names the bound drawer as listed and first, then the others in list order', () => {
-    expect(registerFilterOptions('own', [{ ...listedRegister('b') }, { ...listedRegister('own'), lastDeviceName: 'Front till' }, listedRegister('c')])).toEqual([
+    expect(registerFilterOptions('own', [{ ...listedRegister('b') }, { ...listedRegister('own'), lastDeviceName: 'Front till' }, listedRegister('c')], englishT)).toEqual([
       { value: 'own', label: 'Front till' },
       { value: 'b', label: 'Till b' },
       { value: 'c', label: 'Till c' },
@@ -83,21 +84,21 @@ describe('registerFilterOptions', () => {
   });
 
   it('names a listed bound drawer without a device name by the first 8 of its id, never This device', () => {
-    expect(registerFilterOptions('abcdef1234', [{ ...listedRegister('abcdef1234'), lastDeviceName: null }])).toEqual([
+    expect(registerFilterOptions('abcdef1234', [{ ...listedRegister('abcdef1234'), lastDeviceName: null }], englishT)).toEqual([
       { value: 'abcdef1234', label: 'Register abcdef12' },
     ]);
   });
 
   it('calls the bound drawer This device only while the list lacks it', () => {
-    expect(registerFilterOptions('own', [])).toEqual([{ value: 'own', label: 'This device' }]);
-    expect(registerFilterOptions('own', [listedRegister('b')])).toEqual([
+    expect(registerFilterOptions('own', [], englishT)).toEqual([{ value: 'own', label: 'This device' }]);
+    expect(registerFilterOptions('own', [listedRegister('b')], englishT)).toEqual([
       { value: 'own', label: 'This device' },
       { value: 'b', label: 'Till b' },
     ]);
   });
 
   it('names another register without a device name by the first 8 of its id', () => {
-    expect(registerFilterOptions('own', [{ ...listedRegister('abcdef1234'), lastDeviceName: null }])).toEqual([
+    expect(registerFilterOptions('own', [{ ...listedRegister('abcdef1234'), lastDeviceName: null }], englishT)).toEqual([
       { value: 'own', label: 'This device' },
       { value: 'abcdef1234', label: 'Register abcdef12' },
     ]);
@@ -106,27 +107,27 @@ describe('registerFilterOptions', () => {
 
 describe('boundRegisterLabel', () => {
   it('labels the own register This device, even offline or when it has a device name', () => {
-    expect(boundRegisterLabel('own', [], 'own')).toBe('This device');
-    expect(boundRegisterLabel('own', [listedRegister('own')], 'own')).toBe('This device');
+    expect(boundRegisterLabel('own', [], 'own', englishT)).toBe('This device');
+    expect(boundRegisterLabel('own', [listedRegister('own')], 'own', englishT)).toBe('This device');
   });
 
   it('labels another listed register by its last device name', () => {
-    expect(boundRegisterLabel('own', [listedRegister('other')], 'other')).toBe('Till other');
+    expect(boundRegisterLabel('own', [listedRegister('other')], 'other', englishT)).toBe('Till other');
   });
 
   it('labels an unlisted bound register by the first 8 of its id', () => {
-    expect(boundRegisterLabel('own', [], '0193abcd-1111-7000-8000-000000000000')).toBe('Register 0193abcd');
+    expect(boundRegisterLabel('own', [], '0193abcd-1111-7000-8000-000000000000', englishT)).toBe('Register 0193abcd');
   });
 });
 
 describe('pickRefusal', () => {
   it('refuses another register while this till holds a live session', () => {
-    expect(pickRefusal('b', 'a', true)).toBe('Close the register first');
-    expect(pickRefusal('a', 'a', true)).toBeNull();
-    expect(pickRefusal('b', 'a', false)).toBeNull();
-    expect(pickRefusal('b', 'a')).toBeNull();
+    expect(pickRefusal('b', 'a', englishT, true)).toBe('Close the register first');
+    expect(pickRefusal('a', 'a', englishT, true)).toBeNull();
+    expect(pickRefusal('b', 'a', englishT, false)).toBeNull();
+    expect(pickRefusal('b', 'a', englishT)).toBeNull();
     setTillHoldsSession(true);
-    expect(pickRefusal('b', 'a')).toBe('Close the register first');
+    expect(pickRefusal('b', 'a', englishT)).toBe('Close the register first');
     setTillHoldsSession(false);
   });
 });

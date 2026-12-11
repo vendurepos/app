@@ -3,6 +3,7 @@ import type { OrderHistoryRow, OrderStatus } from '@tallyui/components';
 import { getVendureOrder, type VendureOrder } from '@tallyui/connector-vendure';
 import { formatMoney } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import { isWalkIn } from './customer-list';
 import { orderHistoryNotice, orderStateLabel, type OrderHistoryNotice } from './order-history';
 import { paymentTenderName, storeDayOf } from './order-list';
@@ -23,7 +24,7 @@ export function orderCustomerName(order: Pick<VendureOrder, 'customer'>): string
 
 /** The order sheet's second header line, v2's "Today · 14:31 · …": day · time · cashier, then the register only when the store lists more than one. */
 export function orderHeaderMeta(order: Pick<VendureOrder, 'orderPlacedAt' | 'updatedAt' | 'customFields'>,
-  { timezone, now, registers, locale }: { timezone: string; now: Date; registers: readonly Pick<ListedRegister, 'id' | 'lastDeviceName'>[]; locale?: string }): string {
+  { timezone, now, registers, t, locale }: { timezone: string; now: Date; registers: readonly Pick<ListedRegister, 'id' | 'lastDeviceName'>[]; t: AppT; locale?: string }): string {
   const instant = order.customFields?.tallySaleAt ?? order.orderPlacedAt ?? order.updatedAt;
   const tz = timezone === 'device' ? undefined : timezone;
   const day = storeDayOf(instant, timezone), today = storeDayOf(now.toISOString(), timezone);
@@ -33,7 +34,7 @@ export function orderHeaderMeta(order: Pick<VendureOrder, 'orderPlacedAt' | 'upd
     : new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: tz }).format(new Date(instant));
   const parts = [label, new Date(instant).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', timeZone: tz }), order.customFields?.tallyCashierRef?.trim()].filter(Boolean);
   const id = order.customFields?.tallyRegisterId;
-  if (registers.length > 1 && id) parts.push(registerLabel(registers.find(register => register.id === id) ?? { id, lastDeviceName: null }));
+  if (registers.length > 1 && id) parts.push(registerLabel(registers.find(register => register.id === id) ?? { id, lastDeviceName: null }, t));
   return parts.join(' · ');
 }
 

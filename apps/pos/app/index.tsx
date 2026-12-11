@@ -312,7 +312,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     );
     return () => { live = false; };
   }, [session, boundRegisterId, sessionStatus, registerOutbox.state.pending]);
-  const place = headerPlace(listedRegisters, boundRegisterId);
+  const place = headerPlace(listedRegisters, boundRegisterId, t);
   const printZ = async () => {
     const closure = register.lastClosure;
     if (!closure) return;
