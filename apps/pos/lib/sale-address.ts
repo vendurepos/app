@@ -4,7 +4,7 @@ import type { CustomerAddress } from '@tallyui/core';
 import { UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type PosOrder, type useSale } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import type { AppT } from './app-strings';
-import { ADDRESS_PARTS, CUSTOMER_ADDRESS_REQUIRED_TEXT, readCountries, readCustomerAddresses } from './customer-edit';
+import { ADDRESS_PARTS, readCountries, readCustomerAddresses } from './customer-edit';
 import { defaultStore, sessionContext, sessionKey, type Session } from './session';
 import { adminRejected, canSendWithoutAddress } from './store-health';
 
@@ -14,7 +14,6 @@ export type TaxZone = { byAddress: boolean; countries: string[]; strategy?: 'def
 export const TAX_ZONE_KEY = 'vendurepos.tax_zone';
 /** Why Checkout is refused while the sale's address is outside the till's tax area. */
 export const addressZoneBlockText = (t: AppT): string => t('vendurepos.sale_address.zone_block');
-export const ADDRESS_PART_TOO_LONG_TEXT = 'An address line can be at most 255 characters. Shorten it to save.';
 const ADDRESS_PART_MAX = 255; // Plugin order.create v11 refuses a longer address value, after payment (invalid_payload).
 type Sale = ReturnType<typeof useSale>;
 type Requeue = (orderIds: string[]) => Promise<number>;
@@ -71,11 +70,16 @@ export function addressCopy(address: CustomerAddress | undefined): CustomerAddre
   return Object.keys(copy).length ? copy : undefined;
 }
 /** The editor's value as the sale's addresses ("Same as billing" is shipping undefined), or why the store would refuse it. */
-export function saleAddresses(value: AddressEditorValue): { billing?: CustomerAddress; shipping?: CustomerAddress } | { error: string } {
+export function saleAddresses(value: AddressEditorValue, t: AppT): { billing?: CustomerAddress; shipping?: CustomerAddress } | { error: string } {
+  const check = saleAddressCheck(value);
+  if (!('problem' in check)) return check;
+  return { error: check.problem === 'address_required' ? t('vendurepos.customer_edit.address_required') : t('vendurepos.sale_address.part_too_long') };
+}
+function saleAddressCheck(value: AddressEditorValue): { billing?: CustomerAddress; shipping?: CustomerAddress } | { problem: 'address_required' | 'part_too_long' } {
   const billing = addressCopy(value.billing), shipping = addressCopy(value.shipping);
   for (const address of [billing, shipping]) {
-    if (address && (!address.address1 || !address.country)) return { error: CUSTOMER_ADDRESS_REQUIRED_TEXT };
-    if (address && ADDRESS_PARTS.some(part => (address[part]?.length ?? 0) > ADDRESS_PART_MAX)) return { error: ADDRESS_PART_TOO_LONG_TEXT };
+    if (address && (!address.address1 || !address.country)) return { problem: 'address_required' as const };
+    if (address && ADDRESS_PARTS.some(part => (address[part]?.length ?? 0) > ADDRESS_PART_MAX)) return { problem: 'part_too_long' as const };
   }
   return { billing, shipping };
 }
@@ -106,8 +110,8 @@ export function useSaleAddressPrefill(sale: Sale, session: Session, taxZone: Tax
     void readCustomerAddresses(sessionContext(session), customerId!).then(read => {
       const now = saleRef.current;
       if (!read || !lateReadApplies({ settled: prefillSettled, key: key!, now, orderId, customerId: customerId! })) return;
-      const addresses = saleAddresses(read);
-      if (!('error' in addresses) && (addresses.billing || addresses.shipping)) now.setAddresses(addresses.billing, addresses.shipping);
+      const addresses = saleAddressCheck(read);
+      if (!('problem' in addresses) && (addresses.billing || addresses.shipping)) now.setAddresses(addresses.billing, addresses.shipping);
     }, () => {});
   }, [orderId, customerId, cart, pinned, orderCreate, taxZone, session]);
   return { settle: () => { const now = saleRef.current.order; if (now.customer?.id) prefillSettled.add(`${now.id}|${now.customer.id}`); } };

@@ -3,7 +3,7 @@ import { Pressable, ScrollView, TextInput } from 'react-native';
 import { Button, CustomerForm, CustomerOrderHistory, Dialog, DialogContent, DialogHeader, DialogTitle, HStack, Text, VStack } from '@tallyui/components';
 import type { AddressEditorValue, OrderHistoryRow } from '@tallyui/components';
 import { formatMoney, type Customer } from '@tallyui/core';
-import { addressEditorValue, addressPatch, CUSTOMER_ADDRESS_VENDURE_TEXT, CUSTOMER_OFFLINE_TEXT, customerFormValues, customerPatch, saveCustomer, useCustomerAddresses } from './customer-edit';
+import { addressEditorValue, addressPatch, customerFormValues, customerPatch, saveCustomer, useCustomerAddresses } from './customer-edit';
 import { customerGroupsText, type CustomerRow } from './customer-list';
 import { customerAccountText, useCustomerAccount } from './customer-account';
 import { useCustomerFields } from './customer-fields';
@@ -51,7 +51,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const removable = saved ? removableAddresses(saved) : [];
   const [addressValue, setAddressValue] = useState<AddressEditorValue>({});
   useEffect(() => { setAddressValue(source.stored ? addressEditorValue(source.stored) : {}); }, [source.stored]);
-  const addressChange = source.stored ? addressPatch(source.stored, addressValue) : {};
+  const addressChange = source.stored ? addressPatch(source.stored, addressValue, t) : {};
   const changeAddresses = (next: AddressEditorValue) => {
     // TallyUI's billing-row or shipping-only-row Remove on a saved default opens our confirm instead of an edit Save refuses; an edit during a remove is ignored.
     const action = addressEditorChange(canRemoveAddress ? removable : [], addressValue, next, removing);
@@ -95,7 +95,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
     const request = ++counter.current;
     setSaving(true);
     try {
-      const result = await saveCustomer(sessionContext(session), row, values, source.stored ? { stored: source.stored, edited: addressValue } : undefined);
+      const result = await saveCustomer(sessionContext(session), row, values, t, source.stored ? { stored: source.stored, edited: addressValue } : undefined);
       if (request !== counter.current) return;
       if ('customer' in result) onSaved(result.customer);
       else setError(result.error);
@@ -111,7 +111,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
       <ScrollView testID="customer-sheet-body" className="flex-1" contentContainerClassName="gap-4">
       <CustomerForm values={values} onChangeField={(field, value) => { setValues(current => ({ ...current, [field]: value })); setError(null); }} showAddress={false}
         addresses={source.stored ? addressValue : undefined} onChangeAddresses={changeAddresses} countries={source.countries} />
-      {source.inVendure && <Text testID="customer-sheet-address-vendure" className="px-4 text-sm text-muted-foreground">{CUSTOMER_ADDRESS_VENDURE_TEXT}</Text>}
+      {source.inVendure && <Text testID="customer-sheet-address-vendure" className="px-4 text-sm text-muted-foreground">{t('vendurepos.customer_sheet.address_vendure')}</Text>}
       {row !== null && canRemoveAddress && removable.length > 0 && <VStack testID="customer-sheet-saved-addresses" className="gap-1 px-4">
         {removable.map(a => <VStack key={a.id} className="gap-1">
           <HStack testID={`customer-sheet-address-${a.id}`} className="items-center justify-between">
@@ -169,11 +169,11 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
           {[order.reference, new Date(order.placedAt).toLocaleDateString(undefined, { dateStyle: 'medium' }), order.stateLabel,
             formatMoney({ amount: order.totalMinor, currency: order.currency })].map((text, index) => <Text key={index} className="text-sm">{text}</Text>)}
         </HStack></Pressable>} />}
-      {!online && <Text testID="customer-sheet-offline">{CUSTOMER_OFFLINE_TEXT}</Text>}
+      {!online && <Text testID="customer-sheet-offline">{t('vendurepos.customer_edit.offline')}</Text>}
       </ScrollView>
       {error && <Text testID="customer-sheet-error" accessibilityRole="alert" className="text-sm text-destructive">{error}</Text>}
       <HStack space="sm" className="mt-auto justify-between">
-        <Button testID="customer-sheet-save" disabled={saving || removing || !online || confirming !== null || (row !== null && Object.keys(customerPatch(row, values)).length + Object.keys(addressChange).length === 0)} onPress={save}>
+        <Button testID="customer-sheet-save" disabled={saving || removing || !online || confirming !== null || (row !== null && Object.keys(customerPatch(row, values, t)).length + Object.keys(addressChange).length === 0)} onPress={save}>
           <Text>{t('vendurepos.customer_sheet.save')}</Text>
         </Button>
         <Button testID="customer-sheet-close" variant="outline" disabled={saving || removing} onPress={close}><Text>{t('vendurepos.customer_sheet.close')}</Text></Button>

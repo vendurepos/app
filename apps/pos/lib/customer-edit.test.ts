@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { CustomerServiceError, type SyncContext } from '@tallyui/core';
+import { ConnectorUnauthorizedError, CustomerServiceError, type SyncContext } from '@tallyui/core';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 import type { CustomerRow } from './customer-list';
 import type { updateVendureCustomer } from '@tallyui/connector-vendure';
-import { ADDRESS_FIELDS_QUERY, addressEditorAllowed, addressEditorValue, addressPatch, CUSTOMER_ADDRESS_REMOVE_TEXT, CUSTOMER_ADDRESS_REQUIRED_TEXT, CUSTOMER_ADDRESS_STALE_TEXT,
-  readAddressCustomFields, CUSTOMER_EMAIL_REQUIRED_TEXT, CUSTOMER_OFFLINE_TEXT, CUSTOMER_SAVE_FORBIDDEN_TEXT,
+import { ADDRESS_FIELDS_QUERY, addressEditorAllowed, addressEditorValue, addressPatch, readAddressCustomFields,
   customerAccess, customerFormValues, customerInput, customerPatch, customerSaveError, readCustomerAddresses, saveCustomer } from './customer-edit';
 
 const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
@@ -20,24 +21,35 @@ it('prefills only the form fields, with no address and an empty null phone', () 
   expect(customerFormValues(null)).toEqual({ firstName: '', lastName: '', email: '', phone: '', address: '' });
 });
 it('patches only changed, trimmed fields, including clearing a phone', () => {
-  expect(customerPatch(row, { ...values, firstName: ' Ada ', lastName: ' King ', phone: ' ' })).toEqual({ lastName: 'King' });
-  expect(customerPatch(row, values)).toEqual({});
-  expect(customerPatch({ ...row, phone: '123' }, values)).toEqual({ phone: '' });
-  expect(customerPatch(row, { ...values, firstName: ' ', email: ' new@example.com ', phone: ' 456 ' }))
+  expect(customerPatch(row, { ...values, firstName: ' Ada ', lastName: ' King ', phone: ' ' }, englishT)).toEqual({ lastName: 'King' });
+  expect(customerPatch(row, values, englishT)).toEqual({});
+  expect(customerPatch({ ...row, phone: '123' }, values, englishT)).toEqual({ phone: '' });
+  expect(customerPatch(row, { ...values, firstName: ' ', email: ' new@example.com ', phone: ' 456 ' }, englishT))
     .toEqual({ firstName: '', email: 'new@example.com', phone: '456' });
-  expect(customerPatch(row, { ...values, email: ' ' })).toEqual({ error: CUSTOMER_EMAIL_REQUIRED_TEXT });
+  expect(customerPatch(row, { ...values, email: ' ' }, englishT)).toEqual({ error: "Enter the customer's email address." });
 });
 it('trims create fields, omits an empty phone and requires email', () => {
-  expect(customerInput({ firstName: ' Ada ', lastName: ' Lovelace ', email: ' ada@example.com ', phone: ' ', address: ' ignored ' }))
+  expect(customerInput({ firstName: ' Ada ', lastName: ' Lovelace ', email: ' ada@example.com ', phone: ' ', address: ' ignored ' }, englishT))
     .toEqual({ firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com' });
-  expect(customerInput({ ...values, firstName: ' ', lastName: ' ', phone: ' 123 ' }))
+  expect(customerInput({ ...values, firstName: ' ', lastName: ' ', phone: ' 123 ' }, englishT))
     .toEqual({ firstName: '', lastName: '', email: row.email, phone: '123' });
-  expect(customerInput({ ...values, email: ' ' })).toEqual({ error: CUSTOMER_EMAIL_REQUIRED_TEXT });
+  expect(customerInput({ ...values, email: ' ' }, englishT)).toEqual({ error: "Enter the customer's email address." });
+});
+it('reads its lines from the catalogue', () => {
+  const keyT = ((key: string) => key) as AppT;
+  expect(customerInput({ ...values, email: ' ' }, keyT)).toEqual({ error: 'vendurepos.customer_edit.email_required' });
+  expect(customerSaveError(new CustomerServiceError('network', 'x'), keyT)).toBe('vendurepos.customer_edit.offline');
+  expect(customerSaveError(new CustomerServiceError('server', 'x'), keyT)).toBe('vendurepos.customer_edit.save_failed_detail');
+  expect(customerSaveError(new Error('x'), keyT)).toBe('vendurepos.customer_edit.save_failed_retry');
+  expect(customerSaveError(new ConnectorUnauthorizedError('x', 403), keyT)).toBe('vendurepos.customer_edit.save_forbidden');
+  const shared = { billing: { address1: '12 Engine Row', city: 'London', country: 'GB' }, shipping: { address1: '12 Engine Row', city: 'London', country: 'GB' } };
+  expect(addressPatch(shared, { billing: undefined }, keyT)).toEqual({ error: 'vendurepos.customer_edit.address_remove' });
+  expect(addressPatch(shared, { billing: { city: 'Leeds' } }, keyT)).toEqual({ error: 'vendurepos.customer_edit.address_required' });
 });
 it('creates once with trimmed variables and returns the store customer', async () => {
   const fetchStub = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ data: { createCustomer: raw } })));
   vi.stubGlobal('fetch', fetchStub);
-  await expect(saveCustomer(context, null, { ...values, firstName: ' ada ', lastName: ' Lovelace ', email: ' ada@example.com ', phone: ' ' }))
+  await expect(saveCustomer(context, null, { ...values, firstName: ' ada ', lastName: ' Lovelace ', email: ' ada@example.com ', phone: ' ' }, englishT))
     .resolves.toEqual({ customer: { id: row.id, name: 'Ada Lovelace', firstName: 'Ada', lastName: 'Lovelace', email: row.email } });
   expect(fetchStub).toHaveBeenCalledTimes(1);
   const request = JSON.parse(fetchStub.mock.calls[0][1]!.body as string);
@@ -46,14 +58,14 @@ it('creates once with trimmed variables and returns the store customer', async (
 });
 it('returns the store reason when create is refused', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: { createCustomer: conflict } }))));
-  await expect(saveCustomer(context, null, values)).resolves.toEqual({ error: conflict.message });
+  await expect(saveCustomer(context, null, values, englishT)).resolves.toEqual({ error: conflict.message });
 });
 it('edits only the changed field, without any address mutation', async () => {
   const fetchStub = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { updateCustomer: { ...raw, lastName: 'King' } } })));
   vi.stubGlobal('fetch', fetchStub);
-  await expect(saveCustomer(context, row, { ...values, lastName: ' King ' })).resolves.toMatchObject({ customer: { lastName: 'King' } });
+  await expect(saveCustomer(context, row, { ...values, lastName: ' King ' }, englishT)).resolves.toMatchObject({ customer: { lastName: 'King' } });
   expect(fetchStub).toHaveBeenCalledTimes(2);
   const requests = fetchStub.mock.calls.map(call => JSON.parse(call[1]!.body as string));
   expect(requests[0].query).toContain('query Addresses');
@@ -66,31 +78,31 @@ it('returns the store reason when edit is refused', async () => {
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { updateCustomer: conflict } }))));
-  await expect(saveCustomer(context, row, { ...values, email: 'taken@example.com' })).resolves.toEqual({ error: conflict.message });
+  await expect(saveCustomer(context, row, { ...values, email: 'taken@example.com' }, englishT)).resolves.toEqual({ error: conflict.message });
 });
-it.each([[403, CUSTOMER_SAVE_FORBIDDEN_TEXT], [401, SESSION_ENDED_TEXT]] as const)('maps HTTP %s on save', async (status, error) => {
+it.each([[403, "This till's role can't add or change the store's customers. Ask the store's admin to add the Create customer and Update customer permissions."], [401, SESSION_ENDED_TEXT]] as const)('maps HTTP %s on save', async (status, error) => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status })));
-  await expect(saveCustomer(context, null, values)).resolves.toEqual({ error });
+  await expect(saveCustomer(context, null, values, englishT)).resolves.toEqual({ error });
 });
 it('maps a rejected fetch to the offline words', async () => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
-  await expect(saveCustomer(context, null, values)).resolves.toEqual({ error: CUSTOMER_OFFLINE_TEXT });
+  await expect(saveCustomer(context, null, values, englishT)).resolves.toEqual({ error: 'The till is offline. Customers are saved straight to the store, so connect to add or change one.' });
 });
 it('shows the GraphQL reason without the connector prefix', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ errors: [{ message: 'boom' }] }))));
-  await expect(saveCustomer(context, null, values)).resolves.toEqual({ error: "The store didn't save this customer: boom." });
+  await expect(saveCustomer(context, null, values, englishT)).resolves.toEqual({ error: "The store didn't save this customer: boom." });
 });
 it('maps API errors and unknown errors, and preserves arbitrary store refusals', () => {
-  expect(customerSaveError(new CustomerServiceError('server', 'Vendure API error: 500'))).toBe("The store didn't save this customer: 500.");
-  expect(customerSaveError(new CustomerServiceError('invalid', 'A different store reason'))).toBe('A different store reason');
-  expect(customerSaveError(new Error('unknown'))).toBe("The store didn't save this customer. Try again.");
+  expect(customerSaveError(new CustomerServiceError('server', 'Vendure API error: 500'), englishT)).toBe("The store didn't save this customer: 500.");
+  expect(customerSaveError(new CustomerServiceError('invalid', 'A different store reason'), englishT)).toBe('A different store reason');
+  expect(customerSaveError(new Error('unknown'), englishT)).toBe("The store didn't save this customer. Try again.");
 });
 it('makes no request for an empty edit patch or missing email', async () => {
   const fetchStub = vi.fn();
   vi.stubGlobal('fetch', fetchStub);
-  await expect(saveCustomer(context, row, values)).resolves.toEqual({ error: 'Nothing to save.' });
+  await expect(saveCustomer(context, row, values, englishT)).resolves.toEqual({ error: 'Nothing to save.' });
   for (const target of [row, null]) {
-    await expect(saveCustomer(context, target, { ...values, email: ' ' })).resolves.toEqual({ error: CUSTOMER_EMAIL_REQUIRED_TEXT });
+    await expect(saveCustomer(context, target, { ...values, email: ' ' }, englishT)).resolves.toEqual({ error: "Enter the customer's email address." });
   }
   expect(fetchStub).not.toHaveBeenCalled();
 });
@@ -159,10 +171,10 @@ it('round trip: editing only the billing city writes billing whole with only the
   const stored = (await readCustomerAddresses(context, row.id))!;
   const edited = addressEditorValue(stored);
   expect(edited.shipping).toEqual(stored.shipping);
-  const patch: PatchInput | { error: string } = addressPatch(stored, { ...edited, billing: { ...edited.billing, city: 'Cambridge' } });
+  const patch: PatchInput | { error: string } = addressPatch(stored, { ...edited, billing: { ...edited.billing, city: 'Cambridge' } }, englishT);
   expect(patch).toEqual({ billing: { ...stored.billing, city: 'Cambridge' } });
   expect('shipping' in patch).toBe(false);
-  await expect(saveCustomer(context, row, values, { stored, edited: { ...edited, billing: { ...edited.billing, city: 'Cambridge' } } }))
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited: { ...edited, billing: { ...edited.billing, city: 'Cambridge' } } }))
     .resolves.toMatchObject({ customer: { id: row.id } });
   const { id, defaultBillingAddress: _b, defaultShippingAddress: _s, country, ...rest } = billingRaw;
   expect(writes(requests())).toEqual([{ query: expect.stringContaining('updateCustomerAddress'),
@@ -171,33 +183,49 @@ it('round trip: editing only the billing city writes billing whole with only the
 it('sends a cleared field as cleared and keeps every other field', () => {
   const stored = { billing: { firstName: 'Ada Lovelace', address1: '12 Engine Row', address2: 'Flat 2', city: 'London', country: 'GB' } };
   const { address2: _cleared, ...billing } = stored.billing;
-  expect(addressPatch(stored, { billing })).toEqual({ billing: { ...stored.billing, address2: '' } });
+  expect(addressPatch(stored, { billing }, englishT)).toEqual({ billing: { ...stored.billing, address2: '' } });
 });
 it('gives a customer with no address a billing address only, and an untouched or empty one none', async () => {
   const billing = { address1: '5 Mill Lane', city: 'Leeds', country: 'GB', email: 'not-stored@example.com' };
-  expect(addressPatch({}, { billing })).toEqual({ billing: { address1: '5 Mill Lane', city: 'Leeds', country: 'GB' } });
-  expect(addressPatch({}, { billing: {} })).toEqual({});
+  expect(addressPatch({}, { billing }, englishT)).toEqual({ billing: { address1: '5 Mill Lane', city: 'Leeds', country: 'GB' } });
+  expect(addressPatch({}, { billing: {} }, englishT)).toEqual({});
   const requests = storeStub([]);
-  await expect(saveCustomer(context, null, values, { stored: {}, edited: { billing } })).resolves.toMatchObject({ customer: { id: row.id } });
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited: { billing } })).resolves.toMatchObject({ customer: { id: row.id } });
   const [create, address, ...more] = writes(requests());
   expect(create.query).toContain('createCustomer(');
   expect(address.variables).toEqual({ customerId: row.id, input: { fullName: '', company: '', streetLine1: '5 Mill Lane', streetLine2: '', city: 'Leeds',
     province: '', postalCode: '', countryCode: 'GB', phoneNumber: '', defaultBillingAddress: true } });
   expect(more).toEqual([]);
 });
+it('a customer created with an address whose write then fails reports the create and the reason', async () => {
+  const stub = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockRejectedValue(new TypeError('Failed to fetch'));
+  vi.stubGlobal('fetch', stub);
+  const billing = { address1: '5 Mill Lane', city: 'Leeds', country: 'GB' };
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited: { billing } })).resolves.toEqual({
+    error: 'The customer was added without the address. Edit the customer to add it. The till is offline. Customers are saved straight to the store, so connect to add or change one.' });
+  expect(JSON.parse(stub.mock.calls[0][1]!.body as string).query).toContain('createCustomer(');
+  stub.mockReset()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockRejectedValue(new TypeError('Failed to fetch'));
+  const keyT = ((key: string) => key) as AppT;
+  await expect(saveCustomer(context, null, values, keyT, { stored: {}, edited: { billing } })).resolves.toEqual({
+    error: 'vendurepos.customer_edit.address_after_create vendurepos.customer_edit.offline' });
+});
 it('follows billing for a shipping address shown as Same as billing, and refuses an incomplete or removed address before any request', async () => {
   const shared = { billing: { address1: '12 Engine Row', city: 'London', country: 'GB' }, shipping: { address1: '12 Engine Row', city: 'London', country: 'GB' } };
   const edited = addressEditorValue(shared);
   expect(edited).toEqual({ billing: shared.billing, shipping: undefined });
   const billing = { ...shared.billing, city: 'Cambridge' };
-  expect(addressPatch(shared, { ...edited, billing })).toEqual({ billing, shipping: billing });
+  expect(addressPatch(shared, { ...edited, billing }, englishT)).toEqual({ billing, shipping: billing });
   const fetchStub = vi.fn();
   vi.stubGlobal('fetch', fetchStub);
   for (const target of [row, null]) {
-    await expect(saveCustomer(context, target, values, { stored: target ? shared : {}, edited: { billing: { city: 'Leeds' } } }))
-      .resolves.toEqual({ error: CUSTOMER_ADDRESS_REQUIRED_TEXT });
+    await expect(saveCustomer(context, target, values, englishT, { stored: target ? shared : {}, edited: { billing: { city: 'Leeds' } } }))
+      .resolves.toEqual({ error: 'An address needs its first address line and its country.' });
   }
-  await expect(saveCustomer(context, row, values, { stored: shared, edited: { billing: undefined } })).resolves.toEqual({ error: CUSTOMER_ADDRESS_REMOVE_TEXT });
+  await expect(saveCustomer(context, row, values, englishT, { stored: shared, edited: { billing: undefined } })).resolves.toEqual({ error: "The till can't remove a saved address. Change it, or remove it in Vendure." });
   expect(fetchStub).not.toHaveBeenCalled();
 });
 
@@ -222,16 +250,16 @@ it('re-reads the addresses before an address write, and writes nothing when they
   const requests = storeStub(live);
   const stored = (await readCustomerAddresses(context, row.id))!;
   const edited = { ...addressEditorValue(stored), billing: { ...stored.billing, city: 'Cambridge' } };
-  await expect(saveCustomer(context, row, values, { stored, edited })).resolves.toMatchObject({ customer: { id: row.id } });
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited })).resolves.toMatchObject({ customer: { id: row.id } });
   expect(requests().filter(request => /^\s*query List\b/.test(request.query))).toHaveLength(2);
   expect(writes(requests())).toHaveLength(1);
   live[0] = { ...billingRaw, city: 'Oxford' };
   const before = requests().length;
-  await expect(saveCustomer(context, row, { ...values, lastName: 'King' }, { stored, edited })).resolves.toEqual({ error: CUSTOMER_ADDRESS_STALE_TEXT });
+  await expect(saveCustomer(context, row, { ...values, lastName: 'King' }, englishT, { stored, edited })).resolves.toEqual({ error: "This customer's addresses changed in Vendure. Close the sheet and open it again." });
   expect(writes(requests().slice(before))).toEqual([]);
   const failing = vi.fn().mockResolvedValue(new Response('', { status: 500 }));
   vi.stubGlobal('fetch', failing);
-  await expect(saveCustomer(context, row, values, { stored, edited })).resolves.toEqual({ error: CUSTOMER_ADDRESS_STALE_TEXT });
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited })).resolves.toEqual({ error: "This customer's addresses changed in Vendure. Close the sheet and open it again." });
   expect(failing).toHaveBeenCalledTimes(1);
 });
 const inputOf = (address: typeof billingRaw) => {
@@ -242,7 +270,7 @@ it('round trip: a shipping-only edit writes shipping whole and never sends billi
   const requests = storeStub([billingRaw, shippingRaw]);
   const stored = (await readCustomerAddresses(context, row.id))!;
   const edited = addressEditorValue(stored);
-  await expect(saveCustomer(context, row, values, { stored, edited: { ...edited, shipping: { ...edited.shipping, city: 'Bath' } } }))
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited: { ...edited, shipping: { ...edited.shipping, city: 'Bath' } } }))
     .resolves.toMatchObject({ customer: { id: row.id } });
   expect(writes(requests())).toEqual([{ query: expect.stringContaining('updateCustomerAddress'),
     variables: { input: { id: shippingRaw.id, ...inputOf(shippingRaw), city: 'Bath' } } }]);
@@ -253,7 +281,7 @@ it('round trip: one shared address with billing edited and shipping Same as bill
   const stored = (await readCustomerAddresses(context, row.id))!;
   const edited = addressEditorValue(stored);
   expect(edited.shipping).toBeUndefined();
-  await expect(saveCustomer(context, row, values, { stored, edited: { ...edited, billing: { ...edited.billing, city: 'Cambridge' } } }))
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited: { ...edited, billing: { ...edited.billing, city: 'Cambridge' } } }))
     .resolves.toMatchObject({ customer: { id: row.id } });
   const inputs = { ...inputOf(sharedRaw), city: 'Cambridge' };
   // connector-vendure: billing moves to a new address, the shared one loses its billing flag, then takes the shipping write.
@@ -267,7 +295,7 @@ it('round trip: a cleared field goes through the connector as cleared, the rest 
   const requests = storeStub([billingRaw, shippingRaw]);
   const stored = (await readCustomerAddresses(context, row.id))!;
   const edited = addressEditorValue(stored);
-  await expect(saveCustomer(context, row, values, { stored, edited: { ...edited, billing: { ...edited.billing, address2: '' } } }))
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited: { ...edited, billing: { ...edited.billing, address2: '' } } }))
     .resolves.toMatchObject({ customer: { id: row.id } });
   expect(writes(requests())).toEqual([{ query: expect.stringContaining('updateCustomerAddress'),
     variables: { input: { id: billingRaw.id, ...inputOf(billingRaw), streetLine2: '' } } }]);

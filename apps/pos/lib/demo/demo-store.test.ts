@@ -790,7 +790,7 @@ it('reads and writes customer addresses through the app and real connector: a bi
   if (!('customers' in page)) throw new Error('customers not listed');
   const row = page.customers[0]!;
   const billing = { ...stored.billing, city: 'Manchester' };
-  await expect(saveCustomer(context, row, { firstName: 'Alan', lastName: 'Turing', email: row.email, phone: '', address: '' },
+  await expect(saveCustomer(context, row, { firstName: 'Alan', lastName: 'Turing', email: row.email, phone: '', address: '' }, englishT,
     { stored, edited: { ...addressEditorValue(stored), billing } })).resolves.toMatchObject({ customer: { id: 'c3' } });
   installed.uninstall();
   installed = installDemoStore(DEMO_STORE_ORIGIN, { storage });
