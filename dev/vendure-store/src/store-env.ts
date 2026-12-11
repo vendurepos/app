@@ -40,3 +40,14 @@ export function readStoreEnv(env: Record<string, string | undefined>): StoreEnv 
   }
   return store;
 }
+
+export function readTesterEnv(env: NodeJS.ProcessEnv, superadminUsername: string): { username: string; password: string } {
+  const username = env.VENDURE_DEMO_TESTER_USERNAME?.trim();
+  const password = env.VENDURE_DEMO_TESTER_PASSWORD?.trim();
+  if (!username) throw new Error('VENDURE_DEMO_TESTER_USERNAME must be set');
+  if (username === superadminUsername || username === 'superadmin') throw new Error('VENDURE_DEMO_TESTER_USERNAME must not be the superadmin');
+  if (!password) throw new Error('VENDURE_DEMO_TESTER_PASSWORD must be set');
+  if (password.length < 12) throw new Error('VENDURE_DEMO_TESTER_PASSWORD must be at least 12 characters');
+  if (password === username) throw new Error('VENDURE_DEMO_TESTER_PASSWORD must not equal the username');
+  return { username, password };
+}

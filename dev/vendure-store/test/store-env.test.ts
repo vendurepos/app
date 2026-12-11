@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEV_DEFAULTS, readStoreEnv } from '../src/store-env';
+import { DEV_DEFAULTS, readStoreEnv, readTesterEnv } from '../src/store-env';
 
 describe('readStoreEnv', () => {
   it('keeps the existing local store settings when nothing is set', () => {
@@ -78,5 +78,26 @@ describe('readStoreEnv', () => {
 
   it.each(['localhost', '::1'])('allows dev settings on %s', host => {
     expect(() => readStoreEnv({ VENDURE_HOST: host })).not.toThrow();
+  });
+});
+
+describe('readTesterEnv', () => {
+  const env = { VENDURE_DEMO_TESTER_USERNAME: ' tester@example.invalid ', VENDURE_DEMO_TESTER_PASSWORD: ' 123456789012 ' };
+
+  it('returns trimmed credentials', () => {
+    expect(readTesterEnv(env, 'demo-admin')).toEqual({ username: 'tester@example.invalid', password: '123456789012' });
+  });
+
+  it.each([
+    ['VENDURE_DEMO_TESTER_USERNAME', undefined], ['VENDURE_DEMO_TESTER_USERNAME', '  '],
+    ['VENDURE_DEMO_TESTER_USERNAME', ' demo-admin '], ['VENDURE_DEMO_TESTER_USERNAME', 'superadmin'],
+    ['VENDURE_DEMO_TESTER_PASSWORD', undefined], ['VENDURE_DEMO_TESTER_PASSWORD', '\t'],
+    ['VENDURE_DEMO_TESTER_PASSWORD', ' 12345678901 '], ['VENDURE_DEMO_TESTER_PASSWORD', 'tester@example.invalid'],
+  ] as const)('rejects invalid %s (case %#)', (variable, value) => {
+    expect(() => readTesterEnv({ ...env, [variable]: value }, 'demo-admin')).toThrow(variable);
+  });
+
+  it('names the username first when both are missing', () => {
+    expect(() => readTesterEnv({}, 'demo-admin')).toThrow('VENDURE_DEMO_TESTER_USERNAME');
   });
 });

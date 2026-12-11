@@ -1,0 +1,88 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const allowed = 'postgres\nvendurepos_demo\nvendurepos_demo_golden';
+const listing = 'select datname from pg_database where not datistemplate';
+const drop = 'DROP DATABASE vendurepos_demo WITH (FORCE)';
+const restore = 'CREATE DATABASE vendurepos_demo TEMPLATE vendurepos_demo_golden';
+
+function runReset(overrides: Record<string, string> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'demo-reset-'));
+  try {
+    const log = join(dir, 'psql.log');
+    writeFileSync(log, '');
+    writeFileSync(join(dir, 'psql'), `#!/bin/sh
+printf '%s\\n' "$*" >> "$STUB_LOG"
+case "$*" in *pg_database*) printf '%s\\n' "$STUB_DATABASES" ;; esac
+`, { mode: 0o755 });
+    writeFileSync(join(dir, 'pg_isready'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const { status, stderr } = spawnSync('bash', ['deploy/demo-backend/reset.sh'], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${dir}:${process.env.PATH}`, STUB_LOG: log, STUB_DATABASES: allowed,
+        VENDURE_DB_NAME: 'vendurepos_demo', VENDURE_DB_HOST: 'vpdemo-postgres', VENDURE_DB_PORT: '5432',
+        VENDURE_DB_USERNAME: 'vendure', VENDURE_DB_PASSWORD: 'stub', DEMO_RESET_NO_RESTART: '1', ...overrides,
+      },
+    });
+    const calls = readFileSync(log, 'utf8').trimEnd().split('\n').filter(Boolean);
+    return { status, stderr, calls };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe('hosted demo reset', () => {
+  it('refuses the wrong database before connecting', () => {
+    const result = runReset({ VENDURE_DB_NAME: 'vendure' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('VENDURE_DB_NAME');
+    expect(result.calls).toEqual([]);
+  });
+
+  it('refuses the wrong host before connecting', () => {
+    const result = runReset({ VENDURE_DB_HOST: 'wcpos-postgres' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('VENDURE_DB_HOST');
+    expect(result.calls).toEqual([]);
+  });
+
+  it('lists but never changes a server holding a foreign database', () => {
+    const result = runReset({ STUB_DATABASES: `${allowed}\nwcpos` });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('vpdemo-postgres holds wcpos; this is not the demo server');
+    expect(result.calls).toEqual([expect.stringContaining(listing)]);
+    expect(result.calls[0]).not.toMatch(/DROP|CREATE/i);
+  });
+
+  it('refuses to drop the demo without its golden copy', () => {
+    const result = runReset({ STUB_DATABASES: 'postgres\nvendurepos_demo' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('no golden copy');
+    expect(result.calls).toEqual([expect.stringContaining(listing)]);
+    expect(result.calls[0]).not.toMatch(/DROP/i);
+  });
+
+  it('only drops the demo and restores from its golden copy', () => {
+    const result = runReset();
+    expect(result.status).toBe(0);
+    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, drop, restore]);
+    for (const call of result.calls) expect(call.match(/(?:^| )-d (\S+)/g)).toEqual([' -d postgres']);
+  });
+
+  it('ignores inherited PGDATABASE when dropping and restoring', () => {
+    const result = runReset({ PGDATABASE: 'wcpos' });
+    expect(result.status).toBe(0);
+    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, drop, restore]);
+    expect(result.calls.join('\n')).not.toContain('wcpos');
+  });
+
+  it('refuses DATABASE_URL before connecting', () => {
+    const result = runReset({ DATABASE_URL: 'postgres://u:p@wcpos-postgres/wcpos' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('reset: DATABASE_URL is set; this script reads only VENDURE_DB_*');
+    expect(result.calls).toEqual([]);
+  });
+});
