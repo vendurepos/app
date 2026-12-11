@@ -197,6 +197,22 @@ it('gives a customer with no address a billing address only, and an untouched or
     province: '', postalCode: '', countryCode: 'GB', phoneNumber: '', defaultBillingAddress: true } });
   expect(more).toEqual([]);
 });
+it('a customer created with an address whose write then fails reports the create and the reason', async () => {
+  const stub = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockRejectedValue(new TypeError('Failed to fetch'));
+  vi.stubGlobal('fetch', stub);
+  const billing = { address1: '5 Mill Lane', city: 'Leeds', country: 'GB' };
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited: { billing } })).resolves.toEqual({
+    error: 'The customer was added without the address. Edit the customer to add it. The till is offline. Customers are saved straight to the store, so connect to add or change one.' });
+  expect(JSON.parse(stub.mock.calls[0][1]!.body as string).query).toContain('createCustomer(');
+  stub.mockReset()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockRejectedValue(new TypeError('Failed to fetch'));
+  const keyT = ((key: string) => key) as AppT;
+  await expect(saveCustomer(context, null, values, keyT, { stored: {}, edited: { billing } })).resolves.toEqual({
+    error: 'vendurepos.customer_edit.address_after_create vendurepos.customer_edit.offline' });
+});
 it('follows billing for a shipping address shown as Same as billing, and refuses an incomplete or removed address before any request', async () => {
   const shared = { billing: { address1: '12 Engine Row', city: 'London', country: 'GB' }, shipping: { address1: '12 Engine Row', city: 'London', country: 'GB' } };
   const edited = addressEditorValue(shared);
