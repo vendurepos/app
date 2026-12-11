@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX } from 'react';
 import { Platform, View } from 'react-native';
 import { Label, Text } from '@tallyui/components';
+import type { AppT } from './app-strings';
 import { useWedgeScanner } from './use-wedge-scanner';
 import { useAppT } from './use-app-t';
 
@@ -8,9 +9,11 @@ import { useAppT } from './use-app-t';
  * One keydown as the test area logs it: the key, then the gap since the key before. The gap is what the scanner's 24 ms
  * rule (WEDGE_KEY_GAP_MS) measures: a scan's keys all come in under it. The first key has no gap, so only its label shows.
  */
-export function describeKey(key: string, gapMs: number): string {
-  const label = key === 'Enter' ? 'Enter' : key === ' ' ? 'Space' : `"${key}"`;
-  return Number.isFinite(gapMs) ? `${label} · ${Math.round(gapMs)} ms` : label;
+export function describeKey(key: string, gapMs: number, t: AppT): string {
+  // DOM key values with a name of their own; any other key shows as itself in quotes.
+  const named: Record<string, string> = { Enter: t('vendurepos.settings_scanner_test.key_enter'), ' ': t('vendurepos.settings_scanner_test.key_space') };
+  const label = Object.hasOwn(named, key) ? named[key] : t('vendurepos.settings_scanner_test.key_char', { char: key });
+  return Number.isFinite(gapMs) ? t('vendurepos.settings_scanner_test.key_gap', { label, ms: String(Math.round(gapMs)) }) : label;
 }
 
 /**
@@ -19,7 +22,7 @@ export function describeKey(key: string, gapMs: number): string {
  */
 export function ScannerTestArea(): JSX.Element | null {
   const t = useAppT();
-  const [lastKey, setLastKey] = useState<string | null>(null);
+  const [lastKey, setLastKey] = useState<{ key: string; gapMs: number } | null>(null);
   const [code, setCode] = useState<string | null>(null);
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -29,7 +32,7 @@ export function ScannerTestArea(): JSX.Element | null {
       // Keys typed into a field (the prefix, say) are the typist's, as the detector takes them.
       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) return;
       if (event.key === 'Shift') return;
-      setLastKey(describeKey(event.key, event.timeStamp - lastAt));
+      setLastKey({ key: event.key, gapMs: event.timeStamp - lastAt });
       lastAt = event.timeStamp;
     }
     document.addEventListener('keydown', onKeyDown, true);
@@ -45,7 +48,7 @@ export function ScannerTestArea(): JSX.Element | null {
     <Text className="text-sm text-muted-foreground">{t('vendurepos.settings_scanner_test.help')}</Text>
     <Label>{t('vendurepos.settings_scanner_test.last_key')}</Label>
     <View className="rounded-md border border-border bg-muted px-3 py-2">
-      <Text testID="scanner-test-key">{lastKey ?? t('vendurepos.settings_scanner_test.none_yet')}</Text>
+      <Text testID="scanner-test-key">{lastKey ? describeKey(lastKey.key, lastKey.gapMs, t) : t('vendurepos.settings_scanner_test.none_yet')}</Text>
     </View>
     <Label>{t('vendurepos.settings_scanner_test.detected')}</Label>
     <View className="rounded-md border border-border bg-muted px-3 py-2">

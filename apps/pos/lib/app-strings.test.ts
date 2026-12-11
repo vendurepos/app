@@ -51,6 +51,7 @@ const SOURCES = {
   'vendurepos.customer_sheet.': './customer-sheet.tsx',
   'vendurepos.register_choice.': ['./register-choice.ts', './register-switch.tsx', './closure-history.ts', './closure-history-sheet.tsx'],
   'vendurepos.search_fields.': './search-fields.ts',
+  'vendurepos.card_readers.': './card-readers.ts',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -210,4 +211,15 @@ it('the Product search check messages read their English', () => {
   expect(englishT('vendurepos.search_fields.no_variant_field', { name: 'material' })).toBe(`This store's product variants have no custom field named "material".`);
   expect(englishT('vendurepos.search_fields.not_searchable', { name: 'material' })).toBe('The custom field "material" is not a single text or number field, so it cannot be searched.');
   expect(englishT('vendurepos.search_fields.check_failed', { reason: 'offline' })).toBe('Could not check the fields with the store (offline). Try again when online.');
+});
+
+it('the card reader rows and scanner key names read their English', () => {
+  expect(englishT('vendurepos.card_readers.none')).toBe('No card reader');
+  expect(englishT('vendurepos.card_readers.online')).toBe('Online');
+  expect(englishT('vendurepos.card_readers.offline')).toBe('Offline');
+  expect(englishT('vendurepos.card_readers.not_listed')).toBe('Not listed by the store');
+  expect(englishT('vendurepos.settings_scanner_test.key_enter')).toBe('Enter');
+  expect(englishT('vendurepos.settings_scanner_test.key_space')).toBe('Space');
+  expect(englishT('vendurepos.settings_scanner_test.key_char', { char: 'T' })).toBe('"T"');
+  expect(englishT('vendurepos.settings_scanner_test.key_gap', { label: '"T"', ms: '3' })).toBe('"T" · 3 ms');
 });

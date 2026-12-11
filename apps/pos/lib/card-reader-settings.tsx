@@ -29,7 +29,7 @@ export function CardReaderSettings({ session, methodIds }: { session: Session; m
         <VStack space="sm">
           <Text>{t('vendurepos.settings_card_readers.question')}</Text>
           <View testID="card-reader-choices" accessibilityRole="radiogroup" aria-label={t('vendurepos.settings_card_readers.question')}>
-            {readerChoices(listed, chosen).map((row) => {
+            {readerChoices(listed, chosen, t).map((row) => {
               const testID = `card-reader-choice-${row.id ?? 'none'}`;
               const checked = (chosen?.id ?? null) === row.id;
               return (
