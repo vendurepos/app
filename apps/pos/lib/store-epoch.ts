@@ -17,8 +17,12 @@ export const STORE_EPOCH_KEY = 'vendurepos.store_epoch';
 export const MAX_STORE_EPOCH_LENGTH = 200;
 export type StoreEpochOutcome = { kind: 'unchanged' } | { kind: 'cleared' } | { kind: 'waiting'; unsent: number };
 type EpochDeps = { platform: string; kv?: KeyValueStore; readCapabilities: (session: Session) => Promise<ServerCapabilities | undefined>; reconcile?: typeof reconcileRegisterCommands };
-// Desk ruling 2026-12-11 (app#841): only these refusals are final. TallyUI's NON_BLOCKING_REJECTIONS, not exported in 6.24.0.
-const FINAL_REFUSALS = new Set(['register_session_superseded', 'register_session_abandoned']);
+// Desk ruling 2026-12-11 (app#842): fail closed. A refused register command counts as unsent unless TallyUI never
+// rewrites its code; a missing or unknown code waits, so a code added later is never cleared uncounted.
+const FINAL_REFUSALS = new Set([
+  'register_session_superseded', 'register_session_abandoned', 'register_session_already_open', 'register_closure_exists',
+  'register_session_closed', 'register_supersede_forbidden', 'idempotency_mismatch',
+]);
 
 /** Keeps the last settled epoch beside the identity of this store's orders database. */
 export function storeEpochKey(store: OrderStore): string {
