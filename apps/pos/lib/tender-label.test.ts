@@ -2,7 +2,6 @@ import { expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { tenderLabel } from './tender-label';
-import { tenderName } from './z-report';
 
 const keyT = ((key: string) => key) as AppT;
 
@@ -14,8 +13,8 @@ it('reads cash and the card terminal from the catalogue and shows any other meth
 });
 
 it('says each tender in the English the screens had', () => {
-  for (const method of ['cash', 'external', 'stripe-terminal', 'card-terminal', 'voucher', '']) {
-    expect(tenderLabel(method, englishT)).toBe(tenderName(method));
+  for (const method of ['stripe-terminal', 'card-terminal', 'voucher', '']) {
+    expect(tenderLabel(method, englishT)).toBe(method);
   }
   expect(tenderLabel('cash', englishT)).toBe('Cash');
   expect(tenderLabel('external', englishT)).toBe('Card');

@@ -165,7 +165,7 @@ export function closureCashiers(rows: readonly Closure[], options: { storeKey: s
   return [...new Set(listedClosures(rows, options).flatMap((row) => row.closed_by ? [row.closed_by] : []))].sort();
 }
 
-export function zCopyLines(closure: Closure, context: { store: string; currency: string; timezone: string; printedAt: string }): string[] {
-  const [title, ...rest] = zReportLines(closure, context);
-  return [title, `Copy · printed ${formatClosureDate(context.printedAt, { timezone: context.timezone, locale: 'en' }).datetime}`, ...rest];
+export function zCopyLines(closure: Closure, context: { store: string; currency: string; timezone: string; printedAt: string }, t: AppT): string[] {
+  const [title, ...rest] = zReportLines(closure, context, t);
+  return [title, t('vendurepos.closure_copy.printed', { datetime: formatClosureDate(context.printedAt, { timezone: context.timezone, locale: 'en' }).datetime }), ...rest];
 }

@@ -1,6 +1,8 @@
 import { TAX_ROUNDING_MIXED_NOTE, type Closure } from '@tallyui/pos';
 import { expect, it } from 'vitest';
-import { zReportLines } from './z-report';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
+import { unsyncedNote, zReportLines } from './z-report';
 
 // A closure as writeClosure freezes it: a float of 100.00, a cash and a card sale of 9.52 at 19 %, a paid out of 5.00,
 // and the cash counted exactly.
@@ -24,8 +26,31 @@ const closure: Closure = {
 
 const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T17:01:00.000Z' };
 
+it('reads every word of the Z report from the catalogue', () => {
+  const keyT = ((key: string) => key) as AppT;
+  expect(zReportLines(closure, context, keyT)).toEqual([
+    'vendurepos.z_report.title', 'http://127.0.0.1:3200', 'vendurepos.z_report.opened', 'vendurepos.z_report.closed',
+    'vendurepos.z_report.sales', 'vendurepos.z_report.sales_total', 'vendurepos.z_report.refunds_total', 'vendurepos.z_report.opening_float',
+    'vendurepos.z_report.tender_sales', 'vendurepos.z_report.tender_sales', 'vendurepos.z_report.tax_rate', 'vendurepos.z_report.movement',
+    'vendurepos.z_report.tender_expected', 'vendurepos.z_report.tender_counted', 'vendurepos.z_report.tender_variance',
+    'vendurepos.z_report.tender_expected', 'vendurepos.z_report.perpetual_sales', 'vendurepos.z_report.perpetual_refunds',
+  ]);
+  const voided = { ...closure, breakdowns: { ...closure.breakdowns,
+    movements: [{ ...(closure.breakdowns.movements as Record<string, unknown>[])[0], voided_by: 'movement-2' }], approved_by_name: 'Sam' }, unsynced_count: 2 };
+  const lines = zReportLines(voided, context, keyT);
+  expect(lines).toContain('vendurepos.z_report.movement_voided');
+  expect(lines).toContain('vendurepos.z_report.approved_by');
+  expect(lines.at(-1)).toBe('vendurepos.z_report.unsynced');
+});
+
+it('says the still-syncing note in English by count', () => {
+  expect(unsyncedNote(1, englishT)).toBe('1 order still syncing');
+  expect(unsyncedNote(2, englishT)).toBe('2 orders still syncing');
+  expect(unsyncedNote(0, englishT)).toBe('0 orders still syncing');
+});
+
 it("prints the closure document's own figures", () => {
-  expect(zReportLines(closure, context)).toEqual([
+  expect(zReportLines(closure, context, englishT)).toEqual([
     'Z report · Closure #3', 'http://127.0.0.1:3200', 'Opened Sep 30, 2026, 07:00', 'Closed Sep 30, 2026, 17:00',
     'Sales 2', 'Sales total €19.04', 'Refunds total €0.00', 'Opening float €100.00', 'Cash sales €9.52', 'Card sales €9.52',
     'Tax 19%: net €16.00, tax €3.04, gross €19.04', 'Paid out €5.00 Milk',
@@ -36,7 +61,7 @@ it("prints the closure document's own figures", () => {
 
 it("prints the period's refunds and the perpetual totals as frozen, and no line for a figure the closure was frozen without", () => {
   const refunded = { ...closure, period_refunds_total_minor: 200, perpetual_sales_total_minor: 50000, perpetual_refunds_total_minor: 1200 };
-  const lines = zReportLines(refunded, context);
+  const lines = zReportLines(refunded, context, englishT);
   expect(lines[lines.indexOf('Sales total €19.04') + 1]).toBe('Refunds total €2.00');
   const lastTender = lines.indexOf('Card expected €9.52');
   expect(lines.slice(lastTender + 1, lastTender + 3)).toEqual(['Perpetual sales €500.00', 'Perpetual refunds €12.00']);
@@ -44,31 +69,31 @@ it("prints the period's refunds and the perpetual totals as frozen, and no line 
   delete older.period_refunds_total_minor;
   delete older.perpetual_sales_total_minor;
   delete older.perpetual_refunds_total_minor;
-  const withoutFigures = zReportLines(older as Closure, context);
+  const withoutFigures = zReportLines(older as Closure, context, englishT);
   const isNew = (line: string) => /^(Refunds total|Perpetual )/.test(line);
   expect(withoutFigures.filter(isNew)).toEqual([]);
   expect(withoutFigures.join('\n')).not.toContain('NaN');
-  expect(withoutFigures).toEqual(zReportLines(closure, context).filter((line) => !isNew(line)));
+  expect(withoutFigures).toEqual(zReportLines(closure, context, englishT).filter((line) => !isNew(line)));
   const nulls = { ...closure, period_refunds_total_minor: null, perpetual_sales_total_minor: null, perpetual_refunds_total_minor: null };
-  expect(zReportLines(nulls as unknown as Closure, context).filter(isNew)).toEqual([]);
+  expect(zReportLines(nulls as unknown as Closure, context, englishT).filter(isNew)).toEqual([]);
 });
 
 it("notes the closure's orders still syncing when it was written, and nothing when there are none", () => {
-  expect(zReportLines({ ...closure, unsynced_count: 2, unsynced_total_minor: 1904 }, context).at(-1)).toBe('2 orders still syncing');
-  expect(zReportLines({ ...closure, unsynced_count: 1 }, context).at(-1)).toBe('1 order still syncing');
-  expect(zReportLines(closure, context).join('\n')).not.toContain('syncing');
+  expect(zReportLines({ ...closure, unsynced_count: 2, unsynced_total_minor: 1904 }, context, englishT).at(-1)).toBe('2 orders still syncing');
+  expect(zReportLines({ ...closure, unsynced_count: 1 }, context, englishT).at(-1)).toBe('1 order still syncing');
+  expect(zReportLines(closure, context, englishT).join('\n')).not.toContain('syncing');
 });
 
 it('prints the mixed tax rounding note when the sales used more than one rounding (TallyUI #318)', () => {
   const mixed = { ...closure, breakdowns: { ...closure.breakdowns, tax_rounding_mixed: true } };
-  expect(zReportLines(mixed, context).at(-1)).toBe(TAX_ROUNDING_MIXED_NOTE);
+  expect(zReportLines(mixed, context, englishT).at(-1)).toBe(TAX_ROUNDING_MIXED_NOTE);
   expect(TAX_ROUNDING_MIXED_NOTE)
     .toBe("This register's sales used more than one tax rounding method. Each sale's tax is as its receipt showed.");
-  expect(zReportLines(closure, context)).not.toContain(TAX_ROUNDING_MIXED_NOTE);
+  expect(zReportLines(closure, context, englishT)).not.toContain(TAX_ROUNDING_MIXED_NOTE);
 });
 
 it('prints a typed approver when the closure carries one', () => {
   const approved = { ...closure, breakdowns: { ...closure.breakdowns, approved_by_name: 'Sam (typed)' } };
-  expect(zReportLines(approved, context)).toContain('Approved by Sam (typed)');
-  expect(zReportLines(closure, context).some((line) => line.startsWith('Approved by '))).toBe(false);
+  expect(zReportLines(approved, context, englishT)).toContain('Approved by Sam (typed)');
+  expect(zReportLines(closure, context, englishT).some((line) => line.startsWith('Approved by '))).toBe(false);
 });
