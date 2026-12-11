@@ -1,0 +1,50 @@
+name: Demo backend image
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'dev/vendure-store/**'
+      - 'packages/vendure-plugin/**'
+      - 'deploy/demo-backend/**'
+      - '.github/workflows/demo-backend.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'dev/vendure-store/**'
+      - 'packages/vendure-plugin/**'
+      - 'deploy/demo-backend/**'
+      - '.github/workflows/demo-backend.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: docker build -f deploy/demo-backend/Dockerfile -t vpdemo-backend:ci .
+      - run: deploy/demo-backend/smoke.sh vpdemo-backend:ci
+
+  publish:
+    needs: smoke
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: docker build -f deploy/demo-backend/Dockerfile -t ghcr.io/vendurepos/demo-backend:${{ github.sha }} .
+      - run: docker push ghcr.io/vendurepos/demo-backend:${{ github.sha }}

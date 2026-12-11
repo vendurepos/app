@@ -11,7 +11,8 @@ const COUNT_TOLERANCE = 0.01;
 
 async function check() {
   const catalogue = process.env.VENDURE_SEED === 'large' ? largeCatalogue() : CATALOGUE;
-  // The plugin's bootstrap adds the disabled TALLY-CUSTOM-ITEM variant (ADR 0005).
+  // The plugin's bootstrap adds the disabled TALLY-CUSTOM-ITEM product and its variant (ADR 0005).
+  const expectedProducts = catalogue.length + 1;
   const expectedVariants = (process.env.VENDURE_SEED === 'large' ? LARGE_TARGET_VARIANTS
     : catalogue.reduce((count, product) => count + product.variants.length, 0)) + 1;
   const login = await fetch(ADMIN_API, {
@@ -45,11 +46,11 @@ async function check() {
   if (!response.ok) throw new Error(`Count query HTTP ${response.status}`);
   const body = await response.json();
   if (body.errors?.length) throw new Error(JSON.stringify(body.errors));
-  for (const [field, expected] of [['products', catalogue.length], ['productVariants', expectedVariants]] as const) {
+  for (const [field, expected] of [['products', expectedProducts], ['productVariants', expectedVariants]] as const) {
     const actual = body.data?.[field]?.totalItems;
     console.log(`${field}: ${actual} (expected ${expected})`);
   }
-  if ([[body.data?.products?.totalItems, catalogue.length], [body.data?.productVariants?.totalItems, expectedVariants]]
+  if ([[body.data?.products?.totalItems, expectedProducts], [body.data?.productVariants?.totalItems, expectedVariants]]
     .some(([actual, expected]) => typeof actual !== 'number' || Math.abs(actual - expected) > expected * COUNT_TOLERANCE)) {
     throw new Error('POS channel counts differ from the selected seed by more than 1%');
   }

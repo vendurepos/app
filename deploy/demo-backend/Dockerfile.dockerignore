@@ -1,0 +1,7 @@
+**/node_modules
+.git
+apps
+docs
+**/dist
+.claude
+dev/vendure-store/.run

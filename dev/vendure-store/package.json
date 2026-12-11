@@ -9,7 +9,9 @@
   "scripts": {
     "start": "tsx src/index.ts",
     "seed": "tsx src/seed.ts",
+    "seed:hosted": "tsx src/seed-hosted.ts",
     "seed:check": "tsx src/seed-check.ts",
+    "hosted:check": "tsx src/hosted-check.ts",
     "smoke:check": "tsx src/smoke.ts",
     "dashboard:build": "vite build",
     "typecheck": "tsc --noEmit"
