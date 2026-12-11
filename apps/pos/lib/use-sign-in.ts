@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
+import { catalogueConnector } from './catalogue';
 import { useSession } from './session-context';
 import { signIn } from './sign-in';
 import { settleSignIn } from './store-epoch-sign-in';
 import { useAppT } from './use-app-t';
+import { readCapabilities } from './use-sale-settings';
 
 export function useSignIn() {
   const t = useAppT();
@@ -24,7 +26,7 @@ export function useSignIn() {
       const result = await signIn(values, { signal: controller.signal, t });
       if (controller.signal.aborted) return false;
       if (result.ok) {
-        const settled = await settleSignIn(result, t, { platform: Platform.OS });
+        const settled = await settleSignIn(result, t, { platform: Platform.OS, readCapabilities: (session) => readCapabilities(session, catalogueConnector(session)) });
         if (controller.signal.aborted) return false;
         if (settled.ok) {
           setSignedIn(result.session, settled.notice);

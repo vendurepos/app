@@ -6,7 +6,7 @@ import { settleStoreEpoch, storeEpochChanged } from './store-epoch';
 type SignedIn = { session: Session; storeEpoch?: string };
 
 /** After signIn() succeeds and before the session is committed: settles the store epoch and gives the till's one-line notice, or the error that keeps the cashier on the sign-in screen. */
-export async function settleSignIn(signedIn: SignedIn, t: AppT, deps: { platform: string; kv?: KeyValueStore }): Promise<{ ok: true; notice: string | null } | { ok: false; error: string }> {
+export async function settleSignIn(signedIn: SignedIn, t: AppT, deps: Pick<Parameters<typeof settleStoreEpoch>[2], 'platform' | 'kv' | 'readCapabilities'>): Promise<{ ok: true; notice: string | null } | { ok: false; error: string }> {
   try {
     const outcome = await settleStoreEpoch(signedIn.session, signedIn.storeEpoch, deps);
     switch (outcome.kind) {
