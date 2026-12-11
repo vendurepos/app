@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, receiptTemplateData, type PrinterProfile, type ReceiptData } from '@tallyui/pos';
 import { directPrinter, printedOn, printFailed, printFailedAfterClose, printReceiptTo, printTestTo, thermalReceiptBytes } from './receipt-printer';
+import { englishT } from './__fixtures__/app-t-en';
 
 // TEST-NET-1: never a real printer. The sinks read globalThis.fetch per request, so a stubbed fetch catches every job.
 const epson: PrinterProfile = { id: 'front', name: 'Front counter', connectionType: 'network', vendor: 'epson', address: '192.0.2.10', port: 9100, columns: 42 };
@@ -55,7 +56,7 @@ it('prints through the dialog when the thermal templates are routed there', () =
 });
 
 it('posts a receipt to the Epson printer over ePOS-Print', async () => {
-  expect(await printReceiptTo(epson, receipt)).toBeNull();
+  expect(await printReceiptTo(epson, receipt, englishT)).toBeNull();
   const { url, init } = onlyRequest();
   expect(url.hostname).toBe('192.0.2.10');
   expect(url.pathname).toBe('/cgi-bin/epos/service.cgi');
@@ -64,7 +65,7 @@ it('posts a receipt to the Epson printer over ePOS-Print', async () => {
 
 it('posts a receipt to the Star printer over WebPRNT', async () => {
   fetchMock.mockImplementation(async () => new Response('<Status>Normal</Status>', { status: 200 }));
-  expect(await printReceiptTo(star, receipt)).toBeNull();
+  expect(await printReceiptTo(star, receipt, englishT)).toBeNull();
   const { url, init } = onlyRequest();
   expect(url.hostname).toBe('192.0.2.10');
   expect(url.pathname).toBe('/StarWebPRNT/SendMessage');
@@ -72,13 +73,13 @@ it('posts a receipt to the Star printer over WebPRNT', async () => {
 });
 
 it("prints TallyUI's 80 mm thermal body on an 80 mm printer", async () => {
-  expect(await printReceiptTo(epson, receipt)).toBeNull();
+  expect(await printReceiptTo(epson, receipt, englishT)).toBeNull();
   const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['80mm'], receiptTemplateData(receipt, { escposCodePage: 'cp437' }), { columns: 42 });
   expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
 });
 
 it("prints TallyUI's 58 mm thermal body on a 58 mm printer", async () => {
-  expect(await printReceiptTo({ ...epson, columns: 32 }, receipt)).toBeNull();
+  expect(await printReceiptTo({ ...epson, columns: 32 }, receipt, englishT)).toBeNull();
   const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['58mm'], receiptTemplateData(receipt, { escposCodePage: 'cp437' }), { columns: 32 });
   expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
 });
@@ -120,31 +121,31 @@ it('G5: labels the cashier row "Till" on thermal paper for a till session, and "
 
 it('says it cannot print, once, when the printer does not answer', async () => {
   fetchMock.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
-  expect(await printReceiptTo(epson, receipt)).toBe(printFailed('Front counter'));
+  expect(await printReceiptTo(epson, receipt, englishT)).toBe(printFailed('Front counter', englishT));
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it('says it cannot print on an error answer', async () => {
   fetchMock.mockImplementation(async () => new Response('', { status: 500 }));
-  expect(await printReceiptTo(epson, receipt)).toBe(printFailed('Front counter'));
+  expect(await printReceiptTo(epson, receipt, englishT)).toBe(printFailed('Front counter', englishT));
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it('says it cannot print when the receipt cannot be laid out for the printer', async () => {
-  expect(await printReceiptTo({ ...epson, codePage: 'constructor' }, receipt)).toBe(printFailed('Front counter'));
+  expect(await printReceiptTo({ ...epson, codePage: 'constructor' }, receipt, englishT)).toBe(printFailed('Front counter', englishT));
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it('prints euro amounts the printer can show, not "?"', async () => {
   // The transport's default folds € to the default code page (cp437 has no €) and falls back to the currency code.
-  expect(await printReceiptTo(epson, receipt)).toBeNull();
+  expect(await printReceiptTo(epson, receipt, englishT)).toBeNull();
   const body = String(onlyRequest().init.body);
   expect(body).toContain(hex('9.52'));
   expect(body).not.toContain(hex('?9.52'));
 });
 
 it('posts a test page to the Epson printer', async () => {
-  expect(await printTestTo(epson)).toBeNull();
+  expect(await printTestTo(epson, englishT)).toBeNull();
   const { url, init } = onlyRequest();
   expect(url.hostname).toBe('192.0.2.10');
   expect(init.method).toBe('POST');
@@ -152,7 +153,7 @@ it('posts a test page to the Epson printer', async () => {
 });
 
 it('words the cashier lines', () => {
-  expect(printedOn('Front counter')).toBe('Sent to Front counter.');
-  expect(printFailed('Front counter')).toBe("Can't print on Front counter. Check that it is on and on this network, then try again, or print with the dialog.");
-  expect(printFailedAfterClose('Front counter')).toBe("Can't print on Front counter. Check that it is on and on this network, then reprint it from Orders.");
+  expect(printedOn('Front counter', englishT)).toBe('Sent to Front counter.');
+  expect(printFailed('Front counter', englishT)).toBe("Can't print on Front counter. Check that it is on and on this network, then try again, or print with the dialog.");
+  expect(printFailedAfterClose('Front counter', englishT)).toBe("Can't print on Front counter. Check that it is on and on this network, then reprint it from Orders.");
 });

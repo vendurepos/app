@@ -6,15 +6,14 @@ import {
 } from '@tallyui/pos';
 import { loadPrinterProfiles, loadTemplatePrinters, printerPaper } from './printer-profiles';
 import { receiptPrinter } from './receipt-templates';
+import type { AppT } from './app-strings';
 
 /** The cashier's line after a job reached the printer. */
-export const printedOn = (name: string) => `Sent to ${name}.`;
+export const printedOn = (name: string, t: AppT) => t('vendurepos.receipt_printer.sent_to', { name });
 /** The cashier's line for any failed job, whatever its PrintError code. */
-export const printFailed = (name: string) =>
-  `Can't print on ${name}. Check that it is on and on this network, then try again, or print with the dialog.`;
+export const printFailed = (name: string, t: AppT) => t('vendurepos.receipt_printer.failed', { name });
 /** The till's notice for a failed job once its receipt has gone, so there is no dialog button to offer. */
-export const printFailedAfterClose = (name: string) =>
-  `Can't print on ${name}. Check that it is on and on this network, then reprint it from Orders.`;
+export const printFailedAfterClose = (name: string, t: AppT) => t('vendurepos.receipt_printer.failed_after_close', { name });
 
 /**
  * The till's receipt printer: the printer the receipt templates go to (Epson ePOS or Star WebPRNT, the default one
@@ -35,7 +34,7 @@ const queue = createPrintQueue({
   },
 });
 
-async function send(profile: PrinterProfile, job: PrintJob | (() => PrintJob)): Promise<string | null> {
+async function send(profile: PrinterProfile, job: PrintJob | (() => PrintJob), t: AppT): Promise<string | null> {
   printers.set(profile.id, profile);
   try {
     await queue.print(profile.id, typeof job === 'function' ? job() : job);
@@ -43,7 +42,7 @@ async function send(profile: PrinterProfile, job: PrintJob | (() => PrintJob)): 
   } catch {
     // The queue rejects with toPrintError's PrintError for any failure; every code reads the same to the cashier.
     // Never retried, and never logged: the job holds the receipt.
-    return printFailed(profile.name);
+    return printFailed(profile.name, t);
   }
 }
 
@@ -59,16 +58,16 @@ export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptDat
 }
 
 /** Prints `receipt` on `profile` through its queue; null once it printed, else the cashier's failure line. */
-export async function printReceiptTo(profile: PrinterProfile, receipt: ReceiptData): Promise<string | null> {
-  return send(profile, () => ({ id: mintUuid(), kind: 'receipt', bytes: thermalReceiptBytes(profile, receipt) }));
+export async function printReceiptTo(profile: PrinterProfile, receipt: ReceiptData, t: AppT): Promise<string | null> {
+  return send(profile, () => ({ id: mintUuid(), kind: 'receipt', bytes: thermalReceiptBytes(profile, receipt) }), t);
 }
 
 /** Prints a short test page (title, printer name, paper width), fed and cut; null or the failure line, as printReceiptTo. */
-export async function printTestTo(profile: PrinterProfile): Promise<string | null> {
+export async function printTestTo(profile: PrinterProfile, t: AppT): Promise<string | null> {
   // createEscPosTransport prints a job's `bytes` as given (it lays out `receipt` only when there are none).
   const bytes = escpos().init().codePage().align('center').bold(true).text('VendurePOS test print\n').bold(false)
     .text(`${profile.name}\n${printerPaper(profile) === '58mm' ? '58 mm' : '80 mm'} paper\n`).feed(3).cut().bytes();
-  return send(profile, { id: mintUuid(), kind: 'test', bytes });
+  return send(profile, { id: mintUuid(), kind: 'test', bytes }, t);
 }
 
 /**
@@ -76,7 +75,7 @@ export async function printTestTo(profile: PrinterProfile): Promise<string | nul
  * line. `print` prints on `to` (the direct printer unless given) and resolves to the failure line, or null; a call with
  * no printer, or while a job runs, is ignored.
  */
-export function useReceiptPrinter() {
+export function useReceiptPrinter(t: AppT) {
   const [printer] = useState(() => directPrinter(loadPrinterProfiles(), loadTemplatePrinters()));
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ text: string; failed: boolean } | null>(null);
@@ -86,11 +85,11 @@ export function useReceiptPrinter() {
     if (to === null || running.current) return null;
     running.current = true;
     setBusy(true);
-    const failure = await printReceiptTo(to, receipt);
+    const failure = await printReceiptTo(to, receipt, t);
     running.current = false;
     setBusy(false);
-    setStatus({ text: failure ?? printedOn(to.name), failed: failure !== null });
+    setStatus({ text: failure ?? printedOn(to.name, t), failed: failure !== null });
     return failure;
-  }, [printer]);
+  }, [printer, t]);
   return { printer, busy, status, print };
 }
