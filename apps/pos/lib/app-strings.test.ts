@@ -48,6 +48,7 @@ const SOURCES = {
   'vendurepos.reports_drawer.': './reports-drawer-card.tsx',
   'vendurepos.customers.': './customers-panel.tsx',
   'vendurepos.customer_sheet.': './customer-sheet.tsx',
+  'vendurepos.register_choice.': ['./register-choice.ts', './register-switch.tsx', './closure-history.ts', './closure-history-sheet.tsx'],
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -194,4 +195,10 @@ it("the Customers screen's placeholder strings read their English", () => {
   expect(englishT('vendurepos.customer_sheet.title_edit', { name: 'Ada Lovelace' })).toBe('Edit Ada Lovelace');
   expect(englishT('vendurepos.customer_sheet.remove_named', { name: '12 Engine Row' })).toBe('Remove 12 Engine Row');
   expect(englishT('vendurepos.customer_sheet.order', { reference: 'DEMO-000004' })).toBe('Order DEMO-000004');
+});
+
+it('the register names and statuses read their English', () => {
+  expect(englishT('vendurepos.register_choice.unnamed', { id: '0193abcd' })).toBe('Register 0193abcd');
+  expect(englishT('vendurepos.register_choice.open_since', { time: '14:38' })).toBe('Open since 14:38');
+  expect(englishT('vendurepos.register_choice.open_since_on', { time: '14:38', device: 'Till two' })).toBe('Open since 14:38 on Till two');
 });

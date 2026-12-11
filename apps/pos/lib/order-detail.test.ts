@@ -3,6 +3,7 @@ import type { OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import { ConnectorUnauthorizedError, formatMoney } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
+import { englishT } from './__fixtures__/app-t-en';
 import { SESSION_ENDED_TEXT } from './catalogue-status';
 import {
   ORDER_DETAIL_FAILED_TEXT, ORDER_NOT_SYNCED_TEXT, orderCustomerName, orderHeaderMeta, orderDetailNotice, orderDetailTarget, orderDetailView, toOrderStatus,
@@ -38,7 +39,7 @@ it('formats the sale instant in the store timezone, with the cashier and only a 
     orderPlacedAt: '2026-01-10T08:00:00Z', updatedAt: '2026-01-10T07:00:00Z', customFields,
   };
   const options: Parameters<typeof orderHeaderMeta>[1] = {
-    timezone: 'UTC', locale: 'en-GB', now: new Date('2026-01-10T12:00:00Z'), registers: [],
+    timezone: 'UTC', locale: 'en-GB', now: new Date('2026-01-10T12:00:00Z'), registers: [], t: englishT,
   };
   const meta = (fields: Partial<NonNullable<typeof order.customFields>>, overrides: Partial<typeof options> = {}) =>
     orderHeaderMeta({ ...order, customFields: { ...customFields, ...fields } }, { ...options, ...overrides });

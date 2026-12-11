@@ -1,6 +1,7 @@
 import { formatMoney } from '@tallyui/core';
 import type { Closure } from '@tallyui/pos';
 import { describe, expect, it } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import {
   closureCashiers, closureCsvFileName, closureFromRead, closureHistoryCsv, closureHistoryRows, closureSummary, mergeClosures, openSessionRows, zCopyLines,
   type ClosureFilters, type TallyClosureRead,
@@ -28,6 +29,7 @@ const closure: Closure = {
 } as Closure;
 
 const options = {
+  t: englishT,
   ownRegisterId: 'drawer-1', names: {}, storeKey: 'vendurepos_orders_0000abcd', currency: 'EUR', timezone: 'UTC', today: '2026-09-30', blind: false,
 };
 
@@ -176,6 +178,7 @@ it("lists every register's closures of this store, this device's and the others'
   ]);
   expect(rows[0]).toMatchObject({ registerId: 'drawer-2', salesTotal: '€245.50', cashAtOpen: '', cashAtClose: '€150.00', variance: 'Exact' });
   expect(closureHistoryRows([floated], { ...options, names })[0]).toMatchObject({ cashAtOpen: '€120.00' });
+  expect(closureHistoryRows([remote], { ...options, names: {} })[0].register).toBe(`Register ${remote.register_id.slice(0, 8)}`);
 });
 
 it("names another register in the closures CSV's Register column", () => {
@@ -189,7 +192,7 @@ it("gives each register with a live session an open row, this device's as 'This 
     { id: 'drawer-1', receivedAt: '', lastDeviceName: 'Till 1', session: { ...session, status: 'open' } },
     { id: 'drawer-2', receivedAt: '', lastDeviceName: 'Front counter', session: { ...session, status: 'counting' } },
     { id: 'drawer-3', receivedAt: '', lastDeviceName: 'Back office', session: null },
-  ], { ownRegisterId: 'drawer-1', timezone: 'UTC' })).toEqual([
+  ], { ownRegisterId: 'drawer-1', timezone: 'UTC', t: englishT })).toEqual([
     { registerId: 'drawer-1', register: 'This device', status: 'open', since: 'Sep 30, 2026, 08:15' },
     { registerId: 'drawer-2', register: 'Front counter', status: 'counting', since: 'Sep 30, 2026, 08:15' },
   ]);
@@ -199,7 +202,7 @@ describe("openSessionRows with this till's local session", () => {
   const session = { openedAt: '2026-09-30T08:15:00.000Z', openedBy: null, deviceName: null };
   const other = { id: 'drawer-2', receivedAt: '', lastDeviceName: 'Front counter', session: { ...session, status: 'counting' as const } };
   const otherRow = { registerId: 'drawer-2', register: 'Front counter', status: 'counting', since: 'Sep 30, 2026, 08:15' };
-  const ids = { ownRegisterId: 'drawer-1', timezone: 'UTC' };
+  const ids = { ownRegisterId: 'drawer-1', timezone: 'UTC', t: englishT };
 
   it('adds the local open when the server lists no session for this register yet', () => {
     const own = { status: 'open', openedAt: '2026-09-30T09:45:00.000Z' };

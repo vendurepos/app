@@ -37,13 +37,13 @@ export function RegisterChoiceSettings({ session, tillUpdatesPending }: { sessio
         <VStack space="sm">
           <Text>{t('vendurepos.settings_register_choice.question')}</Text>
           <View testID="register-choices" accessibilityRole="radiogroup" aria-label={t('vendurepos.settings_register_choice.question')}>
-          {registerChoices(own, listed, new Date()).map((choice) => {
+          {registerChoices(own, listed, new Date(), t).map((choice) => {
             const testID = choice.id === own ? 'register-choice-own' : `register-choice-${choice.id}`;
             return (
               <Pressable key={choice.id} testID={testID} accessibilityRole="radio" aria-checked={choice.id === bound}
                 className={`rounded-md px-3 py-2${choice.id === bound ? ' bg-muted' : ''}`}
                 onPress={() => {
-                  const refused = pickRefusal(choice.id, bound);
+                  const refused = pickRefusal(choice.id, bound, t);
                   setRefusal(refused);
                   if (refused) return;
                   bindRegister(defaultStore(), choice.id);

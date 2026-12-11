@@ -476,6 +476,11 @@ export const APP_EN = {
   'vendurepos.customer_sheet.order': 'Order {reference}',
   'vendurepos.customer_sheet.save': 'Save',
   'vendurepos.customer_sheet.close': 'Close',
+  'vendurepos.register_choice.this_device': 'This device',
+  'vendurepos.register_choice.unnamed': 'Register {id}',
+  'vendurepos.register_choice.open_since': 'Open since {time}',
+  'vendurepos.register_choice.open_since_on': 'Open since {time} on {device}',
+  'vendurepos.register_choice.close_first': 'Close the register first',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

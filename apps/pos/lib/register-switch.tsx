@@ -1,14 +1,16 @@
 import { useEffect, useState, type JSX } from 'react';
 import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, HStack, Text, VStack } from '@tallyui/components';
-import { boundRegisterLabel, CLOSE_FIRST_TEXT, fetchRegisters, type ListedRegister } from './register-choice';
+import { boundRegisterLabel, fetchRegisters, type ListedRegister } from './register-choice';
 import { RegisterChoiceSettings } from './register-choice-settings';
 import { defaultStore, type Session } from './session';
 import { boundRegisterId, ownRegisterId } from './till-ids';
+import { useAppT } from './use-app-t';
 
 /** v2's cashier sheet Store and Register rows (CHECKLIST 6.1): Store read-only; Register switches through the Settings picker. */
 export function RegisterSwitchRows({ session, store, held, onSwitched }: {
   session: Session; store: string; held: boolean; onSwitched(): void;
 }): JSX.Element {
+  const t = useAppT();
   const [listed, setListed] = useState<ListedRegister[]>([]);
   const [bound, setBound] = useState(() => boundRegisterId(defaultStore()));
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -27,9 +29,9 @@ export function RegisterSwitchRows({ session, store, held, onSwitched }: {
       <HStack testID="cashier-register-row" className="w-full items-start justify-between">
         <VStack className="w-[120px]">
           <Text className="text-sm text-muted-foreground">Register</Text>
-          {held ? <Text testID="cashier-register-held" className="text-xs text-muted-foreground">{CLOSE_FIRST_TEXT}</Text> : null}
+          {held ? <Text testID="cashier-register-held" className="text-xs text-muted-foreground">{t('vendurepos.register_choice.close_first')}</Text> : null}
         </VStack>
-        <Text testID="cashier-register-name" className="flex-1">{boundRegisterLabel(ownRegisterId(defaultStore()), listed, bound)}</Text>
+        <Text testID="cashier-register-name" className="flex-1">{boundRegisterLabel(ownRegisterId(defaultStore()), listed, bound, t)}</Text>
         <Button testID="cashier-register-switch" variant="ghost" size="sm" disabled={held} onPress={() => setPickerOpen(true)}><Text>Switch</Text></Button>
       </HStack>
       <Dialog open={pickerOpen} onOpenChange={(open) => { if (!open) close(); }}>

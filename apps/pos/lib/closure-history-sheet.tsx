@@ -6,9 +6,9 @@ import {
   closureCashiers, closureCsvFileName, closureHistoryCsv, closureHistoryRows, closureSummary, fetchChannelClosures, mergeClosures, openSessionRows, zCopyLines, type ClosureFilters, type ClosureHistoryRow,
 } from './closure-history';
 import { printLines } from './print-lines';
-import { OWN_REGISTER_LABEL } from './register-choice';
 import { remoteXReport, xReportOffered } from './remote-x-report';
 import type { Session } from './session';
+import { useAppT } from './use-app-t';
 import { zReportLines } from './z-report';
 
 // No other register's closures yet (or none loaded).
@@ -46,6 +46,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   storeKey: string; store: string; currency: string; timezone: string; blind: boolean; active: boolean; view?: 'list' | 'table'; actor?: Actor;
   ownSession?: RegisterSession | null;
 }) {
+  const t = useAppT();
   const [filter, setFilter] = useState('all');
   const [found, setFound] = useState<Closure[]>([]);
   const [remote, setRemote] = useState(NO_REMOTE);
@@ -64,9 +65,9 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
     setRemote(NO_REMOTE); setRemoteError(false);
     if (!open || !session) return;
     let cancelled = false;
-    fetchChannelClosures(session, storeKey).then((answer) => { if (!cancelled) setRemote(answer); }, () => { if (!cancelled) setRemoteError(true); });
+    fetchChannelClosures(session, storeKey, t).then((answer) => { if (!cancelled) setRemote(answer); }, () => { if (!cancelled) setRemoteError(true); });
     return () => { cancelled = true; };
-  }, [open, session, storeKey, reload]);
+  }, [open, session, storeKey, reload, t]);
   useEffect(() => {
     setFound([]);
     if (!open || !closures || !registerId) return;
@@ -81,11 +82,11 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   } : undefined;
   // This till's own rows keep their testIDs; another register's carry its id, as numbers repeat across registers.
   const suffix = (row: { registerId: string; number: number }) => row.registerId === registerId ? `${row.number}` : `${row.registerId}-${row.number}`;
-  const rows = closureHistoryRows(merged, { ownRegisterId: registerId, names: remote.names, storeKey, currency, timezone, today, blind, filters });
+  const rows = closureHistoryRows(merged, { ownRegisterId: registerId, names: remote.names, storeKey, currency, timezone, today, blind, filters, t });
   const exportCsv = () => {
     setError('');
     try {
-      const csv = closureHistoryCsv(merged, { ownRegisterId: registerId, names: remote.names, storeKey, currency, timezone, today, store, filters });
+      const csv = closureHistoryCsv(merged, { ownRegisterId: registerId, names: remote.names, storeKey, currency, timezone, today, store, filters, t });
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -130,7 +131,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   // This till's own session is read locally (the server has it only once the outbox sends the open); left out, the server's is used.
   const own = ownSession === undefined ? undefined : ownSession && { status: ownSession.status, openedAt: ownSession.opened_at_gmt };
   // Open sessions are listed whatever the period and the cashier (Front desk, 2026-11-21); the register filter applies to them.
-  const openRows = openSessionRows(remote.registers, { ownRegisterId: registerId, timezone, own })
+  const openRows = openSessionRows(remote.registers, { ownRegisterId: registerId, timezone, own, t })
     .filter((row) => !filters?.registerId || row.registerId === filters.registerId);
   const openFloats = openRows.map((row) => row.registerId === registerId && ownSession ? ownSession.counted_float_minor : remote.floats[row.registerId]);
   const summary = closureSummary(merged, { open: openRows.length, openFloats, storeKey, currency, timezone, today, blind, filters });
@@ -150,7 +151,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
         <FilterSelect id="closures-filter-cashier" value={cashier} onChange={setCashier}
           options={[{ value: 'all', label: 'All cashiers' }, ...closureCashiers(merged, { storeKey, timezone, today }).map((value) => ({ value, label: value }))]} />
         <FilterSelect id="closures-filter-register" value={register} onChange={setRegister}
-          options={[{ value: 'all', label: 'All registers' }, { value: registerId, label: OWN_REGISTER_LABEL },
+          options={[{ value: 'all', label: 'All registers' }, { value: registerId, label: t('vendurepos.register_choice.this_device') },
             ...Object.entries(remote.names).filter(([id]) => id !== registerId).map(([value, label]) => ({ value, label }))]} />
         {Platform.OS === 'web' && !blind && rows.length > 0 ? (
           <Button testID="closure-history-export" variant="secondary" className="ml-auto" onPress={exportCsv}><Text>Export CSV</Text></Button>

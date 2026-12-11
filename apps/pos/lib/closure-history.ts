@@ -1,6 +1,7 @@
 import { formatMoney, minorUnitDigits } from '@tallyui/core';
 import { clampClosureScope, exportCsv, formatClosureDate, selectClosureRows, varianceText, type Closure } from '@tallyui/pos';
-import { fetchRegisters, OWN_REGISTER_LABEL, registerLabel, type ListedRegister } from './register-choice';
+import type { AppT } from './app-strings';
+import { fetchRegisters, registerLabel, type ListedRegister } from './register-choice';
 import { sessionContext, type Session } from './session';
 import { zReportLines } from './z-report';
 
@@ -48,7 +49,7 @@ export function mergeClosures(local: readonly Closure[], remote: readonly Closur
 }
 
 /** Every listed register's closures (one page of 100 each: the 92-day window at one a day), each register's label and its live session's float. */
-export async function fetchChannelClosures(session: Session, storeKey: string): Promise<{
+export async function fetchChannelClosures(session: Session, storeKey: string, t: AppT): Promise<{
   closures: Closure[]; names: Record<string, string>; registers: ListedRegister[]; floats: Record<string, number>; printable: string[];
 }> {
   const listed = await fetchRegisters(session);
@@ -61,7 +62,7 @@ export async function fetchChannelClosures(session: Session, storeKey: string): 
     const printable = body.session?.status === 'open' && Array.isArray(body.session.movements);
     return { id, float: typeof float === 'number' ? float : undefined, printable, closures: body.closures.items.map((read) => closureFromRead(read, storeKey)) };
   }));
-  return { closures: pages.flatMap((page) => page.closures), names: Object.fromEntries(listed.map((register) => [register.id, registerLabel(register)])),
+  return { closures: pages.flatMap((page) => page.closures), names: Object.fromEntries(listed.map((register) => [register.id, registerLabel(register, t)])),
     registers: listed, floats: Object.fromEntries(pages.flatMap(({ id, float }) => float === undefined ? [] : [[id, float]])),
     printable: pages.flatMap(({ id, printable }) => printable ? [id] : []) };
 }
@@ -83,8 +84,8 @@ function listedClosures(rows: readonly Closure[], { storeKey, timezone, today, f
   }, today), timezone);
 }
 
-export function closureHistoryRows(rows: readonly Closure[], { ownRegisterId, names, storeKey, currency, timezone, today, blind, filters }: {
-  ownRegisterId: string; names: Record<string, string>; storeKey: string; currency: string; timezone: string; today: string; blind: boolean; filters?: ClosureFilters;
+export function closureHistoryRows(rows: readonly Closure[], { ownRegisterId, names, storeKey, currency, timezone, today, blind, filters, t }: {
+  ownRegisterId: string; names: Record<string, string>; storeKey: string; currency: string; timezone: string; today: string; blind: boolean; filters?: ClosureFilters; t: AppT;
 }): ClosureHistoryRow[] {
   const exponent = minorUnitDigits(currency);
   const words: Record<string, string> = { 'register.exact': 'Exact', 'register.short': 'short', 'register.over': 'over' };
@@ -95,7 +96,7 @@ export function closureHistoryRows(rows: readonly Closure[], { ownRegisterId, na
     .map(({ row, closed }) => ({
       id: row.id,
       registerId: row.register_id,
-      register: row.register_id === ownRegisterId ? OWN_REGISTER_LABEL : names[row.register_id] ?? `Register ${row.register_id.slice(0, 8)}`,
+      register: row.register_id === ownRegisterId ? t('vendurepos.register_choice.this_device') : names[row.register_id] ?? registerLabel({ id: row.register_id, lastDeviceName: null }, t),
       number: row.number,
       closedAt: closed.datetime,
       salesTotal: blind ? '' : formatMoney({ amount: row.period_sales_total_minor, currency }) ?? '',
@@ -110,14 +111,14 @@ export function closureHistoryRows(rows: readonly Closure[], { ownRegisterId, na
     }));
 }
 
-/** One row per listed register with a live session, this device's as "This device"; given `own` (its local session or null), that row comes from it. */
-export function openSessionRows(registers: readonly ListedRegister[], { ownRegisterId, timezone, own }: {
-  ownRegisterId: string; timezone: string; own?: { status: string; openedAt: string } | null;
+/** One row per listed register with a live session, this device's as the own-register label; given `own` (its local session or null), that row comes from it. */
+export function openSessionRows(registers: readonly ListedRegister[], { ownRegisterId, timezone, own, t }: {
+  ownRegisterId: string; timezone: string; own?: { status: string; openedAt: string } | null; t: AppT;
 }): OpenSessionRow[] {
   const local: OpenSessionRow[] = own && (own.status === 'open' || own.status === 'counting')
-    ? [{ registerId: ownRegisterId, register: OWN_REGISTER_LABEL, status: own.status, since: formatClosureDate(own.openedAt, { timezone, locale: 'en' }).datetime }] : [];
+    ? [{ registerId: ownRegisterId, register: t('vendurepos.register_choice.this_device'), status: own.status, since: formatClosureDate(own.openedAt, { timezone, locale: 'en' }).datetime }] : [];
   return [...local, ...registers.flatMap((listed) => listed.session && !(own !== undefined && listed.id === ownRegisterId) ? [{
-    registerId: listed.id, register: listed.id === ownRegisterId ? OWN_REGISTER_LABEL : registerLabel(listed), status: listed.session.status,
+    registerId: listed.id, register: listed.id === ownRegisterId ? t('vendurepos.register_choice.this_device') : registerLabel(listed, t), status: listed.session.status,
     since: formatClosureDate(listed.session.openedAt, { timezone, locale: 'en' }).datetime,
   }] : [])];
 }
@@ -146,10 +147,10 @@ export function closureSummary(closures: readonly Closure[], { open, openFloats 
 
 /** v2's closures CSV (TallyUI exportCsv, WCPOS's own) of the closures this sheet lists, in English. */
 export function closureHistoryCsv(rows: readonly Closure[], options: {
-  ownRegisterId: string; names: Record<string, string>; storeKey: string; currency: string; timezone: string; today: string; store: string; filters?: ClosureFilters;
+  ownRegisterId: string; names: Record<string, string>; storeKey: string; currency: string; timezone: string; today: string; store: string; filters?: ClosureFilters; t: AppT;
 }): string {
   return exportCsv(listedClosures(rows, options), minorUnitDigits(options.currency), (key) => CSV_LABELS[key] ?? key,
-    { ...options.names, [options.ownRegisterId]: OWN_REGISTER_LABEL }, options.store);
+    { ...options.names, [options.ownRegisterId]: options.t('vendurepos.register_choice.this_device') }, options.store);
 }
 
 /** The closures CSV's file name: the listed closures' oldest to newest close date in the store's zone; today's when none. */

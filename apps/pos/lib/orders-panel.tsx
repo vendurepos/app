@@ -40,7 +40,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
     );
     return () => { live = false; };
   }, [session]);
-  const registerOptions = useMemo(() => registerFilterOptions(registerId, registers), [registerId, registers]);
+  const registerOptions = useMemo(() => registerFilterOptions(registerId, registers, t), [registerId, registers, t]);
   const query = useMemo<OrderListQuery>(() => ({ search, filters }), [search, filters]);
   const { orders, totalItems, notice, loading, loadMore, reload } = useOrderList(session, scope === 'store', query, timezone);
   const rows = useMemo(() => orders.map(order => toOrderTableRow(order, timezone)), [orders, timezone]);
