@@ -609,6 +609,9 @@ export const APP_EN = {
   'vendurepos.handover_slip.unsent_sales_other': '{count} unsent sales',
   'vendurepos.handover_slip.unsent_till_updates_one': '{count} unsent till update',
   'vendurepos.handover_slip.unsent_till_updates_other': '{count} unsent till updates',
+  'vendurepos.hand_over.print_title': 'Hand-over slip',
+  'vendurepos.hand_over.target_name': 'another account',
+  'vendurepos.hand_over.register': 'Register',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
