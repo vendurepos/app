@@ -144,6 +144,7 @@ export default function HomeScreen() {
 }
 
 function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): void }) {
+  const { storeNotice } = useSession();
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const { width, height } = useWindowDimensions();
@@ -445,6 +446,11 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
               <Text>Send again</Text>
             </Button>
           ) : null}
+        </HStack>
+      ) : null}
+      {storeNotice !== null ? (
+        <HStack dataSet={{ print: 'hide' }} className="items-center border-b border-border px-4 py-2" space="sm">
+          <Text testID="store-epoch-notice" className="flex-1 text-sm text-muted-foreground">{storeNotice}</Text>
         </HStack>
       ) : null}
       {registerNotice ? (

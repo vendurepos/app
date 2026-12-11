@@ -7,9 +7,10 @@ import { checkBarcodeField, isFieldName } from './barcode-field';
 import { logout } from './logout';
 import { merchantTextError } from './merchant-text';
 import { DEVICE_KEY_FALLBACK_NAME, sessionContext, type Session } from './session';
+import { parseStoreEpoch } from './store-epoch';
 import { normalizeStoreUrl } from './store-url';
 
-export type SignInOutcome = { ok: true; session: Session } | { ok: false; error: string };
+export type SignInOutcome = { ok: true; session: Session; storeEpoch?: string } | { ok: false; error: string };
 
 // A password account the plugin answers 403: it has neither TallyPosSell nor CreateOrder (medusapos ADR 0023, "At sign-in").
 export const POS_ACCESS_REFUSED_TEXT = APP_EN['vendurepos.sign_in_error.access_refused'];
@@ -42,12 +43,14 @@ export async function signIn(
       settings: PROVISIONAL_SETTINGS, stock: PROVISIONAL_STOCK,
     };
     const context = { ...sessionContext(session), signal: init.signal };
+    let storeEpoch: string | undefined;
     try {
       const response = await fetch(`${normalized.url}/tally/v1/info`, { headers: sessionContext(session).headers, signal: init.signal });
       if (response.status === 403) {
         void logout({ url: normalized.url, token });
         return { ok: false, error: t('vendurepos.sign_in_error.access_refused') };
       }
+      if (response.ok) storeEpoch = parseStoreEpoch(await response.json());
     } catch (error) {
       if ((error as { name?: unknown })?.name === 'AbortError') throw error;
     }
@@ -56,7 +59,7 @@ export async function signIn(
       void logout({ url: normalized.url, token });
       return { ok: false, error: store.error };
     }
-    return { ok: true, session: { ...session, settings: store.settings, stock: store.stock } };
+    return { ok: true, session: { ...session, settings: store.settings, stock: store.stock }, ...(storeEpoch ? { storeEpoch } : {}) };
   } catch (error) {
     if (signedIn) void logout({ url: normalized.url, token });
     rethrowAbort(error, init.signal);
@@ -131,11 +134,12 @@ async function signInWithDeviceKey(values: Record<string, string | undefined>, i
       return null;
     });
     const device = (typeof body?.device?.name === 'string' && body.device.name.trim()) || DEVICE_KEY_FALLBACK_NAME;
+    const storeEpoch = parseStoreEpoch(body);
     checkedKey = true;
     const context = { ...sessionContext(provisional), signal: init.signal };
     const store = await readStore(context, barcodeField, t);
     if (!store.ok) return { ok: false, error: store.error };
-    return { ok: true, session: { ...provisional, device, settings: store.settings, stock: store.stock } };
+    return { ok: true, session: { ...provisional, device, settings: store.settings, stock: store.stock }, ...(storeEpoch ? { storeEpoch } : {}) };
   } catch (error) {
     rethrowAbort(error, init.signal);
     const message = error instanceof Error ? error.message : String(error);

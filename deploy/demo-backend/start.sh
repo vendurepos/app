@@ -4,6 +4,8 @@ set -euo pipefail
 readonly DEMO_DB=vendurepos_demo
 # The pristine copy of the seeded store.
 readonly GOLDEN_DB=vendurepos_demo_golden
+# packages/vendure-plugin/src/service/store-epoch.service.ts mints a new epoch when this row is missing.
+readonly STORE_EPOCH_KEY=tallyPos.storeEpoch
 # The demo Postgres's hostname on the Coolify network; the desk changes this line if Coolify names it differently.
 readonly DEMO_HOST=vpdemo-postgres
 # The only other non-template database allowed on this server.
@@ -54,6 +56,7 @@ if ! grep -Fxq "$DEMO_DB" <<< "$databases"; then
   if grep -Fxq "$GOLDEN_DB" <<< "$databases"; then
     # A failed reset leaves the demo missing beside its golden copy; restore it rather than reseed.
     psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "CREATE DATABASE $DEMO_DB TEMPLATE $GOLDEN_DB"
+    psql -X -v ON_ERROR_STOP=1 -d "$DEMO_DB" -c "DELETE FROM settings_store_entry WHERE key = '$STORE_EPOCH_KEY' AND scope = ''"
   else
     psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "CREATE DATABASE $DEMO_DB"
   fi

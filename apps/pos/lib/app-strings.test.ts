@@ -30,6 +30,7 @@ const SOURCES = {
   'vendurepos.settings_tax.': ['./tax-settings-card.tsx', './tax-settings.ts'],
   'vendurepos.settings_appearance.': './theme-settings.tsx',
   'vendurepos.settings_sync_log.': './sync-log-card.tsx',
+  'vendurepos.store_epoch.': './store-epoch-sign-in.ts',
   'vendurepos.store_health.': './store-health-panel.tsx',
   'vendurepos.sync_cadence.': ['./sync-cadence-card.tsx', './sync-cadence.ts'],
   'vendurepos.store_health_status.': './store-health.ts',

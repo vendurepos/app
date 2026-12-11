@@ -3,7 +3,7 @@ import {
   type CashMovementCollection, type ClosureCollection, type PosOrder, type RegisterCommandCollection, type RegisterSessionCollection,
   addPosRefundCollection, type PosRefundCollection,
 } from '@tallyui/pos';
-import { addRxPlugin, createRxDatabase, type RxCollection } from 'rxdb';
+import { addRxPlugin, createRxDatabase, removeRxDatabase, type RxCollection } from 'rxdb';
 import { appStorage } from './app-storage';
 import { storeKeyHash, type Session } from './session';
 import type { SaleSettingsState } from './use-sale-settings';
@@ -14,8 +14,8 @@ export type OrderStore = Pick<Session, 'url' | 'channelToken'>;
 /**
  * Finalized sales wait in `pos_orders` until useOrderOutbox sends them. Each store and channel has its own database,
  * never the catalogue's: sign-out removes the catalogue database (removeCatalogueDatabaseWithin), and a sale whose
- * money is taken must survive that; a till signed in to store B must never count or send store A's orders. So
- * nothing removes an orders database, and it is named by a hash, never the channel token itself.
+ * money is taken must survive that; a till signed in to store B must never count or send store A's orders. Only the
+ * store-epoch clear removes it, when nothing is unsent. Its name holds a hash, never the channel token itself.
  */
 export function ordersDatabaseName({ url, channelToken }: OrderStore): string {
   return `vendurepos_orders_${storeKeyHash(`${url}\n${channelToken ?? ''}`)}`;
@@ -35,6 +35,19 @@ const DEV_MODE = process.env.NODE_ENV !== 'production';
 // Per name, settles once the last handle opened under it is closed (or its open failed): the next open waits for
 // it, so a name is never open twice.
 const released = new Map<string, Promise<void>>();
+
+/** Removes a store's orders database for the store-epoch clear, after open handles close and before the next open. */
+export async function removeOrderStore(name: string): Promise<void> {
+  const previous = released.get(name);
+  let release!: () => void;
+  released.set(name, new Promise<void>((resolve) => { release = resolve; }));
+  try {
+    await previous;
+    await removeRxDatabase(name, appStorage());
+  } finally {
+    release();
+  }
+}
 
 /** The register's collections, local fiscal records in the orders database beside pos_orders (TallyUI's INTEGRATION.md). */
 export type RegisterCollections = {

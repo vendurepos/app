@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import { useSession } from './session-context';
 import { signIn } from './sign-in';
+import { settleSignIn } from './store-epoch-sign-in';
 import { useAppT } from './use-app-t';
 
 export function useSignIn() {
@@ -22,8 +24,13 @@ export function useSignIn() {
       const result = await signIn(values, { signal: controller.signal, t });
       if (controller.signal.aborted) return false;
       if (result.ok) {
-        setSignedIn(result.session);
-        return true;
+        const settled = await settleSignIn(result, t, { platform: Platform.OS });
+        if (controller.signal.aborted) return false;
+        if (settled.ok) {
+          setSignedIn(result.session, settled.notice);
+          return true;
+        }
+        setError(settled.error);
       } else {
         setError(result.error);
       }

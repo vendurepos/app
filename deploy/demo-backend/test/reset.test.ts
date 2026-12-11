@@ -9,6 +9,7 @@ const listing = 'select datname from pg_database where not datistemplate';
 const tables = "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r','p') and n.nspname not in ('pg_catalog','information_schema') and n.nspname not like 'pg_toast%'";
 const drop = 'DROP DATABASE vendurepos_demo WITH (FORCE)';
 const restore = 'CREATE DATABASE vendurepos_demo TEMPLATE vendurepos_demo_golden';
+const epochDelete = "DELETE FROM settings_store_entry WHERE key = 'tallyPos.storeEpoch' AND scope = ''";
 
 function runReset(overrides: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'demo-reset-'));
@@ -22,6 +23,7 @@ case "$*" in
   *pg_class*) printf '%s\\n' "\${STUB_POSTGRES_TABLES:-0}" ;;
   *pg_database*) printf '%s\\n' "$STUB_DATABASES" ;;
   *'DROP DATABASE'*) if [ "\${STUB_DROP_FAILS:-0}" = 1 ]; then exit 1; fi ;;
+  *'DELETE FROM'*) if [ "\${STUB_DELETE_FAILS:-0}" = 1 ]; then exit 1; fi ;;
   *'CREATE DATABASE'*)
     read -r count < "$STUB_LOG.count"
     printf '%s\\n' "$((count + 1))" > "$STUB_LOG.count"
@@ -92,14 +94,31 @@ describe('hosted demo reset', () => {
   it('only drops the demo and restores from its golden copy', () => {
     const result = runReset();
     expect(result.status).toBe(0);
-    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore]);
-    for (const call of result.calls) expect(call.match(/(?:^| )-d (\S+)/g)).toEqual([' -d postgres']);
+    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore, epochDelete]);
+    for (const call of result.calls) {
+      expect(call.match(/(?:^| )-d (\S+)/g)).toEqual([call.endsWith(epochDelete) ? ' -d vendurepos_demo' : ' -d postgres']);
+    }
+  });
+
+  it('deletes the store epoch from the restored demo before restarting', () => {
+    const result = runReset({ DEMO_RESET_NO_RESTART: '' });
+    expect(result.status).toBe(0);
+    expect(result.calls.slice(-3)).toEqual([
+      expect.stringContaining(restore), `-X -v ON_ERROR_STOP=1 -d vendurepos_demo -c ${epochDelete}`, 'kill -TERM 1',
+    ]);
+  });
+
+  it('restarts but exits 1 when the store epoch cannot be deleted', () => {
+    const result = runReset({ STUB_DELETE_FAILS: '1', DEMO_RESET_NO_RESTART: '' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('reset: restored vendurepos_demo but could not delete its store epoch; tills will not refresh until it is deleted');
+    expect(result.calls.slice(-2)).toEqual([expect.stringContaining(epochDelete), 'kill -TERM 1']);
   });
 
   it('ignores inherited PGDATABASE when dropping and restoring', () => {
     const result = runReset({ PGDATABASE: 'wcpos' });
     expect(result.status).toBe(0);
-    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore]);
+    expect(result.calls.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore, epochDelete]);
     expect(result.calls.join('\n')).not.toContain('wcpos');
   });
 
@@ -115,14 +134,14 @@ describe('hosted demo reset', () => {
     expect(result.status).toBe(0);
     expect(result.calls.filter(call => call.startsWith('sleep '))).toEqual(['sleep 2']);
     const psql = result.calls.filter(call => !call.startsWith('kill ') && !call.startsWith('sleep '));
-    expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore, restore]);
+    expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore, restore, epochDelete]);
   });
 
   it('retries the restore even when the pause is interrupted', () => {
     const result = runReset({ STUB_CREATE_FAILS: '1', STUB_SLEEP_STATUS: '130' });
     expect(result.status).toBe(0);
     const psql = result.calls.filter(call => !call.startsWith('kill ') && !call.startsWith('sleep '));
-    expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore, restore]);
+    expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore, restore, epochDelete]);
   });
 
   it('restarts with the demo missing when the restore fails twice', () => {
@@ -144,7 +163,7 @@ describe('hosted demo reset', () => {
     const result = runReset({ DEMO_RESET_NO_RESTART: '' });
     expect(result.status).toBe(0);
     const psql = result.calls.filter(call => !call.startsWith('kill ') && !call.startsWith('sleep '));
-    expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore]);
+    expect(psql.map(call => call.split(' -c ')[1])).toEqual([listing, tables, drop, restore, epochDelete]);
     expect(result.calls).toEqual([...psql, 'kill -TERM 1']);
   });
 

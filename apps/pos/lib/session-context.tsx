@@ -3,22 +3,26 @@ import { clearSession, loadSession, saveSession, type Session } from './session'
 
 const SessionContext = createContext<{
   session: Session | null;
-  setSignedIn(session: Session): void;
+  storeNotice: string | null;
+  setSignedIn(session: Session, storeNotice?: string | null): void;
   signOut(): void;
 } | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }): JSX.Element {
   const [session, setSession] = useState(loadSession);
-  function setSignedIn(nextSession: Session) {
+  const [storeNotice, setStoreNotice] = useState<string | null>(null);
+  function setSignedIn(nextSession: Session, notice?: string | null) {
     saveSession(nextSession);
     setSession(nextSession);
+    if (notice !== undefined) setStoreNotice(notice);
   }
   function signOut() {
     clearSession();
     setSession(null);
+    setStoreNotice(null);
   }
   return (
-    <SessionContext.Provider value={{ session, setSignedIn, signOut }}>
+    <SessionContext.Provider value={{ session, storeNotice, setSignedIn, signOut }}>
       {children}
     </SessionContext.Provider>
   );
