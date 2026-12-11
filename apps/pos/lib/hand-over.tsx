@@ -3,6 +3,7 @@ import { SwitchConfirm } from '@tallyui/components';
 import { switchWarnings, type OutboxHealth, type useRegisterSession } from '@tallyui/pos';
 import { handoverSlipLines } from './handover-slip';
 import { printLines } from './print-lines';
+import { useAppT } from './use-app-t';
 
 /**
  * Hand the till to another account (CHECKLIST 6.1, v2's "Hand the till to"): a cashier is a Vendure administrator, so
@@ -14,11 +15,12 @@ export function HandOverConfirm({ register, outbox, parkedSales, paidMinor, stor
   /** Sign out is locked (lib/sign-out-lock.ts) or already under way: the confirm does nothing, as Sign out's button. */
   disabled: boolean; onCancel(): void; onSignOut(): void;
 }): JSX.Element {
+  const t = useAppT();
   const warnings = switchWarnings({ kind: 'cashier', outbox, parkedSales, paidMinor, sessionStatus: register.session?.status ?? null });
   const printHandover = () => {
     // A failed print leaves the dialog as it was, and the cashier can print again or hand over.
     if (register.session) void printLines('Hand-over slip', handoverSlipLines(
-      { session: register.session, expected: register.expected, salesCount: register.salesCount, blind: register.blind }, { store, registerName, currency, timezone, printedAt: new Date().toISOString(), cashier, outbox },
+      { session: register.session, expected: register.expected, salesCount: register.salesCount, blind: register.blind }, { store, registerName, currency, timezone, printedAt: new Date().toISOString(), cashier, outbox }, t,
     )).catch(() => undefined);
   };
   return <SwitchConfirm kind="cashier" warnings={warnings} targetName="another account" registerName={registerName ?? 'Register'} onConfirm={() => { if (!disabled) onSignOut(); }} onCancel={onCancel} onPrintHandover={printHandover} />;
