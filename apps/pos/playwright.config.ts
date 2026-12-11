@@ -8,9 +8,13 @@ const BASE_URL = process.env.E2E_BASE_URL;
 export default defineConfig({
   testDir: 'e2e',
   // The demo build's spec runs alone, against the demo export (scripts/e2e-demo.sh); never against a normal build.
-  testMatch: process.env.E2E_DEMO ? ['**/demo.spec.ts'] : undefined,
+  // scripts/e2e-hosted-store.sh runs only the hosted store's post-deploy check.
+  testMatch: process.env.E2E_DEMO ? ['**/demo.spec.ts']
+    : process.env.E2E_HOSTED_STORE ? ['**/hosted-store.spec.ts'] : undefined,
   // The initial-sync measurement is not a test: only scripts/measure-sync.sh runs it.
-  testIgnore: process.env.E2E_DEMO ? [] : process.env.MEASURE_SYNC ? ['**/demo.spec.ts'] : ['**/measure-sync.spec.ts', '**/demo.spec.ts'],
+  testIgnore: process.env.E2E_DEMO || process.env.E2E_HOSTED_STORE ? []
+    : process.env.MEASURE_SYNC ? ['**/demo.spec.ts', '**/hosted-store.spec.ts']
+    : ['**/measure-sync.spec.ts', '**/demo.spec.ts', '**/hosted-store.spec.ts'],
   workers: 1,
   retries: 0,
   timeout: 60_000,

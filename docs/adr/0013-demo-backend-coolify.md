@@ -119,6 +119,8 @@ The workflow measures the same numbers on each CI run. The image is about 1.3 GB
 
 ## Consequences
 
+After each app.vendurepos.com or demo-backend deploy, someone runs `pnpm e2e:hosted-store` by hand with the tester login from `~/agent/private/vendurepos-demo.md`. The check signs in, parks and resumes a sale, takes payment in cash and reads the order back through the Admin API. It does not run in CI. The runner refuses trace, debug, UI and headed runs and deletes Playwright's output on exit so the login is never recorded.
+
 - **Every merge that touches the store or the plugin proves the hosted image boots, seeds, sells, resets and refuses.** A deploy is a commit the workflow has already smoked; the pushed image is a rebuild of it.
 - **A reset ends every session.** Signed-in tills get 401 and are asked to sign in again. Until app#836, their local orders outlive the server's.
 - **The guard is only as exact as its host constant.** Pointing the backend at another server takes a code change and a review, not a Coolify edit.
