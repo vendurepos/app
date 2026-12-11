@@ -1,5 +1,6 @@
 import type { PaymentDriverRegistry } from '@tallyui/pos';
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import type { AppT } from './app-strings';
 import { STRIPE_TERMINAL_PROVIDER } from './payment-drivers';
 import { defaultStore, sessionContext, type KeyValueStore, type Session } from './session';
 
@@ -72,12 +73,12 @@ export async function fetchCardReaders(session: Session, methodIds: readonly str
 }
 
 export interface CardReaderChoice { id: string | null; label: string; status: string | null }
-/** The radio rows: "No card reader" first, then the listed readers, then the remembered one if the store did not list it. */
-export function readerChoices(listed: readonly ListedCardReader[] | null, chosen: ChosenCardReader | null): CardReaderChoice[] {
-  const rows: CardReaderChoice[] = [{ id: null, label: 'No card reader', status: null }];
+/** The radio rows: the no-reader row first, then the listed readers, then the remembered one if the store did not list it. */
+export function readerChoices(listed: readonly ListedCardReader[] | null, chosen: ChosenCardReader | null, t: AppT): CardReaderChoice[] {
+  const rows: CardReaderChoice[] = [{ id: null, label: t('vendurepos.card_readers.none'), status: null }];
   for (const reader of listed ?? []) rows.push({ id: reader.id, label: reader.label ?? reader.id,
-    status: reader.status === 'online' ? 'Online' : reader.status === 'offline' ? 'Offline' : null });
-  if (chosen && !listed?.some((reader) => reader.id === chosen.id)) rows.push({ ...chosen, status: listed === null ? null : 'Not listed by the store' });
+    status: reader.status === 'online' ? t('vendurepos.card_readers.online') : reader.status === 'offline' ? t('vendurepos.card_readers.offline') : null });
+  if (chosen && !listed?.some((reader) => reader.id === chosen.id)) rows.push({ ...chosen, status: listed === null ? null : t('vendurepos.card_readers.not_listed') });
   return rows;
 }
 

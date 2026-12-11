@@ -1,5 +1,6 @@
 import { createPaymentDriverRegistry } from '@tallyui/pos';
 import { afterEach, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { CARD_READER_KEY, CARD_READERS_TIMEOUT_MS, fetchCardReaders, loadCardReader, readerChoices, saveCardReader, subscribeCardReader, syncCardReader } from './card-readers';
 import { createPaymentDrivers } from './payment-drivers';
 import { type KeyValueStore, type Session } from './session';
@@ -103,11 +104,11 @@ it('c1: shows none first, listed statuses, and a missing choice without claiming
   const listed = [{ ...front, status: 'online' }, { ...back, status: 'offline' }, { id: 'tmr_3', label: null, status: null }] as const;
   const rows = [none, { ...front, status: 'Online' }, { ...back, status: 'Offline' }, { id: 'tmr_3', label: 'tmr_3', status: null }];
   const missing = { id: 'tmr_4', label: 'Side' };
-  expect(readerChoices(null, null)).toEqual([none]);
-  expect(readerChoices(listed, null)).toEqual(rows);
-  expect(readerChoices(listed, front)).toEqual(rows);
-  expect(readerChoices(listed, missing)).toEqual([...rows, { ...missing, status: 'Not listed by the store' }]);
-  expect(readerChoices(null, missing)).toEqual([none, { ...missing, status: null }]);
+  expect(readerChoices(null, null, englishT)).toEqual([none]);
+  expect(readerChoices(listed, null, englishT)).toEqual(rows);
+  expect(readerChoices(listed, front, englishT)).toEqual(rows);
+  expect(readerChoices(listed, missing, englishT)).toEqual([...rows, { ...missing, status: 'Not listed by the store' }]);
+  expect(readerChoices(null, missing, englishT)).toEqual([none, { ...missing, status: null }]);
 });
 
 it('s1: holds only the remembered reader, without reconnecting it or requiring a Stripe driver', async () => {

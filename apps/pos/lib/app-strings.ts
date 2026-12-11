@@ -499,6 +499,14 @@ export const APP_EN = {
   'vendurepos.search_fields.no_variant_field': "This store's product variants have no custom field named \"{name}\".",
   'vendurepos.search_fields.not_searchable': 'The custom field "{name}" is not a single text or number field, so it cannot be searched.',
   'vendurepos.search_fields.check_failed': 'Could not check the fields with the store ({reason}). Try again when online.',
+  'vendurepos.card_readers.none': 'No card reader',
+  'vendurepos.card_readers.online': 'Online',
+  'vendurepos.card_readers.offline': 'Offline',
+  'vendurepos.card_readers.not_listed': 'Not listed by the store',
+  'vendurepos.settings_scanner_test.key_enter': 'Enter',
+  'vendurepos.settings_scanner_test.key_space': 'Space',
+  'vendurepos.settings_scanner_test.key_char': '"{char}"',
+  'vendurepos.settings_scanner_test.key_gap': '{label} · {ms} ms',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
