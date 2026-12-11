@@ -2,7 +2,19 @@ import { describe, expect, it } from 'vitest';
 import type { SalesFilters } from '@tallyui/components';
 import type { ProductTraits } from '@tallyui/core';
 import { presetRange, type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures } from '@tallyui/pos';
-import { catalogueJoin, cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
+import { catalogueJoin, cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, reportStatusOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
+
+it('names the till status options from the catalogue', () => {
+  const keyT = ((key: string) => key) as AppT;
+  expect(reportStatusOptions(englishT)).toEqual([
+    { value: 'all', label: 'All' }, { value: 'applied', label: 'Synced' }, { value: 'pending', label: 'Waiting to sync' },
+  ]);
+  expect(reportStatusOptions(keyT).map(({ label }) => label)).toEqual([
+    'vendurepos.till_reports.status_all', 'vendurepos.till_reports.status_applied', 'vendurepos.till_reports.status_pending',
+  ]);
+});
 
 it('runningTotal sums each value with every value before it', () => {
   expect(runningTotal([])).toStrictEqual([]);

@@ -10,7 +10,7 @@ import { useBrandFacetIds, withBrands } from './product-facets';
 import { cardPanel, panelCsvFileName, panelScope } from './reports-card-panels';
 import { salesCsv, salesCsvFileName } from './sales-csv';
 import { salesSummaryLines } from './sales-summary-lines';
-import { catalogueJoin, cashierNameOf, initialSalesFilters, storeCashierNameOf, reportOptions, REPORT_STATUS_OPTIONS, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
+import { catalogueJoin, cashierNameOf, initialSalesFilters, storeCashierNameOf, reportOptions, reportStatusOptions, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
 import type { Session } from './session';
 import type { CollectionImage } from './collection-categories';
 import { reportsView, type ReportsView } from './store-sales';
@@ -59,12 +59,13 @@ export function ReportsPanel({ session, orders, refunds, products, traits, colle
   const cashierOptions = useMemo(() => withCashierOptions(options.cashierOptions,
     [...(store.status === 'ok' || store.status === 'loading' ? storeCashierIds : []), filters.cashierId]),
     [options.cashierOptions, store.status, storeCashierIds, filters.cashierId]);
+  const statusOptions = useMemo(() => reportStatusOptions(t), [t]);
   // The store's figures when they came (8.1f), else this till's own: never a mix of the two.
   const view = useMemo(() => reportsView(store, () => ({
     figures: tillSalesFigures({ orders: orderList, refunds: refundList, filters, timezone, join }),
     hourly: tillHourly({ orders: orderList, filters, timezone }),
     spread: tillOrderSpread({ orders: orderList, filters, timezone }),
-  }), REPORT_STATUS_OPTIONS), [store, orderList, refundList, filters, timezone, join]);
+  }), statusOptions, t), [store, orderList, refundList, filters, timezone, join, statusOptions, t]);
   // The store's cashiers may never have sold on this till, so an id the filter does not list names itself.
   const storeCashierName = useMemo(() => storeCashierNameOf(cashierName), [cashierName]);
   const shownCashierName = view.storeWide ? storeCashierName : cashierName;
@@ -117,7 +118,7 @@ export function ReportsPanel({ session, orders, refunds, products, traits, colle
             <View className="flex-row gap-2">
               <Button testID="reports-print-summary" variant="secondary" onPress={() => {
                 setPrintFailed(false);
-                printLines(t('vendurepos.reports.print_title'), salesSummaryLines(view.figures, currency, view.tillOnly)).catch(() => setPrintFailed(true));
+                printLines(t('vendurepos.reports.print_title'), salesSummaryLines(view.figures, currency, t, view.tillOnly)).catch(() => setPrintFailed(true));
               }}><Text>{t('vendurepos.reports.print_summary')}</Text></Button>
               {Platform.OS === 'web' ? (
                 <Button testID="reports-export-csv" variant="secondary" onPress={exportCsv}><Text>{t('vendurepos.reports.export_csv')}</Text></Button>

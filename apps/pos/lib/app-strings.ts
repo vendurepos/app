@@ -582,6 +582,21 @@ export const APP_EN = {
   'vendurepos.receipt.refund_owed': 'Refund owed to {method}',
   'vendurepos.receipt.refund_owed_unknown': 'Refund owed to this payment method',
   'vendurepos.sale_address.zone_block': "This sale's address is outside this till's tax area, so the store would refuse the sale. Tap Remove address to take payment.",
+  'vendurepos.sales_summary.title': 'Sales summary',
+  'vendurepos.sales_summary.total': 'Total {amount}',
+  'vendurepos.sales_summary.orders': 'Orders {orders}',
+  'vendurepos.sales_summary.average': 'Average order {amount}',
+  'vendurepos.sales_summary.items': 'Items {items}',
+  'vendurepos.sales_summary.discounts': 'Discounts {amount}',
+  'vendurepos.sales_summary.tax': 'Tax {amount}',
+  'vendurepos.sales_summary.refunds': 'Refunds {refunds} · {amount}',
+  'vendurepos.sales_summary.payments': 'Payments',
+  'vendurepos.store_sales.till_only': 'This till only',
+  'vendurepos.store_sales.till_only_offline': 'This till only, offline',
+  'vendurepos.store_sales.status_all': 'All',
+  'vendurepos.till_reports.status_all': 'All',
+  'vendurepos.till_reports.status_applied': 'Synced',
+  'vendurepos.till_reports.status_pending': 'Waiting to sync',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

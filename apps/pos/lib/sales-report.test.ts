@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { fetchSalesReport, fetchSalesReportV2, type SalesReportV2, type SalesReportV3, type SalesReportV4, type SalesReportV5, type SalesReportV6 } from './sales-report';
 import type { Session } from './session';
 import { NO_MARGIN, reportsView, storeAnswer, storeSalesFigures } from './store-sales';
@@ -181,7 +182,7 @@ describe('fetchSalesReport', () => {
     expect(figures.categories).toHaveLength(2);
     // Before v5 the report has no cashier figure.
     expect(figures.cashiers).toEqual([]);
-    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(['brands', 'cashiers']);
+    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, [], englishT).hide).toEqual(['brands', 'cashiers']);
   });
 
   it('P2: falls back to v3 on a v6, v5 and v4 404, and maps its median, largest and categories as products map, with no rounding', async () => {
@@ -202,7 +203,7 @@ describe('fetchSalesReport', () => {
     ]);
     expect(figures.products).toEqual([{ key: 'T_1', name: 'Mug', quantity: 2, netMinor: 1000, margin: NO_MARGIN }]);
     // A v3 answer shows the Categories card in the store's view.
-    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(['brands', 'cashiers']);
+    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, [], englishT).hide).toEqual(['brands', 'cashiers']);
   });
 
   it('P3: falls back to v2 on a v6, v5, v4 and v3 404, without median, largest or categories', async () => {
@@ -225,7 +226,7 @@ describe('fetchSalesReport', () => {
     expect(figures.totals.largestMinor).toBeUndefined();
     expect(figures.totals).toMatchObject({ roundingMinor: 0, netMinor: 800 });
     expect(figures.categories).toEqual([]);
-    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, []).hide).toEqual(['brands', 'cashiers', 'categories']);
+    expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, [], englishT).hide).toEqual(['brands', 'cashiers', 'categories']);
   });
 
   it('P4: answers unsupported when v6, v5, v4, v3 and v2 are all missing', async () => {

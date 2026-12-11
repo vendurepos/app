@@ -25,7 +25,7 @@ const V3: SalesReportV3 = {
 };
 const viewOf = (store: StoreSales) => {
   const spread: Spread = { current: { medianMinor: 0, largestMinor: 0 }, comparison: undefined };
-  return reportsView(store, () => ({ figures: {} as SalesFigures, hourly: null, spread }), []);
+  return reportsView(store, () => ({ figures: {} as SalesFigures, hourly: null, spread }), [], englishT);
 };
 const answer = (report: SalesReportV2 | SalesReportV3) =>
   storeAnswer({ status: 'ok', report }, { status: 'ok', report }, DAY, BEFORE, true);

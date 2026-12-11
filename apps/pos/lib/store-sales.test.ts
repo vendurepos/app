@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SalesFigures } from '@tallyui/pos';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import type { SalesReportOutcome, SalesReportV2, SalesReportV4, SalesReportV5, SalesReportV6 } from './sales-report';
 import { NO_MARGIN, reportsView, shownStore, storeAnswer, storeHourly, storeSalesFigures, type Spread, type StoreSales } from './store-sales';
 
@@ -162,10 +164,18 @@ describe('reportsView', () => {
   const TILL_OPTIONS = [{ value: 'all', label: 'All' }, { value: 'applied', label: 'Synced' }, { value: 'pending', label: 'Waiting to sync' }];
   const tillFn = () => vi.fn(() => ({ figures: TILL_FIGURES, hourly: null, spread: TILL_SPREAD }));
 
+  it('reads the captions and the store status option from the catalogue', () => {
+    const keyT = ((key: string) => key) as AppT;
+    const store = reportsView({ status: 'ok', figures: STORE, hourly: null }, tillFn(), TILL_OPTIONS, keyT);
+    expect(store.statusOptions).toEqual([{ value: 'all', label: 'vendurepos.store_sales.status_all' }]);
+    expect(reportsView({ status: 'offline' }, tillFn(), TILL_OPTIONS, keyT).tillOnly).toBe('vendurepos.store_sales.till_only_offline');
+    expect(reportsView({ status: 'forbidden' }, tillFn(), TILL_OPTIONS, keyT).tillOnly).toBe('vendurepos.store_sales.till_only');
+  });
+
   it('store mode hides categories, the hero spread and the sync statuses, and never reads the till', () => {
     const till = tillFn();
     const hourly = storeHourly(REPORT, COMPARE, DAY, BEFORE, true);
-    const view = reportsView({ status: 'ok', figures: STORE, hourly }, till, TILL_OPTIONS);
+    const view = reportsView({ status: 'ok', figures: STORE, hourly }, till, TILL_OPTIONS, englishT);
     expect(view.figures).toBe(STORE);
     expect(view.hourly).toBe(hourly);
     expect(till).not.toHaveBeenCalled();
@@ -179,14 +189,14 @@ describe('reportsView', () => {
   });
 
   it('store mode shows the Cashiers and Brands cards only for a v5 answer', () => {
-    expect(reportsView({ status: 'ok', figures: STORE, hourly: null, categories: true, cashiers: true, brands: true }, tillFn(), TILL_OPTIONS).hide).toEqual([]);
-    expect(reportsView({ status: 'ok', figures: STORE, hourly: null, categories: true, cashiers: true }, tillFn(), TILL_OPTIONS).hide).toEqual(['brands']);
-    expect(reportsView({ status: 'ok', figures: STORE, hourly: null, categories: true }, tillFn(), TILL_OPTIONS).hide).toEqual(['brands', 'cashiers']);
+    expect(reportsView({ status: 'ok', figures: STORE, hourly: null, categories: true, cashiers: true, brands: true }, tillFn(), TILL_OPTIONS, englishT).hide).toEqual([]);
+    expect(reportsView({ status: 'ok', figures: STORE, hourly: null, categories: true, cashiers: true }, tillFn(), TILL_OPTIONS, englishT).hide).toEqual(['brands']);
+    expect(reportsView({ status: 'ok', figures: STORE, hourly: null, categories: true }, tillFn(), TILL_OPTIONS, englishT).hide).toEqual(['brands', 'cashiers']);
   });
 
   it('offline and failed answers show the till with This till only, offline', () => {
     for (const status of ['offline', 'error'] as const) {
-      const view = reportsView({ status } as StoreSales, tillFn(), TILL_OPTIONS);
+      const view = reportsView({ status } as StoreSales, tillFn(), TILL_OPTIONS, englishT);
       expect(view.figures).toBe(TILL_FIGURES);
       expect(view.spread).toBe(TILL_SPREAD);
       expect(view.storeWide).toBe(false);
@@ -198,7 +208,7 @@ describe('reportsView', () => {
 
   it('a 403 or a plugin without v2 shows the till with This till only', () => {
     for (const status of ['forbidden', 'unsupported', 'loading'] as const) {
-      const view = reportsView({ status } as StoreSales, tillFn(), TILL_OPTIONS);
+      const view = reportsView({ status } as StoreSales, tillFn(), TILL_OPTIONS, englishT);
       expect(view.figures).toBe(TILL_FIGURES);
       expect(view.tillOnly).toBe('This till only');
       expect(view.hide).toEqual([]);
