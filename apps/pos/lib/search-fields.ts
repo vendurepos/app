@@ -1,5 +1,6 @@
 import type { SyncContext } from '@tallyui/core';
 import { useMemo, useSyncExternalStore } from 'react';
+import type { AppT } from './app-strings';
 import { isFieldName } from './barcode-field';
 import { defaultStore, storeKeyHash, type KeyValueStore, type Session } from './session';
 
@@ -57,7 +58,7 @@ export function searchFieldsText(fields: SearchFields): ((product: any) => (stri
 }
 
 export type SearchFieldsCheck = { ok: true } | { ok: false; error: string };
-export async function checkSearchFields(context: SyncContext, fields: SearchFields): Promise<SearchFieldsCheck> {
+export async function checkSearchFields(context: SyncContext, fields: SearchFields, t: AppT): Promise<SearchFieldsCheck> {
   try {
     const response = await fetch(`${context.baseUrl}/admin-api`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...context.headers }, signal: context.signal,
@@ -69,19 +70,19 @@ export async function checkSearchFields(context: SyncContext, fields: SearchFiel
     const entities = body.data.globalSettings.serverConfig.entityCustomFields as {
       entityName: string; customFields: { name: string; type: string; list: boolean }[];
     }[];
-    for (const [entity, names, label] of [['Product', fields.product, 'products'], ['ProductVariant', fields.variant, 'product variants']] as const) {
+    for (const [entity, names] of [['Product', fields.product], ['ProductVariant', fields.variant]] as const) {
       const available = entities.find(entry => entry.entityName === entity)?.customFields;
       for (const name of names) {
         const field = available?.find(entry => entry.name === name);
-        if (!field) return { ok: false, error: `This store's ${label} have no custom field named "${name}".` };
+        if (!field) return { ok: false, error: entity === 'Product' ? t('vendurepos.search_fields.no_product_field', { name }) : t('vendurepos.search_fields.no_variant_field', { name }) };
         if (field.list !== false || !['string', 'localeString', 'text', 'localeText', 'int', 'float'].includes(field.type)) {
-          return { ok: false, error: `The custom field "${name}" is not a single text or number field, so it cannot be searched.` };
+          return { ok: false, error: t('vendurepos.search_fields.not_searchable', { name }) };
         }
       }
     }
     return { ok: true };
   } catch (error) {
     if (context.signal?.aborted) throw error;
-    return { ok: false, error: `Could not check the fields with the store (${error instanceof Error ? error.message : String(error)}). Try again when online.` };
+    return { ok: false, error: t('vendurepos.search_fields.check_failed', { reason: error instanceof Error ? error.message : String(error) }) };
   }
 }

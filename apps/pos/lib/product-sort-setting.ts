@@ -4,11 +4,11 @@ import { defaultStore, type KeyValueStore } from './session';
 export const PRODUCT_SORT_KEY = 'vendurepos.till.productSort';
 /** The till's sort choices, after v2's Sort by; the first is the default. */
 export const PRODUCT_SORT_OPTIONS = [
-  { value: 'name-asc', label: 'Name A–Z', sort: { field: 'name', dir: 'asc' } },
-  { value: 'price-asc', label: 'Price low–high', sort: { field: 'price', dir: 'asc' } },
-  { value: 'price-desc', label: 'Price high–low', sort: { field: 'price', dir: 'desc' } },
-  { value: 'stock-desc', label: 'Stock high–low', sort: { field: 'stock', dir: 'desc' } },
-] as const satisfies readonly { value: string; label: string; sort: ProductSort }[];
+  { value: 'name-asc', sort: { field: 'name', dir: 'asc' } },
+  { value: 'price-asc', sort: { field: 'price', dir: 'asc' } },
+  { value: 'price-desc', sort: { field: 'price', dir: 'desc' } },
+  { value: 'stock-desc', sort: { field: 'stock', dir: 'desc' } },
+] as const satisfies readonly { value: string; sort: ProductSort }[];
 export type ProductSortOption = (typeof PRODUCT_SORT_OPTIONS)[number]['value'];
 
 /** The stored choice for this till, or 'name-asc' when none or not one of PRODUCT_SORT_OPTIONS. */

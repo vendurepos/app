@@ -50,6 +50,7 @@ const SOURCES = {
   'vendurepos.customers.': './customers-panel.tsx',
   'vendurepos.customer_sheet.': './customer-sheet.tsx',
   'vendurepos.register_choice.': ['./register-choice.ts', './register-switch.tsx', './closure-history.ts', './closure-history-sheet.tsx'],
+  'vendurepos.search_fields.': './search-fields.ts',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -202,4 +203,11 @@ it('the register names and statuses read their English', () => {
   expect(englishT('vendurepos.register_choice.unnamed', { id: '0193abcd' })).toBe('Register 0193abcd');
   expect(englishT('vendurepos.register_choice.open_since', { time: '14:38' })).toBe('Open since 14:38');
   expect(englishT('vendurepos.register_choice.open_since_on', { time: '14:38', device: 'Till two' })).toBe('Open since 14:38 on Till two');
+});
+
+it('the Product search check messages read their English', () => {
+  expect(englishT('vendurepos.search_fields.no_product_field', { name: 'supplierCode' })).toBe(`This store's products have no custom field named "supplierCode".`);
+  expect(englishT('vendurepos.search_fields.no_variant_field', { name: 'material' })).toBe(`This store's product variants have no custom field named "material".`);
+  expect(englishT('vendurepos.search_fields.not_searchable', { name: 'material' })).toBe('The custom field "material" is not a single text or number field, so it cannot be searched.');
+  expect(englishT('vendurepos.search_fields.check_failed', { reason: 'offline' })).toBe('Could not check the fields with the store (offline). Try again when online.');
 });

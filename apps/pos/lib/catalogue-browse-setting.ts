@@ -4,14 +4,14 @@ export const CATEGORY_BROWSE_KEY = 'vendurepos.till.categoryBrowse';
 export const VARIATIONS_STYLE_KEY = 'vendurepos.till.variationsStyle';
 /** v2's Browse by; the first is the default. */
 export const CATEGORY_BROWSE_OPTIONS = [
-  { value: 'tiles', label: 'Category tiles' },
-  { value: 'chips', label: 'Category chips' },
+  { value: 'tiles' },
+  { value: 'chips' },
 ] as const;
 /** v2's Variations; the first is the default. */
 export const VARIATIONS_STYLE_OPTIONS = [
-  { value: 'drill', label: 'Open in place' },
-  { value: 'popover', label: 'Popover' },
-  { value: 'list', label: 'List' },
+  { value: 'drill' },
+  { value: 'popover' },
+  { value: 'list' },
 ] as const;
 export type CategoryBrowse = (typeof CATEGORY_BROWSE_OPTIONS)[number]['value'];
 export type VariationsStyle = (typeof VARIATIONS_STYLE_OPTIONS)[number]['value'];

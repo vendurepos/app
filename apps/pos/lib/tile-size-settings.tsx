@@ -6,13 +6,16 @@ import { loadShowOutOfStock, saveShowOutOfStock } from './show-out-of-stock-sett
 import { loadTileSize, saveTileSize } from './tile-size-setting';
 import { loadTileFields, saveTileFields } from './tile-fields-setting';
 import { loadTableColumns, saveTableColumns } from './table-columns-setting';
-import { loadProductSortOption, saveProductSortOption, PRODUCT_SORT_OPTIONS } from './product-sort-setting';
-import { loadCategoryBrowse, loadVariationsStyle, saveCategoryBrowse, saveVariationsStyle, CATEGORY_BROWSE_OPTIONS, VARIATIONS_STYLE_OPTIONS } from './catalogue-browse-setting';
+import { loadProductSortOption, saveProductSortOption, PRODUCT_SORT_OPTIONS, type ProductSortOption } from './product-sort-setting';
+import { loadCategoryBrowse, loadVariationsStyle, saveCategoryBrowse, saveVariationsStyle, CATEGORY_BROWSE_OPTIONS, VARIATIONS_STYLE_OPTIONS, type CategoryBrowse, type VariationsStyle } from './catalogue-browse-setting';
 import { useAppT } from './use-app-t';
 
 /** Settings › Products: the tile size, tile fields and the table columns (TallyUI's CatalogueSettingsForm), whether out-of-stock products show, the sort, Browse by and Variations, for this till. */
 export function TileSizeSettings(): JSX.Element {
   const t = useAppT();
+  const sortLabels: Record<ProductSortOption, string> = { 'name-asc': t('vendurepos.settings_products.sort_name_asc'), 'price-asc': t('vendurepos.settings_products.sort_price_asc'), 'price-desc': t('vendurepos.settings_products.sort_price_desc'), 'stock-desc': t('vendurepos.settings_products.sort_stock_desc') };
+  const browseLabels: Record<CategoryBrowse, string> = { tiles: t('vendurepos.settings_products.browse_tiles'), chips: t('vendurepos.settings_products.browse_chips') };
+  const variationsLabels: Record<VariationsStyle, string> = { drill: t('vendurepos.settings_products.variations_drill'), popover: t('vendurepos.settings_products.variations_popover'), list: t('vendurepos.settings_products.variations_list') };
   const [tileSize, setTileSize] = useState(() => loadTileSize());
   const [tileFields, setTileFields] = useState(() => loadTileFields());
   const [tableColumns, setTableColumns] = useState(() => loadTableColumns());
@@ -42,8 +45,8 @@ export function TileSizeSettings(): JSX.Element {
             {PRODUCT_SORT_OPTIONS.map((item) => (
               <ToggleGroupItem key={item.value} value={item.value} testID={`product-sort-${item.value}`}
                 className={item.value === sortOption ? 'bg-secondary' : undefined}
-                accessibilityLabel={item.label}>
-                <Text>{item.label}</Text>
+                accessibilityLabel={sortLabels[item.value]}>
+                <Text>{sortLabels[item.value]}</Text>
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
@@ -55,8 +58,8 @@ export function TileSizeSettings(): JSX.Element {
             }}>
             {CATEGORY_BROWSE_OPTIONS.map((item) => (
               <ToggleGroupItem key={item.value} value={item.value} testID={`category-browse-setting-${item.value}`}
-                className={item.value === categoryBrowse ? 'bg-secondary' : undefined} accessibilityLabel={item.label}>
-                <Text>{item.label}</Text>
+                className={item.value === categoryBrowse ? 'bg-secondary' : undefined} accessibilityLabel={browseLabels[item.value]}>
+                <Text>{browseLabels[item.value]}</Text>
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
@@ -68,8 +71,8 @@ export function TileSizeSettings(): JSX.Element {
             }}>
             {VARIATIONS_STYLE_OPTIONS.map((item) => (
               <ToggleGroupItem key={item.value} value={item.value} testID={`variations-setting-${item.value}`}
-                className={item.value === variationsStyle ? 'bg-secondary' : undefined} accessibilityLabel={item.label}>
-                <Text>{item.label}</Text>
+                className={item.value === variationsStyle ? 'bg-secondary' : undefined} accessibilityLabel={variationsLabels[item.value]}>
+                <Text>{variationsLabels[item.value]}</Text>
               </ToggleGroupItem>
             ))}
           </ToggleGroup>

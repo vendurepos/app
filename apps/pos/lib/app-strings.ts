@@ -486,6 +486,19 @@ export const APP_EN = {
   'vendurepos.register_choice.open_since': 'Open since {time}',
   'vendurepos.register_choice.open_since_on': 'Open since {time} on {device}',
   'vendurepos.register_choice.close_first': 'Close the register first',
+  'vendurepos.settings_products.sort_name_asc': 'Name A–Z',
+  'vendurepos.settings_products.sort_price_asc': 'Price low–high',
+  'vendurepos.settings_products.sort_price_desc': 'Price high–low',
+  'vendurepos.settings_products.sort_stock_desc': 'Stock high–low',
+  'vendurepos.settings_products.browse_tiles': 'Category tiles',
+  'vendurepos.settings_products.browse_chips': 'Category chips',
+  'vendurepos.settings_products.variations_drill': 'Open in place',
+  'vendurepos.settings_products.variations_popover': 'Popover',
+  'vendurepos.settings_products.variations_list': 'List',
+  'vendurepos.search_fields.no_product_field': "This store's products have no custom field named \"{name}\".",
+  'vendurepos.search_fields.no_variant_field': "This store's product variants have no custom field named \"{name}\".",
+  'vendurepos.search_fields.not_searchable': 'The custom field "{name}" is not a single text or number field, so it cannot be searched.',
+  'vendurepos.search_fields.check_failed': 'Could not check the fields with the store ({reason}). Try again when online.',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
