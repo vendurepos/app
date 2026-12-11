@@ -7,7 +7,6 @@ import {
 import { loadPrinterProfiles, loadTemplatePrinters, printerPaper } from './printer-profiles';
 import { receiptPrinter } from './receipt-templates';
 import type { AppT } from './app-strings';
-import { useAppT } from './use-app-t';
 
 /** The cashier's line after a job reached the printer. */
 export const printedOn = (name: string, t: AppT) => t('vendurepos.receipt_printer.sent_to', { name });
@@ -76,8 +75,7 @@ export async function printTestTo(profile: PrinterProfile, t: AppT): Promise<str
  * line. `print` prints on `to` (the direct printer unless given) and resolves to the failure line, or null; a call with
  * no printer, or while a job runs, is ignored.
  */
-export function useReceiptPrinter() {
-  const t = useAppT();
+export function useReceiptPrinter(t: AppT) {
   const [printer] = useState(() => directPrinter(loadPrinterProfiles(), loadTemplatePrinters()));
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ text: string; failed: boolean } | null>(null);

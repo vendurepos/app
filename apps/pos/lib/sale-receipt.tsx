@@ -46,7 +46,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   const receipt = useMemo(() => stage.kind === 'receipt'
     ? buildReceiptData(stage.order, { storeName: store, cashier, cashierKind: liveReceiptCashierKind(till), register: registerId, paymentMethods, orderNumber: liveReceiptOrderNumber(code, stage.posOrder) }, stage.posOrder)
     : null, [stage, store, cashier, till, registerId, paymentMethods, code]);
-  const { printer, busy, status, print: printDirect } = useReceiptPrinter();
+  const { printer, busy, status, print: printDirect } = useReceiptPrinter(t);
   // Only a direct print fails; the till's notice offers Orders, not the dialog button that went with the receipt.
   const afterPrint = useCallback((failure: string | null, name: string) => {
     if (failure !== null && !mounted.current) onPrintFailedAfterClose?.(printFailedAfterClose(name, t));

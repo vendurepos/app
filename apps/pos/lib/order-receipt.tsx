@@ -26,7 +26,7 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
 }): JSX.Element {
   const t = useAppT();
   const receipt = storedReceiptData(order, { storeName: store, pricesIncludeTax, paymentMethods });
-  const direct = useReceiptPrinter();
+  const direct = useReceiptPrinter(t);
   const email = useReceiptEmailToggle();
   const notPaid = storedOrderNotPaid(order);
   const emailTo = !notPaid && canEmailReceipt(capabilities) && context !== undefined && order.code && order.customFields?.tallyClientOrderId
