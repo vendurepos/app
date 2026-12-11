@@ -8,11 +8,19 @@ readonly GOLDEN_DB=vendurepos_demo_golden
 readonly DEMO_HOST=vpdemo-postgres
 # The only other non-template database allowed on this server.
 readonly ADMIN_DB=postgres
+# Pause before the one restore retry while dropped database connections finish closing.
+readonly RESTORE_RETRY_SECONDS=2
 
 trim() {
   local value=$1
   value=${value#"${value%%[![:space:]]*}"}
   printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
+
+restart() {
+  [[ ${DEMO_RESET_NO_RESTART:-} != 1 ]] || return 0
+  echo "reset: $1"
+  kill -TERM 1
 }
 
 [[ ${VENDURE_DB_NAME:-} == "$DEMO_DB" ]] || { echo "reset: VENDURE_DB_NAME must be $DEMO_DB" >&2; exit 2; }
@@ -38,8 +46,16 @@ guard_server() {
 }
 guard_server
 psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "DROP DATABASE $DEMO_DB WITH (FORCE)"
-psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "CREATE DATABASE $DEMO_DB TEMPLATE $GOLDEN_DB"
-if [[ ${DEMO_RESET_NO_RESTART:-} != 1 ]]; then
-  echo 'reset: restored the golden copy; restarting the server on the fresh database'
-  kill -TERM 1
+restore() {
+  psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "CREATE DATABASE $DEMO_DB TEMPLATE $GOLDEN_DB"
+}
+
+if ! restore; then
+  sleep "$RESTORE_RETRY_SECONDS" || true
+  if ! restore; then
+    echo "reset: could not restore $DEMO_DB from $GOLDEN_DB; restarting so start.sh restores it" >&2
+    restart 'restarting with the demo database missing'
+    exit 1
+  fi
 fi
+restart 'restored the golden copy; restarting the server on the fresh database'

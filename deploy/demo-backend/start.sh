@@ -51,7 +51,12 @@ guard_server() {
 }
 guard_server
 if ! grep -Fxq "$DEMO_DB" <<< "$databases"; then
-  psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "CREATE DATABASE $DEMO_DB"
+  if grep -Fxq "$GOLDEN_DB" <<< "$databases"; then
+    # A failed reset leaves the demo missing beside its golden copy; restore it rather than reseed.
+    psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "CREATE DATABASE $DEMO_DB TEMPLATE $GOLDEN_DB"
+  else
+    psql -X -v ON_ERROR_STOP=1 -d "$ADMIN_DB" -c "CREATE DATABASE $DEMO_DB"
+  fi
 fi
 channel=$(psql -X -v ON_ERROR_STOP=1 -d "$DEMO_DB" -tAc "select to_regclass('public.channel')")
 if [[ -z $channel ]]; then
@@ -63,6 +68,6 @@ if [[ -z $channel ]]; then
 else
   grep -Fxq "$GOLDEN_DB" <<< "$databases" || { echo 'start: the demo database is seeded but has no golden copy; first boot did not finish, reseed it from empty' >&2; exit 2; }
   stale=$(psql -X -v ON_ERROR_STOP=1 -d "$DEMO_DB" -tAc "select 1 from \"user\" where identifier = 'superadmin' and \"deletedAt\" is null limit 1")
-  [[ -z $stale ]] || { echo 'start: the database still has the dev superadmin; reseed it from empty' >&2; exit 2; }
+  [[ -z $stale ]] || { echo 'start: the database still has the dev superadmin; drop vendurepos_demo and vendurepos_demo_golden so the next start reseeds from empty' >&2; exit 2; }
 fi
 exec node --import tsx src/index.ts
