@@ -12,6 +12,7 @@ import { addCustomerNote, useCustomerNotes } from './customer-notes';
 import { useCustomerOrders } from './customer-orders';
 import { STAFF_NOTE_LABEL } from './order-notes';
 import { sessionContext, type Session } from './session';
+import { useAppT } from './use-app-t';
 
 function useOnline(): boolean {
   const [online, setOnline] = useState(typeof navigator === 'undefined' || navigator.onLine !== false);
@@ -28,6 +29,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   session: Session; row: CustomerRow | null; open: boolean; onClose(): void; onSaved(customer: Customer): void;
   onOpenOrder?: (row: OrderHistoryRow) => void; canRemoveAddress?: boolean; onAddressRemoved?: () => void;
 }): JSX.Element {
+  const t = useAppT();
   const [values, setValues] = useState(() => customerFormValues(row));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -103,7 +105,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
     <DialogContent testID="customer-sheet" dataSet={{ print: 'hide' }}
       className="right-0 left-auto top-0 h-full max-w-md flex-col translate-x-0 translate-y-0 rounded-none border-0 border-l">
       <DialogHeader className="text-left">
-        <DialogTitle>{row ? `Edit ${name}` : 'New customer'}</DialogTitle>
+        <DialogTitle>{row ? t('vendurepos.customer_sheet.title_edit', { name }) : t('vendurepos.customer_sheet.title_new')}</DialogTitle>
       </DialogHeader>
       {/* The body scrolls so the Save and Close footer stays on screen when the address editor makes the sheet taller than the window. */}
       <ScrollView testID="customer-sheet-body" className="flex-1" contentContainerClassName="gap-4">
@@ -114,16 +116,16 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
         {removable.map(a => <VStack key={a.id} className="gap-1">
           <HStack testID={`customer-sheet-address-${a.id}`} className="items-center justify-between">
             <Text className="flex-1 text-sm">{`${savedAddressRole(a)}: ${savedAddressName(a)}`}</Text>
-            <Button testID={`customer-sheet-address-remove-${a.id}`} variant="secondary" size="sm" accessibilityLabel={`Remove ${savedAddressName(a)}`}
+            <Button testID={`customer-sheet-address-remove-${a.id}`} variant="secondary" size="sm" accessibilityLabel={t('vendurepos.customer_sheet.remove_named', { name: savedAddressName(a) })}
               disabled={!online || saving || removing || confirming !== null || addressUnsaved} onPress={() => { setConfirming(a.id); setRemoveError(null); }}>
-              <Text>Remove</Text>
+              <Text>{t('vendurepos.customer_sheet.remove')}</Text>
             </Button>
           </HStack>
           {confirming === a.id && <VStack testID="customer-sheet-address-confirm" className="gap-2 rounded-md border border-border p-3">
             {removeConfirmText(a, saved ?? [], name).map(line => <Text key={line} className="text-sm">{line}</Text>)}
             <HStack space="sm">
-              <Button testID="customer-sheet-address-confirm-remove" variant="destructive" size="sm" disabled={!online || removing || saving || addressUnsaved} onPress={remove}><Text>Remove address</Text></Button>
-              <Button testID="customer-sheet-address-confirm-keep" variant="outline" size="sm" disabled={removing} onPress={() => setConfirming(null)}><Text>Keep</Text></Button>
+              <Button testID="customer-sheet-address-confirm-remove" variant="destructive" size="sm" disabled={!online || removing || saving || addressUnsaved} onPress={remove}><Text>{t('vendurepos.customer_sheet.remove_address')}</Text></Button>
+              <Button testID="customer-sheet-address-confirm-keep" variant="outline" size="sm" disabled={removing} onPress={() => setConfirming(null)}><Text>{t('vendurepos.customer_sheet.keep')}</Text></Button>
             </HStack>
           </VStack>}
         </VStack>)}
@@ -150,19 +152,19 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
       {row !== null && <VStack testID="customer-sheet-notes" className="gap-1 px-4">
         {notes.map(item => <Text key={item.id} testID={`customer-sheet-note-${item.id}`} className="text-sm">{`${STAFF_NOTE_LABEL}: ${item.text}`}</Text>)}
         <HStack space="sm" className="items-center">
-          <TextInput testID="customer-sheet-note-input" accessibilityLabel="Staff note" placeholder="Add a staff note" value={note}
+          <TextInput testID="customer-sheet-note-input" accessibilityLabel={t('vendurepos.customer_sheet.note_label')} placeholder={t('vendurepos.customer_sheet.note_placeholder')} value={note}
             onChangeText={text => { setNote(text); setNoteError(null); }} className="flex-1 rounded-md border border-input px-3 py-2 text-sm" />
           <Button testID="customer-sheet-note-add" variant="secondary" size="sm" disabled={adding || !online || !note.trim()} onPress={addNote}>
-            <Text>Add note</Text>
+            <Text>{t('vendurepos.customer_sheet.add_note')}</Text>
           </Button>
         </HStack>
         {noteError && <Text testID="customer-sheet-note-error" accessibilityRole="alert" className="text-sm text-destructive">{noteError}</Text>}
       </VStack>}
       {row !== null && <CustomerOrderHistory testID="customer-sheet-orders" className="flex-none" orders={orders.orders ?? []}
         emptyState={orders.notice ? <Text testID="customer-sheet-orders-notice" className="px-3 text-sm text-muted-foreground">{orders.notice.text}</Text>
-          : orders.orders && <Text testID="customer-sheet-orders-empty" className="px-3 text-sm text-muted-foreground">No orders yet</Text>}
+          : orders.orders && <Text testID="customer-sheet-orders-empty" className="px-3 text-sm text-muted-foreground">{t('vendurepos.customer_sheet.no_orders')}</Text>}
         renderItem={(order: OrderHistoryRow) => <Pressable testID={`customer-sheet-order-${order.id}`} accessibilityRole="button"
-          accessibilityLabel={`Order ${order.reference}`} onPress={() => onOpenOrder?.(order)}><HStack space="sm" className="items-center justify-between">
+          accessibilityLabel={t('vendurepos.customer_sheet.order', { reference: order.reference })} onPress={() => onOpenOrder?.(order)}><HStack space="sm" className="items-center justify-between">
           {[order.reference, new Date(order.placedAt).toLocaleDateString(undefined, { dateStyle: 'medium' }), order.stateLabel,
             formatMoney({ amount: order.totalMinor, currency: order.currency })].map((text, index) => <Text key={index} className="text-sm">{text}</Text>)}
         </HStack></Pressable>} />}
@@ -171,9 +173,9 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
       {error && <Text testID="customer-sheet-error" accessibilityRole="alert" className="text-sm text-destructive">{error}</Text>}
       <HStack space="sm" className="mt-auto justify-between">
         <Button testID="customer-sheet-save" disabled={saving || removing || !online || confirming !== null || (row !== null && Object.keys(customerPatch(row, values)).length + Object.keys(addressChange).length === 0)} onPress={save}>
-          <Text>Save</Text>
+          <Text>{t('vendurepos.customer_sheet.save')}</Text>
         </Button>
-        <Button testID="customer-sheet-close" variant="outline" disabled={saving || removing} onPress={close}><Text>Close</Text></Button>
+        <Button testID="customer-sheet-close" variant="outline" disabled={saving || removing} onPress={close}><Text>{t('vendurepos.customer_sheet.close')}</Text></Button>
       </HStack>
     </DialogContent>
   </Dialog>;

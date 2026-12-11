@@ -542,6 +542,10 @@ test("the Customers panel lists the store's customers by surname, searches them,
   await expect(page.getByTestId('customers-row-c1')).toContainText('AL');
   await expect(page.getByTestId('customers-count')).toHaveText('Showing 8 of 8 customers');
   await expect(page.getByTestId('customers-more')).toHaveCount(0);
+  await expect(page.getByPlaceholder('Name, email or phone', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('customers-add')).toHaveText('Add customer');
+  await expect(page.getByTestId('customers-edit-c1')).toHaveText('Edit');
+  await expect(page.getByTestId('customers-edit-c1')).toHaveAttribute('aria-label', 'Edit Ada Lovelace');
 
   await page.getByTestId('customers-search').fill('MEAD');
   await expect(rows).toHaveCount(1);
@@ -608,6 +612,9 @@ test("the Customers panel sorts by its headers on the store, as v2's customers t
   const order = () => rows.evaluateAll(elements => elements.map(element => element.getAttribute('data-testid')!.replace('customers-row-', '')));
   await expect(page.getByTestId('customers-sort-lastName')).toContainText('▲');
   await expect(page.getByTestId('customers-sort-firstName')).not.toContainText(/[▲▼]/);
+  await expect(page.getByTestId('customers-sort-lastName')).toHaveText('Last name ▲');
+  await expect(page.getByTestId('customers-sort-lastName')).toHaveAttribute('aria-label', 'Sort by Last name');
+  await expect(page.getByTestId('customers-panel').getByText('Billing address', { exact: true })).toBeVisible();
   await expect.poll(order).toEqual(['c2', 'c4', 'c6', 'c5', 'c1', 'c7', 'c3', 'c8']);
 
   await page.getByTestId('customers-sort-lastName').click();
@@ -748,6 +755,11 @@ test("the customer sheet lists a customer's staff notes and adds one; notes are 
   await page.getByTestId('customers-edit-c1').click();
   await expect(notes).toHaveText([`Staff note: ${DEMO_CUSTOMER_NOTE}`]);
   await expect(sheet.getByTestId('customer-sheet-note-add')).toBeDisabled();
+  await expect(input).toHaveAttribute('placeholder', 'Add a staff note');
+  await expect(input).toHaveAttribute('aria-label', 'Staff note');
+  await expect(sheet.getByTestId('customer-sheet-note-add')).toHaveText('Add note');
+  await expect(sheet.getByTestId('customer-sheet-save')).toHaveText('Save');
+  await expect(sheet.getByTestId('customer-sheet-close')).toHaveText('Close');
   await input.fill(added);
   await sheet.getByTestId('customer-sheet-note-add').click();
   await expect(notes).toHaveText([`Staff note: ${DEMO_CUSTOMER_NOTE}`, `Staff note: ${added}`]);
@@ -950,6 +962,8 @@ test("the customer sheet removes one saved address from Vendure after a confirm 
   const editorAddress = sheet.getByText(/^353 Volume Way, /);
   await page.getByTestId('customers-edit-c6').click();
   await expect(address).toContainText('Billing and shipping: 353 Volume Way, Stanford');
+  await expect(remove).toHaveText('Remove');
+  await expect(remove).toHaveAttribute('aria-label', 'Remove 353 Volume Way, Stanford');
 
   await page.context().setOffline(true);
   await expect(remove).toBeDisabled();
@@ -968,6 +982,8 @@ test("the customer sheet removes one saved address from Vendure after a confirm 
   await remove.click();
   await expect(confirm).toContainText("Remove 353 Volume Way, Stanford from Donald Knuth's account in Vendure?");
   await expect(confirm).toContainText('the customer has no other saved address');
+  await expect(page.getByTestId('customer-sheet-address-confirm-remove')).toHaveText('Remove address');
+  await expect(page.getByTestId('customer-sheet-address-confirm-keep')).toHaveText('Keep');
   await page.getByTestId('customer-sheet-address-confirm-remove').click();
   await expect(page.getByTestId('customer-sheet-address-error')).toHaveText("The store didn't remove this address, so it is still saved: Address is in use.");
   await expect(address).toBeVisible();
