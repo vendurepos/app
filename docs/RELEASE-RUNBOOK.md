@@ -69,6 +69,14 @@ is upgraded again.
 - That bump shipped together with TallyUI #261's `notice$` wiring and one
   connector instance per store session (TallyUI #307), as that release gate
   required.
+- **Rolling back the 6.24.0 pin (app#827) has its own gate.** Under 6.24.0,
+  a parked sale's saved draft JSON gains a top-level `parkedBy`. The drafts
+  schema version did not change, so an older build opens those drafts without
+  migrating them. Before any deploy that serves a build pinned below 6.24.0,
+  Vercel instant rollback included, prove that 6.23.1 reads a parked sale
+  carrying `parkedBy`. The proof: park a sale on a 6.24.0 build, open the same
+  database on the 6.23.1 build, then check that the sale is listed, resumes and
+  sells. Until that proof is recorded here, roll forward instead.
 
 ## Vercel web app
 
