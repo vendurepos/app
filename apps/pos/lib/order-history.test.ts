@@ -66,6 +66,11 @@ it('reports an ended session without a retry', () => {
     .toEqual({ text: SESSION_ENDED_TEXT, retry: false });
 });
 
+it('words the ended session through t', () => {
+  expect(orderHistoryNotice(new ConnectorUnauthorizedError('x', 401), keyT))
+    .toEqual({ text: 'vendurepos.catalogue_notice.session_ended', retry: false });
+});
+
 it('offers a retry for other history failures', () => {
   expect(orderHistoryNotice(new Error('boom'), englishT)).toEqual({ text: "Can't load the store's orders.", retry: true });
 });

@@ -136,5 +136,6 @@ it('distinguishes a missing permission, an ended session and a retryable failure
 it('reads its notices from the catalogue', () => {
   const keyT = ((key: string) => key) as AppT;
   expect(customerListNotice(new ConnectorUnauthorizedError('forbidden', 403), keyT)).toEqual({ text: 'vendurepos.customer_list.forbidden', retry: false });
+  expect(customerListNotice(new ConnectorUnauthorizedError('unauthorized', 401), keyT)).toEqual({ text: 'vendurepos.catalogue_notice.session_ended', retry: false });
   expect(customerListNotice(new Error('x'), keyT)).toEqual({ text: 'vendurepos.customer_list.failed', retry: true });
 });

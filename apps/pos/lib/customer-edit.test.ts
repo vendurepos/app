@@ -42,6 +42,7 @@ it('reads its lines from the catalogue', () => {
   expect(customerSaveError(new CustomerServiceError('server', 'x'), keyT)).toBe('vendurepos.customer_edit.save_failed_detail');
   expect(customerSaveError(new Error('x'), keyT)).toBe('vendurepos.customer_edit.save_failed_retry');
   expect(customerSaveError(new ConnectorUnauthorizedError('x', 403), keyT)).toBe('vendurepos.customer_edit.save_forbidden');
+  expect(customerSaveError(new ConnectorUnauthorizedError('x', 401), keyT)).toBe('vendurepos.catalogue_notice.session_ended');
   const shared = { billing: { address1: '12 Engine Row', city: 'London', country: 'GB' }, shipping: { address1: '12 Engine Row', city: 'London', country: 'GB' } };
   expect(addressPatch(shared, { billing: undefined }, keyT)).toEqual({ error: 'vendurepos.customer_edit.address_remove' });
   expect(addressPatch(shared, { billing: { city: 'Leeds' } }, keyT)).toEqual({ error: 'vendurepos.customer_edit.address_required' });

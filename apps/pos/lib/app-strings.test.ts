@@ -158,6 +158,12 @@ it('each screen reads its own keys and hard-codes none of their English', () => 
   }
 });
 
+it('the sign-in-again sheet words access refused through t', () => {
+  const source = readFileSync(resolve(__dirname, './sign-in-again.tsx'), 'utf8');
+  expect(source).toMatch(/\bt\(\s*'vendurepos\.sign_in_error\.access_refused'/);
+  expect(source).not.toContain('POS_ACCESS_REFUSED_TEXT');
+});
+
 it('a segment inside an identifier is not hard-coded English, but the same words as text are', () => {
   expect('setVariationsStyle(x)').not.toMatch(segmentPattern('Variations'));
   expect('<Text>Variations</Text>').toMatch(segmentPattern('Variations'));

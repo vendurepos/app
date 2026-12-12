@@ -96,6 +96,7 @@ it('reads its lines from the catalogue', async () => {
   ]);
   expect(removeConfirmText(shipping, [shipping, billing], 'Ada Lovelace', keyT)[1]).toBe('vendurepos.customer_address_remove.next_shipping');
   const answers: [Response | Error, string][] = [
+    [new Response('', { status: 401 }), 'vendurepos.catalogue_notice.session_ended'],
     [json({}, 403), 'vendurepos.customer_address_remove.forbidden'],
     [json({ errors: [{ message: 'Address is in use' }] }), 'vendurepos.customer_address_remove.failed_detail'],
     [json({ data: { deleteCustomerAddress: { success: false } } }), 'vendurepos.customer_address_remove.failed_retry'],
