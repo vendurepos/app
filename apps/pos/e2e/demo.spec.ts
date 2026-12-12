@@ -1516,7 +1516,7 @@ test('the Products panel row chevron opens the product edit sheet: rename and re
   await page.screenshot({ path: test.info().outputPath('08k-product-edit-vendurepos.png') });
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
 
-  await page.keyboard.press('Escape');
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(sheet).toHaveCount(0);
   await expect(panel.getByTestId(`product-row-${MUG_VARIANT_ID}`)).toContainText('Tally Studio Mug');
   await expect(panel.getByTestId(`product-price-${MUG_VARIANT_ID}`)).toHaveValue('9.25');
@@ -1546,7 +1546,7 @@ test("a variant row's chevron edits that variant's price, and the product's grou
   await price.press('Tab');
   await expect.poll(async () => (await demoState(page))?.variants?.[largeId]?.price).toBe(3175);
   expect((await demoState(page))?.variants?.[smallId]?.price).toBeUndefined();
-  await page.keyboard.press('Escape');
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(sheet).toHaveCount(0);
   await expect(panel.getByTestId(`product-price-${largeId}`)).toHaveValue('31.75');
   await expect(panel.getByTestId(`product-price-${smallId}`)).toHaveValue('8.99');
@@ -1555,7 +1555,7 @@ test("a variant row's chevron edits that variant's price, and the product's grou
   await expect(sheet.getByTestId('product-edit-sheet-input-name')).toHaveValue('Espresso Beans');
   await expect(sheet.getByTestId('product-edit-locked').first()).toBeVisible();
   await expect(sheet.getByTestId('product-edit-basePrice')).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
 });
 
 test('a till whose role cannot edit the catalogue gets no product edit chevron (10.2n)', async ({ page }) => {
