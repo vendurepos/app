@@ -5,6 +5,7 @@ import type { Session } from './session';
 
 // The real connector and replication (no @tallyui/database mock): only the network and React are stubbed.
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
+vi.mock('./use-app-t', () => ({ useAppT: () => (key: string) => 't:' + key }));
 vi.mock('react', async (importActual) => ({
   ...await importActual<typeof import('react')>(),
   useEffect: vi.fn(), useMemo: vi.fn((create) => create()), useState: vi.fn(),
@@ -26,7 +27,6 @@ afterEach(async () => {
 
 it('asks to sign in again with the sign-in words when the store answers a product pull with 403', async () => {
   const { useCatalogue } = await import('./use-catalogue');
-  const { POS_ACCESS_REFUSED_TEXT } = await import('./sign-in');
   const { stopCatalogueSync } = await import('./catalogue');
   const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({ message: 'Forbidden' }), { status: 403 }));
   vi.stubGlobal('fetch', fetch);
@@ -41,11 +41,11 @@ it('asks to sign in again with the sign-in words when the store answers a produc
   let cleanup: (() => void) | void = undefined;
   vi.mocked(useEffect).mockImplementationOnce((effect) => { cleanup = effect(); });
   useCatalogue(session);
-  await vi.waitFor(() => expect(setError).toHaveBeenCalledWith({ text: POS_ACCESS_REFUSED_TEXT, refusal: 'access_refused' }));
+  await vi.waitFor(() => expect(setError).toHaveBeenCalledWith({ code: 'access_refused', refusal: 'access_refused' }));
   expect(fetch.mock.calls.some(([url]) => String(url).startsWith(`${session.url}/`))).toBe(true);
   // Let the refused run end: it must not clear the error or report the catalogue synced.
   await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(setError).toHaveBeenLastCalledWith({ text: POS_ACCESS_REFUSED_TEXT, refusal: 'access_refused' });
+  expect(setError).toHaveBeenLastCalledWith({ code: 'access_refused', refusal: 'access_refused' });
   expect(setLastSyncedAt).not.toHaveBeenCalled();
   (cleanup as (() => void) | undefined)?.();
   await stopCatalogueSync();

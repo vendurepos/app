@@ -778,6 +778,8 @@ export const APP_EN = {
   'vendurepos.sales_csv.categories': 'Categories',
   'vendurepos.sales_csv.taxes': 'Taxes',
   'vendurepos.sales_csv.uncategorised': 'Uncategorised',
+  'vendurepos.catalogue_notice.session_ended': 'Your session has ended. Sign in again to keep selling.',
+  'vendurepos.catalogue_notice.storage_stopped': 'Local storage stopped responding. Reload this page.',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

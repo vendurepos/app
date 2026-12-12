@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catalogueStatus, INITIAL_CATALOGUE_STATUS, SESSION_ENDED_TEXT, type CatalogueEvent } from './catalogue-status';
-import { POS_ACCESS_REFUSED_TEXT } from './sign-in';
+import { catalogueStatus, INITIAL_CATALOGUE_STATUS, type CatalogueEvent } from './catalogue-status';
 
 describe('catalogueStatus', () => {
   it('reports a clean run only on its falling edge', () => {
@@ -57,7 +56,7 @@ describe('catalogueStatus', () => {
     const refused = catalogueStatus(active.state, {
       type: 'notice', notice: { code: 'unauthorized', fixedBy: 'till', since: 0 },
     });
-    expect(refused.error).toEqual({ text: SESSION_ENDED_TEXT, refusal: 'session_ended' });
+    expect(refused.error).toEqual({ code: 'session_ended', refusal: 'session_ended' });
     expect(refused.state).toEqual({ ...active.state, paused: true, errorShown: true });
     const events: CatalogueEvent[] = [
       { type: 'active', active: false }, { type: 'active', active: true },
@@ -74,7 +73,7 @@ describe('catalogueStatus', () => {
     const refused = catalogueStatus(INITIAL_CATALOGUE_STATUS, {
       type: 'notice', notice: { code: 'forbidden', fixedBy: 'store', since: 0 },
     });
-    expect(refused.error).toEqual({ text: POS_ACCESS_REFUSED_TEXT, refusal: 'access_refused' });
+    expect(refused.error).toEqual({ code: 'access_refused', refusal: 'access_refused' });
     expect(refused.state).toEqual({ ...INITIAL_CATALOGUE_STATUS, paused: true, errorShown: true });
     const ignored = catalogueStatus(refused.state, { type: 'error', error: new Error('403') });
     expect(ignored).toEqual({ state: refused.state });
@@ -103,7 +102,7 @@ describe('catalogueStatus', () => {
     const dead = catalogueStatus(INITIAL_CATALOGUE_STATUS, { type: 'health', status: 'dead' });
     expect(dead).toEqual({
       state: { ...INITIAL_CATALOGUE_STATUS, dead: true },
-      error: { text: 'Local storage stopped responding. Reload this page.', refusal: null },
+      error: { code: 'storage_stopped', refusal: null },
     });
     const events: CatalogueEvent[] = [
       { type: 'notice', notice: { code: 'unauthorized', fixedBy: 'till', since: 0 } },

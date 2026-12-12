@@ -7,6 +7,8 @@ import { catalogueConnector, removeCatalogueDatabaseWithin, startCatalogueSync, 
 import { sessionKey, type Session } from './session';
 import { searchFieldsText, useSearchFields } from './search-fields';
 import { catalogueStatus, INITIAL_CATALOGUE_STATUS, type CatalogueError, type CatalogueEvent, type CatalogueRefusal } from './catalogue-status';
+import { catalogueNoticeText } from './catalogue-notice';
+import { useAppT } from './use-app-t';
 
 // One connector per store session (TallyUI #307): a shared instance would share its reconcile feeds across stores.
 // The session key, not the session object, decides when it is rebuilt.
@@ -35,6 +37,7 @@ export function useCatalogue(session: Session): {
   redownloading: boolean;
   redownload(): Promise<'removed' | 'timed_out' | 'failed'>;
 } {
+  const t = useAppT();
   const connector = useCatalogueConnector(session);
   const searchFields = useSearchFields(session);
   const searchText = useMemo(() => searchFieldsText(searchFields), [searchFields]);
@@ -126,5 +129,5 @@ export function useCatalogue(session: Session): {
     return result;
   }
 
-  return { connector, products: overlaidProducts, searchText, productsCollection, loadedProducts, lastSyncedAt, error: error?.text ?? null, refusal: error?.refusal ?? null, stockOverlay, stockOverlayAsOf, redownloading, redownload };
+  return { connector, products: overlaidProducts, searchText, productsCollection, loadedProducts, lastSyncedAt, error: error ? catalogueNoticeText(error, t) : null, refusal: error?.refusal ?? null, stockOverlay, stockOverlayAsOf, redownloading, redownload };
 }

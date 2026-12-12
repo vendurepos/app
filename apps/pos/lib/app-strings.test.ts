@@ -84,6 +84,7 @@ const SOURCES = {
   'vendurepos.x_report_notice.': ['./remote-x-report.ts', './print-x-report.ts'],
   'vendurepos.print_title.': ['./print-x-report.ts', './closure-history-sheet.tsx', '../app/index.tsx'],
   'vendurepos.closure_history.': './closure-history-sheet.tsx',
+  'vendurepos.catalogue_notice.': './catalogue-notice.ts',
 } as const;
 
 function escapeRegExp(text: string): string {
