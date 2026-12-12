@@ -1,4 +1,4 @@
-import type { CashMovement, RegisterSession } from '@tallyui/pos';
+import { formatClosureDate, type CashMovement, type RegisterSession } from '@tallyui/pos';
 import { expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
@@ -18,7 +18,15 @@ const movements: CashMovement[] = [
     created_at_gmt: '2026-09-30T11:00:00.000Z', created_by: 'cashier@example.com', voids: 'movement-2', voided_by: null },
 ];
 const register = { session, expected: { cash: 10452, external: 952 }, movements, salesCount: 2, blind: false };
-const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T12:00:00.000Z' };
+const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', locale: 'en', printedAt: '2026-09-30T12:00:00.000Z' };
+
+it('dates the X report in the till language', () => {
+  const german = { timezone: 'UTC', locale: 'de' };
+  const refund = { method: 'stripe', amountMinor: 125, observedAt: '2026-09-30T09:15:00.000Z' };
+  const lines = xReportLines({ ...register, failedRefunds: [refund] }, { ...context, locale: 'de' }, englishT);
+  expect(lines[3]).toContain(formatClosureDate(context.printedAt, german).datetime);
+  expect(lines.at(-1)).toContain(formatClosureDate(refund.observedAt, german).datetime);
+});
 
 it("prints the open session's figures so far", () => {
   expect(xReportLines(register, context, englishT)).toEqual([

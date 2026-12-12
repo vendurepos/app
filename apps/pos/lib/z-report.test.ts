@@ -1,4 +1,4 @@
-import { TAX_ROUNDING_MIXED_NOTE, type Closure } from '@tallyui/pos';
+import { formatClosureDate, TAX_ROUNDING_MIXED_NOTE, type Closure } from '@tallyui/pos';
 import { expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
@@ -24,7 +24,12 @@ const closure: Closure = {
   },
 } as Closure;
 
-const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T17:01:00.000Z' };
+const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', locale: 'en', printedAt: '2026-09-30T17:01:00.000Z' };
+
+it('dates the Z report in the till language', () => {
+  const lines = zReportLines(closure, { ...context, locale: 'de' }, englishT);
+  expect(lines[2]).toContain(formatClosureDate(closure.opened_at, { timezone: 'UTC', locale: 'de' }).datetime);
+});
 
 it('reads every word of the Z report from the catalogue', () => {
   const keyT = ((key: string) => key) as AppT;

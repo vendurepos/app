@@ -7,13 +7,13 @@ import { closureMoney, closureWords } from './z-report';
 /** The hand-over slip (TallyUI `handoverSlip`, the open session's X report naming the cashier) as printed lines, as TallyUI's on-screen `HandoverSlip` shows it. */
 export function handoverSlipLines(
   { session, expected, salesCount, blind }: { session: RegisterSession; expected: Record<string, number>; salesCount: number; blind: boolean },
-  { store, registerName, currency, timezone, printedAt, cashier, outbox }: {
-    store: string; registerName?: string; currency: string; timezone: string; printedAt: string; cashier: string; outbox: Pick<OutboxHealth, 'sales' | 'tillUpdates'>;
+  { store, registerName, currency, timezone, locale, printedAt, cashier, outbox }: {
+    store: string; registerName?: string; currency: string; timezone: string; locale: string; printedAt: string; cashier: string; outbox: Pick<OutboxHealth, 'sales' | 'tillUpdates'>;
   },
   t: AppT,
 ): string[] {
   // The bound register's name (CHECKLIST 6.1e), or the catalogue's default without one.
-  const slip = handoverSlip({ session, cashier: { name: cashier }, registerName: registerName ?? t('vendurepos.handover_slip.register'), openedByName: session.opened_by ?? '', salesCount, expected, blind, outbox, context: { store: { name: store }, currency, timezone, locale: 'en', printedAt, exponent: minorUnitDigits(currency), formatMoney: closureMoney(currency), i18n: closureWords(t) } });
+  const slip = handoverSlip({ session, cashier: { name: cashier }, registerName: registerName ?? t('vendurepos.handover_slip.register'), openedByName: session.opened_by ?? '', salesCount, expected, blind, outbox, context: { store: { name: store }, currency, timezone, locale, printedAt, exponent: minorUnitDigits(currency), formatMoney: closureMoney(currency), i18n: closureWords(t) } });
   return [
     t('vendurepos.handover_slip.title'),
     store,

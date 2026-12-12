@@ -8,6 +8,7 @@ import {
 import { printLines } from './print-lines';
 import { remoteXReport, xReportOffered } from './remote-x-report';
 import type { Session } from './session';
+import { useStoredLanguage } from './language-setting';
 import { useAppT } from './use-app-t';
 import { zReportLines } from './z-report';
 
@@ -47,6 +48,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   ownSession?: RegisterSession | null;
 }) {
   const t = useAppT();
+  const locale = useStoredLanguage();
   const [filter, setFilter] = useState('all');
   const [found, setFound] = useState<Closure[]>([]);
   const [remote, setRemote] = useState(NO_REMOTE);
@@ -75,14 +77,14 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
     return () => subscription.unsubscribe();
   }, [closures, registerId, open]);
 
-  const today = formatClosureDate(new Date().toISOString(), { timezone, locale: 'en' }).date_ymd;
+  const today = formatClosureDate(new Date().toISOString(), { timezone, locale }).date_ymd;
   const merged = mergeClosures(found, remote.closures);
   const filters: ClosureFilters | undefined = view === 'table' ? {
     from: period.range.from, to: period.range.to, registerId: register === 'all' ? null : register, cashier: cashier === 'all' ? null : cashier,
   } : undefined;
   // This till's own rows keep their testIDs; another register's carry its id, as numbers repeat across registers.
   const suffix = (row: { registerId: string; number: number }) => row.registerId === registerId ? `${row.number}` : `${row.registerId}-${row.number}`;
-  const rows = closureHistoryRows(merged, { ownRegisterId: registerId, names: remote.names, storeKey, currency, timezone, today, blind, filters, t });
+  const rows = closureHistoryRows(merged, { ownRegisterId: registerId, names: remote.names, storeKey, currency, timezone, locale, today, blind, filters, t });
   const exportCsv = () => {
     setError('');
     try {
@@ -90,7 +92,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = closureCsvFileName(merged, { storeKey, timezone, today, filters });
+      anchor.download = closureCsvFileName(merged, { storeKey, timezone, locale, today, filters });
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (e) {
@@ -103,7 +105,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
     if (!closure) return;
     try {
       await printLines(t('vendurepos.print_title.z_report_copy', { number: closure.number }),
-        zCopyLines(closure, { store, currency, timezone, printedAt: new Date().toISOString() }, t));
+        zCopyLines(closure, { store, currency, timezone, locale, printedAt: new Date().toISOString() }, t));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -112,7 +114,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   const printRemoteX = async (target: { registerId: string }) => {
     setError(''); setXNotice(null);
     if (!session) return;
-    const answer = await remoteXReport(session, target.registerId, { store, currency, timezone, blind, printedAt: new Date().toISOString(), t });
+    const answer = await remoteXReport(session, target.registerId, { store, currency, timezone, locale, blind, printedAt: new Date().toISOString(), t });
     if ('notice' in answer) { setXNotice({ registerId: target.registerId, text: answer.notice, retry: answer.retry }); if (answer.refresh) setReload((count) => count + 1); return; }
     try { await printLines(t('vendurepos.print_title.x_report'), answer.lines); } catch (e) { setError(e instanceof Error ? e.message : String(e)); return; }
     if (actor) recordRegisterFact({ kind: 'x-report-dispatched', sessionId: answer.sessionId, registerId: target.registerId, actor });
@@ -122,7 +124,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   if (openRow && openClosure) return (
     <View testID="closure-detail" className="gap-2">
       <Text testID="closure-detail-title" className="font-semibold">{t('vendurepos.closure_history.detail_title', { register: openRow.register, number: openRow.number })}</Text>
-      <ScrollView className="max-h-96">{zReportLines(openClosure, { store, currency, timezone, printedAt: new Date().toISOString() }, t).map((line, at) => <Text key={at}>{line}</Text>)}</ScrollView>
+      <ScrollView className="max-h-96">{zReportLines(openClosure, { store, currency, timezone, locale, printedAt: new Date().toISOString() }, t).map((line, at) => <Text key={at}>{line}</Text>)}</ScrollView>
       {error ? <Text testID="closure-history-print-error" className="text-destructive">{error}</Text> : null}
       <Button testID="closure-detail-print" variant="secondary" onPress={() => printCopy(openClosure.id)}><Text>{t('vendurepos.closure_history.print_again')}</Text></Button>
       <Button testID="closure-detail-back" variant="secondary" onPress={() => setOpenId(null)}><Text>{t('vendurepos.closure_history.back')}</Text></Button>
@@ -131,7 +133,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   // This till's own session is read locally (the server has it only once the outbox sends the open); left out, the server's is used.
   const own = ownSession === undefined ? undefined : ownSession && { status: ownSession.status, openedAt: ownSession.opened_at_gmt };
   // Open sessions are listed whatever the period and the cashier (Front desk, 2026-11-21); the register filter applies to them.
-  const openRows = openSessionRows(remote.registers, { ownRegisterId: registerId, timezone, own, t })
+  const openRows = openSessionRows(remote.registers, { ownRegisterId: registerId, timezone, locale, own, t })
     .filter((row) => !filters?.registerId || row.registerId === filters.registerId);
   const openFloats = openRows.map((row) => row.registerId === registerId && ownSession ? ownSession.counted_float_minor : remote.floats[row.registerId]);
   const summary = closureSummary(merged, { open: openRows.length, openFloats, storeKey, currency, timezone, today, blind, filters, t });

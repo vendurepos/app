@@ -67,8 +67,8 @@ export function xReportOffered(registerId: string, { ownRegisterId, status, prin
 }
 
 /** Reads the register's live session again and builds its X report, or the notice to show instead. */
-export async function remoteXReport(session: Session, registerId: string, { store, currency, timezone, blind, printedAt, t }: {
-  store: string; currency: string; timezone: string; blind: boolean; printedAt: string; t: AppT;
+export async function remoteXReport(session: Session, registerId: string, { store, currency, timezone, locale, blind, printedAt, t }: {
+  store: string; currency: string; timezone: string; locale: string; blind: boolean; printedAt: string; t: AppT;
 }): Promise<RemoteXReport> {
   const unreachable = { notice: t('vendurepos.x_report_notice.store_unreachable'), retry: true, refresh: false }, closed = { notice: t('vendurepos.x_report_notice.register_closed'), retry: false, refresh: true };
   const response = await fetch(`${session.url}/tally/v1/registers/${encodeURIComponent(registerId)}?take=1`, { headers: sessionContext(session).headers })
@@ -84,6 +84,6 @@ export async function remoteXReport(session: Session, registerId: string, { stor
     session: { id: live.id, register_id: registerId, status: 'open', opened_at_gmt: live.openedAt, opened_by: live.openedBy, counted_float_minor: live.countedFloatMinor },
     expected: live.expected ?? {}, salesCount: live.salesCount, blind, movements: cashMovementsFromRead(live.id, live.movements),
     failedRefunds: Array.isArray(live.failedRefunds) ? live.failedRefunds : [],
-  }, { store, currency, timezone, printedAt }, t);
+  }, { store, currency, timezone, locale, printedAt }, t);
   return { lines, sessionId: live.id };
 }

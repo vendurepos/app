@@ -9,12 +9,12 @@ export function xReportLines(
     session: RegisterSession; expected: Record<string, number>; movements: readonly CashMovement[]; salesCount: number; blind: boolean;
     failedRefunds?: readonly { method: string; amountMinor: number; observedAt: string }[];
   },
-  { store, currency, timezone, printedAt }: { store: string; currency: string; timezone: string; printedAt: string },
+  { store, currency, timezone, locale, printedAt }: { store: string; currency: string; timezone: string; locale: string; printedAt: string },
   t: AppT,
 ): string[] {
   const exponent = minorUnitDigits(currency);
   const { closure, order } = buildXReportDocument(session, {
-    store: { name: store }, currency, timezone, locale: 'en', printedAt, exponent, formatMoney: closureMoney(currency), i18n: closureWords(t),
+    store: { name: store }, currency, timezone, locale, printedAt, exponent, formatMoney: closureMoney(currency), i18n: closureWords(t),
     expected: blind ? {} : expected,
     breakdowns: {
       movements: movements.map((m) => ({ ...m, amount: minorToDecimal(m.amountMinor, exponent) })),
@@ -36,7 +36,7 @@ export function xReportLines(
     ...closure.tenders.map((tender) => t('vendurepos.x_report.tender_expected', { tender: tenderLabel(tender.name, t), amount: String(tender.expected_display) })),
     ...failedRefunds.map(({ amountMinor, observedAt }) => {
       const money = formatMoney({ amount: amountMinor, currency }) ?? '';
-      const time = formatClosureDate(observedAt, { timezone, locale: 'en' }).datetime;
+      const time = formatClosureDate(observedAt, { timezone, locale }).datetime;
       return t('vendurepos.x_report.failed_refund', { amount: money, time });
     }),
   ];

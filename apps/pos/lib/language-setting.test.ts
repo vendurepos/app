@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { LANGUAGE_KEY, LANGUAGES, loadLanguage, saveLanguage, subscribeLanguage } from './language-setting';
 import type { KeyValueStore } from './session';
@@ -14,6 +16,14 @@ beforeEach(() => {
 
 it("'en' by default", () => {
   expect(loadLanguage(store)).toBe('en');
+});
+
+it('report and closure dates never hard-code the en locale', () => {
+  const components = ['./closure-history-sheet.tsx', './hand-over.tsx', '../app/index.tsx'];
+  for (const file of ['./closure-history.ts', './x-report.ts', './z-report.ts', './handover-slip.ts', './print-x-report.ts', './remote-x-report.ts', ...components]) {
+    expect(readFileSync(resolve(__dirname, file), 'utf8')).not.toMatch(/locale:\s*['"]en['"]/);
+  }
+  for (const file of components) expect(readFileSync(resolve(__dirname, file), 'utf8')).toContain('useStoredLanguage()');
 });
 
 it('saves and loads each language', () => {
