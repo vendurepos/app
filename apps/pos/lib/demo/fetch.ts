@@ -32,6 +32,7 @@
  * POST /tally/v1/commands (register.closure.submit) — apps/pos/lib/closure-hold.ts via order-transport.ts.
  * POST /tally/v1/commands (order.refund) — apps/pos/lib/refund-sheet.tsx via till-refund.ts and order-transport.ts.
  * POST /tally/v1/orders/:code/receipt-email — apps/pos/lib/receipt-email.ts.
+ * GET and POST /tally/v1/products/:id/edit — the till's product edit via @tallyui/connector-vendure productEdit (10.2n).
  * GET /tally/v1/reports/sales/v5 — apps/pos/lib/sales-report.ts via lib/use-store-sales.ts.
  */
 import { COMMANDS_PATH } from '@tallyui/core';
@@ -68,6 +69,8 @@ function demoCustomerFields(customer: { emailAddress: string }): { taxId: string
 }
 // e2e only: a till without the approve permission, which counts blind.
 export const DEMO_TILL_ROLE_KEY = 'vendurepos.demo.till_role';
+// '1' = a role without UpdateCatalog, as a till cashier who may not edit products (10.2n read-only rows)
+export const DEMO_CATALOGUE_READONLY_KEY = 'vendurepos.demo.catalogue_readonly';
 // e2e only: an account without TallyPosSell or ReadOrder, which the sales report refuses with 403.
 export const DEMO_REPORT_FORBIDDEN_KEY = 'vendurepos.demo.report_forbidden';
 // e2e only: '4' answers the sales report as a v4 plugin does (the v5 route 404, no cashiers or brands), so the store view hides those cards (#654).
@@ -92,6 +95,8 @@ const INFO_PATH = '/tally/v1/info';
 const REGISTERS_PATH = '/tally/v1/registers';
 // The plugin's receipt-email route (CHECKLIST 12.1), with the order code as its one captured segment.
 const RECEIPT_EMAIL_ROUTE = /^\/tally\/v1\/orders\/([^/]+)\/receipt-email$/;
+// The plugin's product edit route, with the product id as its one captured segment.
+const PRODUCT_EDIT_ROUTE = /^\/tally\/v1\/products\/([^/]+)\/edit$/;
 // One plain address: no list, space, quote or angle bracket. The plugin's check is stricter (receipt-email.controller.ts EMAIL).
 const PLAIN_EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
 // Unrecognised REST routes return the server's not-found status.
@@ -165,8 +170,12 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
     })) : products;
   };
   // as the plugin's till role, which holds no DeleteCustomer (#358)
-  const demoPermissions = () => storage.getItem(DEMO_TILL_ROLE_KEY) === '1'
-    ? DEMO_PERMISSIONS.filter(p => p !== 'ApproveTallyPosVariance' && p !== 'DeleteCustomer') : DEMO_PERMISSIONS;
+  const demoPermissions = () => {
+    const permissions = storage.getItem(DEMO_TILL_ROLE_KEY) === '1'
+      ? DEMO_PERMISSIONS.filter(p => p !== 'ApproveTallyPosVariance' && p !== 'DeleteCustomer') : DEMO_PERMISSIONS;
+    return storage.getItem(DEMO_CATALOGUE_READONLY_KEY) === '1'
+      ? permissions.filter(p => p !== 'UpdateCatalog' && p !== 'UpdateProduct') : permissions;
+  };
   globalThis.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (!url.startsWith(origin)) return original(input, init);
@@ -197,6 +206,24 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
       if (!order) return reply({ code: 'order_not_found', message: `No order ${code} in this channel` }, undefined, 404);
       if (!order.customFields.tallyClientOrderId) return reply({ code: 'not_till_order', message: 'Not a till sale' }, undefined, 409);
       return reply({ queued: true, emailAddress }, undefined, 202);
+    }
+    const match = PRODUCT_EDIT_ROUTE.exec(route);
+    if (match) {
+      const id = decodeURIComponent(match[1]);
+      const canEdit = demoPermissions().some(p => p === 'UpdateCatalog' || p === 'UpdateProduct');
+      if (request.method === 'GET') {
+        if (!canEdit) return reply({ snapshot: null });
+        const snapshot = store.productEditSnapshot(id, search.get('variantId') ?? undefined);
+        if (typeof snapshot === 'string') return reply({ code: snapshot, message: snapshot === 'product_not_found' ? 'No such product' : 'No such variant' }, undefined, NOT_FOUND);
+        return reply({ snapshot });
+      }
+      if (request.method === 'POST') {
+        if (!canEdit) return reply({ status: 'refused', code: 'forbidden' });
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== 'object' || Array.isArray(body) || !body.change || typeof body.change !== 'object' || Array.isArray(body.change) ||
+            ('variantId' in body && typeof body.variantId !== 'string')) return reply({ status: 'refused', code: 'invalid', message: 'Expected { change, variantId? }' });
+        return reply(store.applyProductEdit(id, body));
+      }
     }
     const reportV4 = storage.getItem(DEMO_REPORT_VERSION_KEY) === '4';
     if (route === (reportV4 ? SALES_REPORT_V4_PATH : SALES_REPORT_PATH)) {
