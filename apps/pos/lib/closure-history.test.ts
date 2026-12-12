@@ -2,6 +2,7 @@ import { formatMoney } from '@tallyui/core';
 import type { Closure } from '@tallyui/pos';
 import { describe, expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import {
   closureCashiers, closureCsvFileName, closureFromRead, closureHistoryCsv, closureHistoryRows, closureSummary, mergeClosures, openSessionRows, zCopyLines,
   type ClosureFilters, type TallyClosureRead,
@@ -261,4 +262,29 @@ it('4.3c: maps a blind read without tillExpected, expected, variance or paid in/
   expect(closureHistoryRows([mapped], blind)[0]).toMatchObject({ expected: '', variance: '', cashAtClose: '' });
   expect(closureSummary([mapped], { ...blind, open: 0 })).toMatchObject({ discrepancy: '—', cashActivity: '—' });
   expect(() => zCopyLines(mapped, { store: 'Shop', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T18:15:00.000Z' }, englishT)).not.toThrow();
+});
+
+it("words the closures CSV's cashier and status columns in English", () => {
+  const csv = closureHistoryCsv([{ ...closure, unsynced_count: 1 }, { ...closure, id: 'session-5', number: 5, corrections_count: 1 } as Closure],
+    { ...options, store: 'Demo store' });
+  expect(csv).toContain('"Unknown cashier"');
+  expect(csv).toContain('"Unsynced"');
+  expect(csv).toContain('"Corrected"');
+});
+
+it("the closures list's day labels, variance words, sessions note and CSV words read the app catalogue", () => {
+  const keyT = ((key: string) => key) as AppT;
+  const previous = { ...closure, id: 'session-2', number: 2, business_day: '2026-09-29', opened_at: '2026-09-29T07:00:00.000Z',
+    closed_at: '2026-09-29T17:00:00.000Z', variance: { cash: -500 }, unsynced_count: 1 };
+  const older = { ...closure, id: 'session-0', number: 1, business_day: '2026-09-28', opened_at: '2026-09-28T07:00:00.000Z',
+    closed_at: '2026-09-28T17:00:00.000Z', variance: { cash: 200 }, corrections_count: 1 } as Closure;
+  const rows = closureHistoryRows([older, previous, closure], { ...options, t: keyT });
+  expect(rows.map((row) => row.dayLabel).slice(0, 2)).toEqual(['vendurepos.closure_list.day_today', 'vendurepos.closure_list.day_yesterday']);
+  expect(rows.map((row) => row.variance)).toEqual(['vendurepos.closure_list.variance_exact', '€5.00 vendurepos.closure_list.variance_short',
+    '€2.00 vendurepos.closure_list.variance_over']);
+  expect(closureSummary([closure], { ...options, t: keyT, open: 1 }).sessionsNote).toBe('vendurepos.closure_list.sessions_note');
+  const csv = closureHistoryCsv([older, previous, closure], { ...options, t: keyT, store: 'Demo store' });
+  for (const key of ['csv_business_day', 'csv_closure', 'csv_register', 'csv_store', 'csv_opened', 'csv_closed', 'csv_closed_by',
+    'csv_unknown_cashier', 'csv_expected', 'csv_counted', 'csv_variance', 'csv_status', 'csv_unsynced', 'csv_corrected',
+    'variance_exact', 'variance_short', 'variance_over']) expect(csv).toContain(`vendurepos.closure_list.${key}`);
 });
