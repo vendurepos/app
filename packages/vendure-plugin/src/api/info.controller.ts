@@ -30,6 +30,8 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   paymentMethods: Array<TenderMethod | StripeTenderMethod>;
   /** TallyUI ADR-094: order.create accepts `cashRoundings` at every content version (docs/adr 0009). */
   cashRounding: { v: 1 };
+  /** 10.2n: GET and POST /tally/v1/products/:id/edit exist (TallyUI ProductEdit contract). */
+  productEdit: { v: 1 };
   /** TallyUI 2.10b: fees[] and shipping[] may carry amountIncludesTax. */
   chargeTaxMode: { v: 1 }; taxExempt: boolean; taxExemptReason?: 'required'; taxExemptCoupons: boolean; receiptEmail?: { v: 1 };
   /** #332: only when the plugin's `registerApproval` option is set. */
@@ -79,6 +81,7 @@ export class TallyInfoController {
       customerDisplay: this.displays.advertisement(),
       paymentMethods: [...await this.paymentMethods.listed(ctx), ...await this.paymentMethods.listedStripeTerminal(ctx)],
       cashRounding: { v: 1 }, chargeTaxMode: { v: 1 },
+      productEdit: { v: 1 },
       // Match the exemption gate for this channel and session (#542).
       taxExempt, ...(taxExempt && TAX_EXEMPT_SUPPORT.taxExemptReason ? { taxExemptReason: TAX_EXEMPT_SUPPORT.taxExemptReason } : {}),
       taxExemptCoupons: TAX_EXEMPT_SUPPORT.taxExemptCoupons, permissions: sessionChannelPermissions(ctx),

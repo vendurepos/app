@@ -494,7 +494,7 @@ The till's product edit (10.2n, TallyUI/tallyui#2031): TallyUI's `ProductEdit` c
 | 404 | `product_not_found` or `variant_not_found` (the read only) |
 | 503 | `busy`: a sale or another edit held the record past the lock timeout, or the write deadlocked with an Admin edit; nothing is written |
 
-`/tally/v1/info` does not list the routes; a plugin without them answers 404 with Vendure's own body, which has no `code`.
+`/tally/v1/info` holds `productEdit: { v: 1 }` when the plugin serves these routes; a plugin without them leaves it out and answers 404 with Vendure's own body, which has no `code`.
 
 ### Customer display: pairing and signalling
 
