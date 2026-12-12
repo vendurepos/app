@@ -4208,6 +4208,7 @@ test('a closed till lists its closures and reprints a Z as a copy', async ({ pag
   await page.getByTestId('count-close').click();
   await page.getByTestId('closure-sheet').getByTestId('closure-done').click();
   await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('closure-history-open')).toHaveText('Closures');
   await page.getByTestId('closure-history-open').click();
   const history = page.getByTestId('closure-history');
   await expect(history.getByTestId('closure-history-row-1')).toContainText('This device · Closure #1');
@@ -4248,6 +4249,8 @@ test('a closed till lists its closures and reprints a Z as a copy', async ({ pag
   expect(csv.startsWith('"Business day","Closure","Register","Store","Opened","Closed","Closed by",')).toBe(true);
   expect(csv).toContain('"100.00","100.00","0.00 Exact"');
   expect(csv).toContain('"Front counter"');
+  await expect(history.getByTestId('closure-history-close')).toHaveText('Close');
+  await expect(history.getByTestId('closure-history-print-1')).toHaveText('Print again');
   await history.getByTestId('closure-history-close').click();
   await expect(page.getByTestId('closure-history')).toHaveCount(0);
 });
@@ -4282,6 +4285,13 @@ test("Reports › Closures lists every register's closures and opens one to its 
   // Floats: the open session's €50 and closure #1's €100; activity 100 − 100.
   await expect(panel.getByTestId('closures-tile-cash-at-open')).toContainText('€150.00');
   await expect(panel.getByTestId('closures-tile-cash-activity')).toContainText('+€0.00');
+  await expect(panel.getByTestId('closures-tile-discrepancy')).toContainText('Discrepancy');
+  await expect(panel.getByTestId('closures-tile-discrepancy')).toContainText('counted − expected');
+  await expect(panel.getByTestId('closures-tile-cash-activity')).toContainText('sales − refunds ± movements');
+  await expect(panel.getByTestId('closures-filter-cashier')).toHaveText('All cashiers');
+  await expect(panel.getByTestId('closures-filter-register')).toHaveText('All registers');
+  await expect(panel.getByTestId('closure-history-export')).toHaveText('Export CSV');
+  await expect(panel.getByTestId('closures-filter-all')).toHaveText('All');
   // Export CSV, at the top as v2's, exports what the filters show: today's closure of this device, not Front counter's of yesterday.
   const [download] = await Promise.all([page.waitForEvent('download'), panel.getByTestId('closure-history-export').click()]);
   const csv = fs.readFileSync(await download.path(), 'utf8');
@@ -4326,6 +4336,7 @@ test("Reports › Closures lists every register's closures and opens one to its 
   await expect(panel.getByTestId('closure-detail-title')).toHaveText('Front counter · Closure #1');
   await expect(panel.getByTestId('closure-detail')).toContainText('Sales total €245.50');
   await expect(panel.getByTestId('closure-detail')).toContainText('Cash counted €150.00');
+  await expect(panel.getByTestId('closure-detail-back')).toHaveText('Back');
   await panel.getByTestId('closure-detail-back').click();
   await expect(panel.getByTestId('closure-history-row-demo-front-counter-1')).toBeVisible();
   await expect(panel.getByTestId('reports-tab-sales')).toHaveText('Sales');
