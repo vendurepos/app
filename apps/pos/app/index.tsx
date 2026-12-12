@@ -488,7 +488,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, actor, deviceId: registerId, sessions: registerStore?.sessions ?? null, t })}
           onOpenRegister={() => setRegisterOpen(true)} />} /> : null}
       {customersOpen ? <CustomersPanel session={session} timezone={TIMEZONE} onOpenOrder={row => { setCustomersOpen(false); setOrdersOpen(true); setOpenOrder(row); }} /> : null}
-      {productsOpen ? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} searchText={catalogue.searchText} /> : null}
+      {productsOpen ? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} searchText={catalogue.searchText} productEdit={catalogue.connector.productEdit} /> : null}
       {healthOpen ? <StoreHealthPanel
         session={session}
         attention={attentionRows(outbox.recent, outbox.state.stuck, t, connector.discountsAreTaxedRows === true, refunds)}
