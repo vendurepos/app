@@ -55,6 +55,11 @@ describe('10.2n: /tally/v1/products/:id/edit', () => {
   const categoriesReason = 'Vendure sets a product\'s collections by each collection\'s filters; change them in the Vendure Admin.';
   const metaReason = 'Custom fields are edited in the Vendure Admin.';
 
+  it('GET /tally/v1/info advertises productEdit v1', async () => {
+    const { body } = await call('info', undefined, 'GET');
+    expect(body.productEdit).toEqual({ v: 1 });
+  });
+
   it('1: the mug, a product target with one variant, reads every editable key', async () => {
     const { status, body } = await read(products.mug);
     expect(status).toBe(200);
