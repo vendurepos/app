@@ -5,6 +5,7 @@ import type { ApprovalNeeded, useRegisterSession } from '@tallyui/pos';
 import { approvalVariance, requestManagerApproval, requestReapproval, usesStoreApproval } from './manager-approval';
 import { typedApprover } from './register-approval';
 import type { Session } from './session';
+import { useAppT } from './use-app-t';
 
 type Approved = { approvedBy: string; approvedByName?: string; approval?: string; approvedVariance?: Record<string, number> };
 type Signed = { approvedBy: string; approvedByName: string; approval: string };
@@ -20,6 +21,7 @@ export function useApprovalSheet({ session, register, capabilities }: {
   reapprove: (needed: ApprovalNeeded) => Promise<{ approvedBy: string; approval: string } | null>;
   dialog: ReactNode;
 } {
+  const t = useAppT();
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
@@ -69,32 +71,32 @@ export function useApprovalSheet({ session, register, capabilities }: {
     setPassword('');
     setBusy(false);
   };
-  const cancel = <Button testID="approver-cancel" onPress={() => answer(null)}><Text>Cancel</Text></Button>;
+  const cancel = <Button testID="approver-cancel" onPress={() => answer(null)}><Text>{t('vendurepos.approval_sheet.cancel')}</Text></Button>;
   const dialog = (
     <Dialog open={sheet !== null} onOpenChange={(value) => { if (!value) answer(null); }}>
       <DialogContent>
-        <DialogTitle>Manager approval</DialogTitle>
+        <DialogTitle>{t('vendurepos.approval_sheet.title')}</DialogTitle>
         {sheet?.kind === 'manager' && !sheet.liveAtStore ? (
-          <Text testID="approver-not-live">{"This register session is no longer open at the store, so a manager can't approve it here."}</Text>
+          <Text testID="approver-not-live">{t('vendurepos.approval_sheet.not_live')}</Text>
         ) : sheet?.kind === 'manager' ? (
           <>
-            <Text>{"This count is over the store's limit. A manager signs in here to approve it; the store checks the sign-in."}</Text>
-            <Label nativeID="approver-username-label">{"Manager's username"}</Label>
+            <Text>{t('vendurepos.approval_sheet.manager_intro')}</Text>
+            <Label nativeID="approver-username-label">{t('vendurepos.approval_sheet.username')}</Label>
             <Input><InputField testID="approver-username" value={username} onChangeText={setUsername} autoCapitalize="none" autoComplete="username"
-              accessibilityLabel="Manager's username" accessibilityLabelledBy="approver-username-label" /></Input>
-            <Label nativeID="approver-password-label">Password</Label>
+              accessibilityLabel={t('vendurepos.approval_sheet.username')} accessibilityLabelledBy="approver-username-label" /></Input>
+            <Label nativeID="approver-password-label">{t('vendurepos.approval_sheet.password')}</Label>
             <Input><InputField testID="approver-password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password"
-              accessibilityLabel="Password" accessibilityLabelledBy="approver-password-label" /></Input>
+              accessibilityLabel={t('vendurepos.approval_sheet.password')} accessibilityLabelledBy="approver-password-label" /></Input>
             {error ? <Text testID="approver-error" role="alert" className="text-destructive">{error}</Text> : null}
-            <Button testID="approver-confirm" disabled={busy || !username.trim() || !password} onPress={() => void submit(sheet)}><Text>Approve</Text></Button>
+            <Button testID="approver-confirm" disabled={busy || !username.trim() || !password} onPress={() => void submit(sheet)}><Text>{t('vendurepos.approval_sheet.approve')}</Text></Button>
           </>
         ) : (
           <>
-            <Text>{"This count is over the till's limit. Type the name of the manager who approves it. The name is recorded as typed, not verified."}</Text>
-            <Label nativeID="approver-name-label">Approved by (typed name)</Label>
+            <Text>{t('vendurepos.approval_sheet.typed_intro')}</Text>
+            <Label nativeID="approver-name-label">{t('vendurepos.approval_sheet.typed_name')}</Label>
             <Input><InputField testID="approver-name" value={name} onChangeText={setName}
-              accessibilityLabel="Approved by (typed name)" accessibilityLabelledBy="approver-name-label" /></Input>
-            <Button testID="approver-confirm" disabled={!name.trim()} onPress={() => answer(typedApprover(name))}><Text>Approve</Text></Button>
+              accessibilityLabel={t('vendurepos.approval_sheet.typed_name')} accessibilityLabelledBy="approver-name-label" /></Input>
+            <Button testID="approver-confirm" disabled={!name.trim()} onPress={() => answer(typedApprover(name))}><Text>{t('vendurepos.approval_sheet.approve')}</Text></Button>
           </>
         )}
         {cancel}
