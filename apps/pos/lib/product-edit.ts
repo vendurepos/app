@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { moneyFromDecimalString, type Cashier, type ProductEdit as ConnectorProductEdit, type ProductEditTarget, type SyncContext } from '@tallyui/core';
+import { minorUnitDigits, moneyFromDecimalString, type Cashier, type ProductEdit as ConnectorProductEdit, type ProductEditTarget, type SyncContext } from '@tallyui/core';
 import type { AppT } from './app-strings';
 import { channelPermissions } from './channel-permissions';
 import type { PanelRow } from './product-rows';
@@ -48,7 +48,8 @@ export function variantUpdateInput(variantId: string, edit: ProductEdit, currenc
   return { id: variantId, stockLevels: [{ stockLocationId, stockOnHand: Number(text) + stockAllocated + threshold }] };
 }
 export function canEditCatalogue(permissions: readonly string[]): boolean { return CATALOGUE_EDIT_PERMISSIONS.some(p => permissions.includes(p)); }
-/** What the panel may edit. Vendure stores `price` in the channel's default currency and tax mode, so a price edit is offered only when the till shows that same currency and mode. */
+/** What the panel may edit. Vendure stores `price` in the channel's default currency and tax mode, so a price edit is offered only when the till shows that same currency and mode.
+ * Vendure stores prices at money precision 2 (its default strategy, the plugin's `moneyPrecision`) while the till writes ISO minor units, so the price edit is offered only for currencies with 2 ISO minor digits (#884). */
 export type CatalogueAccess = { editable: boolean; priceEditable: boolean };
 const NO_ACCESS: CatalogueAccess = { editable: false, priceEditable: false };
 export async function catalogueEditable(context: SyncContext, till: { currency: string; pricesIncludeTax: boolean }): Promise<CatalogueAccess> {
@@ -64,7 +65,7 @@ export async function catalogueEditable(context: SyncContext, till: { currency: 
     const active = body.data?.activeChannel;
     if (!active) return NO_ACCESS;
     const editable = canEditCatalogue(permissions);
-    return { editable, priceEditable: editable && active.defaultCurrencyCode === till.currency && active.pricesIncludeTax === till.pricesIncludeTax };
+    return { editable, priceEditable: editable && active.defaultCurrencyCode === till.currency && active.pricesIncludeTax === till.pricesIncludeTax && minorUnitDigits(active.defaultCurrencyCode) === 2 };
   } catch { return NO_ACCESS; }
 }
 export function useCatalogueEditable(session: Session, currency: string): CatalogueAccess {

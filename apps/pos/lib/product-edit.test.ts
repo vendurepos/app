@@ -129,6 +129,13 @@ it("offers the price edit only when the till's currency is the channel's default
     .toBe('query CatalogueChannel { activeChannel { id defaultCurrencyCode pricesIncludeTax } }');
 });
 
+it.each([
+  ['JPY', false], ['KWD', false], ['GBP', true],
+] as const)('offers the price edit only for currencies with two minor digits (#884)', async (currency, priceEditable) => {
+  vi.stubGlobal('fetch', editor({ defaultCurrencyCode: currency, pricesIncludeTax: false }));
+  expect(await catalogueEditable(context, { currency, pricesIncludeTax: false })).toEqual({ editable: true, priceEditable });
+});
+
 // #487: a device-key till's permissions come from /tally/v1/info; its Admin read asks only for the active channel.
 const keyTill = (permissions: unknown, channelAnswer: unknown = { data: { activeChannel: { id: '2', defaultCurrencyCode: 'EUR', pricesIncludeTax: false } } }) =>
   vi.fn(async (input: unknown) => new Response(JSON.stringify(String(input).endsWith('/tally/v1/info') ? { permissions } : channelAnswer), { status: 200 }));
