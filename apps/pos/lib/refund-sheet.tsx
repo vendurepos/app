@@ -10,9 +10,7 @@ import {
   buildRefundEnvelope, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage,
   refundTotalMinor, refundVersion, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
-
-const REFUND_NEEDS_REGISTER_TEXT = 'Open the register to refund this order.';
-const REFUND_FAILED_TEXT = "Can't send this refund. Check the quantities and try again.";
+import { useAppT } from './use-app-t';
 
 /** A whole number from 0 to max, empty meaning 0 (Number('') is 0); null when it is anything else. */
 function parseQuantity(text: string, max: number): number | null {
@@ -26,13 +24,14 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
   registerSession: RegisterSession | null; deviceId: string; capabilities: ServerCapabilities | undefined;
   onRefunded(): void;
 }): JSX.Element | null {
+  const t = useAppT();
   const [formOpen, setFormOpen] = useState(false);
   const [quantityText, setQuantityText] = useState<Record<string, string>>({});
   const [reason, setReason] = useState('');
   const [restock, setRestock] = useState(true);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<RefundMessage | null>(null);
-  // The envelope "Send again" resends; while it is set the form and the start button stay hidden.
+  // The envelope Send again resends; while it is set the form and the start button stay hidden.
   const [resend, setResend] = useState<OrderRefundEnvelope | null>(null);
   const [correction, setCorrection] = useState<RefundCorrection | null>(null);
   // One refund per opened form: every tap of Refund sends these ids, so a repeat is the same refund, never a second.
@@ -50,12 +49,13 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
     let cancelled = false;
     void pendingRefund(refunds, order.id).then((record) => {
       if (cancelled || !record) return;
-      setMessage(refundMessage({ kind: 'pending', record }, order.currencyCode));
+      setMessage(refundMessage({ kind: 'pending', record }, order.currencyCode, t));
       setResend(record.envelope);
     }, () => {
-      if (!cancelled) setMessage({ text: REFUND_FAILED_TEXT, sendAgain: false, signInAgain: false, done: false });
+      if (!cancelled) setMessage({ text: t('vendurepos.refund_sheet.failed'), sendAgain: false, signInAgain: false, done: false });
     });
     return () => { cancelled = true; };
+    // t is left out: a language change must not reset an open refund.
   }, [refunds, order.id, order.currencyCode]);
 
   if ((capabilities?.orderRefund ?? 0) < 1 || !refunds || !order.customFields?.tallyClientOrderId) return null;
@@ -76,12 +76,12 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
     try {
       const envelope = build();
       const attempt = await sendTillRefund(refunds!, orderTransport(session), envelope);
-      const answer = refundAnswer(envelope, attempt, order.currencyCode);
+      const answer = refundAnswer(envelope, attempt, order.currencyCode, t);
       setCorrection(answer.correction);
       setMessage(answer.message);
       // The store refused that id, so the cashier's next try is a new refund.
       if (attempt.kind === 'answered' && attempt.outcome.kind === 'rejected') mintIds();
-      // "Send again" is always the same envelope: the pending record's own, or the one just sent. Never a new id.
+      // Send again is always the same envelope: the pending record's own, or the one just sent. Never a new id.
       setResend(answer.message.sendAgain ? (attempt.kind === 'pending' ? attempt.record.envelope : envelope) : null);
       if (answer.message.done) {
         setFormOpen(false);
@@ -92,7 +92,7 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
       }
     } catch {
       setCorrection(null);
-      setMessage({ text: REFUND_FAILED_TEXT, sendAgain: false, signInAgain: false, done: false });
+      setMessage({ text: t('vendurepos.refund_sheet.failed'), sendAgain: false, signInAgain: false, done: false });
       mintIds();
     } finally {
       inFlight.current = false;
@@ -113,22 +113,22 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
       {message?.signInAgain ? <SignInAgain session={session} onSignedIn={() => {}} /> : null}
       {resend ? (
         <Button testID="refund-send-again" disabled={sending} onPress={() => void send(() => resend)}>
-          <Text>Send again</Text>
+          <Text>{t('vendurepos.refund_sheet.send_again')}</Text>
         </Button>
       ) : null}
       {correction ? (
         <HStack className="gap-2">
           <Button testID="refund-correction-confirm" disabled={sending} onPress={() => void send(() => correction.envelope)}>
-            <Text>{refundCorrectionButtonText(correction.toMinor, order.currencyCode)}</Text>
+            <Text>{refundCorrectionButtonText(correction.toMinor, order.currencyCode, t)}</Text>
           </Button>
-          <Button testID="refund-correction-cancel" variant="secondary" disabled={sending} onPress={() => { setCorrection(null); setMessage(null); }}><Text>Cancel</Text></Button>
+          <Button testID="refund-correction-cancel" variant="secondary" disabled={sending} onPress={() => { setCorrection(null); setMessage(null); }}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
         </HStack>
       ) : null}
       {!resend && !correction && !formOpen && lines.length > 0 ? (
         registerSession?.status !== 'open' ? (
-          <Text testID="refund-needs-register" className="text-sm text-muted-foreground">{REFUND_NEEDS_REGISTER_TEXT}</Text>
+          <Text testID="refund-needs-register" className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.needs_register')}</Text>
         ) : (
-          <Button testID="refund-start" disabled={sending} onPress={() => { setMessage(null); mintIds(); setFormOpen(true); }}><Text>Refund items</Text></Button>
+          <Button testID="refund-start" disabled={sending} onPress={() => { setMessage(null); mintIds(); setFormOpen(true); }}><Text>{t('vendurepos.refund_sheet.start')}</Text></Button>
         )
       ) : null}
       {!resend && !correction && formOpen ? (
@@ -136,23 +136,23 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
           {lines.map((line) => (
             <VStack key={line.orderLineId} className="gap-1">
               <Text>{line.name}</Text>
-              <Text className="text-sm text-muted-foreground">{`${line.refundableQuantity} left to refund`}</Text>
-              <Input><InputField testID={`refund-qty-${line.orderLineId}`} accessibilityLabel={`Refund quantity for ${line.name}`}
+              <Text className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.left', { count: line.refundableQuantity })}</Text>
+              <Input><InputField testID={`refund-qty-${line.orderLineId}`} accessibilityLabel={t('vendurepos.refund_sheet.quantity_label', { name: line.name })}
                 keyboardType="number-pad" value={quantityText[line.orderLineId] ?? ''}
                 onChangeText={(text) => setQuantityText((current) => ({ ...current, [line.orderLineId]: text }))} /></Input>
             </VStack>
           ))}
           <HStack className="items-center gap-2">
-            <Switch testID="refund-restock" checked={restock} onCheckedChange={setRestock} accessibilityLabel="Put the items back in stock" />
-            <Label>Put the items back in stock</Label>
+            <Switch testID="refund-restock" checked={restock} onCheckedChange={setRestock} accessibilityLabel={t('vendurepos.refund_sheet.restock')} />
+            <Label>{t('vendurepos.refund_sheet.restock')}</Label>
           </HStack>
-          <Label nativeID="refund-reason-label">Reason</Label>
+          <Label nativeID="refund-reason-label">{t('vendurepos.refund_sheet.reason')}</Label>
           <Input><InputField testID="refund-reason" value={reason} onChangeText={setReason}
-            accessibilityLabel="Reason" accessibilityLabelledBy="refund-reason-label" /></Input>
-          <Text testID="refund-total">{valid ? `Refund ${money(refundTotalMinor(order, quantities))}` : 'Pick the items to refund.'}</Text>
+            accessibilityLabel={t('vendurepos.refund_sheet.reason')} accessibilityLabelledBy="refund-reason-label" /></Input>
+          <Text testID="refund-total">{valid ? t('vendurepos.refund_sheet.total', { amount: money(refundTotalMinor(order, quantities)) }) : t('vendurepos.refund_sheet.pick_items')}</Text>
           <HStack className="gap-2">
-            <Button testID="refund-submit" disabled={!valid || !reason.trim() || sending} onPress={submit}><Text>Refund</Text></Button>
-            <Button testID="refund-cancel" variant="secondary" disabled={sending} onPress={() => setFormOpen(false)}><Text>Cancel</Text></Button>
+            <Button testID="refund-submit" disabled={!valid || !reason.trim() || sending} onPress={submit}><Text>{t('vendurepos.refund_sheet.submit')}</Text></Button>
+            <Button testID="refund-cancel" variant="secondary" disabled={sending} onPress={() => setFormOpen(false)}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
           </HStack>
         </VStack>
       ) : null}

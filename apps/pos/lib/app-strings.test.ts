@@ -64,6 +64,8 @@ const SOURCES = {
   'vendurepos.order_history.': './order-history.ts',
   'vendurepos.order_detail.': './order-detail.ts',
   'vendurepos.order_state.': './order-history.ts',
+  'vendurepos.till_refund.': './till-refund.ts',
+  'vendurepos.refund_sheet.': './refund-sheet.tsx',
   'vendurepos.order_notes.': './order-notes.ts',
   'vendurepos.tender.': './tender-label.ts',
   'vendurepos.cart_totals.': './cart-totals.ts',

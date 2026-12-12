@@ -4,27 +4,11 @@ import {
   mintUuid, RefundAnswerPendingError, refundNeedsAdminLine, submitOrderRefund,
   type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
 } from '@tallyui/pos';
-import { orderStateWords } from './order-history';
+import type { AppT } from './app-strings';
+import { orderStateLabel } from './order-history';
 
 export type RefundTill = { sessionId: string; registerId: string; deviceId: string; cashierRef: string };
 export type RefundDraft = { quantities: Readonly<Record<string, number>>; reason: string; restock: boolean };
-
-export const REFUND_NOTHING_TEXT = 'Pick at least one item to refund.';
-export const REFUND_QUANTITY_EXCEEDS_TEXT = 'Some of these items have already been refunded. Check the quantities and try again.';
-export const REFUND_AMOUNT_MISMATCH_TEXT =
-  'The store worked out a different refund amount, so nothing was refunded. Open the order again and retry.';
-export const REFUND_NOT_TILL_ORDER_TEXT = 'Only sales made on a till can be refunded here.';
-export const REFUND_FORBIDDEN_TEXT = "This account can't refund. Ask the store's admin to add the TallyPosRefund permission to its role.";
-export const REFUND_NO_SESSION_TEXT = 'The store has no open register session for this till. Open the register, then try again.';
-export const REFUND_UNKNOWN_TEXT = "The store hasn't answered yet. Don't hand back cash until it confirms. Send the refund again: it is never refunded twice.";
-export const REFUND_UNAUTHORIZED_TEXT = 'Your session has ended. Sign in again, then send the refund again.';
-// The plugin's REFUND_DISCOUNT_UNLINKED_MESSAGE (#460), word for word.
-export const REFUND_DISCOUNT_UNLINKED_TEXT =
-  "This order's discounts were recorded before they were linked to its lines, so one line of it can't be refunded at the till. Refund everything left on the order, or refund it in Vendure.";
-// The plugin's REFUND_ROUNDING_EXCEEDS_MESSAGE (#469), word for word.
-export const REFUND_ROUNDING_EXCEEDS_TEXT =
-  "This order's rounding is more than what is left to refund on it, so the rest can't be refunded at the till. Refund the rest in Vendure admin, by amount.";
-export const REFUND_PENDING_TEXT = "The store hasn't answered the last refund for this order yet. Don't hand back cash until it confirms. Send it again before starting a new one.";
 
 export type RefundDiscount = { id: string; priceWithTax: number };
 /** getVendureOrder's order with its TALLY-DISCOUNT surcharges' ids (fetchTillDiscounts), which the connector leaves out. */
@@ -148,14 +132,14 @@ export function correctedRefund(envelope: OrderRefundEnvelope, outcome: OrderRef
   return { fromMinor, toMinor, envelope: { ...envelope, id: ids?.id ?? mintUuid(), attempt: 1, createdAt, payload } };
 }
 
-export function refundCorrectionText(fromMinor: number, toMinor: number, currency: string): string {
+export function refundCorrectionText(fromMinor: number, toMinor: number, currency: string, t: AppT): string {
   const from = formatMoney({ amount: fromMinor, currency }) ?? '';
   const to = formatMoney({ amount: toMinor, currency }) ?? '';
-  return `The store worked out the cash rounding differently, so nothing was refunded. This refund comes to ${to}, not ${from}. Check it with the customer, then confirm.`;
+  return t('vendurepos.till_refund.correction', { to, from });
 }
 
-export function refundCorrectionButtonText(toMinor: number, currency: string): string {
-  return `Refund ${formatMoney({ amount: toMinor, currency }) ?? ''}`;
+export function refundCorrectionButtonText(toMinor: number, currency: string, t: AppT): string {
+  return t('vendurepos.till_refund.correction_button', { amount: formatMoney({ amount: toMinor, currency }) ?? '' });
 }
 
 /** The order's refund still waiting for an answer, if any: the form offers only "Send again" for it. */
@@ -188,12 +172,12 @@ export async function sendTillRefund(refunds: PosRefundCollection, transport: Co
 export type RefundMessage = { text: string; sendAgain: boolean; signInAgain: boolean; done: boolean };
 
 /** The till refuses below 0 (#525) and the plugin refuses 0 (#469), so show the rounding-exceeds text straight away. */
-export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttempt, currency: string):
+export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttempt, currency: string, t: AppT):
   { message: RefundMessage; correction: RefundCorrection | null } {
   const corrected = attempt.kind === 'answered' ? correctedRefund(envelope, attempt.outcome) : null;
-  if (!corrected) return { message: refundMessage(attempt, currency), correction: null };
+  if (!corrected) return { message: refundMessage(attempt, currency, t), correction: null };
   const correction = corrected.toMinor > 0 ? corrected : null;
-  const text = correction ? refundCorrectionText(correction.fromMinor, correction.toMinor, currency) : REFUND_ROUNDING_EXCEEDS_TEXT;
+  const text = correction ? refundCorrectionText(correction.fromMinor, correction.toMinor, currency, t) : t('vendurepos.till_refund.rounding_exceeds');
   return { message: { text, sendAgain: false, signInAgain: false, done: false }, correction };
 }
 
@@ -205,50 +189,50 @@ function parkedNeedsAdminLine(record: PosRefund): string | null {
 }
 
 /** Distinguish Pending card refunds from amounts already refunded (#610). */
-export function refundAppliedText(refund: OrderRefundResult, currency: string): string {
+export function refundAppliedText(refund: OrderRefundResult, currency: string, t: AppT): string {
   const pendingMinor = refund.refunds.reduce((sum, leg) => leg.state === 'Pending' ? sum + leg.totalMinor : sum, 0);
   const money = (amount: number) => formatMoney({ amount, currency }) ?? '';
-  if (pendingMinor === 0) return `Refunded ${money(refund.totalMinor)} to the original payment.`;
-  if (pendingMinor >= refund.totalMinor) return `The card refund of ${money(pendingMinor)} is in progress until the card provider confirms it.`;
-  return `Refunded ${money(refund.totalMinor - pendingMinor)} to the original payment. The card refund of ${money(pendingMinor)} is in progress until the card provider confirms it.`;
+  if (pendingMinor === 0) return t('vendurepos.till_refund.applied', { amount: money(refund.totalMinor) });
+  if (pendingMinor >= refund.totalMinor) return t('vendurepos.till_refund.in_progress', { amount: money(pendingMinor) });
+  return t('vendurepos.till_refund.applied_in_progress', { refunded: money(refund.totalMinor - pendingMinor), pending: money(pendingMinor) });
 }
 
 /** The cashier's words for a refund attempt, with what the form offers next. */
-export function refundMessage(attempt: RefundAttempt, currency: string): RefundMessage {
+export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT): RefundMessage {
   const message = (text: string, flags: Partial<Omit<RefundMessage, 'text'>> = {}): RefundMessage =>
     ({ text, sendAgain: false, signInAgain: false, done: false, ...flags });
-  if (attempt.kind === 'not_sent') return message(REFUND_ROUNDING_EXCEEDS_TEXT);
+  if (attempt.kind === 'not_sent') return message(t('vendurepos.till_refund.rounding_exceeds'));
   const parked = parkedNeedsAdminLine(attempt.record);
-  if (attempt.kind === 'pending') return message(parked ?? REFUND_PENDING_TEXT, { sendAgain: true });
+  if (attempt.kind === 'pending') return message(parked ?? t('vendurepos.till_refund.pending'), { sendAgain: true });
   const { outcome } = attempt;
   switch (outcome.kind) {
     case 'applied':
-      return message(refundAppliedText(outcome.refund, currency), { done: true });
+      return message(refundAppliedText(outcome.refund, currency, t), { done: true });
     case 'rejected': {
       const { error } = outcome;
       switch (error.code) {
-        case 'nothing_to_refund': return message(REFUND_NOTHING_TEXT);
-        case 'quantity_exceeds': return message(REFUND_QUANTITY_EXCEEDS_TEXT);
-        case 'amount_mismatch': return message(REFUND_AMOUNT_MISMATCH_TEXT);
-        case 'order_state': return message(`The store can't refund an order that is ${orderStateWords(String(error.data?.state ?? ''))}.`);
-        case 'not_till_order': return message(REFUND_NOT_TILL_ORDER_TEXT);
-        case 'forbidden': return message(REFUND_FORBIDDEN_TEXT);
-        case 'no_open_session': return message(REFUND_NO_SESSION_TEXT);
-        case 'discount_unlinked': return message(REFUND_DISCOUNT_UNLINKED_TEXT);
-        case 'rounding_exceeds_rest': return message(REFUND_ROUNDING_EXCEEDS_TEXT);
-        default: return message(`The store refused this refund (${error.code}). Nothing was refunded.`);
+        case 'nothing_to_refund': return message(t('vendurepos.till_refund.nothing'));
+        case 'quantity_exceeds': return message(t('vendurepos.till_refund.quantity_exceeds'));
+        case 'amount_mismatch': return message(t('vendurepos.till_refund.amount_mismatch'));
+        case 'order_state': return message(t('vendurepos.till_refund.order_state', { state: orderStateLabel(String(error.data?.state ?? ''), t) }));
+        case 'not_till_order': return message(t('vendurepos.till_refund.not_till_order'));
+        case 'forbidden': return message(t('vendurepos.till_refund.forbidden'));
+        case 'no_open_session': return message(t('vendurepos.till_refund.no_session'));
+        case 'discount_unlinked': return message(t('vendurepos.till_refund.discount_unlinked'));
+        case 'rounding_exceeds_rest': return message(t('vendurepos.till_refund.rounding_exceeds'));
+        default: return message(t('vendurepos.till_refund.refused_code', { code: error.code }));
       }
     }
     case 'needs_admin':
       return message(refundNeedsAdminLine(outcome.reason), { sendAgain: true });
     case 'unknown':
-      return message(parked ?? REFUND_UNKNOWN_TEXT, { sendAgain: true });
+      return message(parked ?? t('vendurepos.till_refund.unknown'), { sendAgain: true });
     case 'refused':
       if (parked) return message(parked, { sendAgain: true });
       // Still pending: the store may hold an earlier send of this envelope, so "Nothing was refunded" is not known.
-      if (attempt.record.status === 'pending') return message(REFUND_UNKNOWN_TEXT, { sendAgain: true });
-      return message(`The store refused the request (${outcome.status}). Nothing was refunded. Send it again or try later.`, { sendAgain: true });
+      if (attempt.record.status === 'pending') return message(t('vendurepos.till_refund.unknown'), { sendAgain: true });
+      return message(t('vendurepos.till_refund.refused_status', { status: outcome.status }), { sendAgain: true });
     case 'unauthorized':
-      return message(REFUND_UNAUTHORIZED_TEXT, { sendAgain: true, signInAgain: true });
+      return message(t('vendurepos.till_refund.unauthorized'), { sendAgain: true, signInAgain: true });
   }
 }

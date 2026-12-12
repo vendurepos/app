@@ -9,14 +9,26 @@ import { createRxDatabase, type RxDatabase } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import {
   buildRefundEnvelope, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
   refundLineTotals, refundMessage, refundTotalMinor, refundVersion, sendTillRefund,
-  REFUND_AMOUNT_MISMATCH_TEXT, REFUND_DISCOUNT_UNLINKED_TEXT,
-  REFUND_FORBIDDEN_TEXT, REFUND_NO_SESSION_TEXT, REFUND_NOT_TILL_ORDER_TEXT, REFUND_NOTHING_TEXT, REFUND_PENDING_TEXT,
-  REFUND_QUANTITY_EXCEEDS_TEXT, REFUND_ROUNDING_EXCEEDS_TEXT, REFUND_UNAUTHORIZED_TEXT, REFUND_UNKNOWN_TEXT, TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
+  TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
   type TillOrder,
 } from './till-refund';
+
+const REFUND_NOTHING_TEXT = 'Pick at least one item to refund.';
+const REFUND_QUANTITY_EXCEEDS_TEXT = 'Some of these items have already been refunded. Check the quantities and try again.';
+const REFUND_AMOUNT_MISMATCH_TEXT = 'The store worked out a different refund amount, so nothing was refunded. Open the order again and retry.';
+const REFUND_NOT_TILL_ORDER_TEXT = 'Only sales made on a till can be refunded here.';
+const REFUND_FORBIDDEN_TEXT = "This account can't refund. Ask the store's admin to add the TallyPosRefund permission to its role.";
+const REFUND_NO_SESSION_TEXT = 'The store has no open register session for this till. Open the register, then try again.';
+const REFUND_UNKNOWN_TEXT = "The store hasn't answered yet. Don't hand back cash until it confirms. Send the refund again: it is never refunded twice.";
+const REFUND_UNAUTHORIZED_TEXT = 'Your session has ended. Sign in again, then send the refund again.';
+const REFUND_DISCOUNT_UNLINKED_TEXT = "This order's discounts were recorded before they were linked to its lines, so one line of it can't be refunded at the till. Refund everything left on the order, or refund it in Vendure.";
+const REFUND_ROUNDING_EXCEEDS_TEXT = "This order's rounding is more than what is left to refund on it, so the rest can't be refunded at the till. Refund the rest in Vendure admin, by amount.";
+const REFUND_PENDING_TEXT = "The store hasn't answered the last refund for this order yet. Don't hand back cash until it confirms. Send it again before starting a new one.";
 
 const till: RefundTill = { sessionId: 's1', registerId: 'r1', deviceId: 'd1', cashierRef: 'sam' };
 const NOW = '2026-11-10T09:00:00.000Z';
@@ -291,8 +303,8 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
   it('C5: the explanation names the corrected and original amounts; the button confirms the corrected amount', () => {
     const from = formatMoney({ amount: 952, currency: 'EUR' });
     const to = formatMoney({ amount: 950, currency: 'EUR' });
-    expect(refundCorrectionText(952, 950, 'EUR')).toBe(`The store worked out the cash rounding differently, so nothing was refunded. This refund comes to ${to}, not ${from}. Check it with the customer, then confirm.`);
-    expect(refundCorrectionButtonText(950, 'EUR')).toBe(`Refund ${to}`);
+    expect(refundCorrectionText(952, 950, 'EUR', englishT)).toBe(`The store worked out the cash rounding differently, so nothing was refunded. This refund comes to ${to}, not ${from}. Check it with the customer, then confirm.`);
+    expect(refundCorrectionButtonText(950, 'EUR', englishT)).toBe(`Refund ${to}`);
   });
 
   it('C6: a below-zero correction is returned but not sent', async () => {
@@ -313,14 +325,14 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
     });
     const rejection = mismatch(-2, 0);
     const flags = { sendAgain: false, signInAgain: false, done: false };
-    const answer = refundAnswer(sent, answered(sent, rejection), 'EUR');
-    expect(answer.message).toEqual({ text: refundCorrectionText(952, 950, 'EUR'), ...flags });
+    const answer = refundAnswer(sent, answered(sent, rejection), 'EUR', englishT);
+    expect(answer.message).toEqual({ text: refundCorrectionText(952, 950, 'EUR', englishT), ...flags });
     expect(answer.correction).toMatchObject({ fromMinor: 952, toMinor: 950, envelope: { payload: { totalMinor: 950, cashRoundingMinor: -2 } } });
 
     const zero = v2({ ...sale, lines: [line('L1', 1, 2), sale.lines[1]] }, draft);
     const negative = v2({ ...sale, lines: [line('L1', 2, 2)] }, draft);
     for (const envelope of [zero, negative]) {
-      expect(refundAnswer(envelope, answered(envelope, rejection), 'EUR')).toEqual({
+      expect(refundAnswer(envelope, answered(envelope, rejection), 'EUR', englishT)).toEqual({
         correction: null, message: { text: REFUND_ROUNDING_EXCEEDS_TEXT, ...flags },
       });
     }
@@ -334,7 +346,7 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
       [sent, { kind: 'not_sent', code: 'rounding_exceeds_rest' }],
       [v1, answered(v1, rejection)],
     ] as const) {
-      expect(refundAnswer(envelope, attempt, 'EUR')).toEqual({ correction: null, message: refundMessage(attempt, 'EUR') });
+      expect(refundAnswer(envelope, attempt, 'EUR', englishT)).toEqual({ correction: null, message: refundMessage(attempt, 'EUR', englishT) });
     }
   });
 });
@@ -354,7 +366,7 @@ describe('#525: a refund total below 0 is refused at the till', () => {
     expect(attempt).toEqual({ kind: 'not_sent', code: 'rounding_exceeds_rest' });
     expect(fake.send).not.toHaveBeenCalled();
     expect(await refunds.find().exec()).toHaveLength(0);
-    expect(refundMessage(attempt, 'EUR')).toEqual({ text: REFUND_ROUNDING_EXCEEDS_TEXT, sendAgain: false, signInAgain: false, done: false });
+    expect(refundMessage(attempt, 'EUR', englishT)).toEqual({ text: REFUND_ROUNDING_EXCEEDS_TEXT, sendAgain: false, signInAgain: false, done: false });
   });
 
   it('still sends a zero total for the store to answer', async () => {
@@ -459,7 +471,7 @@ it('records an applied refund that the register can count', async () => {
   expect((await refunds.findOne('refund-1').exec())?.toJSON()).toMatchObject({
     status: 'applied', commandId: 'command-1', orderId: 'order-1', sessionId: 's1', result: { totalMinor: 952, byMethod: { cash: 952 } },
   });
-  const message = refundMessage(attempt, 'EUR');
+  const message = refundMessage(attempt, 'EUR', englishT);
   expect(message.done).toBe(true);
   expect(message.text).toContain(formatMoney({ amount: 952, currency: 'EUR' }));
   expect(await pendingRefund(refunds, 'order-1')).toBeNull();
@@ -485,7 +497,7 @@ it('answers a new attempt while one is pending with the pending record', async (
   const attempt = await sendTillRefund(refunds, fake, { ...envelope, id: 'command-2' });
   expect(attempt).toMatchObject({ kind: 'pending', record: { id: 'refund-1', commandId: 'command-1', status: 'pending' } });
   expect(fake.send).toHaveBeenCalledTimes(1);
-  expect(refundMessage(attempt, 'EUR')).toEqual({ text: REFUND_PENDING_TEXT, sendAgain: true, signInAgain: false, done: false });
+  expect(refundMessage(attempt, 'EUR', englishT)).toEqual({ text: REFUND_PENDING_TEXT, sendAgain: true, signInAgain: false, done: false });
 });
 
 it('says every rejection code and outcome in words', () => {
@@ -494,7 +506,7 @@ it('says every rejection code and outcome in words', () => {
     id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 's1', registerId: 'r1', envelope,
     status: 'rejected', createdAt: NOW, updatedAt: NOW,
   };
-  const say = (outcome: OrderRefundOutcome) => refundMessage({ kind: 'answered', outcome, record } satisfies RefundAttempt, 'EUR');
+  const say = (outcome: OrderRefundOutcome) => refundMessage({ kind: 'answered', outcome, record } satisfies RefundAttempt, 'EUR', englishT);
   const rejected = (code: string, data?: Record<string, unknown>) => say({ kind: 'rejected', error: { code, message: code, data } });
   const words = (text: string, flags: { sendAgain?: boolean; signInAgain?: boolean; done?: boolean } = {}) =>
     ({ text, sendAgain: false, signInAgain: false, done: false, ...flags });
@@ -517,7 +529,7 @@ it('says every rejection code and outcome in words', () => {
   expect(say({ kind: 'refused', status: 503, reason: 'status_503' }))
     .toEqual(words('The store refused the request (503). Nothing was refunded. Send it again or try later.', { sendAgain: true }));
   expect(say({ kind: 'unauthorized' })).toEqual(words(REFUND_UNAUTHORIZED_TEXT, { sendAgain: true, signInAgain: true }));
-  expect(refundMessage({ kind: 'pending', record: { ...record, status: 'pending' } }, 'EUR'))
+  expect(refundMessage({ kind: 'pending', record: { ...record, status: 'pending' } }, 'EUR', englishT))
     .toEqual(words(REFUND_PENDING_TEXT, { sendAgain: true }));
 });
 
@@ -526,7 +538,7 @@ it('says a Pending card leg is in progress (#610)', () => {
     id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 's1', registerId: 'r1',
     envelope: buildRefundEnvelope(order(), draft, till, ids), status: 'applied', createdAt: NOW, updatedAt: NOW,
   };
-  const say = (refund: OrderRefundResult) => refundMessage({ kind: 'answered', record, outcome: { kind: 'applied', refund, duplicate: false } }, 'EUR');
+  const say = (refund: OrderRefundResult) => refundMessage({ kind: 'answered', record, outcome: { kind: 'applied', refund, duplicate: false } }, 'EUR', englishT);
   const words = (text: string) => ({ text, sendAgain: false, signInAgain: false, done: true });
   const money = (amount: number) => formatMoney({ amount, currency: 'EUR' });
   const cash = { id: 'rf-1', paymentId: 'p1', totalMinor: 500, state: 'Settled' };
@@ -548,7 +560,7 @@ describe('a refund an admin must finish (needs_admin)', () => {
   const parked = (reason: unknown): PosRefund =>
     ({ ...base, error: { code: 'needs_admin', message: 'Ask a manager', data: { reason, at: NOW } } });
   const words = (text: string) => ({ text, sendAgain: true, signInAgain: false, done: false });
-  const say = (outcome: OrderRefundOutcome, record: PosRefund) => refundMessage({ kind: 'answered', outcome, record }, 'EUR');
+  const say = (outcome: OrderRefundOutcome, record: PosRefund) => refundMessage({ kind: 'answered', outcome, record }, 'EUR', englishT);
 
   it("says TallyUI's needs_admin line for the store's first answer, whatever the record says", () => {
     const outcome: OrderRefundOutcome = { kind: 'needs_admin', reason: 'session_closed', message: 'Ask a manager' };
@@ -558,10 +570,10 @@ describe('a refund an admin must finish (needs_admin)', () => {
   });
 
   it('says the line again when the form reopens on the parked record, by its stored reason', () => {
-    expect(refundMessage({ kind: 'pending', record: parked('session_closed') }, 'EUR')).toEqual(words(refundNeedsAdminLine('session_closed')));
-    expect(refundMessage({ kind: 'pending', record: parked('payment_failed') }, 'EUR')).toEqual(words(refundNeedsAdminLine('payment_failed')));
-    expect(refundMessage({ kind: 'pending', record: parked(7) }, 'EUR')).toEqual(words(refundNeedsAdminLine('')));
-    expect(refundMessage({ kind: 'pending', record: { ...parked('session_closed'), status: 'unsent' } }, 'EUR')).toEqual(words(REFUND_PENDING_TEXT));
+    expect(refundMessage({ kind: 'pending', record: parked('session_closed') }, 'EUR', englishT)).toEqual(words(refundNeedsAdminLine('session_closed')));
+    expect(refundMessage({ kind: 'pending', record: parked('payment_failed') }, 'EUR', englishT)).toEqual(words(refundNeedsAdminLine('payment_failed')));
+    expect(refundMessage({ kind: 'pending', record: parked(7) }, 'EUR', englishT)).toEqual(words(refundNeedsAdminLine('')));
+    expect(refundMessage({ kind: 'pending', record: { ...parked('session_closed'), status: 'unsent' } }, 'EUR', englishT)).toEqual(words(REFUND_PENDING_TEXT));
   });
 
   it('keeps the line when a resend of the parked record is unknown or refused', () => {
@@ -582,11 +594,11 @@ it('a refused resend after an unknown answer stays pending and says the answer i
   const envelope = buildRefundEnvelope(order(), draft, till, ids);
   const fake = transport({ kind: 'retry', reason: 'timeout' }, { kind: 'refused', status: 503, reason: 'status_503' });
   const first = await sendTillRefund(refunds, fake, envelope);
-  expect(refundMessage(first, 'EUR').text).toBe(REFUND_UNKNOWN_TEXT);
+  expect(refundMessage(first, 'EUR', englishT).text).toBe(REFUND_UNKNOWN_TEXT);
   const again = await sendTillRefund(refunds, fake, envelope);
   expect(again.kind === 'answered' && again.outcome.kind).toBe('refused');
   expect(again.kind === 'answered' && again.record.status).toBe('pending');
-  expect(refundMessage(again, 'EUR')).toEqual({ text: REFUND_UNKNOWN_TEXT, sendAgain: true, signInAgain: false, done: false });
+  expect(refundMessage(again, 'EUR', englishT)).toEqual({ text: REFUND_UNKNOWN_TEXT, sendAgain: true, signInAgain: false, done: false });
 });
 
 it("parks a refund the store answers needs_admin, and the reopened form says the same line", async () => {
@@ -598,8 +610,26 @@ it("parks a refund the store answers needs_admin, and the reopened form says the
   const attempt = await sendTillRefund(refunds, fake, envelope);
   expect(attempt.kind === 'answered' && attempt.outcome.kind).toBe('needs_admin');
   const line = { text: refundNeedsAdminLine('session_closed'), sendAgain: true, signInAgain: false, done: false };
-  expect(refundMessage(attempt, 'EUR')).toEqual(line);
+  expect(refundMessage(attempt, 'EUR', englishT)).toEqual(line);
   const record = await pendingRefund(refunds, 'order-1');
   expect(record).toMatchObject({ id: 'refund-1', status: 'pending', error: { code: 'needs_admin', data: { reason: 'session_closed' } } });
-  expect(refundMessage({ kind: 'pending', record: record! }, 'EUR')).toEqual(line);
+  expect(refundMessage({ kind: 'pending', record: record! }, 'EUR', englishT)).toEqual(line);
+});
+
+it('words every answer through the till translator', () => {
+  const keyT = ((key: string, values?: Record<string, unknown>) => values ? `${key} ${JSON.stringify(values)}` : key) as AppT;
+  const envelope = buildRefundEnvelope(order(), draft, till, ids);
+  const record: PosRefund = {
+    id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 's1', registerId: 'r1', envelope,
+    status: 'rejected', createdAt: NOW, updatedAt: NOW,
+  };
+  const say = (outcome: OrderRefundOutcome) => refundMessage({ kind: 'answered', outcome, record }, 'EUR', keyT).text;
+  const rejected = (code: string, data?: Record<string, unknown>) => say({ kind: 'rejected', error: { code, message: code, data } });
+  expect(rejected('forbidden')).toBe('vendurepos.till_refund.forbidden');
+  expect(rejected('no_open_session')).toBe('vendurepos.till_refund.no_session');
+  expect(rejected('order_state', { state: 'PaymentAuthorized' })).toBe('vendurepos.till_refund.order_state {"state":"vendurepos.order_state.payment_authorized"}');
+  expect(rejected('invalid_payload')).toBe('vendurepos.till_refund.refused_code {"code":"invalid_payload"}');
+  expect(say({ kind: 'unauthorized' })).toBe('vendurepos.till_refund.unauthorized');
+  expect(say({ kind: 'refused', status: 503, reason: 'status_503' })).toBe('vendurepos.till_refund.refused_status {"status":503}');
+  expect(refundCorrectionButtonText(950, 'EUR', keyT).startsWith('vendurepos.till_refund.correction_button ')).toBe(true);
 });
