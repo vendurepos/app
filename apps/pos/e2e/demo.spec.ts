@@ -1505,7 +1505,9 @@ test('the Products panel row chevron opens the product edit sheet: rename and re
 
   const price = sheet.getByTestId('product-edit-basePrice');
   await expect(price).toHaveValue('8.00');
-  await price.fill('9.25');
+  // The sheet's price cell reads the store on focus and takes typing only once that read lands.
+  await price.click();
+  await expect(async () => { await price.fill('9.25'); await expect(price).toHaveValue('9.25', { timeout: 1000 }); }).toPass();
   await price.press('Tab');
   await expect.poll(async () => (await demoState(page))?.variants?.[MUG_VARIANT_ID]?.price).toBe(925);
   await expect(price).toHaveValue('9.25');
@@ -1538,7 +1540,9 @@ test("a variant row's chevron edits that variant's price, and the product's grou
   const sheet = page.getByTestId('product-edit-sheet');
   const price = sheet.getByTestId('product-edit-basePrice');
   await expect(price).toHaveValue('29.99');
-  await price.fill('31.75');
+  // The sheet's price cell reads the store on focus and takes typing only once that read lands.
+  await price.click();
+  await expect(async () => { await price.fill('31.75'); await expect(price).toHaveValue('31.75', { timeout: 1000 }); }).toPass();
   await price.press('Tab');
   await expect.poll(async () => (await demoState(page))?.variants?.[largeId]?.price).toBe(3175);
   expect((await demoState(page))?.variants?.[smallId]?.price).toBeUndefined();
