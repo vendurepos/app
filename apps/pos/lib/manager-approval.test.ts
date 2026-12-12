@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerCapabilities } from '@tallyui/core';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
-import { approvalVariance, requestManagerApproval, requestReapproval, usesStoreApproval } from './manager-approval';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
+import { approvalFailureText, approvalVariance, requestManagerApproval, requestReapproval, usesStoreApproval, type ApprovalFailureCode } from './manager-approval';
 import { sessionContext, type Session } from './session';
 
 const session = { url: 'https://shop.example.com', token: 'till-token', channelToken: 'chan' } as Session;
@@ -57,26 +58,26 @@ describe('requestManagerApproval', () => {
   });
 
   it.each([
-    [401, 'approval_invalid_credentials', 'The username or password is wrong.'],
-    [403, 'approval_forbidden', "This user can't approve register variances."],
-    [429, 'approval_rate_limited', 'Too many failed approvals. Try again in a few minutes.'],
-    [404, 'approval_session_unknown', 'The store no longer has this register session open.'],
-    [409, 'approval_session_closed', 'The store no longer has this register session open.'],
-    [400, 'invalid_payload', "The store couldn't approve this count. Try again."],
-    [404, 'approval_request_unknown', 'The store has no refused closure to approve for this session.'],
-  ])('maps %i %s', async (status, code, message) => {
-    fetchMock.mockResolvedValue(Response.json({ code, message: 'server text' }, { status }));
-    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, message });
+    [401, 'approval_invalid_credentials', 'invalid_credentials'],
+    [403, 'approval_forbidden', 'forbidden'],
+    [429, 'approval_rate_limited', 'rate_limited'],
+    [404, 'approval_session_unknown', 'session_gone'],
+    [409, 'approval_session_closed', 'session_gone'],
+    [400, 'invalid_payload', 'failed'],
+    [404, 'approval_request_unknown', 'request_unknown'],
+  ])('maps %i %s', async (status, storeCode, code) => {
+    fetchMock.mockResolvedValue(Response.json({ code: storeCode, message: 'server text' }, { status }));
+    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, code });
   });
 
   it.each([401, 403])("reads the till's own %i (no approval code) as a session that ended", async (status) => {
     fetchMock.mockResolvedValue(Response.json({ message: 'Unauthorized' }, { status }));
-    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, message: SESSION_ENDED_TEXT });
+    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, code: 'session_ended' });
   });
 
   it('says the store is unreachable when fetch rejects', async () => {
     fetchMock.mockRejectedValue(new TypeError(`failed ${PASSWORD}`));
-    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, message: "Couldn't reach the store." });
+    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, code: 'store_unreachable' });
   });
 
   it.each([
@@ -84,7 +85,7 @@ describe('requestManagerApproval', () => {
     ['a 500', () => new Response('boom', { status: 500 })],
   ])('falls back to try again for %s', async (_, response) => {
     fetchMock.mockResolvedValue(response());
-    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, message: "The store couldn't approve this count. Try again." });
+    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, code: 'failed' });
   });
 });
 
@@ -111,14 +112,44 @@ describe('4.3d: approval by closure id', () => {
 
   it("shows the second answer after the fallback, with exactly 2 calls", async () => {
     fetchMock.mockResolvedValueOnce(legacy()).mockResolvedValueOnce(Response.json(INVALID_BODY, { status: 401 }));
-    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } })).toEqual({ ok: false, message: 'The username or password is wrong.' });
+    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } })).toEqual({ ok: false, code: 'invalid_credentials' });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('a first 404 approval_request_unknown makes no second call', async () => {
     fetchMock.mockResolvedValue(Response.json({ code: 'approval_request_unknown', message: 'x' }, { status: 404 }));
     expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } }))
-      .toEqual({ ok: false, message: 'The store has no refused closure to approve for this session.' });
+      .toEqual({ ok: false, code: 'request_unknown' });
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe('approvalFailureText', () => {
+  const keyT = ((key: string) => key) as AppT;
+
+  it('words each code through t', () => {
+    expect(approvalFailureText('invalid_credentials', keyT)).toBe('vendurepos.manager_approval.invalid_credentials');
+    expect(approvalFailureText('forbidden', keyT)).toBe('vendurepos.manager_approval.forbidden');
+    expect(approvalFailureText('rate_limited', keyT)).toBe('vendurepos.manager_approval.rate_limited');
+    expect(approvalFailureText('session_gone', keyT)).toBe('vendurepos.manager_approval.session_gone');
+    expect(approvalFailureText('request_unknown', keyT)).toBe('vendurepos.manager_approval.request_unknown');
+    expect(approvalFailureText('session_ended', keyT)).toBe('vendurepos.catalogue_notice.session_ended');
+    expect(approvalFailureText('store_unreachable', keyT)).toBe('vendurepos.manager_approval.store_unreachable');
+    expect(approvalFailureText('failed', keyT)).toBe('vendurepos.manager_approval.failed');
+  });
+
+  it('keeps the English', () => {
+    expect(approvalFailureText('invalid_credentials', englishT)).toBe('The username or password is wrong.');
+    expect(approvalFailureText('forbidden', englishT)).toBe("This user can't approve register variances.");
+    expect(approvalFailureText('rate_limited', englishT)).toBe('Too many failed approvals. Try again in a few minutes.');
+    expect(approvalFailureText('session_gone', englishT)).toBe('The store no longer has this register session open.');
+    expect(approvalFailureText('request_unknown', englishT)).toBe('The store has no refused closure to approve for this session.');
+    expect(approvalFailureText('session_ended', englishT)).toBe('Your session has ended. Sign in again to keep selling.');
+    expect(approvalFailureText('store_unreachable', englishT)).toBe("Couldn't reach the store.");
+    expect(approvalFailureText('failed', englishT)).toBe("The store couldn't approve this count. Try again.");
+  });
+
+  it('reads an unknown code as the generic line', () => {
+    expect(approvalFailureText('nope' as ApprovalFailureCode, keyT)).toBe('vendurepos.manager_approval.failed');
   });
 });

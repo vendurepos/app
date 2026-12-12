@@ -79,6 +79,7 @@ const SOURCES = {
   'vendurepos.closure_copy.': './closure-history.ts',
   'vendurepos.closure_list.': './closure-history.ts',
   'vendurepos.approval_sheet.': './approval-sheet.tsx',
+  'vendurepos.manager_approval.': './manager-approval.ts',
   'vendurepos.sales_csv.': './sales-csv.ts',
   'vendurepos.closure_words.': './z-report.ts',
   'vendurepos.x_report_notice.': ['./remote-x-report.ts', './print-x-report.ts'],
@@ -162,6 +163,11 @@ it('the sign-in-again sheet words access refused through t', () => {
   const source = readFileSync(resolve(__dirname, './sign-in-again.tsx'), 'utf8');
   expect(source).toMatch(/\bt\(\s*'vendurepos\.sign_in_error\.access_refused'/);
   expect(source).not.toContain('POS_ACCESS_REFUSED_TEXT');
+});
+
+it('the approval sheet words its error through approvalFailureText', () => {
+  const source = readFileSync(resolve(__dirname, './approval-sheet.tsx'), 'utf8');
+  expect(source).toMatch(/testID="approver-error"[^>]*>\{approvalFailureText\(error, t\)\}<\/Text>/);
 });
 
 it('a segment inside an identifier is not hard-coded English, but the same words as text are', () => {
