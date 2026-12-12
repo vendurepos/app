@@ -12,6 +12,7 @@ import type { TillNavEntry, TillNavId } from './till-nav';
 import { openSince } from './open-since';
 import { useFreshList } from './use-fresh-list';
 import { cashierSalesToday } from './till-reports';
+import { useAppT } from './use-app-t';
 
 const GLYPH: Record<TillNavId, typeof PosIcon> = {
   pos: PosIcon, products: ProductsIcon, orders: OrdersIcon, customers: CustomersIcon, reports: ReportsIcon, notifications: BellIcon, health: HealthIcon, register: CashIcon, settings: SettingsIcon, support: SupportIcon,
@@ -39,6 +40,7 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
   open: boolean; onOpenChange(open: boolean): void; name: string; store: string; registerName?: string; openedAt: string | null; children: ReactNode;
   locked: string | null | undefined; pending: boolean; onHandOver?(): void; onSignOut(): void;
 }): JSX.Element {
+  const t = useAppT();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent testID="cashier-sheet" dataSet={{ print: 'hide' }}
@@ -46,15 +48,15 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
         <DialogHeader className="text-left">
           <DialogTitle>{name}</DialogTitle>
           <DialogDescription>{store}</DialogDescription>
-          {openedAt ? <Text testID="cashier-shift-since" className="text-sm text-muted-foreground">{`${registerName ?? 'Register'} · open since ${openSince(new Date(openedAt), new Date())}`}</Text> : null}
+          {openedAt ? <Text testID="cashier-shift-since" className="text-sm text-muted-foreground">{t('vendurepos.till_frame.open_since', { register: registerName ?? t('vendurepos.till_frame.register'), time: openSince(new Date(openedAt), new Date()) })}</Text> : null}
         </DialogHeader>
         <VStack className="items-start" space="sm">{children}</VStack>
         {/* A record() not yet settled would be lost with the sale, and a close with its Z; the outbox closes its store at unmount. */}
         {locked && !pending ? <Text testID="sign-out-locked" className="text-sm text-muted-foreground">{locked}</Text> : null}
         <HStack className="self-end" space="sm">
-          {onHandOver ? <Button testID="hand-over" variant="outline" disabled={pending || !!locked} onPress={onHandOver}><Text>Hand over</Text></Button> : null}
+          {onHandOver ? <Button testID="hand-over" variant="outline" disabled={pending || !!locked} onPress={onHandOver}><Text>{t('vendurepos.till_frame.hand_over')}</Text></Button> : null}
           <Button testID="sign-out" variant="destructive" disabled={pending || !!locked} onPress={onSignOut}>
-            <Text>Sign out</Text>
+            <Text>{t('vendurepos.till_frame.sign_out')}</Text>
           </Button>
         </HStack>
       </DialogContent>
@@ -67,6 +69,7 @@ export function CashierShift({ register, currency, orders, refunds, cashierRef, 
   register: ReturnType<typeof useRegisterSession>; currency: string; onClosing(): void;
   orders: RxCollection<PosOrder> | null; refunds: PosRefundCollection | null; cashierRef: string; timezone: string;
 }): JSX.Element | null {
+  const t = useAppT();
   const [type, setType] = useState<MovementType | null>(null);
   const [error, setError] = useState('');
   const orderList = useFreshList(orders);
@@ -86,21 +89,21 @@ export function CashierShift({ register, currency, orders, refunds, cashierRef, 
       {!register.blind && register.terms ? (
         <>
           <HStack className="w-full items-center justify-between">
-            <Text className="text-sm text-muted-foreground">Your sales today</Text>
+            <Text className="text-sm text-muted-foreground">{t('vendurepos.till_frame.sales_today')}</Text>
             <Text testID="cashier-shift-sales-today" className="font-semibold">
               {money(cashierSalesToday({ orders: orderList, refunds: refundList, cashierRef, now: new Date(), timezone }))}
             </Text>
           </HStack>
           <Card testID="cashier-shift-drawer-card" className="w-full flex-row items-center justify-between p-3">
-            <Text className="text-sm text-muted-foreground">In the drawer</Text>
+            <Text className="text-sm text-muted-foreground">{t('vendurepos.till_frame.drawer')}</Text>
             <Text testID="cashier-shift-drawer" className="text-lg font-semibold">{money(register.terms.expected.cash ?? 0)}</Text>
           </Card>
         </>
       ) : null}
       <HStack space="sm">
-        <Button testID="cashier-shift-pay-in" variant="outline" onPress={() => setType('paid_in')}><Text>Pay in</Text></Button>
-        <Button testID="cashier-shift-pay-out" variant="outline" onPress={() => setType('paid_out')}><Text>Pay out</Text></Button>
-        <Button testID="cashier-shift-close-register" variant="outline" onPress={close}><Text>Close register</Text></Button>
+        <Button testID="cashier-shift-pay-in" variant="outline" onPress={() => setType('paid_in')}><Text>{t('vendurepos.till_frame.pay_in')}</Text></Button>
+        <Button testID="cashier-shift-pay-out" variant="outline" onPress={() => setType('paid_out')}><Text>{t('vendurepos.till_frame.pay_out')}</Text></Button>
+        <Button testID="cashier-shift-close-register" variant="outline" onPress={close}><Text>{t('vendurepos.till_frame.close_register')}</Text></Button>
       </HStack>
       {error ? <Text testID="cashier-shift-error" className="text-sm text-destructive">{error}</Text> : null}
       {type ? (
@@ -118,19 +121,20 @@ export function CashierShift({ register, currency, orders, refunds, cashierRef, 
 export function SupportSheet({ open, onOpenChange, version }: {
   open: boolean; onOpenChange(open: boolean): void; version: string;
 }): JSX.Element {
+  const t = useAppT();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent testID="support-sheet" dataSet={{ print: 'hide' }}
         className="left-auto right-0 top-0 h-full max-w-sm translate-x-0 translate-y-0 rounded-none border-0 border-l">
         <DialogHeader className="text-left">
-          <DialogTitle>Support</DialogTitle>
-          <DialogDescription>Help with VendurePOS</DialogDescription>
+          <DialogTitle>{t('vendurepos.till_frame.support_title')}</DialogTitle>
+          <DialogDescription>{t('vendurepos.till_frame.support_description')}</DialogDescription>
         </DialogHeader>
         <VStack className="items-start" space="sm">
-          <Link href={SUPPORT_QUICKSTART_URL} target="_blank" rel="noopener" testID="support-quickstart" className="text-primary">Quick start guide</Link>
-          <Link href={SUPPORT_ISSUES_URL} target="_blank" rel="noopener" testID="support-issues" className="text-primary">Report a problem on GitHub</Link>
+          <Link href={SUPPORT_QUICKSTART_URL} target="_blank" rel="noopener" testID="support-quickstart" className="text-primary">{t('vendurepos.till_frame.quick_start')}</Link>
+          <Link href={SUPPORT_ISSUES_URL} target="_blank" rel="noopener" testID="support-issues" className="text-primary">{t('vendurepos.till_frame.report_problem')}</Link>
         </VStack>
-        <Text testID="support-version" className="text-sm text-muted-foreground">{`VendurePOS ${version}`}</Text>
+        <Text testID="support-version" className="text-sm text-muted-foreground">{t('vendurepos.till_frame.version', { version })}</Text>
       </DialogContent>
     </Dialog>
   );

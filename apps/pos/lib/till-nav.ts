@@ -1,3 +1,5 @@
+import type { AppT } from './app-strings';
+
 export type TillNavId = 'pos' | 'products' | 'orders' | 'customers' | 'reports' | 'notifications' | 'health' | 'register' | 'settings' | 'support';
 
 export interface TillNavEntry {
@@ -13,16 +15,16 @@ export interface TillNavEntry {
  */
 export function tillNavEntries({ ordersShown, customersShown, registerShown, rejected, notices, unreadErrors }: {
   ordersShown: boolean; customersShown: boolean; registerShown: boolean; rejected: number; notices?: number; unreadErrors?: number;
-}): TillNavEntry[] {
-  const entries: TillNavEntry[] = [{ id: 'pos', label: 'POS' }];
-  entries.push({ id: 'products', label: 'Products' });
-  if (ordersShown) entries.push({ id: 'orders', label: 'Orders', ...(rejected > 0 ? { badge: rejected } : {}) },
-    ...(customersShown ? [{ id: 'customers' as const, label: 'Customers' }] : []), { id: 'reports', label: 'Reports' });
-  if (registerShown) entries.push({ id: 'register', label: 'Register' });
-  entries.push({ id: 'notifications', label: 'Notifications', group: 'bottom', ...(notices ? { badge: notices } : {}) });
-  entries.push({ id: 'health', label: 'Store health', group: 'bottom', ...(unreadErrors ? { badge: unreadErrors } : {}) });
-  entries.push({ id: 'settings', label: 'Settings', group: 'bottom' });
-  entries.push({ id: 'support', label: 'Support', group: 'bottom' });
+}, t: AppT): TillNavEntry[] {
+  const entries: TillNavEntry[] = [{ id: 'pos', label: t('vendurepos.till_nav.pos') }];
+  entries.push({ id: 'products', label: t('vendurepos.till_nav.products') });
+  if (ordersShown) entries.push({ id: 'orders', label: t('vendurepos.till_nav.orders'), ...(rejected > 0 ? { badge: rejected } : {}) },
+    ...(customersShown ? [{ id: 'customers' as const, label: t('vendurepos.till_nav.customers') }] : []), { id: 'reports', label: t('vendurepos.till_nav.reports') });
+  if (registerShown) entries.push({ id: 'register', label: t('vendurepos.till_nav.register') });
+  entries.push({ id: 'notifications', label: t('vendurepos.till_nav.notifications'), group: 'bottom', ...(notices ? { badge: notices } : {}) });
+  entries.push({ id: 'health', label: t('vendurepos.till_nav.health'), group: 'bottom', ...(unreadErrors ? { badge: unreadErrors } : {}) });
+  entries.push({ id: 'settings', label: t('vendurepos.till_nav.settings'), group: 'bottom' });
+  entries.push({ id: 'support', label: t('vendurepos.till_nav.support'), group: 'bottom' });
   return entries;
 }
 
