@@ -1,5 +1,7 @@
-import type {
-  CommandResult, OrderCreatePayload, OrderRefundPayload, OrderRefundResult, RegisterClosureSubmitPayload, RegisterCommandResult, RegisterSessionOpenPayload,
+import {
+  decideProductEdit, type ProductEditChange, type ProductEditResult, type ProductEditSnapshot,
+  type CommandResult, type OrderCreatePayload, type OrderRefundPayload, type OrderRefundResult,
+  type RegisterClosureSubmitPayload, type RegisterCommandResult, type RegisterSessionOpenPayload,
 } from '@tallyui/core';
 import { barcodeOf, CATALOGUE, type CatalogueProduct } from './catalogue';
 import { demoFacetValues } from './facets';
@@ -17,6 +19,8 @@ export const DEMO_INFO = {
   lineTax: { none: true, classes: true },
   taxRounding: { granularity: 'per_rate_group_items', mode: 'half_up' },
   receiptEmail: { v: 1 }, // the demo answers the receipt-email route (lib/receipt-email.ts), sending and storing nothing
+  // 10.2n: the demo answers the product edit route (fetch.ts); the plugin advertises it from vendurepos/app#878
+  productEdit: { v: 1 },
   // The channel's Tally POS tender methods (3.2a-2, payment-methods.service.ts): the till's tender tiles.
   paymentMethods: [
     { code: 'cash', name: 'Cash', kind: 'cash' }, { code: 'card-terminal', name: 'Card terminal', kind: 'card' },
@@ -82,6 +86,8 @@ const SEED_TIME = '2026-01-01T00:00:00.000Z';
 const SEED_CASHIER = 'cashier@demo.vendurepos.com';
 // Only the seed's shop-floor location is visible in the simulated POS channel.
 const STOCK_LOCATION_ID = '2';
+// Display name of the location whose on-hand stock the till edits.
+const STOCK_LOCATION_NAME = 'Shop floor';
 // Vendure expresses tax rates as percentages.
 const PERCENT = 100;
 // Payload tax rates use parts per million; Vendure uses percentages.
@@ -135,7 +141,8 @@ type State = {
   orders: OrderCreatePayload[]; sessions: Record<string, Session>;
   movements: Movement[]; closures: RegisterClosureSubmitPayload[];
   refunds: DemoRefund[];
-  variants: Record<string, { price?: number; trackInventory?: 'TRUE' | 'FALSE'; updatedAt: string }>;
+  products: Record<string, { name?: string; enabled?: boolean; updatedAt: string }>;
+  variants: Record<string, { sku?: string; price?: number; trackInventory?: 'TRUE' | 'FALSE'; updatedAt: string }>;
 };
 
 // Seeded order 1 stands for an order placed in the Vendure storefront, not at the till: it has no till id or cashier, and it has shipped.
@@ -203,7 +210,7 @@ function seed(): State {
   const customerNotes: State['customerNotes'] = {
     c1: [{ id: 'cn1', type: 'CUSTOMER_NOTE', createdAt: '2026-02-03T10:05:00.000Z', isPublic: false, data: { note: DEMO_CUSTOMER_NOTE } }],
   };
-  return { stock, ledger: {}, orders, sessions: {}, movements: [], closures: [], customers, customerNotes, refunds: [], variants: {} };
+  return { stock, ledger: {}, orders, sessions: {}, movements: [], closures: [], customers, customerNotes, refunds: [], products: {}, variants: {} };
 }
 
 // Front counter's closure yesterday in device time (the app's store zone), so the Closures list shows another register (CHECKLIST 8.2).
@@ -256,6 +263,7 @@ export class DemoStore {
       const parsed = JSON.parse(saved); // State saved before customers existed gets the seeded ones; before refunds, none; before variant edits, none; before customer notes, the seeded ones.
       this.state = { ...parsed, customers: Array.isArray(parsed.customers) ? parsed.customers : seed().customers,
         customerNotes: parsed.customerNotes && typeof parsed.customerNotes === 'object' ? parsed.customerNotes : seed().customerNotes,
+        products: parsed.products && typeof parsed.products === 'object' ? parsed.products : {},
         refunds: Array.isArray(parsed.refunds) ? parsed.refunds : [], variants: parsed.variants && typeof parsed.variants === 'object' ? parsed.variants : {} };
     } else this.state = seed();
   }
@@ -395,8 +403,9 @@ export class DemoStore {
     const assets: { id: string; preview: string }[] = CATALOGUE.map((product, index) =>
       ({ id: `demo-asset-${index + 1}`, preview: demoProductImage(product.slug) }));
     return CATALOGUE.map((product, index) => ({
-      id: String(index + 1), createdAt: SEED_TIME, updatedAt: SEED_TIME,
-      name: product.name, slug: product.slug, description: `${product.name} (VendurePOS dev seed)`, enabled: true,
+      id: String(index + 1), createdAt: SEED_TIME, updatedAt: this.state.products[index + 1]?.updatedAt ?? SEED_TIME,
+      name: this.state.products[index + 1]?.name ?? product.name, slug: product.slug, description: `${product.name} (VendurePOS dev seed)`,
+      enabled: this.state.products[index + 1]?.enabled ?? true,
       featuredAsset: assets[index], assets: [assets[index]], collections: DEMO_COLLECTION_IMAGES.filter(collection => collection.name === product.category)
         .map(({ id, name, featuredAsset }) => ({ id, name, featuredAsset })), facetValues: demoFacetValues(product),
       optionGroups: demoOptionGroups(product, index),
@@ -410,7 +419,7 @@ export class DemoStore {
         const price = edit?.price ?? variant.priceMinor;
         return {
           id, productId: String(index + 1), updatedAt: editAt > stockAt ? editAt : stockAt,
-          name: [product.name, ...variant.options].join(' '), sku: variant.sku,
+          name: [product.name, ...variant.options].join(' '), sku: edit?.sku ?? variant.sku,
           price, priceWithTax: Math.round(price * (PERCENT + rate) / PERCENT),
           currencyCode: DEMO_CHANNEL.defaultCurrencyCode, enabled: true, featuredAsset: null,
           trackInventory: edit?.trackInventory ?? (product.trackInventory ? 'TRUE' : 'FALSE'), outOfStockThreshold: 0, useGlobalOutOfStockThreshold: true,
@@ -424,6 +433,58 @@ export class DemoStore {
       }),
     }));
   }
+  productEditSnapshot(productId: string, variantId?: string): ProductEditSnapshot | 'product_not_found' | 'variant_not_found' {
+    const product = this.products().find(row => row.id === productId);
+    if (!product) return 'product_not_found';
+    const variant = variantId !== undefined ? product.variants.find(row => row.id === variantId)
+      : product.variants.length === 1 ? product.variants[0] : undefined;
+    if (variantId !== undefined && !variant) return 'variant_not_found';
+    const snapshot: ProductEditSnapshot = variant ? {
+      sku: { value: variant.sku === '' ? null : variant.sku },
+      basePrice: { amount: variant.price, currency: DEMO_CHANNEL.defaultCurrencyCode, taxInclusive: DEMO_CHANNEL.pricesIncludeTax },
+      stockOnHand: { quantity: variant.stockLevels[0].stockOnHand, location: { id: STOCK_LOCATION_ID, name: STOCK_LOCATION_NAME } },
+      manageStock: { value: variant.trackInventory === 'TRUE' ? 'on' : 'off' },
+    } : {};
+    if (variantId !== undefined) return snapshot;
+    return { ...snapshot, name: { value: product.name }, status: { value: product.enabled ? 'enabled' : 'disabled', options: [
+      { value: 'enabled', label: 'Enabled', leavesTill: false }, { value: 'disabled', label: 'Disabled', leavesTill: true },
+    ] }, readOnly: {
+      categories: { reason: "Vendure sets a product's collections by each collection's filters; change them in the Vendure Admin." },
+      meta: { reason: 'Custom fields are edited in the Vendure Admin.' },
+    } };
+  }
+
+  applyProductEdit(productId: string, body: { change: ProductEditChange; variantId?: string }): ProductEditResult {
+    const { change, variantId } = body;
+    const fresh = this.productEditSnapshot(productId, variantId);
+    if (typeof fresh === 'string') return { status: 'refused', code: 'not_found' };
+    if (change.field === 'salePrice' || change.field === 'categories' || change.field === 'meta') {
+      return { status: 'refused', code: 'invalid', message: `${change.field} is not editable in Vendure` };
+    }
+    if ((change.field === 'name' && (typeof change.to !== 'string' || change.to.trim() === '')) ||
+        (change.field === 'sku' && change.to !== null && (typeof change.to !== 'string' || change.to === '')) ||
+        ((change.field === 'stockOnHand' || change.field === 'basePrice') && (!Number.isInteger(change.to) || change.to < 0 || change.to > 2147483647)) ||
+        (change.field === 'status' && change.to !== 'enabled' && change.to !== 'disabled')) return { status: 'refused', code: 'invalid' };
+    const decision = decideProductEdit(change, fresh);
+    if ('status' in decision) return decision;
+    const product = this.products().find(row => row.id === productId)!;
+    if (change.field === 'name' || change.field === 'status') {
+      this.state.products[productId] = { ...this.state.products[productId], updatedAt: nextUpdatedAt(product.updatedAt),
+        ...(change.field === 'name' ? { name: change.to } : { enabled: change.to === 'enabled' }) };
+    } else {
+      const variant = variantId === undefined ? product.variants[0] : product.variants.find(row => row.id === variantId)!;
+      const { id } = variant;
+      switch (change.field) {
+        case 'sku': this.state.variants[id] = { ...this.state.variants[id], sku: change.to ?? '', updatedAt: nextUpdatedAt(variant.updatedAt) }; break;
+        case 'basePrice': this.updateVariants([{ id, price: change.to }]); break;
+        case 'stockOnHand': this.updateVariants([{ id, stockLevels: [{ stockLocationId: STOCK_LOCATION_ID, stockOnHand: change.to }] }]); break;
+        case 'manageStock': this.updateVariants([{ id, trackInventory: change.to === 'on' ? 'TRUE' : 'FALSE' }]); break;
+      }
+    }
+    this.save();
+    return { status: 'saved', snapshot: this.productEditSnapshot(productId, variantId) as ProductEditSnapshot };
+  }
+
   /** Vendure's updateProductVariants: sets a variant's price, stock on hand and stock tracking, and bumps its updatedAt so the variant feed re-delivers it. */
   updateVariants(inputs: { id: string; price?: number; stockLevels?: { stockLocationId: string; stockOnHand: number }[]; trackInventory?: 'TRUE' | 'FALSE' }[]) {
     // The demo has one stock location, nothing allocated and threshold 0, so the stock it stores is stockLevels[0].stockOnHand.

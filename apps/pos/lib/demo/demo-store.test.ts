@@ -25,7 +25,7 @@ import { registerBlind } from '../register-blind';
 import { fetchSalesReport } from '../sales-report';
 import { catalogueJoin } from '../till-reports';
 import { listCollectionImages } from '../collection-categories';
-import { DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_REPORT_FORBIDDEN_KEY, DEMO_REPORT_VERSION_KEY, DEMO_STORE_ORIGIN, DEMO_TILL_ROLE_KEY, installDemoStore } from './fetch';
+import { DEMO_CATALOGUE_READONLY_KEY, DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_REPORT_FORBIDDEN_KEY, DEMO_REPORT_VERSION_KEY, DEMO_STORE_ORIGIN, DEMO_TILL_ROLE_KEY, installDemoStore } from './fetch';
 import { demoCategoryImage, demoProductImage } from './product-images';
 import { DEMO_CUSTOMER_NOTE, DEMO_INFO, DEMO_INFO_NO_REFUND_KEY, DEMO_STORAGE_KEY, DemoStore, largestRemainder, type DemoStorage } from './store';
 
@@ -133,6 +133,103 @@ it("answers /info's permissions with the approve permission, and without it for 
   expect(await permissions()).not.toContain('ApproveTallyPosVariance');
   expect(await mePermissions()).toEqual(await permissions());
   expect(await registerBlind(context)).toBe(true);
+});
+
+it('10.2n: /info advertises productEdit v1', async () => {
+  const context = sessionContext(await signedIn());
+  const info = await fetch(`${context.baseUrl}/tally/v1/info`, { headers: context.headers });
+  expect((await info.json()).productEdit).toEqual({ v: 1 });
+});
+
+it('10.2n: reads the mug as one product target with its only variant', async () => {
+  const edit = createVendureConnector().productEdit!;
+  const context = sessionContext(await signedIn());
+  expect(await edit.read(context, { productId: '1' })).toEqual({
+    name: { value: 'Tally Fixture Mug' },
+    status: { value: 'enabled', options: [{ value: 'enabled', label: 'Enabled', leavesTill: false }, { value: 'disabled', label: 'Disabled', leavesTill: true }] },
+    sku: { value: 'TALLY-MUG' }, basePrice: { amount: 800, currency: 'EUR', taxInclusive: false },
+    stockOnHand: { quantity: 50, location: { id: '2', name: 'Shop floor' } }, manageStock: { value: 'on' },
+    readOnly: { categories: { reason: "Vendure sets a product's collections by each collection's filters; change them in the Vendure Admin." },
+      meta: { reason: 'Custom fields are edited in the Vendure Admin.' } },
+  });
+});
+
+it('10.2n: saves a base price once, answers already on a resend and conflict on a stale from', async () => {
+  const edit = createVendureConnector().productEdit!;
+  const context = sessionContext(await signedIn()), target = { productId: '1' };
+  const change = { field: 'basePrice', from: 800, to: 950, basis: { currency: 'EUR', taxInclusive: false } } as const;
+  const variant = () => new DemoStore(storage).products()[0].variants[0];
+  const before = variant();
+  expect(await edit.update(context, target, change)).toMatchObject({ status: 'saved', snapshot: { basePrice: { amount: 950 } } });
+  expect(variant().price).toBe(950);
+  expect(Date.parse(variant().updatedAt)).toBeGreaterThan(Date.parse(before.updatedAt));
+  expect(await edit.update(context, target, change)).toMatchObject({ status: 'already' });
+  expect(await edit.update(context, target, { ...change, to: 1000 })).toMatchObject({ status: 'conflict', snapshot: { basePrice: { amount: 950 } } });
+  expect(variant().price).toBe(950);
+});
+
+it('10.2n: renames and disables a product, bumping its updatedAt, and keeps variant names', async () => {
+  const edit = createVendureConnector().productEdit!;
+  const context = sessionContext(await signedIn()), target = { productId: '1' };
+  const product = () => new DemoStore(storage).products()[0];
+  const before = product();
+  expect(await edit.update(context, target, { field: 'name', from: 'Tally Fixture Mug', to: 'Big Mug' })).toMatchObject({ status: 'saved' });
+  expect(product().name).toBe('Big Mug');
+  expect(Date.parse(product().updatedAt)).toBeGreaterThan(Date.parse(before.updatedAt));
+  expect(product().variants[0].name).toBe(before.variants[0].name);
+  expect(await edit.update(context, target, { field: 'status', from: 'enabled', to: 'disabled' })).toMatchObject({ status: 'saved' });
+  expect(product().enabled).toBe(false);
+  expect(await edit.update(context, target, { field: 'name', from: 'Big Mug', to: '  ' })).toEqual({ status: 'refused', code: 'invalid' });
+});
+
+it('10.2n: a multi-variant product splits product and variant keys', async () => {
+  const edit = createVendureConnector().productEdit!;
+  const context = sessionContext(await signedIn()), target = { productId: '2' };
+  const product = await edit.read(context, target);
+  expect(product).toMatchObject({ name: { value: 'Espresso Beans' }, status: { value: 'enabled' } });
+  expect(product).not.toHaveProperty('basePrice');
+  const first = new DemoStore(storage).products()[1].variants[0];
+  const variant = await edit.read(context, { ...target, variantId: first.id });
+  expect(variant).toMatchObject({ basePrice: { amount: first.price }, sku: { value: first.sku } });
+  expect(variant).not.toHaveProperty('name');
+  const change = { field: 'basePrice', from: first.price, to: 1000, basis: { currency: 'EUR', taxInclusive: false } } as const;
+  expect(await edit.update(context, target, change)).toMatchObject({ status: 'conflict' });
+  const wrongVariant = { ...target, variantId: '1' };
+  expect(await edit.read(context, wrongVariant)).toBeNull();
+  expect(await edit.update(context, wrongVariant, change)).toEqual({ status: 'refused', code: 'not_found' });
+});
+
+it('10.2n: sku, stock and manage stock write the variant', async () => {
+  const edit = createVendureConnector().productEdit!;
+  const context = sessionContext(await signedIn()), target = { productId: '1', variantId: '1' };
+  expect(await edit.update(context, target, { field: 'sku', from: 'TALLY-MUG', to: null })).toMatchObject({ status: 'saved', snapshot: { sku: { value: null } } });
+  const stock = { field: 'stockOnHand', from: 50, to: 7, locationId: '2' } as const;
+  expect(await edit.update(context, target, stock)).toMatchObject({ status: 'saved' });
+  expect(new DemoStore(storage).products()[0].variants[0].stockLevels[0].stockOnHand).toBe(7);
+  expect(await edit.update(context, target, { ...stock, from: 7, to: -1 })).toEqual({ status: 'refused', code: 'invalid' });
+  expect(await edit.update(context, target, { field: 'manageStock', from: 'on', to: 'off' })).toMatchObject({ status: 'saved', snapshot: { manageStock: { value: 'off' } } });
+});
+
+it('10.2n: without UpdateCatalog, reads null and refuses forbidden without writing', async () => {
+  const edit = createVendureConnector().productEdit!;
+  const context = sessionContext(await signedIn()), target = { productId: '1' };
+  storage.setItem(DEMO_CATALOGUE_READONLY_KEY, '1');
+  const info = await fetch(`${context.baseUrl}/tally/v1/info`, { headers: context.headers });
+  expect((await info.json()).permissions).not.toContain('UpdateCatalog');
+  expect(await edit.read(context, target)).toBeNull();
+  expect(await edit.update(context, target, { field: 'basePrice', from: 800, to: 950, basis: { currency: 'EUR', taxInclusive: false } }))
+    .toEqual({ status: 'refused', code: 'forbidden' });
+  expect(new DemoStore(storage).products()[0].variants[0].price).toBe(800);
+});
+
+it('10.2n: unknown product reads null, and a POST of salePrice is refused invalid', async () => {
+  const edit = createVendureConnector().productEdit!;
+  const context = sessionContext(await signedIn());
+  expect(await edit.read(context, { productId: '999' })).toBeNull();
+  const response = await fetch(`${context.baseUrl}/tally/v1/products/1/edit`, { method: 'POST', headers: context.headers,
+    body: JSON.stringify({ change: { field: 'salePrice', from: null, to: 100, basis: { currency: 'EUR', taxInclusive: false } } }) });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ status: 'refused', code: 'invalid', message: 'salePrice is not editable in Vendure' });
 });
 
 // The seeded till sales' days (seeds 2 and 3); the storefront order (seed 1) is on 2025-12-28.
