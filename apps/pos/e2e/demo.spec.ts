@@ -3708,6 +3708,12 @@ test("over the till's limit, a close needs a typed approver, recorded as typed",
   await page.getByTestId('count-amount').fill('90.00');
   await page.getByTestId('count-close').click();
   await expect(page.getByTestId('approver-name')).toBeVisible();
+  await expect(page.getByText('Manager approval', { exact: true })).toBeVisible();
+  await expect(page.getByText("This count is over the till's limit. Type the name of the manager who approves it. The name is recorded as typed, not verified.", { exact: true })).toBeVisible();
+  await expect(page.getByText('Approved by (typed name)', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('approver-name')).toHaveAttribute('aria-label', 'Approved by (typed name)');
+  await expect(page.getByTestId('approver-confirm')).toHaveText('Approve');
+  await expect(page.getByTestId('approver-cancel')).toHaveText('Cancel');
   await expect(page.getByTestId('approver-confirm')).toBeDisabled();
   await page.getByTestId('approver-cancel').click();
   await expect(page.getByText('Approval was not granted. The count is unchanged.')).toBeVisible();

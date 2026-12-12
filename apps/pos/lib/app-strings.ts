@@ -748,6 +748,15 @@ export const APP_EN = {
   'vendurepos.closure_list.csv_status': 'Status',
   'vendurepos.closure_list.csv_unsynced': 'Unsynced',
   'vendurepos.closure_list.csv_corrected': 'Corrected',
+  'vendurepos.approval_sheet.title': 'Manager approval',
+  'vendurepos.approval_sheet.not_live': "This register session is no longer open at the store, so a manager can't approve it here.",
+  'vendurepos.approval_sheet.manager_intro': "This count is over the store's limit. A manager signs in here to approve it; the store checks the sign-in.",
+  'vendurepos.approval_sheet.username': "Manager's username",
+  'vendurepos.approval_sheet.password': 'Password',
+  'vendurepos.approval_sheet.typed_intro': "This count is over the till's limit. Type the name of the manager who approves it. The name is recorded as typed, not verified.",
+  'vendurepos.approval_sheet.typed_name': 'Approved by (typed name)',
+  'vendurepos.approval_sheet.approve': 'Approve',
+  'vendurepos.approval_sheet.cancel': 'Cancel',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
