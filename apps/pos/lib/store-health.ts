@@ -1,6 +1,6 @@
 import { listVendureOrders } from '@tallyui/connector-vendure';
 import { formatMoney, type SyncContext } from '@tallyui/core';
-import { discardedWithPayBack, isRequeueable, needsAttention, summarizeOutboxHealth, tillPayments, type OutboxState, type PosOrder, type PosRefund } from '@tallyui/pos';
+import { discardedWithPayBack, isRequeueable, needsAttention, readHoldEndReason, summarizeOutboxHealth, tillPayments, type OutboxState, type PosOrder, type PosRefund } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 
 export type ReadyToSell = { ready: true } | { ready: false; reason: string };
@@ -117,9 +117,25 @@ export function refusedFields(error: { code?: string; message?: string } | undef
   return [...new Set(paths.filter(path => FIELD_PATH.test(path)))].slice(0, 3);
 }
 
-/** Distinguishes money paid back to the customer from card holds cancelled before charge. */
+/** Distinguishes money paid back, card holds cancelled before charge, and holds released only at the till. */
 export function paidBackText(order: PosOrder, t: AppT): string {
-  const [paid, held] = order.payments.reduce(([paid, held], leg) => [paid + (leg.paidBackMinor ?? 0), held + (leg.holdCancelledMinor ?? 0)], [0, 0]);
+  let paid = 0, held = 0, released = 0;
+  for (const leg of order.payments) {
+    paid += leg.paidBackMinor ?? 0;
+    if (readHoldEndReason(leg) === 'released') released += leg.holdCancelledMinor ?? 0;
+    else held += leg.holdCancelledMinor ?? 0;
+  }
+  if (released > 0) {
+    const amounts = {
+      paid: String(formatMoney({ amount: paid, currency: order.currency })),
+      held: String(formatMoney({ amount: held, currency: order.currency })),
+      released: String(formatMoney({ amount: released, currency: order.currency })),
+    };
+    if (paid > 0 && held > 0) return t('vendurepos.store_health_status.discarded_all_released', amounts);
+    if (paid > 0) return t('vendurepos.store_health_status.discarded_paid_back_released', amounts);
+    if (held > 0) return t('vendurepos.store_health_status.discarded_held_released', amounts);
+    return t('vendurepos.store_health_status.discarded_released', amounts);
+  }
   const showPaid = paid > 0 || held === 0;
   const showHeld = held > 0;
   if (showPaid && showHeld) return t('vendurepos.store_health_status.discarded_both', {

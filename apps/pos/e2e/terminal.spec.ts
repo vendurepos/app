@@ -529,7 +529,7 @@ describe('live Stripe Terminal at the till', () => {
   });
 
   test('c15 a reopened hold whose cancel the store has no record of offers Release payment, which voids it only at the till and leaves Stripe untouched (app#819)', async ({ page }) => {
-    const { pi, leg, heldVoid } = await reopenedHold(page);
+    const { orderId, total, pi, leg, heldVoid } = await reopenedHold(page);
     const status = page.getByTestId(`tender-leg-${leg}-status`), release = page.getByTestId(`tender-leg-${leg}-release`);
     const heldError = page.getByTestId(`tender-leg-${leg}-held-error`), dialog = page.getByTestId('tender-leg-release-dialog');
     let cancels = 0, passed = false;
@@ -562,6 +562,11 @@ describe('live Stripe Terminal at the till', () => {
       // Release voids only at the till: no second cancel, and the intent is still open in Stripe.
       expect(cancels).toBe(1);
       expect((await intent(pi)).status).toBe('requires_capture');
+      await page.getByTestId('orders-open').click();
+      await page.getByTestId('orders-scope-till').click();
+      await page.getByTestId(`order-open-${orderId}`).click();
+      await expect(page.getByTestId('order-sheet-refused')).toHaveText(`Discarded — ${total} card payment released at the till only; it was not cancelled with the card provider, so check it there`);
+      await page.getByTestId('order-sheet-close').click();
       passed = true;
     } finally {
       // The release left the intent open in Stripe: cancel it, and never let a cleanup error hide the body's own failure.
