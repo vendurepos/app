@@ -86,7 +86,7 @@ export function ReportsPanel({ session, orders, refunds, products, traits, colle
   };
   const exportCsv = () => {
     setExportFailed(false);
-    downloadCsv(salesCsv(view.figures, currency, view.tillOnly), salesCsvFileName(view.figures, view.tillOnly));
+    downloadCsv(salesCsv(view.figures, currency, t, view.tillOnly), salesCsvFileName(view.figures, view.tillOnly));
   };
   return (
     <VStack testID="reports-panel" className="flex-1">

@@ -1,32 +1,32 @@
 import { minorUnitDigits } from '@tallyui/core';
 import { csvFromCells, minorToDecimal, type SalesFigures } from '@tallyui/pos';
-
-// TallyUI does not export its label for the category row keyed ''.
-const UNCATEGORISED = 'Uncategorised';
+import type { AppT } from './app-strings';
 
 /**
  * The Sales room's figures as CSV rows (Section, Name, Quantity, Amount), amounts as plain decimals;
  * a `scope` row after the header marks figures as this till's own, not the store's (8.1n).
  */
-export function salesCsv(figures: SalesFigures, currency: string, scope: string | null = null): string {
+export function salesCsv(figures: SalesFigures, currency: string, t: AppT, scope: string | null = null): string {
   const digits = minorUnitDigits(currency);
   const amount = (minor: number) => minorToDecimal(minor, digits);
   const { totals, refunds } = figures;
+  const summary = t('vendurepos.sales_csv.summary');
   return csvFromCells([
-    ['Section', 'Name', 'Quantity', 'Amount'],
-    ...(scope ? [['Scope', scope, '', '']] : []),
-    ['Summary', 'Total', '', amount(totals.grossMinor)],
-    ['Summary', 'Net sales', '', amount(totals.netMinor)],
-    ['Summary', 'Orders', totals.orderCount, ''],
-    ['Summary', 'Average order', '', amount(totals.averageMinor)],
-    ['Summary', 'Items', totals.items, ''],
-    ['Summary', 'Discounts', '', amount(totals.discountMinor)],
-    ['Summary', 'Tax', '', amount(totals.taxMinor)],
-    ['Summary', 'Refunds', refunds.count, amount(refunds.amountMinor)],
-    ...figures.payments.rows.map((row) => ['Payments', row.label || row.method, row.orders, amount(row.amountMinor)]),
-    ...figures.products.map((row) => ['Products', row.name, row.quantity, amount(row.netMinor)]),
-    ...figures.categories.map((row) => ['Categories', row.key === '' ? UNCATEGORISED : row.name, row.quantity, amount(row.netMinor)]),
-    ...figures.taxes.map((row) => ['Taxes', row.label, '', amount(row.taxMinor)]),
+    [t('vendurepos.sales_csv.section'), t('vendurepos.sales_csv.name'), t('vendurepos.sales_csv.quantity'), t('vendurepos.sales_csv.amount')],
+    ...(scope ? [[t('vendurepos.sales_csv.scope'), scope, '', '']] : []),
+    [summary, t('vendurepos.sales_csv.total'), '', amount(totals.grossMinor)],
+    [summary, t('vendurepos.sales_csv.net_sales'), '', amount(totals.netMinor)],
+    [summary, t('vendurepos.sales_csv.orders'), totals.orderCount, ''],
+    [summary, t('vendurepos.sales_csv.average'), '', amount(totals.averageMinor)],
+    [summary, t('vendurepos.sales_csv.items'), totals.items, ''],
+    [summary, t('vendurepos.sales_csv.discounts'), '', amount(totals.discountMinor)],
+    [summary, t('vendurepos.sales_csv.tax'), '', amount(totals.taxMinor)],
+    [summary, t('vendurepos.sales_csv.refunds'), refunds.count, amount(refunds.amountMinor)],
+    ...figures.payments.rows.map((row) => [t('vendurepos.sales_csv.payments'), row.label || row.method, row.orders, amount(row.amountMinor)]),
+    ...figures.products.map((row) => [t('vendurepos.sales_csv.products'), row.name, row.quantity, amount(row.netMinor)]),
+    // TallyUI does not export its label for the category row keyed ''.
+    ...figures.categories.map((row) => [t('vendurepos.sales_csv.categories'), row.key === '' ? t('vendurepos.sales_csv.uncategorised') : row.name, row.quantity, amount(row.netMinor)]),
+    ...figures.taxes.map((row) => [t('vendurepos.sales_csv.taxes'), row.label, '', amount(row.taxMinor)]),
   ]);
 }
 
