@@ -62,7 +62,14 @@ test.beforeEach(async ({ context }) => {
   await context.route(DEMO_CAPTURE_URL, (route) => route.fulfill({ status: 200, body: '' }));
 });
 
-type DemoState = { stock: Record<string, { quantity: number }>; orders: unknown[]; closures: unknown[]; sessions: Record<string, { registerId: string; status: string }> };
+type DemoState = {
+  stock: Record<string, { quantity: number }>;
+  orders: unknown[];
+  closures: unknown[];
+  sessions: Record<string, { registerId: string; status: string }>;
+  products?: Record<string, { name?: string }>;
+  variants?: Record<string, { price?: number }>;
+};
 
 /** The simulated store's saved state; null before its first write and after a reset. */
 async function demoState(page: Page): Promise<DemoState | null> {
@@ -1477,6 +1484,90 @@ test('the Products panel edits one variant of a multi-variant product, and its s
   await page.getByTestId('products-open').click();
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('cart')).toBeVisible();
+});
+
+test('the Products panel row chevron opens the product edit sheet: rename and reprice the mug, and the till re-pulls it (10.2n)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('products-open').click();
+  const panel = page.getByTestId('products-panel');
+  await page.getByTestId('products-search').fill('TALLY-MUG');
+  const mugProductId = String(CATALOGUE.findIndex(p => p.name === 'Tally Fixture Mug') + 1);
+  await panel.getByTestId(`product-edit-${MUG_VARIANT_ID}`).click();
+  const sheet = page.getByTestId('product-edit-sheet');
+  const name = sheet.getByTestId('product-edit-sheet-input-name');
+  await expect(name).toHaveValue('Tally Fixture Mug');
+  await name.fill('Tally Studio Mug');
+  await sheet.getByTestId('product-edit-sheet-save-name').click();
+  await expect.poll(async () => (await demoState(page))?.products?.[mugProductId]?.name).toBe('Tally Studio Mug');
+
+  const price = sheet.getByTestId('product-edit-basePrice');
+  await expect(price).toHaveValue('8.00');
+  await price.fill('9.25');
+  await price.press('Tab');
+  await expect.poll(async () => (await demoState(page))?.variants?.[MUG_VARIANT_ID]?.price).toBe(925);
+  await expect(price).toHaveValue('9.25');
+  // The demo-pairs size, as 10e; the PNG is made docs/v2-parity/demo-pairs/08k-product-edit-vendurepos.webp (cwebp -q 80).
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.screenshot({ path: test.info().outputPath('08k-product-edit-vendurepos.png') });
+  await page.setViewportSize(devices['Desktop Chrome'].viewport);
+
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(panel.getByTestId(`product-row-${MUG_VARIANT_ID}`)).toContainText('Tally Studio Mug');
+  await expect(panel.getByTestId(`product-price-${MUG_VARIANT_ID}`)).toHaveValue('9.25');
+  await page.getByTestId('products-open').click();
+  await expect(page.getByTestId('product-tile-Tally Studio Mug')).toContainText('€9.25');
+});
+
+test("a variant row's chevron edits that variant's price, and the product's group row keeps the price read-only (10.2n)", async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('products-open').click();
+  const panel = page.getByTestId('products-panel');
+  await page.getByTestId('products-search').fill('Espresso Beans');
+  const productId = String(CATALOGUE.findIndex(product => product.name === 'Espresso Beans') + 1);
+  const variants = CATALOGUE.flatMap(product => product.variants);
+  const [smallId, largeId] = ['ESP-250', 'ESP-1000'].map(sku => String(variants.findIndex(variant => variant.sku === sku) + 1));
+  await panel.getByTestId(`product-variations-${productId}`).click();
+  await panel.getByTestId(`product-edit-${largeId}`).click();
+  const sheet = page.getByTestId('product-edit-sheet');
+  const price = sheet.getByTestId('product-edit-basePrice');
+  await expect(price).toHaveValue('29.99');
+  await price.fill('31.75');
+  await price.press('Tab');
+  await expect.poll(async () => (await demoState(page))?.variants?.[largeId]?.price).toBe(3175);
+  expect((await demoState(page))?.variants?.[smallId]?.price).toBeUndefined();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(panel.getByTestId(`product-price-${largeId}`)).toHaveValue('31.75');
+  await expect(panel.getByTestId(`product-price-${smallId}`)).toHaveValue('8.99');
+
+  await panel.getByTestId(`product-edit-group-${productId}`).click();
+  await expect(sheet.getByTestId('product-edit-sheet-input-name')).toHaveValue('Espresso Beans');
+  await expect(sheet.getByTestId('product-edit-locked').first()).toBeVisible();
+  await expect(sheet.getByTestId('product-edit-basePrice')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+});
+
+test('a till whose role cannot edit the catalogue gets no product edit chevron (10.2n)', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('vendurepos.demo.catalogue_readonly', '1'));
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('products-open').click();
+  const panel = page.getByTestId('products-panel');
+  await page.getByTestId('products-search').fill('TALLY-MUG');
+  await expect(panel.getByTestId(`product-row-${MUG_VARIANT_ID}`)).toBeVisible();
+  // The chevron appears only after two async reads; wait so the absence below is not vacuous.
+  await page.waitForTimeout(1500);
+  await expect(panel.locator('[data-testid^="product-edit-"]')).toHaveCount(0);
+  await expect(panel.getByTestId(`product-price-${MUG_VARIANT_ID}`)).toHaveCount(0);
 });
 
 test("the Products panel groups a multi-variant product under one 'N variations' row that opens to its variants, as v2's products table", async ({ page }) => {
