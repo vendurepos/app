@@ -67,14 +67,18 @@ export async function fetchChannelClosures(session: Session, storeKey: string, t
     printable: pages.flatMap(({ id, printable }) => printable ? [id] : []) };
 }
 
-// The keys are TallyUI exportCsv's label keys.
-const CSV_LABELS: Record<string, string> = {
-  'reports.csv_business_day': 'Business day', 'reports.csv_closure': 'Closure', 'reports.csv_register': 'Register',
-  'reports.csv_store': 'Store', 'reports.csv_opened': 'Opened', 'reports.csv_closed': 'Closed', 'reports.csv_closer': 'Closed by',
-  'register.unknown_cashier': 'Unknown cashier', 'reports.document.expected': 'Expected', 'register.counted': 'Counted',
-  'register.variance': 'Variance', 'register.short': 'short', 'register.over': 'over', 'reports.exact': 'Exact',
-  'reports.csv_status': 'Status', 'register.unsynced': 'Unsynced', 'reports.corrected': 'Corrected',
-};
+// TallyUI exportCsv's label keys, worded from the app catalogue.
+const csvLabels = (t: AppT): Record<string, string> => ({
+  'reports.csv_business_day': t('vendurepos.closure_list.csv_business_day'), 'reports.csv_closure': t('vendurepos.closure_list.csv_closure'),
+  'reports.csv_register': t('vendurepos.closure_list.csv_register'), 'reports.csv_store': t('vendurepos.closure_list.csv_store'),
+  'reports.csv_opened': t('vendurepos.closure_list.csv_opened'), 'reports.csv_closed': t('vendurepos.closure_list.csv_closed'),
+  'reports.csv_closer': t('vendurepos.closure_list.csv_closed_by'), 'register.unknown_cashier': t('vendurepos.closure_list.csv_unknown_cashier'),
+  'reports.document.expected': t('vendurepos.closure_list.csv_expected'), 'register.counted': t('vendurepos.closure_list.csv_counted'),
+  'register.variance': t('vendurepos.closure_list.csv_variance'), 'register.short': t('vendurepos.closure_list.variance_short'),
+  'register.over': t('vendurepos.closure_list.variance_over'), 'reports.exact': t('vendurepos.closure_list.variance_exact'),
+  'reports.csv_status': t('vendurepos.closure_list.csv_status'), 'register.unsynced': t('vendurepos.closure_list.csv_unsynced'),
+  'reports.corrected': t('vendurepos.closure_list.csv_corrected'),
+});
 
 function listedClosures(rows: readonly Closure[], { storeKey, timezone, today, filters }: {
   storeKey: string; timezone: string; today: string; filters?: ClosureFilters;
@@ -88,7 +92,7 @@ export function closureHistoryRows(rows: readonly Closure[], { ownRegisterId, na
   ownRegisterId: string; names: Record<string, string>; storeKey: string; currency: string; timezone: string; today: string; blind: boolean; filters?: ClosureFilters; t: AppT;
 }): ClosureHistoryRow[] {
   const exponent = minorUnitDigits(currency);
-  const words: Record<string, string> = { 'register.exact': 'Exact', 'register.short': 'short', 'register.over': 'over' };
+  const words: Record<string, string> = { 'register.exact': t('vendurepos.closure_list.variance_exact'), 'register.short': t('vendurepos.closure_list.variance_short'), 'register.over': t('vendurepos.closure_list.variance_over') };
   const cash = (amount: unknown) => blind || typeof amount !== 'number' ? '' : formatMoney({ amount, currency }) ?? '';
   const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   return listedClosures(rows, { storeKey, timezone, today, filters })
@@ -107,7 +111,7 @@ export function closureHistoryRows(rows: readonly Closure[], { ownRegisterId, na
           (major) => formatMoney({ amount: Math.round(major * 10 ** exponent), currency }) ?? '', (key) => words[key]) : '',
       expected: cash(row.expected.cash),
       day: closed.date_ymd,
-      dayLabel: closed.date_ymd === today ? 'Today' : closed.date_ymd === yesterday ? 'Yesterday' : closed.date,
+      dayLabel: closed.date_ymd === today ? t('vendurepos.closure_list.day_today') : closed.date_ymd === yesterday ? t('vendurepos.closure_list.day_yesterday') : closed.date,
     }));
 }
 
@@ -127,8 +131,8 @@ export function openSessionRows(registers: readonly ListedRegister[], { ownRegis
  * v2's Closures tiles over the listed closures: sessions (open and closed), the summed cash variance, the floats of the open
  * sessions and the listed closures, the listed closures' expected cash less float (signed) and the summed cash counted.
  */
-export function closureSummary(closures: readonly Closure[], { open, openFloats = [], storeKey, currency, timezone, today, blind, filters }: {
-  open: number; openFloats?: readonly (number | undefined)[]; storeKey: string; currency: string; timezone: string; today: string; blind: boolean; filters?: ClosureFilters;
+export function closureSummary(closures: readonly Closure[], { open, openFloats = [], storeKey, currency, timezone, today, blind, filters, t }: {
+  open: number; openFloats?: readonly (number | undefined)[]; storeKey: string; currency: string; timezone: string; today: string; blind: boolean; filters?: ClosureFilters; t: AppT;
 }): { sessions: string; sessionsNote: string; discrepancy: string; cashAtOpen: string; cashActivity: string; cashAtClose: string } {
   const listed = listedClosures(closures, { storeKey, timezone, today, filters });
   const sum = (pick: (row: Closure) => unknown) => blind || listed.length === 0 ? '—'
@@ -138,18 +142,19 @@ export function closureSummary(closures: readonly Closure[], { open, openFloats 
   const moved = listed.flatMap((row) => { const cash = row.expected.cash, at = float(row); return typeof cash === 'number' && typeof at === 'number' ? [cash - at] : []; });
   const activity = moved.reduce((total, amount) => total + amount, 0);
   return {
-    sessions: String(open + listed.length), sessionsNote: `${open} open · ${listed.length} closed`,
+    sessions: String(open + listed.length), sessionsNote: t('vendurepos.closure_list.sessions_note', { open, closed: listed.length }),
     discrepancy: sum((row) => row.variance.cash), cashAtClose: sum((row) => row.counted.cash),
     cashAtOpen: blind || floats.length === 0 ? '—' : formatMoney({ amount: floats.reduce((total, amount) => total + amount, 0), currency }) ?? '—',
     cashActivity: blind || (listed.length > 0 && moved.length === 0) ? '—' : `${activity >= 0 ? '+' : ''}${formatMoney({ amount: activity, currency }) ?? ''}`,
   };
 }
 
-/** v2's closures CSV (TallyUI exportCsv, WCPOS's own) of the closures this sheet lists, in English. */
+/** v2's closures CSV (TallyUI exportCsv, WCPOS's own) of the closures this sheet lists. */
 export function closureHistoryCsv(rows: readonly Closure[], options: {
   ownRegisterId: string; names: Record<string, string>; storeKey: string; currency: string; timezone: string; today: string; store: string; filters?: ClosureFilters; t: AppT;
 }): string {
-  return exportCsv(listedClosures(rows, options), minorUnitDigits(options.currency), (key) => CSV_LABELS[key] ?? key,
+  const labels = csvLabels(options.t);
+  return exportCsv(listedClosures(rows, options), minorUnitDigits(options.currency), (key) => labels[key] ?? key,
     { ...options.names, [options.ownRegisterId]: options.t('vendurepos.register_choice.this_device') }, options.store);
 }
 

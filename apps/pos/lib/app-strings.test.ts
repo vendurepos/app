@@ -77,6 +77,7 @@ const SOURCES = {
   'vendurepos.x_report.': './x-report.ts',
   'vendurepos.z_report.': './z-report.ts',
   'vendurepos.closure_copy.': './closure-history.ts',
+  'vendurepos.closure_list.': './closure-history.ts',
   'vendurepos.closure_words.': './z-report.ts',
   'vendurepos.x_report_notice.': ['./remote-x-report.ts', './print-x-report.ts'],
   'vendurepos.print_title.': ['./print-x-report.ts', './closure-history-sheet.tsx', '../app/index.tsx'],

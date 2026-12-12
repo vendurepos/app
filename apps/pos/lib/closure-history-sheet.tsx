@@ -134,7 +134,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   const openRows = openSessionRows(remote.registers, { ownRegisterId: registerId, timezone, own, t })
     .filter((row) => !filters?.registerId || row.registerId === filters.registerId);
   const openFloats = openRows.map((row) => row.registerId === registerId && ownSession ? ownSession.counted_float_minor : remote.floats[row.registerId]);
-  const summary = closureSummary(merged, { open: openRows.length, openFloats, storeKey, currency, timezone, today, blind, filters });
+  const summary = closureSummary(merged, { open: openRows.length, openFloats, storeKey, currency, timezone, today, blind, filters, t });
   const tiles = [['discrepancy', t('vendurepos.closure_history.tile_discrepancy'), summary.discrepancy, t('vendurepos.closure_history.tile_discrepancy_note')],
     ['sessions', t('vendurepos.closure_history.tile_sessions'), summary.sessions, summary.sessionsNote],
     ['cash-at-open', t('vendurepos.closure_history.tile_cash_at_open'), summary.cashAtOpen, t('vendurepos.closure_history.tile_cash_at_open_note')],
