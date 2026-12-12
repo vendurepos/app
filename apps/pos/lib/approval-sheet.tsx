@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, DialogContent, DialogTitle, Input, InputField, Label, Text } from '@tallyui/components';
 import type { ServerCapabilities } from '@tallyui/core';
 import type { ApprovalNeeded, useRegisterSession } from '@tallyui/pos';
-import { approvalVariance, requestManagerApproval, requestReapproval, usesStoreApproval } from './manager-approval';
+import { approvalFailureText, approvalVariance, requestManagerApproval, requestReapproval, usesStoreApproval, type ApprovalFailureCode } from './manager-approval';
 import { typedApprover } from './register-approval';
 import type { Session } from './session';
 import { useAppT } from './use-app-t';
@@ -27,7 +27,7 @@ export function useApprovalSheet({ session, register, capabilities }: {
   const [username, setUsername] = useState('');
   // The manager's password lives only here: cleared on every open and close, never logged, toasted or stored.
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ApprovalFailureCode | null>(null);
   const [busy, setBusy] = useState(false);
   const resolve = useRef<((value: never) => void) | null>(null);
   useEffect(() => () => { resolve.current?.(null as never); resolve.current = null; }, []);
@@ -67,7 +67,7 @@ export function useApprovalSheet({ session, register, capabilities }: {
       : await requestManagerApproval(session, signIn);
     if (resolve.current !== pending) return; // cancelled, or another sheet opened, while the store answered
     if (result.ok) return answer(manager.result(result));
-    setError(result.message);
+    setError(result.code);
     setPassword('');
     setBusy(false);
   };
@@ -87,7 +87,7 @@ export function useApprovalSheet({ session, register, capabilities }: {
             <Label nativeID="approver-password-label">{t('vendurepos.approval_sheet.password')}</Label>
             <Input><InputField testID="approver-password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password"
               accessibilityLabel={t('vendurepos.approval_sheet.password')} accessibilityLabelledBy="approver-password-label" /></Input>
-            {error ? <Text testID="approver-error" role="alert" className="text-destructive">{error}</Text> : null}
+            {error ? <Text testID="approver-error" role="alert" className="text-destructive">{approvalFailureText(error, t)}</Text> : null}
             <Button testID="approver-confirm" disabled={busy || !username.trim() || !password} onPress={() => void submit(sheet)}><Text>{t('vendurepos.approval_sheet.approve')}</Text></Button>
           </>
         ) : (
