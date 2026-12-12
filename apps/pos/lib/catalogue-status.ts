@@ -1,11 +1,13 @@
 import type { SyncNotice } from '@tallyui/core';
-import { POS_ACCESS_REFUSED_TEXT } from './sign-in';
 import { storageStartMessage } from './storage-start-failure';
 
 // A till notice (TallyUI #261): the store refused the session, so the pull stays stopped until the cashier signs in again.
 export const SESSION_ENDED_TEXT = 'Your session has ended. Sign in again to keep selling.';
 export type CatalogueRefusal = 'session_ended' | 'access_refused';
-export type CatalogueError = { text: string; refusal: CatalogueRefusal | null };
+/** The catalogue's own notices; the screen words them at render (catalogueNoticeText, 9.3av). */
+export type CatalogueNoticeCode = 'session_ended' | 'access_refused' | 'storage_stopped';
+/** A notice of the app's own travels as a code; a server's or storage's message travels as its text. */
+export type CatalogueError = { code: CatalogueNoticeCode; refusal: CatalogueRefusal | null } | { text: string; refusal: null };
 export type CatalogueStatus = { wasActive: boolean; failed: boolean; errorShown: boolean; dead: boolean; paused: boolean };
 export const INITIAL_CATALOGUE_STATUS: CatalogueStatus = {
   wasActive: false,
@@ -34,9 +36,9 @@ export function catalogueStatus(state: CatalogueStatus, event: CatalogueEvent): 
       // The pull still retries on TallyUI's store schedule, but the app asks the cashier to sign in again (ADR 0023).
       const paused = notice?.fixedBy === 'till' || notice?.code === 'forbidden';
       const error: CatalogueError | undefined = notice?.code === 'unauthorized'
-        ? { text: SESSION_ENDED_TEXT, refusal: 'session_ended' }
+        ? { code: 'session_ended', refusal: 'session_ended' }
         : notice?.code === 'forbidden'
-          ? { text: POS_ACCESS_REFUSED_TEXT, refusal: 'access_refused' } : undefined;
+          ? { code: 'access_refused', refusal: 'access_refused' } : undefined;
       return error ? { state: { ...state, paused, errorShown: true }, error }
         : { state: { ...state, paused } };
     }
@@ -65,7 +67,7 @@ export function catalogueStatus(state: CatalogueStatus, event: CatalogueEvent): 
       if (event.status !== 'dead') return { state };
       return {
         state: { ...state, dead: true },
-        error: { text: 'Local storage stopped responding. Reload this page.', refusal: null },
+        error: { code: 'storage_stopped', refusal: null },
       };
     case 'start-failed':
       return {

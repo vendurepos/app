@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 const loaded = vi.hoisted(() => ({ database: false, devMode: false, validateAjv: false }));
 
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
+vi.mock('./use-app-t', () => ({ useAppT: () => (key: string) => 't:' + key }));
 vi.mock('@tallyui/database', (importActual) => {
   loaded.database = true;
   return importActual();
