@@ -1502,6 +1502,7 @@ test('the Products panel row chevron opens the product edit sheet: rename and re
   await name.fill('Tally Studio Mug');
   await sheet.getByTestId('product-edit-sheet-save-name').click();
   await expect.poll(async () => (await demoState(page))?.products?.[mugProductId]?.name).toBe('Tally Studio Mug');
+  await expect(sheet).toContainText('Edit Tally Studio Mug');
 
   const price = sheet.getByTestId('product-edit-basePrice');
   await expect(price).toHaveValue('8.00');

@@ -54,14 +54,16 @@ export function ProductsPanel({ products, traits, currency, session, searchText,
   const context = useMemo(() => sessionContext(session), [session]);
   const cashier = useMemo(() => productEditCashier(session, productEditSheetAllowed({ editable, priceEditable }, advertised)), [session, editable, priceEditable, advertised]);
   const refreshing = useMemo(() => productEdit && refreshingProductEdit(productEdit, refreshCatalogue), [productEdit]);
-  const [selection, setSelection] = useState<{ doc: unknown; target: ProductEditTarget } | null>(null);
-  const targetOf = useCallback((doc: unknown) => (selection && doc === selection.doc ? selection.target : null), [selection]);
+  const [selection, setSelection] = useState<{ productId: string; doc: unknown; target: ProductEditTarget } | null>(null);
+  // The re-pulled catalogue's document for the open product, so the sheet's title and JSON follow a save; the captured one if it left the list.
+  const sheetDoc: unknown = selection ? products.find(product => product.id === selection.productId) ?? selection.doc : null;
+  const targetOf = useCallback((doc: unknown) => (selection && doc === sheetDoc ? selection.target : null), [selection, sheetDoc]);
   const edit = useProductEdit({ productEdit: refreshing, context, cashier, targetOf });
   const openEdit = useCallback((row: PanelRow) => {
     const productId = row.group?.productId ?? row.productId;
     const doc = products.find(product => product.id === productId);
     if (!doc) return;
-    setSelection({ doc, target: productEditTarget(row, doc) });
+    setSelection({ productId, doc, target: productEditTarget(row, doc) });
   }, [products]);
   const [error, setError] = useState<ProductEditError | null>(null);
   const save = useCallback(async (row: ProductRow, edit: ProductEdit): Promise<boolean> => {
@@ -190,7 +192,7 @@ export function ProductsPanel({ products, traits, currency, session, searchText,
           {search.trim() ? t('vendurepos.products.empty_search') : filters.inStock || filters.categoryId || Object.keys(filters.facets ?? {}).length ? t('vendurepos.products.empty_filters') : t('vendurepos.products.empty_device')}
         </Text>
       } />
-      {edit && selection ? <ProductEditSheet doc={selection.doc} edit={edit} traits={traits} open onOpenChange={open => { if (!open) setSelection(null); }}
+      {edit && selection ? <ProductEditSheet doc={sheetDoc} edit={edit} traits={traits} open onOpenChange={open => { if (!open) setSelection(null); }}
         context={{ currency }} currencySymbol={currencySymbol(currency)} /> : null}
       {error ? <Text testID="products-save-error" className="border-t border-border px-4 py-2 text-sm text-destructive">{productEditText(error, t)}</Text> : null}
       {filtered.length > 0 ? <HStack className="items-center justify-between border-t border-border px-4 py-3">
