@@ -258,10 +258,16 @@ describe('attentionReason and canSendAgain', () => {
   const card = { id: 'card', method: 'external', methodId: 'card', amountMinor: 500 } as const;
   const returnedCash = { ...cash, amountMinor: 0, paidBackMinor: 1250 };
   const cancelledCard = { ...card, amountMinor: 0, holdCancelledMinor: 1250 };
+  const releasedCard = { ...card, id: 'released', amountMinor: 0, holdCancelledMinor: 800, holdEndReason: 'released' } as const;
   it.each([
     [[returnedCash, { ...card, amountMinor: 0, paidBackMinor: 500 }], 'Discarded — €17.50 paid back to the customer'],
     [[cancelledCard], 'Discarded — €12.50 card payment cancelled before it was charged'],
     [[{ ...returnedCash, paidBackMinor: 500 }, cancelledCard], 'Discarded — €5.00 paid back to the customer; €12.50 card payment cancelled before it was charged'],
+    [[releasedCard], 'Discarded — €8.00 card payment released at the till only; it was not cancelled with the card provider, so check it there'],
+    [[{ ...returnedCash, paidBackMinor: 500 }, releasedCard], 'Discarded — €5.00 paid back to the customer; €8.00 card payment released at the till only; it was not cancelled with the card provider, so check it there'],
+    [[cancelledCard, releasedCard], 'Discarded — €12.50 card payment cancelled before it was charged; €8.00 card payment released at the till only; it was not cancelled with the card provider, so check it there'],
+    [[{ ...returnedCash, paidBackMinor: 500 }, cancelledCard, releasedCard], 'Discarded — €5.00 paid back to the customer; €12.50 card payment cancelled before it was charged; €8.00 card payment released at the till only; it was not cancelled with the card provider, so check it there'],
+    [[{ ...cancelledCard, holdEndReason: 'cancelled' }], 'Discarded — €12.50 card payment cancelled before it was charged'],
     [[returnedCash, { ...card, paidBackMinor: 0 }], 'Refused by the store — unknown_variant'],
     [[cash, card], 'Refused by the store — unknown_variant'],
   ] as const)('describes the refused sale with payments %o', (payments, reason) => {
