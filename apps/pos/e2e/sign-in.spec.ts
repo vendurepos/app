@@ -173,7 +173,8 @@ test('signs in to the dev store', async ({ page }) => {
   // Same barcode field, so the same catalogue database name: only the removal at sign-out keeps the mug away.
   await page.getByTestId('sign-in-barcode_field').fill('barcode');
   await page.getByTestId('sign-in-submit').click();
-  await expect(page.getByText(/Failed to fetch/).first()).toBeVisible();
+  // TallyUI 6.25.0: connector-vendure's products sync reports a network failure as core's noResponse text.
+  await expect(page.getByText(/No response from the store/).first()).toBeVisible();
   // The status line has left "Syncing catalogue…" for its final state, so the empty list below is not mid-sync.
   await expect(page.getByText('Syncing catalogue…', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Tally Fixture Mug', { exact: true })).toHaveCount(0);
