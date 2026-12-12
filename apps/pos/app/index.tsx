@@ -88,6 +88,7 @@ import { errorDetail, orderStoreFailureMessage } from '../lib/storage-start-fail
 import { storeLabel } from '../lib/store-label';
 import { StoreHealthPanel } from '../lib/store-health-panel';
 import { attentionRows, changesWaiting, readyToSell } from '../lib/store-health';
+import { useStoredLanguage } from '../lib/language-setting';
 import { useAppT } from '../lib/use-app-t';
 import { syncNow } from '../lib/sync-now';
 import { useFreshList } from '../lib/use-fresh-list';
@@ -150,6 +151,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   sessionRef.current = session;
   const { width, height } = useWindowDimensions();
   const t = useAppT();
+  const locale = useStoredLanguage();
   const wide = width >= WIDE_MIN_WIDTH;
   const framePhone = !wide || height < FRAME_WIDE_MIN_HEIGHT;
   const catalogue = useCatalogue(session);
@@ -319,7 +321,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     const closure = register.lastClosure;
     if (!closure) return;
     await printLines(t('vendurepos.print_title.z_report', { number: closure.number }),
-      zReportLines(closure, { store: storeLabel(session), currency, timezone: TIMEZONE, printedAt: new Date().toISOString() }, t));
+      zReportLines(closure, { store: storeLabel(session), currency, timezone: TIMEZONE, locale, printedAt: new Date().toISOString() }, t));
   };
 
   async function handleSignOut() {
@@ -485,7 +487,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         closures={registerStore && boundRegisterId ? <ClosureList view="table" closures={registerStore.closures} session={session} registerId={boundRegisterId}
           storeKey={ordersDatabaseName(session)} store={store} currency={currency} timezone={TIMEZONE} blind={register.blind} active actor={actor} ownSession={register.session} /> : undefined}
         timezone={TIMEZONE} drawer={<ReportsDrawerCard register={register} currency={currency} cashier={identity}
-          onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, actor, deviceId: registerId, sessions: registerStore?.sessions ?? null, t })}
+          onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, locale, actor, deviceId: registerId, sessions: registerStore?.sessions ?? null, t })}
           onOpenRegister={() => setRegisterOpen(true)} />} /> : null}
       {customersOpen ? <CustomersPanel session={session} timezone={TIMEZONE} onOpenOrder={row => { setCustomersOpen(false); setOrdersOpen(true); setOpenOrder(row); }} /> : null}
       {productsOpen ? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} searchText={catalogue.searchText} productEdit={catalogue.connector.productEdit} /> : null}
@@ -553,7 +555,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {/* Mounted only while open, so a scan that closes it closes a cash-movement sheet within it for good. */}
       {registerPanelShown ? <RegisterPanel register={register} currency={currency} open onOpenChange={setRegisterOpen} presentation="side" storeName={store} registerName={registerName}
         reapprove={storeApproves ? approvalSheet.reapprove : undefined}
-        onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, actor, deviceId: registerId, sessions: registerStore?.sessions ?? null, t })} /> : null}
+        onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, locale, actor, deviceId: registerId, sessions: registerStore?.sessions ?? null, t })} /> : null}
       {approvalSheet.dialog}
       {closureShown && register.lastClosure ? (
         <>

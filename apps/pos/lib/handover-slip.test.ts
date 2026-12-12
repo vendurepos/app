@@ -1,4 +1,4 @@
-import type { RegisterSession } from '@tallyui/pos';
+import { formatClosureDate, type RegisterSession } from '@tallyui/pos';
 import { expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
@@ -11,9 +11,14 @@ const session = {
 } as RegisterSession;
 const outbox = { sales: { pending: 0, rejected: 0, stuck: 0 }, tillUpdates: { pending: 0, rejected: 0, stuck: 0 } };
 const context = {
-  store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T12:00:00.000Z', cashier: 'cashier@example.com', outbox,
+  store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', locale: 'en', printedAt: '2026-09-30T12:00:00.000Z', cashier: 'cashier@example.com', outbox,
 };
 const register = { session, expected: { cash: 10452, external: 952 }, salesCount: 2, blind: false };
+
+it('dates the hand-over slip in the till language', () => {
+  const lines = handoverSlipLines(register, { ...context, locale: 'de' }, englishT);
+  expect(lines[3]).toContain(formatClosureDate(context.printedAt, { timezone: 'UTC', locale: 'de' }).datetime);
+});
 
 it('prints the hand-over slip naming the cashier and the expected tenders', () => {
   expect(handoverSlipLines(register, context, englishT)).toEqual([

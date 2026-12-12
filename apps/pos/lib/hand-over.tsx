@@ -3,6 +3,7 @@ import { SwitchConfirm } from '@tallyui/components';
 import { switchWarnings, type OutboxHealth, type useRegisterSession } from '@tallyui/pos';
 import { handoverSlipLines } from './handover-slip';
 import { printLines } from './print-lines';
+import { useStoredLanguage } from './language-setting';
 import { useAppT } from './use-app-t';
 
 /**
@@ -16,11 +17,12 @@ export function HandOverConfirm({ register, outbox, parkedSales, paidMinor, stor
   disabled: boolean; onCancel(): void; onSignOut(): void;
 }): JSX.Element {
   const t = useAppT();
+  const locale = useStoredLanguage();
   const warnings = switchWarnings({ kind: 'cashier', outbox, parkedSales, paidMinor, sessionStatus: register.session?.status ?? null });
   const printHandover = () => {
     // A failed print leaves the dialog as it was, and the cashier can print again or hand over.
     if (register.session) void printLines(t('vendurepos.hand_over.print_title'), handoverSlipLines(
-      { session: register.session, expected: register.expected, salesCount: register.salesCount, blind: register.blind }, { store, registerName, currency, timezone, printedAt: new Date().toISOString(), cashier, outbox }, t,
+      { session: register.session, expected: register.expected, salesCount: register.salesCount, blind: register.blind }, { store, registerName, currency, timezone, locale, printedAt: new Date().toISOString(), cashier, outbox }, t,
     )).catch(() => undefined);
   };
   return <SwitchConfirm kind="cashier" warnings={warnings} targetName={t('vendurepos.hand_over.target_name')} registerName={registerName ?? t('vendurepos.hand_over.register')} onConfirm={() => { if (!disabled) onSignOut(); }} onCancel={onCancel} onPrintHandover={printHandover} />;

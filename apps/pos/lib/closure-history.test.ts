@@ -1,5 +1,5 @@
 import { formatMoney } from '@tallyui/core';
-import type { Closure } from '@tallyui/pos';
+import { formatClosureDate, type Closure } from '@tallyui/pos';
 import { describe, expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
@@ -31,7 +31,7 @@ const closure: Closure = {
 
 const options = {
   t: englishT,
-  ownRegisterId: 'drawer-1', names: {}, storeKey: 'vendurepos_orders_0000abcd', currency: 'EUR', timezone: 'UTC', today: '2026-09-30', blind: false,
+  ownRegisterId: 'drawer-1', names: {}, storeKey: 'vendurepos_orders_0000abcd', currency: 'EUR', timezone: 'UTC', locale: 'en', today: '2026-09-30', blind: false,
 };
 
 it("lists this till's closures newest first", () => {
@@ -122,8 +122,20 @@ it('lists, sums and exports only the closures the filters show, as v2 10b', () =
   expect(closureCashiers(all, options)).toEqual(['cashier@example.com', 'sam@example.com']);
 });
 
+const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', locale: 'en', printedAt: '2026-09-30T18:15:00.000Z' };
+
+it('dates closure rows, open sessions and the Z copy in the till language', () => {
+  const german = { timezone: 'UTC', locale: 'de' };
+  const [row] = closureHistoryRows([closure], { ...options, ...german });
+  expect(row.closedAt).toBe(formatClosureDate(closure.closed_at, german).datetime);
+  expect(row.closedAt).not.toBe(closureHistoryRows([closure], options)[0].closedAt);
+  const own = { status: 'open', openedAt: closure.opened_at };
+  expect(openSessionRows([], { ...options, ...german, own })[0].since).toBe(formatClosureDate(own.openedAt, german).datetime);
+  const keyT = ((key: string, values?: Record<string, string | number>) => values ? `${key} ${JSON.stringify(values)}` : key) as AppT;
+  expect(zCopyLines(closure, { ...context, locale: 'de' }, keyT)[1]).toContain(formatClosureDate(context.printedAt, german).datetime);
+});
+
 it('marks a reprinted Z as a copy', () => {
-  const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T18:15:00.000Z' };
   expect(zCopyLines(closure, context, englishT)).toEqual([
     'Z report · Closure #3', 'Copy · printed Sep 30, 2026, 18:15', ...zReportLines(closure, context, englishT).slice(1),
   ]);
@@ -158,7 +170,7 @@ it("maps a read's float into the opening float breakdown; an older read keeps no
 });
 
 it("prints another register's Z copy without the lines its read lacks", () => {
-  const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T18:15:00.000Z' };
+  const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', locale: 'en', printedAt: '2026-09-30T18:15:00.000Z' };
   const lines = zCopyLines(remote, context, englishT);
   expect(lines.filter((line) => line.includes('undefined') || line.startsWith('Opening float'))).toEqual([]);
   expect(lines).toEqual(expect.arrayContaining(['Sales total €245.50', 'Cash expected €150.00', 'Cash counted €150.00', 'Cash variance €0.00']));
@@ -193,7 +205,7 @@ it("gives each register with a live session an open row, this device's as 'This 
     { id: 'drawer-1', receivedAt: '', lastDeviceName: 'Till 1', session: { ...session, status: 'open' } },
     { id: 'drawer-2', receivedAt: '', lastDeviceName: 'Front counter', session: { ...session, status: 'counting' } },
     { id: 'drawer-3', receivedAt: '', lastDeviceName: 'Back office', session: null },
-  ], { ownRegisterId: 'drawer-1', timezone: 'UTC', t: englishT })).toEqual([
+  ], { ownRegisterId: 'drawer-1', timezone: 'UTC', locale: 'en', t: englishT })).toEqual([
     { registerId: 'drawer-1', register: 'This device', status: 'open', since: 'Sep 30, 2026, 08:15' },
     { registerId: 'drawer-2', register: 'Front counter', status: 'counting', since: 'Sep 30, 2026, 08:15' },
   ]);
@@ -203,7 +215,7 @@ describe("openSessionRows with this till's local session", () => {
   const session = { openedAt: '2026-09-30T08:15:00.000Z', openedBy: null, deviceName: null };
   const other = { id: 'drawer-2', receivedAt: '', lastDeviceName: 'Front counter', session: { ...session, status: 'counting' as const } };
   const otherRow = { registerId: 'drawer-2', register: 'Front counter', status: 'counting', since: 'Sep 30, 2026, 08:15' };
-  const ids = { ownRegisterId: 'drawer-1', timezone: 'UTC', t: englishT };
+  const ids = { ownRegisterId: 'drawer-1', timezone: 'UTC', locale: 'en', t: englishT };
 
   it('adds the local open when the server lists no session for this register yet', () => {
     const own = { status: 'open', openedAt: '2026-09-30T09:45:00.000Z' };
@@ -261,7 +273,7 @@ it('4.3c: maps a blind read without tillExpected, expected, variance or paid in/
   const blind = { ...options, names, blind: true };
   expect(closureHistoryRows([mapped], blind)[0]).toMatchObject({ expected: '', variance: '', cashAtClose: '' });
   expect(closureSummary([mapped], { ...blind, open: 0 })).toMatchObject({ discrepancy: '—', cashActivity: '—' });
-  expect(() => zCopyLines(mapped, { store: 'Shop', currency: 'EUR', timezone: 'UTC', printedAt: '2026-09-30T18:15:00.000Z' }, englishT)).not.toThrow();
+  expect(() => zCopyLines(mapped, { store: 'Shop', currency: 'EUR', timezone: 'UTC', locale: 'en', printedAt: '2026-09-30T18:15:00.000Z' }, englishT)).not.toThrow();
 });
 
 it("words the closures CSV's cashier and status columns in English", () => {

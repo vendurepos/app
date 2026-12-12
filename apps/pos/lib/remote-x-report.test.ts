@@ -26,7 +26,7 @@ const live = {
   id: 'session-2', status: 'open', openedAt: '2026-09-30T07:00:00.000Z', openedBy: 'other@example.com', deviceId: 'device-2', deviceName: 'Front',
   countedFloatMinor: 10000, expected: { cash: 10300 }, salesCount: 2, paidInMinor: 500, paidOutMinor: 200, movements,
 };
-const context = { store: 'Shop', currency: 'EUR', timezone: 'UTC', blind: false, printedAt: '2026-09-30T12:00:00.000Z', t: englishT };
+const context = { store: 'Shop', currency: 'EUR', timezone: 'UTC', locale: 'en', blind: false, printedAt: '2026-09-30T12:00:00.000Z', t: englishT };
 const answer = (status: number, body: unknown = {}) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
 afterEach(() => vi.unstubAllGlobals());

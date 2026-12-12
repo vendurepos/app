@@ -27,7 +27,7 @@ const storeSession: Session = {
   stock: { trackInventory: true, outOfStockThreshold: 0 },
 };
 const held = new Set<string>();
-const context = { store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', actor, deviceId: 'till-device-1', t: englishT,
+const context = { store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', locale: 'en', actor, deviceId: 'till-device-1', t: englishT,
   sessions: { findOne: (id: string) => ({ exec: async () => (held.has(id) ? { id } : null) }) } as unknown as RegisterSessionCollection };
 const fetchMock = vi.fn<typeof fetch>();
 const printedLines = () => vi.mocked(printLines).mock.lastCall![1];

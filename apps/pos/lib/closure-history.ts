@@ -88,15 +88,15 @@ function listedClosures(rows: readonly Closure[], { storeKey, timezone, today, f
   }, today), timezone);
 }
 
-export function closureHistoryRows(rows: readonly Closure[], { ownRegisterId, names, storeKey, currency, timezone, today, blind, filters, t }: {
-  ownRegisterId: string; names: Record<string, string>; storeKey: string; currency: string; timezone: string; today: string; blind: boolean; filters?: ClosureFilters; t: AppT;
+export function closureHistoryRows(rows: readonly Closure[], { ownRegisterId, names, storeKey, currency, timezone, locale, today, blind, filters, t }: {
+  ownRegisterId: string; names: Record<string, string>; storeKey: string; currency: string; timezone: string; locale: string; today: string; blind: boolean; filters?: ClosureFilters; t: AppT;
 }): ClosureHistoryRow[] {
   const exponent = minorUnitDigits(currency);
   const words: Record<string, string> = { 'register.exact': t('vendurepos.closure_list.variance_exact'), 'register.short': t('vendurepos.closure_list.variance_short'), 'register.over': t('vendurepos.closure_list.variance_over') };
   const cash = (amount: unknown) => blind || typeof amount !== 'number' ? '' : formatMoney({ amount, currency }) ?? '';
   const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   return listedClosures(rows, { storeKey, timezone, today, filters })
-    .map((row) => ({ row, closed: formatClosureDate(row.closed_at, { timezone, locale: 'en' }) }))
+    .map((row) => ({ row, closed: formatClosureDate(row.closed_at, { timezone, locale }) }))
     .map(({ row, closed }) => ({
       id: row.id,
       registerId: row.register_id,
@@ -116,14 +116,14 @@ export function closureHistoryRows(rows: readonly Closure[], { ownRegisterId, na
 }
 
 /** One row per listed register with a live session, this device's as the own-register label; given `own` (its local session or null), that row comes from it. */
-export function openSessionRows(registers: readonly ListedRegister[], { ownRegisterId, timezone, own, t }: {
-  ownRegisterId: string; timezone: string; own?: { status: string; openedAt: string } | null; t: AppT;
+export function openSessionRows(registers: readonly ListedRegister[], { ownRegisterId, timezone, locale, own, t }: {
+  ownRegisterId: string; timezone: string; locale: string; own?: { status: string; openedAt: string } | null; t: AppT;
 }): OpenSessionRow[] {
   const local: OpenSessionRow[] = own && (own.status === 'open' || own.status === 'counting')
-    ? [{ registerId: ownRegisterId, register: t('vendurepos.register_choice.this_device'), status: own.status, since: formatClosureDate(own.openedAt, { timezone, locale: 'en' }).datetime }] : [];
+    ? [{ registerId: ownRegisterId, register: t('vendurepos.register_choice.this_device'), status: own.status, since: formatClosureDate(own.openedAt, { timezone, locale }).datetime }] : [];
   return [...local, ...registers.flatMap((listed) => listed.session && !(own !== undefined && listed.id === ownRegisterId) ? [{
     registerId: listed.id, register: listed.id === ownRegisterId ? t('vendurepos.register_choice.this_device') : registerLabel(listed, t), status: listed.session.status,
-    since: formatClosureDate(listed.session.openedAt, { timezone, locale: 'en' }).datetime,
+    since: formatClosureDate(listed.session.openedAt, { timezone, locale }).datetime,
   }] : [])];
 }
 
@@ -159,8 +159,8 @@ export function closureHistoryCsv(rows: readonly Closure[], options: {
 }
 
 /** The closures CSV's file name: the listed closures' oldest to newest close date in the store's zone; today's when none. */
-export function closureCsvFileName(rows: readonly Closure[], options: { storeKey: string; timezone: string; today: string; filters?: ClosureFilters }): string {
-  const days = listedClosures(rows, options).map((row) => formatClosureDate(row.closed_at, { timezone: options.timezone, locale: 'en' }).date_ymd).sort();
+export function closureCsvFileName(rows: readonly Closure[], options: { storeKey: string; timezone: string; locale: string; today: string; filters?: ClosureFilters }): string {
+  const days = listedClosures(rows, options).map((row) => formatClosureDate(row.closed_at, { timezone: options.timezone, locale: options.locale }).date_ymd).sort();
   if (days.length === 0) return `closures-${options.today}.csv`;
   return `closures-${days[0]}-to-${days[days.length - 1]}.csv`;
 }
@@ -170,7 +170,7 @@ export function closureCashiers(rows: readonly Closure[], options: { storeKey: s
   return [...new Set(listedClosures(rows, options).flatMap((row) => row.closed_by ? [row.closed_by] : []))].sort();
 }
 
-export function zCopyLines(closure: Closure, context: { store: string; currency: string; timezone: string; printedAt: string }, t: AppT): string[] {
+export function zCopyLines(closure: Closure, context: { store: string; currency: string; timezone: string; locale: string; printedAt: string }, t: AppT): string[] {
   const [title, ...rest] = zReportLines(closure, context, t);
-  return [title, t('vendurepos.closure_copy.printed', { datetime: formatClosureDate(context.printedAt, { timezone: context.timezone, locale: 'en' }).datetime }), ...rest];
+  return [title, t('vendurepos.closure_copy.printed', { datetime: formatClosureDate(context.printedAt, { timezone: context.timezone, locale: context.locale }).datetime }), ...rest];
 }

@@ -28,12 +28,12 @@ const frozenLine = (minor: unknown, line: string): string[] =>
  * totals print in v2's order, each only when the closure was frozen with it. The mixed tax rounding note is printed
  * when the document carries it (TallyUI #318).
  */
-export function zReportLines(closure: Closure, { store, currency, timezone, printedAt }: {
-  store: string; currency: string; timezone: string; printedAt: string;
+export function zReportLines(closure: Closure, { store, currency, timezone, locale, printedAt }: {
+  store: string; currency: string; timezone: string; locale: string; printedAt: string;
 }, t: AppT): string[] {
   const exponent = minorUnitDigits(currency);
   const { closure: z } = buildClosureDocument(closure, {
-    store: { name: store }, currency, timezone, locale: 'en', printedAt, exponent, formatMoney: closureMoney(currency), i18n: closureWords(t),
+    store: { name: store }, currency, timezone, locale, printedAt, exponent, formatMoney: closureMoney(currency), i18n: closureWords(t),
   });
   const { breakdowns } = z;
   return [
