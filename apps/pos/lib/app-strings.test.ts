@@ -59,6 +59,7 @@ const SOURCES = {
   'vendurepos.receipt_templates.': './receipt-templates.ts',
   'vendurepos.printer_profiles.': './printer-profiles.ts',
   'vendurepos.receipt_printer.': './receipt-printer.ts',
+  'vendurepos.receipt_email.': ['./receipt-email.ts', './receipt-email-action.tsx', './sale-receipt.tsx'],
   'vendurepos.font_setting.': './font-setting.ts',
   'vendurepos.icon_setting.': './icon-setting.ts',
   'vendurepos.order_history.': './order-history.ts',

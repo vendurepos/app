@@ -94,7 +94,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
             {/* Reserve the email action's space while the sale waits to reach the store. */}
             {emailTo ? <EmailReceiptAction testID="receipt-email" open={email.open} onToggle={email.toggle} /> : (hold === 'wait' || hold === 'print') && canEmailReceipt(capabilities) && context !== undefined && code === null ? (
               <View testID="receipt-email-pending" pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" className="opacity-0">
-                <Button variant="secondary" disabled><Text>Email receipt</Text></Button>
+                <Button variant="secondary" disabled><Text>{t('vendurepos.receipt_email.button')}</Text></Button>
               </View>
             ) : null}
             <Button testID="new-sale" className="flex-1" onPress={sale.newSale}>
