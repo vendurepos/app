@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Image, Pressable, ScrollView, View } from 'react-native';
-import { Button, CategoryNav, DEFAULT_PRODUCT_FILTERS, HStack, IconButton, Input, InputField, ProductFilterBar, ProductTable, SearchInput, Switch, Text, VStack, XIcon, type ProductFilterChip, type ProductTableColumn } from '@tallyui/components';
-import { currencySymbol, type ProductTraits } from '@tallyui/core';
-import { type ProductSort } from '@tallyui/pos';
+import { Button, CategoryNav, ChevronRightIcon, DEFAULT_PRODUCT_FILTERS, HStack, IconButton, Input, InputField, ProductEditSheet, ProductFilterBar, ProductTable, SearchInput, Switch, Text, VStack, XIcon, type ProductFilterChip, type ProductTableColumn } from '@tallyui/components';
+import { currencySymbol, type ProductEdit as ConnectorProductEdit, type ProductEditTarget, type ProductTraits } from '@tallyui/core';
+import { useProductEdit, type ProductSort } from '@tallyui/pos';
 import { filterProductRows, groupProductRows, productCategories, productRows, productRowSortValue, sortProductRows, stockStatusText, type PanelRow, type ProductRow, type ProductRowFilters } from './product-rows';
 import { useAppT } from './use-app-t';
 import { productFacets, usePublicFacetIds } from './product-facets';
 import { refreshCatalogue } from './catalogue';
 import { FolderIcon, RefreshIcon, StoreIcon } from './nav-icons';
 import { sessionContext, type Session } from './session';
-import { checkStockEdit, productEditText, saveStock, saveVariantUpdate, useCatalogueEditable, variantUpdateInput, type ProductEdit, type ProductEditError } from './product-edit';
+import { checkStockEdit, productEditCashier, productEditSheetAllowed, productEditTarget, productEditText, refreshingProductEdit, saveStock, saveVariantUpdate, useCatalogueEditable, useProductEditAdvertised, variantUpdateInput, type ProductEdit, type ProductEditError } from './product-edit';
 
 // Rows shown at a time, as the Customers panel's page.
 const PAGE_SIZE = 25;
@@ -47,9 +47,24 @@ function EditField({ testID, label, value, prefix, keyboardType, disabled, onSav
   </Input>;
 }
 
-export function ProductsPanel({ products, traits, currency, session, searchText }: { products: any[]; traits: ProductTraits; currency: string; session: Session; searchText?: (doc: any) => ReadonlyArray<string | number | null | undefined> }): JSX.Element {
+export function ProductsPanel({ products, traits, currency, session, searchText, productEdit }: { products: any[]; traits: ProductTraits; currency: string; session: Session; searchText?: (doc: any) => ReadonlyArray<string | number | null | undefined>; productEdit?: ConnectorProductEdit }): JSX.Element {
   const t = useAppT();
   const { editable, priceEditable } = useCatalogueEditable(session, currency);
+  const advertised = useProductEditAdvertised(session);
+  const context = useMemo(() => sessionContext(session), [session]);
+  const cashier = useMemo(() => productEditCashier(session, productEditSheetAllowed({ editable, priceEditable }, advertised)), [session, editable, priceEditable, advertised]);
+  const refreshing = useMemo(() => productEdit && refreshingProductEdit(productEdit, refreshCatalogue), [productEdit]);
+  const [selection, setSelection] = useState<{ productId: string; doc: unknown; target: ProductEditTarget } | null>(null);
+  // The re-pulled catalogue's document for the open product, so the sheet's title and JSON follow a save; the captured one if it left the list.
+  const sheetDoc: unknown = selection ? products.find(product => product.id === selection.productId) ?? selection.doc : null;
+  const targetOf = useCallback((doc: unknown) => (selection && doc === sheetDoc ? selection.target : null), [selection, sheetDoc]);
+  const edit = useProductEdit({ productEdit: refreshing, context, cashier, targetOf });
+  const openEdit = useCallback((row: PanelRow) => {
+    const productId = row.group?.productId ?? row.productId;
+    const doc = products.find(product => product.id === productId);
+    if (!doc) return;
+    setSelection({ productId, doc, target: productEditTarget(row, doc) });
+  }, [products]);
   const [error, setError] = useState<ProductEditError | null>(null);
   const save = useCallback(async (row: ProductRow, edit: ProductEdit): Promise<boolean> => {
     let input = variantUpdateInput(row.id, edit, currency);
@@ -105,7 +120,10 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
     { id: 'price', header: t('vendurepos.products.col_price'), align: 'right', flex: 1.5, sortValue: row => productRowSortValue(row, 'price'), render: row => priceEditable && !row.group ?
       <EditField testID={`product-price-${row.id}`} label={t('vendurepos.products.price_of', { name: row.name })} prefix={currencySymbol(currency)} value={row.priceText}
         keyboardType="decimal-pad" onSave={text => save(row, { field: 'price', text })} /> : <Text testID={row.group ? `product-price-range-${row.group.productId}` : undefined}>{row.price}</Text> },
-  ], [editable, priceEditable, save, currency, toggle, t]);
+    ...(edit ? [{ id: 'edit', header: t('vendurepos.products.col_edit'), hideHeader: true, flex: 0.5, align: 'right' as const, render: (row: PanelRow) =>
+      <IconButton testID={`product-edit-${row.id}`} variant="ghost" size="sm" accessibilityLabel={t('vendurepos.products.edit_of', { name: row.name })}
+        onPress={() => openEdit(row)}><ChevronRightIcon /></IconButton> }] : []),
+  ], [editable, priceEditable, save, currency, toggle, t, edit, openEdit]);
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [sort, setSort] = useState<ProductSort | null>(null);
@@ -174,6 +192,8 @@ export function ProductsPanel({ products, traits, currency, session, searchText 
           {search.trim() ? t('vendurepos.products.empty_search') : filters.inStock || filters.categoryId || Object.keys(filters.facets ?? {}).length ? t('vendurepos.products.empty_filters') : t('vendurepos.products.empty_device')}
         </Text>
       } />
+      {edit && selection ? <ProductEditSheet doc={sheetDoc} edit={edit} traits={traits} open onOpenChange={open => { if (!open) setSelection(null); }}
+        context={{ currency }} currencySymbol={currencySymbol(currency)} /> : null}
       {error ? <Text testID="products-save-error" className="border-t border-border px-4 py-2 text-sm text-destructive">{productEditText(error, t)}</Text> : null}
       {filtered.length > 0 ? <HStack className="items-center justify-between border-t border-border px-4 py-3">
         <HStack className="items-center gap-1">

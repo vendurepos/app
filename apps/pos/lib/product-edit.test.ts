@@ -1,11 +1,82 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { SyncContext } from '@tallyui/core';
-import { canEditCatalogue, catalogueEditable, checkStockEdit, saveStock, saveVariantUpdate,
+import type { ProductEdit, SyncContext } from '@tallyui/core';
+import type { PanelRow } from './product-rows';
+import type { Session } from './session';
+import { canEditCatalogue, catalogueEditable, checkStockEdit, productEditAdvertised, productEditCashier, productEditSheetAllowed, productEditTarget, refreshingProductEdit, saveStock, saveVariantUpdate,
   stockTarget, variantUpdateInput } from './product-edit';
 
 afterEach(() => vi.unstubAllGlobals());
 const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
 const respond = (body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status: 200 }));
+
+it.each([
+  [respond({ productEdit: { v: 1 } }), true], [respond({}), false], [respond({ productEdit: { v: 2 } }), false],
+  [vi.fn(async () => new Response('{"productEdit":{"v":1}}', { status: 404 })), false],
+  [vi.fn(async () => new Response('<html/>')), false], [vi.fn(async () => { throw new Error('offline'); }), false],
+] as const)('checks the store for product edit v1 (%#)', async (reply, advertised) => {
+  vi.stubGlobal('fetch', reply);
+  expect(await productEditAdvertised(context)).toBe(advertised);
+  expect(reply).toHaveBeenCalledWith('https://store.test/tally/v1/info', { headers: context.headers, signal: context.signal });
+});
+
+it.each([
+  [{ editable: true, priceEditable: true }, true, true], [{ editable: true, priceEditable: true }, false, false],
+  [{ editable: true, priceEditable: false }, true, false], [{ editable: false, priceEditable: false }, true, false],
+] as const)('gates the sheet for access %j and advertisement %s', (access, advertised, allowed) => {
+  expect(productEditSheetAllowed(access, advertised)).toBe(allowed);
+});
+
+it('gives only the allowed session a product edit cashier', () => {
+  const session = { email: 'till@shop.test' } as Session;
+  expect(productEditCashier(session, true)).toEqual({ id: session.email, name: session.email, permissions: ['editProducts'] });
+  expect(productEditCashier(session, false)).toBeNull();
+});
+
+it.each([
+  [{ id: 'group-2', group: { productId: '2', count: 2, open: false } }, [{}, {}], { productId: '2' }],
+  [{ id: '4', productId: '1' }, [{}], { productId: '1' }],
+  [{ id: '5', productId: '2' }, [{}, {}], { productId: '2', variantId: '5' }],
+  [{ id: '5', productId: '2', childOf: '2' }, [{}, {}], { productId: '2', variantId: '5' }],
+] as const)('targets row %j using the stored variants', (row, variants, expected) => {
+  expect(productEditTarget(row as PanelRow, { variants })).toEqual(expected);
+});
+
+const editTarget = { productId: '2', variantId: '5' };
+const change = { field: 'basePrice', from: 950, to: 990, basis: { currency: 'EUR', taxInclusive: false } } as const;
+it.each(['saved', 'already', 'conflict'] as const)('refreshes once after %s without changing the request or answer', async status => {
+  const result = { status, snapshot: {} };
+  const update = vi.fn<ProductEdit['update']>().mockResolvedValue(result);
+  const refresh = vi.fn();
+  const edit = refreshingProductEdit({ read: vi.fn(), update }, refresh);
+  expect(await edit.update(context, editTarget, change)).toBe(result);
+  expect(update).toHaveBeenCalledTimes(1);
+  const [sentContext, sentTarget, sentChange] = update.mock.calls[0];
+  expect(sentContext).toBe(context);
+  expect(sentTarget).toBe(editTarget);
+  expect(sentChange).toBe(change);
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+it('returns a refusal without refreshing', async () => {
+  const result = { status: 'refused', code: 'forbidden' } as const;
+  const refresh = vi.fn();
+  const edit = refreshingProductEdit({ read: vi.fn(), update: vi.fn().mockResolvedValue(result) }, refresh);
+  expect(await edit.update(context, editTarget, change)).toBe(result);
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it('propagates an update error without refreshing', async () => {
+  const error = new Error('offline');
+  const refresh = vi.fn();
+  const edit = refreshingProductEdit({ read: vi.fn(), update: vi.fn().mockRejectedValue(error) }, refresh);
+  await expect(edit.update(context, editTarget, change)).rejects.toBe(error);
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it('passes read through unchanged', () => {
+  const read = vi.fn<ProductEdit['read']>();
+  expect(refreshingProductEdit({ read, update: vi.fn() }, vi.fn()).read).toBe(read);
+});
 
 it.each([
   ['EUR', '9.50', 950], ['EUR', '9.5', 950], ['EUR', ' 12 ', 1200], ['EUR', '0.29', 29], ['JPY', '950', 950],

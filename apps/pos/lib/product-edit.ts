@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { moneyFromDecimalString, type SyncContext } from '@tallyui/core';
+import { moneyFromDecimalString, type Cashier, type ProductEdit as ConnectorProductEdit, type ProductEditTarget, type SyncContext } from '@tallyui/core';
 import type { AppT } from './app-strings';
 import { channelPermissions } from './channel-permissions';
+import type { PanelRow } from './product-rows';
 import { sessionContext, type Session } from './session';
 
 /** Vendure permissions that let a role change a variant's price, stock and stock tracking (updateProductVariants). */
@@ -76,6 +77,46 @@ export function useCatalogueEditable(session: Session, currency: string): Catalo
     return () => { cancelled = true; };
   }, [session, currency]);
   return access;
+}
+/** Whether the store advertises version 1 of the product edit route. */
+export async function productEditAdvertised(context: SyncContext): Promise<boolean> {
+  try {
+    const response = await fetch(`${context.baseUrl}/tally/v1/info`, { headers: context.headers, signal: context.signal });
+    return response.ok && (await response.json())?.productEdit?.v === 1;
+  } catch { return false; }
+}
+/** Re-read the product edit capability when the till session changes. */
+export function useProductEditAdvertised(session: Session): boolean {
+  const [advertised, setAdvertised] = useState(false);
+  useEffect(() => {
+    setAdvertised(false);
+    let cancelled = false;
+    productEditAdvertised(sessionContext(session)).then(result => { if (!cancelled) setAdvertised(result); });
+    return () => { cancelled = true; };
+  }, [session]);
+  return advertised;
+}
+/** The sheet shows the store's price beside the till's currency symbol, so it needs the same access as the inline price edit. */
+export function productEditSheetAllowed(access: CatalogueAccess, advertised: boolean): boolean {
+  return access.priceEditable && advertised;
+}
+/** VendurePOS builds no Cashier elsewhere; this one only opens TallyUI's product edit, which asks can(cashier, 'editProducts'). */
+export function productEditCashier(session: Session, allowed: boolean): Cashier | null {
+  return allowed ? { id: session.email, name: session.email, permissions: ['editProducts'] } : null;
+}
+/** The plugin merges a single variant's keys into its product; multi-variant price and stock need the variant even when a search leaves one plain row. */
+export function productEditTarget(row: PanelRow, doc: { variants?: readonly unknown[] }): ProductEditTarget {
+  if (row.group) return { productId: row.group.productId };
+  if ((doc.variants?.length ?? 0) === 1) return { productId: row.productId };
+  return { productId: row.productId, variantId: row.id };
+}
+/** Re-pull the catalogue after any update answer carrying the store's current state. */
+export function refreshingProductEdit(base: ConnectorProductEdit, refresh: () => void): ConnectorProductEdit {
+  return { read: base.read, async update(context, target, change) {
+    const result = await base.update(context, target, change);
+    if (result.status === 'saved' || result.status === 'already' || result.status === 'conflict') refresh();
+    return result;
+  } };
 }
 /** The variant's stock re-read from the store right before a stock write: its target and its saleable figure by the connector's `variantStock` rule (on hand less allocated less threshold, never below 0); null when the read fails or the variant has not exactly one level. */
 export async function freshStock(context: SyncContext, variantId: string): Promise<{ target: StockTarget; saleable: number } | null> {
