@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Input, InputField, Text, VStack } from '@tallyui/components';
 import type { Session } from './session';
 import { useSession } from './session-context';
-import { POS_ACCESS_REFUSED_TEXT, signIn } from './sign-in';
+import { signIn } from './sign-in';
 import { signInAgainRefusal } from './store-epoch-sign-in';
 import { useAppT } from './use-app-t';
 
@@ -37,7 +37,7 @@ export function SignInAgain({ session, onSignedIn, accessRefused }: { session: S
 
   return (
     <VStack space="sm">
-      <Text>{accessRefused ? POS_ACCESS_REFUSED_TEXT : deviceKey ? "This till's device key was refused. Paste a new device key to keep selling; the cart stays."
+      <Text>{accessRefused ? t('vendurepos.sign_in_error.access_refused') : deviceKey ? "This till's device key was refused. Paste a new device key to keep selling; the cart stays."
         : 'Your session on the store ended. Enter your password to keep selling; the cart stays.'}</Text>
       <Input>
         <InputField testID={deviceKey ? 'sign-in-again-api-key' : 'sign-in-again-password'} accessibilityLabel={deviceKey ? 'Device key' : 'Password'} secureTextEntry

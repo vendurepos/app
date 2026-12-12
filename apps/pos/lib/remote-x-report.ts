@@ -1,6 +1,5 @@
 import type { CashMovement } from '@tallyui/pos';
 import type { AppT } from './app-strings';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
 import { sessionContext, type Session } from './session';
 import { xReportLines } from './x-report';
 
@@ -75,7 +74,7 @@ export async function remoteXReport(session: Session, registerId: string, { stor
   const response = await fetch(`${session.url}/tally/v1/registers/${encodeURIComponent(registerId)}?take=1`, { headers: sessionContext(session).headers })
     .catch(() => null);
   if (!response) return unreachable;
-  if (response.status === 401 || response.status === 403) return { notice: SESSION_ENDED_TEXT, retry: false, refresh: false };
+  if (response.status === 401 || response.status === 403) return { notice: t('vendurepos.catalogue_notice.session_ended'), retry: false, refresh: false };
   if (response.status === 404) return closed;
   if (!response.ok) return unreachable;
   const { session: live }: { session: LiveSessionRead | null } = await response.json();

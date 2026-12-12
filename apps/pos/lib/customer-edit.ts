@@ -4,7 +4,6 @@ import { createVendureCustomer, listVendureCustomers, updateVendureCustomer } fr
 import type { AddressEditorValue, AddressFieldsProps, CustomerFormValues } from '@tallyui/components';
 import type { AppT } from './app-strings';
 import type { CustomerRow } from './customer-list';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
 import { channelPermissions } from './channel-permissions';
 import { sessionContext, type Session } from './session';
 
@@ -47,7 +46,7 @@ export function customerPatch(row: CustomerRow, values: CustomerFormValues, t: A
   return patch;
 }
 export function customerSaveError(error: unknown, t: AppT): string {
-  if (error instanceof ConnectorUnauthorizedError) return error.status === 403 ? t('vendurepos.customer_edit.save_forbidden') : SESSION_ENDED_TEXT;
+  if (error instanceof ConnectorUnauthorizedError) return error.status === 403 ? t('vendurepos.customer_edit.save_forbidden') : t('vendurepos.catalogue_notice.session_ended');
   if (error instanceof CustomerServiceError) {
     if (error.code === 'invalid') return error.message;
     if (error.code === 'network') return t('vendurepos.customer_edit.offline');

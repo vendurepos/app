@@ -3,7 +3,6 @@ import { ConnectorUnauthorizedError } from '@tallyui/core';
 import { listVendureOrders, type VendureOrderSummary } from '@tallyui/connector-vendure';
 import { sessionContext, type Session } from './session';
 import type { AppT } from './app-strings';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
 
 // One page, newest first; the panel lists recent sales, not the store's whole history.
 const ORDER_HISTORY_TAKE = 25;
@@ -53,7 +52,7 @@ export function toOrderHistoryRow(order: VendureOrderSummary, t: AppT): OrderHis
 
 export function orderHistoryNotice(error: unknown, t: AppT): OrderHistoryNotice {
   if (error instanceof ConnectorUnauthorizedError) {
-    return { text: error.status === 403 ? t('vendurepos.order_history.forbidden') : SESSION_ENDED_TEXT, retry: false };
+    return { text: error.status === 403 ? t('vendurepos.order_history.forbidden') : t('vendurepos.catalogue_notice.session_ended'), retry: false };
   }
   return { text: t('vendurepos.order_history.failed'), retry: true };
 }

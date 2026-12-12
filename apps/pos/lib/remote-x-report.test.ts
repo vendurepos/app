@@ -86,6 +86,9 @@ it('reads its notices from the catalogue', async () => {
   vi.stubGlobal('fetch', answer(404));
   expect(await remoteXReport(session, 'drawer-2', { ...context, t: keyT }))
     .toEqual({ notice: 'vendurepos.x_report_notice.register_closed', retry: false, refresh: true });
+  vi.stubGlobal('fetch', answer(401));
+  expect(await remoteXReport(session, 'drawer-2', { ...context, t: keyT }))
+    .toEqual({ notice: 'vendurepos.catalogue_notice.session_ended', retry: false, refresh: false });
 });
 
 it('keeps a void whose target is not in the read at its own amount and no reason', () => {

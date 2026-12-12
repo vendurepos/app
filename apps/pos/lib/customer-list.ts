@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectorUnauthorizedError, type SyncContext } from '@tallyui/core';
 import type { AppT } from './app-strings';
 import type { OrderHistoryNotice } from './order-history';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
 import { sessionContext, type Session } from './session';
 
 // v2's table shows 20–25 rows before "load more"; the same page as the Orders table.
@@ -118,7 +117,7 @@ export function useCustomersReadable(session: Session): boolean {
 }
 export function customerListNotice(error: unknown, t: AppT): OrderHistoryNotice {
   if (error instanceof ConnectorUnauthorizedError) {
-    return { text: error.status === 403 ? t('vendurepos.customer_list.forbidden') : SESSION_ENDED_TEXT, retry: false };
+    return { text: error.status === 403 ? t('vendurepos.customer_list.forbidden') : t('vendurepos.catalogue_notice.session_ended'), retry: false };
   }
   return { text: t('vendurepos.customer_list.failed'), retry: true };
 }

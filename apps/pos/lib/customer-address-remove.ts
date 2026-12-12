@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import type { AddressEditorValue } from '@tallyui/components';
 import type { SyncContext } from '@tallyui/core';
 import type { AppT } from './app-strings';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
 import { sessionContext, type Session } from './session';
 
 export type SavedAddress = { id: string; street: string; city: string; billing: boolean; shipping: boolean };
@@ -67,7 +66,7 @@ export async function removeCustomerAddress(context: SyncContext, addressId: str
       signal: context.signal,
       body: JSON.stringify({ query: DELETE_ADDRESS_MUTATION, variables: { id: addressId } }),
     });
-    if (response.status === 401) return { error: SESSION_ENDED_TEXT };
+    if (response.status === 401) return { error: t('vendurepos.catalogue_notice.session_ended') };
     if (response.status === 403) return { error: t('vendurepos.customer_address_remove.forbidden') };
     const body = await response.json().catch(() => ({}));
     const errors: { message: string; extensions?: { code?: string } }[] | undefined = body.errors;
