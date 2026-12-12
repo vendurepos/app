@@ -165,6 +165,11 @@ it('the sign-in-again sheet words access refused through t', () => {
   expect(source).not.toContain('POS_ACCESS_REFUSED_TEXT');
 });
 
+it('the approval sheet words its error through approvalFailureText', () => {
+  const source = readFileSync(resolve(__dirname, './approval-sheet.tsx'), 'utf8');
+  expect(source).toMatch(/testID="approver-error"[^>]*>\{approvalFailureText\(error, t\)\}<\/Text>/);
+});
+
 it('a segment inside an identifier is not hard-coded English, but the same words as text are', () => {
   expect('setVariationsStyle(x)').not.toMatch(segmentPattern('Variations'));
   expect('<Text>Variations</Text>').toMatch(segmentPattern('Variations'));
