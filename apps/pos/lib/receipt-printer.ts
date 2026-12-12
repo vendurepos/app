@@ -65,8 +65,8 @@ export async function printReceiptTo(profile: PrinterProfile, receipt: ReceiptDa
 /** Prints a short test page (title, printer name, paper width), fed and cut; null or the failure line, as printReceiptTo. */
 export async function printTestTo(profile: PrinterProfile, t: AppT): Promise<string | null> {
   // createEscPosTransport prints a job's `bytes` as given (it lays out `receipt` only when there are none).
-  const bytes = escpos().init().codePage().align('center').bold(true).text('VendurePOS test print\n').bold(false)
-    .text(`${profile.name}\n${printerPaper(profile) === '58mm' ? '58 mm' : '80 mm'} paper\n`).feed(3).cut().bytes();
+  const bytes = escpos().init().codePage().align('center').bold(true).text(`${t('vendurepos.receipt_printer.test_title')}\n`).bold(false)
+    .text(`${profile.name}\n${printerPaper(profile) === '58mm' ? t('vendurepos.receipt_printer.test_paper_narrow') : t('vendurepos.receipt_printer.test_paper_wide')}\n`).feed(3).cut().bytes();
   return send(profile, { id: mintUuid(), kind: 'test', bytes }, t);
 }
 

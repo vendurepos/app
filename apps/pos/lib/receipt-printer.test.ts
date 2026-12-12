@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, receiptTemplateData, type PrinterProfile, type ReceiptData } from '@tallyui/pos';
+import { buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, PAPER_COLUMNS, receiptTemplateData, type PrinterProfile, type ReceiptData } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import { directPrinter, printedOn, printFailed, printFailedAfterClose, printReceiptTo, printTestTo, thermalReceiptBytes } from './receipt-printer';
 import { englishT } from './__fixtures__/app-t-en';
 
@@ -150,6 +151,21 @@ it('posts a test page to the Epson printer', async () => {
   expect(url.hostname).toBe('192.0.2.10');
   expect(init.method).toBe('POST');
   for (const line of ['VendurePOS test print', 'Front counter', '80 mm paper']) expect(String(init.body)).toContain(hex(line));
+});
+
+it('words the test page through t', async () => {
+  const keyT = ((key: string) => 't:' + key) as AppT;
+  await printTestTo(epson, keyT);
+  const body = String(onlyRequest().init.body);
+  expect(body).toContain(hex('t:vendurepos.receipt_printer.test_title'));
+  expect(body).toContain(hex('t:vendurepos.receipt_printer.test_paper_wide'));
+  expect(body).not.toContain(hex('VendurePOS test print'));
+});
+
+it('words the 58 mm test page through t', async () => {
+  const keyT = ((key: string) => 't:' + key) as AppT;
+  await printTestTo({ ...epson, columns: PAPER_COLUMNS['58mm'] }, keyT);
+  expect(String(onlyRequest().init.body)).toContain(hex('t:vendurepos.receipt_printer.test_paper_narrow'));
 });
 
 it('words the cashier lines', () => {
