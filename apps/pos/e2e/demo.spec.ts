@@ -3841,7 +3841,8 @@ test('a register opened before its Close by time becomes overdue once the clock 
   await page.getByTestId('close-by-save').click();
   await expect(page.getByTestId('close-by-saved')).toBeVisible();
   await expect(page.getByTestId('close-by-time')).toHaveValue('10:00');
-  await expect(page.getByTestId('register-bar-pill')).not.toHaveText('Overdue');
+  await expect(page.getByTestId('register-bar')).toBeVisible();
+  await expect(page.getByTestId('register-bar-pill')).toHaveCount(0);
   await page.clock.setSystemTime(new Date(2026, 0, 15, 10, 30));
   await page.getByTestId('settings-back').click();
   await expect(page.getByTestId('register-column-overdue')).toContainText('This register is overdue for closing.');
