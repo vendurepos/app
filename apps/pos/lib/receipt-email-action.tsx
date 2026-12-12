@@ -4,7 +4,8 @@ import { Button, ReceiptEmailForm, Text, VStack } from '@tallyui/components';
 import type { SyncContext } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import { isWalkIn } from './customer-list';
-import { sendReceiptEmail } from './receipt-email';
+import { receiptEmailFailureText, sendReceiptEmail } from './receipt-email';
+import { useAppT } from './use-app-t';
 
 /** The address the email form starts with: the customer's own, trimmed; never the walk-in's placeholder. */
 export function receiptEmailDefault(customer: { email?: string | null; emailAddress?: string | null } | null | undefined): string | undefined {
@@ -46,9 +47,10 @@ export function useReceiptEmailToggle(): { open: boolean; sendKey: number; toggl
 
 /** The receipt's Email receipt button, in its action row: opens the email panel, or closes it while it is open. */
 export function EmailReceiptAction({ testID, open, onToggle }: { testID: string; open: boolean; onToggle(): void }) {
+  const t = useAppT();
   return (
     <Button testID={testID} variant="secondary" accessibilityState={{ expanded: open }} onPress={onToggle}>
-      <Text>Email receipt</Text>
+      <Text>{t('vendurepos.receipt_email.button')}</Text>
     </Button>
   );
 }
@@ -57,10 +59,14 @@ export function EmailReceiptAction({ testID, open, onToggle }: { testID: string;
 export function ReceiptEmailPanel({ testID, context, orderCode, defaultAddress, sendKey }: {
   testID: string; context: SyncContext; orderCode: string; defaultAddress?: string; sendKey: number;
 }) {
+  const t = useAppT();
   // No `offline` (there is no send-when-online queue) and no `saveToCustomer` (out of scope): the form draws neither.
   return (
     <VStack dataSet={{ print: 'hide' }} testID={testID} className="px-3 pb-3">
-      <ReceiptEmailForm key={sendKey} email={{ defaultAddress, onSend: ({ address }) => sendReceiptEmail(context, orderCode, address) }} />
+      <ReceiptEmailForm key={sendKey} email={{ defaultAddress, onSend: async ({ address }) => {
+        const failure = await sendReceiptEmail(context, orderCode, address);
+        return failure === null ? null : receiptEmailFailureText(failure, t);
+      }, }} />
     </VStack>
   );
 }

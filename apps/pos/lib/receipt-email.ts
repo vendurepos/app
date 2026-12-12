@@ -1,40 +1,36 @@
 import type { ServerCapabilities, SyncContext } from '@tallyui/core';
+import type { AppT } from './app-strings';
 
-/** The address was refused (400 invalid_payload) or the order has no usable one (422 no_recipient). */
-export const RECEIPT_EMAIL_INVALID_TEXT = 'Enter one email address, such as name@example.com.';
-/** The store's plugin has receipt email off, or predates the route (a 404 with no code). */
-export const RECEIPT_EMAIL_DISABLED_TEXT = "This store doesn't email receipts. The store's admin can turn it on in the VendurePOS plugin.";
-/** The plugin's own 403 `forbidden`: the role reaches the route but lacks ReadOrder. */
-export const RECEIPT_EMAIL_FORBIDDEN_TEXT = "This account can't email receipts. Ask the store's admin to add the Read order permission to its role.";
-/** A 401, or a 403 without the plugin's `forbidden` code: Vendure's AuthGuard refusal, which ADR 0023 reads as sign in again. */
-export const RECEIPT_EMAIL_UNAUTHORIZED_TEXT = 'This till needs to sign in again. Sign in, then send the receipt again.';
-/** The order code is no longer in the store's channel (404 order_not_found). */
-export const RECEIPT_EMAIL_ORDER_GONE_TEXT = "This order isn't in the store any more.";
-/** The order was not made on a till (409 not_till_order). */
-export const RECEIPT_EMAIL_NOT_TILL_ORDER_TEXT = 'Only sales made on a till can have their receipt emailed here.';
-/** The per-user per-minute cap was hit (429 rate_limited). */
-export const RECEIPT_EMAIL_RATE_LIMITED_TEXT = 'Too many receipts sent just now. Wait a minute, then try again.';
-/** The order's own send cap was hit (429 order_send_limit). */
-export const RECEIPT_EMAIL_ORDER_LIMIT_TEXT = "This order's receipt has been emailed as many times as the store allows.";
-/** A user or channel daily cap was hit (429 user_daily_limit or channel_daily_limit). */
-export const RECEIPT_EMAIL_DAILY_LIMIT_TEXT = 'The daily limit for emailed receipts has been reached.';
-/** The request threw (network, timeout) or a timeout or gateway status answered (408, 502, 503, 504, 524), so the send may or may not have happened. */
-export const RECEIPT_EMAIL_UNKNOWN_TEXT = "The store didn't answer, so the receipt may or may not have been sent. Check with the customer before sending it again.";
-/** Any other answer: another 5xx, an unknown code, a non-JSON body or a 2xx that is not the route's. */
-export const RECEIPT_EMAIL_FAILED_TEXT = "Can't send the receipt. Try again.";
+/**
+ * Why a receipt email was not queued, worded at render by `receiptEmailFailureText`:
+ * - invalid: the address was refused (400 invalid_payload) or the order has no usable one (422 no_recipient).
+ * - disabled: the store's plugin has receipt email off, or predates the route (a 404 with no code).
+ * - forbidden: the plugin's own 403 `forbidden`: the role reaches the route but lacks ReadOrder.
+ * - unauthorized: a 401, or a 403 without the plugin's `forbidden` code: Vendure's AuthGuard refusal, which ADR 0023 reads as sign in again.
+ * - order_gone: the order code is no longer in the store's channel (404 order_not_found).
+ * - not_till_order: the order was not made on a till (409 not_till_order).
+ * - rate_limited: the per-user per-minute cap was hit (429 rate_limited).
+ * - order_limit: the order's own send cap was hit (429 order_send_limit).
+ * - daily_limit: a user or channel daily cap was hit (429 user_daily_limit or channel_daily_limit); `retryAt` (epoch ms) when the store said when.
+ * - unknown: the request threw (network, timeout) or a timeout or gateway status answered (408, 502, 503, 504, 524), so the send may or may not have happened.
+ * - failed: any other answer: another 5xx, an unknown code, a non-JSON body or a 2xx that is not the route's.
+ */
+export type ReceiptEmailFailureCode = 'invalid' | 'disabled' | 'forbidden' | 'unauthorized' | 'order_gone' | 'not_till_order'
+  | 'rate_limited' | 'order_limit' | 'daily_limit' | 'unknown' | 'failed';
+export type ReceiptEmailFailure = { code: ReceiptEmailFailureCode; retryAt?: number };
 
-// A hung send must end. The route is not idempotent, so a timeout reads as unknown (RECEIPT_EMAIL_UNKNOWN_TEXT), never as a retry.
+// A hung send must end. The route is not idempotent, so a timeout reads as unknown (unknown), never as a retry.
 export const RECEIPT_EMAIL_TIMEOUT_MS = 20_000;
 // Answers that may come after the store sent the email: a request timeout (408), a gateway's error (502, 503, 504) or Cloudflare's timeout (524).
 const UNKNOWN_STATUSES = new Set([408, 502, 503, 504, 524]);
 
-// The cashier text for each `status code` refusal the plugin's receipt-email route writes (packages/vendure-plugin/README.md, "Receipt email").
-const REFUSALS: Record<string, string> = {
-  '400 invalid_payload': RECEIPT_EMAIL_INVALID_TEXT, '422 no_recipient': RECEIPT_EMAIL_INVALID_TEXT,
-  '404 receipt_email_disabled': RECEIPT_EMAIL_DISABLED_TEXT, '404 order_not_found': RECEIPT_EMAIL_ORDER_GONE_TEXT,
-  '409 not_till_order': RECEIPT_EMAIL_NOT_TILL_ORDER_TEXT, '429 rate_limited': RECEIPT_EMAIL_RATE_LIMITED_TEXT,
-  '429 order_send_limit': RECEIPT_EMAIL_ORDER_LIMIT_TEXT, '429 user_daily_limit': RECEIPT_EMAIL_DAILY_LIMIT_TEXT,
-  '429 channel_daily_limit': RECEIPT_EMAIL_DAILY_LIMIT_TEXT,
+// The failure code for each `status code` refusal the plugin's receipt-email route writes (packages/vendure-plugin/README.md, "Receipt email").
+const REFUSALS: Record<string, ReceiptEmailFailureCode> = {
+  '400 invalid_payload': 'invalid', '422 no_recipient': 'invalid',
+  '404 receipt_email_disabled': 'disabled', '404 order_not_found': 'order_gone',
+  '409 not_till_order': 'not_till_order', '429 rate_limited': 'rate_limited',
+  '429 order_send_limit': 'order_limit', '429 user_daily_limit': 'daily_limit',
+  '429 channel_daily_limit': 'daily_limit',
 };
 
 /** Whether the store advertises the receipt-email route (`receiptEmail: { v }` with v of at least 1 on /tally/v1/info). */
@@ -44,10 +40,10 @@ export function canEmailReceipt(capabilities: ServerCapabilities | undefined): b
 }
 
 /**
- * Asks the store to email the receipt of order `orderCode` to `address`: null when queued, else the cashier text.
+ * Asks the store to email the receipt of order `orderCode` to `address`: null when queued, else why not (a `ReceiptEmailFailure`).
  * The route is not idempotent (each accepted call sends one email), so this never retries; it never logs the address or the body.
  */
-export async function sendReceiptEmail(context: SyncContext, orderCode: string, address: string): Promise<string | null> {
+export async function sendReceiptEmail(context: SyncContext, orderCode: string, address: string): Promise<ReceiptEmailFailure | null> {
   // One timer covers the request and the body read; an abort rejects either, as a network failure would. A body read
   // cut off by it is unknown whatever the status (a 202 may have sent); a body read in full that isn't the route's stays FAILED.
   const abort = new AbortController();
@@ -59,17 +55,35 @@ export async function sendReceiptEmail(context: SyncContext, orderCode: string, 
       response = await fetch(`${context.baseUrl}/tally/v1/orders/${encodeURIComponent(orderCode)}/receipt-email`, { method: 'POST',
         headers: { 'Content-Type': 'application/json', ...context.headers }, body: JSON.stringify({ emailAddress: address.trim() }),
         signal: abort.signal });
-    } catch { return RECEIPT_EMAIL_UNKNOWN_TEXT; }
+    } catch { return { code: 'unknown' }; }
     body = await response.json().catch(() => null);
   } finally { clearTimeout(timer); }
-  if (abort.signal.aborted) return RECEIPT_EMAIL_UNKNOWN_TEXT;
+  if (abort.signal.aborted) return { code: 'unknown' };
   // Queued only on the route's own answer: a 2xx from anything else (a proxy's page) sent nothing.
   if (response.status === 202 && body?.queued === true) return null;
-  if (UNKNOWN_STATUSES.has(response.status)) return RECEIPT_EMAIL_UNKNOWN_TEXT;
+  if (UNKNOWN_STATUSES.has(response.status)) return { code: 'unknown' };
   const code = typeof body?.code === 'string' ? body.code : undefined;
-  if (response.status === 401 || response.status === 403) return code === 'forbidden' ? RECEIPT_EMAIL_FORBIDDEN_TEXT : RECEIPT_EMAIL_UNAUTHORIZED_TEXT;
-  if (response.status === 404 && !code) return RECEIPT_EMAIL_DISABLED_TEXT;
-  const text = (code !== undefined && REFUSALS[`${response.status} ${code}`]) || RECEIPT_EMAIL_FAILED_TEXT;
-  const retryAt = text === RECEIPT_EMAIL_DAILY_LIMIT_TEXT && typeof body?.retryAt === 'string' ? Date.parse(body.retryAt) : NaN;
-  return Number.isNaN(retryAt) ? text : `${text} Try again after ${new Date(retryAt).toLocaleString()}.`;
+  if (response.status === 401 || response.status === 403) return { code: code === 'forbidden' ? 'forbidden' : 'unauthorized' };
+  if (response.status === 404 && !code) return { code: 'disabled' };
+  const failure = (code !== undefined && REFUSALS[`${response.status} ${code}`]) || 'failed';
+  const retryAt = failure === 'daily_limit' && typeof body?.retryAt === 'string' ? Date.parse(body.retryAt) : NaN;
+  return Number.isNaN(retryAt) ? { code: failure } : { code: failure, retryAt };
+}
+
+/** A failure's words in the till's language; a daily limit with a retry time adds it in the device's date format (#897). */
+export function receiptEmailFailureText(failure: ReceiptEmailFailure, t: AppT): string {
+  switch (failure.code) {
+    case 'invalid': return t('vendurepos.receipt_email.invalid');
+    case 'disabled': return t('vendurepos.receipt_email.disabled');
+    case 'forbidden': return t('vendurepos.receipt_email.forbidden');
+    case 'unauthorized': return t('vendurepos.receipt_email.unauthorized');
+    case 'order_gone': return t('vendurepos.receipt_email.order_gone');
+    case 'not_till_order': return t('vendurepos.receipt_email.not_till_order');
+    case 'rate_limited': return t('vendurepos.receipt_email.rate_limited');
+    case 'order_limit': return t('vendurepos.receipt_email.order_limit');
+    case 'daily_limit': return failure.retryAt === undefined ? t('vendurepos.receipt_email.daily_limit')
+      : t('vendurepos.receipt_email.daily_limit_retry', { when: new Date(failure.retryAt).toLocaleString() });
+    case 'unknown': return t('vendurepos.receipt_email.unknown');
+    default: return t('vendurepos.receipt_email.failed');
+  }
 }
