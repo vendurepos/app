@@ -1382,7 +1382,8 @@ test("the Products panel sorts by its headers, across every page, as v2's produc
   const unsortedFirst = await rows.first().getAttribute('data-testid');
   await panel.getByTestId('product-table-sort-price').click();
   await expect(rows.first()).toContainText(cheapestSku);
-  await expect(panel.getByTestId('product-table-sort-price')).toContainText('▲');
+  // TallyUI 6.25.0: a sorted header shows a chevron in product-table-sort-<column>-<asc|desc>, not a ▲/▼ in its text.
+  await expect(panel.getByTestId('product-table-sort-price-asc')).toBeVisible();
   await expect(panel.getByTestId('products-count')).toHaveText(/^Showing 25 of /);
   await panel.getByTestId('product-table-sort-price').click();
   // The dearest variant's product has two variants, so its group row leads (10.2j); opened, the dearest variant is its first row.
@@ -1391,19 +1392,19 @@ test("the Products panel sorts by its headers, across every page, as v2's produc
   await panel.getByTestId(`product-variations-${dearestProductId}`).click();
   await expect(rows.nth(1)).toContainText(dearestSku);
   await panel.getByTestId(`product-variations-${dearestProductId}`).click();
-  await expect(panel.getByTestId('product-table-sort-price')).toContainText('▼');
+  await expect(panel.getByTestId('product-table-sort-price-desc')).toBeVisible();
   await page.setViewportSize({ width: 960, height: 600 });
   await page.screenshot({ path: test.info().outputPath('08g-products-header-sort-vendurepos.png') });
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
   await panel.getByTestId('product-table-sort-price').click();
   await expect(rows.first()).toHaveAttribute('data-testid', unsortedFirst ?? '');
-  await expect(panel.getByTestId('product-table-sort-price')).not.toContainText(/[▲▼]/);
+  await expect(panel.locator('[data-testid^="product-table-sort-price-"]')).toHaveCount(0);
   await panel.getByTestId('product-table-sort-name').click();
-  await expect(panel.getByTestId('product-table-sort-name')).toContainText('▲');
+  await expect(panel.getByTestId('product-table-sort-name-asc')).toBeVisible();
   // The alphabetically last product is the last unsorted row, beyond the first 25: Name ▼ brings it to the top.
   const lastByName = [...CATALOGUE].sort((a, b) => a.name.localeCompare(b.name)).at(-1)!.name;
   await panel.getByTestId('product-table-sort-name').click();
-  await expect(panel.getByTestId('product-table-sort-name')).toContainText('▼');
+  await expect(panel.getByTestId('product-table-sort-name-desc')).toBeVisible();
   await expect(rows.first()).toContainText(lastByName);
 });
 
@@ -6239,13 +6240,13 @@ test("the till's table view shows v2's POS columns and sorts by price (1.9b)", a
   await expect(rows.nth(1)).toBeVisible();
   const priceSort = catalogue.getByTestId('product-table-sort-price');
   await priceSort.click();
-  await expect(priceSort).toContainText('▲');
+  await expect(catalogue.getByTestId('product-table-sort-price-asc')).toBeVisible();
   const price = async (row: Locator) => Number((await row.innerText()).match(/€(\d+\.\d{2})/)![1]);
   const firstFive = async () => Promise.all([0, 1, 2, 3, 4].map(n => price(rows.nth(n))));
   await expect(async () => { const prices = await firstFive(); expect(prices).toEqual([...prices].sort((a, b) => a - b)); }).toPass();
   await page.screenshot({ path: test.info().outputPath('02f-table-columns-vendurepos.png') });
   await priceSort.click();
-  await expect(priceSort).toContainText('▼');
+  await expect(catalogue.getByTestId('product-table-sort-price-desc')).toBeVisible();
   await expect(async () => { const prices = await firstFive(); expect(prices).toEqual([...prices].sort((a, b) => b - a)); }).toPass();
   expect(consoleErrors).toEqual([]);
 });
@@ -6321,10 +6322,10 @@ test('Settings › General › Products turns the till table\'s SKU and Categori
   await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('');
   await catalogue.getByTestId('category-tile-all').click();
   await categoryHeader.click();
-  await expect(categoryHeader).toContainText('▲');
+  await expect(catalogue.getByTestId('product-table-sort-category-asc')).toBeVisible();
   await expect(async () => { await expect(rows.nth(0)).toContainText('Apparel'); }).toPass();
   await categoryHeader.click();
-  await expect(categoryHeader).toContainText('▼');
+  await expect(catalogue.getByTestId('product-table-sort-category-desc')).toBeVisible();
   await expect(async () => { await expect(rows.nth(0)).toContainText('Stationery'); }).toPass();
   await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
 
