@@ -1,20 +1,33 @@
 import { isRxdbRemoteVersionMismatch } from '@tallyui/core';
 import { isStorageHeldError, isStorageUnavailableError, isStorageWorkerStartError } from '@tallyui/storage-sqlite/web';
+import type { AppT } from './app-strings';
 
-export const ORDER_STORE_FAILED = "The till's order storage didn't open. Reload this page. If it happens again, report the details shown.";
+/** A local storage start failure's cause (#82 item 3): it travels as a code and is worded at render (9.3av). */
+export type StorageStartCause = 'storage_unavailable' | 'storage_held' | 'storage_updated' | 'storage_start';
 
-/** The wording for a local storage start failure, by cause (#82 item 3); undefined for any other error. */
-export function storageStartMessage(error: unknown): string | undefined {
-  if (isStorageUnavailableError(error)) return "This browser window can't keep VendurePOS's data, as in a private window. Open VendurePOS in a normal window.";
-  if (isStorageHeldError(error)) return 'VendurePOS is open in another tab. Close it, then reload this page.';
-  if (isRxdbRemoteVersionMismatch(error)) return 'VendurePOS was updated while this page was open. Reload this page.';
-  if (isStorageWorkerStartError(error)) return "Local storage didn't start. Reload this page.";
+/** The cause of a local storage start failure; undefined for any other error. */
+export function storageStartCause(error: unknown): StorageStartCause | undefined {
+  if (isStorageUnavailableError(error)) return 'storage_unavailable';
+  if (isStorageHeldError(error)) return 'storage_held';
+  if (isRxdbRemoteVersionMismatch(error)) return 'storage_updated';
+  if (isStorageWorkerStartError(error)) return 'storage_start';
   return undefined;
 }
 
-/** For a failed order-store open: the cause's wording, or ORDER_STORE_FAILED for an error with no storage cause. */
-export function orderStoreFailureMessage(error: unknown): string {
-  return storageStartMessage(error) ?? ORDER_STORE_FAILED;
+/** A storage start cause in the till's language. */
+export function storageStartText(cause: StorageStartCause, t: AppT): string {
+  switch (cause) {
+    case 'storage_unavailable': return t('vendurepos.storage_start.unavailable');
+    case 'storage_held': return t('vendurepos.storage_start.held');
+    case 'storage_updated': return t('vendurepos.storage_start.updated');
+    case 'storage_start': return t('vendurepos.storage_start.worker');
+  }
+}
+
+/** For a failed order-store open: the cause's wording, or the order store's own for an error with no storage cause. */
+export function orderStoreFailureMessage(error: unknown, t: AppT): string {
+  const cause = storageStartCause(error);
+  return cause ? storageStartText(cause, t) : t('vendurepos.storage_start.order_store_failed');
 }
 
 /** The error's own text, for the cashier to report: its message when it has one, else String(error). */

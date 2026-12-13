@@ -190,12 +190,12 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   // ready (before the outbox opens) and by a refresh that reads them, never cleared by a failed one.
   const capabilities = useRef<ServerCapabilities | undefined>(undefined);
   useEffect(() => { if (saleSettings.status === 'ready') capabilities.current = saleSettings.capabilities; }, [saleSettings]);
-  const [storageFailure, setStorageFailure] = useState<{ message: string; detail: string } | null>(null);
+  const [storageFailure, setStorageFailure] = useState<{ error: unknown } | null>(null);
   // Here rather than in the sale, so orders keep sending while the sale shows a notice.
   const outbox = useOrderOutbox({
     storeKey: outboxStoreKey(session, saleSettings), open: (name) => openOrderStore(name, Platform.OS), transport: () => orderTransport(() => sessionRef.current),
     deviceId: registerId,
-    onOpenError: (error) => setStorageFailure({ message: orderStoreFailureMessage(error), detail: errorDetail(error) }),
+    onOpenError: (error) => setStorageFailure({ error }),
     getMaxOrderCreateVersion: () => capabilities.current?.orderCreate,
     refreshCapabilities: async () => {
       // Timed out like the sale's own read, so a hung /info can't hold the outbox's send.
@@ -589,15 +589,15 @@ function SigningOut() {
   );
 }
 
-function StorageFailure({ message, detail }: { message: string; detail: string }) {
+function StorageFailure({ error }: { error: unknown }) {
   const t = useAppT();
   return (
     <VStack className="flex-1 items-center justify-center bg-background p-6" space="md">
-      <Text testID="storage-failure" accessibilityRole="alert">{message}</Text>
+      <Text testID="storage-failure" accessibilityRole="alert">{orderStoreFailureMessage(error, t)}</Text>
       {Platform.OS === 'web' ? (
         <Button testID="storage-failure-reload" onPress={() => window.location.reload()}><Text>{t('vendurepos.till_screen.reload')}</Text></Button>
       ) : null}
-      <Text testID="storage-failure-detail" selectable className="text-sm text-muted-foreground">{detail}</Text>
+      <Text testID="storage-failure-detail" selectable className="text-sm text-muted-foreground">{errorDetail(error)}</Text>
     </VStack>
   );
 }

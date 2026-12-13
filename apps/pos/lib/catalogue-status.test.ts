@@ -127,12 +127,12 @@ describe('catalogueStatus', () => {
     }
   });
 
-  it('uses storage start wording, otherwise the error message or string value', () => {
+  it('a storage start failure travels as its cause code, otherwise as the error message or string value', () => {
     const error = new Error('no OPFS');
     error.name = 'StorageUnavailableError';
     expect(catalogueStatus(INITIAL_CATALOGUE_STATUS, { type: 'start-failed', error })).toEqual({
       state: INITIAL_CATALOGUE_STATUS,
-      error: { text: "This browser window can't keep VendurePOS's data, as in a private window. Open VendurePOS in a normal window.", refusal: null },
+      error: { code: 'storage_unavailable', refusal: null },
     });
     for (const error of [new Error('Start failed'), 'Start failed']) {
       expect(catalogueStatus(INITIAL_CATALOGUE_STATUS, { type: 'start-failed', error })).toEqual({
