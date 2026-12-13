@@ -126,7 +126,7 @@ it('open since dates another day in the device order of the till language', () =
 });
 
 it('the #897 sites format dates only in the locale they are given', () => {
-  const SITES = ['./open-since.ts', './till-sales-hero.tsx'];
+  const SITES = ['./open-since.ts', './till-sales-hero.tsx', './customer-fields.ts', './customer-sheet.tsx'];
   const SITE_COMPONENTS: readonly [file: string, call: RegExp, hooks: number][] = [
     ['./reports-drawer-card.tsx', /openSince\([^\n]*, locale\)/, 1],
     ['./till-frame.tsx', /openSince\([^\n]*, locale\)/, 1],
@@ -134,6 +134,9 @@ it('the #897 sites format dates only in the locale they are given', () => {
     ['../app/index.tsx', /countDescription\([^\n]*, locale\)/, 2],
     ['./till-sales-hero.tsx', /compareLabel\([^\n]*, locale\)/, 1],
     ['./till-sales-hero.tsx', /dayAxisLabel\([^\n]*, locale\)/, 1],
+    ['./customer-sheet.tsx', /useCustomerFields\([^\n]*, locale\)/, 1],
+    ['./customer-sheet.tsx', /toLocaleDateString\(locale, /, 1],
+    ['./customer-fields.ts', /customerFieldValue\([^\n]*, locale\)/, 0],
   ];
   for (const file of SITES) expect(readFileSync(resolve(__dirname, file), 'utf8')).not.toMatch(/'en-GB'|toLocale\w*String\(undefined/);
   for (const [file, call, hooks] of SITE_COMPONENTS) {

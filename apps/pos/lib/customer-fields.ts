@@ -17,10 +17,10 @@ export function customerFieldDefs(entities: { entityName: string; customFields: 
 export function customerFieldsQuery(defs: CustomerFieldDef[]): string {
   return `query CustomerCustomFields($id: ID!) { customer(id: $id) { id customFields { ${defs.map(d => d.name).join(' ')} } } }`;
 }
-export function customerFieldValue(def: CustomerFieldDef, raw: unknown): string {
+export function customerFieldValue(def: CustomerFieldDef, raw: unknown, locale: string): string {
   if (raw === null || raw === undefined || raw === '' || (Array.isArray(raw) && raw.length === 0)) return CUSTOMER_FIELD_EMPTY;
   const format = (v: unknown): string => def.type === 'boolean' ? (v ? 'Yes' : 'No')
-    : def.type === 'datetime' ? new Date(v as string).toLocaleDateString(undefined, { dateStyle: 'medium' }) : String(v);
+    : def.type === 'datetime' ? new Date(v as string).toLocaleDateString(locale, { dateStyle: 'medium' }) : String(v);
   return def.list ? (raw as unknown[]).map(format).join(', ') : format(raw);
 }
 async function adminRead(context: SyncContext, query: string, variables?: { id: string }) {
@@ -34,7 +34,7 @@ async function adminRead(context: SyncContext, query: string, variables?: { id: 
 async function tillPermissions(context: SyncContext): Promise<string[] | null> {
   return (await channelPermissions(context)) ?? null;
 }
-export async function readCustomerFields(context: SyncContext, customerId: string): Promise<CustomerFieldRow[] | null> {
+export async function readCustomerFields(context: SyncContext, customerId: string, locale: string): Promise<CustomerFieldRow[] | null> {
   const config = await adminRead(context, CUSTOMER_FIELD_CONFIG_QUERY);
   const entities = config.globalSettings.serverConfig.entityCustomFields;
   // No permissions drop every gated field, so the counts differ only when some field is gated; only then are the permissions read.
@@ -42,15 +42,15 @@ export async function readCustomerFields(context: SyncContext, customerId: strin
   const defs = customerFieldDefs(entities, gated ? await tillPermissions(context) : []);
   if (defs.length === 0) return [];
   const { customer } = await adminRead(context, customerFieldsQuery(defs), { id: customerId });
-  return customer === null ? null : defs.map(def => ({ name: def.name, label: def.label, value: customerFieldValue(def, customer.customFields?.[def.name]) }));
+  return customer === null ? null : defs.map(def => ({ name: def.name, label: def.label, value: customerFieldValue(def, customer.customFields?.[def.name], locale) }));
 }
-export function useCustomerFields(session: Session, customerId: string | null): CustomerFieldRow[] | null {
+export function useCustomerFields(session: Session, customerId: string | null, locale: string): CustomerFieldRow[] | null {
   const [fields, setFields] = useState<CustomerFieldRow[] | null>(null);
   useEffect(() => {
     setFields(null); if (customerId === null) return;
     let cancelled = false;
-    void readCustomerFields(sessionContext(session), customerId).then(found => { if (!cancelled) setFields(found); }, () => {});
+    void readCustomerFields(sessionContext(session), customerId, locale).then(found => { if (!cancelled) setFields(found); }, () => {});
     return () => { cancelled = true; };
-  }, [session, customerId]);
+  }, [session, customerId, locale]);
   return fields;
 }

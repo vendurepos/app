@@ -10,6 +10,7 @@ import { useCustomerFields } from './customer-fields';
 import { addressEditorChange, removableAddresses, removeConfirmText, removeCustomerAddress, savedAddressName, savedAddressRole, useSavedAddresses } from './customer-address-remove';
 import { addCustomerNote, customerNoteErrorText, useCustomerNotes } from './customer-notes';
 import { useCustomerOrders } from './customer-orders';
+import { useDateLocale } from './language-setting';
 import { noteLabel } from './order-notes';
 import { sessionContext, type Session } from './session';
 import { useAppT } from './use-app-t';
@@ -30,6 +31,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   onOpenOrder?: (row: OrderHistoryRow) => void; canRemoveAddress?: boolean; onAddressRemoved?: () => void;
 }): JSX.Element {
   const t = useAppT();
+  const locale = useDateLocale();
   const [values, setValues] = useState(() => customerFormValues(row));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -39,7 +41,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const groupsText = customerGroupsText(row);
   const { notes, reload } = useCustomerNotes(session, open && row ? row.id : null);
   const account = useCustomerAccount(session, open && row ? row.id : null);
-  const fields = useCustomerFields(session, open && row ? row.id : null);
+  const fields = useCustomerFields(session, open && row ? row.id : null, locale);
   const orders = useCustomerOrders(session, open && row ? row.id : null, t);
   const [addressVersion, setAddressVersion] = useState(0);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -166,7 +168,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
           : orders.orders && <Text testID="customer-sheet-orders-empty" className="px-3 text-sm text-muted-foreground">{t('vendurepos.customer_sheet.no_orders')}</Text>}
         renderItem={(order: OrderHistoryRow) => <Pressable testID={`customer-sheet-order-${order.id}`} accessibilityRole="button"
           accessibilityLabel={t('vendurepos.customer_sheet.order', { reference: order.reference })} onPress={() => onOpenOrder?.(order)}><HStack space="sm" className="items-center justify-between">
-          {[order.reference, new Date(order.placedAt).toLocaleDateString(undefined, { dateStyle: 'medium' }), order.stateLabel,
+          {[order.reference, new Date(order.placedAt).toLocaleDateString(locale, { dateStyle: 'medium' }), order.stateLabel,
             formatMoney({ amount: order.totalMinor, currency: order.currency })].map((text, index) => <Text key={index} className="text-sm">{text}</Text>)}
         </HStack></Pressable>} />}
       {!online && <Text testID="customer-sheet-offline">{t('vendurepos.customer_edit.offline')}</Text>}

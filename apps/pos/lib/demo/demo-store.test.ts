@@ -1159,13 +1159,13 @@ it("answers CustomerAccount with each customer's Vendure User: verified, a guest
 
 it("answers CustomerCustomFieldConfig and CustomerCustomFields with each customer's read-only fields, empty values, an unknown id null, and a field gated by a permission the till lacks left out", async () => {
   const context = sessionContext(await signedIn());
-  expect(await readCustomerFields(context, 'c1')).toEqual([
+  expect(await readCustomerFields(context, 'c1', 'en-GB')).toEqual([
     { name: 'taxId', label: 'Tax ID', value: 'GB123456789' }, { name: 'wholesale', label: 'Wholesale', value: 'Yes' },
   ]);
-  expect(await readCustomerFields(context, 'c3')).toEqual([
+  expect(await readCustomerFields(context, 'c3', 'en-GB')).toEqual([
     { name: 'taxId', label: 'Tax ID', value: '—' }, { name: 'wholesale', label: 'Wholesale', value: 'No' },
   ]);
-  expect(await readCustomerFields(context, 'unknown')).toBeNull();
+  expect(await readCustomerFields(context, 'unknown', 'en-GB')).toBeNull();
 });
 
 it("the customer notes read returns the newest 100 of more than 100 notes, oldest first", async () => {
