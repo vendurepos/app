@@ -749,6 +749,7 @@ export const APP_EN = {
   'vendurepos.z_report.approved_by': 'Approved by {name}',
   'vendurepos.z_report.unsynced_one': '{count} order still syncing',
   'vendurepos.z_report.unsynced_other': '{count} orders still syncing',
+  'vendurepos.register_blind.counted': 'Cash counted {amount} · sent for review',
   'vendurepos.closure_copy.printed': 'Copy · printed {datetime}',
   'vendurepos.closure_words.over': 'over',
   'vendurepos.closure_words.short': 'short',

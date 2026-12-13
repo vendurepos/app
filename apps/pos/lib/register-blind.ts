@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { formatMoney, type SyncContext } from '@tallyui/core';
 import { channelPermissions } from './channel-permissions';
+import type { AppT } from './app-strings';
 import { sessionContext, type Session } from './session';
 
 // Front desk ruling, 2026-11-21: the variance approver counts with the figures; everyone else counts blind. The plugin now withholds them from GET /registers/:id and the register command replies for the same callers (4.3c).
@@ -19,4 +20,7 @@ export function useRegisterBlind(session: Session): boolean {
   }, [session]);
   return blind;
 }
-export function blindClosureText(countedCashMinor: number, currency: string): string { return `Cash counted ${formatMoney({ amount: countedCashMinor, currency })} · sent for review`; }
+/** The blind cashier's closure line, worded with t (9.3bt); the amount is formatted exactly as before. */
+export function blindClosureText(countedCashMinor: number, currency: string, t: AppT): string {
+  return t('vendurepos.register_blind.counted', { amount: String(formatMoney({ amount: countedCashMinor, currency })) });
+}

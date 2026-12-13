@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { formatMoney } from '@tallyui/core';
 import type { SyncContext } from '@tallyui/core';
+import { englishT } from './__fixtures__/app-t-en';
 import { blindClosureText, blindFrom, registerBlind } from './register-blind';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -50,7 +52,13 @@ it('fails closed when /info answers 500 or the fetch fails, and Admin me fails t
 });
 
 it('shows a blind cashier the cash they counted and nothing expected', () => {
-  const text = blindClosureText(11904, 'EUR');
+  const text = blindClosureText(11904, 'EUR', englishT);
   expect(text).toBe('Cash counted €119.04 · sent for review');
   expect(text).not.toMatch(/Expected|variance/i);
+});
+
+it.each([
+  [11904, 'EUR'], [0, 'EUR'], [5, 'USD'], [100000, 'GBP'], [1234, 'JPY'], [987654321, 'USD'],
+])('words the blind closure line byte-identically to before 9.3bt (%i %s)', (minor, currency) => {
+  expect(blindClosureText(minor, currency, englishT)).toBe(`Cash counted ${formatMoney({ amount: minor, currency })} · sent for review`);
 });
