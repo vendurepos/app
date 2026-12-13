@@ -100,6 +100,7 @@ const SOURCES = {
   'vendurepos.register_conflict.': './register-conflict.ts',
   'vendurepos.register_conflict_card.': './register-conflict-card.tsx',
   'vendurepos.sale_receipt.': './sale-receipt.tsx',
+  'vendurepos.till_screen.': '../app/index.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -320,4 +321,11 @@ it('the print status lines read their English', () => {
   expect(englishT('vendurepos.receipt_printer.sent_to', { name: 'Front counter' })).toBe('Sent to Front counter.');
   expect(englishT('vendurepos.receipt_printer.failed', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and on this network, then try again, or print with the dialog.");
   expect(englishT('vendurepos.receipt_printer.failed_after_close', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and on this network, then reprint it from Orders.");
+});
+
+it("the till screen's count sentences read their English form by count", () => {
+  expect(englishT('vendurepos.till_screen.closing_waiting', { count: 1 })).toBe('Closing — waiting for 1 order');
+  expect(englishT('vendurepos.till_screen.closing_waiting', { count: 2 })).toBe('Closing — waiting for 2 orders');
+  expect(englishT('vendurepos.till_screen.orders_attention', { count: 1 })).toBe('1 order needs attention');
+  expect(englishT('vendurepos.till_screen.orders_attention', { count: 3 })).toBe('3 orders need attention');
 });
