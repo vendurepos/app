@@ -5,7 +5,7 @@ import { SignInError } from '@tallyui/core';
 import { APP_EN, type AppT } from './app-strings';
 import { checkBarcodeField, isFieldName } from './barcode-field';
 import { logout } from './logout';
-import { merchantTextError } from './merchant-text';
+import { MERCHANT_TEXT_MAX, merchantTextProblem } from './merchant-text';
 import { DEVICE_KEY_FALLBACK_NAME, sessionContext, type Session } from './session';
 import { parseStoreEpoch } from './store-epoch';
 import { normalizeStoreUrl } from './store-url';
@@ -79,7 +79,9 @@ export async function signIn(
 function signInFields(values: Record<string, string | undefined>, t: AppT) {
   const channelToken = values.channel_token?.trim() || undefined;
   const barcodeField = values.barcode_field?.trim() || undefined;
-  const error = (barcodeField ? merchantTextError('Barcode field', barcodeField) : null) ||
+  const problem = barcodeField ? merchantTextProblem(barcodeField) : null;
+  const error = (problem === 'too_long' ? t('vendurepos.sign_in_error.barcode_field_too_long', { max: MERCHANT_TEXT_MAX })
+    : problem === 'nul' ? t('vendurepos.sign_in_error.barcode_field_nul') : null) ||
     (barcodeField && !isFieldName(barcodeField) ? t('vendurepos.sign_in_error.barcode_field_name') : null);
   return { channelToken, barcodeField, error };
 }

@@ -18,6 +18,8 @@ export const APP_EN = {
   'vendurepos.sign_in_error.barcode_field_missing': `This store's product variants have no custom field named "{field}".`,
   'vendurepos.sign_in_error.barcode_field_type': 'The custom field "{field}" is not a single text field, so it cannot hold barcodes.',
   'vendurepos.sign_in_error.barcode_field_check': 'Could not check the barcode field: {reason}',
+  'vendurepos.sign_in_error.barcode_field_too_long': 'Barcode field is too long: use at most {max} characters.',
+  'vendurepos.sign_in_error.barcode_field_nul': 'Barcode field contains a NUL character; remove it.',
   'vendurepos.sign_in_error.store_read': 'Could not read the store settings: {reason}',
   'vendurepos.sign_in_error.store_read_channel': 'Could not read the store settings: {reason} Check the channel token.',
   'vendurepos.sign_in_error.device_key_missing': 'Enter the device key.',
