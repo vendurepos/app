@@ -335,7 +335,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     }
   }
 
-  const signOutLocked = signOutLockReason({ saving, savesInFlight: outbox.savesInFlight, closing: register.closing, holdsPayment: heldPayment });
+  const signOutLocked = signOutLockReason({ saving, savesInFlight: outbox.savesInFlight, closing: register.closing, holdsPayment: heldPayment }, t);
 
   // The sale would be lost after the press with whatever it took meanwhile, so it goes at once (#508).
   if (pending) return <SigningOut />;

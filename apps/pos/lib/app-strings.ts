@@ -899,6 +899,14 @@ export const APP_EN = {
   'vendurepos.notices.item_register': 'the register',
   'vendurepos.notices.list_comma': '{first}, {next}',
   'vendurepos.notices.list_pair': '{first} and {last}',
+  'vendurepos.sign_in_again.session_ended': 'Your session on the store ended. Enter your password to keep selling; the cart stays.',
+  'vendurepos.sign_in_again.device_key_refused': "This till's device key was refused. Paste a new device key to keep selling; the cart stays.",
+  'vendurepos.sign_in_again.device_key': 'Device key',
+  'vendurepos.sign_in_again.password': 'Password',
+  'vendurepos.sign_in_again.submit': 'Sign in again',
+  'vendurepos.sign_out_lock.closing': 'Sign out waits for the register to finish closing.',
+  'vendurepos.sign_out_lock.saving': 'Sign out waits until the sale is saved.',
+  'vendurepos.sign_out_lock.holds_payment': 'Take the rest of the payment or cancel it before signing out.',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

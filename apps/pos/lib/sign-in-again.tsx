@@ -37,16 +37,16 @@ export function SignInAgain({ session, onSignedIn, accessRefused }: { session: S
 
   return (
     <VStack space="sm">
-      <Text>{accessRefused ? t('vendurepos.sign_in_error.access_refused') : deviceKey ? "This till's device key was refused. Paste a new device key to keep selling; the cart stays."
-        : 'Your session on the store ended. Enter your password to keep selling; the cart stays.'}</Text>
+      <Text>{accessRefused ? t('vendurepos.sign_in_error.access_refused') : deviceKey ? t('vendurepos.sign_in_again.device_key_refused')
+        : t('vendurepos.sign_in_again.session_ended')}</Text>
       <Input>
-        <InputField testID={deviceKey ? 'sign-in-again-api-key' : 'sign-in-again-password'} accessibilityLabel={deviceKey ? 'Device key' : 'Password'} secureTextEntry
+        <InputField testID={deviceKey ? 'sign-in-again-api-key' : 'sign-in-again-password'} accessibilityLabel={deviceKey ? t('vendurepos.sign_in_again.device_key') : t('vendurepos.sign_in_again.password')} secureTextEntry
           {...(deviceKey ? { autoCapitalize: 'none' as const, autoCorrect: false } : {})}
           value={secret} onChangeText={setSecret} />
       </Input>
       {error ? <Text testID="sign-in-again-error" accessibilityRole="alert" className="text-destructive">{error}</Text> : null}
       <Button testID="sign-in-again-submit" disabled={pending || !secret} onPress={() => void submit()}>
-        <Text>Sign in again</Text>
+        <Text>{t('vendurepos.sign_in_again.submit')}</Text>
       </Button>
     </VStack>
   );
