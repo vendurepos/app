@@ -884,6 +884,21 @@ export const APP_EN = {
   'vendurepos.notifications.empty_body': 'Plugin updates and notices about VendurePOS arrive here.',
   'vendurepos.notifications.about': 'About notifications',
   'vendurepos.notifications.close': 'Close',
+  'vendurepos.notices.plugin_update_title': 'Update the VendurePOS plugin',
+  'vendurepos.notices.plugin_update_body': "This store's VendurePOS plugin is missing or older than this app needs, so {held}. Update the VendurePOS plugin on the store.",
+  'vendurepos.notices.held_sales': 'sales are held back',
+  'vendurepos.notices.held_charges': 'fee and shipping charges are held back',
+  'vendurepos.notices.held_note': 'the customer note is held back',
+  'vendurepos.notices.held_refunds': 'refunds are held back',
+  'vendurepos.notices.held_register': 'the register is held back',
+  'vendurepos.notices.held_several': '{list} are held back',
+  'vendurepos.notices.item_sales': 'sales',
+  'vendurepos.notices.item_charges': 'fee and shipping charges',
+  'vendurepos.notices.item_note': 'the customer note',
+  'vendurepos.notices.item_refunds': 'refunds',
+  'vendurepos.notices.item_register': 'the register',
+  'vendurepos.notices.list_comma': '{first}, {next}',
+  'vendurepos.notices.list_pair': '{first} and {last}',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
