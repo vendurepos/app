@@ -878,6 +878,12 @@ export const APP_EN = {
   'vendurepos.till_sales_hero.by_hour': 'By hour',
   'vendurepos.till_sales_hero.by_day': 'By day',
   'vendurepos.till_sales_hero.running_total': 'Running total',
+  'vendurepos.notifications.title': 'Notifications',
+  'vendurepos.notifications.dismiss': 'Close notifications',
+  'vendurepos.notifications.empty_title': 'No notifications',
+  'vendurepos.notifications.empty_body': 'Plugin updates and notices about VendurePOS arrive here.',
+  'vendurepos.notifications.about': 'About notifications',
+  'vendurepos.notifications.close': 'Close',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

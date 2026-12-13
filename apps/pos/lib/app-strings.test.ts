@@ -92,6 +92,7 @@ const SOURCES = {
   'vendurepos.till_frame.': './till-frame.tsx',
   'vendurepos.till_nav.': './till-nav.ts',
   'vendurepos.till_sales_hero.': './till-sales-hero.tsx',
+  'vendurepos.notifications.': './notifications-sheet.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
