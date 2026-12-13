@@ -7,10 +7,12 @@ import { DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_STORE_NAME, DEMO_STORE_ORIGI
 import { DEMO_MODE } from '../lib/demo/mode';
 import { useSession } from '../lib/session-context';
 import { useSignIn } from '../lib/use-sign-in';
+import { useAppT } from '../lib/use-app-t';
 
 export default function DemoScreen() {
   const { session } = useSession();
   const { pending, error, submit } = useSignIn();
+  const t = useAppT();
   // Record the card once on mount, before sign-in can change the session.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (DEMO_MODE && !session) trackDemoEvent('demo_opened'); }, []);
@@ -19,24 +21,24 @@ export default function DemoScreen() {
 
   return (
     <VStack className="flex-1 items-center justify-center bg-background p-6">
-      <Stack.Screen options={{ title: 'Demo' }} />
-      <Head><title>VendurePOS demo: try the point of sale for Vendure</title></Head>
+      <Stack.Screen options={{ title: t('vendurepos.demo.screen_title') }} />
+      <Head><title>{t('vendurepos.demo.head_title')}</title></Head>
       <Card className="w-full max-w-[420px]">
         <CardHeader>
           <CardTitle accessibilityRole="header" aria-level={2}>{DEMO_STORE_NAME}</CardTitle>
         </CardHeader>
         <CardContent>
           <VStack space="lg">
-            <Text>A public demo store. Everything stays in this browser.</Text>
+            <Text>{t('vendurepos.demo.intro')}</Text>
             <VStack testID="demo-try" space="sm">
-              <Text className="font-semibold">What to try</Text>
-              <Text className="text-sm">• Sell the mug for cash, then find the order under Orders.</Text>
-              <Text className="text-sm">{"• Change a line's price from the cart."}</Text>
-              <Text className="text-sm">• Park a sale, sell another, then resume the parked one.</Text>
-              <Text className="text-sm">• Split a payment: Split, then part cash and part card.</Text>
-              <Text className="text-sm">• Add a customer to a sale; they print on the receipt.</Text>
-              <Text className="text-sm">• Open the Register, count the drawer and close the day.</Text>
-              <Text className="text-sm text-muted-foreground" testID="demo-try-device-key">On your own store, each till can sign in with a device key instead of a password; the quick start shows how.</Text>
+              <Text className="font-semibold">{t('vendurepos.demo.what_to_try')}</Text>
+              <Text className="text-sm">• {t('vendurepos.demo.try_sell')}</Text>
+              <Text className="text-sm">• {t('vendurepos.demo.try_price')}</Text>
+              <Text className="text-sm">• {t('vendurepos.demo.try_park')}</Text>
+              <Text className="text-sm">• {t('vendurepos.demo.try_split')}</Text>
+              <Text className="text-sm">• {t('vendurepos.demo.try_customer')}</Text>
+              <Text className="text-sm">• {t('vendurepos.demo.try_register')}</Text>
+              <Text className="text-sm text-muted-foreground" testID="demo-try-device-key">{t('vendurepos.demo.device_key')}</Text>
             </VStack>
             {error && (
               <Text testID="demo-error" accessibilityRole="alert" className="text-destructive">{error}</Text>
@@ -46,16 +48,16 @@ export default function DemoScreen() {
             }).then((signedIn) => {
               if (signedIn) trackDemoEvent('demo_signed_in');
             })}>
-              <Text>{pending ? 'Entering…' : 'Enter the demo'}</Text>
+              <Text>{pending ? t('vendurepos.demo.entering') : t('vendurepos.demo.enter')}</Text>
             </Button>
             <VStack testID="demo-credentials" space="sm">
-              <Text selectable className="text-sm text-muted-foreground">Store URL {DEMO_STORE_ORIGIN}</Text>
-              <Text selectable className="text-sm text-muted-foreground">Email {DEMO_CREDENTIALS.email}</Text>
-              <Text selectable className="text-sm text-muted-foreground">Password {DEMO_CREDENTIALS.password}</Text>
+              <Text selectable className="text-sm text-muted-foreground">{t('vendurepos.demo.store_url', { url: DEMO_STORE_ORIGIN })}</Text>
+              <Text selectable className="text-sm text-muted-foreground">{t('vendurepos.demo.email', { email: DEMO_CREDENTIALS.email })}</Text>
+              <Text selectable className="text-sm text-muted-foreground">{t('vendurepos.demo.password', { password: DEMO_CREDENTIALS.password })}</Text>
             </VStack>
             <HStack space="md">
               <Link href="https://vendurepos.com" target="_blank" rel="noopener" testID="demo-link-site" className="text-sm text-primary">VendurePOS</Link>
-              <Link href="https://vendurepos.com/docs/quick-start" target="_blank" rel="noopener" testID="demo-link-quickstart" className="text-sm text-primary">Quick start for your store</Link>
+              <Link href="https://vendurepos.com/docs/quick-start" target="_blank" rel="noopener" testID="demo-link-quickstart" className="text-sm text-primary">{t('vendurepos.demo.quick_start')}</Link>
             </HStack>
           </VStack>
         </CardContent>

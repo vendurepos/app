@@ -101,6 +101,8 @@ const SOURCES = {
   'vendurepos.register_conflict_card.': './register-conflict-card.tsx',
   'vendurepos.sale_receipt.': './sale-receipt.tsx',
   'vendurepos.till_screen.': '../app/index.tsx',
+  'vendurepos.store_url.': './store-url.ts',
+  'vendurepos.demo.': '../app/demo.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {

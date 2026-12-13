@@ -1,14 +1,16 @@
+import type { AppT } from './app-strings';
+
 export type StoreUrlResult = { ok: true; url: string } | { ok: false; error: string };
 
-export function normalizeStoreUrl(input: string, pageProtocol: string | undefined = globalThis.location?.protocol): StoreUrlResult {
+export function normalizeStoreUrl(input: string, t: AppT, pageProtocol: string | undefined = globalThis.location?.protocol): StoreUrlResult {
   const value = input.trim();
-  if (!value) return { ok: false, error: 'Enter your Vendure server URL.' };
+  if (!value) return { ok: false, error: t('vendurepos.store_url.empty') };
   let parsed: URL;
   try {
     parsed = new URL(value);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error();
   } catch {
-    return { ok: false, error: 'Enter the full server URL, starting with https://.' };
+    return { ok: false, error: t('vendurepos.store_url.not_url') };
   }
 
   if (parsed.protocol === 'http:') {
@@ -19,7 +21,7 @@ export function normalizeStoreUrl(input: string, pageProtocol: string | undefine
     if (pageProtocol === 'https:' && !loopback) {
       return {
         ok: false,
-        error: 'This POS is served over https://, so the browser blocks a plain http:// store. Use https:// for the store.',
+        error: t('vendurepos.store_url.https_page'),
       };
     }
     const privateIpv4 = octets.length === 4 && octets.every((n) => n >= 0 && n <= 255) && (
@@ -32,7 +34,7 @@ export function normalizeStoreUrl(input: string, pageProtocol: string | undefine
     if (!local) {
       return {
         ok: false,
-        error: 'Use https:// for this server. Plain http:// is only allowed for local and private network addresses.',
+        error: t('vendurepos.store_url.not_local'),
       };
     }
   }
