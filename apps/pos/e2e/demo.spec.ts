@@ -5200,6 +5200,8 @@ test.describe('with a network printer', () => {
     // Opening prints nothing: the sheet opens on the template and printer today's Print receipt follows.
     await receipt.getByTestId('receipt-print').click();
     await expect(sheet).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Print receipt' })).toBeVisible();
+    await expect(page.locator('[data-testid="receipt-preview"]')).toHaveAttribute('title', 'Receipt preview');
     await expect(page.getByTestId('receipt-template-select')).toHaveText('Thermal receipt (80 mm)');
     await expect(printerSelect).toHaveText('Auto — Front counter');
     const preview = page.frameLocator('[data-testid="receipt-preview"]');

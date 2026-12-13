@@ -57,6 +57,8 @@ const SOURCES = {
   'vendurepos.search_fields.': './search-fields.ts',
   'vendurepos.card_readers.': './card-readers.ts',
   'vendurepos.receipt_templates.': './receipt-templates.ts',
+  'vendurepos.receipt_print.': './receipt-print-sheet.tsx',
+  'vendurepos.receipt_preview.': './standard-receipt-preview.tsx',
   'vendurepos.printer_profiles.': './printer-profiles.ts',
   'vendurepos.receipt_printer.': './receipt-printer.ts',
   'vendurepos.receipt_email.': ['./receipt-email.ts', './receipt-email-action.tsx', './sale-receipt.tsx'],
