@@ -800,7 +800,7 @@ function Sale({
   // v2's Split (CHECKLIST 3.1) is TenderPane's own chip: its even ways in the pane, its pay-by-item steppers in the locked cart.
   const tenderPane = (
     <ScrollView>
-      <ReaderUnknownNotice order={sale.order} drivers={drivers} />
+      <ReaderUnknownNotice order={sale.order} drivers={drivers} t={t} />
       <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} onOpenReaderSettings={onCardReaderSettings} />
     </ScrollView>
   );
