@@ -41,6 +41,7 @@ const SOURCES = {
   'vendurepos.order_receipt.': './order-receipt.tsx',
   'vendurepos.order_list.': './order-list.ts',
   'vendurepos.order_sheet.': './order-sheet.tsx',
+  'vendurepos.parked_discard.': './discard-parked.ts',
   'vendurepos.products.': './products-panel.tsx',
   'vendurepos.product_edit.': './product-edit.ts',
   'vendurepos.stock_status.': './product-rows.ts',
