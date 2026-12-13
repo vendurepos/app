@@ -10,7 +10,7 @@ import { loadOrderHistory } from '../order-history';
 import { loadOrderPage } from '../order-list';
 import { loadCustomerPage } from '../customer-list';
 import { readCustomerFields } from '../customer-fields';
-import { listCustomerNotes } from '../customer-notes';
+import { addCustomerNote, listCustomerNotes } from '../customer-notes';
 import { addressEditorValue, readCountries, readCustomerAddresses, saveCustomer } from '../customer-edit';
 import { orderDetailView } from '../order-detail';
 import { storedReceiptData } from '../stored-receipt';
@@ -25,7 +25,7 @@ import { registerBlind } from '../register-blind';
 import { fetchSalesReport } from '../sales-report';
 import { catalogueJoin } from '../till-reports';
 import { listCollectionImages } from '../collection-categories';
-import { DEMO_CATALOGUE_READONLY_KEY, DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_REPORT_FORBIDDEN_KEY, DEMO_REPORT_VERSION_KEY, DEMO_STORE_ORIGIN, DEMO_TILL_ROLE_KEY, installDemoStore } from './fetch';
+import { DEMO_CATALOGUE_READONLY_KEY, DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_CUSTOMER_NOTE_REFUSED_KEY, DEMO_REPORT_FORBIDDEN_KEY, DEMO_REPORT_VERSION_KEY, DEMO_STORE_ORIGIN, DEMO_TILL_ROLE_KEY, installDemoStore } from './fetch';
 import { demoCategoryImage, demoProductImage } from './product-images';
 import { DEMO_CUSTOMER_NOTE, DEMO_INFO, DEMO_INFO_NO_REFUND_KEY, DEMO_STORAGE_KEY, DemoStore, largestRemainder, type DemoStorage } from './store';
 
@@ -336,6 +336,14 @@ it('filters the v6 report by register and cashier, with no online figure, and an
   expect('online' in nobody ? nobody.online : undefined).toBeNull();
   storage.setItem(DEMO_REPORT_FORBIDDEN_KEY, '1');
   expect(await fetchSalesReport(session, SEED_DAYS)).toEqual({ status: 'forbidden' });
+});
+
+it('refuses a customer note only when the e2e refusal switch is set (#930)', async () => {
+  const session = await signedIn();
+  storage.setItem(DEMO_CUSTOMER_NOTE_REFUSED_KEY, '1');
+  expect(await addCustomerNote(sessionContext(session), 'c1', 'x')).toEqual({ error: 'forbidden' });
+  storage.removeItem(DEMO_CUSTOMER_NOTE_REFUSED_KEY);
+  expect(await addCustomerNote(sessionContext(session), 'c1', 'x')).toEqual({ ok: true });
 });
 
 it('answers as a v4 plugin when the e2e report-version switch is 4 (#654)', async () => {
