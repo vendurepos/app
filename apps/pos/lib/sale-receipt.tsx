@@ -71,9 +71,11 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   const emailTo = actions.email && canEmailReceipt(capabilities) && code !== null && context !== undefined ? { code, context } : null;
   const view = {
     receipt,
-    orderLine: `Order ${orderReference(posOrder)} · ${till ? `Till: ${receipt.header.cashier}` : receipt.header.cashier}`,
+    orderLine: till
+      ? t('vendurepos.sale_receipt.order_line_till', { number: orderReference(posOrder), cashier: String(receipt.header.cashier) })
+      : t('vendurepos.sale_receipt.order_line', { number: orderReference(posOrder), cashier: String(receipt.header.cashier) }),
     customer: order.customer?.name,
-    lineDiscountLabel: (i: number, j: number) => `${discountLabel(order.lineItems[i].discounts[j], receipt.currency)} off`,
+    lineDiscountLabel: (i: number, j: number) => t('vendurepos.sale_receipt.discount_off', { discount: discountLabel(order.lineItems[i].discounts[j], receipt.currency) }),
   };
   return (
     <>
@@ -83,12 +85,12 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
             {/* The print sheet (a direct printer or the browser's print dialog); native has no print path yet, so no button there. */}
             {print && actions.print ? (
               <Button testID="receipt-print" variant="secondary" disabled={busy} onPress={() => setSheetOpen(true)}>
-                <Text>Print receipt</Text>
+                <Text>{t('vendurepos.sale_receipt.print')}</Text>
               </Button>
             ) : null}
             {status?.failed && actions.print ? (
               <Button testID="receipt-print-dialog" variant="secondary" onPress={() => void printStandardReceipt(receipt)}>
-                <Text>Print with the dialog</Text>
+                <Text>{t('vendurepos.sale_receipt.print_dialog')}</Text>
               </Button>
             ) : null}
             {/* Reserve the email action's space while the sale waits to reach the store. */}
@@ -98,7 +100,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
               </View>
             ) : null}
             <Button testID="new-sale" className="flex-1" onPress={sale.newSale}>
-              <Text>New sale</Text>
+              <Text>{t('vendurepos.sale_receipt.new_sale')}</Text>
             </Button>
           </>
         )} />
@@ -129,11 +131,12 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
 
 /** The open sale as an unpaid bill (v2's Order details › Print, CHECKLIST 2.11b): read only, it changes nothing in the sale. */
 export function SaleBill({ order, store }: { order: ReturnType<typeof useSale>['order']; store: string }) {
+  const t = useAppT();
   const receipt = buildReceiptData(order, { storeName: store });
   return (
     <CurrencyProvider currencyCode={receipt.currency}>
       <ReceiptView receipt={receipt} testID="bill" bill customer={order.customer?.name}
-        lineDiscountLabel={(i, j) => `${discountLabel(order.lineItems[i].discounts[j], receipt.currency)} off`} />
+        lineDiscountLabel={(i, j) => t('vendurepos.sale_receipt.discount_off', { discount: discountLabel(order.lineItems[i].discounts[j], receipt.currency) })} />
     </CurrencyProvider>
   );
 }

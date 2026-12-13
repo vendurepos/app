@@ -99,6 +99,7 @@ const SOURCES = {
   'vendurepos.register_sync.': './register-sync.ts',
   'vendurepos.register_conflict.': './register-conflict.ts',
   'vendurepos.register_conflict_card.': './register-conflict-card.tsx',
+  'vendurepos.sale_receipt.': './sale-receipt.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {

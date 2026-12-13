@@ -922,6 +922,12 @@ export const APP_EN = {
   'vendurepos.register_conflict.open_on_since_by': 'This register is open on {till} since {since} by {by}.',
   'vendurepos.register_conflict_card.take_over': 'Take over',
   'vendurepos.register_conflict_card.choose_another': 'Choose another register',
+  'vendurepos.sale_receipt.print': 'Print receipt',
+  'vendurepos.sale_receipt.print_dialog': 'Print with the dialog',
+  'vendurepos.sale_receipt.new_sale': 'New sale',
+  'vendurepos.sale_receipt.order_line': 'Order {number} · {cashier}',
+  'vendurepos.sale_receipt.order_line_till': 'Order {number} · Till: {cashier}',
+  'vendurepos.sale_receipt.discount_off': '{discount} off',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
