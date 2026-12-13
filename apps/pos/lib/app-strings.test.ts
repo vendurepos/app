@@ -96,6 +96,9 @@ const SOURCES = {
   'vendurepos.notices.': './notices.ts',
   'vendurepos.sign_in_again.': './sign-in-again.tsx',
   'vendurepos.sign_out_lock.': './sign-out-lock.ts',
+  'vendurepos.register_sync.': './register-sync.ts',
+  'vendurepos.register_conflict.': './register-conflict.ts',
+  'vendurepos.register_conflict_card.': './register-conflict-card.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {

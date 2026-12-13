@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { canTakeOver, isClosingStatus, registerConflictText } from './register-conflict';
 
 it.each(['counting', 'closed'])('treats %s as closing', (status) => {
@@ -10,27 +11,38 @@ it.each(['open', 'conflict', 'superseded', 'abandoned', undefined])('does not tr
 });
 
 it('describes a conflict without details', () => {
-  expect(registerConflictText(undefined)).toBe('This register is open on another till.');
+  expect(registerConflictText(undefined, englishT)).toBe('This register is open on another till.');
 });
 
 it('describes a queued take-over', () => {
-  expect(registerConflictText({ sessionId: 'other', takingOver: true }))
+  expect(registerConflictText({ sessionId: 'other', takingOver: true }, englishT))
     .toBe('Taking over this register… waiting for the online store.');
 });
 
 it('describes the other till, opening time and cashier', () => {
   const openedAt = '2026-10-06T09:00:00.000Z';
-  expect(registerConflictText({ sessionId: 'other', takingOver: false, deviceName: 'Front till', openedAt, openedBy: 'sam' }))
+  expect(registerConflictText({ sessionId: 'other', takingOver: false, deviceName: 'Front till', openedAt, openedBy: 'sam' }, englishT))
     .toBe('This register is open on Front till since ' + new Date(openedAt).toLocaleString() + ' by sam.');
 });
 
+it('describes the other till and its opening time without a cashier', () => {
+  const openedAt = '2026-10-06T09:00:00.000Z';
+  expect(registerConflictText({ sessionId: 'other', takingOver: false, deviceName: 'Front till', openedAt, openedBy: undefined }, englishT))
+    .toBe('This register is open on Front till since ' + new Date(openedAt).toLocaleString() + '.');
+});
+
+it('describes the cashier without an opening time', () => {
+  expect(registerConflictText({ sessionId: 'other', takingOver: false, deviceName: undefined, openedAt: undefined, openedBy: 'sam' }, englishT))
+    .toBe('This register is open on another till by sam.');
+});
+
 it.each(['', '   '])('uses another till for a blank device name (%j)', (deviceName) => {
-  expect(registerConflictText({ sessionId: 'other', takingOver: false, deviceName, openedAt: undefined, openedBy: undefined }))
+  expect(registerConflictText({ sessionId: 'other', takingOver: false, deviceName, openedAt: undefined, openedBy: undefined }, englishT))
     .toBe('This register is open on another till.');
 });
 
 it.each([undefined, 'invalid'])('omits a missing or invalid opening time (%s) and absent cashier', (openedAt) => {
-  expect(registerConflictText({ sessionId: 'other', takingOver: false, openedAt, openedBy: undefined, deviceName: undefined }))
+  expect(registerConflictText({ sessionId: 'other', takingOver: false, openedAt, openedBy: undefined, deviceName: undefined }, englishT))
     .toBe('This register is open on another till.');
 });
 

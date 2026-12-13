@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import { watchFresh, type OutboxState, type RegisterCommand } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
+import type { AppT } from './app-strings';
 
 // holdClosuresForOrders' retry reason (lib/closure-hold.ts): the register outbox starts a stuck clock on it like on any
-// answered failure, but a held closure is waiting, not failing; the "Closing — waiting for n orders" line covers it.
+// answered failure, but a held closure is waiting, not failing; the Closing — waiting for n orders line covers it.
 const ORDERS_PENDING = 'orders_pending';
-
-const updates = (n: number) => `${n} till ${n === 1 ? 'update' : 'updates'}`;
 
 /**
  * The one line the header shows about till updates (register commands), the most pressing first; undefined while they
@@ -14,15 +13,12 @@ const updates = (n: number) => `${n} till ${n === 1 ? 'update' : 'updates'}`;
  * outbox's state never carries them, yet each halts its register's later commands (the #81 review). The words follow
  * TallyUI's SyncStatus for till updates; a 403 asks to sign in again like a 401.
  */
-export function registerSyncNotice({ authRequired, refused, stuck, pending }: OutboxState, rejected: number): string | undefined {
-  if (authRequired || refused?.status === 403) return "Till updates aren't sending: this till needs to sign in to the online store again.";
-  const them = rejected === 1 ? 'it' : 'them';
-  if (rejected) return `${updates(rejected)} ${rejected === 1 ? 'needs' : 'need'} attention · The online store refused ${them}, `
-    + `and later till updates wait behind ${them}. Ask the store owner to look at the sync log in this till's Settings.`;
-  if (refused) return `${updates(pending)} waiting to sync · The online store refused the last send. `
-    + 'This till will try again with the next till update, or when the app is reopened.';
+export function registerSyncNotice({ authRequired, refused, stuck, pending }: OutboxState, rejected: number, t: AppT): string | undefined {
+  if (authRequired || refused?.status === 403) return t('vendurepos.register_sync.sign_in');
+  if (rejected) return t('vendurepos.register_sync.rejected', { count: rejected });
+  if (refused) return t('vendurepos.register_sync.refused', { count: pending });
   if (stuck?.orders.some(({ reason }) => reason !== ORDERS_PENDING)) {
-    return "Till updates aren't reaching the online store. Keep selling: they're saved on this till and will send by themselves.";
+    return t('vendurepos.register_sync.not_reaching');
   }
 }
 

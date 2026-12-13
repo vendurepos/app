@@ -230,7 +230,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   useFlushOnDrain(outbox.state.pending, () => void registerOutbox.flush());
   const closingWaiting = useClosureWaiting(registerStore?.commands ?? null, outbox.orders);
   const rejectedRegisterCommands = useRejectedRegisterCommands(registerStore?.commands ?? null);
-  const registerNotice = registerSyncNotice(registerOutbox.state, rejectedRegisterCommands);
+  const registerNotice = registerSyncNotice(registerOutbox.state, rejectedRegisterCommands, t);
   const [boundRegisterId, setBoundRegisterId] = useState(() => mintBoundRegisterId(defaultStore()));
   // Settings › General may bind this till to another register (CHECKLIST 6.6): re-read it when the Settings panel closes.
   useEffect(() => { if (!settingsOpen) setBoundRegisterId(mintBoundRegisterId(defaultStore())); }, [settingsOpen]);
