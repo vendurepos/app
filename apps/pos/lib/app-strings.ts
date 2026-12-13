@@ -387,6 +387,7 @@ export const APP_EN = {
   'vendurepos.order_sheet.remaining': 'Remaining',
   'vendurepos.parked_discard.holds_payment': 'This parked sale holds a payment, so it can’t be discarded. Resume it to finish the sale or cancel the payment.',
   'vendurepos.parked_discard.unreadable': 'This parked sale can’t be read, so it can’t be checked for payments and can’t be discarded.',
+  'vendurepos.pay_gate.open_register': 'Open the register to take payment.',
   'vendurepos.products.col_image': 'Image',
   'vendurepos.products.col_name': 'Name',
   'vendurepos.products.col_sku': 'SKU',
