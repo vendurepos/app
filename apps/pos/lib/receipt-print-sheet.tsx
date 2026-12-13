@@ -64,7 +64,7 @@ export function ReceiptPrintSheet({ open, onOpenChange, onPrint, children }: {
   return (
     <>
     <View ref={marker} pointerEvents="none" aria-hidden dataSet={{ print: 'hide' }} style={{ position: 'absolute', width: 0, height: 0 }} />
-    <ReceiptSheet open={open} title="Print receipt" templates={templates} templateId={templateId}
+    <ReceiptSheet open={open} title={t('vendurepos.receipt_print.title')} templates={templates} templateId={templateId}
       // Close, the X, Escape or the scrim: nothing prints.
       onOpenChange={(next) => { if (!next) pending.current = null; onOpenChange(next); }}
       // v2 resets the pick when the template changes.

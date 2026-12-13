@@ -557,6 +557,8 @@ export const APP_EN = {
   'vendurepos.receipt_templates.thermal_narrow': 'Thermal receipt (58 mm)',
   'vendurepos.receipt_templates.print_dialog': 'Print dialog',
   'vendurepos.receipt_templates.auto_printer': 'Auto — {name}',
+  'vendurepos.receipt_print.title': 'Print receipt',
+  'vendurepos.receipt_preview.title': 'Receipt preview',
   'vendurepos.printer_profiles.network': 'Network',
   'vendurepos.printer_profiles.bluetooth': 'Bluetooth',
   'vendurepos.printer_profiles.usb': 'USB',
