@@ -52,6 +52,7 @@ const SOURCES = {
   'vendurepos.reports_drawer.': './reports-drawer-card.tsx',
   'vendurepos.customers.': './customers-panel.tsx',
   'vendurepos.customer_sheet.': './customer-sheet.tsx',
+  'vendurepos.customer_notes.': './customer-notes.ts',
   'vendurepos.customer_list.': './customer-list.ts',
   'vendurepos.customer_account.': './customer-account.ts',
   'vendurepos.customer_edit.': ['./customer-edit.ts', './customer-sheet.tsx', './sale-address.ts'],
