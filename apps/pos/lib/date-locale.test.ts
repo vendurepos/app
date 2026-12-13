@@ -1,10 +1,11 @@
 import { formatClosureDate, type Closure, type RegisterSession } from '@tallyui/pos';
 import { describe, expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
-import { openSessionRows, zCopyLines } from './closure-history';
+import { closureHistoryRows, openSessionRows, zCopyLines } from './closure-history';
 import { handoverSlipLines } from './handover-slip';
 import { dateLocale, deviceLocale } from './language-setting';
 import { xReportLines } from './x-report';
+import { zReportLines } from './z-report';
 
 describe('dateLocale', () => {
   it('keeps British English', () => {
@@ -19,8 +20,23 @@ describe('dateLocale', () => {
   it('uses the till language on a German device', () => {
     expect(dateLocale('en', 'de-DE')).toBe('en');
   });
-  it('matches the language case-insensitively without changing the device string', () => {
-    expect(dateLocale('en', 'EN_au')).toBe('EN_au');
+  it.each([
+    ['en_AU', 'en'],
+    ['en-u-ca-buddhist', 'en'],
+    ['en-AU-u-ca-islamic-nu-arab', 'en-AU'],
+    ['zh-Hant-TW', 'en'],
+    ['En-GB', 'En-GB'],
+    ['en-US-x-private', 'en-US'],
+  ])('uses %s as the device and returns %s', (device, expected) => {
+    expect(dateLocale('en', device)).toBe(expected);
+  });
+  it('every answer is a tag Intl accepts', () => {
+    for (const device of ['en', 'en-GB', 'en_AU', 'en-u-ca-buddhist', 'en-AU-u-nu-thai', 'de-DE', 'zh-Hant-TW', 'En-gb', '']) {
+      expect(() => new Intl.DateTimeFormat(dateLocale('en', device))).not.toThrow();
+    }
+    const at = '2026-12-14T14:05:00.000Z';
+    expect(formatClosureDate(at, { timezone: 'UTC', locale: dateLocale('en', 'en-u-ca-buddhist-nu-thai') }).datetime)
+      .toBe(formatClosureDate(at, { timezone: 'UTC', locale: 'en' }).datetime);
   });
   it('defaults to the runtime device locale', () => {
     expect(dateLocale('en')).toBe(dateLocale('en', deviceLocale()));
@@ -36,7 +52,7 @@ it('the screen and every printed document date one instant identically on one de
   const outbox = { sales: { pending: 0, rejected: 0, stuck: 0 }, tillUpdates: { pending: 0, rejected: 0, stuck: 0 } };
   const closure: Closure = {
     id: session.id, session_id: session.id, register_id: session.register_id, number: 3,
-    opened_at: session.opened_at_gmt, closed_at: '2026-09-30T17:00:00.000Z', till_expected: {}, expected: {}, counted: {}, variance: {},
+    opened_at: at, closed_at: at, business_day: '2026-01-01', till_expected: {}, expected: {}, counted: {}, variance: {},
     period_sales_total_minor: 0, period_refunds_total_minor: 0, perpetual_sales_total_minor: 0, perpetual_refunds_total_minor: 0,
     unsynced_count: 0, unsynced_total_minor: 0, software_version: '0.1.0', print_count: 0, order_ids: [], movement_ids: [], breakdowns: {},
   };
@@ -60,6 +76,14 @@ it('the screen and every printed document date one instant identically on one de
     const copy = zCopyLines(closure, context, englishT);
     expect(copy[1]).toContain(expected);
     expect(zCopyLines(closure, context, englishT)).toEqual(copy);
+
+    const z = zReportLines(closure, context, englishT);
+    expect(z[2]).toContain(expected);
+    expect(z[3]).toContain(expected);
+
+    const listed = closureHistoryRows([closure], { ownRegisterId: session.register_id, names: {}, storeKey: '',
+      currency: 'EUR', timezone: 'UTC', locale, today: '2026-01-01', blind: false, t: englishT });
+    expect(listed[0]?.closedAt).toBe(expected);
 
     const rows = openSessionRows([], rowOptions);
     expect(rows[0]?.since).toContain(expected);
