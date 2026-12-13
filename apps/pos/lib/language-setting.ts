@@ -36,7 +36,7 @@ export function deviceLocale(): string {
 const REGION_FALLBACK: Partial<Record<string, string>> = { en: 'en-150' };
 
 /**
- * Use the device base when its language matches, otherwise the till language with the device script and region.
+ * Use the device base when its language matches, otherwise the till language with the device region (a script is dropped: ICU resolves en-Hant-HK to bare en but en-HK keeps HK).
  * Without a region use the bare till language; if Intl cannot keep the region, use the language's fallback.
  * Extension subtags (-u-ca-…, -u-nu-…) are dropped, so printed documents keep the Gregorian calendar and Latin digits.
  */
@@ -48,8 +48,7 @@ export function dateLocale(language: LanguageCode, device: string = deviceLocale
   const regionPattern = /^([A-Za-z]{2}|\d{3})$/;
   const region = details.find(subtag => regionPattern.test(subtag));
   if (!region) return language;
-  const script = details.find(subtag => /^[A-Za-z]{4}$/.test(subtag));
-  const candidate = base[0]?.toLowerCase() === language.toLowerCase() ? base.join('-') : [language, script, region].filter(Boolean).join('-');
+  const candidate = base[0]?.toLowerCase() === language.toLowerCase() ? base.join('-') : `${language}-${region}`;
   const fallback = REGION_FALLBACK[language] ?? language;
   let resolved: string;
   try {

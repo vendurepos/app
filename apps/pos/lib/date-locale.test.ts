@@ -25,6 +25,8 @@ describe('dateLocale', () => {
     ['en-u-ca-buddhist', 'en'],
     ['en-AU-u-ca-islamic-nu-arab', 'en-AU'],
     ['zh-Hant-TW', 'en-150'],
+    ['zh-Hant-HK', 'en-HK'],
+    ['pa-Guru-IN', 'en-IN'],
     ['es-ES', 'en-ES'],
     ['vi-VN', 'en-150'],
     ['en-VN', 'en-150'],
