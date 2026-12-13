@@ -4,7 +4,9 @@ import {
   networkSinkFor, receiptTemplateData,
   type PrintJob, type PrinterProfile, type ReceiptData,
 } from '@tallyui/pos';
+import { useDateLocale } from './language-setting';
 import { loadPrinterProfiles, loadTemplatePrinters, printerPaper } from './printer-profiles';
+import { receiptDate } from './receipt-date';
 import { receiptPrinter } from './receipt-templates';
 import type { AppT } from './app-strings';
 
@@ -47,10 +49,11 @@ async function send(profile: PrinterProfile, job: PrintJob | (() => PrintJob), t
 }
 
 /** TallyUI's thermal receipt body for this printer's paper, as ESC/POS bytes, with the profile's options as the transport reads them. */
-export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptData): Uint8Array {
+export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptData, locale: string): Uint8Array {
   return encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES[printerPaper(profile)], receiptTemplateData(receipt, {
     // Money takes the printer's code page, so a currency symbol the page lacks prints as its ISO code (as encodeEscPos).
     escposCodePage: profile.codePage ?? 'cp437',
+    formatDate: (iso) => receiptDate(iso, locale),
   }), {
     columns: profile.columns ?? 42, codePage: profile.codePage, cut: profile.autoCut ?? true,
     openDrawer: profile.autoOpenDrawer ?? false, drawerConnector: profile.drawerConnector ?? 'pin2',
@@ -58,8 +61,8 @@ export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptDat
 }
 
 /** Prints `receipt` on `profile` through its queue; null once it printed, else the cashier's failure line. */
-export async function printReceiptTo(profile: PrinterProfile, receipt: ReceiptData, t: AppT): Promise<string | null> {
-  return send(profile, () => ({ id: mintUuid(), kind: 'receipt', bytes: thermalReceiptBytes(profile, receipt) }), t);
+export async function printReceiptTo(profile: PrinterProfile, receipt: ReceiptData, t: AppT, locale: string): Promise<string | null> {
+  return send(profile, () => ({ id: mintUuid(), kind: 'receipt', bytes: thermalReceiptBytes(profile, receipt, locale) }), t);
 }
 
 /** Prints a short test page (title, printer name, paper width), fed and cut; null or the failure line, as printReceiptTo. */
@@ -76,6 +79,7 @@ export async function printTestTo(profile: PrinterProfile, t: AppT): Promise<str
  * no printer, or while a job runs, is ignored.
  */
 export function useReceiptPrinter(t: AppT) {
+  const locale = useDateLocale();
   const [printer] = useState(() => directPrinter(loadPrinterProfiles(), loadTemplatePrinters()));
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ text: string; failed: boolean } | null>(null);
@@ -85,11 +89,11 @@ export function useReceiptPrinter(t: AppT) {
     if (to === null || running.current) return null;
     running.current = true;
     setBusy(true);
-    const failure = await printReceiptTo(to, receipt, t);
+    const failure = await printReceiptTo(to, receipt, t, locale);
     running.current = false;
     setBusy(false);
     setStatus({ text: failure ?? printedOn(to.name, t), failed: failure !== null });
     return failure;
-  }, [printer, t]);
+  }, [printer, t, locale]);
   return { printer, busy, status, print };
 }

@@ -4,6 +4,8 @@ import type { PaymentMethodDescriptor } from '@tallyui/core';
 import { standardReceiptHtml } from './standard-receipt';
 import { storedReceiptData } from './stored-receipt';
 
+const LOCALE = 'en-GB';
+
 // standard-receipt.ts loads @tallyui/components, which loads react-native: the same hooks as standard-receipt.test.ts.
 const hooks = await vi.hoisted(async () => {
   const { createRequire, registerHooks } = await import('node:module');
@@ -207,7 +209,7 @@ describe('storedReceiptData', () => {
 
   it("G2: a stored non-till order's paper prints a listed method's title and an unlisted id humanised, never the raw code", () => {
     const html = standardReceiptHtml(storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904,
-      payments: [payment(1404, { method: 'online-card', metadata: {} }), payment(500, { metadata: {} })] }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: methods }));
+      payments: [payment(1404, { method: 'online-card', metadata: {} }), payment(500, { metadata: {} })] }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: methods }), LOCALE);
     expect(html).toContain('>Mollie card<');
     expect(html).not.toContain('Online card');
     expect(html).toContain('>Tally pos<');
@@ -219,7 +221,7 @@ describe('storedReceiptData', () => {
     const tallyPayments = JSON.stringify([{ method: 'cash', amountMinor: 404 }, { method: 'online-card', amountMinor: 1500 }]);
     const receipt = storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: methods });
     expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 404 }, { method: 'online-card', amountMinor: 1500, methodTitle: 'Mollie card' }]);
-    const html = standardReceiptHtml(receipt);
+    const html = standardReceiptHtml(receipt, LOCALE);
     expect(html).toContain('>Cash<');
     expect(html).not.toContain('Till cash');
   });
@@ -230,7 +232,7 @@ describe('storedReceiptData', () => {
     const receipt = storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: voucherMethods });
     expect(receipt.payments).toHaveLength(1);
     expect(receipt.payments[0]).not.toHaveProperty('methodTitle');
-    const html = standardReceiptHtml(receipt);
+    const html = standardReceiptHtml(receipt, LOCALE);
     expect(html).toContain('>Card terminal<');
     expect(html).not.toContain('Gift voucher');
   });

@@ -11,6 +11,7 @@ import { autoPrintDue, receiptActions, useReceiptHold } from './receipt-hold';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { printFailedAfterClose, useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
+import { useDateLocale } from './language-setting';
 import { liveReceiptCashierKind, liveReceiptOrderNumber, printStandardReceipt } from './standard-receipt';
 import { StandardReceiptPreview } from './standard-receipt-preview';
 import { useAppT } from './use-app-t';
@@ -30,6 +31,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   orders?: RxCollection<PosOrder> | null; capabilities?: ServerCapabilities; context?: SyncContext;
 }) {
   const t = useAppT();
+  const locale = useDateLocale();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -55,9 +57,9 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   // A direct printer takes the receipt (resolving to its failure line, or null); without one, the browser's print dialog does.
   const print = useMemo(() => {
     if (Platform.OS !== 'web' || receipt === null) return undefined;
-    if (printer === null) return () => printStandardReceipt(receipt).then(() => null);
+    if (printer === null) return () => printStandardReceipt(receipt, locale).then(() => null);
     return () => printDirect(receipt);
-  }, [receipt, printer, printDirect]);
+  }, [receipt, printer, printDirect, locale]);
   useEffect(() => {
     if (!autoPrintDue(receiptOrderId, printedFor.current, hold)) return;
     printedFor.current = receiptOrderId;
@@ -89,7 +91,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
               </Button>
             ) : null}
             {status?.failed && actions.print ? (
-              <Button testID="receipt-print-dialog" variant="secondary" onPress={() => void printStandardReceipt(receipt)}>
+              <Button testID="receipt-print-dialog" variant="secondary" onPress={() => void printStandardReceipt(receipt, locale)}>
                 <Text>{t('vendurepos.sale_receipt.print_dialog')}</Text>
               </Button>
             ) : null}
@@ -120,7 +122,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
       ) : null}
       <ReceiptPrintSheet open={sheetOpen && actions.print} onOpenChange={setSheetOpen} onPrint={(target) => {
         if (!actions.print) return;
-        if (target === null) void printStandardReceipt(receipt);
+        if (target === null) void printStandardReceipt(receipt, locale);
         else void printDirect(receipt, target).then((failure) => afterPrint(failure, target.name));
       }}>
         <StandardReceiptPreview receipt={receipt} testID="receipt-preview" />

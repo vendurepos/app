@@ -4,6 +4,8 @@ import { Button, Text, VStack } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { PaymentMethodDescriptor, ServerCapabilities, SyncContext } from '@tallyui/core';
 import { CurrencyProvider } from '@tallyui/pos';
+import { useDateLocale } from './language-setting';
+import { receiptDate } from './receipt-date';
 import { canEmailReceipt } from './receipt-email';
 import { EmailReceiptAction, ReceiptEmailPanel, receiptEmailDefault, useReceiptEmailToggle } from './receipt-email-action';
 import { storedOrderNotPaid } from './receipt-hold';
@@ -25,6 +27,7 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
   capabilities?: ServerCapabilities; context?: SyncContext; paymentMethods?: readonly PaymentMethodDescriptor[];
 }): JSX.Element {
   const t = useAppT();
+  const locale = useDateLocale();
   const receipt = storedReceiptData(order, { storeName: store, pricesIncludeTax, paymentMethods });
   const direct = useReceiptPrinter(t);
   const email = useReceiptEmailToggle();
@@ -34,7 +37,7 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
   const [sheetOpen, setSheetOpen] = useState(false);
   const view = {
     receipt,
-    orderLine: t('vendurepos.order_receipt.order_line', { number: receipt.header.orderNumber, date: new Date(receipt.header.date).toLocaleString() }),
+    orderLine: t('vendurepos.order_receipt.order_line', { number: receipt.header.orderNumber, date: receiptDate(receipt.header.date, locale) }),
     customer: receipt.header.customer,
     lineDiscountLabel: (i: number, j: number) => receipt.lineItems[i].displayDiscounts[j].label,
   };
@@ -51,7 +54,7 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
               </Button>
             ) : null}
             {direct.status?.failed && !notPaid ? (
-              <Button testID="order-receipt-print-dialog" variant="secondary" onPress={() => void printStandardReceipt(receipt)}>
+              <Button testID="order-receipt-print-dialog" variant="secondary" onPress={() => void printStandardReceipt(receipt, locale)}>
                 <Text>{t('vendurepos.order_receipt.print_dialog')}</Text>
               </Button>
             ) : null}
@@ -77,7 +80,7 @@ export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilit
       ) : null}
       <ReceiptPrintSheet open={sheetOpen && !notPaid} onOpenChange={setSheetOpen} onPrint={(target) => {
         if (notPaid) return;
-        if (target === null) void printStandardReceipt(receipt); else void direct.print(receipt, target);
+        if (target === null) void printStandardReceipt(receipt, locale); else void direct.print(receipt, target);
       }}>
         <StandardReceiptPreview receipt={receipt} testID="order-receipt-preview" />
       </ReceiptPrintSheet>

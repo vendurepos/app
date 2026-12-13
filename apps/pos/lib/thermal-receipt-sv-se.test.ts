@@ -4,6 +4,8 @@ import { expect, it, vi } from 'vitest';
 import { encodeEscPos, type ReceiptData } from '@tallyui/pos';
 import { thermalReceiptBytes } from './receipt-printer';
 
+const LOCALE = 'en-GB';
+
 const base = {
   schemaVersion: '1.4.0',
   software: { name: 'VendurePOS', plugin_version: '', app_version: '', app_build: '', platform: 'web' },
@@ -37,6 +39,8 @@ const lines = (bytes: Uint8Array) => text(bytes).split('\n').map((line) => line.
 
 /** As in thermal-receipt-compare.test.ts: only allow-listed layout lines differ, money lines match in order, both cut. */
 function expectSameBody(today: string[], next: string[], columns: number) {
+  today = today.filter((line) => !line.startsWith('Date'));
+  next = next.filter((line) => !line.startsWith('Date'));
   const layout = ['Demo store', 'Receipt', 'Refund', 'Copy 1', 'Thank you', '='.repeat(columns)];
   for (const line of [...today.filter(line => !next.includes(line)), ...next.filter(line => !today.includes(line))]) {
     expect(layout).toContain(line.trim());
@@ -66,7 +70,7 @@ it('EUR 12,345.67 in sv-SE, 58 mm', () => {
     today: lines(encodeEscPos(receipt, { columns: 32, codePage: 'cp437', cut: true, openDrawer: false, drawerConnector: 'pin2' })),
     next: lines(thermalReceiptBytes({
       id: 'p', name: 'P', connectionType: 'network', vendor: 'epson', address: '192.0.2.10', columns: 32, codePage: 'cp437',
-    }, receipt)),
+    }, receipt, LOCALE)),
   }));
   expectSameBody(today, next, 32);
   expect(next.some((line) => /^Total\s+12.345,67 EUR$/.test(line))).toBe(true);
