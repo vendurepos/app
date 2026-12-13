@@ -3728,6 +3728,8 @@ test('the count warns about a parked sale before the register closes', async ({ 
   await page.getByTestId('register-panel-close').click();
   await expect(page.getByTestId('close-warnings')).toBeVisible();
   await expect(page.getByTestId('close-warning-parkedSales')).toHaveText('1 parked sale');
+  await expect(page.getByTestId('close-warnings-title')).toHaveText('Before you close');
+  await expect(page.getByTestId('close-warnings-follow-up')).toHaveText('Go back to selling to finish them, or count and close anyway.');
   await expect(page.getByTestId('close-warning-partlyPaidSale')).toHaveCount(0);
   await expect(page.getByTestId('count-amount')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('09i-register-close-warnings-vendurepos.png') });
