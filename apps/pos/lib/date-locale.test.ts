@@ -112,7 +112,7 @@ it('open since dates another day in the device order of the till language', () =
   const opened = new Date(2026, 10, 16, 14, 38);
   const now = new Date(2026, 10, 17, 9, 0);
   const dates = new Map<string, string>();
-  for (const device of ['en-GB', 'en-US', 'de-DE']) {
+  for (const device of ['en-GB', 'en-US', 'de-DE', 'es-ES']) {
     const locale = dateLocale('en', device);
     const result = openSince(opened, now, locale);
     expect(result).toBe(`${new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(opened)} 14:38`);
@@ -121,7 +121,8 @@ it('open since dates another day in the device order of the till language', () =
   }
   expect(dates.get('en-GB')).toBe('Mon 16 Nov 14:38');
   expect(dates.get('en-US')).toBe('Mon, Nov 16 14:38');
-  expect(dates.get('de-DE')).toBe(openSince(opened, now, 'en'));
+  expect(dates.get('de-DE')).toBe('Mon, 16 Nov 14:38');
+  expect(dates.get('es-ES')).toBe('Mon, 16 Nov 14:38');
 });
 
 it('the #897 sites format dates only in the locale they are given', () => {
