@@ -1,8 +1,6 @@
 import type { SyncNotice } from '@tallyui/core';
 import { storageStartCause, type StorageStartCause } from './storage-start-failure';
 
-// A till notice (TallyUI #261): the store refused the session, so the pull stays stopped until the cashier signs in again.
-export const SESSION_ENDED_TEXT = 'Your session has ended. Sign in again to keep selling.';
 export type CatalogueRefusal = 'session_ended' | 'access_refused';
 /** The catalogue's own notices; the screen words them at render (catalogueNoticeText, 9.3av). */
 export type CatalogueNoticeCode = 'session_ended' | 'access_refused' | 'storage_stopped' | StorageStartCause;

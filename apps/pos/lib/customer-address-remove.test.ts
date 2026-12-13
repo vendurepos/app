@@ -1,8 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SyncContext } from '@tallyui/core';
-import { englishT } from './__fixtures__/app-t-en';
+import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
 import { addressEditorChange, DELETE_ADDRESS_MUTATION, readSavedAddresses, removableAddresses, removeConfirmText, removeCustomerAddress,
   SAVED_ADDRESSES_QUERY, savedAddressRole, type SavedAddress } from './customer-address-remove';
 

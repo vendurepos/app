@@ -3,8 +3,7 @@ import type { OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import { ConnectorUnauthorizedError, formatMoney } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
-import { englishT } from './__fixtures__/app-t-en';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
+import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import {
   orderCustomerName, orderHeaderMeta, orderDetailNotice, orderDetailTarget, orderDetailView, toOrderStatus,
 } from './order-detail';

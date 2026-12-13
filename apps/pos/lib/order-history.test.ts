@@ -1,10 +1,9 @@
 import { expect, it } from 'vitest';
 import { ConnectorUnauthorizedError } from '@tallyui/core';
 import type { VendureOrderSummary } from '@tallyui/connector-vendure';
-import { englishT } from './__fixtures__/app-t-en';
+import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { orderHistoryNotice, orderStateLabel, orderStateWords, toOrderHistoryRow } from './order-history';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
 
 const codes = [
   'Created', 'Draft', 'AddingItems', 'ArrangingPayment', 'PaymentAuthorized', 'PaymentSettled',

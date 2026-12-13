@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { englishT } from './__fixtures__/app-t-en';
+import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
 import {
   cashMovementsFromRead, remoteXReport, xReportOffered, type MovementRead,
 } from './remote-x-report';
