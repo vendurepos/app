@@ -126,7 +126,7 @@ it('open since dates another day in the device order of the till language', () =
 });
 
 it('the #897 sites format dates only in the locale they are given', () => {
-  const SITES = ['./open-since.ts', './till-sales-hero.tsx', './customer-fields.ts', './customer-sheet.tsx', './order-list.ts', './orders-panel.tsx', './receipt-email.ts', './register-conflict.ts', './order-detail.ts'];
+  const SITES = ['./open-since.ts', './till-sales-hero.tsx', './customer-fields.ts', './customer-sheet.tsx', './order-list.ts', './orders-panel.tsx', './receipt-email.ts', './register-conflict.ts', './order-detail.ts', './customers-panel.tsx', './sync-log-card.tsx'];
   const SITE_COMPONENTS: readonly [file: string, call: RegExp, hooks: number][] = [
     ['./reports-drawer-card.tsx', /openSince\([^\n]*, locale\)/, 1],
     ['./till-frame.tsx', /openSince\([^\n]*, locale\)/, 1],
@@ -143,6 +143,8 @@ it('the #897 sites format dates only in the locale they are given', () => {
     ['./receipt-email-action.tsx', /receiptEmailFailureText\([^\n]*, locale\)/, 1],
     ['./register-conflict-card.tsx', /registerConflictText\([^\n]*, locale\)/, 1],
     ['./order-sheet.tsx', /orderHeaderMeta\([^\n]*, locale \}\)/, 1],
+    ['./customers-panel.tsx', /new Intl\.DateTimeFormat\(locale, \{/, 1],
+    ['./sync-log-card.tsx', /toLocaleTimeString\(locale\)/, 1],
   ];
   for (const file of SITES) expect(readFileSync(resolve(__dirname, file), 'utf8')).not.toMatch(/'en-GB'|toLocale\w*String\((undefined|\))|DateTimeFormat\((undefined|\))/);
   expect(readFileSync(resolve(__dirname, './order-list.ts'), 'utf8')).not.toContain('Intl.DateTimeFormat(undefined');

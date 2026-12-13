@@ -6,6 +6,7 @@ import {
 import { DEFAULT_CUSTOMER_SORT, nextCustomerSort, useCustomerList, type CustomerRow, type CustomerSort, type CustomerSortField } from './customer-list';
 import { useCustomerAccess } from './customer-edit';
 import { CustomerSheet } from './customer-sheet';
+import { useDateLocale } from './language-setting';
 import { RefreshIcon } from './nav-icons';
 import type { Session } from './session';
 import { useAppT } from './use-app-t';
@@ -16,13 +17,14 @@ const COLUMN_CLASS = ['w-16 flex-none', undefined, undefined, 'flex-[2]', undefi
 
 export function CustomersPanel({ session, timezone, onOpenOrder }: { session: Session; timezone: string; onOpenOrder?: (row: OrderHistoryRow) => void }): JSX.Element {
   const t = useAppT();
+  const locale = useDateLocale();
   const wide = useWindowDimensions().width >= 640;
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<CustomerSort>(DEFAULT_CUSTOMER_SORT);
   const access = useCustomerAccess(session);
   const [sheet, setSheet] = useState<{ row: CustomerRow | null } | null>(null);
   const { customers, totalItems, notice, loading, loadMore, reload } = useCustomerList(session, true, search, t, sort);
-  const dateFormat = new Intl.DateTimeFormat(undefined, {
+  const dateFormat = new Intl.DateTimeFormat(locale, {
     day: 'numeric', month: 'short', year: 'numeric', timeZone: timezone === 'device' ? undefined : timezone,
   });
   return (
