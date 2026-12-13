@@ -1,4 +1,5 @@
 import { devices, expect, test, type Page, type Route } from '@playwright/test';
+import { APP_EN } from '../lib/app-strings';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { recordPrints } from './print-recorder';
@@ -343,7 +344,7 @@ test('a session revoked on the store stops the catalogue with a notice', async (
   await page.reload();
   await pull;
   // TallyUI's notice$ (#261), never a stale catalogue that looks synced.
-  await expect(page.getByText('Your session has ended. Sign in again to keep selling.', { exact: true })).toBeVisible();
+  await expect(page.getByText(APP_EN['vendurepos.catalogue_notice.session_ended'], { exact: true })).toBeVisible();
   await page.getByTestId('register-bar-cashier').click();
   await page.getByTestId('sign-out').click();
   await expect(page.getByTestId('sign-in-submit')).toBeVisible();
@@ -354,7 +355,7 @@ test('a session revoked on the store stops the catalogue with a notice', async (
   await page.getByTestId('sign-in-submit').click();
   await openAllProducts(page);
   await expect(page.getByText('Tally Fixture Mug', { exact: true }).first()).toBeVisible();
-  await expect(page.getByText('Your session has ended. Sign in again to keep selling.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText(APP_EN['vendurepos.catalogue_notice.session_ended'], { exact: true })).toHaveCount(0);
   violations.push(...await cspViolations(page));
   expect(violations).toEqual([]);
   expect(cspConsole).toEqual([]);

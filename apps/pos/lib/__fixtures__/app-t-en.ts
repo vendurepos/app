@@ -8,3 +8,6 @@ export const englishT: AppT = (key: AppStringKey | AppPluralKey, values?: Record
     ? `${key}_${new Intl.PluralRules('en').select(values.count)}` : key;
   return APP_EN[form as AppStringKey].replace(/\{(\w+)\}/g, (_, name: string) => String(values?.[name]));
 };
+
+// The session-ended notice as the catalogue words it in English (9.3bp: the old SESSION_ENDED_TEXT constant is gone).
+export const SESSION_ENDED_TEXT = APP_EN['vendurepos.catalogue_notice.session_ended'];

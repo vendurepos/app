@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest';
-import { englishT } from './__fixtures__/app-t-en';
+import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { catalogueNoticeText } from './catalogue-notice';
-import { SESSION_ENDED_TEXT, type CatalogueNoticeCode } from './catalogue-status';
+import type { CatalogueNoticeCode } from './catalogue-status';
 import { POS_ACCESS_REFUSED_TEXT } from './sign-in';
 
 const keyT = ((key: string) => 't:' + key) as AppT;

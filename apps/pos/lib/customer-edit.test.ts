@@ -1,8 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConnectorUnauthorizedError, CustomerServiceError, type SyncContext } from '@tallyui/core';
-import { englishT } from './__fixtures__/app-t-en';
+import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { SESSION_ENDED_TEXT } from './catalogue-status';
 import type { CustomerRow } from './customer-list';
 import type { updateVendureCustomer } from '@tallyui/connector-vendure';
 import { ADDRESS_FIELDS_QUERY, addressEditorAllowed, addressEditorValue, addressPatch, readAddressCustomFields,
