@@ -388,6 +388,8 @@ export const APP_EN = {
   'vendurepos.parked_discard.holds_payment': 'This parked sale holds a payment, so it can’t be discarded. Resume it to finish the sale or cancel the payment.',
   'vendurepos.parked_discard.unreadable': 'This parked sale can’t be read, so it can’t be checked for payments and can’t be discarded.',
   'vendurepos.pay_gate.open_register': 'Open the register to take payment.',
+  'vendurepos.receipt_hold.wait': 'Not paid yet: the store has not confirmed the card payment. Printing waits until it does.',
+  'vendurepos.receipt_hold.not_paid': 'Not paid: the store did not take the card payment. Check this sale in Orders before giving a receipt.',
   'vendurepos.products.col_image': 'Image',
   'vendurepos.products.col_name': 'Name',
   'vendurepos.products.col_sku': 'SKU',

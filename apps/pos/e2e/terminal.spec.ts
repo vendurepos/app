@@ -1,11 +1,14 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { RECEIPT_NOT_PAID_NOTICE, RECEIPT_WAIT_NOTICE } from '../lib/receipt-hold';
+import { APP_EN } from '../lib/app-strings';
 import { UNKNOWN_READER_ID } from '../lib/server-terminal-client';
 import { SESSION_KEY, sessionContext } from '../lib/session';
 import { checkout, expectBalanceAsEntry, takePayment } from './checkout';
 import { recordPrints } from './print-recorder';
 import { openRegister } from './register';
 import { channel, cleanup, currency, deleteGoneReader, goneLabel, intent, intents, label, live, ordersFor, present, readerId, registerGoneReader, setup, store, stripe } from './stripe';
+// The receipt-hold notices as the app catalogue words them (9.3bs).
+const RECEIPT_WAIT_NOTICE = APP_EN['vendurepos.receipt_hold.wait'];
+const RECEIPT_NOT_PAID_NOTICE = APP_EN['vendurepos.receipt_hold.not_paid'];
 
 type Command = { id: string; type: string; payload: { clientOrderId: string; totalMinor: number; payments: { method: string; methodId?: string; amountMinor: number; reference?: string }[] } };
 type Collect = { pi: string; leg: string; methodId: string };
