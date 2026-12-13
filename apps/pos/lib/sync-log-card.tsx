@@ -1,11 +1,13 @@
 import { useEffect, useState, useSyncExternalStore, type JSX } from 'react';
 import { Platform, ScrollView, Share, View } from 'react-native';
 import { Button, Card, CardContent, CardHeader, CardTitle, HStack, Text, VStack } from '@tallyui/components';
+import { useDateLocale } from './language-setting';
 import { filterLogEntries, formatLogLine, logActorName, logCopyText, logEntries, markLogSeen, subscribeLogEntries, type LogFilter } from './log-buffer';
 import { useAppT } from './use-app-t';
 
 export function SyncLogCard(): JSX.Element {
   const t = useAppT();
+  const locale = useDateLocale();
   const entries = useSyncExternalStore(subscribeLogEntries, logEntries, logEntries);
   useEffect(() => { markLogSeen(); }, [entries]);
   const [filter, setFilter] = useState<LogFilter>('all');
@@ -42,7 +44,7 @@ export function SyncLogCard(): JSX.Element {
               {shown.map((entry) => (
                 <Text key={entry.id} testID="sync-log-entry" selectable
                   className={`text-xs ${entry.level === 'error' ? 'text-destructive' : entry.level === 'warn' ? 'text-foreground' : 'text-muted-foreground'}`}>
-                  {`${new Date(entry.timestamp).toLocaleTimeString()} ${formatLogLine(entry)}${logActorName(entry) !== null ? ` · ${logActorName(entry)}` : ''}`}
+                  {`${new Date(entry.timestamp).toLocaleTimeString(locale)} ${formatLogLine(entry)}${logActorName(entry) !== null ? ` · ${logActorName(entry)}` : ''}`}
                 </Text>
               ))}
               {shown.length === 0 && <Text testID="sync-log-empty">{filter === 'all' ? t('vendurepos.settings_sync_log.empty_all') : filter === 'actions' ? t('vendurepos.settings_sync_log.empty_actions') : t('vendurepos.settings_sync_log.empty_errors')}</Text>}
