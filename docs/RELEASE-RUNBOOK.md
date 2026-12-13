@@ -78,6 +78,18 @@ is upgraded again.
   database on the 6.23.1 build, then check that the sale is listed, resumes and
   sells. Until that proof is recorded here, roll forward instead.
 
+## First native (iOS, Android) release checklist
+
+Every item has to be proven on a device build with Hermes before the first native release.
+
+- **TallyUI/tallyui#242.** This is the storage upgrade proof (see above).
+- **Date locale (#897, app#934).** `dateLocale` (`apps/pos/lib/language-setting.ts`) was verified only in Node (ICU 79.1) and in Chromium 153. Check on both iOS and Android:
+  - with an English till, a de-DE device prints `14 Dec 2026, 14:05` (en-DE);
+  - a vi-VN device falls back to en-150 and also prints `14 Dec 2026, 14:05`;
+  - a zh-Hant-HK device keeps en-HK.
+
+  If Hermes resolves en-DE to bare `en` (US order), every foreign device gets en-150. That is still day-first, but it must be recorded here.
+
 ## Vercel web app
 
 The production address is `https://app.vendurepos.com`. The alias

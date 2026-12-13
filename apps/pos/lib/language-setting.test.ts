@@ -23,7 +23,7 @@ it('report and closure dates never hard-code the en locale', () => {
   for (const file of ['./closure-history.ts', './x-report.ts', './z-report.ts', './handover-slip.ts', './print-x-report.ts', './remote-x-report.ts', ...components]) {
     expect(readFileSync(resolve(__dirname, file), 'utf8')).not.toMatch(/locale:\s*['"]en['"]/);
   }
-  for (const file of components) expect(readFileSync(resolve(__dirname, file), 'utf8')).toContain('useStoredLanguage()');
+  for (const file of components) expect(readFileSync(resolve(__dirname, file), 'utf8')).toContain('useDateLocale()');
 });
 
 it('saves and loads each language', () => {

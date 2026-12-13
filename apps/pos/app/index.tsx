@@ -88,7 +88,7 @@ import { errorDetail, orderStoreFailureMessage } from '../lib/storage-start-fail
 import { storeLabel } from '../lib/store-label';
 import { StoreHealthPanel } from '../lib/store-health-panel';
 import { attentionRows, changesWaiting, readyToSell } from '../lib/store-health';
-import { useStoredLanguage } from '../lib/language-setting';
+import { useDateLocale } from '../lib/language-setting';
 import type { AppT } from '../lib/app-strings';
 import { useAppT } from '../lib/use-app-t';
 import { syncNow } from '../lib/sync-now';
@@ -152,7 +152,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   sessionRef.current = session;
   const { width, height } = useWindowDimensions();
   const t = useAppT();
-  const locale = useStoredLanguage();
+  const locale = useDateLocale();
   const wide = width >= WIDE_MIN_WIDTH;
   const framePhone = !wide || height < FRAME_WIDE_MIN_HEIGHT;
   const catalogue = useCatalogue(session);
