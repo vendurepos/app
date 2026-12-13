@@ -15,7 +15,7 @@ export function registerLabel(register: Pick<ListedRegister, 'id' | 'lastDeviceN
   return register.lastDeviceName?.trim() || t('vendurepos.register_choice.unnamed', { id: register.id.slice(0, 8) });
 }
 
-/** The register side sheet's title (CHECKLIST 6.6c): the bound register's last device name, or undefined (RegisterPanel then reads "Register"). */
+/** The register side sheet's title (CHECKLIST 6.6c): the bound register's last device name, or undefined (RegisterPanel then shows its own default title). */
 export function registerTitle(listed: readonly Pick<ListedRegister, 'id' | 'lastDeviceName'>[], boundId: string): string | undefined {
   return listed.find((register) => register.id === boundId)?.lastDeviceName?.trim() || undefined;
 }

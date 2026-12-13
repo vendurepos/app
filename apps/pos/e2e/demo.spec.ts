@@ -4280,11 +4280,16 @@ test('the cashier sheet switches the register the till is at, and holds it while
   await page.getByTestId('register-bar-cashier').click();
   const sheet = page.getByTestId('cashier-sheet');
   await expect(sheet.getByTestId('cashier-store-name')).toBeVisible();
+  await expect(sheet.getByTestId('cashier-store-label')).toHaveText('Store');
+  await expect(sheet.getByTestId('cashier-register-label')).toHaveText('Register');
+  await expect(sheet.getByTestId('cashier-register-switch')).toHaveText('Switch');
   await expect(sheet.getByTestId('cashier-register-name')).toHaveText('This device');
   await expect(sheet.getByTestId('cashier-register-switch')).toBeEnabled();
   await expect(sheet.getByTestId('cashier-register-held')).toHaveCount(0);
   await sheet.getByTestId('cashier-register-switch').click();
   const picker = page.getByTestId('cashier-register-picker');
+  await expect(picker.getByTestId('cashier-register-picker-title')).toHaveText('Switch register');
+  await expect(picker.getByTestId('cashier-register-picker-done')).toHaveText('Done');
   await picker.getByTestId('register-choice-demo-front-counter').click();
   await expect(picker.getByTestId('register-choice-demo-front-counter')).toHaveAttribute('aria-checked', 'true');
   await picker.getByTestId('cashier-register-picker-done').click();
