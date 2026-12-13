@@ -89,6 +89,7 @@ import { storeLabel } from '../lib/store-label';
 import { StoreHealthPanel } from '../lib/store-health-panel';
 import { attentionRows, changesWaiting, readyToSell } from '../lib/store-health';
 import { useStoredLanguage } from '../lib/language-setting';
+import type { AppT } from '../lib/app-strings';
 import { useAppT } from '../lib/use-app-t';
 import { syncNow } from '../lib/sync-now';
 import { useFreshList } from '../lib/use-fresh-list';
@@ -204,7 +205,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       if (read && read.orderCreate >= MIN_ORDER_CREATE) capabilities.current = read;
     },
   });
-  const notice = outboxNotice(outbox.state);
+  const notice = outboxNotice(outbox.state, t);
   const traitContext = useMemo(() => ({ currency: session.settings.currency }), [session.settings.currency]);
   const currency = session.settings.currency;
   // The register's collections share the orders database, so they open, close and are kept with it.
@@ -370,25 +371,25 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         className="[&_[data-testid=register-bar-open-panel]]:hidden"
         syncStatus={<>
           {framePhone ? null : <Text testID="signed-in-store" numberOfLines={1} className="min-w-0 max-w-[45%] shrink text-xs text-muted-foreground">
-            Signed in to {store}
+            {t('vendurepos.till_screen.signed_in_to', { store })}
           </Text>}
           {framePhone ? null : sync}
           {sessionStatus === 'open' ? (
-            <Button testID="register-open-panel" variant="ghost" size="sm" className="px-2" accessibilityLabel="Open register panel"
+            <Button testID="register-open-panel" variant="ghost" size="sm" className="px-2" accessibilityLabel={t('vendurepos.till_screen.open_register_panel')}
               onPress={() => setRegisterOpen(true)}>
-              <Text className={register.overdue ? 'text-warning' : undefined}>Register ›</Text>
+              <Text className={register.overdue ? 'text-warning' : undefined}>{t('vendurepos.till_screen.register_button')}</Text>
             </Button>
           ) : null}
         </>} />
       {closingWaiting || outbox.state.rejected ? (
         <HStack className="flex-wrap items-center border-b border-border px-3 py-1" space="sm">
           {closingWaiting ? (
-            <Text testID="register-closing-pending" className="text-xs text-muted-foreground">Closing — waiting for {countOrders(closingWaiting)}</Text>
+            <Text testID="register-closing-pending" className="text-xs text-muted-foreground">{t('vendurepos.till_screen.closing_waiting', { count: closingWaiting })}</Text>
           ) : null}
           {outbox.state.rejected ? (
             <Button testID="orders-rejected" variant="ghost" size="sm" className="h-7 px-2" onPress={() => { setOrdersScope('till'); setSettingsOpen(false); setOrdersOpen(true); }}>
               <Text className="text-xs text-muted-foreground">
-                {countOrders(outbox.state.rejected)} {outbox.state.rejected === 1 ? 'needs' : 'need'} attention
+                {t('vendurepos.till_screen.orders_attention', { count: outbox.state.rejected })}
               </Text>
             </Button>
           ) : null}
@@ -446,7 +447,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           {outbox.state.refused && outbox.state.refused.status !== 403 && !outbox.state.authRequired ? (
             <Button testID="orders-send-again" variant="secondary" size="sm" disabled={outbox.state.sending}
               onPress={() => void outbox.flush()}>
-              <Text>Send again</Text>
+              <Text>{t('vendurepos.till_screen.send_again')}</Text>
             </Button>
           ) : null}
         </HStack>
@@ -543,12 +544,12 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           ) : saleSettings.status === 'plugin' ? (
             // Below order.create 4 a discounted sale would lose the net-discount rule: no sale until the plugin is updated.
             <Text testID="sale-settings-plugin" className="p-4 text-sm text-muted-foreground">
-              {"This store's VendurePOS plugin is missing or out of date. Install or update it, then this till continues."}
+              {t('vendurepos.till_screen.plugin_missing')}
             </Text>
           ) : saleSettings.status === 'retrying' ? (
             // No sale on guessed settings: the cart waits until both reads succeed.
-            <Text testID="sale-settings-retrying" className="p-4 text-sm text-muted-foreground">{"Can't reach the store's settings yet. Retrying…"}</Text>
-          ) : <Text className="p-4 text-sm text-muted-foreground">Loading store settings…</Text>}
+            <Text testID="sale-settings-retrying" className="p-4 text-sm text-muted-foreground">{t('vendurepos.till_screen.settings_retrying')}</Text>
+          ) : <Text className="p-4 text-sm text-muted-foreground">{t('vendurepos.till_screen.settings_loading')}</Text>}
         </ConnectorProvider>
       </View>
       {/* Dialogs, drawn through the root PortalHost. */}
@@ -580,34 +581,32 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
 }
 
 function SigningOut() {
+  const t = useAppT();
   return (
     <VStack className="flex-1 items-center justify-center bg-background p-6">
-      <Text testID="signing-out" role="status">Signing out…</Text>
+      <Text testID="signing-out" role="status">{t('vendurepos.till_screen.signing_out')}</Text>
     </VStack>
   );
 }
 
 function StorageFailure({ message, detail }: { message: string; detail: string }) {
+  const t = useAppT();
   return (
     <VStack className="flex-1 items-center justify-center bg-background p-6" space="md">
       <Text testID="storage-failure" accessibilityRole="alert">{message}</Text>
       {Platform.OS === 'web' ? (
-        <Button testID="storage-failure-reload" onPress={() => window.location.reload()}><Text>Reload</Text></Button>
+        <Button testID="storage-failure-reload" onPress={() => window.location.reload()}><Text>{t('vendurepos.till_screen.reload')}</Text></Button>
       ) : null}
       <Text testID="storage-failure-detail" selectable className="text-sm text-muted-foreground">{detail}</Text>
     </VStack>
   );
 }
 
-function countOrders(count: number): string {
-  return `${count} ${count === 1 ? 'order' : 'orders'}`;
-}
-
 /** The one outbox notice the header shows, the most pressing first; undefined when there is none. */
-function outboxNotice({ authRequired, refused }: OutboxState): string | undefined {
-  if (authRequired) return 'The store refused this sign-in. Sign in again below; orders are kept.';
-  if (refused?.status === 403) return 'The store refused this account. Sign in again below; orders are kept.';
-  if (refused) return `The store refused the orders (${refused.reason}). They are kept; send them again once the store is fixed.`;
+function outboxNotice({ authRequired, refused }: OutboxState, t: AppT): string | undefined {
+  if (authRequired) return t('vendurepos.till_screen.sign_in_refused');
+  if (refused?.status === 403) return t('vendurepos.till_screen.account_refused');
+  if (refused) return t('vendurepos.till_screen.orders_refused', { reason: refused.reason });
 }
 
 function Sale({
@@ -682,7 +681,7 @@ function Sale({
   });
   usePublishLiveSale(liveSale, sale);
   // The store name only: a display never shows the cashier or the register (Front desk ruling 4, 2026-11-18).
-  useSaleDisplay(customerDisplay, { order: sale.order, stage: sale.stage }, { receipt: { storeName: storeLabel(session), paymentMethods: tenderMethods }, methodTitle, declinedMessage: 'Payment declined' });
+  useSaleDisplay(customerDisplay, { order: sale.order, stage: sale.stage }, { receipt: { storeName: storeLabel(session), paymentMethods: tenderMethods }, methodTitle, declinedMessage: t('vendurepos.till_screen.payment_declined') });
   useDefaultCustomer(sale, session);
   const taxZone = useTaxZone(session);
   const prefill = useSaleAddressPrefill(sale, session, taxZone, capabilities?.orderCreate);
@@ -823,7 +822,7 @@ function Sale({
       {openOrdersPosition === 'top' ? openSaleTabs : null}
       {drafts ? (
         <Button testID="parked-open" variant="secondary" onPress={() => setParkedOpen(true)}>
-          <Text>{parked.length > 0 ? `Parked (${parked.length})` : 'Park'}</Text>
+          <Text>{parked.length > 0 ? t('vendurepos.till_screen.parked', { number: parked.length }) : t('vendurepos.till_screen.park')}</Text>
         </Button>
       ) : null}
       <SaleCustomer sale={sale} connector={connector} session={session} onSettings={() => onSettingsCard('cart')} orderCreate={capabilities?.orderCreate} taxZone={taxZone} />
@@ -879,12 +878,12 @@ function Sale({
   const catalogueHidden = (!wide && tab === 'cart') || (wide && stage.kind === 'tender');
   const [cameraHeight] = useState(() => loadCameraPanelHeight());
   const notice = scanNotice === 'finish-sale' ? (
-    <Text testID="scan-finish-sale" className="text-sm text-muted-foreground">Finish this sale before scanning the next item.</Text>
+    <Text testID="scan-finish-sale" className="text-sm text-muted-foreground">{t('vendurepos.till_screen.scan_finish_sale')}</Text>
   ) : scanNotice === 'finish-closing' ? (
-    <Text testID="scan-finish-closing" className="text-sm text-muted-foreground">Finish closing the register before scanning.</Text>
+    <Text testID="scan-finish-closing" className="text-sm text-muted-foreground">{t('vendurepos.till_screen.scan_finish_closing')}</Text>
   ) : scanNotice ? (
     // The catalogue search's own wording for a code with no product.
-    <Text testID="scan-not-found" className="text-sm text-muted-foreground">{`No products match "${scanNotice.notFound}".`}</Text>
+    <Text testID="scan-not-found" className="text-sm text-muted-foreground">{t('vendurepos.till_screen.scan_not_found', { code: scanNotice.notFound })}</Text>
   ) : null;
   // v2's sale-screen shortcuts (AUDIT §21): only while the till is on screen; TallyUI's dialogs and TenderPane silence them.
   return (
@@ -893,7 +892,7 @@ function Sale({
       {wide ? null : (
         <Tabs value={tab} onValueChange={(value) => setTab(value === 'cart' ? 'cart' : 'products')}>
           <TabsList dataSet={{ print: 'hide' }} className="m-2 flex-row">
-            <TabsTrigger testID="tab-products" value="products" className="flex-1"><Text>Products</Text></TabsTrigger>
+            <TabsTrigger testID="tab-products" value="products" className="flex-1"><Text>{t('vendurepos.till_screen.tab_products')}</Text></TabsTrigger>
             <TabsTrigger testID="tab-cart" value="cart" className="flex-1">
               {highlight === 'tab' ? (
                 <View testID="tab-cart-highlight" pointerEvents="none" className="absolute inset-0 rounded-sm border border-primary bg-primary/10" />
@@ -943,13 +942,13 @@ function Sale({
           lastStockCheckAt={stockOverlayAsOf ? new Date(stockOverlayAsOf) : null}
           onSelect={add}
           cartLines={sale.order.lineItems}
-          statusText={error ?? (lastSyncedAt ? undefined : 'Syncing catalogue…')}
-          searchAccessory={<IconButton testID="product-settings-open" variant="ghost" size="sm" accessibilityLabel="Product settings" onPress={() => onSettingsCard('products')}><SlidersIcon size={18} /></IconButton>}
+          statusText={error ?? (lastSyncedAt ? undefined : t('vendurepos.till_screen.syncing_catalogue'))}
+          searchAccessory={<IconButton testID="product-settings-open" variant="ghost" size="sm" accessibilityLabel={t('vendurepos.till_screen.product_settings')} onPress={() => onSettingsCard('products')}><SlidersIcon size={18} /></IconButton>}
         />
         {/* v2's grid foot (CHECKLIST 1.8): n comes from Catalogue's onResultsChange and N is the size of the local catalogue. */}
         {products.length > 0 && shownCount !== null && (
           <View testID="catalogue-foot" className="flex-row justify-end border-t border-border px-3 py-1.5">
-            <Text testID="catalogue-count" className="text-xs text-muted-foreground">{`Showing ${shownCount} of ${products.length}`}</Text>
+            <Text testID="catalogue-count" className="text-xs text-muted-foreground">{t('vendurepos.till_screen.showing', { shown: shownCount, total: products.length })}</Text>
           </View>
         )}
       </View>
@@ -993,7 +992,7 @@ function Sale({
         ) : cart(registerReady
           // The cart stays usable with no session; only Checkout waits for the register to open (INTEGRATION.md).
           ? <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
-          : <Text className="mt-2 text-sm text-muted-foreground">Opening the register…</Text>)}
+          : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
       </View>
       {approvalSheet.dialog}
       <ParkedSales sale={sale} parked={parked}
@@ -1002,7 +1001,7 @@ function Sale({
         currency={session.settings.currency} open={parkedOpen} onOpenChange={setParkedOpen} />
       {/* A line removed meanwhile shows nothing. */}
       <AddToast name={sale.order.lineItems.find((line) => line.id === toast.lineId)?.name ?? null} />
-      <AddToast name={saleDone.lineId} title="Sale complete" testID="sale-complete-toast" />
+      <AddToast name={saleDone.lineId} title={t('vendurepos.till_screen.sale_complete')} testID="sale-complete-toast" />
       <AddToast name={printFailedToast.lineId} title={printFailedToast.lineId ?? ''} testID="print-failed-toast"
         variant="destructive" />
       {/* TallyUI #1895: the pay-back of a discarded paid sale; terminal refunds stay until closed. */}
