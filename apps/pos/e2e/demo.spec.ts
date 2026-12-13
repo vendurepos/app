@@ -6,13 +6,13 @@ import { CATALOGUE } from '../lib/demo/catalogue';
 import { DEMO_FACETS, demoBrand } from '../lib/demo/facets';
 import { DEMO_PUBLIC_NOTE, DEMO_STAFF_NOTE } from '../lib/demo/order-notes';
 import { DEMO_CUSTOMER_NOTE, DEMO_FRONT_COUNTER, DEMO_INFO_NO_METHODS_KEY, DEMO_STORAGE_KEY, DemoStore } from '../lib/demo/store';
-import { OPEN_REGISTER_TEXT } from '../lib/pay-gate';
 import { APP_EN } from '../lib/app-strings';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { recordPrints } from './print-recorder';
 import { expectClosureCash, openAllProducts, openRegister } from './register';
 import { wedgeScan } from './wedge';
+const OPEN_REGISTER_TEXT = APP_EN['vendurepos.pay_gate.open_register'];
 
 /** Settings from the rail, on one of its sections (v2's tabs, parity 9.1). */
 async function openSettings(page: Page, section: string) {

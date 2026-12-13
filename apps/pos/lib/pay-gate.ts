@@ -1,7 +1,5 @@
 import { RegisterSessionRequiredError, type useRegisterSession, type useSale } from '@tallyui/pos';
-
-// The cashier-facing refusal for a Pay with no open session (RegisterSessionRequiredError carries only a code).
-export const OPEN_REGISTER_TEXT = 'Open the register to take payment.';
+import type { AppT } from './app-strings';
 
 /**
  * Starts the tender only inside an open register session, read from storage rather than the rendered one, and pins it
@@ -9,10 +7,11 @@ export const OPEN_REGISTER_TEXT = 'Open the register to take payment.';
  * needs MIN_REGISTER, and a database still opening is refused the same way. Resolves to the refusal to show, or
  * undefined once the tender has started.
  * The pinned session's drawer is handed to pin in the same step, so the sale's register id and its session always name the same drawer (Front desk, 2026-11-20).
+ * The closed-register refusal is worded with t (9.3br; RegisterSessionRequiredError carries only a code).
  */
 export async function startTenderInSession(
   register: Pick<ReturnType<typeof useRegisterSession>, 'requireSaleSession'>,
-  sale: Pick<ReturnType<typeof useSale>, 'startTender'>, method: 'cash' | 'external',
+  sale: Pick<ReturnType<typeof useSale>, 'startTender'>, method: 'cash' | 'external', t: AppT,
   pin?: (registerId: string) => void,
 ): Promise<string | undefined> {
   try {
@@ -22,6 +21,6 @@ export async function startTenderInSession(
     if (drawer) pin?.(drawer);
     sale.startTender(method, { session: confirmed });
   } catch (refusal) {
-    return refusal instanceof RegisterSessionRequiredError ? OPEN_REGISTER_TEXT : String(refusal);
+    return refusal instanceof RegisterSessionRequiredError ? t('vendurepos.pay_gate.open_register') : String(refusal);
   }
 }

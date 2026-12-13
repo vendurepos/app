@@ -742,7 +742,7 @@ function Sale({
   const [payError, setPayError] = useState<string>();
   async function checkout() {
     await beginCheckout({ settle: prefill.settle, blocked: addressBlock, setError: setPayError, t,
-      start: () => startTenderInSession(register, sale, 'cash', (id) => setTenderDrawer((current) => current ?? id)) });
+      start: () => startTenderInSession(register, sale, 'cash', t, (id) => setTenderDrawer((current) => current ?? id)) });
   }
   const format = useCurrencyFormatter();
   // Narrow only. The cashier picks the tab: an add, a scan or a tender never switches it (but for a scan that closes a
