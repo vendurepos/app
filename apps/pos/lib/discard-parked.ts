@@ -1,9 +1,6 @@
 import type { RxCollection } from 'rxdb';
 import { holdsPayment, type HeldLeg } from './held-payment';
-
-/** Shown in ParkedSales when the discard is refused. */
-export const PARKED_HOLDS_PAYMENT = 'This parked sale holds a payment, so it can’t be discarded. Resume it to finish the sale or cancel the payment.';
-export const PARKED_UNREADABLE = 'This parked sale can’t be read, so it can’t be checked for payments and can’t be discarded.';
+import type { AppT } from './app-strings';
 
 /** The draft's payment legs, or null when its data can't be read; no `payments` is a draft with none. */
 function draftPayments(data: unknown): HeldLeg[] | null {
@@ -26,14 +23,15 @@ export function draftHoldsMoney(data: unknown): boolean {
  * Removes a parked sale, unless it holds a payment: the register's Z counts a parked sale's payment through its draft,
  * so removing the draft would take money already taken off the Z. A reopened sale's locked store legs don't stop it, as
  * in closeSale.
+ * The refusal is worded with t (9.3bq): ParkedSales shows the error's message as it is.
  */
-export async function discardParkedSale(drafts: RxCollection, id: string): Promise<void> {
+export async function discardParkedSale(drafts: RxCollection, id: string, t: AppT): Promise<void> {
   const doc = await drafts.findOne(id).exec();
   if (!doc) return;
   const payments = draftPayments(doc.get('data'));
-  if (!payments) throw new Error(PARKED_UNREADABLE);
+  if (!payments) throw new Error(t('vendurepos.parked_discard.unreadable'));
   if (holdsPayment(payments)) {
-    throw new Error(PARKED_HOLDS_PAYMENT);
+    throw new Error(t('vendurepos.parked_discard.holds_payment'));
   }
   await doc.remove();
 }

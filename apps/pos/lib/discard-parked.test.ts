@@ -1,8 +1,12 @@
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import type { RxCollection } from 'rxdb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { discardParkedSale, PARKED_HOLDS_PAYMENT, PARKED_UNREADABLE } from './discard-parked';
+import { discardParkedSale } from './discard-parked';
+import { englishT } from './__fixtures__/app-t-en';
 import { openOrderStore, orderDrafts } from './orders-db';
+
+const PARKED_HOLDS_PAYMENT = englishT('vendurepos.parked_discard.holds_payment');
+const PARKED_UNREADABLE = englishT('vendurepos.parked_discard.unreadable');
 
 // Memory storage stands in for SQLite, as in orders-db.test.ts.
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
@@ -29,12 +33,12 @@ const taken = { takenAt: '2026-11-25T10:00:00.000Z', sessionId: 'session-1' };
 
 async function expectRefused(data: string, message: string) {
   const id = await park(data);
-  await expect(discardParkedSale(drafts, id)).rejects.toThrow(message);
+  await expect(discardParkedSale(drafts, id, englishT)).rejects.toThrow(message);
   expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
 }
 async function expectDiscarded(data: string) {
   const id = await park(data);
-  await discardParkedSale(drafts, id);
+  await discardParkedSale(drafts, id, englishT);
   expect(await drafts.findOne(id).exec()).toBeNull();
 }
 
@@ -90,6 +94,11 @@ it('discards a draft with no payments field', async () => {
 
 it('resolves and removes nothing when the draft is no longer there', async () => {
   await park(snapshot([]));
-  await expect(discardParkedSale(drafts, 'gone')).resolves.toBeUndefined();
+  await expect(discardParkedSale(drafts, 'gone', englishT)).resolves.toBeUndefined();
   expect(await drafts.count().exec()).toBe(1);
+});
+
+it('words both refusals exactly as before 9.3bq', () => {
+  expect(PARKED_HOLDS_PAYMENT).toBe('This parked sale holds a payment, so it can’t be discarded. Resume it to finish the sale or cancel the payment.');
+  expect(PARKED_UNREADABLE).toBe('This parked sale can’t be read, so it can’t be checked for payments and can’t be discarded.');
 });

@@ -997,7 +997,7 @@ function Sale({
       {approvalSheet.dialog}
       <ParkedSales sale={sale} parked={parked}
         // Refused while the draft holds a payment: the Z counts a parked payment through the draft.
-        onDiscard={(id) => discardParkedSale(drafts!, id)}
+        onDiscard={(id) => discardParkedSale(drafts!, id, t)}
         currency={session.settings.currency} open={parkedOpen} onOpenChange={setParkedOpen} />
       {/* A line removed meanwhile shows nothing. */}
       <AddToast name={sale.order.lineItems.find((line) => line.id === toast.lineId)?.name ?? null} />

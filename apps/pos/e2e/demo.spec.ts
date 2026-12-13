@@ -5537,8 +5537,8 @@ test('a demo cashier parks a sale, sells another, then resumes the parked one', 
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
 });
 
-// lib/discard-parked.ts's PARKED_HOLDS_PAYMENT, copied because that module imports a value from @tallyui/pos (see DEMO_STORE_ORIGIN above).
-const PARKED_HOLDS_PAYMENT = 'This parked sale holds a payment, so it can’t be discarded. Resume it to finish the sale or cancel the payment.';
+// The parked-sale discard refusal as the app catalogue words it (9.3bq).
+const PARKED_HOLDS_PAYMENT = APP_EN['vendurepos.parked_discard.holds_payment'];
 
 type HeldInfo = { holdInfo: boolean; heldInfo: (() => void)[] };
 
