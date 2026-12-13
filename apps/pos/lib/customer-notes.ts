@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { SyncContext } from '@tallyui/core';
 import { toOrderNotes } from './order-notes';
+import type { AppT } from './app-strings';
 import { sessionContext, type Session } from './session';
 
 export const CUSTOMER_NOTES_QUERY = `query CustomerNotes($id: ID!, $options: HistoryEntryListOptions) {
@@ -11,8 +12,12 @@ export const CUSTOMER_NOTE_OPTIONS = { take: 100, sort: { createdAt: 'DESC' }, f
 export const ADD_CUSTOMER_NOTE_MUTATION = `mutation AddCustomerNote($input: AddNoteToCustomerInput!) {
   addNoteToCustomer(input: $input) { id }
 }`;
-export const CUSTOMER_NOTE_FORBIDDEN_TEXT = "This till's role can't add notes to the store's customers. Ask the store's admin to add the Update customer permission.";
-export const CUSTOMER_NOTE_FAILED_TEXT = "The store didn't save this note. Try again.";
+/** Why a note did not save: the till's role lacks the permission, or anything else. Worded at render by customerNoteErrorText (9.3by). */
+export type CustomerNoteFailure = 'forbidden' | 'failed';
+
+export function customerNoteErrorText(code: CustomerNoteFailure, t: AppT): string {
+  return code === 'forbidden' ? t('vendurepos.customer_notes.forbidden') : t('vendurepos.customer_notes.failed');
+}
 
 export type CustomerNote = { id: string; text: string };
 
@@ -31,9 +36,9 @@ export async function listCustomerNotes(context: SyncContext, customerId: string
 }
 
 /** Adds one note to the customer; never throws. A blank note is refused without a request. */
-export async function addCustomerNote(context: SyncContext, customerId: string, note: string): Promise<{ ok: true } | { error: string }> {
+export async function addCustomerNote(context: SyncContext, customerId: string, note: string): Promise<{ ok: true } | { error: CustomerNoteFailure }> {
   const trimmed = note.trim();
-  if (!trimmed) return { error: CUSTOMER_NOTE_FAILED_TEXT };
+  if (!trimmed) return { error: 'failed' };
   try {
     const response = await fetch(`${context.baseUrl}/admin-api`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...context.headers },
@@ -41,12 +46,12 @@ export async function addCustomerNote(context: SyncContext, customerId: string, 
       // Vendure shows customer notes only in the Admin API, so every one is a private staff note.
       body: JSON.stringify({ query: ADD_CUSTOMER_NOTE_MUTATION, variables: { input: { id: customerId, note: trimmed, isPublic: false } } }),
     });
-    if (response.status === 403) return { error: CUSTOMER_NOTE_FORBIDDEN_TEXT };
+    if (response.status === 403) return { error: 'forbidden' };
     const body = await response.json();
-    if (body.errors?.some((error: { extensions?: { code?: string } }) => error.extensions?.code === 'FORBIDDEN')) return { error: CUSTOMER_NOTE_FORBIDDEN_TEXT };
-    return response.ok && body.data?.addNoteToCustomer ? { ok: true } : { error: CUSTOMER_NOTE_FAILED_TEXT };
+    if (body.errors?.some((error: { extensions?: { code?: string } }) => error.extensions?.code === 'FORBIDDEN')) return { error: 'forbidden' };
+    return response.ok && body.data?.addNoteToCustomer ? { ok: true } : { error: 'failed' };
   } catch {
-    return { error: CUSTOMER_NOTE_FAILED_TEXT };
+    return { error: 'failed' };
   }
 }
 

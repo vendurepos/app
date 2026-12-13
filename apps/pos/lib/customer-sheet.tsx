@@ -8,7 +8,7 @@ import { customerGroupsText, type CustomerRow } from './customer-list';
 import { customerAccountText, useCustomerAccount } from './customer-account';
 import { useCustomerFields } from './customer-fields';
 import { addressEditorChange, removableAddresses, removeConfirmText, removeCustomerAddress, savedAddressName, savedAddressRole, useSavedAddresses } from './customer-address-remove';
-import { addCustomerNote, useCustomerNotes } from './customer-notes';
+import { addCustomerNote, customerNoteErrorText, useCustomerNotes } from './customer-notes';
 import { useCustomerOrders } from './customer-orders';
 import { noteLabel } from './order-notes';
 import { sessionContext, type Session } from './session';
@@ -74,7 +74,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
     try {
       const result = await addCustomerNote(sessionContext(session), row.id, note);
       if (request !== noteCounter.current) return;
-      if ('ok' in result) { setNote(''); reload(); } else setNoteError(result.error);
+      if ('ok' in result) { setNote(''); reload(); } else setNoteError(customerNoteErrorText(result.error, t));
     } finally { if (request === noteCounter.current) setAdding(false); }
   };
   const remove = async () => {

@@ -1,9 +1,10 @@
 import type { SyncContext } from '@tallyui/core';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  ADD_CUSTOMER_NOTE_MUTATION, addCustomerNote, CUSTOMER_NOTE_FAILED_TEXT, CUSTOMER_NOTE_FORBIDDEN_TEXT, CUSTOMER_NOTE_OPTIONS,
+  ADD_CUSTOMER_NOTE_MUTATION, addCustomerNote, customerNoteErrorText, CUSTOMER_NOTE_OPTIONS,
   CUSTOMER_NOTES_QUERY, listCustomerNotes,
 } from './customer-notes';
+import { englishT } from './__fixtures__/app-t-en';
 
 const context: SyncContext = {
   connectorId: 'vendure', baseUrl: 'https://shop.example.com',
@@ -50,20 +51,25 @@ it('addCustomerNote POSTs the trimmed note as a private note on that customer an
 it('addCustomerNote refuses a blank note without a request', async () => {
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
-  expect(await addCustomerNote(context, 'c1', ' \n ')).toEqual({ error: CUSTOMER_NOTE_FAILED_TEXT });
+  expect(await addCustomerNote(context, 'c1', ' \n ')).toEqual({ error: 'failed' });
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('addCustomerNote maps FORBIDDEN and HTTP 403 to the permission text, and anything else to the failed text', async () => {
+it('addCustomerNote maps FORBIDDEN and HTTP 403 to forbidden, and anything else to failed', async () => {
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(Response.json({ errors: [{ message: 'You are not currently authorized', extensions: { code: 'FORBIDDEN' } }], data: null }))
     .mockResolvedValueOnce(Response.json({}, { status: 403 }))
     .mockResolvedValueOnce(Response.json({ errors: [{ message: 'No Customer with the id "9"', extensions: { code: 'ENTITY_NOT_FOUND' } }], data: null }))
     .mockResolvedValueOnce(new Response('Internal Server Error', { status: 500 }))
     .mockRejectedValueOnce(new TypeError('Failed to fetch')));
-  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: CUSTOMER_NOTE_FORBIDDEN_TEXT });
-  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: CUSTOMER_NOTE_FORBIDDEN_TEXT });
-  expect(await addCustomerNote(context, '9', 'Oat milk')).toEqual({ error: CUSTOMER_NOTE_FAILED_TEXT });
-  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: CUSTOMER_NOTE_FAILED_TEXT });
-  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: CUSTOMER_NOTE_FAILED_TEXT });
+  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: 'forbidden' });
+  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: 'forbidden' });
+  expect(await addCustomerNote(context, '9', 'Oat milk')).toEqual({ error: 'failed' });
+  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: 'failed' });
+  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: 'failed' });
+});
+
+it('customerNoteErrorText words each code in the same English as before', () => {
+  expect(customerNoteErrorText('forbidden', englishT)).toBe("This till's role can't add notes to the store's customers. Ask the store's admin to add the Update customer permission.");
+  expect(customerNoteErrorText('failed', englishT)).toBe("The store didn't save this note. Try again.");
 });
