@@ -41,7 +41,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   // The outbox keys the stored order by the PosOrder's own id; the sale order's id is only its `saleId`.
   const code = useStoredOrderCode(orders ?? null, stage.kind === 'receipt' ? stage.posOrder.id : null);
   const hold = useReceiptHold(orders ?? null, stage.kind === 'receipt' ? stage.order : null, stage.kind === 'receipt' ? stage.posOrder.id : null);
-  const actions = receiptActions(hold);
+  const actions = receiptActions(hold, t);
   const email = useReceiptEmailToggle();
   const receipt = useMemo(() => stage.kind === 'receipt'
     ? buildReceiptData(stage.order, { storeName: store, cashier, cashierKind: liveReceiptCashierKind(till), register: registerId, paymentMethods, orderNumber: liveReceiptOrderNumber(code, stage.posOrder) }, stage.posOrder)

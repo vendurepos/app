@@ -7,12 +7,13 @@ import type { RxCollection } from 'rxdb';
 import { BehaviorSubject } from 'rxjs';
 import { afterEach, expect, it } from 'vitest';
 import { autoPrintDue, receiptActions, receiptSkipDue, receiptSkippable, storedOrderNotPaid, useReceiptHold } from './receipt-hold';
+import { englishT } from './__fixtures__/app-t-en';
 
 it('a1 offers receipt actions and auto-prints only when due', () => {
-  expect(receiptActions('print')).toEqual({ print: true, email: true, notice: null, noticePrints: false });
-  expect(receiptActions('wait')).toEqual({ print: false, email: false, noticePrints: true,
+  expect(receiptActions('print', englishT)).toEqual({ print: true, email: true, notice: null, noticePrints: false });
+  expect(receiptActions('wait', englishT)).toEqual({ print: false, email: false, noticePrints: true,
     notice: 'Not paid yet: the store has not confirmed the card payment. Printing waits until it does.' });
-  expect(receiptActions('not_paid')).toEqual({ print: false, email: false, noticePrints: true,
+  expect(receiptActions('not_paid', englishT)).toEqual({ print: false, email: false, noticePrints: true,
     notice: 'Not paid: the store did not take the card payment. Check this sale in Orders before giving a receipt.' });
   expect(autoPrintDue(null, null, 'print')).toBe(false);
   expect(autoPrintDue('o1', 'o1', 'print')).toBe(false);

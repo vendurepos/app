@@ -1,18 +1,16 @@
 import { useEffect, useState } from 'react';
 import { receiptHold, type PosOrder, type ReceiptHold } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
+import type { AppT } from './app-strings';
 import { toOrderStatus } from './order-detail';
 
-export const RECEIPT_WAIT_NOTICE = 'Not paid yet: the store has not confirmed the card payment. Printing waits until it does.';
-export const RECEIPT_NOT_PAID_NOTICE = 'Not paid: the store did not take the card payment. Check this sale in Orders before giving a receipt.';
-
-/** What the live receipt offers under a hold. */
+/** What the live receipt offers under a hold. The notice is worded with t (9.3bs). */
 export interface ReceiptActions { print: boolean; email: boolean; notice: string | null; noticePrints: boolean }
-export function receiptActions(hold: ReceiptHold): ReceiptActions {
+export function receiptActions(hold: ReceiptHold, t: AppT): ReceiptActions {
   switch (hold) {
     case 'print': return { print: true, email: true, notice: null, noticePrints: false };
-    case 'wait': return { print: false, email: false, notice: RECEIPT_WAIT_NOTICE, noticePrints: true };
-    case 'not_paid': return { print: false, email: false, notice: RECEIPT_NOT_PAID_NOTICE, noticePrints: true };
+    case 'wait': return { print: false, email: false, notice: t('vendurepos.receipt_hold.wait'), noticePrints: true };
+    case 'not_paid': return { print: false, email: false, notice: t('vendurepos.receipt_hold.not_paid'), noticePrints: true };
   }
 }
 
