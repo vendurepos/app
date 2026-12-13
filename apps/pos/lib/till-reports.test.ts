@@ -4,7 +4,7 @@ import type { ProductTraits } from '@tallyui/core';
 import { presetRange, type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures } from '@tallyui/pos';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { catalogueJoin, cashierNameOf, cashierSalesToday, compareLabel, hourlyGross, initialSalesFilters, reportOptions, reportStatusOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
+import { catalogueJoin, cashierNameOf, cashierSalesToday, compareLabel, dayAxisLabel, hourlyGross, initialSalesFilters, reportOptions, reportStatusOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
 
 it('names the till status options from the catalogue', () => {
   const keyT = ((key: string) => key) as AppT;
@@ -358,19 +358,31 @@ it('tillHourly returns null for thisWeek even when its range is one day', () => 
 
 it('compareLabel names yesterday, last weekday, the week before and the month before', () => {
   const selected = { ...filters, range: presetRange('today', new Date(today), timezone) };
-  expect(compareLabel(selected, englishT)).toBe('vs yesterday');
-  expect(compareLabel({ ...selected, compare: 'week' }, englishT)).toBe('vs last Monday');
-  expect(compareLabel({ ...selected, preset: 'thisWeek', range: presetRange('thisWeek', new Date(today), timezone) }, englishT)).toBe('vs the week before');
-  expect(compareLabel({ ...selected, preset: 'thisMonth', range: presetRange('thisMonth', new Date(today), timezone) }, englishT)).toBe('vs the month before');
+  expect(compareLabel(selected, englishT, 'en-GB')).toBe('vs yesterday');
+  expect(compareLabel({ ...selected, compare: 'week' }, englishT, 'en-GB')).toBe('vs last Monday');
+  expect(compareLabel({ ...selected, preset: 'thisWeek', range: presetRange('thisWeek', new Date(today), timezone) }, englishT, 'en-GB')).toBe('vs the week before');
+  expect(compareLabel({ ...selected, preset: 'thisMonth', range: presetRange('thisMonth', new Date(today), timezone) }, englishT, 'en-GB')).toBe('vs the month before');
+});
+
+it('compareLabel names the weekday in the locale it is given', () => {
+  const selected = { ...filters, range: presetRange('today', new Date(today), timezone) };
+  expect(compareLabel({ ...selected, compare: 'week' }, englishT, 'de-DE')).toBe('vs last Montag');
+  expect(compareLabel({ ...selected, compare: 'week' }, englishT, 'en-US')).toBe('vs last Monday');
+});
+
+it('dayAxisLabel follows the date locale', () => {
+  expect(dayAxisLabel('2026-12-14', 'en-GB')).toBe('14 Dec');
+  expect(dayAxisLabel('2026-12-14', 'en-US')).toBe('Dec 14');
+  expect(dayAxisLabel('2026-12-14', 'en-DE')).toBe('14 Dec');
 });
 
 it('compareLabel words each comparison through the till translator', () => {
   const selected = { ...filters, range: presetRange('today', new Date(today), timezone) };
   const calls: [string, unknown][] = [];
   const spyT = ((key: string, params?: unknown) => { calls.push([key, params]); return key; }) as AppT;
-  expect(compareLabel(selected, spyT)).toBe('vendurepos.till_reports.compare_yesterday');
-  expect(compareLabel({ ...selected, compare: 'week' }, spyT)).toBe('vendurepos.till_reports.compare_weekday');
+  expect(compareLabel(selected, spyT, 'en-GB')).toBe('vendurepos.till_reports.compare_yesterday');
+  expect(compareLabel({ ...selected, compare: 'week' }, spyT, 'en-GB')).toBe('vendurepos.till_reports.compare_weekday');
   expect(calls[1]).toEqual(['vendurepos.till_reports.compare_weekday', { weekday: 'Monday' }]);
-  expect(compareLabel({ ...selected, preset: 'thisWeek', range: presetRange('thisWeek', new Date(today), timezone) }, spyT)).toBe('vendurepos.till_reports.compare_week');
-  expect(compareLabel({ ...selected, preset: 'thisMonth', range: presetRange('thisMonth', new Date(today), timezone) }, spyT)).toBe('vendurepos.till_reports.compare_month');
+  expect(compareLabel({ ...selected, preset: 'thisWeek', range: presetRange('thisWeek', new Date(today), timezone) }, spyT, 'en-GB')).toBe('vendurepos.till_reports.compare_week');
+  expect(compareLabel({ ...selected, preset: 'thisMonth', range: presetRange('thisMonth', new Date(today), timezone) }, spyT, 'en-GB')).toBe('vendurepos.till_reports.compare_month');
 });

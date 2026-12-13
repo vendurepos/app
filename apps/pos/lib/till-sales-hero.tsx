@@ -3,8 +3,9 @@ import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { Card, ToggleGroup, ToggleGroupItem, type SalesFilters } from '@tallyui/components';
 import { formatMoney } from '@tallyui/core';
 import type { SalesFigures } from '@tallyui/pos';
+import { useDateLocale } from './language-setting';
 import type { Spread } from './store-sales';
-import { compareLabel, isOneDay, runningTotal } from './till-reports';
+import { compareLabel, dayAxisLabel, isOneDay, runningTotal } from './till-reports';
 import { useAppT } from './use-app-t';
 
 const signed = (diff: number, format: (n: number) => string) =>
@@ -17,12 +18,13 @@ export function TillSalesHero({ figures, filters, onFiltersChange, currency, hou
   spread: Spread | null;
 }) {
   const t = useAppT();
+  const locale = useDateLocale();
   const [shape, setShape] = useState<'bars' | 'running'>('bars');
   const wide = useWindowDimensions().width >= 640;
   const money = (minor: number) => formatMoney({ amount: minor, currency }) ?? '';
   const { totals, series } = figures;
   const before = figures.comparison && figures.comparison.totals.orderCount > 0 ? figures.comparison.totals : undefined;
-  const label = compareLabel(filters, t);
+  const label = compareLabel(filters, t, locale);
   const grossDiff = before ? totals.grossMinor - before.grossMinor : 0;
   const pct = before && before.grossMinor !== 0 ? Math.round((grossDiff / before.grossMinor) * 1000) / 10 : undefined;
   const companions = [
@@ -41,7 +43,6 @@ export function TillSalesHero({ figures, filters, onFiltersChange, currency, hou
   const max = Math.max(0, ...values, ...compareValues);
   const height = (gross: number) => `${max > 0 ? (Math.max(0, gross) / max) * 100 : 0}%` as const;
   const mode = hourly ? 'hour' : 'day';
-  const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   return (
     <Card testID="sales-hero" className="gap-4 p-4">
       <View className={wide ? 'flex-row items-start gap-8' : 'gap-4'}>
@@ -92,7 +93,7 @@ export function TillSalesHero({ figures, filters, onFiltersChange, currency, hou
           {[0, 3, 6, 9, 12, 15, 18, 21].map((hour) => <Text key={hour} className="flex-1 text-left text-xs text-muted-foreground">{`${String(hour).padStart(2, '0')}:00`}</Text>)}
         </View> : <View className="flex-row">
           {series.map((point, i) => <Text key={point.day} className="flex-1 text-center text-xs text-muted-foreground">
-            {series.length <= 7 || i % Math.ceil(series.length / 7) === 0 || i === series.length - 1 ? date.format(new Date(`${point.day}T00:00:00Z`)) : ''}
+            {series.length <= 7 || i % Math.ceil(series.length / 7) === 0 || i === series.length - 1 ? dayAxisLabel(point.day, locale) : ''}
           </Text>)}
         </View>}
       </View>
