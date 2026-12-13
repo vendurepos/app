@@ -358,8 +358,19 @@ it('tillHourly returns null for thisWeek even when its range is one day', () => 
 
 it('compareLabel names yesterday, last weekday, the week before and the month before', () => {
   const selected = { ...filters, range: presetRange('today', new Date(today), timezone) };
-  expect(compareLabel(selected)).toBe('vs yesterday');
-  expect(compareLabel({ ...selected, compare: 'week' })).toBe('vs last Monday');
-  expect(compareLabel({ ...selected, preset: 'thisWeek', range: presetRange('thisWeek', new Date(today), timezone) })).toBe('vs the week before');
-  expect(compareLabel({ ...selected, preset: 'thisMonth', range: presetRange('thisMonth', new Date(today), timezone) })).toBe('vs the month before');
+  expect(compareLabel(selected, englishT)).toBe('vs yesterday');
+  expect(compareLabel({ ...selected, compare: 'week' }, englishT)).toBe('vs last Monday');
+  expect(compareLabel({ ...selected, preset: 'thisWeek', range: presetRange('thisWeek', new Date(today), timezone) }, englishT)).toBe('vs the week before');
+  expect(compareLabel({ ...selected, preset: 'thisMonth', range: presetRange('thisMonth', new Date(today), timezone) }, englishT)).toBe('vs the month before');
+});
+
+it('compareLabel words each comparison through the till translator', () => {
+  const selected = { ...filters, range: presetRange('today', new Date(today), timezone) };
+  const calls: [string, unknown][] = [];
+  const spyT = ((key: string, params?: unknown) => { calls.push([key, params]); return key; }) as AppT;
+  expect(compareLabel(selected, spyT)).toBe('vendurepos.till_reports.compare_yesterday');
+  expect(compareLabel({ ...selected, compare: 'week' }, spyT)).toBe('vendurepos.till_reports.compare_weekday');
+  expect(calls[1]).toEqual(['vendurepos.till_reports.compare_weekday', { weekday: 'Monday' }]);
+  expect(compareLabel({ ...selected, preset: 'thisWeek', range: presetRange('thisWeek', new Date(today), timezone) }, spyT)).toBe('vendurepos.till_reports.compare_week');
+  expect(compareLabel({ ...selected, preset: 'thisMonth', range: presetRange('thisMonth', new Date(today), timezone) }, spyT)).toBe('vendurepos.till_reports.compare_month');
 });

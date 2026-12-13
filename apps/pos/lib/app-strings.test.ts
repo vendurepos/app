@@ -91,6 +91,7 @@ const SOURCES = {
   'vendurepos.catalogue_notice.': './catalogue-notice.ts',
   'vendurepos.till_frame.': './till-frame.tsx',
   'vendurepos.till_nav.': './till-nav.ts',
+  'vendurepos.till_sales_hero.': './till-sales-hero.tsx',
 } as const;
 
 function escapeRegExp(text: string): string {
@@ -239,6 +240,12 @@ it("the Reports drawer card's placeholder strings read their English", () => {
   expect(englishT('vendurepos.reports_drawer.float', { amount: '€100.00' })).toBe('Opening float €100.00');
   expect(englishT('vendurepos.reports_drawer.cash_sales', { sales: 2, amount: '€9.52' })).toBe('Cash sales · 2 €9.52');
   expect(englishT('vendurepos.reports_drawer.expected', { amount: '€109.52' })).toBe('Expected in drawer €109.52');
+});
+
+it("the till frame's and Reports comparison's placeholder strings read their English", () => {
+  expect(englishT('vendurepos.till_frame.open_since', { register: 'Till 1', time: '09:30' })).toBe('Till 1 · open since 09:30');
+  expect(englishT('vendurepos.till_frame.version', { version: '0.1.0' })).toBe('VendurePOS 0.1.0');
+  expect(englishT('vendurepos.till_reports.compare_weekday', { weekday: 'Monday' })).toBe('vs last Monday');
 });
 
 it("the Customers screen's placeholder strings read their English", () => {

@@ -119,13 +119,13 @@ export function tillHourly({ orders, filters, timezone }: {
   return { hours: hourlyGross(kept, filters.range.from, timezone), compareHours: hourlyGross(kept, compare.from, timezone) };
 }
 
-export function compareLabel(filters: SalesFilters): string {
+export function compareLabel(filters: SalesFilters, t: AppT): string {
   const days = filters.preset === 'custom' ? daysOf(filters.range).length : 0;
-  if (filters.preset === 'thisWeek' || filters.preset === 'lastWeek' || (days > 1 && days <= 7)) return 'vs the week before';
-  if (filters.preset === 'thisMonth' || filters.preset === 'lastMonth' || days > 7) return 'vs the month before';
-  if (filters.compare === 'previous') return 'vs yesterday';
+  if (filters.preset === 'thisWeek' || filters.preset === 'lastWeek' || (days > 1 && days <= 7)) return t('vendurepos.till_reports.compare_week');
+  if (filters.preset === 'thisMonth' || filters.preset === 'lastMonth' || days > 7) return t('vendurepos.till_reports.compare_month');
+  if (filters.compare === 'previous') return t('vendurepos.till_reports.compare_yesterday');
   const weekday = new Intl.DateTimeFormat('en-GB', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${filters.range.from}T00:00:00Z`));
-  return `vs last ${weekday}`;
+  return t('vendurepos.till_reports.compare_weekday', { weekday });
 }
 
 export function tillSalesFigures({ orders, refunds, filters, timezone, join }: {

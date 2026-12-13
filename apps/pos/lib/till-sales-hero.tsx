@@ -5,6 +5,7 @@ import { formatMoney } from '@tallyui/core';
 import type { SalesFigures } from '@tallyui/pos';
 import type { Spread } from './store-sales';
 import { compareLabel, isOneDay, runningTotal } from './till-reports';
+import { useAppT } from './use-app-t';
 
 const signed = (diff: number, format: (n: number) => string) =>
   diff === 0 ? '±0' : `${diff > 0 ? '+' : '−'}${format(Math.abs(diff))}`;
@@ -15,22 +16,23 @@ export function TillSalesHero({ figures, filters, onFiltersChange, currency, hou
   // null in store mode (8.1f): the route has no per-order totals, so the median and largest tiles are not shown.
   spread: Spread | null;
 }) {
+  const t = useAppT();
   const [shape, setShape] = useState<'bars' | 'running'>('bars');
   const wide = useWindowDimensions().width >= 640;
   const money = (minor: number) => formatMoney({ amount: minor, currency }) ?? '';
   const { totals, series } = figures;
   const before = figures.comparison && figures.comparison.totals.orderCount > 0 ? figures.comparison.totals : undefined;
-  const label = compareLabel(filters);
+  const label = compareLabel(filters, t);
   const grossDiff = before ? totals.grossMinor - before.grossMinor : 0;
   const pct = before && before.grossMinor !== 0 ? Math.round((grossDiff / before.grossMinor) * 1000) / 10 : undefined;
   const companions = [
-    { id: 'orders', name: 'Orders', value: totals.orderCount, prev: before?.orderCount, format: String },
-    { id: 'average', name: 'Average order', value: totals.averageMinor, prev: before?.averageMinor, format: money },
+    { id: 'orders', name: t('vendurepos.till_sales_hero.orders'), value: totals.orderCount, prev: before?.orderCount, format: String },
+    { id: 'average', name: t('vendurepos.till_sales_hero.average'), value: totals.averageMinor, prev: before?.averageMinor, format: money },
     ...(spread ? [
-      { id: 'median', name: 'Median order', value: spread.current.medianMinor, prev: before ? spread.comparison?.medianMinor : undefined, format: money },
-      { id: 'largest', name: 'Largest order', value: spread.current.largestMinor, prev: before ? spread.comparison?.largestMinor : undefined, format: money },
+      { id: 'median', name: t('vendurepos.till_sales_hero.median'), value: spread.current.medianMinor, prev: before ? spread.comparison?.medianMinor : undefined, format: money },
+      { id: 'largest', name: t('vendurepos.till_sales_hero.largest'), value: spread.current.largestMinor, prev: before ? spread.comparison?.largestMinor : undefined, format: money },
     ] : []),
-    { id: 'items', name: 'Items', value: totals.items, prev: before?.items, format: String },
+    { id: 'items', name: t('vendurepos.till_sales_hero.items'), value: totals.items, prev: before?.items, format: String },
   ];
   const barValues = hourly ? hourly.hours : series.map((point) => point.grossMinor);
   const barCompareValues = hourly ? hourly.compareHours : (figures.comparison?.series ?? []).map((point) => point.grossMinor);
@@ -67,12 +69,12 @@ export function TillSalesHero({ figures, filters, onFiltersChange, currency, hou
           className="self-start rounded-md border border-border px-3 py-1">
           <Text className="text-sm text-muted-foreground">⇄ {label}</Text>
         </Pressable>
-        <ToggleGroup type="single" accessibilityLabel="Chart" value={shape} onValueChange={(value) => { if (value === 'bars' || value === 'running') setShape(value); }}>
+        <ToggleGroup type="single" accessibilityLabel={t('vendurepos.till_sales_hero.chart')} value={shape} onValueChange={(value) => { if (value === 'bars' || value === 'running') setShape(value); }}>
           <ToggleGroupItem value="bars" testID="hero-shape-bars" className={shape === 'bars' ? 'bg-secondary' : undefined}>
-            <Text>{hourly ? 'By hour' : 'By day'}</Text>
+            <Text>{hourly ? t('vendurepos.till_sales_hero.by_hour') : t('vendurepos.till_sales_hero.by_day')}</Text>
           </ToggleGroupItem>
           <ToggleGroupItem value="running" testID="hero-shape-running" className={shape === 'running' ? 'bg-secondary' : undefined}>
-            <Text>Running total</Text>
+            <Text>{t('vendurepos.till_sales_hero.running_total')}</Text>
           </ToggleGroupItem>
         </ToggleGroup>
       </View>

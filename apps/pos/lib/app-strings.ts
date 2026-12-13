@@ -688,6 +688,10 @@ export const APP_EN = {
   'vendurepos.till_reports.status_all': 'All',
   'vendurepos.till_reports.status_applied': 'Synced',
   'vendurepos.till_reports.status_pending': 'Waiting to sync',
+  'vendurepos.till_reports.compare_week': 'vs the week before',
+  'vendurepos.till_reports.compare_month': 'vs the month before',
+  'vendurepos.till_reports.compare_yesterday': 'vs yesterday',
+  'vendurepos.till_reports.compare_weekday': 'vs last {weekday}',
   'vendurepos.handover_slip.title': 'Hand-over slip',
   'vendurepos.handover_slip.register': 'Register',
   'vendurepos.handover_slip.open_since': 'open since {time}',
@@ -865,6 +869,15 @@ export const APP_EN = {
   'vendurepos.till_nav.health': 'Store health',
   'vendurepos.till_nav.settings': 'Settings',
   'vendurepos.till_nav.support': 'Support',
+  'vendurepos.till_sales_hero.orders': 'Orders',
+  'vendurepos.till_sales_hero.average': 'Average order',
+  'vendurepos.till_sales_hero.median': 'Median order',
+  'vendurepos.till_sales_hero.largest': 'Largest order',
+  'vendurepos.till_sales_hero.items': 'Items',
+  'vendurepos.till_sales_hero.chart': 'Chart',
+  'vendurepos.till_sales_hero.by_hour': 'By hour',
+  'vendurepos.till_sales_hero.by_day': 'By day',
+  'vendurepos.till_sales_hero.running_total': 'Running total',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
