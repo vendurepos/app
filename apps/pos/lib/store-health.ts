@@ -26,18 +26,18 @@ export function recordsOnDevice(counts: readonly (number | null)[]): number {
 }
 
 /** Storage used in bytes, scaled in steps of 1024. */
-export function formatStorageUsed(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`;
-  if (bytes < 1024 ** 3) return `${Math.round(bytes / 1024 ** 2)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+export function formatStorageUsed(bytes: number, t: AppT): string {
+  if (bytes < 1024) return t('vendurepos.store_health_status.size_bytes', { size: bytes });
+  if (bytes < 1024 ** 2) return t('vendurepos.store_health_status.size_kb', { size: Math.round(bytes / 1024) });
+  if (bytes < 1024 ** 3) return t('vendurepos.store_health_status.size_mb', { size: Math.round(bytes / 1024 ** 2) });
+  return t('vendurepos.store_health_status.size_gb', { size: (bytes / 1024 ** 3).toFixed(1) });
 }
 
 /** A collection's measured size: undefined while measuring (…), null when unmeasurable (—), else ≈ its storage size. */
-export function formatCollectionSize(bytes: number | null | undefined): string {
+export function formatCollectionSize(bytes: number | null | undefined, t: AppT): string {
   if (bytes === undefined) return '…';
   if (bytes === null) return '—';
-  return bytes === 0 ? '0 B' : `≈ ${formatStorageUsed(bytes)}`;
+  return bytes === 0 ? t('vendurepos.store_health_status.size_bytes', { size: 0 }) : t('vendurepos.store_health_status.size_about', { size: formatStorageUsed(bytes, t) });
 }
 
 /** Browser storage used for this origin, or null when its estimate is unavailable. */

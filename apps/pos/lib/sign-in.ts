@@ -26,7 +26,7 @@ export async function signIn(
 ): Promise<SignInOutcome> {
   if (values.kind === 'api-key') return signInWithDeviceKey(values, init);
   const { t } = init;
-  const normalized = normalizeStoreUrl(values.url ?? '');
+  const normalized = normalizeStoreUrl(values.url ?? '', t);
   if (!normalized.ok) return normalized;
   const email = values.email?.trim();
   const password = values.password ?? '';
@@ -112,7 +112,7 @@ function storeReadError(reason: string, channelToken: string | undefined, t: App
 
 async function signInWithDeviceKey(values: Record<string, string | undefined>, init: { t: AppT; signal?: AbortSignal }): Promise<SignInOutcome> {
   const { t } = init;
-  const normalized = normalizeStoreUrl(values.url ?? '');
+  const normalized = normalizeStoreUrl(values.url ?? '', t);
   if (!normalized.ok) return normalized;
   const apiKey = values.api_key?.trim();
   if (!apiKey) return { ok: false, error: t('vendurepos.sign_in_error.device_key_missing') };

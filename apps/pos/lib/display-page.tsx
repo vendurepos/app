@@ -11,17 +11,19 @@ import { customerDisplayLogger } from './customer-display';
 import { createDisplaySignalling } from './display-signalling';
 import { DISPLAY_ADVERTISEMENT, displayTokenStore, forgetDisplayStore, loadDisplayStore, submitDisplayStore } from './display-store';
 import { defaultStore } from './session';
+import { useAppT } from './use-app-t';
 
 // The sign-in screen's own store field (connector-vendure), so the display asks for the store in the same words.
 const URL_FIELD = vendureAuth.fieldSets.password.find((field) => field.key === 'url')!;
 
 /** The store field: `?store=` only prefills it, and Continue validates it as sign-in does. */
 function StoreForm({ onSaved }: { onSaved(url: string): void }) {
+  const t = useAppT();
   const { store } = useLocalSearchParams();
   const [value, setValue] = useState(typeof store === 'string' ? store : '');
   const [error, setError] = useState<string | null>(null);
   const submit = () => {
-    const result = submitDisplayStore(value, defaultStore());
+    const result = submitDisplayStore(value, defaultStore(), t);
     if (result.ok) onSaved(result.url);
     else setError(result.error);
   };

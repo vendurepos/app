@@ -115,7 +115,7 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
                 <Text className="text-xs text-muted-foreground">{t('vendurepos.store_health.records')}</Text>
               </VStack>
               {storageUsed !== null ? <VStack>
-                <Text testID="store-health-storage" className="text-lg font-semibold">{formatStorageUsed(storageUsed)}</Text>
+                <Text testID="store-health-storage" className="text-lg font-semibold">{formatStorageUsed(storageUsed, t)}</Text>
                 <Text className="text-xs text-muted-foreground">{t('vendurepos.store_health.storage')}</Text>
               </VStack> : null}
               <VStack>
@@ -187,7 +187,7 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
                   ? <Text className="text-muted-foreground">{t('vendurepos.store_health.this_till')}</Text>
                   : <Progress testID={`store-health-coverage-${row.key}`} value={row.coverage} aria-valuenow={row.coverage} className="h-2 w-20" />}</TableCell>
                 <TableCell className="w-24"><Text testID={`store-health-size-${row.key}`} className={`text-right${row.key === 'variants' ? ' text-muted-foreground' : ''}`}>
-                  {row.key === 'variants' ? t('vendurepos.store_health.in_products') : formatCollectionSize(sizes[row.key as keyof typeof sizes])}</Text></TableCell>
+                  {row.key === 'variants' ? t('vendurepos.store_health.in_products') : formatCollectionSize(sizes[row.key as keyof typeof sizes], t)}</Text></TableCell>
               </TableRow></View>)}</TableBody>
             </Table>
             <Button testID="store-health-check-now" variant="outline" className="mt-4 self-start" disabled={checking} onPress={() => void checkNow()}>

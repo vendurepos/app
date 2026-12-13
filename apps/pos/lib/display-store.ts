@@ -1,5 +1,6 @@
 import type { DisplayAdvertisement } from '@tallyui/core';
 import type { DisplayTokenStore } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import type { KeyValueStore } from './session';
 import { normalizeStoreUrl, type StoreUrlResult } from './store-url';
 
@@ -17,9 +18,9 @@ export function loadDisplayStore(storage: KeyValueStore): string | null {
 }
 
 /** Validates `input` as sign-in does and saves it when it passes; a different store drops the old store's token. */
-export function submitDisplayStore(input: string, storage: KeyValueStore, pageProtocol?: string): StoreUrlResult {
+export function submitDisplayStore(input: string, storage: KeyValueStore, t: AppT, pageProtocol?: string): StoreUrlResult {
   // An undefined pageProtocol takes normalizeStoreUrl's default, the page's own protocol.
-  const result = normalizeStoreUrl(input, pageProtocol);
+  const result = normalizeStoreUrl(input, t, pageProtocol);
   if (!result.ok) return result;
   if (loadDisplayStore(storage) !== result.url) storage.removeItem(DISPLAY_TOKEN_KEY);
   storage.setItem(DISPLAY_STORE_KEY, result.url);
