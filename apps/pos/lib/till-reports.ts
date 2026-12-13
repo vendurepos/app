@@ -119,13 +119,18 @@ export function tillHourly({ orders, filters, timezone }: {
   return { hours: hourlyGross(kept, filters.range.from, timezone), compareHours: hourlyGross(kept, compare.from, timezone) };
 }
 
-export function compareLabel(filters: SalesFilters, t: AppT): string {
+export function compareLabel(filters: SalesFilters, t: AppT, locale: string): string {
   const days = filters.preset === 'custom' ? daysOf(filters.range).length : 0;
   if (filters.preset === 'thisWeek' || filters.preset === 'lastWeek' || (days > 1 && days <= 7)) return t('vendurepos.till_reports.compare_week');
   if (filters.preset === 'thisMonth' || filters.preset === 'lastMonth' || days > 7) return t('vendurepos.till_reports.compare_month');
   if (filters.compare === 'previous') return t('vendurepos.till_reports.compare_yesterday');
-  const weekday = new Intl.DateTimeFormat('en-GB', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${filters.range.from}T00:00:00Z`));
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${filters.range.from}T00:00:00Z`));
   return t('vendurepos.till_reports.compare_weekday', { weekday });
+}
+
+/** A Reports day-axis label ("14 Dec", "Dec 14") for a store day, in the device date locale (#897). */
+export function dayAxisLabel(day: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
 }
 
 export function tillSalesFigures({ orders, refunds, filters, timezone, join }: {
