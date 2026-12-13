@@ -22,3 +22,21 @@ export function subscribeLanguage(listener: () => void): () => void {
 export function useStoredLanguage(): LanguageCode {
   return useSyncExternalStore(subscribeLanguage, () => loadLanguage(), () => 'en');
 }
+/** The device's own locale, as the runtime reports it (e.g. 'en-GB'). */
+export function deviceLocale(): string {
+  return Intl.DateTimeFormat().resolvedOptions().locale;
+}
+
+/**
+ * The locale every date in the app is formatted in (desk ruling 2026-12-13, #897): the device's own locale when it
+ * speaks the till language, so an en-GB till keeps "14 Dec" and an en-US one "Dec 14"; otherwise the bare till
+ * language. One answer per device, so the screen, the slip, the X/Z reports and the closures always agree.
+ */
+export function dateLocale(language: LanguageCode, device: string = deviceLocale()): string {
+  return device.split(/[-_]/)[0]?.toLowerCase() === language ? device : language;
+}
+
+/** The till's date locale for a component: `dateLocale` of the stored till language on this device. */
+export function useDateLocale(): string {
+  return dateLocale(useStoredLanguage());
+}

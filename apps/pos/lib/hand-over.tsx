@@ -3,7 +3,7 @@ import { SwitchConfirm } from '@tallyui/components';
 import { switchWarnings, type OutboxHealth, type useRegisterSession } from '@tallyui/pos';
 import { handoverSlipLines } from './handover-slip';
 import { printLines } from './print-lines';
-import { useStoredLanguage } from './language-setting';
+import { useDateLocale } from './language-setting';
 import { useAppT } from './use-app-t';
 
 /**
@@ -17,7 +17,7 @@ export function HandOverConfirm({ register, outbox, parkedSales, paidMinor, stor
   disabled: boolean; onCancel(): void; onSignOut(): void;
 }): JSX.Element {
   const t = useAppT();
-  const locale = useStoredLanguage();
+  const locale = useDateLocale();
   const warnings = switchWarnings({ kind: 'cashier', outbox, parkedSales, paidMinor, sessionStatus: register.session?.status ?? null });
   const printHandover = () => {
     // A failed print leaves the dialog as it was, and the cashier can print again or hand over.

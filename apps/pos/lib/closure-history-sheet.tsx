@@ -8,7 +8,7 @@ import {
 import { printLines } from './print-lines';
 import { remoteXReport, xReportOffered } from './remote-x-report';
 import type { Session } from './session';
-import { useStoredLanguage } from './language-setting';
+import { useDateLocale } from './language-setting';
 import { useAppT } from './use-app-t';
 import { zReportLines } from './z-report';
 
@@ -48,7 +48,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   ownSession?: RegisterSession | null;
 }) {
   const t = useAppT();
-  const locale = useStoredLanguage();
+  const locale = useDateLocale();
   const [filter, setFilter] = useState('all');
   const [found, setFound] = useState<Closure[]>([]);
   const [remote, setRemote] = useState(NO_REMOTE);
