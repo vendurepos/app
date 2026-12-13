@@ -561,6 +561,7 @@ export const APP_EN = {
   'vendurepos.card_readers.online': 'Online',
   'vendurepos.card_readers.offline': 'Offline',
   'vendurepos.card_readers.not_listed': 'Not listed by the store',
+  'vendurepos.reader_unknown.notice': "We can't tell which reader took this payment. Void it here, or check it in Stripe.",
   'vendurepos.settings_scanner_test.key_enter': 'Enter',
   'vendurepos.settings_scanner_test.key_space': 'Space',
   'vendurepos.settings_scanner_test.key_char': '"{char}"',

@@ -60,6 +60,7 @@ const SOURCES = {
   'vendurepos.register_choice.': ['./register-choice.ts', './register-switch.tsx', './closure-history.ts', './closure-history-sheet.tsx'],
   'vendurepos.search_fields.': './search-fields.ts',
   'vendurepos.card_readers.': './card-readers.ts',
+  'vendurepos.reader_unknown.': './reader-unknown-notice.tsx',
   'vendurepos.receipt_hold.': './receipt-hold.ts',
   'vendurepos.receipt_templates.': './receipt-templates.ts',
   'vendurepos.receipt_print.': './receipt-print-sheet.tsx',

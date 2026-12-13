@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createServerTerminalClient, READER_UNKNOWN_NOTICE, SERVER_TERMINAL_TIMEOUT_MS, UNKNOWN_READER_ID, type ServerTerminalClientOptions } from './server-terminal-client';
+import { createServerTerminalClient, SERVER_TERMINAL_TIMEOUT_MS, UNKNOWN_READER_ID, type ServerTerminalClientOptions } from './server-terminal-client';
 import type { KeyValueStore } from './session';
 import { terminalLegStore } from './terminal-legs';
 
@@ -129,9 +129,9 @@ it.each([undefined, ''])('c8: sends no collect for unknown method %s', async (me
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('r1: with no record, status sends nothing and refuses with the notice', async () => {
+it('r1: with no record, status sends nothing and refuses as reader_unknown', async () => {
   const { client, fetch } = setup({ legs: terminalLegStore({ url: baseUrl }, memoryStore()) });
-  expect(await client.status(ref)).toStrictEqual({ ok: false, code: 'reader_unknown', message: READER_UNKNOWN_NOTICE });
+  expect(await client.status(ref)).toStrictEqual({ ok: false, code: 'reader_unknown' });
   expect(fetch).not.toHaveBeenCalled();
 });
 

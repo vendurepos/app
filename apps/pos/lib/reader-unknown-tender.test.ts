@@ -8,8 +8,9 @@ import { act, createElement, Fragment } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { createPaymentDrivers, type PaymentDrivers } from './payment-drivers';
-import { READER_UNKNOWN_NOTICE, UNKNOWN_READER_ID } from '../lib/server-terminal-client';
+import { UNKNOWN_READER_ID } from '../lib/server-terminal-client';
 import { parseTenderMethods } from './tender-methods';
 import { terminalLegStore } from './terminal-legs';
 
@@ -43,7 +44,7 @@ let sale: ReturnType<Pos['useSale']>;
 function Till({ drivers }: { drivers: PaymentDrivers }) {
   sale = pos.useSale(settings, { registerId: 'register-1', cashierRef: 'cashier', capabilities: { orderCreate: 10, register: 3 } });
   const { state, dispatch } = ui.useTender(sale, methods);
-  return createElement(Fragment, null, createElement(ReaderUnknownNotice, { order: sale.order, drivers }),
+  return createElement(Fragment, null, createElement(ReaderUnknownNotice, { order: sale.order, drivers, t: englishT }),
     createElement(ui.TenderPane, { sale, state, dispatch, methods, drivers }));
 }
 
@@ -95,7 +96,7 @@ it('u1: a held leg after the registry is rebuilt without its record: notice, Che
   expect(byId('terminal-reader-unknown')).toBeNull();
 
   await render(await connectedRegistry('tmr_Y'));
-  expect(byId('terminal-reader-unknown')?.textContent).toBe(READER_UNKNOWN_NOTICE);
+  expect(byId('terminal-reader-unknown')?.textContent).toBe("We can't tell which reader took this payment. Void it here, or check it in Stripe.");
   const fetch = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal('fetch', fetch);
   await press(`tender-leg-${id}-check`);

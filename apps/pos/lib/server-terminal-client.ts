@@ -3,8 +3,6 @@ import type { TerminalLegStore } from './terminal-legs';
 
 /** One timer covers the request and body read; expiry leaves the payment state unknown. */
 export const SERVER_TERMINAL_TIMEOUT_MS = 30_000;
-/** Shown beside a held card leg whose reader this till no longer knows (desk ruling R13, 2026-12-06). */
-export const READER_UNKNOWN_NOTICE = "We can't tell which reader took this payment. Void it here, or check it in Stripe.";
 /** A reader id that names no reader. The plugin's cancel reads the named reader and stops it only when it is showing this
  * PaymentIntent; a reader it cannot read never blocks the PaymentIntent cancel (plugin terminal.service.ts cancel). So a
  * Void with this id cancels the payment and sends no command to any reader. It matches the plugin's READER_ID pattern. */
@@ -58,7 +56,7 @@ export function createServerTerminalClient(options: ServerTerminalClientOptions)
     const methodId = methodOf(clientPaymentId, record);
     if (!methodId) return missing('methodId');
     const readerId = readers.get(clientPaymentId) ?? record?.readerId;
-    if (!readerId && route === 'status') return { ok: false as const, code: 'reader_unknown', message: READER_UNKNOWN_NOTICE };
+    if (!readerId && route === 'status') return { ok: false as const, code: 'reader_unknown' };
     return post(route, { methodId, readerId: readerId || UNKNOWN_READER_ID, paymentIntentId, clientPaymentId });
   }
 
