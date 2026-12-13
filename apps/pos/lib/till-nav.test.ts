@@ -1,19 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
+import type { AppT } from './app-strings';
 import { activeTillNav, tillNavEntries } from './till-nav';
 
 describe('tillNavEntries', () => {
   it('badges Store health with the unread errors, and not at 0', () => {
     const input = { ordersShown: true, customersShown: true, registerShown: true, rejected: 0 };
-    expect(tillNavEntries({ ...input, unreadErrors: 2 }).find(entry => entry.id === 'health'))
+    expect(tillNavEntries({ ...input, unreadErrors: 2 }, englishT).find(entry => entry.id === 'health'))
       .toEqual({ id: 'health', label: 'Store health', group: 'bottom', badge: 2 });
-    expect(tillNavEntries({ ...input, unreadErrors: 0 }).find(entry => entry.id === 'health'))
+    expect(tillNavEntries({ ...input, unreadErrors: 0 }, englishT).find(entry => entry.id === 'health'))
       .toEqual({ id: 'health', label: 'Store health', group: 'bottom' });
-    expect(tillNavEntries(input).find(entry => entry.id === 'health'))
+    expect(tillNavEntries(input, englishT).find(entry => entry.id === 'health'))
       .toEqual({ id: 'health', label: 'Store health', group: 'bottom' });
   });
 
   it('shows POS and Settings alone before the orders store opens and with no open session', () => {
-    expect(tillNavEntries({ ordersShown: false, customersShown: true, registerShown: false, rejected: 0 })).toEqual([
+    expect(tillNavEntries({ ordersShown: false, customersShown: true, registerShown: false, rejected: 0 }, englishT)).toEqual([
       { id: 'pos', label: 'POS' },
       { id: 'products', label: 'Products' },
       { id: 'notifications', label: 'Notifications', group: 'bottom' },
@@ -24,7 +26,7 @@ describe('tillNavEntries', () => {
   });
 
   it('adds Orders, Customers and Reports, badges Orders only with rejected orders, and adds Register while the session is open', () => {
-    expect(tillNavEntries({ ordersShown: true, customersShown: true, registerShown: true, rejected: 2 })).toEqual([
+    expect(tillNavEntries({ ordersShown: true, customersShown: true, registerShown: true, rejected: 2 }, englishT)).toEqual([
       { id: 'pos', label: 'POS' },
       { id: 'products', label: 'Products' },
       { id: 'orders', label: 'Orders', badge: 2 },
@@ -36,14 +38,30 @@ describe('tillNavEntries', () => {
       { id: 'settings', label: 'Settings', group: 'bottom' },
       { id: 'support', label: 'Support', group: 'bottom' },
     ]);
-    expect(tillNavEntries({ ordersShown: true, customersShown: true, registerShown: false, rejected: 0 })[2]).toEqual({ id: 'orders', label: 'Orders' });
+    expect(tillNavEntries({ ordersShown: true, customersShown: true, registerShown: false, rejected: 0 }, englishT)[2]).toEqual({ id: 'orders', label: 'Orders' });
   });
 
   it('leaves Customers out for a role that cannot read customers', () => {
-    expect(tillNavEntries({ ordersShown: true, customersShown: false, registerShown: false, rejected: 0 }).map(entry => entry.id))
+    expect(tillNavEntries({ ordersShown: true, customersShown: false, registerShown: false, rejected: 0 }, englishT).map(entry => entry.id))
       .toEqual(['pos', 'products', 'orders', 'reports', 'notifications', 'health', 'settings', 'support']);
-    expect(tillNavEntries({ ordersShown: true, customersShown: false, registerShown: false, rejected: 0, notices: 1 }).find(entry => entry.id === 'notifications'))
+    expect(tillNavEntries({ ordersShown: true, customersShown: false, registerShown: false, rejected: 0, notices: 1 }, englishT).find(entry => entry.id === 'notifications'))
       .toEqual({ id: 'notifications', label: 'Notifications', group: 'bottom', badge: 1 });
+  });
+
+  it('labels every entry through the till translator', () => {
+    const keyT = ((key: string) => key) as AppT;
+    expect(tillNavEntries({ ordersShown: true, customersShown: true, registerShown: true, rejected: 0 }, keyT).map(entry => entry.label)).toEqual([
+      'vendurepos.till_nav.pos',
+      'vendurepos.till_nav.products',
+      'vendurepos.till_nav.orders',
+      'vendurepos.till_nav.customers',
+      'vendurepos.till_nav.reports',
+      'vendurepos.till_nav.register',
+      'vendurepos.till_nav.notifications',
+      'vendurepos.till_nav.health',
+      'vendurepos.till_nav.settings',
+      'vendurepos.till_nav.support',
+    ]);
   });
 });
 
