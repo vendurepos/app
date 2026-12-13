@@ -41,6 +41,7 @@ declare global {
 // lib/demo/fetch.ts's DEMO_STORE_ORIGIN, copied because fetch.ts imports a value from @tallyui/core, which Playwright's CommonJS loader cannot require.
 const DEMO_STORE_ORIGIN = 'https://demo-store.vendurepos.invalid';
 const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
+const DEMO_CUSTOMER_NOTE_REFUSED_KEY = 'vendurepos.demo.customer_note_refused';
 const DEMO_REPORT_VERSION_KEY = 'vendurepos.demo.report_version';
 
 // The demo build (VA9), run by pnpm e2e:demo (scripts/e2e-demo.sh) against the demo export on :8098, with no Vendure
@@ -807,6 +808,29 @@ test("the customer sheet lists a customer's staff notes and adds one; notes are 
   await expect(page.getByTestId('order-receipt')).toBeVisible();
   await expect(page.getByText(DEMO_CUSTOMER_NOTE)).toHaveCount(0);
   await expect(page.getByText(added)).toHaveCount(0);
+});
+
+test('the customer sheet shows a refused note as words, keeps the typed note and adds nothing (#930)', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.addInitScript(key => localStorage.setItem(key, '1'), DEMO_CUSTOMER_NOTE_REFUSED_KEY);
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('customers-open').click();
+  await page.getByTestId('customers-edit-c1').click();
+  const sheet = page.getByTestId('customer-sheet');
+  const notes = sheet.getByTestId('customer-sheet-notes').getByTestId(/^customer-sheet-note-cn/);
+  const input = sheet.getByTestId('customer-sheet-note-input');
+  const error = sheet.getByTestId('customer-sheet-note-error');
+  const draft = 'Ask about the grinder service';
+  await expect(notes).toHaveText([`Staff note: ${DEMO_CUSTOMER_NOTE}`]);
+  await input.fill(draft);
+  await sheet.getByTestId('customer-sheet-note-add').click();
+  await expect(error).toHaveText("This till's role can't add notes to the store's customers. Ask the store's admin to add the Update customer permission.");
+  await expect(error).toHaveAttribute('role', 'alert');
+  await expect(notes).toHaveText([`Staff note: ${DEMO_CUSTOMER_NOTE}`]);
+  await expect(input).toHaveValue(draft);
 });
 
 test("the customer sheet lists the customer's five newest orders, and a tap opens the order's sheet", async ({ page }) => {

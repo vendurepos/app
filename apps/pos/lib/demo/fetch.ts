@@ -84,6 +84,8 @@ export const DEMO_COLLECTION_IMAGE_REMOVED_KEY = 'vendurepos.demo.collection_ima
 // e2e only: the Gifts collection (cat5) answers as private (CHECKLIST 1.5c).
 export const DEMO_PRIVATE_COLLECTION_KEY = 'vendurepos.demo.private_collection';
 export const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
+// e2e only: refuse customer notes as a role without UpdateCustomer.
+export const DEMO_CUSTOMER_NOTE_REFUSED_KEY = 'vendurepos.demo.customer_note_refused';
 // The plugin's v6 sales report route (reports.controller.ts).
 const SALES_REPORT_PATH = '/tally/v1/reports/sales/v6';
 const SALES_REPORT_V4_PATH = '/tally/v1/reports/sales/v4';
@@ -288,7 +290,11 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
         // A field gated by a permission the demo till lacks, which the sheet leaves out.
         { name: 'creditLimit', type: 'int', list: false, internal: false, requiresPermission: ['SuperAdmin'], label: [{ languageCode: 'en', value: 'Credit limit' }] }] }] } } }; break;
       case 'CustomerCustomFields': { const c = store.customer(String(variables.id)); data = { customer: c ? { id: c.id, customFields: demoCustomerFields(c) } : null }; break; }
-      case 'AddCustomerNote': case 'addNoteToCustomer': data = { addNoteToCustomer: store.addCustomerNote(variables.input) }; break;
+      case 'AddCustomerNote': case 'addNoteToCustomer':
+        if (storage.getItem(DEMO_CUSTOMER_NOTE_REFUSED_KEY) === '1') {
+          return reply({ errors: [{ message: 'You are not currently authorized to perform this action', extensions: { code: 'FORBIDDEN' } }], data: null });
+        }
+        data = { addNoteToCustomer: store.addCustomerNote(variables.input) }; break;
       case 'Create': case 'createCustomer': data = { createCustomer: store.createCustomer(variables.input) }; break;
       case 'Addresses': data = { customer: store.customer(variables.id) }; break;
       case 'Update': case 'updateCustomer': data = { updateCustomer: store.updateCustomer(variables.input) }; break;
