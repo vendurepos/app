@@ -52,11 +52,11 @@ it('the header names the bound register only when the store lists more than one'
 
 describe('registerStatus', () => {
   it('says since when and on which device a register is open', () => {
-    expect(registerStatus(undefined, now, englishT)).toBeNull();
-    expect(registerStatus(listedRegister('a'), now, englishT)).toBeNull();
+    expect(registerStatus(undefined, now, englishT, 'en-GB')).toBeNull();
+    expect(registerStatus(listedRegister('a'), now, englishT, 'en-GB')).toBeNull();
     const session = { status: 'open' as const, openedAt: at, openedBy: null, deviceName: 'Till two' };
-    expect(registerStatus(listedRegister('a', session), now, englishT)).toBe('Open since 14:38 on Till two');
-    expect(registerStatus(listedRegister('a', { ...session, deviceName: null }), now, englishT)).toBe('Open since 14:38');
+    expect(registerStatus(listedRegister('a', session), now, englishT, 'en-GB')).toBe('Open since 14:38 on Till two');
+    expect(registerStatus(listedRegister('a', { ...session, deviceName: null }), now, englishT, 'en-GB')).toBe('Open since 14:38');
   });
 });
 
@@ -64,11 +64,11 @@ describe('registerChoices', () => {
   it("puts this device's own register first, then the others in the list's order", () => {
     const own = listedRegister('own', { status: 'open', openedAt: at, openedBy: null, deviceName: 'Till own' });
     const [b, c] = [listedRegister('b'), listedRegister('c')];
-    const choices = registerChoices('own', [b, own, c], now, englishT);
+    const choices = registerChoices('own', [b, own, c], now, englishT, 'en-GB');
     expect(choices.map(choice => choice.id)).toEqual(['own', 'b', 'c']);
-    expect(choices[0]).toEqual({ id: 'own', label: 'This device', status: registerStatus(own, now, englishT) });
+    expect(choices[0]).toEqual({ id: 'own', label: 'This device', status: registerStatus(own, now, englishT, 'en-GB') });
     expect(choices[1]).toEqual({ id: 'b', label: 'Till b', status: null });
-    const unlisted = registerChoices('mine', [b, c], now, englishT);
+    const unlisted = registerChoices('mine', [b, c], now, englishT, 'en-GB');
     expect(unlisted.map(choice => choice.id)).toEqual(['mine', 'b', 'c']);
     expect(unlisted[0]).toEqual({ id: 'mine', label: 'This device', status: null });
   });

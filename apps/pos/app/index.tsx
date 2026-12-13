@@ -652,6 +652,7 @@ function Sale({
   liveSale: LiveSaleRef;
 }) {
   const t = useAppT();
+  const locale = useDateLocale();
   const methodTitle = useCallback((method: string) => tenderLabel(method, t), [t]);
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
   const [shownCount, setShownCount] = useState<number | null>(null);
@@ -985,7 +986,7 @@ function Sale({
               {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidMinor)} /> : null}
               <RegisterCount register={register} currency={currency} approve={approvalSheet.approve}
                 registerName={countRegisterName}
-                description={countDescription(storeLabel(session), register.session?.opened_at_gmt, identity, new Date())} />
+                description={countDescription(storeLabel(session), register.session?.opened_at_gmt, identity, new Date(), locale)} />
             </>} cartEmpty={!sale.order.lineItems.length}>
             {cart()}
           </RegisterColumn>

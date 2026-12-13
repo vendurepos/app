@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { formatClosureDate, type Closure, type RegisterSession } from '@tallyui/pos';
 import { describe, expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { closureHistoryRows, openSessionRows, zCopyLines } from './closure-history';
 import { handoverSlipLines } from './handover-slip';
 import { dateLocale, deviceLocale } from './language-setting';
+import { openSince } from './open-since';
 import { xReportLines } from './x-report';
 import { zReportLines } from './z-report';
 
@@ -92,4 +95,27 @@ it('the screen and every printed document date one instant identically on one de
   expect(dates.get('en-GB')).toContain('14 Dec 2026');
   expect(dates.get('en-US')).toContain('Dec 14, 2026');
   expect(dates.get('de-DE')).toBe(formatClosureDate(at, { timezone: 'UTC', locale: 'en' }).datetime);
+});
+
+it('open since dates another day in the device order of the till language', () => {
+  const opened = new Date(2026, 10, 16, 14, 38);
+  const now = new Date(2026, 10, 17, 9, 0);
+  const dates = new Map<string, string>();
+  for (const device of ['en-GB', 'en-US', 'de-DE']) {
+    const locale = dateLocale('en', device);
+    const result = openSince(opened, now, locale);
+    expect(result).toBe(`${new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(opened)} 14:38`);
+    expect(openSince(opened, now, locale)).toBe(result);
+    dates.set(device, result);
+  }
+  expect(dates.get('en-GB')).toBe('Mon 16 Nov 14:38');
+  expect(dates.get('en-US')).toBe('Mon, Nov 16 14:38');
+  expect(dates.get('de-DE')).toBe(openSince(opened, now, 'en'));
+});
+
+it('the #897 sites format dates only in the locale they are given', () => {
+  const SITES = ['./open-since.ts'];
+  const SITE_COMPONENTS = ['./reports-drawer-card.tsx', './till-frame.tsx', './register-choice-settings.tsx', '../app/index.tsx'];
+  for (const file of SITES) expect(readFileSync(resolve(__dirname, file), 'utf8')).not.toMatch(/'en-GB'|toLocale\w*String\(undefined/);
+  for (const file of SITE_COMPONENTS) expect(readFileSync(resolve(__dirname, file), 'utf8')).toContain('useDateLocale()');
 });
