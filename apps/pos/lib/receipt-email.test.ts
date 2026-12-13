@@ -59,7 +59,11 @@ it('adds the retry time to a daily limit that carries one', async () => {
   vi.stubGlobal('fetch', respond(429, { code: 'user_daily_limit', retryAt }));
   const failure = await sendReceiptEmail(context, 'DEMO-000001', 'a@b.co');
   expect(failure).toStrictEqual({ code: 'daily_limit', retryAt: Date.parse(retryAt) });
-  expect(receiptEmailFailureText(failure!, englishT)).toBe(`The daily limit for emailed receipts has been reached. Try again after ${new Date(retryAt).toLocaleString()}.`);
+  const gbText = receiptEmailFailureText(failure!, englishT, 'en-GB');
+  const usText = receiptEmailFailureText(failure!, englishT, 'en-US');
+  expect(gbText).toBe(`The daily limit for emailed receipts has been reached. Try again after ${new Date(retryAt).toLocaleString('en-GB')}.`);
+  expect(usText).toBe(`The daily limit for emailed receipts has been reached. Try again after ${new Date(retryAt).toLocaleString('en-US')}.`);
+  expect(usText).not.toBe(gbText);
 });
 
 it('never retries a send whose request threw', async () => {
@@ -124,16 +128,16 @@ it.each<[ReceiptEmailFailure['code'], string]>([
   ['unknown', "The store didn't answer, so the receipt may or may not have been sent. Check with the customer before sending it again."],
   ['failed', "Can't send the receipt. Try again."],
 ])('words %s in English word for word', (code, expected) => {
-  expect(receiptEmailFailureText({ code }, englishT)).toBe(expected);
+  expect(receiptEmailFailureText({ code }, englishT, 'en-GB')).toBe(expected);
 });
 
 it('words every failure through the till translator', () => {
   const keyT = ((key: string, values?: Record<string, unknown>) => values ? `${key} ${JSON.stringify(values)}` : key) as AppT;
-  expect(receiptEmailFailureText({ code: 'forbidden' }, keyT)).toBe('vendurepos.receipt_email.forbidden');
-  expect(receiptEmailFailureText({ code: 'unauthorized' }, keyT)).toBe('vendurepos.receipt_email.unauthorized');
-  expect(receiptEmailFailureText({ code: 'failed' }, keyT)).toBe('vendurepos.receipt_email.failed');
-  expect(receiptEmailFailureText({ code: 'daily_limit' }, keyT)).toBe('vendurepos.receipt_email.daily_limit');
+  expect(receiptEmailFailureText({ code: 'forbidden' }, keyT, 'en-GB')).toBe('vendurepos.receipt_email.forbidden');
+  expect(receiptEmailFailureText({ code: 'unauthorized' }, keyT, 'en-GB')).toBe('vendurepos.receipt_email.unauthorized');
+  expect(receiptEmailFailureText({ code: 'failed' }, keyT, 'en-GB')).toBe('vendurepos.receipt_email.failed');
+  expect(receiptEmailFailureText({ code: 'daily_limit' }, keyT, 'en-GB')).toBe('vendurepos.receipt_email.daily_limit');
   const retryAt = Date.parse('2026-11-23T10:00:00.000Z');
-  expect(receiptEmailFailureText({ code: 'daily_limit', retryAt }, keyT))
-    .toBe(`vendurepos.receipt_email.daily_limit_retry ${JSON.stringify({ when: new Date(retryAt).toLocaleString() })}`);
+  expect(receiptEmailFailureText({ code: 'daily_limit', retryAt }, keyT, 'en-GB'))
+    .toBe(`vendurepos.receipt_email.daily_limit_retry ${JSON.stringify({ when: new Date(retryAt).toLocaleString('en-GB') })}`);
 });

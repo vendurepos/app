@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Button, Text, VStack, HStack } from '@tallyui/components';
 import type { useRegisterSession } from '@tallyui/pos';
+import { useDateLocale } from './language-setting';
 import { canTakeOver, registerConflictText } from './register-conflict';
 import { useAppT } from './use-app-t';
 
@@ -9,6 +10,7 @@ export function RegisterConflictCard({ register, registerContract, onChoseAnothe
   register: ReturnType<typeof useRegisterSession>; registerContract: number | undefined; onChoseAnother(): void; className?: string;
 }) {
   const t = useAppT();
+  const locale = useDateLocale();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,7 +41,7 @@ export function RegisterConflictCard({ register, registerContract, onChoseAnothe
 
   return (
     <VStack testID="register-conflict" className={className} space="sm">
-      <Text>{registerConflictText(register.conflict, t)}</Text>
+      <Text>{registerConflictText(register.conflict, t, locale)}</Text>
       <HStack space="sm">
         {canTakeOver(registerContract) ? (
           <Button testID="register-take-over" disabled={pending || register.conflict?.takingOver} onPress={() => void takeOver()}>

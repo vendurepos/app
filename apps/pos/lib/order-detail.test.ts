@@ -45,6 +45,7 @@ it('formats the sale instant in the store timezone, with the cashier and only a 
   expect(meta({})).toBe('Today · 09:05 · sam@x');
   expect(meta({ tallySaleAt: '2026-01-09T23:30:00Z' })).toBe('Yesterday · 23:30 · sam@x');
   expect(meta({ tallySaleAt: '2025-12-28T10:00:00Z' })).toBe('28 Dec 2025 · 10:00 · sam@x');
+  expect(meta({ tallySaleAt: '2025-12-28T10:00:00Z' }, { locale: 'en-US' })).toBe('Dec 28, 2025 · 10:00 AM · sam@x');
   expect(orderHeaderMeta({ ...order, customFields: undefined }, options)).toBe('Today · 08:00');
   expect(orderHeaderMeta({ ...order, customFields: undefined, orderPlacedAt: null }, options)).toBe('Today · 07:00');
   expect(meta({ tallySaleAt: '2026-01-09T23:30:00Z' }, { timezone: 'Australia/Sydney' })).toBe('Today · 10:30 · sam@x');
