@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { closureHistoryRows, openSessionRows, zCopyLines } from './closure-history';
 import { handoverSlipLines } from './handover-slip';
-import { dateLocale, deviceLocale } from './language-setting';
+import { dateLocale, deviceLocale, type LanguageCode } from './language-setting';
 import { openSince } from './open-since';
 import { xReportLines } from './x-report';
 import { zReportLines } from './z-report';
@@ -20,21 +20,31 @@ describe('dateLocale', () => {
   it('keeps bare English', () => {
     expect(dateLocale('en', 'en')).toBe('en');
   });
-  it('uses the till language on a German device', () => {
-    expect(dateLocale('en', 'de-DE')).toBe('en');
+  it("uses the till language with a German device's region", () => {
+    expect(dateLocale('en', 'de-DE')).toBe('en-DE');
   });
   it.each([
     ['en_AU', 'en'],
     ['en-u-ca-buddhist', 'en'],
     ['en-AU-u-ca-islamic-nu-arab', 'en-AU'],
-    ['zh-Hant-TW', 'en'],
+    ['zh-Hant-TW', 'en-150'],
+    ['zh-Hant-HK', 'en-HK'],
+    ['pa-Guru-IN', 'en-IN'],
+    ['es-ES', 'en-ES'],
+    ['vi-VN', 'en-150'],
+    ['en-VN', 'en-150'],
+    ['de', 'en'],
     ['En-GB', 'En-GB'],
     ['en-US-x-private', 'en-US'],
   ])('uses %s as the device and returns %s', (device, expected) => {
     expect(dateLocale('en', device)).toBe(expected);
   });
+  it('uses the bare till language when no region fallback is listed', () => {
+    // only 'en' is a till language today; a later one with no REGION_FALLBACK entry falls back to its bare code
+    expect(dateLocale('de' as LanguageCode, 'en-VN')).toBe('de');
+  });
   it('every answer is a tag Intl accepts', () => {
-    for (const device of ['en', 'en-GB', 'en_AU', 'en-u-ca-buddhist', 'en-AU-u-nu-thai', 'de-DE', 'zh-Hant-TW', 'En-gb', '']) {
+    for (const device of ['en', 'en-GB', 'en_AU', 'en-u-ca-buddhist', 'en-AU-u-nu-thai', 'de-DE', 'zh-Hant-TW', 'En-gb', '', 'vi-VN', 'es-ES']) {
       expect(() => new Intl.DateTimeFormat(dateLocale('en', device))).not.toThrow();
     }
     const at = '2026-12-14T14:05:00.000Z';
@@ -60,7 +70,7 @@ it('the screen and every printed document date one instant identically on one de
     unsynced_count: 0, unsynced_total_minor: 0, software_version: '0.1.0', print_count: 0, order_ids: [], movement_ids: [], breakdowns: {},
   };
   const dates = new Map<string, string>();
-  for (const device of ['en-GB', 'en-US', 'de-DE']) {
+  for (const device of ['en-GB', 'en-US', 'de-DE', 'es-ES']) {
     const locale = dateLocale('en', device);
     const expected = formatClosureDate(at, { timezone: 'UTC', locale }).datetime;
     dates.set(device, expected);
@@ -94,7 +104,8 @@ it('the screen and every printed document date one instant identically on one de
   }
   expect(dates.get('en-GB')).toContain('14 Dec 2026');
   expect(dates.get('en-US')).toContain('Dec 14, 2026');
-  expect(dates.get('de-DE')).toBe(formatClosureDate(at, { timezone: 'UTC', locale: 'en' }).datetime);
+  expect(dates.get('de-DE')).toContain('14 Dec 2026, 14:05');
+  expect(dates.get('es-ES')).toContain('14 Dec 2026, 14:05');
 });
 
 it('open since dates another day in the device order of the till language', () => {
