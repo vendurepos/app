@@ -71,7 +71,7 @@ export async function sendReceiptEmail(context: SyncContext, orderCode: string, 
 }
 
 /** A failure's words in the till's language; a daily limit with a retry time adds it in the device's date format (#897). */
-export function receiptEmailFailureText(failure: ReceiptEmailFailure, t: AppT): string {
+export function receiptEmailFailureText(failure: ReceiptEmailFailure, t: AppT, locale: string): string {
   switch (failure.code) {
     case 'invalid': return t('vendurepos.receipt_email.invalid');
     case 'disabled': return t('vendurepos.receipt_email.disabled');
@@ -82,7 +82,7 @@ export function receiptEmailFailureText(failure: ReceiptEmailFailure, t: AppT): 
     case 'rate_limited': return t('vendurepos.receipt_email.rate_limited');
     case 'order_limit': return t('vendurepos.receipt_email.order_limit');
     case 'daily_limit': return failure.retryAt === undefined ? t('vendurepos.receipt_email.daily_limit')
-      : t('vendurepos.receipt_email.daily_limit_retry', { when: new Date(failure.retryAt).toLocaleString() });
+      : t('vendurepos.receipt_email.daily_limit_retry', { when: new Date(failure.retryAt).toLocaleString(locale) });
     case 'unknown': return t('vendurepos.receipt_email.unknown');
     default: return t('vendurepos.receipt_email.failed');
   }

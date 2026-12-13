@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { Button, HStack, OrderDetail, RecordTabs, Text, VStack, type OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { PosOrder, PosRefund } from '@tallyui/pos';
+import { useDateLocale } from './language-setting';
 import { orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
 import { noteLabel, useOrderNotes } from './order-notes';
 import { fetchRegisters, type ListedRegister } from './register-choice';
@@ -29,6 +30,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
   receipt?: (order: VendureOrder, back: () => void) => ReactNode;
 }): JSX.Element {
   const t = useAppT();
+  const locale = useDateLocale();
   const target = orderDetailTarget(row, t);
   const { order, notice, loading, reload } = useOrderDetail(session, 'orderId' in target ? target.orderId : null, t);
   const notes = useOrderNotes(session, 'orderId' in target ? target.orderId : null);
@@ -104,7 +106,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
           customerSlot={(
             <VStack>
               <Text testID="order-sheet-customer" className="font-medium">{orderCustomerName(order, t)}</Text>
-              <Text testID="order-sheet-meta" className="text-sm text-muted-foreground">{orderHeaderMeta(order, { timezone, now: new Date(), registers, t })}</Text>
+              <Text testID="order-sheet-meta" className="text-sm text-muted-foreground">{orderHeaderMeta(order, { timezone, now: new Date(), registers, t, locale })}</Text>
               <Text testID="order-sheet-state" className="text-sm text-muted-foreground">{view.state}</Text>
               {view.fulfilments.length > 0 ? (
                 <VStack testID="order-sheet-fulfilments" className="mt-2">

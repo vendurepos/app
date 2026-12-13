@@ -4,6 +4,7 @@ import { Button, ReceiptEmailForm, Text, VStack } from '@tallyui/components';
 import type { SyncContext } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import { isWalkIn } from './customer-list';
+import { useDateLocale } from './language-setting';
 import { receiptEmailFailureText, sendReceiptEmail } from './receipt-email';
 import { useAppT } from './use-app-t';
 
@@ -60,12 +61,13 @@ export function ReceiptEmailPanel({ testID, context, orderCode, defaultAddress, 
   testID: string; context: SyncContext; orderCode: string; defaultAddress?: string; sendKey: number;
 }) {
   const t = useAppT();
+  const locale = useDateLocale();
   // No `offline` (there is no send-when-online queue) and no `saveToCustomer` (out of scope): the form draws neither.
   return (
     <VStack dataSet={{ print: 'hide' }} testID={testID} className="px-3 pb-3">
       <ReceiptEmailForm key={sendKey} email={{ defaultAddress, onSend: async ({ address }) => {
         const failure = await sendReceiptEmail(context, orderCode, address);
-        return failure === null ? null : receiptEmailFailureText(failure, t);
+        return failure === null ? null : receiptEmailFailureText(failure, t, locale);
       }, }} />
     </VStack>
   );

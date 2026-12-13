@@ -9,12 +9,12 @@ export function isClosingStatus(status: string | undefined): boolean {
 }
 
 /** The card's one line about the other till, the plainest first. */
-export function registerConflictText(conflict: Conflict, t: AppT): string {
+export function registerConflictText(conflict: Conflict, t: AppT, locale: string): string {
   if (!conflict) return t('vendurepos.register_conflict.open_elsewhere');
   if (conflict.takingOver) return t('vendurepos.register_conflict.taking_over');
   const till = conflict.deviceName?.trim() || t('vendurepos.register_conflict.unnamed_till');
   const openedAt = conflict.openedAt ? new Date(conflict.openedAt) : null;
-  const since = openedAt && !Number.isNaN(openedAt.getTime()) ? openedAt.toLocaleString() : null;
+  const since = openedAt && !Number.isNaN(openedAt.getTime()) ? openedAt.toLocaleString(locale) : null;
   const by = conflict.openedBy || null;
   if (since !== null && by !== null) return t('vendurepos.register_conflict.open_on_since_by', { till, since, by });
   if (since !== null) return t('vendurepos.register_conflict.open_on_since', { till, since });

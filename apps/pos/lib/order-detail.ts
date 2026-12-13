@@ -19,7 +19,7 @@ export function orderCustomerName(order: Pick<VendureOrder, 'customer'>, t: AppT
 
 /** The order sheet's second header line, v2's "Today · 14:31 · …": day · time · cashier, then the register only when the store lists more than one. */
 export function orderHeaderMeta(order: Pick<VendureOrder, 'orderPlacedAt' | 'updatedAt' | 'customFields'>,
-  { timezone, now, registers, t, locale }: { timezone: string; now: Date; registers: readonly Pick<ListedRegister, 'id' | 'lastDeviceName'>[]; t: AppT; locale?: string }): string {
+  { timezone, now, registers, t, locale }: { timezone: string; now: Date; registers: readonly Pick<ListedRegister, 'id' | 'lastDeviceName'>[]; t: AppT; locale: string }): string {
   const instant = order.customFields?.tallySaleAt ?? order.orderPlacedAt ?? order.updatedAt;
   const tz = timezone === 'device' ? undefined : timezone;
   const day = storeDayOf(instant, timezone), today = storeDayOf(now.toISOString(), timezone);
