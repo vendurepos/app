@@ -52,11 +52,19 @@ it('the header names the bound register only when the store lists more than one'
 
 describe('registerStatus', () => {
   it('says since when and on which device a register is open', () => {
-    expect(registerStatus(undefined, now, englishT)).toBeNull();
-    expect(registerStatus(listedRegister('a'), now, englishT)).toBeNull();
+    expect(registerStatus(undefined, now, englishT, 'en-GB')).toBeNull();
+    expect(registerStatus(listedRegister('a'), now, englishT, 'en-GB')).toBeNull();
     const session = { status: 'open' as const, openedAt: at, openedBy: null, deviceName: 'Till two' };
-    expect(registerStatus(listedRegister('a', session), now, englishT)).toBe('Open since 14:38 on Till two');
-    expect(registerStatus(listedRegister('a', { ...session, deviceName: null }), now, englishT)).toBe('Open since 14:38');
+    expect(registerStatus(listedRegister('a', session), now, englishT, 'en-GB')).toBe('Open since 14:38 on Till two');
+    expect(registerStatus(listedRegister('a', { ...session, deviceName: null }), now, englishT, 'en-GB')).toBe('Open since 14:38');
+  });
+
+  it('dates a register opened on another day in the locale it is given', () => {
+    const now = new Date(2026, 10, 17, 9, 0);
+    const openedAt = new Date(2026, 10, 16, 14, 38).toISOString();
+    const register = listedRegister('two', { status: 'open', openedAt, openedBy: null, deviceName: 'Till two' });
+    expect(registerStatus(register, now, englishT, 'en-GB')).toBe('Open since Mon 16 Nov 14:38 on Till two');
+    expect(registerStatus(register, now, englishT, 'en-US')).toBe('Open since Mon, Nov 16 14:38 on Till two');
   });
 });
 
@@ -64,13 +72,27 @@ describe('registerChoices', () => {
   it("puts this device's own register first, then the others in the list's order", () => {
     const own = listedRegister('own', { status: 'open', openedAt: at, openedBy: null, deviceName: 'Till own' });
     const [b, c] = [listedRegister('b'), listedRegister('c')];
-    const choices = registerChoices('own', [b, own, c], now, englishT);
+    const choices = registerChoices('own', [b, own, c], now, englishT, 'en-GB');
     expect(choices.map(choice => choice.id)).toEqual(['own', 'b', 'c']);
-    expect(choices[0]).toEqual({ id: 'own', label: 'This device', status: registerStatus(own, now, englishT) });
+    expect(choices[0]).toEqual({ id: 'own', label: 'This device', status: registerStatus(own, now, englishT, 'en-GB') });
     expect(choices[1]).toEqual({ id: 'b', label: 'Till b', status: null });
-    const unlisted = registerChoices('mine', [b, c], now, englishT);
+    const unlisted = registerChoices('mine', [b, c], now, englishT, 'en-GB');
     expect(unlisted.map(choice => choice.id)).toEqual(['mine', 'b', 'c']);
     expect(unlisted[0]).toEqual({ id: 'mine', label: 'This device', status: null });
+  });
+
+  it('dates the own register status in the locale it is given', () => {
+    const now = new Date(2026, 10, 17, 9, 0);
+    const openedAt = new Date(2026, 10, 16, 14, 38).toISOString();
+    const own = listedRegister('own', { status: 'open', openedAt, openedBy: null, deviceName: 'Till own' });
+    expect(registerChoices('own', [own], now, englishT, 'en-US')[0]?.status).toBe('Open since Mon, Nov 16 14:38 on Till own');
+  });
+
+  it('dates another register status in the locale it is given', () => {
+    const own = listedRegister('own');
+    const two = listedRegister('two', { status: 'open', openedAt: new Date(2026, 10, 16, 14, 38).toISOString(), openedBy: null, deviceName: 'Till two' });
+    const now = new Date(2026, 10, 17, 9, 0);
+    expect(registerChoices('own', [own, two], now, englishT, 'en-US')[1]?.status).toBe('Open since Mon, Nov 16 14:38 on Till two');
   });
 });
 

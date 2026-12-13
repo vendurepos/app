@@ -27,18 +27,18 @@ export function headerPlace(listed: readonly Pick<ListedRegister, 'id' | 'lastDe
 }
 
 /** "Open since 14:38 on Front till" (openSince's form; no " on …" without a device name); null without a live session or a listed register. */
-export function registerStatus(register: ListedRegister | undefined, now: Date, t: AppT): string | null {
+export function registerStatus(register: ListedRegister | undefined, now: Date, t: AppT, locale: string): string | null {
   const session = register?.session;
   if (!session) return null;
-  const time = openSince(new Date(session.openedAt), now);
+  const time = openSince(new Date(session.openedAt), now, locale);
   return session.deviceName ? t('vendurepos.register_choice.open_since_on', { time, device: session.deviceName }) : t('vendurepos.register_choice.open_since', { time });
 }
 
 /** v2's "Which register is this device at?": this till's own register first under the own-register label (vendurepos.register_choice.this_device), then the others in the list's order. */
-export function registerChoices(ownId: string, listed: readonly ListedRegister[], now: Date, t: AppT): RegisterChoice[] {
+export function registerChoices(ownId: string, listed: readonly ListedRegister[], now: Date, t: AppT, locale: string): RegisterChoice[] {
   return [
-    { id: ownId, label: t('vendurepos.register_choice.this_device'), status: registerStatus(listed.find(r => r.id === ownId), now, t) },
-    ...listed.filter(r => r.id !== ownId).map(r => ({ id: r.id, label: registerLabel(r, t), status: registerStatus(r, now, t) })),
+    { id: ownId, label: t('vendurepos.register_choice.this_device'), status: registerStatus(listed.find(r => r.id === ownId), now, t, locale) },
+    ...listed.filter(r => r.id !== ownId).map(r => ({ id: r.id, label: registerLabel(r, t), status: registerStatus(r, now, t, locale) })),
   ];
 }
 
@@ -53,8 +53,8 @@ export function registerFilterOptions(boundId: string, listed: readonly Pick<Lis
 
 /** The cashier sheet's Register row (CHECKLIST 6.1): the bound register as the picker labels it, "Register <first 8>" when unlisted. */
 export function boundRegisterLabel(ownId: string, listed: readonly ListedRegister[], boundId: string, t: AppT): string {
-  return registerChoices(ownId, listed, new Date(), t).find((c) => c.id === boundId)?.label
-    ?? registerLabel({ id: boundId, lastDeviceName: null }, t);
+  if (boundId === ownId) return t('vendurepos.register_choice.this_device');
+  return registerLabel(listed.find((register) => register.id === boundId) ?? { id: boundId, lastDeviceName: null }, t);
 }
 
 let tillHoldsSession = false;

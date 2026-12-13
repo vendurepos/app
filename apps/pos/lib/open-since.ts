@@ -1,9 +1,7 @@
 const pad = (n: number) => String(n).padStart(2, '0');
-// The till's short day form, as the Reports hero's dates (lib/till-sales-hero.tsx): "Mon 16 Nov".
-const DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 
-/** "14:38" for a register opened today, "Mon 16 Nov 14:38" for one left open from another day; device time, as the till's clock. */
-export function openSince(opened: Date, now: Date): string {
+/** "14:38" for a register opened today, "Mon 16 Nov 14:38" (en-GB) for one left open from another day, the day in the till's date locale (language-setting.ts dateLocale, #897); device time, as the till's clock. */
+export function openSince(opened: Date, now: Date, locale: string): string {
   const time = `${pad(opened.getHours())}:${pad(opened.getMinutes())}`;
-  return opened.toDateString() === now.toDateString() ? time : `${DAY.format(opened)} ${time}`;
+  return opened.toDateString() === now.toDateString() ? time : `${new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(opened)} ${time}`;
 }

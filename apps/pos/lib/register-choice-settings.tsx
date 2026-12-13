@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { Pressable, View } from 'react-native';
 import { Card, CardContent, CardHeader, CardTitle, Text, VStack } from '@tallyui/components';
+import { useDateLocale } from './language-setting';
 import { fetchRegisters, pickRefusal, registerChoices, type ListedRegister } from './register-choice';
 import { defaultStore, type Session } from './session';
 import { bindRegister, boundRegisterId, ownRegisterId } from './till-ids';
@@ -9,6 +10,7 @@ import { useAppT } from './use-app-t';
 /** Settings › General: v2's register picker, the register this device is at (CHECKLIST 6.6). */
 export function RegisterChoiceSettings({ session, tillUpdatesPending }: { session: Session; tillUpdatesPending?: number }): JSX.Element {
   const t = useAppT();
+  const locale = useDateLocale();
   const [own] = useState(() => ownRegisterId(defaultStore()));
   const [bound, setBound] = useState(() => boundRegisterId(defaultStore()));
   const [listed, setListed] = useState<ListedRegister[]>([]);
@@ -37,7 +39,7 @@ export function RegisterChoiceSettings({ session, tillUpdatesPending }: { sessio
         <VStack space="sm">
           <Text>{t('vendurepos.settings_register_choice.question')}</Text>
           <View testID="register-choices" accessibilityRole="radiogroup" aria-label={t('vendurepos.settings_register_choice.question')}>
-          {registerChoices(own, listed, new Date(), t).map((choice) => {
+          {registerChoices(own, listed, new Date(), t, locale).map((choice) => {
             const testID = choice.id === own ? 'register-choice-own' : `register-choice-${choice.id}`;
             return (
               <Pressable key={choice.id} testID={testID} accessibilityRole="radio" aria-checked={choice.id === bound}

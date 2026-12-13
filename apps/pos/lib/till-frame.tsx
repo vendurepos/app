@@ -9,6 +9,7 @@ import type { MovementType, PosOrder, PosRefundCollection, useRegisterSession } 
 import type { RxCollection } from 'rxdb';
 import { BellIcon, CashIcon, CustomersIcon, HealthIcon, OrdersIcon, PosIcon, ProductsIcon, ReportsIcon, SettingsIcon, SupportIcon } from './nav-icons';
 import type { TillNavEntry, TillNavId } from './till-nav';
+import { useDateLocale } from './language-setting';
 import { openSince } from './open-since';
 import { useFreshList } from './use-fresh-list';
 import { cashierSalesToday } from './till-reports';
@@ -41,6 +42,7 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
   locked: string | null | undefined; pending: boolean; onHandOver?(): void; onSignOut(): void;
 }): JSX.Element {
   const t = useAppT();
+  const locale = useDateLocale();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent testID="cashier-sheet" dataSet={{ print: 'hide' }}
@@ -48,7 +50,7 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
         <DialogHeader className="text-left">
           <DialogTitle>{name}</DialogTitle>
           <DialogDescription>{store}</DialogDescription>
-          {openedAt ? <Text testID="cashier-shift-since" className="text-sm text-muted-foreground">{t('vendurepos.till_frame.open_since', { register: registerName ?? t('vendurepos.till_frame.register'), time: openSince(new Date(openedAt), new Date()) })}</Text> : null}
+          {openedAt ? <Text testID="cashier-shift-since" className="text-sm text-muted-foreground">{t('vendurepos.till_frame.open_since', { register: registerName ?? t('vendurepos.till_frame.register'), time: openSince(new Date(openedAt), new Date(), locale) })}</Text> : null}
         </DialogHeader>
         <VStack className="items-start" space="sm">{children}</VStack>
         {/* A record() not yet settled would be lost with the sale, and a close with its Z; the outbox closes its store at unmount. */}

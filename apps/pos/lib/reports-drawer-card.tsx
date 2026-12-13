@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { Button, Card, Text } from '@tallyui/components';
 import { formatMoney } from '@tallyui/core';
 import type { useRegisterSession } from '@tallyui/pos';
+import { useDateLocale } from './language-setting';
 import { openSince } from './open-since';
 import { useAppT } from './use-app-t';
 
@@ -12,6 +13,7 @@ export function ReportsDrawerCard({ register, currency, cashier, onPrintXReport,
   onPrintXReport(): Promise<void>; onOpenRegister(): void;
 }): JSX.Element | null {
   const t = useAppT();
+  const locale = useDateLocale();
   const [printError, setPrintError] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
   if (register.session?.status !== 'open') return null;
@@ -33,7 +35,7 @@ export function ReportsDrawerCard({ register, currency, cashier, onPrintXReport,
   return (
     <Card testID="reports-drawer" className="flex-row flex-wrap items-center gap-4 p-4">
       <Text testID="reports-drawer-status" className="font-semibold">
-        {t('vendurepos.reports_drawer.status', { since: openSince(opened, new Date()), cashier })}
+        {t('vendurepos.reports_drawer.status', { since: openSince(opened, new Date(), locale), cashier })}
       </Text>
       {!register.blind && terms ? (
         <View className="flex-row flex-wrap items-center gap-2">
