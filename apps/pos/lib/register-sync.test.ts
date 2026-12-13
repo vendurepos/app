@@ -1,5 +1,6 @@
 import type { OutboxState } from '@tallyui/pos';
 import { describe, expect, it } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { registerSyncNotice } from './register-sync';
 
 const state = (patch: Partial<OutboxState> = {}): OutboxState => ({ pending: 2, sending: false, ...patch });
@@ -11,44 +12,44 @@ const stuck = (...reasons: string[]): OutboxState['stuck'] => ({
 
 describe('registerSyncNotice', () => {
   it('shows nothing while till updates are only pending, sending or retrying', () => {
-    expect(registerSyncNotice(state(), 0)).toBeUndefined();
-    expect(registerSyncNotice(state({ sending: true, lastRetryReason: 'status_503', nextAttemptAt: 1 }), 0)).toBeUndefined();
+    expect(registerSyncNotice(state(), 0, englishT)).toBeUndefined();
+    expect(registerSyncNotice(state({ sending: true, lastRetryReason: 'status_503', nextAttemptAt: 1 }), 0, englishT)).toBeUndefined();
   });
 
   it('shows nothing for a closure held behind its orders, even once the outbox counts it stuck', () => {
-    expect(registerSyncNotice(state({ lastRetryReason: 'orders_pending' }), 0)).toBeUndefined();
-    expect(registerSyncNotice(state({ lastRetryReason: 'orders_pending', stuck: stuck('orders_pending', 'orders_pending') }), 0))
+    expect(registerSyncNotice(state({ lastRetryReason: 'orders_pending' }), 0, englishT)).toBeUndefined();
+    expect(registerSyncNotice(state({ lastRetryReason: 'orders_pending', stuck: stuck('orders_pending', 'orders_pending') }), 0, englishT))
       .toBeUndefined();
   });
 
   it('shows a stuck till update that keeps failing at the store, beside a held one', () => {
-    expect(registerSyncNotice(state({ stuck: stuck('status_503') }), 0)).toBe(
+    expect(registerSyncNotice(state({ stuck: stuck('status_503') }), 0, englishT)).toBe(
       "Till updates aren't reaching the online store. Keep selling: they're saved on this till and will send by themselves.");
-    expect(registerSyncNotice(state({ stuck: stuck('orders_pending', 'no_progress') }), 0)).toMatch(/^Till updates aren't reaching/);
+    expect(registerSyncNotice(state({ stuck: stuck('orders_pending', 'no_progress') }), 0, englishT)).toMatch(/^Till updates aren't reaching/);
   });
 
   it('shows a refused send', () => {
-    expect(registerSyncNotice(state({ refused: { status: 422, reason: 'test' } }), 0)).toBe('2 till updates waiting to sync · The '
+    expect(registerSyncNotice(state({ refused: { status: 422, reason: 'test' } }), 0, englishT)).toBe('2 till updates waiting to sync · The '
       + 'online store refused the last send. This till will try again with the next till update, or when the app is reopened.');
   });
 
   it('asks to sign in again on a refused 403 send, like a 401', () => {
-    expect(registerSyncNotice(state({ refused: { status: 403, reason: 'Forbidden' } }), 0))
+    expect(registerSyncNotice(state({ refused: { status: 403, reason: 'Forbidden' } }), 0, englishT))
       .toBe("Till updates aren't sending: this till needs to sign in to the online store again.");
-    expect(registerSyncNotice(state({ refused: { status: 403, reason: 'Forbidden' } }), 0))
-      .toBe(registerSyncNotice(state({ authRequired: true }), 0));
-    expect(registerSyncNotice(state({ refused: { status: 422, reason: 'test' } }), 0)).toBe('2 till updates waiting to sync · The '
+    expect(registerSyncNotice(state({ refused: { status: 403, reason: 'Forbidden' } }), 0, englishT))
+      .toBe(registerSyncNotice(state({ authRequired: true }), 0, englishT));
+    expect(registerSyncNotice(state({ refused: { status: 422, reason: 'test' } }), 0, englishT)).toBe('2 till updates waiting to sync · The '
       + 'online store refused the last send. This till will try again with the next till update, or when the app is reopened.');
   });
 
   it('shows a sign-in the store refused, first', () => {
-    expect(registerSyncNotice(state({ authRequired: true, refused: { status: 422, reason: 'test' }, stuck: stuck('status_503') }), 1))
+    expect(registerSyncNotice(state({ authRequired: true, refused: { status: 422, reason: 'test' }, stuck: stuck('status_503') }), 1, englishT))
       .toBe("Till updates aren't sending: this till needs to sign in to the online store again.");
   });
 
   it('shows till updates the store rejected, which the outbox state never carries', () => {
-    expect(registerSyncNotice(state(), 1)).toBe('1 till update needs attention · The online store refused it, and later till updates '
+    expect(registerSyncNotice(state(), 1, englishT)).toBe('1 till update needs attention · The online store refused it, and later till updates '
       + "wait behind it. Ask the store owner to look at the sync log in this till's Settings.");
-    expect(registerSyncNotice(state({ refused: { status: 422, reason: 'test' } }), 2)).toMatch(/^2 till updates need attention · .* them,/);
+    expect(registerSyncNotice(state({ refused: { status: 422, reason: 'test' } }), 2, englishT)).toMatch(/^2 till updates need attention · .* them,/);
   });
 });

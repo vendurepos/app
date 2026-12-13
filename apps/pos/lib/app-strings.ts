@@ -907,6 +907,21 @@ export const APP_EN = {
   'vendurepos.sign_out_lock.closing': 'Sign out waits for the register to finish closing.',
   'vendurepos.sign_out_lock.saving': 'Sign out waits until the sale is saved.',
   'vendurepos.sign_out_lock.holds_payment': 'Take the rest of the payment or cancel it before signing out.',
+  'vendurepos.register_sync.sign_in': "Till updates aren't sending: this till needs to sign in to the online store again.",
+  'vendurepos.register_sync.rejected_one': "{count} till update needs attention · The online store refused it, and later till updates wait behind it. Ask the store owner to look at the sync log in this till's Settings.",
+  'vendurepos.register_sync.rejected_other': "{count} till updates need attention · The online store refused them, and later till updates wait behind them. Ask the store owner to look at the sync log in this till's Settings.",
+  'vendurepos.register_sync.refused_one': '{count} till update waiting to sync · The online store refused the last send. This till will try again with the next till update, or when the app is reopened.',
+  'vendurepos.register_sync.refused_other': '{count} till updates waiting to sync · The online store refused the last send. This till will try again with the next till update, or when the app is reopened.',
+  'vendurepos.register_sync.not_reaching': "Till updates aren't reaching the online store. Keep selling: they're saved on this till and will send by themselves.",
+  'vendurepos.register_conflict.open_elsewhere': 'This register is open on another till.',
+  'vendurepos.register_conflict.taking_over': 'Taking over this register… waiting for the online store.',
+  'vendurepos.register_conflict.unnamed_till': 'another till',
+  'vendurepos.register_conflict.open_on': 'This register is open on {till}.',
+  'vendurepos.register_conflict.open_on_since': 'This register is open on {till} since {since}.',
+  'vendurepos.register_conflict.open_on_by': 'This register is open on {till} by {by}.',
+  'vendurepos.register_conflict.open_on_since_by': 'This register is open on {till} since {since} by {by}.',
+  'vendurepos.register_conflict_card.take_over': 'Take over',
+  'vendurepos.register_conflict_card.choose_another': 'Choose another register',
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */

@@ -1,4 +1,5 @@
 import type { useRegisterSession } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 
 type Conflict = ReturnType<typeof useRegisterSession>['conflict'];
 
@@ -8,14 +9,17 @@ export function isClosingStatus(status: string | undefined): boolean {
 }
 
 /** The card's one line about the other till, the plainest first. */
-export function registerConflictText(conflict: Conflict): string {
-  if (!conflict) return 'This register is open on another till.';
-  if (conflict.takingOver) return 'Taking over this register… waiting for the online store.';
-  const where = conflict.deviceName?.trim() || 'another till';
+export function registerConflictText(conflict: Conflict, t: AppT): string {
+  if (!conflict) return t('vendurepos.register_conflict.open_elsewhere');
+  if (conflict.takingOver) return t('vendurepos.register_conflict.taking_over');
+  const till = conflict.deviceName?.trim() || t('vendurepos.register_conflict.unnamed_till');
   const openedAt = conflict.openedAt ? new Date(conflict.openedAt) : null;
-  const since = openedAt && !Number.isNaN(openedAt.getTime()) ? ' since ' + openedAt.toLocaleString() : '';
-  const by = conflict.openedBy ? ' by ' + conflict.openedBy : '';
-  return 'This register is open on ' + where + since + by + '.';
+  const since = openedAt && !Number.isNaN(openedAt.getTime()) ? openedAt.toLocaleString() : null;
+  const by = conflict.openedBy || null;
+  if (since !== null && by !== null) return t('vendurepos.register_conflict.open_on_since_by', { till, since, by });
+  if (since !== null) return t('vendurepos.register_conflict.open_on_since', { till, since });
+  if (by !== null) return t('vendurepos.register_conflict.open_on_by', { till, by });
+  return t('vendurepos.register_conflict.open_on', { till });
 }
 
 /** Take over is offered only from register contract 2 (ADR-078); before it the store cannot hand a register over. */

@@ -3,10 +3,12 @@ import { useState } from 'react';
 import { Button, Text, VStack, HStack } from '@tallyui/components';
 import type { useRegisterSession } from '@tallyui/pos';
 import { canTakeOver, registerConflictText } from './register-conflict';
+import { useAppT } from './use-app-t';
 
 export function RegisterConflictCard({ register, registerContract, onChoseAnother, className }: {
   register: ReturnType<typeof useRegisterSession>; registerContract: number | undefined; onChoseAnother(): void; className?: string;
 }) {
+  const t = useAppT();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,15 +39,15 @@ export function RegisterConflictCard({ register, registerContract, onChoseAnothe
 
   return (
     <VStack testID="register-conflict" className={className} space="sm">
-      <Text>{registerConflictText(register.conflict)}</Text>
+      <Text>{registerConflictText(register.conflict, t)}</Text>
       <HStack space="sm">
         {canTakeOver(registerContract) ? (
           <Button testID="register-take-over" disabled={pending || register.conflict?.takingOver} onPress={() => void takeOver()}>
-            <Text>Take over</Text>
+            <Text>{t('vendurepos.register_conflict_card.take_over')}</Text>
           </Button>
         ) : null}
         <Button testID="register-choose-another" variant="secondary" disabled={pending} onPress={() => void chooseAnother()}>
-          <Text>Choose another register</Text>
+          <Text>{t('vendurepos.register_conflict_card.choose_another')}</Text>
         </Button>
       </HStack>
       {error ? <Text testID="register-conflict-error" accessibilityRole="alert" className="text-destructive">{error}</Text> : null}
