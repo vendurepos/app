@@ -568,7 +568,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                 <VStack>
                   {register.lastClosure.unsynced_count > 0 ? <Text testID="closure-unsynced">{unsyncedNote(register.lastClosure.unsynced_count, t)}</Text> : null}
                   {/* A blind cashier sees what they counted, never the expected figure or the variance (Front desk ruling, 2026-11-21). */}
-                  {register.blind ? <Text testID="closure-blind-counted">{blindClosureText(register.lastClosure.counted.cash ?? 0, currency)}</Text> : null}
+                  {register.blind ? <Text testID="closure-blind-counted">{blindClosureText(register.lastClosure.counted.cash ?? 0, currency, t)}</Text> : null}
                 </VStack>
               </View>
             </Portal>
