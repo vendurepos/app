@@ -1026,9 +1026,13 @@ test("a customer display pairs on a second page, shows the till's cart, and a fo
     // ?store= only prefills the field: no code entry until Continue.
     await expect(display.getByTestId('display-store-url')).toHaveValue(STORE_URL);
     await expect(display.getByTestId('display-store-continue')).toBeVisible();
+    await expect(display.getByTestId('display-store-title')).toHaveText('Customer display');
+    await expect(display.getByTestId('display-store-continue')).toHaveText('Continue');
+    await expect(display).toHaveTitle('Customer display');
     await expect(display.getByTestId('display-code')).toHaveCount(0);
     await display.getByTestId('display-store-continue').click();
     await expect(display.getByTestId('display-code')).toBeVisible();
+    await expect(display.getByTestId('display-change-store')).toHaveText('Change store');
 
     await page.getByTestId('settings-open').click();
     await page.getByTestId('settings-section-customer-display').click();
