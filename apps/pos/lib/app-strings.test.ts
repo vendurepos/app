@@ -94,6 +94,8 @@ const SOURCES = {
   'vendurepos.till_sales_hero.': './till-sales-hero.tsx',
   'vendurepos.notifications.': './notifications-sheet.tsx',
   'vendurepos.notices.': './notices.ts',
+  'vendurepos.sign_in_again.': './sign-in-again.tsx',
+  'vendurepos.sign_out_lock.': './sign-out-lock.ts',
 } as const;
 
 function escapeRegExp(text: string): string {
