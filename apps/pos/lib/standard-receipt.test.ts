@@ -5,7 +5,10 @@ import {
   buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_HTML_TEMPLATE, PrintError, receiptTemplateData, renderLogiclessTemplate,
   type PrintJob, type PrintTransport, type ReceiptData,
 } from '@tallyui/pos';
+import { receiptDate } from './receipt-date';
 import { liveReceiptCashierKind, liveReceiptOrderNumber, printStandardReceipt, standardReceiptHtml } from './standard-receipt';
+
+const LOCALE = 'en-GB';
 
 // liveReceiptOrderNumber uses @tallyui/components' orderReference, which loads react-native: resolve it to react-native-web
 // (and stub svg and uniwind) before the static imports above (vi.hoisted runs first), as unknown-variant-payback.test.ts does.
@@ -41,12 +44,12 @@ function recordingTransport(): PrintTransport & { jobs: PrintJob[] } {
 }
 
 it("renders TallyUI's Standard body, unchanged, over the receipt's template data", () => {
-  expect(standardReceiptHtml(receipt)).toBe(renderLogiclessTemplate(DEFAULT_RECEIPT_HTML_TEMPLATE, receiptTemplateData(receipt)));
+  expect(standardReceiptHtml(receipt, LOCALE)).toBe(renderLogiclessTemplate(DEFAULT_RECEIPT_HTML_TEMPLATE, receiptTemplateData(receipt, { formatDate: (iso: string) => receiptDate(iso, LOCALE) })));
 });
 
 it("carries the line, total, payment and change as the template data formats them", () => {
-  const data = receiptTemplateData(receipt);
-  const html = standardReceiptHtml(receipt);
+  const data = receiptTemplateData(receipt, { formatDate: (iso: string) => receiptDate(iso, LOCALE) });
+  const html = standardReceiptHtml(receipt, LOCALE);
   expect(data.payments).toHaveLength(1);
   for (const text of [data.lines[0].name, data.total, data.payments[0].method, data.payments[0].amount, data.change]) {
     expect(text).not.toBe('');
@@ -58,21 +61,21 @@ it("carries the line, total, payment and change as the template data formats the
 
 it('sends one receipt job whose html is the Standard body', async () => {
   const transport = recordingTransport();
-  await printStandardReceipt(receipt, transport);
+  await printStandardReceipt(receipt, LOCALE, transport);
   expect(transport.jobs).toHaveLength(1);
   expect(transport.jobs[0].kind).toBe('receipt');
-  expect(transport.jobs[0].html).toBe(standardReceiptHtml(receipt));
+  expect(transport.jobs[0].html).toBe(standardReceiptHtml(receipt, LOCALE));
   expect(transport.jobs[0].id).not.toBe('');
 });
 
 it('resolves when the transport refuses the print', async () => {
   const refusing: PrintTransport = { name: 'refusing', print: () => Promise.reject(new PrintError('unavailable', 'No document to print from')) };
-  await expect(printStandardReceipt(receipt, refusing)).resolves.toBeUndefined();
+  await expect(printStandardReceipt(receipt, LOCALE, refusing)).resolves.toBeUndefined();
 });
 
 it('resolves when the transport throws as it is called', async () => {
   const throwing: PrintTransport = { name: 'throwing', print: () => { throw new Error('no frame'); } };
-  await expect(printStandardReceipt(receipt, throwing)).resolves.toBeUndefined();
+  await expect(printStandardReceipt(receipt, LOCALE, throwing)).resolves.toBeUndefined();
 });
 
 /** The Order row's value: the template prints `<tr><td>Order</td><td …>{{order.number}}</td></tr>`. */
@@ -104,16 +107,16 @@ it('G1: a whitespace-only store code counts as unknown: the Order row is the sho
 it('G1: the Standard paper prints the store code in the Order row, not the local order id', () => {
   const order = liveSale('cash');
   const posOrder = { id: order.id, payments: [] };
-  const html = standardReceiptHtml(buildReceiptData(order, { storeName: 'S', orderNumber: liveReceiptOrderNumber('DEMO-12', posOrder) }, posOrder));
+  const html = standardReceiptHtml(buildReceiptData(order, { storeName: 'S', orderNumber: liveReceiptOrderNumber('DEMO-12', posOrder) }, posOrder), LOCALE);
   expect(orderRow(html)).toBe('DEMO-12');
-  const unnumbered = standardReceiptHtml(buildReceiptData(order, { storeName: 'S', orderNumber: liveReceiptOrderNumber(null, posOrder) }, posOrder));
+  const unnumbered = standardReceiptHtml(buildReceiptData(order, { storeName: 'S', orderNumber: liveReceiptOrderNumber(null, posOrder) }, posOrder), LOCALE);
   expect(orderRow(unnumbered)).toBe(order.id.slice(-8));
   expect(order.id.length).toBeGreaterThan(8);
 });
 
 it("G2: TallyUI's rule for a payment whose method is itself a listed code (not a till leg): the paper prints its title, not its id", () => {
   const methods = [{ id: 'card-sumup', title: 'SumUp card', kind: 'card' }] as unknown as PaymentMethodDescriptor[];
-  const html = standardReceiptHtml(buildReceiptData(liveSale('card-sumup'), { storeName: 'S', paymentMethods: methods }, { payments: [] }));
+  const html = standardReceiptHtml(buildReceiptData(liveSale('card-sumup'), { storeName: 'S', paymentMethods: methods }, { payments: [] }), LOCALE);
   expect(html).toContain('>SumUp card<');
   expect(html).not.toContain('card-sumup');
   expect(html).not.toContain('Card sumup');
@@ -123,12 +126,12 @@ it("G2: a real till leg (cash, or external with the listed code in methodId) pri
   const methods = [{ id: 'voucher', title: 'Gift voucher' }, { id: 'cash', title: 'Till cash' }] as unknown as PaymentMethodDescriptor[];
   const voucherSale = liveSale('external', 'voucher');
   expect(voucherSale.payments[0].methodId).toBe('voucher');
-  const voucher = standardReceiptHtml(buildReceiptData(voucherSale, { storeName: 'S', paymentMethods: methods }, { payments: [] }));
+  const voucher = standardReceiptHtml(buildReceiptData(voucherSale, { storeName: 'S', paymentMethods: methods }, { payments: [] }), LOCALE);
   expect(voucher).toContain('>Card terminal<');
   expect(voucher).not.toContain('Gift voucher');
   expect(voucher).not.toContain('>voucher<');
   expect(voucher).not.toContain('>Voucher<');
-  const cash = standardReceiptHtml(buildReceiptData(liveSale('cash'), { storeName: 'S', paymentMethods: methods }, { payments: [] }));
+  const cash = standardReceiptHtml(buildReceiptData(liveSale('cash'), { storeName: 'S', paymentMethods: methods }, { payments: [] }), LOCALE);
   expect(cash).toContain('>Cash<');
   expect(cash).not.toContain('Till cash');
 });
@@ -137,7 +140,7 @@ it('G3: two charged tax rates print a Total tax row above both rate rows; one ra
   const twoRates = { ...receipt, totals: { taxInclusive: false, subtotalMinor: 1699, discountMinor: 0, totalMinor: 1914, taxMinor: 215,
     taxLines: [{ label: 'Standard DE', ratePpm: 190_000, amountMinor: 152 }, { label: 'Reduced DE', ratePpm: 70_000, amountMinor: 63 }] } } satisfies ReceiptData;
   const data = receiptTemplateData(twoRates);
-  const html = standardReceiptHtml(twoRates);
+  const html = standardReceiptHtml(twoRates, LOCALE);
   const total = html.indexOf('>Total tax<');
   expect(total).toBeGreaterThan(-1);
   expect(html).toContain(data.taxTotal!.amount);
@@ -146,7 +149,7 @@ it('G3: two charged tax rates print a Total tax row above both rate rows; one ra
   for (const rate of data.taxes) expect(html.indexOf(`>${rate.label}<`)).toBeGreaterThan(total);
   const oneRate = { ...receipt, totals: { taxInclusive: false, subtotalMinor: 800, discountMinor: 0, totalMinor: 952, taxMinor: 152,
     taxLines: [{ label: 'Standard DE', ratePpm: 190_000, amountMinor: 152 }] } } satisfies ReceiptData;
-  expect(standardReceiptHtml(oneRate)).not.toContain('Total tax');
+  expect(standardReceiptHtml(oneRate, LOCALE)).not.toContain('Total tax');
 });
 
 /** Every `<tr><td>label</td><td …>value</td></tr>` row of the Standard paper, as [label, value]. */
@@ -160,10 +163,10 @@ it('G5: a device-key session is a till; any other session is staff', () => {
 
 it('G5: on a till session the Standard paper labels the cashier row "Till" with the till\'s name; a staff session\'s says "Cashier"', () => {
   const order = liveSale('cash');
-  const till = rows(standardReceiptHtml(buildReceiptData(order, { storeName: 'S', cashier: 'Front till', cashierKind: liveReceiptCashierKind(true) }, { payments: [] })));
+  const till = rows(standardReceiptHtml(buildReceiptData(order, { storeName: 'S', cashier: 'Front till', cashierKind: liveReceiptCashierKind(true) }, { payments: [] }), LOCALE));
   expect(till).toContainEqual(['Till', 'Front till']);
   expect(till.some(([label]) => label === 'Cashier')).toBe(false);
-  const staff = rows(standardReceiptHtml(buildReceiptData(order, { storeName: 'S', cashier: 'sam@shop.test', cashierKind: liveReceiptCashierKind(false) }, { payments: [] })));
+  const staff = rows(standardReceiptHtml(buildReceiptData(order, { storeName: 'S', cashier: 'sam@shop.test', cashierKind: liveReceiptCashierKind(false) }, { payments: [] }), LOCALE));
   expect(staff).toContainEqual(['Cashier', 'sam@shop.test']);
   expect(staff.some(([label]) => label === 'Till')).toBe(false);
 });

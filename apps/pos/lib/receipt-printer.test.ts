@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, PAPER_COLUMNS, receiptTemplateData, type PrinterProfile, type ReceiptData } from '@tallyui/pos';
+import { receiptDate } from './receipt-date';
 import type { AppT } from './app-strings';
 import { directPrinter, printedOn, printFailed, printFailedAfterClose, printReceiptTo, printTestTo, thermalReceiptBytes } from './receipt-printer';
 import { englishT } from './__fixtures__/app-t-en';
+
+const LOCALE = 'en-GB';
 
 // TEST-NET-1: never a real printer. The sinks read globalThis.fetch per request, so a stubbed fetch catches every job.
 const epson: PrinterProfile = { id: 'front', name: 'Front counter', connectionType: 'network', vendor: 'epson', address: '192.0.2.10', port: 9100, columns: 42 };
@@ -57,7 +60,7 @@ it('prints through the dialog when the thermal templates are routed there', () =
 });
 
 it('posts a receipt to the Epson printer over ePOS-Print', async () => {
-  expect(await printReceiptTo(epson, receipt, englishT)).toBeNull();
+  expect(await printReceiptTo(epson, receipt, englishT, LOCALE)).toBeNull();
   const { url, init } = onlyRequest();
   expect(url.hostname).toBe('192.0.2.10');
   expect(url.pathname).toBe('/cgi-bin/epos/service.cgi');
@@ -66,7 +69,7 @@ it('posts a receipt to the Epson printer over ePOS-Print', async () => {
 
 it('posts a receipt to the Star printer over WebPRNT', async () => {
   fetchMock.mockImplementation(async () => new Response('<Status>Normal</Status>', { status: 200 }));
-  expect(await printReceiptTo(star, receipt, englishT)).toBeNull();
+  expect(await printReceiptTo(star, receipt, englishT, LOCALE)).toBeNull();
   const { url, init } = onlyRequest();
   expect(url.hostname).toBe('192.0.2.10');
   expect(url.pathname).toBe('/StarWebPRNT/SendMessage');
@@ -74,14 +77,14 @@ it('posts a receipt to the Star printer over WebPRNT', async () => {
 });
 
 it("prints TallyUI's 80 mm thermal body on an 80 mm printer", async () => {
-  expect(await printReceiptTo(epson, receipt, englishT)).toBeNull();
-  const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['80mm'], receiptTemplateData(receipt, { escposCodePage: 'cp437' }), { columns: 42 });
+  expect(await printReceiptTo(epson, receipt, englishT, LOCALE)).toBeNull();
+  const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['80mm'], receiptTemplateData(receipt, { escposCodePage: 'cp437', formatDate: (iso: string) => receiptDate(iso, LOCALE) }), { columns: 42 });
   expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
 });
 
 it("prints TallyUI's 58 mm thermal body on a 58 mm printer", async () => {
-  expect(await printReceiptTo({ ...epson, columns: 32 }, receipt, englishT)).toBeNull();
-  const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['58mm'], receiptTemplateData(receipt, { escposCodePage: 'cp437' }), { columns: 32 });
+  expect(await printReceiptTo({ ...epson, columns: 32 }, receipt, englishT, LOCALE)).toBeNull();
+  const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES['58mm'], receiptTemplateData(receipt, { escposCodePage: 'cp437', formatDate: (iso: string) => receiptDate(iso, LOCALE) }), { columns: 32 });
   expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
 });
 
@@ -89,14 +92,14 @@ const hasCommand = (bytes: Uint8Array, command: number[]) => Buffer.from(bytes).
 
 it("cuts unless the printer's auto-cut is off", () => {
   const cut = [0x1d, 0x56];
-  expect(hasCommand(thermalReceiptBytes(epson, receipt), cut)).toBe(true);
-  expect(hasCommand(thermalReceiptBytes({ ...epson, autoCut: false }, receipt), cut)).toBe(false);
+  expect(hasCommand(thermalReceiptBytes(epson, receipt, LOCALE), cut)).toBe(true);
+  expect(hasCommand(thermalReceiptBytes({ ...epson, autoCut: false }, receipt, LOCALE), cut)).toBe(false);
 });
 
 it('pulses the drawer only when the printer opens it after a receipt', () => {
   const pulse = [0x1b, 0x70];
-  expect(hasCommand(thermalReceiptBytes({ ...epson, autoOpenDrawer: true }, receipt), pulse)).toBe(true);
-  expect(hasCommand(thermalReceiptBytes(epson, receipt), pulse)).toBe(false);
+  expect(hasCommand(thermalReceiptBytes({ ...epson, autoOpenDrawer: true }, receipt, LOCALE), pulse)).toBe(true);
+  expect(hasCommand(thermalReceiptBytes(epson, receipt, LOCALE), pulse)).toBe(false);
 });
 
 it("prints the receipt's Order row on thermal paper: the store code the dialog's receipt carries, not the full local order id", () => {
@@ -105,41 +108,41 @@ it("prints the receipt's Order row on thermal paper: the store code the dialog's
   builder.addLine({ productId: 'mug', name: 'Tally Fixture Mug', sku: 'TALLY-MUG', unitPrice: { amount: 800, currency: 'EUR', taxInclusive: false }, quantity: 1 });
   builder.addPayment({ method: 'cash', amountMinor: builder.getSnapshot().totalMinor });
   const order = builder.getSnapshot();
-  const bytes = Buffer.from(thermalReceiptBytes(epson, buildReceiptData(order, { storeName: 'S', orderNumber: 'DEMO-12' }, { payments: [] })));
+  const bytes = Buffer.from(thermalReceiptBytes(epson, buildReceiptData(order, { storeName: 'S', orderNumber: 'DEMO-12' }, { payments: [] }), LOCALE));
   expect(bytes.includes(Buffer.from('DEMO-12', 'latin1'))).toBe(true);
   expect(bytes.includes(Buffer.from(order.id, 'latin1'))).toBe(false);
 });
 
 it('G5: labels the cashier row "Till" on thermal paper for a till session, and "Cashier" for staff', () => {
   const latin1 = (text: string) => Buffer.from(text, 'latin1');
-  const till = Buffer.from(thermalReceiptBytes(epson, { ...receipt, header: { ...receipt.header, cashier: 'Front till', cashierKind: 'till' } }));
+  const till = Buffer.from(thermalReceiptBytes(epson, { ...receipt, header: { ...receipt.header, cashier: 'Front till', cashierKind: 'till' } }, LOCALE));
   expect(till.includes(latin1('Till'))).toBe(true);
   expect(till.includes(latin1('Front till'))).toBe(true);
   expect(till.includes(latin1('Cashier'))).toBe(false);
-  const staff = Buffer.from(thermalReceiptBytes(epson, { ...receipt, header: { ...receipt.header, cashier: 'sam@shop.test' } }));
+  const staff = Buffer.from(thermalReceiptBytes(epson, { ...receipt, header: { ...receipt.header, cashier: 'sam@shop.test' } }, LOCALE));
   expect(staff.includes(latin1('Cashier'))).toBe(true);
 });
 
 it('says it cannot print, once, when the printer does not answer', async () => {
   fetchMock.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
-  expect(await printReceiptTo(epson, receipt, englishT)).toBe(printFailed('Front counter', englishT));
+  expect(await printReceiptTo(epson, receipt, englishT, LOCALE)).toBe(printFailed('Front counter', englishT));
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it('says it cannot print on an error answer', async () => {
   fetchMock.mockImplementation(async () => new Response('', { status: 500 }));
-  expect(await printReceiptTo(epson, receipt, englishT)).toBe(printFailed('Front counter', englishT));
+  expect(await printReceiptTo(epson, receipt, englishT, LOCALE)).toBe(printFailed('Front counter', englishT));
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it('says it cannot print when the receipt cannot be laid out for the printer', async () => {
-  expect(await printReceiptTo({ ...epson, codePage: 'constructor' }, receipt, englishT)).toBe(printFailed('Front counter', englishT));
+  expect(await printReceiptTo({ ...epson, codePage: 'constructor' }, receipt, englishT, LOCALE)).toBe(printFailed('Front counter', englishT));
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it('prints euro amounts the printer can show, not "?"', async () => {
   // The transport's default folds € to the default code page (cp437 has no €) and falls back to the currency code.
-  expect(await printReceiptTo(epson, receipt, englishT)).toBeNull();
+  expect(await printReceiptTo(epson, receipt, englishT, LOCALE)).toBeNull();
   const body = String(onlyRequest().init.body);
   expect(body).toContain(hex('9.52'));
   expect(body).not.toContain(hex('?9.52'));

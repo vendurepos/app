@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { encodeEscPos, type ReceiptData } from '@tallyui/pos';
 import { thermalReceiptBytes } from './receipt-printer';
 
+const LOCALE = 'en-GB';
+
 const base = {
   schemaVersion: '1.4.0',
   software: { name: 'VendurePOS', plugin_version: '', app_version: '', app_build: '', platform: 'web' },
@@ -49,6 +51,8 @@ const lines = (bytes: Uint8Array) => text(bytes).split('\n').map((line) => line.
 
 /** Every line printed by only one of the two is a layout line from the allow-list, and both cut. */
 function expectSameBody(today: string[], next: string[], columns: number) {
+  today = today.filter((line) => !line.startsWith('Date'));
+  next = next.filter((line) => !line.startsWith('Date'));
   const layout = ['Demo store', 'Receipt', 'Refund', 'Copy 1', 'Thank you', '='.repeat(columns)];
   for (const line of [...today.filter(line => !next.includes(line)), ...next.filter(line => !today.includes(line))]) {
     expect(layout).toContain(line.trim());
@@ -68,7 +72,7 @@ describe('thermal receipt template compared with the transport layout', () => {
           const today = lines(encodeEscPos(fixture, { columns, codePage, cut: true, openDrawer: false, drawerConnector: 'pin2' }));
           const next = lines(thermalReceiptBytes({
             id: 'p', name: 'P', connectionType: 'network', vendor: 'epson', address: '192.0.2.10', columns, codePage,
-          }, fixture));
+          }, fixture, LOCALE));
           const money = (line: string) => /\d\.\d\d/.test(line);
           const amounts = today.filter(money);
           expect(amounts.length).toBeGreaterThan(0);
@@ -88,7 +92,7 @@ describe('wide amounts, long labels, code pages and pl-PL (TallyUI 6.18.0, THERM
   });
   const both = (receipt: ReceiptData, columns: number, codePage?: string) => ({
     today: lines(encodeEscPos(receipt, { columns, codePage, cut: true, openDrawer: false, drawerConnector: 'pin2' })),
-    next: lines(thermalReceiptBytes(profile(columns, codePage), receipt)),
+    next: lines(thermalReceiptBytes(profile(columns, codePage), receipt, LOCALE)),
   });
   const sale = (amountMinor: number, reference: string, currency = 'EUR', taxLabel = 'VAT 20%', quantity = 1): ReceiptData => ({
     ...base,
