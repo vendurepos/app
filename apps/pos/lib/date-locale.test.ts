@@ -115,7 +115,17 @@ it('open since dates another day in the device order of the till language', () =
 
 it('the #897 sites format dates only in the locale they are given', () => {
   const SITES = ['./open-since.ts'];
-  const SITE_COMPONENTS = ['./reports-drawer-card.tsx', './till-frame.tsx', './register-choice-settings.tsx', '../app/index.tsx'];
+  const SITE_COMPONENTS: readonly [file: string, call: RegExp, hooks: number][] = [
+    ['./reports-drawer-card.tsx', /openSince\([^\n]*, locale\)/, 1],
+    ['./till-frame.tsx', /openSince\([^\n]*, locale\)/, 1],
+    ['./register-choice-settings.tsx', /registerChoices\([^\n]*, locale\)/, 1],
+    ['../app/index.tsx', /countDescription\([^\n]*, locale\)/, 2],
+  ];
   for (const file of SITES) expect(readFileSync(resolve(__dirname, file), 'utf8')).not.toMatch(/'en-GB'|toLocale\w*String\(undefined/);
-  for (const file of SITE_COMPONENTS) expect(readFileSync(resolve(__dirname, file), 'utf8')).toContain('useDateLocale()');
+  for (const [file, call, hooks] of SITE_COMPONENTS) {
+    const source = readFileSync(resolve(__dirname, file), 'utf8');
+    expect(source).toMatch(call);
+    expect(source.match(/const locale = useDateLocale\(\);/g)?.length ?? 0).toBeGreaterThanOrEqual(hooks);
+    expect(source).not.toMatch(/const locale = (?!useDateLocale\(\);)/);
+  }
 });

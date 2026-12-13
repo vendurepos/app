@@ -87,6 +87,13 @@ describe('registerChoices', () => {
     const own = listedRegister('own', { status: 'open', openedAt, openedBy: null, deviceName: 'Till own' });
     expect(registerChoices('own', [own], now, englishT, 'en-US')[0]?.status).toBe('Open since Mon, Nov 16 14:38 on Till own');
   });
+
+  it('dates another register status in the locale it is given', () => {
+    const own = listedRegister('own');
+    const two = listedRegister('two', { status: 'open', openedAt: new Date(2026, 10, 16, 14, 38).toISOString(), openedBy: null, deviceName: 'Till two' });
+    const now = new Date(2026, 10, 17, 9, 0);
+    expect(registerChoices('own', [own, two], now, englishT, 'en-US')[1]?.status).toBe('Open since Mon, Nov 16 14:38 on Till two');
+  });
 });
 
 describe('registerFilterOptions', () => {
