@@ -32,6 +32,7 @@ const SOURCES = {
   'vendurepos.settings_sync_log.': './sync-log-card.tsx',
   'vendurepos.store_epoch.': './store-epoch-sign-in.ts',
   'vendurepos.store_health.': './store-health-panel.tsx',
+  'vendurepos.sync_now.': './sync-now-control.tsx',
   'vendurepos.sync_cadence.': ['./sync-cadence-card.tsx', './sync-cadence.ts'],
   'vendurepos.store_health_status.': './store-health.ts',
   'vendurepos.reopen.': ['./reopen-refused.ts', './sale-cart.tsx'],

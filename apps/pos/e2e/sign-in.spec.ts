@@ -1611,6 +1611,7 @@ test('Sync now pulls a price change made in Vendure at once, and the header says
   const tile = page.getByTestId('product-tile-Tally Fixture Mug');
   await expect(tile).toBeVisible();
   await expect(page.getByTestId('last-synced')).toHaveText(/^Last synced \d/);
+  await expect(page.getByTestId('sync-now')).toHaveText('Sync now');
   const token = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!).token;
   const headers = { Authorization: `Bearer ${token}`, 'vendure-token': CHANNEL_TOKEN };
   const response = await page.request.post(`${STORE_URL}/admin-api`, {

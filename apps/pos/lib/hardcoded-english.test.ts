@@ -5,15 +5,26 @@ import { expect, it } from 'vitest';
 
 const ALLOWED: { file: string; text: string; reason: string }[] = [
   { file: 'app/demo.tsx', text: 'VendurePOS', reason: 'Brand name: the link to vendurepos.com, the same in every language.' },
+  { file: 'app/index.tsx', text: 'v{}', reason: 'Version label prefix before the build number (v0.1.0): a convention, not a word.' },
 ];
 
-const attributes = new Set(['title', 'placeholder', 'aria-label', 'accessibilityLabel']);
+const attributes = new Set(['title', 'placeholder', 'aria-label', 'accessibilityLabel', 'alt', 'accessibilityHint']);
 const hits: { file: string; line: number; text: string }[] = [];
 
-function literalText(expression: ts.Expression | undefined) {
-  if (expression && (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression))) {
-    return expression.text;
+function renderedTexts(expression: ts.Expression | undefined): string[] {
+  if (!expression) return [];
+  if (ts.isParenthesizedExpression(expression)) return renderedTexts(expression.expression);
+  if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) return [expression.text];
+  if (ts.isTemplateExpression(expression)) return [expression.head.text + expression.templateSpans.map(span => '{}' + span.literal.text).join('')];
+  if (ts.isConditionalExpression(expression)) return [...renderedTexts(expression.whenTrue), ...renderedTexts(expression.whenFalse)];
+  if (ts.isBinaryExpression(expression)) {
+    const operator = expression.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return renderedTexts(expression.right);
+    if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken) {
+      return [...renderedTexts(expression.left), ...renderedTexts(expression.right)];
+    }
   }
+  return [];
 }
 
 function scan(directory: string) {
@@ -29,17 +40,18 @@ function scan(directory: string) {
     const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, kind);
     function visit(node: ts.Node) {
-      let text: string | undefined;
+      let texts: string[] = [];
       if (ts.isJsxText(node)) {
-        text = node.text;
+        texts = [node.text];
       } else if (ts.isJsxExpression(node) && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
-        text = literalText(node.expression);
+        texts = renderedTexts(node.expression);
       } else if (ts.isJsxAttribute(node) && attributes.has(node.name.getText())) {
         const initializer = node.initializer;
-        if (initializer && ts.isStringLiteral(initializer)) text = initializer.text;
-        if (initializer && ts.isJsxExpression(initializer)) text = literalText(initializer.expression);
+        if (initializer && ts.isStringLiteral(initializer)) texts = [initializer.text];
+        if (initializer && ts.isJsxExpression(initializer)) texts = renderedTexts(initializer.expression);
       }
-      if (text && /[A-Za-z]/.test(text)) {
+      for (const text of texts) {
+        if (!/[A-Za-z]/.test(text)) continue;
         const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
         hits.push({ file, line, text: text.trim() });
       }
@@ -54,7 +66,7 @@ const components = resolve(__dirname, '../components');
 if (existsSync(components)) scan(components);
 scan(resolve(__dirname, '.'));
 
-// 9.3bn: English in JSX bypasses the catalogue; app-strings.test.ts only guards keys already in it.
+// 9.3bo: the JSX walk covers conditional, logical and template children; app-strings.test.ts only guards known keys.
 it('no screen writes English straight into JSX; words come from the app catalogue', () => {
   expect(hits.filter(hit => !ALLOWED.some(entry => entry.file === hit.file && entry.text === hit.text))).toEqual([]);
 });
