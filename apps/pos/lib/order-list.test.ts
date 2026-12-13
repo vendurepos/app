@@ -84,9 +84,16 @@ it('skips every unpaid state and falls back to the payment method for missing or
 it('groups consecutive days in row order with relative and dated labels', () => {
   const rows = ['2026-11-16', '2026-11-16', '2026-11-15', '2025-12-30', '2025-12-30'].map((day, index) =>
     ({ ...toOrderTableRow(order, 'UTC', englishT), id: String(index), day }));
-  const groups = groupOrdersByDay(rows, '2026-11-16', englishT);
-  expect(groups.map(group => group.label)).toEqual(['Today', 'Yesterday', expect.stringContaining('2025')]);
+  const groups = groupOrdersByDay(rows, '2026-11-16', englishT, 'en-GB');
+  expect(groups.map(group => group.label)).toEqual(['Today', 'Yesterday', 'Tue, 30 Dec 2025']);
   expect(groups.map(group => group.rows)).toEqual([rows.slice(0, 2), rows.slice(2, 3), rows.slice(3)]);
-  expect(groupOrdersByDay([rows[0], rows[2], rows[1]], '2026-11-16', englishT).map(group => group.rows)).toEqual([[rows[0]], [rows[2]], [rows[1]]]);
-  expect(groupOrdersByDay([{ ...rows[0], day: '2025-12-31' }], '2026-01-01', englishT)[0].label).toBe('Yesterday');
+  expect(groupOrdersByDay([rows[0], rows[2], rows[1]], '2026-11-16', englishT, 'en-GB').map(group => group.rows)).toEqual([[rows[0]], [rows[2]], [rows[1]]]);
+  expect(groupOrdersByDay([{ ...rows[0], day: '2025-12-31' }], '2026-01-01', englishT, 'en-GB')[0].label).toBe('Yesterday');
+});
+
+it('groupOrdersByDay dates older days in the locale it is given', () => {
+  const rows = ['2026-11-16', '2026-11-16', '2026-11-15', '2025-12-30', '2025-12-30'].map((day, index) =>
+    ({ ...toOrderTableRow(order, 'UTC', englishT), id: String(index), day }));
+  expect(groupOrdersByDay(rows, '2026-11-16', englishT, 'en-US')[2].label).toBe('Tue, Dec 30, 2025');
+  expect(groupOrdersByDay(rows, '2026-11-16', englishT, 'en-DE')[2].label).toBe('Tue, 30 Dec 2025');
 });

@@ -9,6 +9,7 @@ import { searchVendureCustomers } from '@tallyui/connector-vendure';
 import { formatMoney, useOptionalConnector } from '@tallyui/core';
 import { needsAttention, type OrderFilterValue, type OutboxState, type PosOrder } from '@tallyui/pos';
 import { isWalkIn } from './customer-list';
+import { useDateLocale } from './language-setting';
 import { RefreshIcon } from './nav-icons';
 import {
   groupOrdersByDay, ORDER_SEARCH_DEBOUNCE_MS, orderStatusOptions, storeDayOf,
@@ -28,6 +29,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
   onOpen: (row: PosOrder | OrderHistoryRow) => void;
 }): JSX.Element {
   const t = useAppT();
+  const locale = useDateLocale();
   const wide = useWindowDimensions().width >= 640;
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<OrderFilterValue>({});
@@ -45,7 +47,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
   const query = useMemo<OrderListQuery>(() => ({ search, filters }), [search, filters]);
   const { orders, totalItems, notice, loading, loadMore, reload } = useOrderList(session, scope === 'store', query, timezone, t);
   const rows = useMemo(() => orders.map(order => toOrderTableRow(order, timezone, t)), [orders, timezone, t]);
-  const groups = groupOrdersByDay(rows, storeDayOf(new Date().toISOString(), timezone), t);
+  const groups = groupOrdersByDay(rows, storeDayOf(new Date().toISOString(), timezone), t, locale);
   const discountsAreTaxedRows = useOptionalConnector()?.discountsAreTaxedRows === true;
   const attention = needsAttention(till.orders, { stuckCommandIds: till.stuck?.commandIds, discountsAreTaxedRows }).length;
   const [customers, setCustomers] = useState<OrderFilterOption[]>([]);
@@ -102,7 +104,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
       {scope === 'till' ? <OrdersList orders={till.orders} onRetry={till.onRetry} stuck={till.stuck}
         onReopen={till.onReopen ? (order, options) => till.onReopen!(order.id, options) : undefined}
         onResume={till.onResume ? (order) => till.onResume!(order.id) : undefined}
-        formatDate={(iso) => new Date(iso).toLocaleString()} onOpen={onOpen} /> : <>
+        formatDate={(iso) => new Date(iso).toLocaleString(locale)} onOpen={onOpen} /> : <>
         <View dataSet={{ print: 'hide' }} className="border-b border-border px-4 py-2">
           <OrderFilterBar fields={VENDURE_ORDER_FILTER_FIELDS} value={filters} onChange={setFilters} initial={{}}
             timezone={timezone} onCustomerSearch={onCustomerSearch} options={{ status: statusOptions,
@@ -158,7 +160,8 @@ function OrderTableRowView({ row, wide, timezone, onOpen }: {
   row: OrderTableRow; wide: boolean; timezone: string; onOpen: (row: OrderHistoryRow) => void;
 }) {
   const t = useAppT();
-  const time = new Date(row.placedAt).toLocaleTimeString(undefined, {
+  const locale = useDateLocale();
+  const time = new Date(row.placedAt).toLocaleTimeString(locale, {
     hour: '2-digit', minute: '2-digit', timeZone: timezone === 'device' ? undefined : timezone,
   });
   const total = formatMoney({ amount: row.totalMinor, currency: row.currency });

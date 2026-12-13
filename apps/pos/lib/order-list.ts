@@ -58,14 +58,14 @@ export function toOrderTableRow(order: VendureOrder, timezone: string, t: AppT):
     via: order.customFields?.tallyClientOrderId ? 'pos' : 'online',
   };
 }
-export function groupOrdersByDay(rows: readonly OrderTableRow[], today: StoreDay, t: AppT): { day: StoreDay; label: string; rows: OrderTableRow[] }[] {
+export function groupOrdersByDay(rows: readonly OrderTableRow[], today: StoreDay, t: AppT, locale: string): { day: StoreDay; label: string; rows: OrderTableRow[] }[] {
   const yesterday = new Date(`${today}T00:00:00Z`);
   yesterday.setUTCDate(yesterday.getUTCDate() - 1);
   const groups: { day: StoreDay; label: string; rows: OrderTableRow[] }[] = [];
   for (const row of rows) {
     if (groups.at(-1)?.day !== row.day) {
       const label = row.day === today ? t('vendurepos.order_list.today') : row.day === yesterday.toISOString().slice(0, 10) ? t('vendurepos.order_list.yesterday')
-        : new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+        : new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
           .format(new Date(`${row.day}T00:00:00Z`));
       groups.push({ day: row.day, label, rows: [] });
     }
