@@ -44,16 +44,24 @@ it('customerFieldDefs leaves out a field gated by a permission the role lacks; a
 });
 
 it('customerFieldValue formats strings, numbers, booleans, dates, lists and empty values', () => {
-  expect(customerFieldValue(defs[0], 'GB1')).toBe('GB1');
-  expect(customerFieldValue({ ...defs[0], type: 'int' }, 42)).toBe('42');
-  expect(customerFieldValue({ ...defs[0], type: 'float' }, 1.5)).toBe('1.5');
-  expect(customerFieldValue(defs[1], true)).toBe('Yes');
-  expect(customerFieldValue(defs[1], false)).toBe('No');
-  const date = '2026-10-01T10:00:00.000Z';
-  expect(customerFieldValue({ ...defs[0], type: 'datetime' }, date)).toBe(new Date(date).toLocaleDateString(undefined, { dateStyle: 'medium' }));
-  expect(customerFieldValue({ ...defs[0], list: true }, ['a', 'b'])).toBe('a, b');
+  expect(customerFieldValue(defs[0], 'GB1', 'en-GB')).toBe('GB1');
+  expect(customerFieldValue({ ...defs[0], type: 'int' }, 42, 'en-GB')).toBe('42');
+  expect(customerFieldValue({ ...defs[0], type: 'float' }, 1.5, 'en-GB')).toBe('1.5');
+  expect(customerFieldValue(defs[1], true, 'en-GB')).toBe('Yes');
+  expect(customerFieldValue(defs[1], false, 'en-GB')).toBe('No');
+  const date = '2026-10-15T12:00:00.000Z';
+  expect(customerFieldValue({ ...defs[0], type: 'datetime' }, date, 'en-GB')).toBe('15 Oct 2026');
+  expect(customerFieldValue({ ...defs[0], list: true }, ['a', 'b'], 'en-GB')).toBe('a, b');
   expect(CUSTOMER_FIELD_EMPTY).toBe('—');
-  for (const raw of [null, undefined, '', []]) expect(customerFieldValue(defs[0], raw)).toBe('—');
+  for (const raw of [null, undefined, '', []]) expect(customerFieldValue(defs[0], raw, 'en-GB')).toBe('—');
+});
+
+it('customerFieldValue formats a datetime in the locale it is given', () => {
+  const def = { ...defs[0], type: 'datetime' };
+  const date = '2026-10-15T12:00:00.000Z';
+  expect(customerFieldValue(def, date, 'en-GB')).toBe('15 Oct 2026');
+  expect(customerFieldValue(def, date, 'en-US')).toBe('Oct 15, 2026');
+  expect(customerFieldValue({ ...def, list: true }, [date, date], 'en-US')).toBe('Oct 15, 2026, Oct 15, 2026');
 });
 
 it('customerFieldsQuery selects exactly the two configured fields', () => {
@@ -64,7 +72,7 @@ it('readCustomerFields POSTs the config and customer queries and returns rows in
   const fetch = vi.fn().mockResolvedValueOnce(Response.json(config))
     .mockResolvedValueOnce(Response.json({ data: { customer: { id: 'c1', customFields: { wholesale: true, taxId: 'GB1' } } } }));
   vi.stubGlobal('fetch', fetch);
-  expect(await readCustomerFields(context, 'c1')).toEqual([
+  expect(await readCustomerFields(context, 'c1', 'en-GB')).toEqual([
     { name: 'taxId', label: 'Tax ID', value: 'GB1' }, { name: 'wholesale', label: 'Wholesale', value: 'Yes' },
   ]);
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -78,10 +86,20 @@ it('readCustomerFields POSTs the config and customer queries and returns rows in
   });
 });
 
+it('readCustomerFields formats datetime fields in the locale it is given', async () => {
+  const dateConfig = { data: { globalSettings: { serverConfig: { entityCustomFields: [{ entityName: 'Customer', customFields: [
+    { name: 'since', type: 'datetime', list: false, label: [{ languageCode: 'en', value: 'Since' }] },
+  ] }] } } } };
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(dateConfig))
+    .mockResolvedValueOnce(Response.json({ data: { customer: { id: 'c1', customFields: { since: '2026-10-15T12:00:00.000Z' } } } }));
+  vi.stubGlobal('fetch', fetch);
+  expect(await readCustomerFields(context, 'c1', 'en-US')).toEqual([{ name: 'since', label: 'Since', value: 'Oct 15, 2026' }]);
+});
+
 it('readCustomerFields returns no rows after one fetch when there are no Customer fields', async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: { globalSettings: { serverConfig: { entityCustomFields: [] } } } }));
   vi.stubGlobal('fetch', fetch);
-  expect(await readCustomerFields(context, 'c1')).toEqual([]);
+  expect(await readCustomerFields(context, 'c1', 'en-GB')).toEqual([]);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
@@ -92,7 +110,7 @@ const gatedConfig = { data: { globalSettings: { serverConfig: { entityCustomFiel
 it('readCustomerFields reads the till\'s permissions from /tally/v1/info only when a field is gated, and leaves out a field the role lacks', async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json(gatedConfig)).mockResolvedValueOnce(Response.json({ permissions: ['ReadCustomer'] }));
   vi.stubGlobal('fetch', fetch);
-  expect(await readCustomerFields(context, 'c1')).toEqual([]);
+  expect(await readCustomerFields(context, 'c1', 'en-GB')).toEqual([]);
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(fetch.mock.calls[1][0]).toBe('https://shop.example.com/tally/v1/info');
   expect(fetch.mock.calls[1][1]).toEqual({ headers: context.headers, signal: context.signal });
@@ -102,7 +120,7 @@ it('readCustomerFields keeps a gated field the device-key till\'s role reads by 
   const fetch = vi.fn().mockResolvedValueOnce(Response.json(gatedConfig)).mockResolvedValueOnce(Response.json({ permissions: ['SuperAdmin'] }))
     .mockResolvedValueOnce(Response.json({ data: { customer: { id: 'c1', customFields: { taxId: 'GB1' } } } }));
   vi.stubGlobal('fetch', fetch);
-  expect(await readCustomerFields(context, 'c1')).toEqual([{ name: 'taxId', label: 'taxId', value: 'GB1' }]);
+  expect(await readCustomerFields(context, 'c1', 'en-GB')).toEqual([{ name: 'taxId', label: 'taxId', value: 'GB1' }]);
   expect(fetch).toHaveBeenCalledTimes(3);
 });
 
@@ -112,7 +130,7 @@ it('readCustomerFields on a plugin older than #487 reads the active channel\'s p
       me: { channels: [{ id: '1', permissions: ['SuperAdmin'] }, { id: '2', permissions: ['ReadCustomer'] }] }, activeChannel: { id: '2' },
     } }));
   vi.stubGlobal('fetch', fetch);
-  expect(await readCustomerFields(context, 'c1')).toEqual([]);
+  expect(await readCustomerFields(context, 'c1', 'en-GB')).toEqual([]);
   expect(fetch).toHaveBeenCalledTimes(3);
   expect(fetch.mock.calls[2][1].body).toBe(JSON.stringify({ query: 'query TillPermissions { me { channels { id permissions } } activeChannel { id } }' }));
 });
@@ -124,22 +142,22 @@ it('readCustomerFields keeps a gated field when the till\'s permissions cannot b
       errors: [{ message: 'You are not currently authorized to perform this action', path: ['me'] }] }))
     .mockResolvedValueOnce(values());
   vi.stubGlobal('fetch', fetch);
-  expect(await readCustomerFields(context, 'c1')).toEqual([{ name: 'taxId', label: 'taxId', value: 'GB1' }]);
+  expect(await readCustomerFields(context, 'c1', 'en-GB')).toEqual([{ name: 'taxId', label: 'taxId', value: 'GB1' }]);
   expect(fetch).toHaveBeenCalledTimes(4);
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(gatedConfig)).mockResolvedValueOnce(Response.json({}, { status: 500 }))
     .mockResolvedValueOnce(Response.json({}, { status: 403 })).mockResolvedValueOnce(values()));
-  expect(await readCustomerFields(context, 'c1')).toEqual([{ name: 'taxId', label: 'taxId', value: 'GB1' }]);
+  expect(await readCustomerFields(context, 'c1', 'en-GB')).toEqual([{ name: 'taxId', label: 'taxId', value: 'GB1' }]);
 });
 
 it('readCustomerFields returns null for an absent customer', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(config)).mockResolvedValueOnce(Response.json({ data: { customer: null } })));
-  expect(await readCustomerFields(context, 'unknown')).toBeNull();
+  expect(await readCustomerFields(context, 'unknown', 'en-GB')).toBeNull();
 });
 
 it('readCustomerFields rejects GraphQL errors and HTTP 403', async () => {
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(Response.json({ errors: [{ message: 'Forbidden' }, { message: 'Second error' }] }))
     .mockResolvedValueOnce(Response.json({}, { status: 403 })));
-  await expect(readCustomerFields(context, 'c1')).rejects.toThrow('Forbidden');
-  await expect(readCustomerFields(context, 'c1')).rejects.toThrow('HTTP 403');
+  await expect(readCustomerFields(context, 'c1', 'en-GB')).rejects.toThrow('Forbidden');
+  await expect(readCustomerFields(context, 'c1', 'en-GB')).rejects.toThrow('HTTP 403');
 });
