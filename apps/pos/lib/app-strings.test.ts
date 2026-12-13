@@ -103,6 +103,7 @@ const SOURCES = {
   'vendurepos.till_screen.': '../app/index.tsx',
   'vendurepos.store_url.': './store-url.ts',
   'vendurepos.demo.': '../app/demo.tsx',
+  'vendurepos.display_page.': ['./display-page.tsx', '../app/display.tsx'],
   'vendurepos.storage_start.': './storage-start-failure.ts',
 } as const;
 

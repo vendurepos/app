@@ -31,7 +31,7 @@ function StoreForm({ onSaved }: { onSaved(url: string): void }) {
     <VStack className="flex-1 items-center justify-center bg-background p-6">
       <Card className="w-full max-w-[420px]">
         <CardHeader>
-          <CardTitle aria-level={2}>Customer display</CardTitle>
+          <CardTitle testID="display-store-title" aria-level={2}>{t('vendurepos.display_page.title')}</CardTitle>
         </CardHeader>
         <CardContent>
           <VStack space="lg">
@@ -46,7 +46,7 @@ function StoreForm({ onSaved }: { onSaved(url: string): void }) {
               </Input>
             </VStack>
             {error && <Text testID="display-store-error" accessibilityRole="alert" className="text-destructive">{error}</Text>}
-            <Button testID="display-store-continue" onPress={submit}><Text>Continue</Text></Button>
+            <Button testID="display-store-continue" onPress={submit}><Text>{t('vendurepos.display_page.continue')}</Text></Button>
           </VStack>
         </CardContent>
       </Card>
@@ -76,6 +76,7 @@ function useStoreDisplayClient(storeUrl: string): DisplayClient | null {
 
 /** Pairing until the till confirms, then only what the till sends; a forgotten display is back at pairing. */
 function StoreDisplay({ storeUrl, onChangeStore }: { storeUrl: string; onChangeStore(): void }) {
+  const t = useAppT();
   const client = useStoreDisplayClient(storeUrl);
   const { phase, state } = useDisplayClient(client);
   if (phase.phase === 'paired') return <CustomerDisplayScreen state={state} />;
@@ -86,7 +87,7 @@ function StoreDisplay({ storeUrl, onChangeStore }: { storeUrl: string; onChangeS
       />
       {phase.phase === 'enter-code' && (
         <Button testID="display-change-store" variant="link" className="mb-6 self-center" onPress={onChangeStore}>
-          <Text>Change store</Text>
+          <Text>{t('vendurepos.display_page.change_store')}</Text>
         </Button>
       )}
     </View>
