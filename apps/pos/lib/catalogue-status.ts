@@ -1,11 +1,11 @@
 import type { SyncNotice } from '@tallyui/core';
-import { storageStartMessage } from './storage-start-failure';
+import { storageStartCause, type StorageStartCause } from './storage-start-failure';
 
 // A till notice (TallyUI #261): the store refused the session, so the pull stays stopped until the cashier signs in again.
 export const SESSION_ENDED_TEXT = 'Your session has ended. Sign in again to keep selling.';
 export type CatalogueRefusal = 'session_ended' | 'access_refused';
 /** The catalogue's own notices; the screen words them at render (catalogueNoticeText, 9.3av). */
-export type CatalogueNoticeCode = 'session_ended' | 'access_refused' | 'storage_stopped';
+export type CatalogueNoticeCode = 'session_ended' | 'access_refused' | 'storage_stopped' | StorageStartCause;
 /** A notice of the app's own travels as a code; a server's or storage's message travels as its text. */
 export type CatalogueError = { code: CatalogueNoticeCode; refusal: CatalogueRefusal | null } | { text: string; refusal: null };
 export type CatalogueStatus = { wasActive: boolean; failed: boolean; errorShown: boolean; dead: boolean; paused: boolean };
@@ -69,10 +69,13 @@ export function catalogueStatus(state: CatalogueStatus, event: CatalogueEvent): 
         state: { ...state, dead: true },
         error: { code: 'storage_stopped', refusal: null },
       };
-    case 'start-failed':
+    case 'start-failed': {
+      const cause = storageStartCause(event.error);
       return {
         state,
-        error: { text: storageStartMessage(event.error) ?? (event.error as { message?: string }).message ?? String(event.error), refusal: null },
+        error: cause ? { code: cause, refusal: null }
+          : { text: (event.error as { message?: string }).message ?? String(event.error), refusal: null },
       };
+    }
   }
 }

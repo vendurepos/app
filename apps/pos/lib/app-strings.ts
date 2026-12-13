@@ -982,6 +982,11 @@ export const APP_EN = {
   'vendurepos.store_health_status.size_mb': '{size} MB',
   'vendurepos.store_health_status.size_gb': '{size} GB',
   'vendurepos.store_health_status.size_about': '≈ {size}',
+  'vendurepos.storage_start.unavailable': "This browser window can't keep VendurePOS's data, as in a private window. Open VendurePOS in a normal window.",
+  'vendurepos.storage_start.held': 'VendurePOS is open in another tab. Close it, then reload this page.',
+  'vendurepos.storage_start.updated': 'VendurePOS was updated while this page was open. Reload this page.',
+  'vendurepos.storage_start.worker': "Local storage didn't start. Reload this page.",
+  'vendurepos.storage_start.order_store_failed': "The till's order storage didn't open. Reload this page. If it happens again, report the details shown.",
 } as const satisfies Record<string, string>;
 export type AppStringKey = keyof typeof APP_EN;
 /** A plural pair's base key: `t(base, { count })` reads `<base>_one` or `<base>_other`, as i18next and TallyUI's own catalogue do. */
