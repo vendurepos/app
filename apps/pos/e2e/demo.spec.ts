@@ -4180,6 +4180,91 @@ test('Hand over in the cashier sheet signs this account out and leaves the regis
   await expect(page.getByTestId('register-open-panel')).toBeVisible();
 });
 
+test('Hand the till to another account parks the open sale for this cashier', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+
+  await page.getByTestId('register-bar-cashier').click();
+  const handOver = page.getByTestId('hand-over');
+  await expect(handOver).toHaveText('Another account…');
+  await handOver.click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(page.getByTestId('demo-enter')).toBeVisible();
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+  await expect(page.locator('[data-testid^="cart-line-"]')).toHaveCount(0);
+});
+
+test('A cashier saved on this device is offered to hand the till to, and the sign-in form is prefilled for them', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  const email = 'ann@demo.vendurepos.com';
+  await page.evaluate((email) => {
+    const places = JSON.parse(localStorage.getItem('vendurepos.cashiers')!);
+    const [place] = Object.keys(places);
+    places[place].push({ email, name: 'Ann Lee', lastSignedInAt: new Date().toISOString() });
+    localStorage.setItem('vendurepos.cashiers', JSON.stringify(places));
+  }, email);
+
+  await page.getByTestId('register-bar-cashier').click();
+  const ann = page.getByTestId('hand-to-0');
+  await expect(ann).toContainText('Ann Lee');
+  await expect(ann).toContainText(email);
+  await expect(page.getByTestId('hand-to-1')).toHaveCount(0);
+  await ann.click();
+  await expect(page.getByTestId('switch-confirm-title')).toHaveText('Hand the till to Ann Lee?');
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(page.getByTestId('demo-enter')).toBeVisible();
+
+  const prefill = await page.evaluate(() => JSON.parse(localStorage.getItem('vendurepos.hand-over')!));
+  expect(prefill).toMatchObject({ email, url: expect.any(String) });
+  expect(prefill).not.toHaveProperty('password');
+  expect(prefill).not.toHaveProperty('token');
+  await page.goto('/sign-in');
+  await expect(page.getByTestId('sign-in-email')).toHaveValue(email);
+  await expect(page.getByTestId('sign-in-url')).toHaveValue(prefill.url);
+  await expect(page.getByTestId('sign-in-password')).toHaveValue('');
+});
+
+test('No switching offline: the cashier sheet says the switch needs the store', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.context().setOffline(true);
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('hand-to-offline')).toHaveText('Needs the store to switch');
+  await expect(page.getByTestId('hand-over')).toBeDisabled();
+  await expect(page.getByTestId('sign-out')).toBeEnabled();
+  await page.context().setOffline(false);
+});
+
+test('A sale in payment is not parked by a hand-over: the switch says why and keeps the cashier signed in', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender).toBeVisible();
+  await page.getByTestId('register-bar-cashier').click();
+  const sheet = page.getByTestId('cashier-sheet');
+  await sheet.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByTestId('hand-to-error')).toHaveText('Finish or cancel the payment before parking the sale');
+  await expect(page.getByTestId('demo-enter')).toHaveCount(0);
+  await expect(tender).toBeVisible();
+});
+
 test('Sign out and Hand over wait while the sale holds a payment (#504)', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();

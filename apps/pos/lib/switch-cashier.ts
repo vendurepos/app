@@ -1,0 +1,36 @@
+import { openCartCounts, type ParkedOrderSummary, type Order } from '@tallyui/pos';
+import { saveHandOverPrefill, type HandOverPrefill, type SavedCashier } from './saved-cashiers';
+import { defaultStore, type KeyValueStore } from './session';
+
+export interface HandToRow { email: string; name: string; openCarts: number }
+export function handToRows(saved: readonly SavedCashier[], currentEmail: string, parked: readonly Pick<ParkedOrderSummary, 'parkedBy'>[]): HandToRow[] {
+  const counts = new Map<string, number>();
+  for (const [email, count] of openCartCounts(parked)) {
+    const key = email.trim().toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + count);
+  }
+  const current = currentEmail.trim().toLowerCase();
+  return saved.filter(({ email }) => email.trim().toLowerCase() !== current).map(({ email, name }) => ({
+    email, name: name || email, openCarts: counts.get(email.trim().toLowerCase()) ?? 0,
+  }));
+}
+
+export interface SwitchSale { park(): Promise<string | null>; order: Pick<Order, 'lineItems' | 'fees' | 'shipping'> }
+export function saleToPark(sale: SwitchSale | null): boolean {
+  return !!sale && !!(sale.order.lineItems.length || sale.order.fees?.length || sale.order.shipping?.length);
+}
+
+/** ADR 0014 §5. The open sale stays with the outgoing cashier: useSale stamps parkedBy with its cashierRef. */
+export async function switchCashier(opts: { sale: SwitchSale | null; prefill: HandOverPrefill; signOut(): void }, store: KeyValueStore = defaultStore()): Promise<string | null> {
+  if (opts.sale && saleToPark(opts.sale)) {
+    try {
+      const refusal = await opts.sale.park();
+      if (refusal !== null) return refusal;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
+  saveHandOverPrefill(opts.prefill, store);
+  opts.signOut();
+  return null;
+}

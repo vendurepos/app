@@ -8,6 +8,7 @@ import {
 } from '@tallyui/components';
 import { useAppT } from '../lib/use-app-t';
 import { DEMO_MODE } from '../lib/demo/mode';
+import { loadHandOverPrefill } from '../lib/saved-cashiers';
 import { useSession } from '../lib/session-context';
 import { useSignIn } from '../lib/use-sign-in';
 
@@ -20,7 +21,12 @@ export default function SignInScreen() {
   const t = useAppT();
   const { session } = useSession();
   const [kind, setKind] = useState<VendureCredentialKind>('password');
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [prefill] = useState(loadHandOverPrefill);
+  const [values, setValues] = useState<Record<string, string>>((): Record<string, string> => prefill ? {
+    url: prefill.url, ...(prefill.email ? { email: prefill.email } : {}),
+    ...(prefill.channelToken ? { channel_token: prefill.channelToken } : {}),
+    ...(prefill.barcodeField ? { barcode_field: prefill.barcodeField } : {}),
+  } : {});
   const { pending, error, submit } = useSignIn();
 
   if (session) return <Redirect href="/" />;

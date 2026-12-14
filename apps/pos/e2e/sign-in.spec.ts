@@ -1818,6 +1818,81 @@ async function signInAfterSignOut(page: Page) {
   await page.getByTestId('sign-in-submit').click();
 }
 
+test('a password sign-in saves the cashier on this device with their name and no token, and Another account prefills the store', async ({ page }) => {
+  await signIn(page);
+  const signedIn = page.getByTestId('signed-in-store');
+  await expect(signedIn).toHaveText(`Signed in to ${STORE_URL}`);
+  await expect.poll(() => page.evaluate(() => {
+    const raw = localStorage.getItem('vendurepos.cashiers') ?? '{}';
+    const places: Record<string, { email: string; name?: string }[]> = JSON.parse(raw);
+    const entries = Object.values(places).flat();
+    const { token } = JSON.parse(localStorage.getItem('vendurepos.session')!);
+    return {
+      cashiers: entries.map(({ email, name }) => ({ email, name })),
+      containsToken: raw.includes(token),
+      secretKeys: entries.flatMap(entry => Object.keys(entry).filter(key => ['password', 'token', 'apiKey'].includes(key))),
+    };
+  })).toEqual({ cashiers: [{ email: USERNAME, name: 'Super Admin' }], containsToken: false, secretKeys: [] });
+
+  await openRegister(page);
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(page.getByTestId('sign-in-url')).toHaveValue(STORE_URL);
+  await expect(page.getByTestId('sign-in-channel_token')).toHaveValue(CHANNEL_TOKEN);
+  await expect(page.getByTestId('sign-in-email')).toHaveValue('');
+  await expect(page.getByTestId('sign-in-password')).toHaveValue('');
+  await signInAfterSignOut(page);
+  await expect(signedIn).toHaveText(`Signed in to ${STORE_URL}`);
+});
+
+test('a sale parked on a hand-over waits for the cashier who parked it: the next cashier does not see it, and it is back when the till is handed back', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const admin = await superadmin(page);
+  const { activeChannel } = await admin('query { activeChannel { id } }');
+  const suffix = Date.now();
+  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: {
+      code: `e2e-second-cashier-${suffix}`, description: 'E2E second cashier',
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
+    },
+  });
+  const email = `second-cashier-${suffix}@e2e.example`;
+  const password = 'second-cashier-password';
+  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
+    input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
+  });
+
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+
+  await expect(page.getByTestId('sign-in-url')).toHaveValue(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(email);
+  await page.getByTestId('sign-in-password').fill(password);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('hand-to-0')).toContainText('Super Admin');
+  await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await expect(page.locator('[data-testid^="cart-line-"]')).toHaveCount(0);
+
+  await page.getByTestId('hand-to-0').click();
+  await expect(page.getByTestId('switch-confirm-title')).toHaveText('Hand the till to Super Admin?');
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(page.getByTestId('sign-in-email')).toHaveValue(USERNAME);
+  await page.getByTestId('sign-in-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+});
+
 test("a till signs in clean after the store's epoch changes: its old orders are gone and one line says the till refreshed", async ({ page }) => {
   const setEpoch = await serveStoreEpoch(page, 'e2e-epoch-1');
   await signIn(page);

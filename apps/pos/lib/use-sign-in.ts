@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { catalogueConnector } from './catalogue';
+import { administratorName, clearHandOverPrefill, nameCashier, recordCashier } from './saved-cashiers';
+import { sessionContext } from './session';
 import { useSession } from './session-context';
 import { signIn } from './sign-in';
 import { settleSignIn } from './store-epoch-sign-in';
@@ -30,6 +32,13 @@ export function useSignIn() {
         if (controller.signal.aborted) return false;
         if (settled.ok) {
           setSignedIn(result.session, settled.notice);
+          clearHandOverPrefill();
+          recordCashier(result.session, new Date());
+          if (result.session.kind !== 'api-key') {
+            const place = { url: result.session.url, channelToken: result.session.channelToken };
+            const email = result.session.email;
+            void administratorName(sessionContext(result.session)).then((name) => { if (name) nameCashier(place, email, name); });
+          }
           return true;
         }
         setError(settled.error);
