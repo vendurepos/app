@@ -1,6 +1,6 @@
 # Cashier switching (M7): who is selling, on both kinds of till
 
-Status: Accepted (front desk ruling, 2026-12-13, on the M7 facts brief, and on Astra's review, 2026-12-14; no code until this ADR is merged)
+Status: Accepted (front desk ruling, 2026-12-13, on the M7 facts brief, and on Astra's review, 2026-12-14; no code until this ADR is merged). Amendment 1 (verified attribution, #975 item 4): Accepted, front desk, 2026-12-15, with three changes
 Date: 2026-12-14
 
 ## Context
@@ -166,3 +166,89 @@ Out of scope: a PIN, an idle lock, a "require a cashier" setting, offline switch
 
 **Plan**
 - `docs/PLAN.md` is a copy of TallyUI's `docs/vendure/PLAN.md`, so its M7 section is written there and re-copied here, not edited in this repo.
+
+## Amendment 1: the store verifies who sold on a device-key till (#975 item 4)
+
+Status: Accepted, front desk, 2026-12-15, with three changes, all written in below: no warning for a missing id (point 5); verified check rows are kept (point 7); what verified does not mean (Consequences). The desk ruling of 2026-12-14 ("GO, spec first") asked for this amendment before any code.
+
+### Context
+
+Under the Consequences above, `tallyCashierRef` on a device-key till is only what the till asserted. The check route (`POST /tally/v1/cashier-checks`, slice (c)) already writes one `tally_cashier_check` row per attempt: `id` (a random UUID), `channelId`, `requestedBy` (the key's user, `ctx.activeUserId`), `targetIdentifier` (the name as typed, trimmed and lower-cased) and `verifiedAt`. It never returns that id. The route answers with the administrator's id, identifier, name and permissions, which prove nothing to the server later (§2).
+
+### Decision
+
+**1. The check hands the till its id.** A successful check answers with a `checkId` beside today's fields. The row gains `administratorId`, set in the same update as `verifiedAt`, so the row says which administrator was proven and not only what was typed. `/info` advertises `cashierCheck: { v: 2 }`. The app's `cashierCheckAdvertised` already accepts `v: 2` (`apps/pos/lib/cashier-check.test.ts`).
+
+**2. order.create and order.refund carry it.** order.create v14 and order.refund v3 add an optional `cashierCheckId`. The till sends the id of the check that chose the cashier stamped in that command's `cashierRef`. It sends no id when it sells under the device name.
+
+**3. The store accepts the id only when all of these hold**, read in the command's own transaction:
+- the row exists and `verifiedAt` is set;
+- `requestedBy` is the calling key's user, so another key, or a password session, can never use an id it saw;
+- `channelId` is the command's channel;
+- the administrator in `administratorId` still exists, is not deleted, and still has `TallyPosSell`, `CreateOrder` or `SuperAdmin` in that channel. That is the same test the check applied, made again, so a cashier removed since the check is no longer verified;
+- the command's `cashierRef` equals that administrator's current identifier, compared case-insensitively;
+- **the bound:** the sale's or refund's own time (`payload.createdAt`, which already passes the plugin's client-time stage) is no earlier than `verifiedAt` minus 5 minutes of clock skew, and **no later than 12 hours after `verifiedAt`**.
+
+**Why 12 hours, measured from the sale's time.**
+- Twelve hours covers one long shift. The app already ends the chosen cashier when the register closes (#975 item 5, app#979), so one check rarely needs to cover two shifts.
+- The sale's time is measured, not the server's receipt, so a sale made offline and sent the next morning is still verified. Its check was fresh when the person stood at the till.
+- A till that backdates `createdAt` gains nothing it could not already claim with the same key: the id is bound to that key, and the window is anchored on the server's `verifiedAt`.
+- The value is a named constant in `service/constants.ts` with this reasoning in its comment.
+- A till that keeps one cashier chosen past 12 hours re-checks them. That is app work (a prompt as the bound nears) and a later row; until it lands, such sales fall back as in point 5.
+
+**4. What the store records.**
+
+On the order:
+- Two new `Order` custom fields, both readonly and `public: false`:
+  - `tallyCashierAdministratorId`: the proven administrator's id;
+  - `tallyCashierCheckId`: the check that proved them, so an auditor can trace the password check behind a sale.
+- `tallyCashierRef` stays as sent; reports keep grouping by it.
+
+On a refund:
+- The refund metadata gains `cashierAdministratorId` and `cashierCheckId`.
+
+What the administrator id fixes:
+- It gives verified rows the stable key §7 left to a later row. An email change no longer splits a verified cashier's history.
+- Reports may group verified rows by it later. This amendment only records it.
+
+**5. A missing or refused id falls back to today's behaviour. It never refuses the command.**
+- **The command is accepted.** `tallyCashierRef` is stored as sent and the administrator field stays empty, exactly as on a till today.
+- **A missing id is normal and draws no warning** (front desk, 2026-12-15). A v14 order.create or v3 order.refund with no `cashierCheckId` is a sale or refund under the device name, as today.
+- **Only a refused id warns.** The response carries `cashier_check_refused` with a reason, as `register_session_unknown` does today. The reason is one of `unknown`, `other_key`, `other_channel`, `administrator_gone`, `cashier_mismatch` or `expired`.
+- **The order history notes the refusal** for an admin to read.
+
+Why fall back rather than refuse:
+- **The money has already moved.** An order.create records a sale whose money the till has already taken: cash in the drawer, a card captured at the terminal. Refusing it would not undo the sale. It would push a paid sale into the outbox's admin-rejected state and keep it out of the store, Stripe reconciliation and reports. That trades a wrong attribution for a missing sale, which is worse.
+- **A refund behaves the same way.** Refusing a refund because a check expired would leave a customer at the counter unpaid over a staffing record.
+- **The rule stays honest.** Verified means `tallyCashierAdministratorId` is set. An empty field means the till's word, as everywhere today.
+- **A store that wants to forbid unverified sales** needs a "require a cashier" setting. That stays out of scope (§1, slices) and would be enforced on the till before the sale, not by refusing it afterwards.
+
+**6. Contract versions and older parts.**
+
+| Till app | Plugin | What happens |
+|---|---|---|
+| older (no id; order.create ≤ 13, order.refund ≤ 2) | new | The plugin keeps accepting every older version (`ORDER_CREATE_VERSIONS`, `ORDER_REFUND_VERSIONS`). Sales are stored as today, with no administrator. No warning is sent for versions without the field, so older tills see no new noise. |
+| new | older (advertises order.create ≤ 13, cashierCheck v1) | Slice (f) sends the id, and the v14 / v3 commands, only when `/info` advertises order.create 14, order.refund 3 and cashierCheck v2. Otherwise it sends exactly what it sends today, and sales are stored as today. |
+| new | new, password till | The till sends no id (the session itself is an administrator). This amendment changes nothing for password tills: §5 sends one cashier's unsent sales under the next person's session, so the session user cannot be recorded as the seller. |
+| new | new, device-key till | Verified, as in points 3 and 4. |
+
+**7. Migration.** One plugin migration:
+- adds the two nullable `Order` columns;
+- adds a nullable `administratorId` to `tally_cashier_check`.
+
+Old check rows have no `administratorId`, so they never verify anything: a till simply checks its cashier again. No existing order is rewritten; old rows stay unverified history (§7's "no migration" holds for the data, only the schema grows).
+
+Two smaller changes go with it:
+- **Retention (front desk, 2026-12-15):** a verified `tally_cashier_check` row that an order or a refund references is never pruned, since it is the record behind that sale's attribution. The cleanup in issue #974 removes only **unverified** rows (`verifiedAt` null) older than the failure window (`CASHIER_CHECK_FAILURE_WINDOW_MS`). This amendment builds no cleanup; #974 does, under this rule.
+- **Order of release:** the plugin releases first, as one-way (schema and contracts), and the app pin follows.
+
+### Consequences
+
+- **What verified means, and what it does not (front desk, 2026-12-15):** verified means this administrator passed a password check on this key, in this channel, within 12 hours of the sale. It does not mean they stood at the till for that sale.
+  - A till can still send a stopped cashier's id: Stop, a hand-over, a session end and a register close end the cashier on the till, but none of them revokes the check id on the store.
+  - Revoking an id on Stop is not part of this amendment.
+- **Where the risk stays:** a till with a stolen key can still assert any `cashierRef`. It can no longer make that sale look verified without a fresh password check for that person.
+- **Slices, one PR each, after the desk accepts this:**
+  - (e) plugin: the check row column, `checkId`, cashierCheck v2, order.create v14 and order.refund v3 checks, the custom fields, the warnings and the migration, with a test for each row of point 3 and each refusal reason;
+  - (f) app: send `cashierCheckId` on both commands once the pin carries v14 / v3, with an e2e proving a verified sale and a fallback.
+- **Combination table:** order.create and order.refund are money-path commands, so slice (e)'s spec carries the combination table (verified / each refusal × create / refund × old / new version). Each row is proven to accept the command.
