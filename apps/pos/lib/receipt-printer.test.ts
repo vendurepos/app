@@ -88,6 +88,15 @@ it("prints TallyUI's 58 mm thermal body on a 58 mm printer", async () => {
   expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
 });
 
+it('encodes the thermal receipt in the profile printer language (#891)', () => {
+  const bytes = thermalReceiptBytes({ ...star, language: 'star-prnt' }, receipt, LOCALE);
+  const template = DEFAULT_RECEIPT_TEMPLATES['80mm'];
+  const data = receiptTemplateData(receipt, { escposCodePage: 'cp437', formatDate: (iso) => receiptDate(iso, LOCALE) });
+  const options = { columns: 42, codePage: undefined, cut: true, openDrawer: false, drawerConnector: 'pin2' } as const;
+  expect(bytes).toEqual(encodeThermalTemplate(template, data, { ...options, language: 'star-prnt' }));
+  expect(bytes).not.toEqual(encodeThermalTemplate(template, data, options));
+});
+
 const hasCommand = (bytes: Uint8Array, command: number[]) => Buffer.from(bytes).includes(Buffer.from(command));
 
 it("cuts unless the printer's auto-cut is off", () => {
@@ -154,6 +163,35 @@ it('posts a test page to the Epson printer', async () => {
   expect(url.hostname).toBe('192.0.2.10');
   expect(init.method).toBe('POST');
   for (const line of ['VendurePOS test print', 'Front counter', '80 mm paper']) expect(String(init.body)).toContain(hex(line));
+});
+
+it('prints the test page on the profile code page (#891)', async () => {
+  expect(await printTestTo({ ...epson, name: 'Caisse €', codePage: 'cp858' }, englishT)).toBeNull();
+  const body = String(onlyRequest().init.body);
+  expect(body).toContain('1b7413');
+  expect(body).not.toContain('1b7400');
+  expect(body).toContain(hex('Caisse ') + 'd5');
+});
+
+it('prints the test page on cp437 when the profile names no code page or an unknown one', async () => {
+  for (const profile of [epson, { ...epson, codePage: 'constructor' }]) {
+    expect(await printTestTo(profile, englishT)).toBeNull();
+    expect(String(onlyRequest().init.body)).toContain('1b7400');
+    fetchMock.mockClear();
+  }
+});
+
+it('prints the test page in the profile printer language (#891)', async () => {
+  fetchMock.mockImplementation(async () => new Response('<Status>Normal</Status>', { status: 200 }));
+  expect(await printTestTo({ ...star, language: 'star-prnt' }, englishT)).toBeNull();
+  const { url, init } = onlyRequest();
+  expect(url.pathname).toBe('/StarWebPRNT/SendMessage');
+  const rawData = String(init.body).match(/<rawData>([^<]+)<\/rawData>/);
+  expect(rawData).not.toBeNull();
+  const bytes = Buffer.from(rawData![1], 'base64');
+  expect(bytes.toString('hex')).toContain('1b1d7401');
+  expect(bytes.toString('hex')).not.toContain('1b7400');
+  expect(bytes.includes(Buffer.from('VendurePOS test print'))).toBe(true);
 });
 
 it('words the test page through t', async () => {

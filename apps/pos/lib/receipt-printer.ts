@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import {
-  createEscPosTransport, createPrintQueue, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, escpos, mintUuid,
-  networkSinkFor, receiptTemplateData,
-  type PrintJob, type PrinterProfile, type ReceiptData,
+  createEscPosTransport, createPrintQueue, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, ESCPOS_CODE_PAGES, mintUuid,
+  networkSinkFor, printerCommands, receiptTemplateData,
+  type EscPosCodePageName, type PrintJob, type PrinterProfile, type ReceiptData,
 } from '@tallyui/pos';
 import { useDateLocale } from './language-setting';
 import { loadPrinterProfiles, loadTemplatePrinters, printerPaper } from './printer-profiles';
@@ -57,6 +57,7 @@ export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptDat
   }), {
     columns: profile.columns ?? 42, codePage: profile.codePage, cut: profile.autoCut ?? true,
     openDrawer: profile.autoOpenDrawer ?? false, drawerConnector: profile.drawerConnector ?? 'pin2',
+    language: profile.language,
   });
 }
 
@@ -65,10 +66,18 @@ export async function printReceiptTo(profile: PrinterProfile, receipt: ReceiptDa
   return send(profile, () => ({ id: mintUuid(), kind: 'receipt', bytes: thermalReceiptBytes(profile, receipt, locale) }), t);
 }
 
+// TallyUI's resolveCodePage is private; use its cp437 default for any name outside the table.
+function profilePage(profile: PrinterProfile) {
+  const name = profile.codePage;
+  return name !== undefined && Object.hasOwn(ESCPOS_CODE_PAGES, name)
+    ? ESCPOS_CODE_PAGES[name as EscPosCodePageName] : ESCPOS_CODE_PAGES.cp437;
+}
+
 /** Prints a short test page (title, printer name, paper width), fed and cut; null or the failure line, as printReceiptTo. */
 export async function printTestTo(profile: PrinterProfile, t: AppT): Promise<string | null> {
   // createEscPosTransport prints a job's `bytes` as given (it lays out `receipt` only when there are none).
-  const bytes = escpos().init().codePage().align('center').bold(true).text(`${t('vendurepos.receipt_printer.test_title')}\n`).bold(false)
+  const bytes = printerCommands(profile.language, profilePage(profile))
+    .init().codePage().align('center').bold(true).text(`${t('vendurepos.receipt_printer.test_title')}\n`).bold(false)
     .text(`${profile.name}\n${printerPaper(profile) === '58mm' ? t('vendurepos.receipt_printer.test_paper_narrow') : t('vendurepos.receipt_printer.test_paper_wide')}\n`).feed(3).cut().bytes();
   return send(profile, { id: mintUuid(), kind: 'test', bytes }, t);
 }
