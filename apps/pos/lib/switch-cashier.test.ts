@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { loadHandOverPrefill } from './saved-cashiers';
 import type { KeyValueStore } from './session';
-import { handToRows, parkedByAnother, saleToPark, switchCashier } from './switch-cashier';
+import { handToRows, parkedByAnother, parkForSwitch, saleToPark, switchCashier } from './switch-cashier';
 
 const memory = new Map<string, string>();
 const store: KeyValueStore = {
@@ -40,6 +40,27 @@ it('parks only sales with at least one line, fee or shipping line', () => {
   expect(saleToPark({ order: { lineItems: [{}] } } as never)).toBe(true);
   expect(saleToPark({ order: { lineItems: [], fees: [{}] } } as never)).toBe(true);
   expect(saleToPark({ order: { lineItems: [], shipping: [{}] } } as never)).toBe(true);
+});
+
+it.each([null, undefined])('does not require a sale to park (%s)', async sale => {
+  expect(await parkForSwitch(sale)).toBeNull();
+});
+
+it('does not call park for an empty sale', async () => {
+  const park = vi.fn(async () => null);
+  expect(await parkForSwitch({ order: { lineItems: [] }, park })).toBeNull();
+  expect(park).not.toHaveBeenCalled();
+});
+
+it.each([null, 'Payment pending'])('parks a sale with a line once and returns the result (%s)', async result => {
+  const park = vi.fn(async () => result);
+  expect(await parkForSwitch({ order: { lineItems: [{} as never] }, park })).toBe(result);
+  expect(park).toHaveBeenCalledTimes(1);
+});
+
+it('returns the error message when parking throws', async () => {
+  const park = async () => { throw new Error('boom'); };
+  expect(await parkForSwitch({ order: { lineItems: [{} as never] }, park })).toBe('boom');
 });
 
 it('saves the prefill and signs out once without parking an empty sale', async () => {

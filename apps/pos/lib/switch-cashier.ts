@@ -25,16 +25,21 @@ export function saleToPark(sale: SwitchSale | null): boolean {
   return !!sale && !!(sale.order.lineItems.length || sale.order.fees?.length || sale.order.shipping?.length);
 }
 
-/** ADR 0014 §5. The open sale stays with the outgoing cashier: useSale stamps parkedBy with its cashierRef. */
-export async function switchCashier(opts: { sale: SwitchSale | null; prefill: HandOverPrefill; signOut(): void }, store: KeyValueStore = defaultStore()): Promise<string | null> {
-  if (opts.sale && saleToPark(opts.sale)) {
+export async function parkForSwitch(sale: SwitchSale | null | undefined): Promise<string | null> {
+  if (sale && saleToPark(sale)) {
     try {
-      const refusal = await opts.sale.park();
-      if (refusal !== null) return refusal;
+      return await sale.park();
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
   }
+  return null;
+}
+
+/** ADR 0014 §5. The open sale stays with the outgoing cashier: useSale stamps parkedBy with its cashierRef. */
+export async function switchCashier(opts: { sale: SwitchSale | null; prefill: HandOverPrefill; signOut(): void }, store: KeyValueStore = defaultStore()): Promise<string | null> {
+  const refusal = await parkForSwitch(opts.sale);
+  if (refusal !== null) return refusal;
   saveHandOverPrefill(opts.prefill, store);
   opts.signOut();
   return null;
