@@ -1,4 +1,4 @@
-import { openCartCounts, type ParkedOrderSummary, type PosOrder } from '@tallyui/pos';
+import { openCartCounts, type ParkedOrderSummary, type Order } from '@tallyui/pos';
 import { saveHandOverPrefill, type HandOverPrefill, type SavedCashier } from './saved-cashiers';
 import { defaultStore, type KeyValueStore } from './session';
 
@@ -15,9 +15,9 @@ export function handToRows(saved: readonly SavedCashier[], currentEmail: string,
   }));
 }
 
-export interface SwitchSale { park(): Promise<string | null>; order: Pick<PosOrder, 'lines' | 'fees' | 'shipping'> }
+export interface SwitchSale { park(): Promise<string | null>; order: Pick<Order, 'lineItems' | 'fees' | 'shipping'> }
 export function saleToPark(sale: SwitchSale | null): boolean {
-  return !!sale && !!(sale.order.lines.length || sale.order.fees?.length || sale.order.shipping?.length);
+  return !!sale && !!(sale.order.lineItems.length || sale.order.fees?.length || sale.order.shipping?.length);
 }
 
 /** ADR 0014 §5. The open sale stays with the outgoing cashier: useSale stamps parkedBy with its cashierRef. */

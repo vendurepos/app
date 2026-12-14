@@ -9,7 +9,7 @@ import {
 } from '@tallyui/components';
 import { ConnectorProvider, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
-  capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
+  capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedFor, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
   useOrderOutbox, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type TillDisplayService, type UseOrderOutboxResult,
 } from '@tallyui/pos';
@@ -42,6 +42,8 @@ import { withDemoSaleEvent } from '../lib/demo/analytics';
 import { DEMO_STORE_ORIGIN } from '../lib/demo/fetch';
 import { DEMO_MODE } from '../lib/demo/mode';
 import { HandOverConfirm } from '../lib/hand-over';
+import { savedCashiers } from '../lib/saved-cashiers';
+import { handToRows, switchCashier, type HandToRow } from '../lib/switch-cashier';
 import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef } from '../lib/live-sale';
 import { subscribeLogEntries, unreadErrorCount } from '../lib/log-buffer';
 import { logout } from '../lib/logout';
@@ -212,6 +214,12 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const registerStore = useMemo(() => registerCollections(outbox.orders), [outbox.orders]);
   const refunds = useFreshList(registerStore?.refunds ?? null);
   const drafts = useMemo(() => orderDrafts(outbox.orders), [outbox.orders]);
+  const [allParked, setAllParked] = useState<ParkedOrderSummary[]>([]);
+  useEffect(() => {
+    if (!drafts) { setAllParked([]); return; }
+    const subscription = parkedOrderSummaries$(drafts).subscribe(setAllParked);
+    return () => subscription.unsubscribe();
+  }, [drafts]);
   // Every Retry on the till: a tax_zone_mismatch order is sent without its address instead of refused again.
   const retry = useMemo(() => retryOrders(outbox.orders, outbox.requeue), [outbox.orders, outbox.requeue]);
   // Register commands go to the same POST /tally/v1/commands as the orders, from the one register outbox over this
@@ -243,7 +251,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   useEffect(() => { if (syncShown) setShownSync(outbox.state); }, [syncShown, outbox.state]);
   const [syncBesideReceipt, setSyncBesideReceipt] = useState(false);
   useEffect(() => { if (!receiptShown) setSyncBesideReceipt(false); else if (syncShown) setSyncBesideReceipt(true); }, [receiptShown, syncShown]);
-  // A device is not a person; M7 cashier switching will set the chosen cashier here when there is one.
+  const passwordTill = session.kind !== 'api-key';
+  // A password till uses the signed-in cashier; a device-key till still uses its device identity.
   const identity = tillIdentity(session);
   const actor = useMemo(() => ({ id: identity, name: identity }), [identity]);
   const readSettingsCapabilities = saleSettings.status === 'ready' ? saleSettings.capabilities : undefined;
@@ -283,6 +292,10 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const [closuresOpen, setClosuresOpen] = useState(false);
   const [cashierOpen, setCashierOpen] = useState(false);
   const [handOverOpen, setHandOverOpen] = useState(false);
+  const [handOverTarget, setHandOverTarget] = useState<HandToRow | null>(null);
+  const [handToError, setHandToError] = useState('');
+  const switching = useRef(false);
+  const savedHere = useMemo(() => cashierOpen ? savedCashiers({ url: session.url, channelToken: session.channelToken }) : [], [cashierOpen, session.url, session.channelToken]);
   // What the sale leaves behind on a hand-over (switchWarnings): parked sales and the paid part of the sale in progress.
   const [saleHolds, setSaleHolds] = useState({ parkedSales: 0, paidMinor: 0 });
   const [supportOpen, setSupportOpen] = useState(false);
@@ -333,6 +346,22 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     if (result === 'timed_out' && Platform.OS === 'web') {
       // A hung storage worker is recovered by a reload (ADR-061).
       window.location.reload();
+    }
+  }
+
+  // ADR 0014 §5: the open sale is parked under the outgoing cashier first; a refused park keeps them signed in and says why.
+  async function switchToNext() {
+    if (switching.current) return;
+    switching.current = true;
+    try {
+      const refusal = await switchCashier({
+        sale: liveSale.current,
+        prefill: { url: session.url, channelToken: session.channelToken, barcodeField: session.barcodeField, email: handOverTarget?.email },
+        signOut: () => { void handleSignOut(); },
+      });
+      if (refusal) { setHandOverOpen(false); setHandToError(refusal); setCashierOpen(true); }
+    } finally {
+      switching.current = false;
     }
   }
 
@@ -408,7 +437,15 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       navFooter={<Text testID="nav-version" className="text-xs text-muted-foreground">{`v${APP_VERSION}`}</Text>}>
     <VStack className="flex-1 bg-background">
       <Stack.Screen options={{ headerShown: false }} />
-      <CashierSheet open={cashierOpen} onOpenChange={setCashierOpen} name={identity} store={store} registerName={registerName} locked={signOutLocked}
+      <CashierSheet open={cashierOpen} onOpenChange={(next) => { setCashierOpen(next); if (!next) setHandToError(''); }} name={identity} store={store} registerName={registerName} locked={signOutLocked}
+        handTo={passwordTill && sessionStatus === 'open' ? {
+          rows: handToRows(savedHere, session.email, allParked),
+          // The till's online signal (as the register bar's): the browser's, read at render. No switching offline (ADR 0014 §8).
+          offline: typeof navigator !== 'undefined' && navigator.onLine === false,
+          onHandTo: (row) => { setHandToError(''); setHandOverTarget(row); setCashierOpen(false); setHandOverOpen(true); },
+          onAnotherAccount: () => { setHandToError(''); setHandOverTarget(null); setCashierOpen(false); setHandOverOpen(true); },
+          error: handToError || undefined,
+        } : undefined}
         onHandOver={sessionStatus === 'open' ? () => { setCashierOpen(false); setHandOverOpen(true); } : undefined}
         openedAt={register.session?.status === 'open' ? register.session.opened_at_gmt : null} pending={pending} onSignOut={handleSignOut}>
         <CashierShift register={register} currency={currency} onClosing={() => setCashierOpen(false)}
@@ -421,7 +458,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {handOverOpen && sessionStatus === 'open' ? (
         <HandOverConfirm register={register} outbox={summarizeOutboxHealth(outbox.state, registerOutbox.state)} {...saleHolds}
           store={store} registerName={registerName} currency={currency} timezone={TIMEZONE} cashier={identity} disabled={pending || !!signOutLocked}
-          onCancel={() => setHandOverOpen(false)} onSignOut={handleSignOut} />
+          targetName={passwordTill ? handOverTarget?.name : undefined}
+          onCancel={() => { setHandOverOpen(false); setHandOverTarget(null); }} onSignOut={passwordTill ? switchToNext : handleSignOut} />
       ) : null}
       <SupportSheet open={supportOpen} onOpenChange={setSupportOpen} version={APP_VERSION} />
       <NotificationsSheet open={notificationsOpen} onOpenChange={setNotificationsOpen} notices={notices} />
@@ -696,8 +734,11 @@ function Sale({
     const subscription = parkedOrderSummaries$(drafts).subscribe(setParked);
     return () => subscription.unsubscribe();
   }, [drafts]);
+  // ADR 0014 §5: on a password till, this cashier's parked sales and the unstamped ones; another cashier's wait for them.
+  // A device-key till shows them all, as before M7, until its cashier layer (slice d).
+  const mine = useMemo(() => session.kind === 'api-key' ? parked : parkedFor(parked, identity), [parked, identity, session.kind]);
   const paidMinor = capturedMinor(sale.order.payments);
-  useEffect(() => onHolds({ parkedSales: parked.length, paidMinor }), [parked.length, paidMinor, onHolds]);
+  useEffect(() => onHolds({ parkedSales: mine.length, paidMinor }), [mine.length, paidMinor, onHolds]);
   // A refused switch (partly paid, payment in motion, tender) says why under the strip, like ParkedSales' resume.
   const [switchError, setSwitchError] = useState('');
   const [openSaleError, setOpenSaleError] = useState('');
@@ -813,7 +854,7 @@ function Sale({
   const openSaleTabs = drafts ? (
     <>
       {switchError ? <Text testID="open-sale-tabs-error" className="px-4 py-2 text-sm text-destructive">{switchError}</Text> : null}
-      <OpenSaleTabs sales={openSales(sale.order, parked)} currency={session.settings.currency}
+      <OpenSaleTabs sales={openSales(sale.order, mine)} currency={session.settings.currency}
         className={openOrdersPosition === 'top' ? 'border-t-0 border-b' : undefined}
         onSelect={(id) => void switchTo(id)} onNew={() => void switchTo(null)} />
     </>
@@ -823,7 +864,7 @@ function Sale({
       {openOrdersPosition === 'top' ? openSaleTabs : null}
       {drafts ? (
         <Button testID="parked-open" variant="secondary" onPress={() => setParkedOpen(true)}>
-          <Text>{parked.length > 0 ? t('vendurepos.till_screen.parked', { number: parked.length }) : t('vendurepos.till_screen.park')}</Text>
+          <Text>{mine.length > 0 ? t('vendurepos.till_screen.parked', { number: mine.length }) : t('vendurepos.till_screen.park')}</Text>
         </Button>
       ) : null}
       <SaleCustomer sale={sale} connector={connector} session={session} onSettings={() => onSettingsCard('cart')} orderCreate={capabilities?.orderCreate} taxZone={taxZone} />
@@ -996,7 +1037,7 @@ function Sale({
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
       </View>
       {approvalSheet.dialog}
-      <ParkedSales sale={sale} parked={parked}
+      <ParkedSales sale={sale} parked={mine}
         // Refused while the draft holds a payment: the Z counts a parked payment through the draft.
         onDiscard={(id) => discardParkedSale(drafts!, id, t)}
         currency={session.settings.currency} open={parkedOpen} onOpenChange={setParkedOpen} />

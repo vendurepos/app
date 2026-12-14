@@ -2,7 +2,7 @@ import { useLayoutEffect } from 'react';
 import type { useSale } from '@tallyui/pos';
 
 type Live = ReturnType<typeof useSale>;
-export type LiveSale = Pick<Live, 'registerView'>;
+export type LiveSale = Pick<Live, 'registerView' | 'park' | 'order'>;
 export type LiveSaleRef = { current: LiveSale | null };
 
 /** What the register counts of the sale on screen; nothing when no sale is mounted. */

@@ -11,7 +11,7 @@ import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef } fro
 type View = ReturnType<LiveSale['registerView']>;
 const leg = { id: 'leg-1', method: 'cash', amountMinor: 500 } as unknown as Payment;
 const rounding = { legId: 'leg-1', amountMinor: -2 } as unknown as CashRounding;
-const saleOf = (view: View): LiveSale => ({ registerView: () => view });
+const saleOf = (view: View): LiveSale => ({ registerView: () => view, park: async () => null, order: {} as LiveSale['order'] });
 const empty: View = { takenLegs: [], saving: false, cashRoundings: [] };
 
 function Published({ live, sale }: { live: LiveSaleRef; sale: LiveSale }) {
@@ -39,7 +39,7 @@ it('passes the mounted sale’s view through whole, its saving flag and cash rou
 
 it('reads the view when the register asks, not when the sale was published', () => {
   let view: View = empty;
-  act(() => root.render(createElement(Published, { live, sale: { registerView: () => view } })));
+  act(() => root.render(createElement(Published, { live, sale: { ...saleOf(empty), registerView: () => view } })));
   view = { takenLegs: [leg], saving: false, cashRoundings: [] };
   expect(liveSaleView(live).takenLegs).toEqual([leg]);
 });
