@@ -62,13 +62,14 @@ async function completeToReceipt(page: Page) {
   await page.getByTestId('tender-complete').click();
   await expect(page.getByTestId('receipt')).toBeVisible();
 }
-async function complete(page: Page) {
+async function complete(page: Page, creates = 1) {
   await completeToReceipt(page);
   await expect(page.getByTestId('receipt-print')).toBeEnabled({ timeout });
   await expect(page.getByTestId('receipt-hold-notice')).toHaveCount(0);
   // TallyUI's receiptHold enables Print for a cash-ending sale before the outbox POSTs the order, so wait for the command.
-  await expect.poll(() => sent.length, { timeout }).toBe(1);
-  return sent[0].payload;
+  // A reopened sale's first create was already sent and rejected.
+  await expect.poll(() => sent.length, { timeout }).toBe(creates);
+  return sent[creates - 1].payload;
 }
 
 async function firstOrder(page: Page, handle: (route: Route, command: Command) => Promise<void>) {
@@ -463,6 +464,7 @@ describe('live Stripe Terminal at the till', () => {
       expect(cancels).toBe(1);
 
       await expect(release).toBeVisible();
+      await expect(page.getByTestId(`tender-leg-${leg}-unknown`)).toHaveCount(0);
       await release.click();
       await expect(dialog).toBeVisible();
       await expect(dialog).toContainText('Release this card payment?');
@@ -548,12 +550,14 @@ describe('live Stripe Terminal at the till', () => {
       expect(cancels).toBe(1);
 
       await expect(release).toBeVisible();
+      await expect(page.getByTestId(`tender-leg-${leg}-unknown`)).toHaveCount(0);
       await release.click();
       await expect(dialog).toBeVisible();
       await expect(dialog).toContainText('Release this card payment?');
       await expect(dialog).toContainText(pi);
       await page.getByTestId('tender-leg-release-dialog-cancel').click();
       await expect(dialog).toBeHidden();
+      await expect(release).toBeVisible();
       await expect(status).not.toHaveText('Cancelled');
 
       await release.click();
@@ -601,6 +605,46 @@ describe('live Stripe Terminal at the till', () => {
       passed = true;
     } finally {
       // Cancel a hold the declined path left behind, and never let a cleanup error hide the body's own failure.
+      try {
+        await page.unroute('**/tally/v1/terminal/cancel');
+        if (!['succeeded', 'canceled'].includes((await intent(pi)).status)) await stripe('POST', `/payment_intents/${pi}/cancel`);
+      } catch (error) {
+        if (passed) throw error;
+      }
+    }
+  });
+
+  test('c17 a reopened hold released at the till completes in cash: the resent order carries only the cash payment and Stripe never charges the card (app#819, #877)', async ({ page }) => {
+    const { orderId, total, pi, leg, heldVoid } = await reopenedHold(page);
+    const status = page.getByTestId(`tender-leg-${leg}-status`), release = page.getByTestId(`tender-leg-${leg}-release`);
+    let cancels = 0, passed = false;
+    try {
+      await page.route('**/tally/v1/terminal/cancel', route => {
+        cancels += 1;
+        return route.fulfill({ status: 404, json: { code: 'unknown_payment', message: 'no record' } });
+      });
+      await heldVoid.click();
+      await expect(page.getByTestId(`tender-leg-${leg}-held-error`)).toHaveText('Check this card payment before you void it or take payment again. If the customer was charged, refund it with the card provider.', { timeout });
+      await expect(release).toBeVisible();
+      await expect(page.getByTestId(`tender-leg-${leg}-unknown`)).toHaveCount(0);
+      await release.click();
+      await page.getByTestId('tender-leg-release-dialog-confirm').click();
+      await expect(status).toHaveText('Cancelled', { timeout });
+      await expect(page.getByTestId('tender-take')).toBeEnabled();
+
+      await page.getByTestId('tender-method-cash').click();
+      await takePayment(page);
+      const payload = await complete(page, 2);
+      expect(sent[0].payload.clientOrderId).toBe(orderId);
+      // A reopened sale completes as a successor order with its own id (TallyUI pos-order/reopen.ts).
+      expect(payload.clientOrderId).not.toBe(orderId);
+      expect(payload.payments).toMatchObject([{ method: 'cash', amountMinor: minor(total) }]);
+      expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
+      expect(cancels).toBe(1);
+      expect((await intent(pi)).status).toBe('requires_capture');
+      passed = true;
+    } finally {
+      // The release left the intent open in Stripe: cancel it, and never let a cleanup error hide the body's own failure.
       try {
         await page.unroute('**/tally/v1/terminal/cancel');
         if (!['succeeded', 'canceled'].includes((await intent(pi)).status)) await stripe('POST', `/payment_intents/${pi}/cancel`);
