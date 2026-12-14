@@ -43,6 +43,7 @@ import { isTallyStripePayment } from './stripe-marker';
 import { StripeTerminalClient } from './stripe-terminal-client';
 import { resolveTaxCategory } from './tax-class';
 import { taxExemptPayloadErrors, taxExemptReasonErrors } from './tax-exempt';
+import { type CashierCheckRefused, cashierCheckRefusedNote, verifyCashierCheck } from './cashier-attribution';
 import { taxRoundingFor, type TaxRounding } from './tax-rounding';
 import { MAX_INT4, maxMoneyMinor, valueRangeErrors } from './value-ranges';
 
@@ -70,7 +71,7 @@ type Unexplained = Omit<CashRoundingUnexplained, 'code'> & { sumMinor: number; l
 type PaymentCaptureWarning = { clientPaymentId: string; paymentIntentId: string } & (
   { code: 'payment_capture_uncertain' } | { code: 'payment_capture_failed'; holdReleased: boolean });
 export type OrderCreateResult = Omit<CommandResult, 'warnings'>
-  & { warnings?: Array<CommandWarning | CustomerIgnored | FiguresMismatch | SessionUnknown | MethodFallback | PaymentCaptureWarning | CashRoundingUnexplained>;
+  & { warnings?: Array<CommandWarning | CustomerIgnored | FiguresMismatch | SessionUnknown | MethodFallback | PaymentCaptureWarning | CashRoundingUnexplained | CashierCheckRefused>;
     /** @deprecated see TotalWarning. */
     totalWarnings?: TotalWarning[] };
 
@@ -835,6 +836,9 @@ export class OrderCreateService {
     progress.order = order;
     order.customer = customer;
     const reason = (payload as { taxExemptReason?: { text: string; certificateId?: string } }).taxExemptReason;
+    const { cashierCheckId } = payload as { cashierCheckId?: string };
+    const attribution = command.version >= 14 && cashierCheckId !== undefined
+      ? await verifyCashierCheck(this.connection, ctx, { cashierCheckId, cashierRef: payload.cashierRef, createdAt: payload.createdAt }) : undefined;
     order.customFields = {
       ...order.customFields,
       tallyClientOrderId: payload.clientOrderId,
@@ -842,6 +846,7 @@ export class OrderCreateService {
       tallyRegisterId: payload.registerId,
       tallySessionId: command.version >= 3 ? payload.sessionId : undefined,
       tallyCashierRef: payload.cashierRef,
+      ...(attribution && 'administratorId' in attribution ? { tallyCashierAdministratorId: attribution.administratorId, tallyCashierCheckId: attribution.checkId } : {}),
       ...(command.version >= 13 && reason ? { tallyTaxExemptReason: reason.text, tallyTaxExemptCertificateId: reason.certificateId ?? null } : {}),
     };
     // The collision guard's in-progress case: another transaction still recording this sale holds
@@ -1218,6 +1223,11 @@ export class OrderCreateService {
         && !await this.connection.getRepository(ctx, TallyRegisterSessionAlias).existsBy(where)) {
         warnings.push({ code: 'register_session_unknown', sessionId: payload.sessionId });
       }
+    }
+    if (cashierCheckId !== undefined && attribution && 'refused' in attribution) {
+      const warning: CashierCheckRefused = { code: 'cashier_check_refused', cashierCheckId, reason: attribution.refused };
+      warnings.push(warning);
+      await this.orders.addNoteToOrder(ctx, { id: order.id, isPublic: false, note: cashierCheckRefusedNote(warning, payload.cashierRef) });
     }
     const result: OrderCreateResult = {
       id: command.id, status: 'applied',

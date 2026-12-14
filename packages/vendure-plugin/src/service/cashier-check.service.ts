@@ -60,7 +60,7 @@ export class CashierCheckService {
     const admin = await this.connection.getRepository(ctx, Administrator).findOneBy({ user: { id: user.id } });
     if (!admin || admin.deletedAt) return REFUSED;
     const name = `${admin.firstName} ${admin.lastName}`.trim() || user.identifier;
-    await this.connection.withTransaction(ctx, tx => this.connection.getRepository(tx, TallyCashierCheck).update(admitted, { verifiedAt: new Date() }));
-    return { status: 200, body: { id: String(user.id), identifier: user.identifier, name, permissions } };
+    await this.connection.withTransaction(ctx, tx => this.connection.getRepository(tx, TallyCashierCheck).update(admitted, { verifiedAt: new Date(), administratorId: String(admin.id) }));
+    return { status: 200, body: { checkId: admitted, id: String(user.id), identifier: user.identifier, name, permissions } };
   }
 }

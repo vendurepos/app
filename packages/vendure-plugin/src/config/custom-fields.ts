@@ -9,6 +9,8 @@ declare module '@vendure/core/dist/entity/custom-entity-fields' {
     tallyRegisterId?: string | null;
     tallySessionId?: string | null;
     tallyCashierRef?: string | null;
+    tallyCashierAdministratorId?: string | null;
+    tallyCashierCheckId?: string | null;
     tallyPayments?: string | null;
     tallyShipping?: string | null;
     tallySnapshot?: string | null;
@@ -34,6 +36,8 @@ export const orderCustomFields: CustomFieldConfig[] = [
   { name: 'tallyRegisterId', type: 'string', readonly: true, public: false, nullable: true },
   { name: 'tallySessionId', type: 'string', readonly: true, public: false, nullable: true },
   { name: 'tallyCashierRef', type: 'string', readonly: true, public: false, nullable: true },
+  { name: 'tallyCashierAdministratorId', type: 'string', length: 64, readonly: true, public: false, nullable: true },
+  { name: 'tallyCashierCheckId', type: 'string', length: 64, readonly: true, public: false, nullable: true },
   { name: 'tallyPayments', type: 'text', readonly: true, public: false, nullable: true },
   // The v5 shipping charge as JSON, read by the tally-in-store calculator (ADR 0005).
   { name: 'tallyShipping', type: 'text', readonly: true, public: false, nullable: true },

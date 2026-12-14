@@ -35,3 +35,4 @@ export { TallyPosDisplayDevice1791500000000 } from './migrations/1791500000000-T
 export { TallyPosTaxExemptReason1791600000000 } from './migrations/1791600000000-TallyPosTaxExemptReason';
 export { TallyPosClosureOpeningFloat1791700000000 } from './migrations/1791700000000-TallyPosClosureOpeningFloat';
 export { TallyPosCashierCheck1791800000000 } from './migrations/1791800000000-TallyPosCashierCheck';
+export { TallyPosCashierAttribution1791900000000 } from './migrations/1791900000000-TallyPosCashierAttribution';

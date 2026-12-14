@@ -36,6 +36,10 @@ export function maxMoneyMinor(moneyColumnType: unknown): number {
  */
 export function valueRangeErrors(payload: OrderCreatePayload, maxMoney: number, version: number): string[] {
   const errors: string[] = [];
+  const { cashierCheckId } = payload as { cashierCheckId?: unknown };
+  if (version >= 14 && cashierCheckId !== undefined && (typeof cashierCheckId !== 'string' || cashierCheckId.length < 1 || cashierCheckId.length > 64)) {
+    errors.push('cashierCheckId: expected a non-empty string of at most 64 characters');
+  }
   const minor = (value: unknown, path: string, max: number) => {
     if (value === undefined) return;
     if (!Number.isSafeInteger(value) || (value as number) < 0) errors.push(`${path}: expected a non-negative integer`);
