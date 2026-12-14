@@ -33,6 +33,7 @@ describe('plugin harness, custom fields and GET /tally/v1/info', () => {
       Order: {
         tallyClientOrderId: 'string', tallySaleAt: 'datetime', tallyRegisterId: 'string',
         tallySessionId: 'string', tallyCashierRef: 'string', tallyPayments: 'text', tallySnapshot: 'text',
+        tallyCashierAdministratorId: 'string', tallyCashierCheckId: 'string',
         tallyRejectedClientOrderId: 'string', tallyRejected: 'boolean', tallyShipping: 'text',
         tallyTaxExemptReason: 'string', tallyTaxExemptCertificateId: 'string',
       },

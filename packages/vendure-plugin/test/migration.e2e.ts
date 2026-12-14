@@ -153,6 +153,7 @@ describe('the TallyPos migration', () => {
       expect(migrated.options.synchronize).toBe(false);
       const migratedQuery: Query = sql => migrated.query(sql);
       expect(await tallyColumns(migratedQuery)).toEqual([
+        'customFieldsTallycashieradministratorid', 'customFieldsTallycashiercheckid',
         'customFieldsTallycashierref', 'customFieldsTallyclientlineid', 'customFieldsTallyclientorderid',
         'customFieldsTallycustomname', 'customFieldsTallycustomsku', 'customFieldsTallypayments',
         'customFieldsTallypriceincludestax', 'customFieldsTallyregisterid', 'customFieldsTallyrejected', 'customFieldsTallyrejectedclientorderid',
