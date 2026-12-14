@@ -48,6 +48,12 @@ export const APPROVAL_FAILURE_WINDOW_MS = 15 * 60_000;
 export const MAX_APPROVAL_FAILURES_PER_ACTOR = 5;
 // medusapos ADR 0023: failed approvals per manager username in the window, across cashiers.
 export const MAX_APPROVAL_FAILURES_PER_IDENTIFIER = 10;
+// ADR 0014 §2, front desk 2026-12-14: use the approvals window, never their counters.
+export const CASHIER_CHECK_FAILURE_WINDOW_MS = APPROVAL_FAILURE_WINDOW_MS;
+// ADR 0014 §2, front desk 2026-12-14: use the approvals actor threshold, never their counters.
+export const MAX_CASHIER_CHECK_FAILURES_PER_ACTOR = MAX_APPROVAL_FAILURES_PER_ACTOR;
+// ADR 0014 §2, front desk 2026-12-14: use the approvals identifier threshold, never their counters.
+export const MAX_CASHIER_CHECK_FAILURES_PER_IDENTIFIER = MAX_APPROVAL_FAILURES_PER_IDENTIFIER;
 
 // ADR 0007: the order.refund versions this plugin implements; /info advertises them and RefundService gates on them; 2 is 1 plus cashRoundingMinor (TallyUI ADR-080 amendment 4, ADR 0009 item 6).
 export const ORDER_REFUND_VERSIONS: readonly number[] = [1, 2];

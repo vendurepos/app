@@ -16,6 +16,7 @@ import type { TaxRounding } from '../service/tax-rounding';
 import { shippingOutside, taxesByAddress, taxZoneStrategyKind, type TaxZoneStrategyKind } from '../service/tax-zone-info';
 import { sessionChannelPermissions } from '../service/session-permissions';
 import { StoreEpochService } from '../service/store-epoch.service';
+import { configuredNativeStrategy } from '../service/cashier-check.service';
 
 export type TallyInfo = { contracts: { 'order.create': number[]; register: number[]; 'order.refund': number[] }; taxRounding: TaxRounding;
   /** #836: changes when the store's database is replaced, e.g. the demo reset; a till that saw another epoch for this store clears its local data. */
@@ -36,6 +37,7 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   chargeTaxMode: { v: 1 }; taxExempt: boolean; taxExemptReason?: 'required'; taxExemptCoupons: boolean; receiptEmail?: { v: 1 };
   /** #332: only when the plugin's `registerApproval` option is set. */
   registerApproval?: { thresholdMinor: number };
+  cashierCheck?: { v: 1 };
   /** #487: the caller's own permissions on the active channel (a device-key till cannot read Admin `me`). */
   permissions: string[] };
 
@@ -49,7 +51,7 @@ export class TallyInfoController {
   private readonly strategy: TaxZoneStrategy;
 
   constructor(
-    configService: ConfigService, private readonly connection: TransactionalConnection, private readonly displays: DisplaySignallingService,
+    private readonly configService: ConfigService, private readonly connection: TransactionalConnection, private readonly displays: DisplaySignallingService,
     @Inject(TALLY_RECEIPT_EMAIL) private readonly receiptEmail: ReceiptEmailCaps, // 12.1a: init({ receiptEmail })
     @Inject(TALLY_PLUGIN_OPTIONS) private readonly options: RegisterApprovalOptions,
     private readonly paymentMethods: PaymentMethodsService, private readonly zones: ZoneService,
@@ -91,6 +93,7 @@ export class TallyInfoController {
     if (this.receiptEmail) info.receiptEmail = { v: 1 };
     const approval = this.options.registerApproval;
     if (approval) info.registerApproval = { thresholdMinor: approval.thresholdMinor };
+    if (configuredNativeStrategy(this.configService.authOptions.adminAuthenticationStrategy)) info.cashierCheck = { v: 1 };
     return info;
   }
 
