@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ProductEditService } from '../src/service/product-edit.service';
@@ -8,7 +9,7 @@ import { createPluginTestEnvironment } from './env';
 // compare-and-set against the store's fresh value.
 describe('10.2n: /tally/v1/products/:id/edit', () => {
   const environment = createPluginTestEnvironment();
-  const { server, adminClient, variantIds } = environment;
+  const { server, adminClient, variantIds, serviceIds } = environment;
   const products = { mug: '', beans: '', print: '' }; // as the Admin API gives them
   let channel: { defaultCurrencyCode: string; pricesIncludeTax: boolean };
   beforeAll(async () => {
@@ -249,4 +250,54 @@ describe('10.2n: /tally/v1/products/:id/edit', () => {
       build.mockRestore();
     }
   });
+
+  it('16: an Admin price change in flight holds the price row; the edit waits, then answers conflict with the Admin\'s price (#885)', async () => {
+    const connection = server.app.get(TransactionalConnection);
+    const holder = connection.rawConnection.createQueryRunner();
+    const beansId = serviceIds.beans[0];
+    try {
+      await holder.startTransaction();
+      await holder.query('SELECT id FROM product_variant_price WHERE "variantId" = $1 FOR UPDATE', [beansId]);
+      await holder.query('UPDATE product_variant_price SET price = 777 WHERE "variantId" = $1 AND "currencyCode" = $2', [beansId, channel.defaultCurrencyCode]);
+      const pending = edit(products.beans, { variantId: variantIds.beans[0], change: { field: 'basePrice', from: 500, to: 650, basis: basis() } });
+      let waiting = false;
+      for (const start = performance.now(); !waiting && performance.now() - start < 3_000;) {
+        const [{ n }] = await connection.rawConnection.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock'`);
+        waiting = n > 0;
+        if (!waiting) await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      expect(waiting).toBe(true);
+      await holder.commitTransaction();
+      expect((await pending).body).toMatchObject({ status: 'conflict', snapshot: { basePrice: { amount: 777 } } });
+      expect((await adminVariant(variantIds.beans[0])).price).toBe(777);
+    } finally {
+      if (holder.isTransactionActive) await holder.rollbackTransaction();
+      await holder.release();
+    }
+  }, 30_000);
+
+  it('17: an Admin rename in flight holds the translation row; the edit waits, then answers conflict with the Admin\'s name (#885)', async () => {
+    const connection = server.app.get(TransactionalConnection);
+    const holder = connection.rawConnection.createQueryRunner();
+    try {
+      await holder.startTransaction();
+      const [{ productId }] = await holder.query('SELECT "productId" FROM product_variant WHERE id = $1', [serviceIds.mug[0]]);
+      await holder.query(`SELECT id FROM product_translation WHERE "baseId" = $1 AND "languageCode" = 'en' FOR UPDATE`, [productId]);
+      await holder.query(`UPDATE product_translation SET name = 'Mug Admin' WHERE "baseId" = $1 AND "languageCode" = 'en'`, [productId]);
+      const pending = edit(products.mug, { change: { field: 'name', from: 'Mug', to: 'Mug 2' } });
+      let waiting = false;
+      for (const start = performance.now(); !waiting && performance.now() - start < 3_000;) {
+        const [{ n }] = await connection.rawConnection.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock'`);
+        waiting = n > 0;
+        if (!waiting) await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      expect(waiting).toBe(true);
+      await holder.commitTransaction();
+      expect((await pending).body).toMatchObject({ status: 'conflict', snapshot: { name: { value: 'Mug Admin' } } });
+      expect((await adminProduct(products.mug)).name).toBe('Mug Admin');
+    } finally {
+      if (holder.isTransactionActive) await holder.rollbackTransaction();
+      await holder.release();
+    }
+  }, 30_000);
 });

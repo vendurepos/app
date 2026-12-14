@@ -109,11 +109,26 @@ export class ProductEditService {
       if (change.field === 'name' || change.field === 'status') {
         await this.connection.getRepository(tx, Product).createQueryBuilder('product').where('product.id = :id', { id: ids.product })
           .setLock('pessimistic_write', undefined, ['product']).getOne();
+        if (change.field === 'name') {
+          // An Admin rename writes product_translation, not the product row, so lock the translation row too (#885).
+          await this.connection.getRepository(tx, ProductTranslation).createQueryBuilder('translation')
+            .where('translation.base = :id', { id: ids.product })
+            .andWhere('translation.languageCode = :languageCode', { languageCode: tx.languageCode })
+            .setLock('pessimistic_write', undefined, ['translation']).getMany();
+        }
       } else if (locked !== undefined && change.field === 'stockOnHand') {
         levels = await lockChannelStockLevels(this.connection, tx, locked);
       } else if (locked !== undefined) {
         await this.connection.getRepository(tx, ProductVariant).createQueryBuilder('variant').where('variant.id = :id', { id: locked })
           .setLock('pessimistic_write', undefined, ['variant']).getOne();
+        if (change.field === 'basePrice') {
+          // An Admin price-only change writes product_variant_price, not the variant row, so lock the price row too (#885).
+          await this.connection.getRepository(tx, ProductVariantPrice).createQueryBuilder('price')
+            .where('price.variant = :variantId', { variantId: locked })
+            .andWhere('price.channelId = :channelId', { channelId: tx.channelId })
+            .andWhere('price.currencyCode = :currency', { currency: tx.channel.defaultCurrencyCode })
+            .setLock('pessimistic_write', undefined, ['price']).getMany();
+        }
       }
       const fresh = await this.build(tx, ids.product, ids.variant);
       if (typeof fresh === 'string') return notFound;
