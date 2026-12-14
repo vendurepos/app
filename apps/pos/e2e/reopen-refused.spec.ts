@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import type { AnyCommandEnvelope, OrderCreateEnvelope, OrderCreatePayload } from '@tallyui/core';
 import { lineAction } from './cart-line';
 import { checkout, takePayment, typeAmount } from './checkout';
-import { openAllProducts, openRegister } from './register';
+import { chooseTillOrders, openAllProducts, openRegister } from './register';
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 const CHANNEL_TOKEN = 'vendurepos-dev-pos';
@@ -129,7 +129,7 @@ test('r2: the order sheet reopens a sale the store refused for its total', async
   await takePayment(page);
   const orderId = await completeRefusedSale();
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   const panel = page.getByTestId('orders-panel');
   await expect(panel.getByTestId(`order-${orderId}-reopen`)).toBeVisible();
   await panel.getByTestId(`order-open-${orderId}`).first().click();
@@ -164,7 +164,7 @@ test('r3: a reopen refused while another sale is in tender waits in Parked, says
   if (await cancel.isVisible()) await cancel.getByTestId('tender-cancel-confirm').click();
   await expect(tender).toHaveCount(0);
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   const resume = page.getByTestId('orders-panel').getByTestId(`order-${orderId}-resume`);
   await expect(resume).toBeVisible();
   await resume.click();
@@ -181,7 +181,7 @@ test('r4: Orders › This till reopens a sale the store refused into the cart', 
   await takePayment(page);
   const orderId = await completeRefusedSale();
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   const panel = page.getByTestId('orders-panel');
   await panel.getByTestId(`order-${orderId}-reopen`).click();
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
@@ -314,7 +314,7 @@ test('r6: a sale the store refused for a gone variant, paid by a listed card, is
   await expect(tote).toHaveCount(0);
 
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await page.getByTestId('orders-panel').getByTestId(`order-${orderId}-reopen`).click();
   const unavailable = cart.locator('[data-testid^="cart-line-"][data-testid$="-unavailable"]');
   await expect(unavailable).toHaveCount(1);
@@ -424,7 +424,7 @@ async function discardableSale(page: Page, method: 'cash' | 'card-terminal') {
   await expect(tote).toHaveCount(0);
 
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await expect(page.getByTestId('orders-scope-till-count')).toHaveText('1');
   await page.getByTestId('orders-panel').getByTestId(`order-${orderId}-reopen`).click();
   await expect(cart.locator('[data-testid^="cart-line-"][data-testid$="-unavailable"]')).toHaveCount(1);
@@ -467,7 +467,7 @@ for (const [id, method] of [['r7', 'cash'], ['r8', 'card-terminal']] as const) {
     await expect(tender).toHaveCount(0);
 
     await page.getByTestId('orders-open').click();
-    await page.getByTestId('orders-scope-till').click();
+    await chooseTillOrders(page);
     await expect(page.getByTestId(`order-row-${orderId}`)).toBeVisible();
     await page.getByTestId(`order-open-${orderId}`).click();
     await expect(page.getByTestId('order-sheet-refused')).toHaveText(`Discarded — ${total} paid back to the customer`);

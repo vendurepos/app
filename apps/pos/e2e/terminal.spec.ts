@@ -4,7 +4,7 @@ import { UNKNOWN_READER_ID } from '../lib/server-terminal-client';
 import { SESSION_KEY, sessionContext } from '../lib/session';
 import { checkout, expectBalanceAsEntry, takePayment } from './checkout';
 import { recordPrints } from './print-recorder';
-import { openRegister } from './register';
+import { chooseTillOrders, openRegister } from './register';
 import { channel, cleanup, currency, deleteGoneReader, goneLabel, intent, intents, label, live, ordersFor, present, readerId, registerGoneReader, setup, store, stripe } from './stripe';
 // The receipt-hold notices as the app catalogue words them (9.3bs).
 const RECEIPT_WAIT_NOTICE = APP_EN['vendurepos.receipt_hold.wait'];
@@ -411,7 +411,7 @@ describe('live Stripe Terminal at the till', () => {
     await expect(status).toHaveText('Cancelled', { timeout });
     expect((await intent(pi)).status).toBe('canceled');
     await page.getByTestId('orders-open').click();
-    await page.getByTestId('orders-scope-till').click();
+    await chooseTillOrders(page);
     await page.getByTestId(`order-open-${orderId}`).click();
     await expect(page.getByTestId('order-sheet-refused')).toHaveText(`Discarded — ${total} card payment cancelled before it was charged`);
     await expect(page.getByTestId('order-sheet-reopen')).toHaveCount(0);
@@ -570,7 +570,7 @@ describe('live Stripe Terminal at the till', () => {
       expect(cancels).toBe(1);
       expect((await intent(pi)).status).toBe('requires_capture');
       await page.getByTestId('orders-open').click();
-      await page.getByTestId('orders-scope-till').click();
+      await chooseTillOrders(page);
       await page.getByTestId(`order-open-${orderId}`).click();
       await expect(page.getByTestId('order-sheet-refused')).toHaveText(`Discarded — ${total} card payment released at the till only; it was not cancelled with the card provider, so check it there`);
       await page.getByTestId('order-sheet-close').click();

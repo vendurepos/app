@@ -53,6 +53,29 @@ export async function waitForProductGridSettled(page: Page) {
     .toBe(3);
 }
 
+/** Press Orders' "This till" scope once its box has stopped moving, and check it took (#928: a press during layout went to orders-panel). */
+export async function chooseTillOrders(page: Page) {
+  const scope = page.getByTestId('orders-scope-till');
+  await expect(scope).toBeVisible();
+  let previous = '';
+  let consecutive = 0;
+  await expect
+    .poll(async () => {
+      const box = await scope.boundingBox();
+      const current = box ? `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)},${Math.round(box.height)}` : '';
+      consecutive = current === '' ? 0 : current === previous ? consecutive + 1 : 1;
+      previous = current;
+      return consecutive;
+    }, {
+      intervals: [SETTLE_INTERVAL_MS],
+      timeout: 10_000,
+      message: "Expected Orders' This till scope to keep the same box for three consecutive reads",
+    })
+    .toBe(3);
+  await scope.click();
+  await expect(scope).toHaveAttribute('aria-pressed', 'true');
+}
+
 /**
  * The closure sheet's cash figure under `label` ("Counted" or "Expected") reads `amount`. TallyUI 4.0.0 draws each as a
  * card with the label above the figure, so the testID holds the amount alone and the label is the line before it.

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { checkout, takePayment } from './checkout';
-import { openRegister } from './register';
+import { chooseTillOrders, openRegister } from './register';
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 type Sent = { id: string; type: string; payload: { clientOrderId: string } };
@@ -52,7 +52,7 @@ test('a cashier sees the cash to hand back and handles an admin rejection withou
   await expect(page.getByTestId('orders-rejected')).toHaveText('1 order needs attention');
   await expect(page.getByTestId('nav-item-orders-badge')).toHaveText('1');
   await page.getByTestId('nav-item-orders').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   const orders = page.getByTestId('orders-panel');
   await expect(orders.getByTestId(`order-row-${orderId}`).first()).toBeVisible();
   await expect(orders.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
