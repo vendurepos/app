@@ -35,8 +35,8 @@ it.each([
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it('returns false without retrying a rejected fetch', async () => {
+it('returns null (unknown) without retrying a rejected fetch', async () => {
   fetch.mockRejectedValue(new Error('offline'));
-  expect(await readCashierCheckAdvertised(device)).toBe(false);
+  expect(await readCashierCheckAdvertised(device)).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(1);
 });

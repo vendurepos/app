@@ -38,9 +38,9 @@ export function tillNavItems(entries: TillNavEntry[]): ShellNavItem[] {
  * The cashier's menu, opened from the bar's avatar: a side sheet as Tally Woo's `cashier-sheet.tsx` (v2's user sheet),
  * its header carries the register and since; the body holds the shift's actions, the saved-cashier section or Hand over, and Sign out with its lock message.
  */
-export function CashierSheet({ open, onOpenChange, name, store, registerName, openedAt, children, locked, pending, handTo, onStopCashier, onHandOver, onSignOut }: {
+export function CashierSheet({ open, onOpenChange, name, store, registerName, openedAt, children, locked, pending, handTo, onStopCashier, stopError, onHandOver, onSignOut }: {
   open: boolean; onOpenChange(open: boolean): void; name: string; store: string; registerName?: string; openedAt: string | null; children: ReactNode;
-  locked: string | null | undefined; pending: boolean; onStopCashier?(): void; onHandOver?(): void; onSignOut(): void;
+  locked: string | null | undefined; pending: boolean; onStopCashier?(): void; stopError?: string; onHandOver?(): void; onSignOut(): void;
   /** Password till (ADR 0014 §2): the saved cashiers to hand the till to, then the option to use another account. Replaces the Hand over button. */
   handTo?: { rows: readonly HandToRow[]; offline: boolean; onHandTo(row: HandToRow): void; onAnotherAccount(): void; error?: string };
 }): JSX.Element {
@@ -62,6 +62,7 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
             <Text>{t('vendurepos.till_frame.stop_cashier', { name })}</Text>
           </Button>
         ) : null}
+        {onStopCashier && stopError ? <Text testID="stop-cashier-error" accessibilityRole="alert" className="text-sm text-destructive">{stopError}</Text> : null}
         {handTo ? (
           <VStack testID="hand-to" space="xs" className="w-full">
             <Text className="text-sm text-muted-foreground">{t('vendurepos.till_frame.hand_till_to')}</Text>
