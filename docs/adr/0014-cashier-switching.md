@@ -1,6 +1,6 @@
 # Cashier switching (M7): who is selling, on both kinds of till
 
-Status: Accepted (front desk ruling, 2026-12-13, on the M7 facts brief, and on Astra's review, 2026-12-14; no code until this ADR is merged). Amendment 1 (verified attribution, #975 item 4): Proposed, 2026-12-14, for front desk review; no code until it is accepted
+Status: Accepted (front desk ruling, 2026-12-13, on the M7 facts brief, and on Astra's review, 2026-12-14; no code until this ADR is merged). Amendment 1 (verified attribution, #975 item 4): Accepted, front desk, 2026-12-15, with three changes
 Date: 2026-12-14
 
 ## Context
@@ -169,7 +169,7 @@ Out of scope: a PIN, an idle lock, a "require a cashier" setting, offline switch
 
 ## Amendment 1: the store verifies who sold on a device-key till (#975 item 4)
 
-Status: Proposed, 2026-12-14 (front desk ruling of 2026-12-14: "GO, spec first"; no code until the desk accepts this amendment).
+Status: Accepted, front desk, 2026-12-15, with three changes, all written in below: no warning for a missing id (point 5); verified check rows are kept (point 7); what verified does not mean (Consequences). The desk ruling of 2026-12-14 ("GO, spec first") asked for this amendment before any code.
 
 ### Context
 
@@ -213,7 +213,8 @@ What the administrator id fixes:
 
 **5. A missing or refused id falls back to today's behaviour. It never refuses the command.**
 - **The command is accepted.** `tallyCashierRef` is stored as sent and the administrator field stays empty, exactly as on a till today.
-- **The response carries a warning,** as `register_session_unknown` does today: `cashier_check_missing` when the till sent no id, or `cashier_check_refused` with a reason. The reason is one of `unknown`, `other_key`, `other_channel`, `administrator_gone`, `cashier_mismatch` or `expired`.
+- **A missing id is normal and draws no warning** (front desk, 2026-12-15). A v14 order.create or v3 order.refund with no `cashierCheckId` is a sale or refund under the device name, as today.
+- **Only a refused id warns.** The response carries `cashier_check_refused` with a reason, as `register_session_unknown` does today. The reason is one of `unknown`, `other_key`, `other_channel`, `administrator_gone`, `cashier_mismatch` or `expired`.
 - **The order history notes the refusal** for an admin to read.
 
 Why fall back rather than refuse:
@@ -238,12 +239,14 @@ Why fall back rather than refuse:
 Old check rows have no `administratorId`, so they never verify anything: a till simply checks its cashier again. No existing order is rewritten; old rows stay unverified history (§7's "no migration" holds for the data, only the schema grows).
 
 Two smaller changes go with it:
-- **Retention:** the route has never pruned its rows. Pruning rows older than the bound plus the longest outbox delay the plugin already allows is a separate row, noted here and not built in this amendment.
+- **Retention (front desk, 2026-12-15):** a verified `tally_cashier_check` row that an order or a refund references is never pruned, since it is the record behind that sale's attribution. The cleanup in issue #974 removes only **unverified** rows (`verifiedAt` null) older than the failure window (`CASHIER_CHECK_FAILURE_WINDOW_MS`). This amendment builds no cleanup; #974 does, under this rule.
 - **Order of release:** the plugin releases first, as one-way (schema and contracts), and the app pin follows.
 
 ### Consequences
 
-- **What the store can now show:** on a device-key till, it can say that an administrator proved their password on this key, in this channel, within 12 hours of the sale. That is attribution backed by a password, not proof of who pressed the button.
+- **What verified means, and what it does not (front desk, 2026-12-15):** verified means this administrator passed a password check on this key, in this channel, within 12 hours of the sale. It does not mean they stood at the till for that sale.
+  - A till can still send a stopped cashier's id: Stop, a hand-over, a session end and a register close end the cashier on the till, but none of them revokes the check id on the store.
+  - Revoking an id on Stop is not part of this amendment.
 - **Where the risk stays:** a till with a stolen key can still assert any `cashierRef`. It can no longer make that sale look verified without a fresh password check for that person.
 - **Slices, one PR each, after the desk accepts this:**
   - (e) plugin: the check row column, `checkId`, cashierCheck v2, order.create v14 and order.refund v3 checks, the custom fields, the warnings and the migration, with a test for each row of point 3 and each refusal reason;
