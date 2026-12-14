@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { narrowToCashier } from './cashier-permissions';
+import { cashierHolds, narrowToCashier } from './cashier-permissions';
 
 it.each([
   [undefined, ['A'], undefined],
@@ -12,4 +12,14 @@ it.each([
   const permissions = narrowToCashier(till, cashier);
   expect(permissions).toEqual(expected);
   if (till !== undefined) expect(permissions).not.toBe(till);
+});
+
+it.each([
+  [null, 'ReadCustomer', true],
+  [['SuperAdmin'], 'ReadCustomer', true],
+  [['ReadCustomer', 'ReadOrder'], 'ReadCustomer', true],
+  [['ReadOrder'], 'ReadCustomer', false],
+  [[], 'ReadCustomer', false],
+] as const)('cashier %j holds %s: %s', (cashier, permission, expected) => {
+  expect(cashierHolds(cashier, permission)).toBe(expected);
 });

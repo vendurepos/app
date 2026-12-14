@@ -2479,10 +2479,10 @@ test('a till signs in with a device key, sells, and asks for a new key once the 
 
 test('a device-key till sells as a cashier whose own password it checked, and back under the device name', async ({ page }) => {
   const customersAdd = async (shown: boolean) => {
-    const access = page.waitForResponse(response => response.url().endsWith('/tally/v1/info'));
+    const access = page.waitForRequest(request => request.url().endsWith('/tally/v1/info'));
     await page.getByTestId('customers-open').click();
     await expect(page.getByTestId('customers-panel')).toBeVisible();
-    await access;
+    await (await access).response();
     await expect(page.getByTestId('customers-search')).toBeVisible();
     await expect(page.getByTestId('customers-add')).toHaveCount(shown ? 1 : 0);
     await page.getByTestId('customers-open').click();
@@ -2674,7 +2674,7 @@ test('a cashier check cancelled while it is in flight does not switch the till',
   const { activeChannel } = await admin('query { activeChannel { id } }');
   const { createRole: cashierRole } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
     input: { code: `e2e-cashier-${suffix}`, description: 'E2E checked cashier', channelIds: [activeChannel.id],
-      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer', 'ReadOrder'] },
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadOrder'] },
   });
   const email = `cashier-${suffix}@e2e.example`;
   const rightPassword = `checked-cashier-${suffix}`;
@@ -2776,6 +2776,15 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await page.unroute('**/tally/v1/info');
   await cashier.click();
   await expect(page.getByTestId('hand-to')).toBeVisible();
+  await expect(page.getByTestId('customers-open')).toBeVisible();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  await page.getByTestId('cashier-check-username').fill(email);
+  await page.getByTestId('cashier-check-password').fill(rightPassword);
+  await page.getByTestId('cashier-check-submit').click();
+  await expect(page.getByTestId('cashier-check-username')).toHaveCount(0);
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  await expect(page.getByTestId('customers-open')).toHaveCount(0);
 });
 
 test('a split sale, part cash and part card, is applied by the plugin with both payments', async ({ page }) => {
