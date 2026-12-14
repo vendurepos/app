@@ -116,6 +116,16 @@ it('readCustomerFields reads the till\'s permissions from /tally/v1/info only wh
   expect(fetch.mock.calls[1][1]).toEqual({ headers: context.headers, signal: context.signal });
 });
 
+it('leaves out a field the till can read but the chosen cashier cannot', async () => {
+  const secretConfig = { data: { globalSettings: { serverConfig: { entityCustomFields: [{ entityName: 'Customer', customFields: [
+    { name: 'secret', type: 'string', list: false, requiresPermission: ['ReadSecret'] },
+  ] }] } } } };
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(secretConfig)).mockResolvedValueOnce(Response.json({ permissions: ['ReadSecret'] }))
+    .mockResolvedValueOnce(Response.json({ data: { customer: { id: 'c1', customFields: { secret: 'classified' } } } }));
+  vi.stubGlobal('fetch', fetch);
+  expect(await readCustomerFields(context, 'c1', 'en', ['TallyPosSell'])).toEqual([]);
+});
+
 it('readCustomerFields keeps a gated field the device-key till\'s role reads by /tally/v1/info', async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json(gatedConfig)).mockResolvedValueOnce(Response.json({ permissions: ['SuperAdmin'] }))
     .mockResolvedValueOnce(Response.json({ data: { customer: { id: 'c1', customFields: { taxId: 'GB1' } } } }));

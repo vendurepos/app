@@ -132,6 +132,11 @@ it("reads the active channel's permissions", async () => {
 });
 
 const editor = (activeChannel: object) => respond({ data: { me: { channels: [{ id: '2', permissions: ['UpdateCatalog'] }] }, activeChannel: { id: '2', ...activeChannel } } });
+it('withholds both catalogue edits when the cashier lacks UpdateCatalog', async () => {
+  vi.stubGlobal('fetch', editor({ defaultCurrencyCode: 'EUR', pricesIncludeTax: false }));
+  expect(await catalogueEditable(context, till, ['TallyPosSell'])).toEqual({ editable: false, priceEditable: false });
+});
+
 it("offers the price edit only when the till's currency is the channel's default currency", async () => {
   vi.stubGlobal('fetch', editor({ defaultCurrencyCode: 'EUR', pricesIncludeTax: false }));
   expect(await catalogueEditable(context, till)).toEqual({ editable: true, priceEditable: true });

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { formatMoney, type SyncContext } from '@tallyui/core';
+import { narrowToCashier } from './cashier-permissions';
 import { channelPermissions } from './channel-permissions';
 import type { AppT } from './app-strings';
 import { sessionContext, type Session } from './session';
@@ -8,16 +9,16 @@ import { sessionContext, type Session } from './session';
 export const UNBLIND_PERMISSION = 'ApproveTallyPosVariance';
 /** Blind unless the active channel's permissions hold the approve permission; unknown permissions count blind. */
 export function blindFrom(permissions: readonly string[] | undefined): boolean { return !permissions?.includes(UNBLIND_PERMISSION); }
-export async function registerBlind(context: SyncContext): Promise<boolean> { return blindFrom(await channelPermissions(context)); }
+export async function registerBlind(context: SyncContext, cashier: readonly string[] | null = null): Promise<boolean> { return blindFrom(narrowToCashier(await channelPermissions(context), cashier)); }
 /** Blind until the permission has loaded, and again from each new session until it has; a late answer is dropped. */
-export function useRegisterBlind(session: Session): boolean {
+export function useRegisterBlind(session: Session, cashier: readonly string[] | null = null): boolean {
   const [blind, setBlind] = useState(true);
   useEffect(() => {
     setBlind(true);
     let cancelled = false;
-    registerBlind(sessionContext(session)).then(result => { if (!cancelled) setBlind(result); });
+    registerBlind(sessionContext(session), cashier).then(result => { if (!cancelled) setBlind(result); });
     return () => { cancelled = true; };
-  }, [session]);
+  }, [session, cashier]);
   return blind;
 }
 /** The blind cashier's closure line, worded with t (9.3bt); the amount is formatted exactly as before. */

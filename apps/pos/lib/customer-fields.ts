@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SyncContext } from '@tallyui/core';
+import { narrowToCashier, useCashierPermissions } from './cashier-permissions';
 import { channelPermissions } from './channel-permissions';
 import { sessionContext, type Session } from './session';
 // Vendure keeps a tax ID and other customer data as Customer custom fields, shown read-only as v2 shows a tax ID.
@@ -31,26 +32,27 @@ async function adminRead(context: SyncContext, query: string, variables?: { id: 
   return body.data;
 }
 // null (unknown), not []: a device-key till now reads its permissions from /tally/v1/info (#487); null is left for a till on an older plugin, which can't read Admin `me` either.
-async function tillPermissions(context: SyncContext): Promise<string[] | null> {
-  return (await channelPermissions(context)) ?? null;
+async function tillPermissions(context: SyncContext, cashier: readonly string[] | null): Promise<string[] | null> {
+  return narrowToCashier(await channelPermissions(context), cashier) ?? null;
 }
-export async function readCustomerFields(context: SyncContext, customerId: string, locale: string): Promise<CustomerFieldRow[] | null> {
+export async function readCustomerFields(context: SyncContext, customerId: string, locale: string, cashier: readonly string[] | null = null): Promise<CustomerFieldRow[] | null> {
   const config = await adminRead(context, CUSTOMER_FIELD_CONFIG_QUERY);
   const entities = config.globalSettings.serverConfig.entityCustomFields;
   // No permissions drop every gated field, so the counts differ only when some field is gated; only then are the permissions read.
   const gated = customerFieldDefs(entities, []).length < customerFieldDefs(entities, null).length;
-  const defs = customerFieldDefs(entities, gated ? await tillPermissions(context) : []);
+  const defs = customerFieldDefs(entities, gated ? await tillPermissions(context, cashier) : []);
   if (defs.length === 0) return [];
   const { customer } = await adminRead(context, customerFieldsQuery(defs), { id: customerId });
   return customer === null ? null : defs.map(def => ({ name: def.name, label: def.label, value: customerFieldValue(def, customer.customFields?.[def.name], locale) }));
 }
 export function useCustomerFields(session: Session, customerId: string | null, locale: string): CustomerFieldRow[] | null {
+  const cashier = useCashierPermissions();
   const [fields, setFields] = useState<CustomerFieldRow[] | null>(null);
   useEffect(() => {
     setFields(null); if (customerId === null) return;
     let cancelled = false;
-    void readCustomerFields(sessionContext(session), customerId, locale).then(found => { if (!cancelled) setFields(found); }, () => {});
+    void readCustomerFields(sessionContext(session), customerId, locale, cashier).then(found => { if (!cancelled) setFields(found); }, () => {});
     return () => { cancelled = true; };
-  }, [session, customerId, locale]);
+  }, [session, customerId, locale, cashier]);
   return fields;
 }

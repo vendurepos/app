@@ -4,6 +4,7 @@ import { createVendureCustomer, listVendureCustomers, updateVendureCustomer } fr
 import type { AddressEditorValue, AddressFieldsProps, CustomerFormValues } from '@tallyui/components';
 import type { AppT } from './app-strings';
 import type { CustomerRow } from './customer-list';
+import { narrowToCashier, useCashierPermissions } from './cashier-permissions';
 import { channelPermissions } from './channel-permissions';
 import { sessionContext, type Session } from './session';
 
@@ -13,19 +14,20 @@ export const CUSTOMER_DELETE_PERMISSION = 'DeleteCustomer';
 export type CustomerAccess = { create: boolean; update: boolean; remove: boolean };
 const NO_ACCESS: CustomerAccess = { create: false, update: false, remove: false };
 
-export async function customerAccess(context: SyncContext): Promise<CustomerAccess> {
-  const permissions = await channelPermissions(context);
+export async function customerAccess(context: SyncContext, cashier: readonly string[] | null = null): Promise<CustomerAccess> {
+  const permissions = narrowToCashier(await channelPermissions(context), cashier);
   return permissions ? { create: permissions.includes(CUSTOMER_CREATE_PERMISSION), update: permissions.includes(CUSTOMER_UPDATE_PERMISSION),
     remove: permissions.includes(CUSTOMER_DELETE_PERMISSION) } : NO_ACCESS;
 }
 export function useCustomerAccess(session: Session): CustomerAccess {
+  const cashier = useCashierPermissions();
   const [access, setAccess] = useState(NO_ACCESS);
   useEffect(() => {
     setAccess(NO_ACCESS);
     let cancelled = false;
-    customerAccess(sessionContext(session)).then(result => { if (!cancelled) setAccess(result); });
+    customerAccess(sessionContext(session), cashier).then(result => { if (!cancelled) setAccess(result); });
     return () => { cancelled = true; };
-  }, [session]);
+  }, [session, cashier]);
   return access;
 }
 export function customerFormValues(row: CustomerRow | null): CustomerFormValues {
