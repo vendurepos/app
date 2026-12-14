@@ -401,6 +401,7 @@ export const APP_EN = {
   'vendurepos.products.col_price': 'Price',
   'vendurepos.products.col_edit': 'Edit',
   'vendurepos.products.edit_of': 'Edit {name}',
+  'vendurepos.products.edit_product_of': 'Edit the product {name}',
   'vendurepos.products.show_variations': 'Show variations of {name}',
   'vendurepos.products.variations_one': '{count} variation',
   'vendurepos.products.variations_other': '{count} variations',

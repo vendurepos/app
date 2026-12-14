@@ -1614,6 +1614,35 @@ test("a variant row's chevron edits that variant's price, and the product's grou
   await sheet.getByRole('button', { name: 'Close', exact: true }).click();
 });
 
+test('a lone variant row of a multi-variant product also opens its product sheet: rename it there (#883)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('products-open').click();
+  const panel = page.getByTestId('products-panel');
+  const productId = String(CATALOGUE.findIndex(product => product.name === 'Espresso Beans') + 1);
+  const variants = CATALOGUE.flatMap(product => product.variants);
+  const largeId = String(variants.findIndex(variant => variant.sku === 'ESP-1000') + 1);
+  await page.getByTestId('products-search').fill('ESP-1000');
+  await expect(panel.getByTestId(`product-variations-${productId}`)).toHaveCount(0);
+  await expect(panel.getByTestId(`product-edit-${largeId}`)).toBeVisible();
+  await expect(panel.getByTestId(`product-edit-product-${largeId}`)).toBeVisible();
+  await panel.getByTestId(`product-edit-product-${largeId}`).click();
+  const sheet = page.getByTestId('product-edit-sheet');
+  const name = sheet.getByTestId('product-edit-sheet-input-name');
+  await expect(name).toHaveValue('Espresso Beans');
+  await expect(sheet.getByTestId('product-edit-basePrice')).toHaveCount(0);
+  await name.fill('Espresso Beans Dark');
+  await sheet.getByTestId('product-edit-sheet-save-name').click();
+  await expect.poll(async () => (await demoState(page))?.products?.[productId]?.name).toBe('Espresso Beans Dark');
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+  await panel.getByTestId(`product-edit-${largeId}`).click();
+  await expect(name).toHaveCount(0);
+  await expect(sheet.getByTestId('product-edit-basePrice')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+});
+
 test('a till whose role cannot edit the catalogue gets no product edit chevron (10.2n)', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('vendurepos.demo.catalogue_readonly', '1'));
   await page.goto('/demo');

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ProductEdit, SyncContext } from '@tallyui/core';
 import type { PanelRow } from './product-rows';
 import type { Session } from './session';
-import { canEditCatalogue, catalogueEditable, checkStockEdit, productEditAdvertised, productEditCashier, productEditSheetAllowed, productEditTarget, refreshingProductEdit, saveStock, saveVariantUpdate,
+import { canEditCatalogue, catalogueEditable, checkStockEdit, productEditAdvertised, productEditCashier, productEditSheetAllowed, productEditTarget, productLevelTarget, refreshingProductEdit, saveStock, saveVariantUpdate,
   stockTarget, variantUpdateInput } from './product-edit';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -41,6 +41,16 @@ it.each([
   [{ id: '5', productId: '2', childOf: '2' }, [{}, {}], { productId: '2', variantId: '5' }],
 ] as const)('targets row %j using the stored variants', (row, variants, expected) => {
   expect(productEditTarget(row as PanelRow, { variants })).toEqual(expected);
+});
+
+it.each([
+  [{ id: 'group-2', group: { productId: '2', count: 2, open: false } }, { variants: [{}, {}] }, null],
+  [{ id: '5', productId: '2', childOf: '2' }, { variants: [{}, {}] }, null],
+  [{ id: '4', productId: '1' }, { variants: [{}] }, null],
+  [{ id: '5', productId: '2' }, { variants: [{}, { enabled: false }] }, { productId: '2' }],
+  [{ id: '5', productId: '2' }, {}, null],
+] as const)('offers a separate product target for row %j with document %j', (row, doc, expected) => {
+  expect(productLevelTarget(row as PanelRow, doc)).toEqual(expected);
 });
 
 const editTarget = { productId: '2', variantId: '5' };
