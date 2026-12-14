@@ -1,6 +1,6 @@
 # Cashier switching (M7): who is selling, on both kinds of till
 
-Status: Accepted (front desk ruling, 2026-12-13, on the M7 facts brief; no code until this ADR is merged)
+Status: Accepted (front desk ruling, 2026-12-13, on the M7 facts brief, and on Astra's review, 2026-12-14; no code until this ADR is merged)
 Date: 2026-12-14
 
 ## Context
@@ -41,11 +41,11 @@ The facts behind this ADR, with sources, are in the M7 facts brief (`~/agent/han
 **Device-key till.** The device credential stays, and the person proves who they are with their own Vendure username and password. One new plugin route checks them, modelled on `POST /tally/v1/register-approvals` (ADR 0008, `register-approval.service.ts`):
 - **How it checks:** the native password check approvals use. Approvals call `NativeAuthenticationStrategy.authenticate` in an admin context (`register-approval.service.ts`, its `native()` helper). That runs Vendure's `verifyUserPassword`, never logs anyone in, and does a dummy password check for an unknown identifier, so the time taken does not tell an unknown name from a wrong password. No session is minted.
 - **Caller:** checked before any credential. The caller must be a device-key session with the till's own permission in the request's channel: the one `/tally/v1/info` checks, `TallyPosSell` or `CreateOrder`. The approvals route also admits password sessions; this route does not.
-- **Rate limits:** the same limits as approvals, per device and per identifier (`MAX_APPROVAL_FAILURES_PER_ACTOR` / `_PER_IDENTIFIER` over `APPROVAL_FAILURE_WINDOW_MS`, `service/constants.ts`). As in approvals, an attempt is reserved in a transaction before the password work. Slice (c)'s spec decides whether this route shares the approvals' counters. Either way it tests:
+- **Rate limits:** the same limits as approvals, per device and per identifier (`MAX_APPROVAL_FAILURES_PER_ACTOR` / `_PER_IDENTIFIER` over `APPROVAL_FAILURE_WINDOW_MS`, `service/constants.ts`). As in approvals, an attempt is reserved in a transaction before the password work. The route has **its own failure counters**: the same thresholds and window as approvals, never shared with them. So failed cashier sign-ins on a till can never lock a manager out of approving (front desk, 2026-12-14). Slice (c) tests:
   - concurrent attempts;
   - variants of one identifier (case, spaces);
   - several keys aimed at one person;
-  - whether failures here can lock that person out of approving.
+  - that failures here leave approvals' counters untouched.
 - **Allowed through:** an administrator who has the till's permission, or `SuperAdmin`, **in the till's channel**. Being found through an admin context does not make someone a member of the channel; the channel's permissions are read from the user, as approvals do.
 - **Refused:** an unknown identifier, a customer account, a wrong password, a deleted administrator (Vendure marks both Administrator and User deleted, and the native lookup skips a deleted User), and an administrator without that permission in that channel.
   - Every refusal returns the same status, body and headers. Unlike approvals (ADR 0008), the route does not answer 401 for bad credentials and 403 for a missing permission: here a 403 would confirm that the password was right.
@@ -104,7 +104,7 @@ The switch is **locked** while a sale is saving, while the register is closing, 
 
 - It stays open across a switch.
 - `openedBy` is kept, and `closedBy` is whoever closes it.
-- The hand-over slip stays optional, but is not offered when the count is blind. That is a change: today a blind till prints the slip without the expected figures (`handover-slip.ts`). Slice (b) removes the print action on a blind till.
+- The hand-over slip stays optional, as today. A blind till still offers it, printed without the expected figures (`handover-slip.ts`).
 
 ### 7. What `cashierRef` holds
 
