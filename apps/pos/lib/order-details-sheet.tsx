@@ -1,8 +1,7 @@
-import { useEffect, useState, type JSX, type ReactNode } from 'react';
+import { useState, type JSX } from 'react';
 import { Platform, View } from 'react-native';
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, HStack, Input, InputField, Label, Switch, Text, Textarea } from '@tallyui/components';
 import { ORDER_NOTE_MAX } from '@tallyui/core';
-import { injectPrintOnlyStyle } from './print-only-style';
 import { useAppT } from './use-app-t';
 
 /**
@@ -10,19 +9,18 @@ import { useAppT } from './use-app-t';
  * Void is `useSale().closeSale()`, which refuses a sale that is saving, partly paid or in tender; the refusal shows in the sheet.
  * The Customer note (v2's, CHECKLIST 2.11) is useSale().setNote, offered only when the store accepts order.create 7 (onNote set).
  * When the store offers tax exemption, switching it on reveals the required reason and optional certificate.
- * Print (web) prints the open sale as an unpaid bill: only the bill reaches the page, and nothing in the sale changes.
+ * Print (web) prints the open sale as an unpaid bill on TallyUI's Standard template through the print dialog, and nothing in the sale changes.
  */
-export function OrderDetailsSheet({ open, onOpenChange, onVoid, note, onNote, bill, taxExempt, taxExemptReason }: {
-  open: boolean; onOpenChange(open: boolean): void; onVoid(): string | null; note: string; onNote?(note: string): void; bill?: ReactNode;
+export function OrderDetailsSheet({ open, onOpenChange, onVoid, note, onNote, onPrint, taxExempt, taxExemptReason }: {
+  open: boolean; onOpenChange(open: boolean): void; onVoid(): string | null; note: string; onNote?(note: string): void; onPrint?(): void;
   taxExempt?: { checked: boolean; onCheckedChange(on: boolean): void; error?: string | null };
   taxExemptReason?: { text: string; certificateId: string; onChange(next: { text: string; certificateId: string }): void; error?: string | null };
 }): JSX.Element {
   const t = useAppT();
-  useEffect(injectPrintOnlyStyle, []);
   const [error, setError] = useState<string | null>(null);
   return (
     <Dialog open={open} onOpenChange={(next) => { setError(null); onOpenChange(next); }}>
-      <DialogContent testID="order-details" dataSet={bill ? { print: 'sheet' } : { print: 'hide' }}
+      <DialogContent testID="order-details" dataSet={{ print: 'hide' }}
         className="left-0 right-auto top-0 h-full max-w-sm translate-x-0 translate-y-0 rounded-none border-0 border-r">
         <View dataSet={{ print: 'hide' }} className="flex-1 gap-4">
           <DialogHeader className="text-left">
@@ -67,13 +65,12 @@ export function OrderDetailsSheet({ open, onOpenChange, onVoid, note, onNote, bi
               <Button testID="order-details-close" variant="outline" onPress={() => onOpenChange(false)}>
                 <Text>{t('vendurepos.order_details.close')}</Text>
               </Button>
-              {bill && Platform.OS === 'web' ? (
-                <Button testID="order-details-print" variant="outline" onPress={() => window.print()}><Text>{t('vendurepos.order_details.print')}</Text></Button>
+              {onPrint && Platform.OS === 'web' ? (
+                <Button testID="order-details-print" variant="outline" onPress={onPrint}><Text>{t('vendurepos.order_details.print')}</Text></Button>
               ) : null}
             </HStack>
           </HStack>
         </View>
-        {bill ? <View testID="order-details-bill" dataSet={{ print: 'only' }}>{bill}</View> : null}
       </DialogContent>
     </Dialog>
   );

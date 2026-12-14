@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { Button, discountLabel, orderReference, Text, VStack } from '@tallyui/components';
 import type { PaymentMethodDescriptor, ServerCapabilities, SyncContext } from '@tallyui/core';
-import { buildReceiptData, CurrencyProvider, type PosOrder, type useSale } from '@tallyui/pos';
+import { buildReceiptData, type PosOrder, type useSale } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { loadAutoPrint } from './auto-print-setting';
 import { canEmailReceipt } from './receipt-email';
@@ -12,7 +12,7 @@ import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { printFailedAfterClose, useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
 import { useDateLocale } from './language-setting';
-import { liveReceiptCashierKind, liveReceiptOrderNumber, printStandardReceipt } from './standard-receipt';
+import { liveReceiptCashierKind, liveReceiptOrderNumber, printStandardBill, printStandardReceipt } from './standard-receipt';
 import { StandardReceiptPreview } from './standard-receipt-preview';
 import { useAppT } from './use-app-t';
 
@@ -132,13 +132,15 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
 }
 
 /** The open sale as an unpaid bill (v2's Order details › Print, CHECKLIST 2.11b): read only, it changes nothing in the sale. */
-export function SaleBill({ order, store }: { order: ReturnType<typeof useSale>['order']; store: string }) {
+export function useSaleBillPrint(order: ReturnType<typeof useSale>['order'], store: string | undefined): (() => void) | undefined {
   const t = useAppT();
-  const receipt = buildReceiptData(order, { storeName: store });
-  return (
-    <CurrencyProvider currencyCode={receipt.currency}>
-      <ReceiptView receipt={receipt} testID="bill" bill customer={order.customer?.name}
-        lineDiscountLabel={(i, j) => t('vendurepos.sale_receipt.discount_off', { discount: discountLabel(order.lineItems[i].discounts[j], receipt.currency) })} />
-    </CurrencyProvider>
-  );
+  const locale = useDateLocale();
+  if (!store) return undefined;
+  return () => {
+    const receipt = buildReceiptData(order, { storeName: store });
+    void printStandardBill(receipt, locale, {
+      title: t('vendurepos.receipt.bill_title'),
+      lineDiscountLabel: (i, j) => t('vendurepos.sale_receipt.discount_off', { discount: discountLabel(order.lineItems[i].discounts[j], receipt.currency) }),
+    });
+  };
 }
