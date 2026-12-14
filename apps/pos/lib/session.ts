@@ -93,9 +93,15 @@ export function sessionContext(session: Session): SyncContext {
 /** The identity when the plugin predates device in /tally/v1/info. */
 export const DEVICE_KEY_FALLBACK_NAME = 'Device key';
 
+/** Mirrors Vendure's normalizeEmailAddress, but only trims inputs over 1000 characters. */
+export function cashierEmailIdentity(email: string): string {
+  const trimmed = email.trim();
+  return email.length <= 1000 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) ? trimmed.toLowerCase() : trimmed;
+}
+
 /** A device is not a person; M7 cashier switching will layer a chosen cashier on top. */
 export function tillIdentity(session: Session): string {
-  return session.kind === 'api-key' ? session.device || DEVICE_KEY_FALLBACK_NAME : session.email;
+  return session.kind === 'api-key' ? session.device || DEVICE_KEY_FALLBACK_NAME : cashierEmailIdentity(session.email);
 }
 
 /** FNV-1a of a store key as 8 hex digits: a stable, filesystem-safe database name part that never holds the key. */
