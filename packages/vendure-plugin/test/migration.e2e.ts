@@ -26,7 +26,7 @@ describe('the TallyPos migration', () => {
     try {
       await new TallyPosCashierCheck1791800000000().down(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query)).toEqual([
-        'CREATE TABLE "tally_cashier_check" ("id" character varying NOT NULL, "channelId" character varying NOT NULL, "requestedBy" character varying NOT NULL, "targetIdentifier" character varying NOT NULL, "verifiedAt" TIMESTAMP WITH TIME ZONE, "createdAt" TIMESTAMP NOT NULL DEFAULT now(), CONSTRAINT "PK_111e3d817dfccf5aef7998e28a5" PRIMARY KEY ("id"))',
+        'CREATE TABLE "tally_cashier_check" ("id" character varying NOT NULL, "channelId" character varying NOT NULL, "requestedBy" character varying NOT NULL, "targetIdentifier" character varying NOT NULL, "verifiedAt" TIMESTAMP WITH TIME ZONE, "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_111e3d817dfccf5aef7998e28a5" PRIMARY KEY ("id"))',
       ]);
       await new TallyPosCashierCheck1791800000000().up(runner);
       await new TallyPosClosureOpeningFloat1791700000000().down(runner);

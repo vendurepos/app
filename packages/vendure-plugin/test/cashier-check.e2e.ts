@@ -123,6 +123,33 @@ describe('device-key cashier checks', () => {
     expect(await check({ username: (await admin()).username, password }, headers)).toMatchObject({ status: 429, body: limited });
   });
 
+  it("The failure window does not depend on the session's time zone", async () => {
+    const headers = await key();
+    const { lookupId } = server.app.get(ConfigService).authOptions.adminApiKeyStrategy.parse(headers['vendure-api-key'])!;
+    const [device] = await connection.rawConnection.query('SELECT "userId" FROM api_key WHERE "lookupId" = $1', [lookupId]);
+    for (const [zone, createdAt, status] of [
+      ['Etc/GMT+11', 'DEFAULT', 429],
+      ['Etc/GMT-14', "now() - interval '16 minutes'", 200],
+    ] as const) {
+      const { username, userId } = await admin();
+      expect(userId).not.toBe(String(device.userId));
+      const runner = connection.rawConnection.createQueryRunner();
+      try {
+        await runner.query(`SET TIME ZONE '${zone}'`);
+        for (let attempt = 0; attempt < MAX_CASHIER_CHECK_FAILURES_PER_IDENTIFIER; attempt++) {
+          await runner.query(`INSERT INTO tally_cashier_check (id, "channelId", "requestedBy", "targetIdentifier", "createdAt")
+            VALUES ($1, $2, $3, $4, ${createdAt})`, [randomUUID(), decode(channel.id), userId, username.toLowerCase()]);
+        }
+      } finally {
+        await runner.query('RESET TIME ZONE');
+        await runner.release();
+      }
+      const result = await check({ username, password }, headers);
+      expect(result.status).toBe(status);
+      if (status === 429) expect(result.body).toEqual(limited);
+    }
+  });
+
   it('Concurrent attempts cannot pass the limit', async () => {
     const headers = await key();
     const requestCount = MAX_CASHIER_CHECK_FAILURES_PER_ACTOR + 3;
@@ -180,6 +207,23 @@ describe('device-key cashier checks', () => {
     const before = await attempts().count();
     expect(await check({ username, password }, { Authorization: `Bearer ${token}` })).toMatchObject({ status: 403,
       body: { code: 'cashier_check_device_only', message: 'Only a device-key till checks a cashier here.' } });
+    expect(await attempts().count()).toBe(before);
+  });
+
+  it('A soft-deleted API key does not make a password session a device', async () => {
+    const { username, userId } = await admin();
+    const headers = await key();
+    const { lookupId } = server.app.get(ConfigService).authOptions.adminApiKeyStrategy.parse(headers['vendure-api-key'])!;
+    const updated = await connection.rawConnection.createQueryBuilder().update('ApiKey').set({ userId, deletedAt: () => 'now()' })
+      .where('"lookupId" = :lookupId', { lookupId }).execute();
+    expect(updated.affected).toBe(1);
+    const login = await fetch(`${base}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: `mutation { login(username: "${username}", password: "${password}") { ... on CurrentUser { id } } }` }) });
+    const token = login.headers.get('vendure-auth-token');
+    expect(token).toEqual(expect.any(String));
+    const before = await attempts().count();
+    expect(await check({ username, password }, { Authorization: `Bearer ${token}` })).toMatchObject({ status: 403,
+      body: { code: 'cashier_check_device_only' } });
     expect(await attempts().count()).toBe(before);
   });
 

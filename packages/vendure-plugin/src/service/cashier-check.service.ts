@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { Administrator, type AuthenticationStrategy, ConfigService, idsAreEqual, NativeAuthenticationStrategy, Permission,
+import { Administrator, API_KEY_AUTH_STRATEGY_NAME, type AuthenticationStrategy, ConfigService, idsAreEqual, NativeAuthenticationStrategy, Permission,
   RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { getUserChannelsPermissions } from '@vendure/core/dist/service/helpers/utils/get-user-channels-permissions';
 import { tallyPosSell } from '../config/permissions';
@@ -31,7 +31,7 @@ export class CashierCheckService {
   async check(ctx: RequestContext, body: CashierCheckBody) {
     const strategy = configuredNativeStrategy(this.config.authOptions.adminAuthenticationStrategy);
     if (!strategy) return { status: 404, body: { code: 'cashier_check_unavailable', message: 'This store does not check cashier passwords.' } };
-    if (ctx.activeUserId === undefined || !await this.connection.getRepository(ctx, 'ApiKey').findOne({ where: { user: { id: ctx.activeUserId } } })) {
+    if (ctx.session?.authenticationStrategy !== API_KEY_AUTH_STRATEGY_NAME) {
       return { status: 403, body: { code: 'cashier_check_device_only', message: 'Only a device-key till checks a cashier here.' } };
     }
 
