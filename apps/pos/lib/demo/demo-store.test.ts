@@ -182,6 +182,24 @@ it('10.2n: renames and disables a product, bumping its updatedAt, and keeps vari
   expect(await edit.update(context, target, { field: 'name', from: 'Big Mug', to: '  ' })).toEqual({ status: 'refused', code: 'invalid' });
 });
 
+it('#880: order.create refuses a line whose product the till disabled, and records nothing', async () => {
+  const session = await signedIn();
+  const edit = createVendureConnector().productEdit!;
+  const context = sessionContext(session);
+  expect(await edit.update(context, { productId: '1' }, { field: 'status', from: 'enabled', to: 'disabled' })).toMatchObject({ status: 'saved' });
+  const before = await mugStock(session);
+  expect((await send(session, ORDER))[0]).toMatchObject({ id: ORDER.id, status: 'rejected',
+    error: { code: 'unknown_variant', message: 'Variant 1 is missing or disabled' } });
+  expect(await mugStock(session)).toBe(before);
+  expect((await send(session, ORDER))[0]).toMatchObject({ status: 'rejected', error: { code: 'unknown_variant' } });
+});
+
+it('#880: order.create refuses a variant the store does not have', async () => {
+  const command = { ...ORDER, id: 'missing-variant', payload: { ...ORDER.payload, lines: [{ ...ORDER.payload.lines[0], variantId: '999' }] } };
+  expect((await send(await signedIn(), command))[0]).toMatchObject({ status: 'rejected',
+    error: { code: 'unknown_variant', message: 'Variant 999 is missing or disabled' } });
+});
+
 it('10.2n: a multi-variant product splits product and variant keys', async () => {
   const edit = createVendureConnector().productEdit!;
   const context = sessionContext(await signedIn()), target = { productId: '2' };
