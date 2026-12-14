@@ -309,10 +309,11 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const [cashierOpen, setCashierOpen] = useState(false);
   useEffect(() => { if (cashierOpen) setProbeRun(run => run + 1); }, [cashierOpen]);
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    const network = typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : undefined;
+    if (!network) return;
     const online = () => setProbeRun(run => run + 1);
-    window.addEventListener('online', online);
-    return () => window.removeEventListener('online', online);
+    network.addEventListener('online', online);
+    return () => network.removeEventListener('online', online);
   }, []);
   const [handOverOpen, setHandOverOpen] = useState(false);
   const [handOverTarget, setHandOverTarget] = useState<HandToRow | null>(null);
@@ -402,6 +403,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     switching.current = true;
     try {
       const refusal = await parkForSwitch(liveSale.current);
+      if (run !== checkRun.current) return null;
       if (refusal !== null) { setCheckOpen(false); setHandOverTarget(null); setHandToError(refusal); setCashierOpen(true); return null; }
       const now = new Date();
       setDeviceCashier(saveDeviceCashier(session, result.cashier, now));
@@ -412,6 +414,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   }
 
   async function stopCashier(): Promise<void> {
+    setStopError('');
     if (switching.current) return;
     switching.current = true;
     try {
@@ -505,7 +508,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           onAnotherAccount: () => { setHandToError(''); setStopError(''); setHandOverTarget(null); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
           error: handToError || undefined,
         } : undefined}
-        onHandOver={sessionStatus === 'open' ? () => { setCashierOpen(false); setHandOverOpen(true); } : undefined}
+        onHandOver={sessionStatus === 'open' ? () => { setHandToError(''); setStopError(''); setCashierOpen(false); setHandOverOpen(true); } : undefined}
         openedAt={register.session?.status === 'open' ? register.session.opened_at_gmt : null} pending={pending} onSignOut={handleSignOut}>
         <CashierShift register={register} currency={currency} onClosing={() => setCashierOpen(false)}
           orders={outbox.orders} refunds={registerStore?.refunds ?? null} cashierRef={identity} timezone={TIMEZONE} />

@@ -2695,9 +2695,17 @@ test('a cashier check cancelled while it is in flight does not switch the till',
   const response = page.waitForResponse('**/tally/v1/cashier-checks');
   await page.getByTestId('cashier-check-cancel').click();
   expect((await response).status()).toBe(200);
+  const wrongPassword = `refused-cashier-${suffix}`;
+  await cashier.click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  await page.getByTestId('cashier-check-username').fill(email);
+  await page.getByTestId('cashier-check-password').fill(wrongPassword);
+  await page.getByTestId('cashier-check-submit').click();
+  await expect(page.getByTestId('cashier-check-error')).toHaveText("The username or password is wrong, or this account can't use this till.");
+  await page.getByTestId('cashier-check-cancel').click();
   await expect(cashier).toHaveAttribute('aria-label', `Cashier: ${name}`);
   expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).toBeNull();
-  await expect(page.getByTestId('cashier-check-username')).toHaveCount(0);
 });
 
 test('a device-key till asks the store again for cashier checks when the cashier sheet opens', async ({ page }) => {

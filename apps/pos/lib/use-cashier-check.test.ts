@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Session } from './session';
-import { readCashierCheckAdvertised } from './use-cashier-check';
+import { keepKnownAnswer, readCashierCheckAdvertised } from './use-cashier-check';
 
 const device: Session = {
   kind: 'api-key', apiKey: 'device-key', url: 'https://shop.example', channelToken: 'shop', email: '', token: '',
@@ -39,4 +39,15 @@ it('returns null (unknown) without retrying a rejected fetch', async () => {
   fetch.mockRejectedValue(new Error('offline'));
   expect(await readCashierCheckAdvertised(device)).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [true, null, true],
+  [false, null, false],
+  [null, null, null],
+  [true, false, false],
+  [false, true, true],
+  [null, true, true],
+] as const)('updates the known answer from %s with probe result %s to %s', (previous, result, expected) => {
+  expect(keepKnownAnswer(previous, result)).toBe(expected);
 });

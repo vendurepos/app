@@ -10,6 +10,8 @@ export async function readCashierCheckAdvertised(session: Session, signal?: Abor
   } catch { return null; }
 }
 
+export function keepKnownAnswer(previous: boolean | null, result: boolean | null): boolean | null { return result === null ? previous : result; }
+
 export function useCashierCheckAdvertised(session: Session, recheck: number): boolean | null {
   const [advertised, setAdvertised] = useState<boolean | null>(null);
   const apiKey = session.kind === 'api-key' ? session.apiKey : undefined;
@@ -19,7 +21,7 @@ export function useCashierCheckAdvertised(session: Session, recheck: number): bo
   useEffect(() => {
     const controller = new AbortController();
     void readCashierCheckAdvertised(session, controller.signal).then(result => {
-      if (!controller.signal.aborted && result !== null) setAdvertised(result);
+      if (!controller.signal.aborted) setAdvertised(previous => keepKnownAnswer(previous, result));
     });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
