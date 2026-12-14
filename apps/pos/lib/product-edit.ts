@@ -111,6 +111,10 @@ export function productEditTarget(row: PanelRow, doc: { variants?: readonly unkn
   if ((doc.variants?.length ?? 0) === 1) return { productId: row.productId };
   return { productId: row.productId, variantId: row.id };
 }
+/** A plain row of a product with more than one stored variant (disabled ones counted) also offers the product itself, so its name and status stay editable (#883, desk 2026-12-14); null for a group row, a group's child row (its group row offers it) and a single-variant product. */
+export function productLevelTarget(row: PanelRow, doc: { variants?: readonly unknown[] }): ProductEditTarget | null {
+  return !row.group && !row.childOf && (doc.variants?.length ?? 0) > 1 ? { productId: row.productId } : null;
+}
 /** Re-pull the catalogue after any update answer carrying the store's current state. */
 export function refreshingProductEdit(base: ConnectorProductEdit, refresh: () => void): ConnectorProductEdit {
   return { read: base.read, async update(context, target, change) {

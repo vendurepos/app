@@ -7,9 +7,9 @@ import { filterProductRows, groupProductRows, productCategories, productRows, pr
 import { useAppT } from './use-app-t';
 import { productFacets, usePublicFacetIds } from './product-facets';
 import { refreshCatalogue } from './catalogue';
-import { FolderIcon, RefreshIcon, StoreIcon } from './nav-icons';
+import { FolderIcon, ProductsIcon, RefreshIcon, StoreIcon } from './nav-icons';
 import { sessionContext, type Session } from './session';
-import { checkStockEdit, productEditCashier, productEditSheetAllowed, productEditTarget, productEditText, refreshingProductEdit, saveStock, saveVariantUpdate, useCatalogueEditable, useProductEditAdvertised, useProductEditSelection, variantUpdateInput, type ProductEdit, type ProductEditError } from './product-edit';
+import { checkStockEdit, productEditCashier, productEditSheetAllowed, productEditTarget, productEditText, productLevelTarget, refreshingProductEdit, saveStock, saveVariantUpdate, useCatalogueEditable, useProductEditAdvertised, useProductEditSelection, variantUpdateInput, type ProductEdit, type ProductEditError } from './product-edit';
 
 // Rows shown at a time, as the Customers panel's page.
 const PAGE_SIZE = 25;
@@ -59,11 +59,11 @@ export function ProductsPanel({ products, traits, currency, session, searchText,
   const sheetDoc: unknown = selection ? products.find(product => product.id === selection.productId) ?? selection.doc : null;
   const targetOf = useCallback((doc: unknown) => (selection && doc === sheetDoc ? selection.target : null), [selection, sheetDoc]);
   const edit = useProductEdit({ productEdit: refreshing, context, cashier, targetOf });
-  const openEdit = useCallback((row: PanelRow) => {
+  const openEdit = useCallback((row: PanelRow, target?: ProductEditTarget) => {
     const productId = row.group?.productId ?? row.productId;
     const doc = products.find(product => product.id === productId);
     if (!doc) return;
-    setSelection({ productId, doc, target: productEditTarget(row, doc) });
+    setSelection({ productId, doc, target: target ?? productEditTarget(row, doc) });
   }, [products, setSelection]);
   const [error, setError] = useState<ProductEditError | null>(null);
   const save = useCallback(async (row: ProductRow, edit: ProductEdit): Promise<boolean> => {
@@ -120,10 +120,18 @@ export function ProductsPanel({ products, traits, currency, session, searchText,
     { id: 'price', header: t('vendurepos.products.col_price'), align: 'right', flex: 1.5, sortValue: row => productRowSortValue(row, 'price'), render: row => priceEditable && !row.group ?
       <EditField testID={`product-price-${row.id}`} label={t('vendurepos.products.price_of', { name: row.name })} prefix={currencySymbol(currency)} value={row.priceText}
         keyboardType="decimal-pad" onSave={text => save(row, { field: 'price', text })} /> : <Text testID={row.group ? `product-price-range-${row.group.productId}` : undefined}>{row.price}</Text> },
-    ...(edit ? [{ id: 'edit', header: t('vendurepos.products.col_edit'), hideHeader: true, flex: 0.5, align: 'right' as const, render: (row: PanelRow) =>
-      <IconButton testID={`product-edit-${row.id}`} variant="ghost" size="sm" accessibilityLabel={t('vendurepos.products.edit_of', { name: row.name })}
-        onPress={() => openEdit(row)}><ChevronRightIcon /></IconButton> }] : []),
-  ], [editable, priceEditable, save, currency, toggle, t, edit, openEdit]);
+    ...(edit ? [{ id: 'edit', header: t('vendurepos.products.col_edit'), hideHeader: true, flex: 0.5, align: 'right' as const, render: (row: PanelRow) => {
+      const doc = products.find(product => product.id === (row.group?.productId ?? row.productId));
+      const target = doc && productLevelTarget(row, doc);
+      const chevron = <IconButton testID={`product-edit-${row.id}`} variant="ghost" size="sm" accessibilityLabel={t('vendurepos.products.edit_of', { name: row.name })}
+        onPress={() => openEdit(row)}><ChevronRightIcon /></IconButton>;
+      return target ? <HStack className="items-center justify-end">
+        <IconButton testID={`product-edit-product-${row.id}`} variant="ghost" size="sm" accessibilityLabel={t('vendurepos.products.edit_product_of', { name: row.productName })}
+          onPress={() => openEdit(row, target)}><ProductsIcon /></IconButton>
+        {chevron}
+      </HStack> : chevron;
+    } }] : []),
+  ], [editable, priceEditable, save, currency, toggle, t, edit, openEdit, products]);
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [sort, setSort] = useState<ProductSort | null>(null);
