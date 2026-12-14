@@ -2674,7 +2674,7 @@ test('a cashier check cancelled while it is in flight does not switch the till',
   const { activeChannel } = await admin('query { activeChannel { id } }');
   const { createRole: cashierRole } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
     input: { code: `e2e-cashier-${suffix}`, description: 'E2E checked cashier', channelIds: [activeChannel.id],
-      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadOrder'] },
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer', 'ReadOrder'] },
   });
   const email = `cashier-${suffix}@e2e.example`;
   const rightPassword = `checked-cashier-${suffix}`;
@@ -2748,7 +2748,7 @@ test('a device-key till asks the store again for cashier checks when the cashier
   const { activeChannel } = await admin('query { activeChannel { id } }');
   const { createRole: cashierRole } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
     input: { code: `e2e-cashier-${suffix}`, description: 'E2E checked cashier', channelIds: [activeChannel.id],
-      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer', 'ReadOrder'] },
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadOrder'] },
   });
   const email = `cashier-${suffix}@e2e.example`;
   const rightPassword = `checked-cashier-${suffix}`;
