@@ -328,6 +328,7 @@ export const APP_EN = {
   'vendurepos.reopen.changed': "This sale's status has changed, so it can't be reopened.",
   'vendurepos.reopen.discard_pay_back_hint': 'This sale was paid. Choose Checkout to discard it and pay the customer back.',
   'vendurepos.reopen.open_sale_parked': '{refusal} The sale is waiting in Parked.',
+  'vendurepos.reopen.parked_by_another': 'Another cashier parked this sale. It waits in their Parked sales until they sign in again.',
   'vendurepos.orders.scope': 'Orders scope',
   'vendurepos.orders.scope_store': 'All orders',
   'vendurepos.orders.scope_till': 'This till',

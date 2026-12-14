@@ -1846,6 +1846,87 @@ test('a password sign-in saves the cashier on this device with their name and no
   await expect(signedIn).toHaveText(`Signed in to ${STORE_URL}`);
 });
 
+test('a sale another cashier parked cannot be resumed from Orders: it waits for them', async ({ page }) => {
+  test.setTimeout(4 * 60_000);
+  const admin = await superadmin(page);
+  const { activeChannel } = await admin('query { activeChannel { id } }');
+  const suffix = Date.now();
+  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: {
+      code: `e2e-orders-resume-${suffix}`, description: 'E2E orders resume',
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
+    },
+  });
+  const email = `resume-cashier-${suffix}@e2e.example`;
+  const password = 'resume-cashier-password';
+  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
+    input: { firstName: 'Resume', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
+  });
+  let refused: string | undefined;
+  const refuse = async (route: Route) => {
+    const commands: { id: string; type: string; payload: { clientOrderId: string } }[] = route.request().method() === 'POST' ? route.request().postDataJSON().commands : [];
+    const sale = commands[0];
+    if (refused || commands.length !== 1 || sale.type !== 'order.create') return route.continue();
+    refused = sale.payload.clientOrderId;
+    await route.fulfill({ status: 200, json: { results: [{ id: sale.id, status: 'rejected',
+      error: { code: 'total_mismatch', message: "The order total does not match the store's" } }] } });
+    await page.unroute('**/tally/v1/commands', refuse);
+  };
+
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await page.route('**/tally/v1/commands', refuse);
+  await lineAction(page, 'TALLY-MUG', 'discount');
+  const group = page.getByTestId('cart').getByRole('group', { name: 'Discount on Tally Fixture Mug' });
+  await group.getByRole('button', { name: 'Percent' }).click();
+  await group.getByLabel('Discount value').fill('100');
+  await group.getByRole('button', { name: 'Apply' }).click();
+  await expect(group).toHaveCount(0);
+  await checkout(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await expect.poll(() => refused).toBeTruthy();
+  const orderId = refused!;
+  await page.getByTestId('new-sale').click();
+  const panel = page.getByTestId('orders-panel');
+  const mug = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  await panel.getByTestId(`order-${orderId}-reopen`).click();
+  await expect(mug).toBeVisible();
+
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(page.getByTestId('sign-in-url')).toHaveValue(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(email);
+  await page.getByTestId('sign-in-password').fill(password);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  await panel.getByTestId(`order-${orderId}-resume`).click();
+  await expect(page.getByTestId('open-sale-error')).toHaveText('Another cashier parked this sale. It waits in their Parked sales until they sign in again.');
+  await expect(mug).toHaveCount(0);
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('hand-to-0').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(page.getByTestId('sign-in-email')).toHaveValue(USERNAME);
+  await page.getByTestId('sign-in-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+  await page.getByTestId('orders-open').click();
+  await page.getByTestId('orders-scope-till').click();
+  await panel.getByTestId(`order-${orderId}-resume`).click();
+  await expect(mug).toBeVisible();
+});
+
 test('a sale parked on a hand-over waits for the cashier who parked it: the next cashier does not see it, and it is back when the till is handed back', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const admin = await superadmin(page);

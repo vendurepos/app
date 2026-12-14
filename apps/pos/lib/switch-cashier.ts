@@ -15,6 +15,11 @@ export function handToRows(saved: readonly SavedCashier[], currentEmail: string,
   }));
 }
 
+/** ADR 0014 §5: a parked sale on this till that the cashier's own list leaves out waits for the cashier who parked it. */
+export function parkedByAnother(parked: readonly Pick<ParkedOrderSummary, 'id'>[], mine: readonly Pick<ParkedOrderSummary, 'id'>[], draftId: string): boolean {
+  return parked.some(d => d.id === draftId) && !mine.some(d => d.id === draftId);
+}
+
 export interface SwitchSale { park(): Promise<string | null>; order: Pick<Order, 'lineItems' | 'fees' | 'shipping'> }
 export function saleToPark(sale: SwitchSale | null): boolean {
   return !!sale && !!(sale.order.lineItems.length || sale.order.fees?.length || sale.order.shipping?.length);
