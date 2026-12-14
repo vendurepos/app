@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { KeyValueStore, Session } from './session';
 import {
   administratorName, cashierStoreKey, clearHandOverPrefill, HAND_OVER_PREFILL_KEY, loadHandOverPrefill,
-  MAX_SAVED_CASHIERS, nameCashier, recordCashier, SAVED_CASHIERS_KEY, savedCashiers, saveHandOverPrefill,
+  MAX_SAVED_CASHIERS, nameCashier, recordCashier, recordCheckedCashier, SAVED_CASHIERS_KEY, savedCashiers, saveHandOverPrefill,
 } from './saved-cashiers';
 
 const memory = new Map<string, string>();
@@ -16,6 +16,38 @@ const session: Session = { url: 'https://shop.example', email: 'Ann@Shop.example
 const first = new Date(0), later = new Date(1000);
 beforeEach(() => memory.clear());
 afterEach(() => vi.unstubAllGlobals());
+
+it('adds a checked cashier to the same list, most recent first', () => {
+  recordCashier(session, first, store);
+  recordCheckedCashier(session, '  lee@shop.example ', ' Lee ', later, store);
+  expect(savedCashiers(session, store)).toEqual([
+    { email: 'lee@shop.example', name: 'Lee', lastSignedInAt: later.toISOString() },
+    { email: session.email, lastSignedInAt: first.toISOString() },
+  ]);
+});
+
+it('replaces a checked cashier across email cases, retaining the old name only for a blank new one', () => {
+  recordCheckedCashier(session, session.email, 'Ann', first, store);
+  const email = session.email.toLowerCase();
+  recordCheckedCashier(session, email, '  ', later, store);
+  expect(savedCashiers(session, store)).toEqual([{ email, name: 'Ann', lastSignedInAt: later.toISOString() }]);
+  recordCheckedCashier(session, email, 'Ann Lee', later, store);
+  expect(savedCashiers(session, store)).toEqual([{ email, name: 'Ann Lee', lastSignedInAt: later.toISOString() }]);
+});
+
+it('writes nothing for a blank checked identifier', () => {
+  recordCheckedCashier(session, '  ', 'Ann', first, store);
+  expect(memory.size).toBe(0);
+});
+
+it('caps the list of checked cashiers by sign-in time', () => {
+  for (let index = MAX_SAVED_CASHIERS; index >= 0; index--) {
+    recordCheckedCashier(session, `${index}@shop.example`, '', new Date(index), store);
+  }
+  const list = savedCashiers(session, store);
+  expect(list).toHaveLength(MAX_SAVED_CASHIERS);
+  expect(list.at(-1)?.email).toBe('1@shop.example');
+});
 
 it('records only the password cashier email and sign-in time', () => {
   recordCashier(session, first, store);

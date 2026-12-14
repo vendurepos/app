@@ -124,6 +124,14 @@ it('uses the device name or fallback for devices and email for password sessions
   expect(tillIdentity({ ...session, kind: 'password' })).toBe(session.email);
 });
 
+it('uses a chosen cashier only for device-key sessions', () => {
+  const cashier = { identifier: ' Ann@Shop.Example ' };
+  const device = { ...session, kind: 'api-key' as const, device: 'Counter' };
+  expect(tillIdentity(device, cashier)).toBe('ann@shop.example');
+  expect(tillIdentity(device, null)).toBe('Counter');
+  expect(tillIdentity({ ...session, kind: 'password', email: ' Lee@Shop.Example ' }, cashier)).toBe('lee@shop.example');
+});
+
 it("a cashier's identity is their email as Vendure normalises it, so a sale parked under one case is theirs under another", () => {
   expect(tillIdentity({ ...session, email: ' Ann@Example.COM ' })).toBe('ann@example.com');
   expect(tillIdentity({ ...session, email: 'SuperAdmin' })).toBe('SuperAdmin');
