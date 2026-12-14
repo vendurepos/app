@@ -179,7 +179,9 @@ test('signs in to the dev store', async ({ page }) => {
   // The status line has left "Syncing catalogue…" for its final state, so the empty list below is not mid-sync.
   await expect(page.getByText('Syncing catalogue…', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Tally Fixture Mug', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('No products yet.', { exact: true })).toBeVisible();
+  // TallyUI 6.29.0: the catalogue's hidden live region (catalogue-status) repeats this text, so name the visible title.
+  await expect(page.getByTestId('catalogue-empty-title')).toBeVisible();
+  await expect(page.getByTestId('catalogue-empty-title')).toHaveText('No products yet.');
   await page.unroute('**/admin-api');
   violations.push(...await cspViolations(page));
   await page.reload();
