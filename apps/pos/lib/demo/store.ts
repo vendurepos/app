@@ -109,7 +109,7 @@ export function demoCustomerUser(customer: { emailAddress: string }): { id: stri
 export type DemoStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type Command = { id: string; type: string; version: number; payload: any };
 type Session = RegisterSessionOpenPayload & { status: 'open' | 'counting' | 'closed' };
-type Movement = { movementId: string; sessionId: string; type: string; amountMinor: number; voids?: string };
+type Movement = { movementId: string; sessionId: string; type: string; amountMinor: number; reason?: string; voids?: string; createdAt?: string; createdBy?: string };
 type Customer = { __typename: 'Customer'; id: string; firstName: string; lastName: string; emailAddress: string; phoneNumber: string | null;
   createdAt: string; addresses: DemoAddress[]; groups: { id: string; name: string }[] };
 type DemoAddress = {
@@ -308,7 +308,8 @@ export class DemoStore {
     return customer;
   }
 
-  /** GET /tally/v1/registers/:id: a listed register and a page of its closures, newest first; null for an unknown id. */
+  /** GET /tally/v1/registers/:id: a listed register and its closures, newest first; null for an unknown id.
+   * Its live session carries its movements, as in the plugin's registers.controller / register.service. */
   register(id: string, skip: number, take: number) {
     const listed = this.registers().find(item => item.id === id);
     if (!listed) return null;
@@ -318,7 +319,9 @@ export class DemoStore {
     const items = stored.length || id !== DEMO_FRONT_COUNTER.id ? stored : [seededClosure()];
     const live = Object.values(this.state.sessions).find(session => session.registerId === id && session.status !== 'closed');
     const session = live ? { id: live.sessionId, status: live.status, openedAt: live.openedAt, openedBy: live.openedBy ?? null,
-      deviceName: live.deviceName ?? null, countedFloatMinor: live.countedFloatMinor, ...this.figures(live.sessionId), failedRefunds: [] } : null;
+      deviceName: live.deviceName ?? null, countedFloatMinor: live.countedFloatMinor, ...this.figures(live.sessionId),
+      movements: this.state.movements.filter(row => row.sessionId === live.sessionId).map(row => ({ id: row.movementId, type: row.type, amountMinor: row.amountMinor,
+        reason: row.reason ?? null, voids: row.voids ?? null, createdAt: row.createdAt ?? live.openedAt, createdBy: row.createdBy ?? null })), failedRefunds: [] } : null;
     return { version: 1, register: { id, receivedAt: listed.receivedAt }, counters: {}, session,
       closures: { items: items.slice(skip, skip + take), totalItems: items.length, skip, take } };
   }

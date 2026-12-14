@@ -713,6 +713,21 @@ it('applies register commands in array order, enforces one open session and clos
   expect((await send(session, { ...another, id: 'new-open' }))[0].status).toBe('applied');
 });
 
+it('GET /tally/v1/registers/:id sends the live session movements in the plugin shape, voids included', async () => {
+  const createdAt = '2026-10-01T10:30:00.000Z';
+  const voidedAt = '2026-10-01T10:35:00.000Z';
+  await send(await signedIn(),
+    register('register.session.open', 'open', { sessionId: 'session', registerId: 'register', openedAt: TIME, countedFloatMinor: 5000 }),
+    register('register.movement.record', 'movement', { movementId: 'movement', sessionId: 'session', type: 'paid_in', amountMinor: 1000,
+      reason: 'Float top-up', createdAt, createdBy: 'cashier' }),
+    register('register.movement.void', 'void', { movementId: 'void', sessionId: 'session', voids: 'movement', createdAt: voidedAt }));
+  const store = new DemoStore(storage);
+  expect(store.register('register', 0, 10)?.session?.movements).toEqual([
+    { id: 'movement', type: 'paid_in', amountMinor: 1000, reason: 'Float top-up', voids: null, createdAt, createdBy: 'cashier' },
+    { id: 'void', type: 'void', amountMinor: 0, reason: null, voids: 'movement', createdAt: voidedAt, createdBy: null },
+  ]);
+});
+
 it('supports all order versions and refuses unsupported versions without claiming their ids', async () => {
   const session = await signedIn();
   const unsupported = { ...ORDER, version: 11 } as unknown as AnyCommandEnvelope;
