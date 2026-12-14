@@ -3110,6 +3110,13 @@ test('a till without the approve permission counts blind; after closing it sees 
   await expect(sheet.getByTestId('closure-print')).toHaveCount(0);
   await expect(sheet).not.toContainText(/Expected|variance/i);
   await page.screenshot({ path: test.info().outputPath('09k-register-closed-blind-vendurepos.png') });
+  await sheet.getByTestId('closure-done').click();
+  const card = page.getByTestId('open-register-card');
+  await expect(card).toBeVisible();
+  const lastClosure = card.getByTestId('open-register-last-closure');
+  await expect(lastClosure).toContainText('Closure 1');
+  await expect(lastClosure).not.toContainText('€');
+  await expect(card.getByTestId('open-register-chip-last')).toHaveCount(0);
 });
 
 test('one click from a fresh visit at phone width', async ({ page }) => {
@@ -4050,6 +4057,75 @@ test('the cashier sheet shows the register and since in its header, your sales t
   await sheet.getByTestId('cashier-shift-close-register').click();
   await expect(sheet).toHaveCount(0);
   await expect(page.getByTestId('register-count')).toBeVisible();
+});
+
+test('a paid-out larger than the drawer asks twice; the first press and leaving record nothing', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+
+  await page.getByTestId('register-bar-cashier').click();
+  const sheet = page.getByTestId('cashier-sheet');
+  const drawer = sheet.getByTestId('cashier-shift-drawer');
+  await expect(drawer).toHaveText('€100.00');
+  const payOut = sheet.getByTestId('cashier-shift-pay-out');
+  await payOut.click();
+  const movement = page.getByTestId('movement-sheet');
+  const amount = movement.getByTestId('movement-amount');
+  const supplier = movement.getByTestId('movement-reason-supplier');
+  const armed = movement.getByTestId('movement-overdraw-armed');
+  const confirm = movement.getByTestId('movement-confirm');
+  await amount.fill('150.00');
+  await supplier.click();
+  await expect(movement.getByTestId('movement-drawer-line')).toContainText('€100.00 in the drawer');
+  await expect(movement.getByTestId('movement-after')).toContainText('€50.00 after');
+  await expect(movement.getByTestId('movement-overdraw')).toContainText('More than the drawer holds');
+  await expect(armed).toHaveCount(0);
+  await confirm.click();
+  await expect(armed).toHaveText('Press again to take it out.');
+  await expect(movement).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(movement).toHaveCount(0);
+  await expect(drawer).toHaveText('€100.00');
+
+  await payOut.click();
+  await amount.fill('150.00');
+  await supplier.click();
+  await expect(armed).toHaveCount(0);
+  await confirm.click();
+  await expect(armed).toBeVisible();
+  await confirm.click();
+  await expect(movement).toHaveCount(0);
+  await expect(drawer).toHaveText(/^[-−]€50\.00$/);
+});
+
+test('the open-register card shows the last closure and its counted chip after a close', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+
+  await page.getByTestId('register-open-panel').click();
+  await page.getByTestId('register-panel-close').click();
+  const count = page.getByTestId('register-count');
+  await count.getByTestId('count-amount').fill('100.00');
+  await count.getByTestId('count-close').click();
+  await page.getByTestId('closure-sheet').getByTestId('closure-done').click();
+
+  const card = page.getByTestId('open-register-card');
+  await expect(card).toBeVisible();
+  const lastClosure = card.getByTestId('open-register-last-closure');
+  await expect(lastClosure).toContainText('Last closure');
+  await expect(lastClosure).toContainText('Closure 1 · €100.00');
+  const chip = card.getByTestId('open-register-chip-last');
+  await expect(chip).toHaveText('€100.00 last count');
+  const amount = card.getByTestId('open-register-amount');
+  await amount.fill('90.00');
+  await chip.click();
+  await expect(amount).toHaveValue('100.00');
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('Hand over in the cashier sheet signs this account out and leaves the register open for the next', async ({ page }) => {
