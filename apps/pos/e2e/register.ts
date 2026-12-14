@@ -3,6 +3,9 @@ import { expect, type Page } from '@playwright/test';
 // The till's WIDE_MIN_WIDTH (app/index.tsx): below it the catalogue and the cart are tabs.
 const WIDE_MIN_WIDTH = 768;
 
+// Space grid reads apart so tiles inserted while the catalogue fills can be detected.
+const SETTLE_INTERVAL_MS = 150;
+
 // A sale needs an open register session: opens this till's drawer with a float. On a narrow screen the open card is
 // on the Cart tab, where the catalogue is hidden; on a wide one the catalogue is beside it, so it leaves the category
 // tiles for All products.
@@ -25,6 +28,29 @@ export async function openAllProducts(page: Page) {
   await expect(all.or(product).first()).toBeVisible();
   if (await all.isVisible()) await all.click();
   await expect(product).toBeVisible();
+  await waitForProductGridSettled(page);
+}
+
+/** Wait for the product tile order and positions to settle before the first press (#928). */
+export async function waitForProductGridSettled(page: Page) {
+  const tiles = page.locator('[data-testid^="product-tile-"]');
+  let previous: string[] = [];
+  let consecutive = 0;
+  await expect
+    .poll(async () => {
+      const current = await tiles.evaluateAll(elements => elements
+        .map(element => ({ testid: element.getAttribute('data-testid'), rect: element.getBoundingClientRect() }))
+        .map(({ testid, rect }) => `${testid}@${Math.round(rect.left)},${Math.round(rect.top)}`));
+      const unchanged = current.length === previous.length && current.every((id, index) => id === previous[index]);
+      consecutive = current.length === 0 ? 0 : unchanged ? consecutive + 1 : 1;
+      previous = current;
+      return consecutive;
+    }, {
+      intervals: [SETTLE_INTERVAL_MS],
+      timeout: 10_000,
+      message: 'Expected the non-empty product grid to keep the same tile order and positions for three consecutive reads',
+    })
+    .toBe(3);
 }
 
 /**
