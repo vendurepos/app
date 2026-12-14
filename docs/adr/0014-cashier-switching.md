@@ -1,0 +1,168 @@
+# Cashier switching (M7): who is selling, on both kinds of till
+
+Status: Accepted (front desk ruling, 2026-12-13, on the M7 facts brief, and on Astra's review, 2026-12-14; no code until this ADR is merged)
+Date: 2026-12-14
+
+## Context
+
+**Today a till sells under its sign-in.** The till's actor comes from `tillIdentity(session)` (`apps/pos/lib/session.ts`):
+- On a **password till**, the actor is the administrator's email.
+- On a **device-key till**, it is the device's name from `/tally/v1/info`, else "Device key".
+
+That actor stamps several records:
+- every sale's `cashierRef`, which the plugin stores as `Order.customFields.tallyCashierRef`;
+- every refund's `cashierRef`, kept in the refund metadata;
+- the register's `openedBy` and `closedBy`;
+- the receipt, the X report and the hand-over slip.
+
+The till reports and the Orders filter read `cashierRef` back.
+
+**One person per sign-in.** "Hand the till to" (`apps/pos/lib/hand-over.tsx`) signs the till out and leaves the register session open. The next person types their full credentials. Nothing is saved for them, and there is no PIN. A device-key till stamps every sale with the device's name, so on a shared key nobody can tell who sold what.
+
+**WCPOS 2.0.0 has this feature.** Its "Hand the till to" lists the cashiers saved on the device, then *Another account…*, and reloads as the person chosen (wiki `support/permissions/switching-cashiers.md`; `architecture/client/register-sessions/cashier-sheet.md`). `docs/V2-PARITY.md` said WCPOS lacks it; this ADR's PR corrects that row.
+
+The facts behind this ADR, with sources, are in the M7 facts brief (`~/agent/handoff/vendurepos-m7-cashier-brief/brief.md`, 2026-12-13). The front desk's answers to its twelve questions are this ADR's decisions.
+
+## Decision
+
+### 1. A cashier is a Vendure Administrator, on both kinds of till
+
+- A cashier is always a Vendure Administrator who may use the till. There are no till-local names: a name nobody proved is not an identity.
+- M7 covers password tills and device-key tills.
+- The **device name is the till's label, not a person.** On a device-key till a cashier is optional in M7: with none chosen, the till sells under the device name as it does today. A "require a cashier" setting is a later row and is not built.
+
+### 2. What proves who is selling
+
+**Password till.** A switch is a real sign-in as the next administrator:
+- a new Vendure session for them, with the outgoing administrator's session logged out, as hand-over does today. That logout is best effort: `logout()` (`apps/pos/lib/logout.ts`) gives up after a wait and answers `failed`, and the till clears its local session either way. So a switch does not prove the outgoing session was revoked on the server; it ends when Vendure expires it;
+- the till keeps a list of the cashiers who have signed in on this device: email, display name and last sign-in time, **never a token**;
+- the next person picks themselves from that list, or *Another account…*, and types their password.
+
+**Device-key till.** The device credential stays, and the person proves who they are with their own Vendure username and password. One new plugin route checks them, modelled on `POST /tally/v1/register-approvals` (ADR 0008, `register-approval.service.ts`):
+- **How it checks:** the native password check approvals use. Approvals call `NativeAuthenticationStrategy.authenticate` in an admin context (`register-approval.service.ts`, its `native()` helper). That runs Vendure's `verifyUserPassword`, never logs anyone in, and does a dummy password check for an unknown identifier, so the time taken does not tell an unknown name from a wrong password. No session is minted.
+- **Caller:** checked before any credential. The caller must be a device-key session with the till's own permission in the request's channel: the one `/tally/v1/info` checks, `TallyPosSell` or `CreateOrder`. The approvals route also admits password sessions; this route does not.
+- **Rate limits:** the same limits as approvals, per device and per identifier (`MAX_APPROVAL_FAILURES_PER_ACTOR` / `_PER_IDENTIFIER` over `APPROVAL_FAILURE_WINDOW_MS`, `service/constants.ts`). As in approvals, an attempt is reserved in a transaction before the password work. The route has **its own failure counters**: the same thresholds and window as approvals, never shared with them. So failed cashier sign-ins on a till can never lock a manager out of approving (front desk, 2026-12-14). Slice (c) tests:
+  - concurrent attempts;
+  - variants of one identifier (case, spaces);
+  - several keys aimed at one person;
+  - that failures here leave approvals' counters untouched.
+- **Allowed through:** an administrator who has the till's permission, or `SuperAdmin`, **in the till's channel**. Being found through an admin context does not make someone a member of the channel; the channel's permissions are read from the user, as approvals do.
+- **Refused:** an unknown identifier, a customer account, a wrong password, a deleted administrator (Vendure marks both Administrator and User deleted, and the native lookup skips a deleted User), and an administrator without that permission in that channel.
+  - Every refusal returns the same status, body and headers. Unlike approvals (ADR 0008), the route does not answer 401 for bad credentials and 403 for a missing permission: here a 403 would confirm that the password was right.
+  - Slice (c) also decides, and tests, unverified and non-native accounts, and a store that has removed native admin sign-in.
+- **Returns:** the administrator's id, identifier and display name, and their POS permissions in the till's channel. It returns no token and no proof, so a replayed response authorises nothing on the server.
+- **On the till:** only the local actor changes; the device key keeps every request.
+
+**No PIN in M7.** A PIN later would be one more way to sign in as that same administrator, as the wiki says WCPOS plans, never a second identity. If one is built, the direction is a plugin route that checks a hashed value kept in an `Administrator` custom field, not a custom Vendure `AuthenticationStrategy`. That is recorded here as direction only.
+
+### 3. Who may be switched to
+
+- Anyone who may use the till, judged by the same permission the info route checks, in the till's channel.
+- A hand-over has no manager gate. Manager approval stays where it is: `register-approvals`.
+
+### 4. What the cashier sees: `useCashier`
+
+**Today.** TallyUI's `useCashier(connector, context)` reads `connector.cashier(context)`. A connector without `cashier()`, or a `cashier()` that resolves `null`, allows every known permission except the opt-in `editProducts` (`can`, `@tallyui/pos` 6.27.0). While the read is in flight, or after it fails, everything is denied. `@tallyui/connector-vendure` 6.27.0 has no `cashier()`, and the app does not call `useCashier`.
+
+So today the till's screens are gated only by what the server refuses. For example, the Customers door is hidden when a probe read answers 403 (`useCustomersReadable`, `apps/pos/lib/customer-list.ts`).
+
+**M7.** The app gives its connector a `cashier()`. Wrapping the connector app-side is enough; no TallyUI change is needed.
+- **Password till.** `cashier()` reads the signed-in administrator's permissions in the till's channel. A switch makes a new session, so `useCashier` follows the next person.
+- **Device-key till.** `cashier()` returns the permissions the route returned for the chosen cashier. With no cashier chosen it resolves `null`, so the screens stay as they are today. `useCashier` re-reads only when `connector` or `context` changes identity, so a change of cashier must give it a new connector or context.
+- **The mapping.** Vendure answers with channel permission strings (`session-permissions.ts`, `/tally/v1/info`). TallyUI keeps only names in its own cashier vocabulary (`CASHIER_PERMISSIONS`) and drops the rest. So slice (b)'s spec names the mapping from Vendure permissions to TallyUI's cashier permissions, including `SuperAdmin`, and slice (d) uses the same mapping.
+
+On a device-key till this gates **the screen only**:
+- The server still enforces the device key's own permissions on every request.
+- A cashier whose permissions hide a button cannot press it, but the key could still make that request.
+- Manager approval stays `register-approvals`, which checks the manager's own password and permission.
+
+### 5. Sales, parked sales and unsent sales across a switch (as WCPOS v2)
+
+**The open sale and parked sales** stay with the outgoing cashier and wait for them. This is new in slice (b); today hand-over signs out without parking the open sale, and the tabs and the Parked sheet show every parked sale.
+- A switch first parks the open sale under the outgoing cashier.
+- The tabs and the Parked sheet then show `parkedFor(parked, cashierRef)`. That function also keeps a sale with no `parkedBy` for everyone, so sales parked before M7 stay visible to all cashiers.
+
+**Unsent sales keep their original `cashierRef`.** This holds on a password till as follows:
+- **The orders database is per store, not per person.** It is keyed by store URL and channel (`ordersDatabaseName`, `apps/pos/lib/orders-db.ts`), and a sign-out removes only the catalogue database.
+- **Each sale keeps the cashier it was sold under.** TallyUI's `PosOrder` stores `cashierRef` when the sale is made, and the order.create envelope is built from that stored field (`@tallyui/pos` 6.27.0 `dist/index.js:886`), not from the current session.
+- **The plugin takes the payload's `cashierRef` as given.** It checks only its length (`service/value-ranges.ts`) and writes it to `tallyCashierRef` (`service/order-create.service.ts`). Nothing compares it with the session's user.
+
+**So the answer to the desk's question is yes.** On a password till, the first cashier's unsent sales are sent under the next person's token and still carry the first cashier's `cashierRef`. Today's hand-over already does this. The switch therefore does **not** wait for the journal to empty.
+
+Limits to that answer:
+- The next person must sign in to the same store and channel, since that is what keys the orders database.
+- The server judges each sale with the next person's permissions. A sale the first cashier could make, such as a tax-exempt one, can be refused if the next person lacks the permission. It is then refused like any other sale, and its refusal shows on the till.
+
+What this means for records:
+- Vendure's own session for that request belongs to the next person.
+- The till's attribution (`tallyCashierRef`, which reports and the Orders filter use) names the cashier who made the sale.
+- That attribution is **asserted by the till, on both kinds of till, even for a sale sent at once.** The server proves neither who sold nor that a password was checked at the switch.
+
+The switch is **locked** while a sale is saving, while the register is closing, and while a payment is held: the same locks as sign-out (`signOutLockReason`). The confirm shows TallyUI's `switchWarnings` for `SwitchKind` `'cashier'`.
+
+### 6. The register session
+
+- It stays open across a switch.
+- `openedBy` is kept, and `closedBy` is whoever closes it.
+- The hand-over slip stays optional, as today. A blind till still offers it, printed without the expected figures (`handover-slip.ts`).
+
+### 7. What `cashierRef` holds
+
+- **On both kinds of till,** it is the administrator's identifier (their Vendure username, which is their email for a native admin).
+- **The display name is looked up for display,** never stored as the key.
+- **The identifier is stable only while the email is.** Vendure changes `User.identifier` when an administrator's email changes, and reports group by the stored string, so an email change splits that person's history in two. The same is true of an old device-name row that happens to match a person's identifier. M7 accepts both and records them; storing the administrator's id beside the identifier would fix it, and is left to a later row.
+- **No migration.** Old device-name rows stay readable as history and keep filtering by their stored value.
+- On a device-key till with no cashier chosen, the sale carries the device name as today.
+
+### 8. Offline
+
+There is no switching offline on either kind of till in M7. The switch says "Needs the store to switch".
+
+### 9. Where the work lives
+
+The work is app work on the TallyUI 6.27.0 pieces that already exist (`SwitchKind`, `switchWarnings`, `parkedFor`, `useCashier`), plus the one plugin route. There is no TallyUI ask unless a slice finds a real gap, and that goes to the front desk as a question.
+
+### Slices, one PR each
+
+| Slice | What |
+|---|---|
+| (a) | This ADR and the V2-PARITY "Switching cashiers" row (docs only). |
+| (b) | Password till: the saved-cashier list on this device (emails, names, times, never tokens) and the switch sheet with its warnings. |
+| (c) | The plugin route of §2. It is security work: a pool Opus re-derive attacks it before READY, on the list under Consequences. |
+| (d) | The device-key cashier layer on that route. |
+
+Out of scope: a PIN, an idle lock, a "require a cashier" setting, offline switching, and any migration.
+
+## Consequences
+
+**Password till**
+- Switching costs a password, as WCPOS 2.0.4 does once it checks the next login.
+- The saved list carries no credential, so a lost device holds no one's session beyond the one signed in.
+
+**Device-key till**
+- `tallyCashierRef` on a device-key till says what the till asserted after a password check at switch time. The server does not verify it per request.
+- The server's own guarantees are unchanged: the key's permissions bound what the till can do, and manager approval proves the manager.
+- Reports by cashier therefore trust the till. They already do on every till today, because the server stores whatever `cashierRef` the till sends (§5).
+
+**Reports and records**
+- Reports and the Orders filter gain people's identifiers alongside old device names.
+- Display names are looked up at read time, so a renamed administrator shows under the new name without rewriting history.
+
+**Plugin**
+- The plugin gains one route that verifies a password without logging in. It is a new password oracle beside approvals, with differences that matter:
+  - It needs no open register session.
+  - It returns an identity and permissions rather than a single-use proof.
+  - It must not split its refusals the way approvals do.
+- Slice (c)'s review attacks it before release, on:
+  - enumeration (status, body, headers and timing);
+  - rate limits and their counters;
+  - the wrong channel;
+  - a deleted or non-native administrator;
+  - a key without the till permission;
+  - replay;
+  - password redaction in logs;
+  - transport, since the app allows plain HTTP to a private-LAN store (`store-url.ts`).
+- Vendure 3.8 records a session's `apiType`. Once the plugin moves to 3.8, the route also checks `ctx.session.apiType === 'admin'`, as the Vendure auth guide advises for plugin REST routes.
+
+**Plan**
+- `docs/PLAN.md` is a copy of TallyUI's `docs/vendure/PLAN.md`, so its M7 section is written there and re-copied here, not edited in this repo.
