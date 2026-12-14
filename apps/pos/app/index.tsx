@@ -431,6 +431,19 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     } finally { switching.current = false; }
   }
 
+  // #975 (Front desk, 2026-12-14): session end and register close end the chosen cashier like Stop. A refused park does not keep them chosen.
+  async function endChosenCashier(): Promise<void> {
+    checkRun.current += 1;
+    setCheckOpen(false); setHandOverTarget(null);
+    await parkForSwitch(liveSale.current);
+    clearDeviceCashier();
+    setDeviceCashier(null);
+    setCashierOpen(false);
+  }
+
+  useEffect(() => { if (sessionEnded && chosenCashier !== null) void endChosenCashier(); }, [sessionEnded, chosenCashier]);
+  useEffect(() => { if (isClosingStatus(sessionStatus) && chosenCashier !== null) void endChosenCashier(); }, [sessionStatus, chosenCashier]);
+
   const signOutLocked = signOutLockReason({ saving, savesInFlight: outbox.savesInFlight, closing: register.closing, holdsPayment: heldPayment }, t);
 
   // The sale would be lost after the press with whatever it took meanwhile, so it goes at once (#508).
@@ -440,7 +453,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
 
   const store = storeLabel(session);
   const sync = <SyncNowControl lastSyncedAt={catalogue.lastSyncedAt} outboxes={[outbox, registerOutbox]} />;
-  const closeCoveringPanels = () => { setOrdersOpen(false); setReportsOpen(false); setCustomersOpen(false); setProductsOpen(false); setHealthOpen(false); setRegisterOpen(false); setClosuresOpen(false); setCashierOpen(false); setHandOverOpen(false); setSupportOpen(false); setNotificationsOpen(false); setSettingsOpen(false); };
+  const closeCoveringPanels = () => { setOrdersOpen(false); setReportsOpen(false); setCustomersOpen(false); setProductsOpen(false); setHealthOpen(false); setRegisterOpen(false); setClosuresOpen(false); setCashierOpen(false); setHandOverOpen(false); setSupportOpen(false); setNotificationsOpen(false); setSettingsOpen(false); if (checkOpen) { checkRun.current += 1; setCheckOpen(false); setHandOverTarget(null); } };
   // A scan (onClosePanels) and the rail's Sale tap close what covers the sale and drop the open order (Front desk, 2026-11-15).
   const closePanels = () => { closeCoveringPanels(); setOpenOrder(null); };
   const navigate = (id: string) => {
@@ -638,7 +651,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                   countRegisterName={registerTitle(listedRegisters, boundRegisterId)}
                   liveSale={liveSale} onHolds={setSaleHolds}
                   onRebindRegister={() => setBoundRegisterId(rebindRegister(defaultStore()))}
-                  registerReady={!!registerStore} onTender={setTenderInProgress} onReceipt={setReceiptShown} panelOpen={ordersOpen || reportsOpen || customersOpen || productsOpen || healthOpen || settingsOpen || registerPanelShown || closuresOpen || cashierOpen || handOverOpen || supportOpen || notificationsOpen}
+                  registerReady={!!registerStore} onTender={setTenderInProgress} onReceipt={setReceiptShown} panelOpen={ordersOpen || reportsOpen || customersOpen || productsOpen || healthOpen || settingsOpen || registerPanelShown || closuresOpen || cashierOpen || handOverOpen || supportOpen || notificationsOpen || checkOpen}
                   onClosePanels={closePanels} settingsOpen={settingsOpen}
                   onSettingsCard={(card) => { setProductsOpen(false); setOrdersOpen(false); setReportsOpen(false); setCustomersOpen(false); setHealthOpen(false); setOpenOrder(null); setSettingsSection('general'); setSettingsCard(card); setSettingsOpen(true); }}
                   onCardReaderSettings={() => { setProductsOpen(false); setOrdersOpen(false); setReportsOpen(false); setCustomersOpen(false); setHealthOpen(false); setOpenOrder(null); setSettingsSection('card-readers'); setSettingsCard(undefined); setSettingsOpen(true); }}
