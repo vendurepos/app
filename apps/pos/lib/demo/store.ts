@@ -781,6 +781,18 @@ export class DemoStore {
         if (result.status === 'rejected') break;
       }
     }
+    if (isOrder && result.status !== 'rejected') {
+      // Match the plugin's findVariant in order-create.service.ts (#880).
+      const products = this.products();
+      for (const line of p.lines) {
+        if (!line.variantId) continue;
+        const product = products.find(product => product.variants.some(variant => variant.id === line.variantId));
+        if (!product || product.enabled === false) {
+          result = refuse('unknown_variant', `Variant ${line.variantId} is missing or disabled`);
+          break;
+        }
+      }
+    }
     if (isOrder && result.status === 'applied') {
       this.state.orders.push(p);
       for (const line of p.lines) {
