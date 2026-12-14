@@ -21,7 +21,9 @@ it.each([
 
 it.each([
   [{ editable: true, priceEditable: true }, true, true], [{ editable: true, priceEditable: true }, false, false],
-  [{ editable: true, priceEditable: false }, true, false], [{ editable: false, priceEditable: false }, true, false],
+  // #881: a till whose currency or tax mode differs from the channel's still opens the sheet.
+  [{ editable: true, priceEditable: false }, true, true], [{ editable: true, priceEditable: false }, false, false],
+  [{ editable: false, priceEditable: false }, true, false],
 ] as const)('gates the sheet for access %j and advertisement %s', (access, advertised, allowed) => {
   expect(productEditSheetAllowed(access, advertised)).toBe(allowed);
 });
