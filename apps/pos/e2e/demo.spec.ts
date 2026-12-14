@@ -681,6 +681,31 @@ test("the customer sheet shows the customer's groups read-only, as v2's role row
   await expect(sheet.getByTestId('customer-sheet-groups')).toHaveCount(0);
 });
 
+test("the customer sheet says addresses are edited in Vendure when the store keeps Address custom fields", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.evaluate(() => {
+    const pass = window.fetch;
+    window.fetch = async (input, init) => {
+      if (typeof init?.body === 'string' && init.body.includes('query AddressCustomFields')) {
+        const data = { globalSettings: { serverConfig: { customFieldConfig: { Address: [{ name: 'vatNumber' }] } } } };
+        return new Response(JSON.stringify({ data }), { headers: { 'Content-Type': 'application/json' } });
+      }
+      return pass(input, init);
+    };
+  });
+  await page.getByTestId('customers-open').click();
+  await page.getByTestId('customers-edit-c3').click();
+  const sheet = page.getByTestId('customer-sheet');
+  const notice = sheet.getByTestId('customer-sheet-address-vendure');
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveText('This store keeps extra address fields. Edit addresses in Vendure.');
+  await expect(sheet.locator('[data-testid^="customer-form-addresses"]')).toHaveCount(0);
+});
+
 test('the customer sheet body scrolls on a short screen; Save and Close stay on screen', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/demo');
