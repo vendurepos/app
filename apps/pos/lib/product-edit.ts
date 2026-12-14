@@ -165,3 +165,10 @@ export async function saveStock(context: SyncContext, variantId: string, shown: 
     return 'failed';
   } catch { return 'failed'; }
 }
+
+/** The product the edit sheet is open on. Cleared whenever the sheet's gate is shut, so a session replaced in place (a 401, then signing in again) never reopens the sheet on its own (#883). */
+export function useProductEditSelection<T>(available: boolean): [T | null, (selection: T | null) => void] {
+  const [selection, setSelection] = useState<T | null>(null);
+  useEffect(() => { if (!available) setSelection(null); }, [available]);
+  return [selection, setSelection];
+}
