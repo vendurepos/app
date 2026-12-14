@@ -4489,6 +4489,49 @@ test("Reports › Closures lists every register's closures and opens one to its 
   await expect(panel.getByTestId('sales-room')).toBeVisible();
 });
 
+test("Reports › Closures prints another register's X report from its open row", async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.evaluate((key) => {
+    const state = JSON.parse(localStorage.getItem(key)!);
+    const sessionId = 'demo-front-counter-live';
+    const now = Date.now();
+    state.sessions[sessionId] = { sessionId, registerId: 'demo-front-counter', status: 'open', openedAt: new Date(now - 60 * 60_000).toISOString(),
+      openedBy: 'till-2@demo.vendurepos.com', countedFloatMinor: 5000, deviceName: 'Front counter' };
+    state.movements.push({ movementId: 'demo-front-counter-move-1', sessionId, type: 'paid_in', amountMinor: 1000, reason: 'Float top-up',
+      createdAt: new Date(now - 30 * 60_000).toISOString(), createdBy: 'till-2@demo.vendurepos.com' });
+    localStorage.setItem(key, JSON.stringify(state));
+  }, DEMO_STORAGE_KEY);
+  await page.reload();
+  await expectSignedIn(page);
+  await recordPrints(page);
+  await page.getByTestId('reports-open').click();
+  const panel = page.getByTestId('reports-panel');
+  await panel.getByTestId('reports-tab-closures').click();
+  const row = panel.getByTestId('closures-open-demo-front-counter');
+  // The open row identifies the remote register.
+  await expect(row).toContainText('Front counter');
+  const print = row.getByTestId('closures-open-print-x-demo-front-counter');
+  // The remote register offers printing in its own row.
+  await expect(print).toBeVisible();
+  // The accessible name tells the cashier which register will print.
+  await expect(print).toHaveAccessibleName('Print X-report for Front counter');
+  await print.click();
+  // The print frame is titled as an X report, not a closed register's Z report.
+  await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', 'X report');
+  const lines = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
+  // The printed heading identifies a still-open register.
+  expect(lines).toContain('X report · Register open');
+  // The opening float belongs to Front counter rather than this device.
+  expect(lines).toContain('Opening float €50.00');
+  // The remote session's paid-in amount and reason reach the printed report.
+  expect(lines).toContain('Paid in €10.00 Float top-up');
+  // A successful remote print leaves no notice in Closures.
+  await expect(panel.getByTestId('closures-open-notice')).toHaveCount(0);
+});
+
 test('a demo visitor attaches a customer and sees it on the receipt', async ({ page }) => {
   const consoleErrors: string[] = [];
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
