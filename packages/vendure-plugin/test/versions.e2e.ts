@@ -29,6 +29,7 @@ describe('the order.create versions are the plugin\'s own, not the vendored list
       productEdit: { v: 1 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false,
       permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']),
+      cashierCheck: { v: 1 },
     });
   });
 

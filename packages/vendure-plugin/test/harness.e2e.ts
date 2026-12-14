@@ -92,6 +92,7 @@ describe('plugin harness, custom fields and GET /tally/v1/info', () => {
       productEdit: { v: 1 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false,
       permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']),
+      cashierCheck: { v: 1 },
     });
     expect((await fetch(url)).status).toBe(403);
   });
