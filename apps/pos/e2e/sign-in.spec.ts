@@ -2477,6 +2477,108 @@ test('a till signs in with a device key, sells, and asks for a new key once the 
   expect(cspConsole).toEqual([]);
 });
 
+test('a device-key till sells as a cashier whose own password it checked, and back under the device name', async ({ page }) => {
+  const login = await page.request.post(`${STORE_URL}/admin-api`, {
+    data: {
+      query: 'mutation ($username: String!, $password: String!) { login(username: $username, password: $password) { __typename } }',
+      variables: { username: USERNAME, password: PASSWORD },
+    },
+  });
+  expect(login.ok()).toBe(true);
+  const token = login.headers()['vendure-auth-token'];
+  expect(token).toBeTruthy();
+  const admin = async (query: string, variables: Record<string, unknown> = {}) => {
+    const response = await page.request.post(`${STORE_URL}/admin-api`, {
+      // Vendure's API keys are channel-aware, so create the key in the till's channel.
+      headers: { Authorization: `Bearer ${token}`, 'vendure-token': CHANNEL_TOKEN }, data: { query, variables },
+    });
+    expect(response.ok()).toBe(true);
+    const result = await response.json();
+    expect(result.errors).toBeUndefined();
+    return result.data;
+  };
+  const { tallyEnsurePosTillRole: role } = await admin('mutation { tallyEnsurePosTillRole { id } }');
+  const suffix = Date.now();
+  const name = `E2E till ${suffix}`;
+  const createKey = 'mutation ($roleIds: [ID!]!, $name: String!) { createApiKey(input: { roleIds: $roleIds, translations: [{ languageCode: en, name: $name }] }) { apiKey entityId } }';
+  const { createApiKey: key } = await admin(createKey, { roleIds: [role.id], name });
+  const { activeChannel } = await admin('query { activeChannel { id } }');
+  const { createRole: cashierRole } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: { code: `e2e-cashier-${suffix}`, description: 'E2E checked cashier', channelIds: [activeChannel.id],
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer', 'ReadOrder'] },
+  });
+  const email = `cashier-${suffix}@e2e.example`;
+  const rightPassword = `checked-cashier-${suffix}`, wrongPassword = `refused-cashier-${suffix}`;
+  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
+    input: { firstName: 'Dee', lastName: 'Cashier', emailAddress: email, password: rightPassword, roleIds: [cashierRole.id] },
+  });
+  const requests: { body: string; url: string }[] = [];
+  page.on('request', request => requests.push({ body: request.postData() ?? '', url: request.url() }));
+
+  await page.goto('/');
+  await page.getByTestId('sign-in-kind-api-key').click();
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-api_key').fill(key.apiKey);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-barcode_field').fill('barcode');
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  const cashier = page.getByTestId('register-bar-cashier');
+  await cashier.click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  const username = page.getByTestId('cashier-check-username'), password = page.getByTestId('cashier-check-password');
+  await expect(username).toBeVisible();
+  await username.fill(email);
+  await password.fill(wrongPassword);
+  await page.getByTestId('cashier-check-submit').click();
+  await expect(page.getByTestId('cashier-check-error')).toHaveText("The username or password is wrong, or this account can't use this till.");
+  await expect(password).toHaveValue('');
+  await password.fill(rightPassword);
+  await page.getByTestId('cashier-check-submit').click();
+  await expect(username).toHaveCount(0);
+  await expect(cashier).toContainText('Dee Cashier');
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  const sent = page.waitForResponse((response) => response.request().method() === 'POST'
+    && response.url().endsWith('/tally/v1/commands') && (response.request().postData() ?? '').includes('order.create'));
+  await checkout(page);
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  const response = await sent;
+  expect(response.status()).toBe(200);
+  const command = response.request().postDataJSON().commands.find(({ type }: { type: string }) => type === 'order.create');
+  expect(command.payload.cashierRef).toBe(email.toLowerCase());
+  const result = (await response.json()).results.find(({ id }: { id: string }) => id === command.id);
+  expect(result.status).toBe('applied');
+  const headers = await response.request().allHeaders();
+  expect(headers['vendure-api-key']).toBe(key.apiKey);
+  expect(headers).not.toHaveProperty('authorization');
+  const bodies = requests.map(request => request.body);
+  expect(bodies.filter(b => b.includes(rightPassword))).toHaveLength(1);
+  expect(requests.find(request => request.body.includes(rightPassword))!.url.endsWith('/tally/v1/cashier-checks')).toBe(true);
+  const storage = await page.evaluate(() => JSON.stringify(localStorage));
+  expect(storage).not.toContain(rightPassword);
+  expect(storage).not.toContain(wrongPassword);
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).toContain(email.toLowerCase());
+
+  await page.reload();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await expect(cashier).toContainText('Dee Cashier');
+  await cashier.click();
+  await page.getByTestId('stop-cashier').click();
+  await expect(cashier).toContainText(name);
+  await expect(cashier).not.toContainText('Dee Cashier');
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).toBeNull();
+  await cashier.click();
+  await expect(page.getByTestId('hand-to-0')).toContainText('Dee Cashier');
+});
+
 test('a split sale, part cash and part card, is applied by the plugin with both payments', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('sign-in-url').fill(STORE_URL);

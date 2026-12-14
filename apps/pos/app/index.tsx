@@ -42,8 +42,12 @@ import { withDemoSaleEvent } from '../lib/demo/analytics';
 import { DEMO_STORE_ORIGIN } from '../lib/demo/fetch';
 import { DEMO_MODE } from '../lib/demo/mode';
 import { HandOverConfirm } from '../lib/hand-over';
-import { savedCashiers } from '../lib/saved-cashiers';
-import { handToRows, parkedByAnother, switchCashier, type HandToRow } from '../lib/switch-cashier';
+import { checkCashier, type CashierCheckFailure } from '../lib/cashier-check';
+import { CashierCheckSheet } from '../lib/cashier-check-sheet';
+import { clearDeviceCashier, loadDeviceCashier, saveDeviceCashier } from '../lib/device-cashier';
+import { recordCheckedCashier, savedCashiers } from '../lib/saved-cashiers';
+import { handToRows, parkedByAnother, parkForSwitch, switchCashier, type HandToRow } from '../lib/switch-cashier';
+import { useCashierCheckAdvertised } from '../lib/use-cashier-check';
 import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef } from '../lib/live-sale';
 import { subscribeLogEntries, unreadErrorCount } from '../lib/log-buffer';
 import { logout } from '../lib/logout';
@@ -252,8 +256,13 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const [syncBesideReceipt, setSyncBesideReceipt] = useState(false);
   useEffect(() => { if (!receiptShown) setSyncBesideReceipt(false); else if (syncShown) setSyncBesideReceipt(true); }, [receiptShown, syncShown]);
   const passwordTill = session.kind !== 'api-key';
-  // A password till uses the signed-in cashier; a device-key till still uses its device identity.
-  const identity = tillIdentity(session);
+  const [deviceCashier, setDeviceCashier] = useState(() => loadDeviceCashier(session));
+  // A device-key till uses its checked cashier's identifier, or the device name when none is chosen.
+  const identity = tillIdentity(session, deviceCashier);
+  const shownName = deviceCashier ? (deviceCashier.name || deviceCashier.identifier) : identity;
+  const cashierCheck = useCashierCheckAdvertised(session);
+  const deviceSwitching = !passwordTill && cashierCheck;
+  const [checkOpen, setCheckOpen] = useState(false);
   const actor = useMemo(() => ({ id: identity, name: identity }), [identity]);
   const readSettingsCapabilities = saleSettings.status === 'ready' ? saleSettings.capabilities : undefined;
   const taxContext = useMemo(() => saleSettings.status === 'ready' ? createTaxContext(taxProviderProps(saleSettings.settings)) : null, [saleSettings]);
@@ -339,6 +348,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   };
 
   async function handleSignOut() {
+    clearDeviceCashier();
     setPending(true);
     const result = await removeCatalogueDatabaseWithin();
     await logout(session);
@@ -363,6 +373,35 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     } finally {
       switching.current = false;
     }
+  }
+
+  // ADR 0014 §2: a device-key till sells as a cashier whose own password the store checked; the key keeps every request.
+  async function checkAndSwitch(username: string, password: string): Promise<CashierCheckFailure | null> {
+    const result = await checkCashier(sessionContext(session), username, password);
+    if (!result.ok) return result.code;
+    if (switching.current) return null;
+    switching.current = true;
+    try {
+      const refusal = await parkForSwitch(liveSale.current);
+      if (refusal !== null) { setCheckOpen(false); setHandOverTarget(null); setHandToError(refusal); setCashierOpen(true); return null; }
+      const now = new Date();
+      setDeviceCashier(saveDeviceCashier(session, result.cashier, now));
+      recordCheckedCashier({ url: session.url, channelToken: session.channelToken }, result.cashier.identifier, result.cashier.name, now);
+      setCheckOpen(false); setHandOverTarget(null);
+      return null;
+    } finally { switching.current = false; }
+  }
+
+  async function stopCashier(): Promise<void> {
+    if (switching.current) return;
+    switching.current = true;
+    try {
+      const refusal = await parkForSwitch(liveSale.current);
+      if (refusal !== null) { setHandToError(refusal); return; }
+      clearDeviceCashier();
+      setDeviceCashier(null);
+      setCashierOpen(false);
+    } finally { switching.current = false; }
   }
 
   const signOutLocked = signOutLockReason({ saving, savesInFlight: outbox.savesInFlight, closing: register.closing, holdsPayment: heldPayment }, t);
@@ -396,7 +435,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       <RegisterBar register={register} registerId={boundRegisterId} multiRegister={place.multiRegister} registerName={place.registerName} storeName="VendurePOS"
         // The till's online signal (as lib/sale-customer.tsx): the browser's, read at render.
         online={typeof navigator === 'undefined' || navigator.onLine !== false}
-        onOpenPanel={() => setRegisterOpen(true)} cashier={{ name: identity, onPress: () => setCashierOpen(true) }}
+        onOpenPanel={() => setRegisterOpen(true)} cashier={{ name: shownName, onPress: () => setCashierOpen(true) }}
         className="[&_[data-testid=register-bar-open-panel]]:hidden"
         syncStatus={<>
           {framePhone ? null : <Text testID="signed-in-store" numberOfLines={1} className="min-w-0 max-w-[45%] shrink text-xs text-muted-foreground">
@@ -437,13 +476,14 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       navFooter={<Text testID="nav-version" className="text-xs text-muted-foreground">{`v${APP_VERSION}`}</Text>}>
     <VStack className="flex-1 bg-background">
       <Stack.Screen options={{ headerShown: false }} />
-      <CashierSheet open={cashierOpen} onOpenChange={(next) => { setCashierOpen(next); if (!next) setHandToError(''); }} name={identity} store={store} registerName={registerName} locked={signOutLocked}
-        handTo={passwordTill && sessionStatus === 'open' ? {
-          rows: handToRows(savedHere, session.email, allParked),
+      <CashierSheet open={cashierOpen} onOpenChange={(next) => { setCashierOpen(next); if (!next) setHandToError(''); }} name={shownName} store={store} registerName={registerName} locked={signOutLocked}
+        onStopCashier={!passwordTill && deviceCashier !== null ? stopCashier : undefined}
+        handTo={(passwordTill && sessionStatus === 'open') || deviceSwitching ? {
+          rows: handToRows(savedHere, passwordTill ? session.email : identity, allParked),
           // The till's online signal (as the register bar's): the browser's, read at render. No switching offline (ADR 0014 §8).
           offline: typeof navigator !== 'undefined' && navigator.onLine === false,
-          onHandTo: (row) => { setHandToError(''); setHandOverTarget(row); setCashierOpen(false); setHandOverOpen(true); },
-          onAnotherAccount: () => { setHandToError(''); setHandOverTarget(null); setCashierOpen(false); setHandOverOpen(true); },
+          onHandTo: (row) => { setHandToError(''); setHandOverTarget(row); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
+          onAnotherAccount: () => { setHandToError(''); setHandOverTarget(null); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
           error: handToError || undefined,
         } : undefined}
         onHandOver={sessionStatus === 'open' ? () => { setCashierOpen(false); setHandOverOpen(true); } : undefined}
@@ -458,9 +498,11 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {handOverOpen && sessionStatus === 'open' ? (
         <HandOverConfirm register={register} outbox={summarizeOutboxHealth(outbox.state, registerOutbox.state)} {...saleHolds}
           store={store} registerName={registerName} currency={currency} timezone={TIMEZONE} cashier={identity} disabled={pending || !!signOutLocked}
-          targetName={passwordTill ? handOverTarget?.name : undefined}
-          onCancel={() => { setHandOverOpen(false); setHandOverTarget(null); }} onSignOut={passwordTill ? switchToNext : handleSignOut} />
+          targetName={passwordTill || deviceSwitching ? handOverTarget?.name : undefined}
+          onCancel={() => { setHandOverOpen(false); setHandOverTarget(null); }} onSignOut={passwordTill ? switchToNext : deviceSwitching ? () => { setHandOverOpen(false); setCheckOpen(true); } : handleSignOut} />
       ) : null}
+      <CashierCheckSheet open={checkOpen} username={handOverTarget?.email ?? ''} name={handOverTarget?.name ?? null}
+        onCancel={() => { setCheckOpen(false); setHandOverTarget(null); }} check={checkAndSwitch} />
       <SupportSheet open={supportOpen} onOpenChange={setSupportOpen} version={APP_VERSION} />
       <NotificationsSheet open={notificationsOpen} onOpenChange={setNotificationsOpen} notices={notices} />
       {/* Shown only while there is something to report: like the WCPOS v2 till, an up-to-date till has no sync line. */}
@@ -505,7 +547,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}
             refunds={refunds} onMarkHandled={(id) => outbox.markAttentionHandled(id)}
             onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
-            session={session} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
+            session={session} cashierRef={identity} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             capabilities={readSettingsCapabilities} onRefunded={reload} />}
             receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} onBack={back}
               capabilities={readSettingsCapabilities} context={sessionContext(session)} paymentMethods={tenderMethods} />} /> : null}
@@ -559,7 +601,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           {saleSettings.status === 'ready' ? (
             <CurrencyProvider currencyCode={saleSettings.settings.currency}>
               <TaxProvider {...taxProviderProps(saleSettings.settings)}>
-                <Sale session={session} capabilities={saleSettings.capabilities} catalogue={catalogue}
+                <Sale session={session} identity={identity} parkedByCashier={passwordTill || deviceSwitching || deviceCashier !== null} capabilities={saleSettings.capabilities} catalogue={catalogue}
                   tenderMethods={tenderMethods}
                   collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
@@ -648,12 +690,13 @@ function outboxNotice({ authRequired, refused }: OutboxState, t: AppT): string |
 }
 
 function Sale({
-  countRegisterName,
+  countRegisterName, identity, parkedByCashier,
   session, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
   onSettingsCard, onCardReaderSettings, tenderMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
 }: {
   session: Session; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
+  identity: string; parkedByCashier: boolean;
   /** The store's tender methods, shared with the Card readers section. */
   tenderMethods: PaymentMethodDescriptor[] | undefined;
   /** Opens Settings at Card readers from the tender's reader line. */
@@ -703,7 +746,6 @@ function Sale({
   const traitContext = useTraitContext();
   const productColumns = useMemo(() => posProductColumns(facetPills.traits, traitContext, tableColumns), [facetPills.traits, traitContext, tableColumns]);
   const approvalSheet = useApprovalSheet({ session, register, capabilities });
-  const identity = tillIdentity(session);
   const receiptContext = useMemo(() => sessionContext(session), [session]);
   const [tenderDrawer, setTenderDrawer] = useState<string | null>(null);
   // The sale's register: the drawer its tender pinned (pay-gate), else the bound one (Front desk, 2026-11-20).
@@ -734,9 +776,9 @@ function Sale({
     const subscription = parkedOrderSummaries$(drafts).subscribe(setParked);
     return () => subscription.unsubscribe();
   }, [drafts]);
-  // ADR 0014 §5: on a password till, this cashier's parked sales and the unstamped ones; another cashier's wait for them.
-  // A device-key till shows them all, as before M7, until its cashier layer (slice d).
-  const mine = useMemo(() => session.kind === 'api-key' ? parked : parkedFor(parked, identity), [parked, identity, session.kind]);
+  // ADR 0014 §5: show the current cashier's parked sales and unstamped ones (the device name's and unstamped ones when no cashier is chosen).
+  // A device-key till without the cashier layer shows all parked sales, as before M7.
+  const mine = useMemo(() => parkedByCashier ? parkedFor(parked, identity) : parked, [parked, identity, parkedByCashier]);
   const paidMinor = capturedMinor(sale.order.payments);
   useEffect(() => onHolds({ parkedSales: mine.length, paidMinor }), [mine.length, paidMinor, onHolds]);
   // A refused switch (partly paid, payment in motion, tender) says why under the strip, like ParkedSales' resume.
@@ -1018,7 +1060,7 @@ function Sale({
           </View>
         )) : stage.kind === 'receipt' ? (
           <ScrollView>
-            <SaleReceipt sale={sale} paymentMethods={tenderMethods} store={storeLabel(session)} cashier={identity} till={session.kind === 'api-key'} registerId={saleRegisterId}
+            <SaleReceipt sale={sale} paymentMethods={tenderMethods} store={storeLabel(session)} cashier={identity} till={session.kind === 'api-key' && identity === tillIdentity(session)} registerId={saleRegisterId}
               onConfirmed={setConfirmedReceipt} onPrintFailedAfterClose={onPrintFailedAfterClose} orders={outbox.orders} capabilities={capabilities} context={receiptContext} />
           </ScrollView>
         ) : register.session?.status === 'conflict' ? cart(
