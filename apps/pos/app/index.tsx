@@ -266,6 +266,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const chosenCashier = deviceCashierFor === deviceCashierPlace(session) ? deviceCashier : loadDeviceCashier(session);
   // M7 d3: the chosen cashier's permissions narrow what the screens show; screen only, the store enforces the key's own (ADR 0014 §4).
   const cashierPermissions = !passwordTill && chosenCashier ? chosenCashier.permissions : null;
+  // d3: a Customers panel open when a cashier without ReadCustomer takes over closes with its door (screen only).
+  if (customersOpen && !cashierHolds(cashierPermissions, 'ReadCustomer')) setCustomersOpen(false);
   // A device-key till uses its checked cashier's identifier, or the device name when none is chosen.
   const identity = tillIdentity(session, chosenCashier);
   const shownName = chosenCashier ? (chosenCashier.name || chosenCashier.identifier) : identity;

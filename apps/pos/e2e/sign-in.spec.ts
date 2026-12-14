@@ -2777,6 +2777,12 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await cashier.click();
   await expect(page.getByTestId('hand-to')).toBeVisible();
   await expect(page.getByTestId('customers-open')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('hand-to')).toHaveCount(0);
+  await page.getByTestId('customers-open').click();
+  await expect(page.getByTestId('customers-panel')).toBeVisible();
+  await cashier.click();
+  await expect(page.getByTestId('hand-to')).toBeVisible();
   await page.getByTestId('hand-over').click();
   await page.getByTestId('switch-confirm-confirm').click();
   await page.getByTestId('cashier-check-username').fill(email);
@@ -2785,6 +2791,7 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await expect(page.getByTestId('cashier-check-username')).toHaveCount(0);
   await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
   await expect(page.getByTestId('customers-open')).toHaveCount(0);
+  await expect(page.getByTestId('customers-panel')).toHaveCount(0);
 });
 
 test('a split sale, part cash and part card, is applied by the plugin with both payments', async ({ page }) => {
