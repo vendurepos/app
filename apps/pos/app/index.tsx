@@ -753,7 +753,7 @@ function Sale({
     if (openSaleId === null) return;
     onOpenSale();
     if (parkedByAnother(parked, mine, openSaleId)) {
-      setOpenSaleError(t('vendurepos.reopen.parked_by_another'));
+      setOpenSaleError(t('vendurepos.till_screen.parked_by_another'));
       return;
     }
     void sale.switchSale(openSaleId).then(refusal => {
