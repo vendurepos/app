@@ -97,9 +97,9 @@ export function useProductEditAdvertised(session: Session): boolean {
   }, [session]);
   return advertised;
 }
-/** The sheet shows the store's price beside the till's currency symbol, so it needs the same access as the inline price edit. */
+/** The sheet edits the store's own price in its currency and tax basis (TallyUI products-screen-edit-cells.tsx: parsePrice(price.currency), basisHint), so it needs catalogue edit access, not till-matching priceEditable (#881). */
 export function productEditSheetAllowed(access: CatalogueAccess, advertised: boolean): boolean {
-  return access.priceEditable && advertised;
+  return access.editable && advertised;
 }
 /** VendurePOS builds no Cashier elsewhere; this one only opens TallyUI's product edit, which asks can(cashier, 'editProducts'). */
 export function productEditCashier(session: Session, allowed: boolean): Cashier | null {
