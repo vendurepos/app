@@ -2578,6 +2578,62 @@ test('a device-key till sells as a cashier whose own password it checked, and ba
   await expect(page.getByTestId('hand-to-0')).toContainText('Dee Cashier');
 });
 
+test('a device-key till whose store does not check cashier passwords keeps Hand over as sign-out, with no cashier list', async ({ page }) => {
+  let fulfilledInfoRequests = 0;
+  await page.route('**/tally/v1/info', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    delete body.cashierCheck;
+    await route.fulfill({ response, json: body });
+    fulfilledInfoRequests++;
+  });
+
+  const login = await page.request.post(`${STORE_URL}/admin-api`, {
+    data: {
+      query: 'mutation ($username: String!, $password: String!) { login(username: $username, password: $password) { __typename } }',
+      variables: { username: USERNAME, password: PASSWORD },
+    },
+  });
+  expect(login.ok()).toBe(true);
+  const token = login.headers()['vendure-auth-token'];
+  expect(token).toBeTruthy();
+  const admin = async (query: string, variables: Record<string, unknown> = {}) => {
+    const response = await page.request.post(`${STORE_URL}/admin-api`, {
+      headers: { Authorization: `Bearer ${token}`, 'vendure-token': CHANNEL_TOKEN }, data: { query, variables },
+    });
+    expect(response.ok()).toBe(true);
+    const result = await response.json();
+    expect(result.errors).toBeUndefined();
+    return result.data;
+  };
+  const { tallyEnsurePosTillRole: role } = await admin('mutation { tallyEnsurePosTillRole { id } }');
+  const suffix = Date.now();
+  const name = `E2E till ${suffix}`;
+  const createKey = 'mutation ($roleIds: [ID!]!, $name: String!) { createApiKey(input: { roleIds: $roleIds, translations: [{ languageCode: en, name: $name }] }) { apiKey entityId } }';
+  const { createApiKey: key } = await admin(createKey, { roleIds: [role.id], name });
+
+  await page.goto('/');
+  await page.getByTestId('sign-in-kind-api-key').click();
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-api_key').fill(key.apiKey);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-barcode_field').fill('barcode');
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await expect.poll(() => fulfilledInfoRequests).toBeGreaterThan(0);
+
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('hand-to')).toHaveCount(0);
+  await expect(page.getByTestId('stop-cashier')).toHaveCount(0);
+  await expect(page.getByTestId('hand-over')).toBeVisible();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(page.getByTestId('cashier-check-username')).toHaveCount(0);
+  await expect(page.getByTestId('sign-in-url')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).toBeNull();
+});
+
 test('a split sale, part cash and part card, is applied by the plugin with both payments', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('sign-in-url').fill(STORE_URL);
