@@ -7,6 +7,18 @@ export function standardReceiptHtml(receipt: ReceiptData, locale: string): strin
   return renderLogiclessTemplate(DEFAULT_RECEIPT_HTML_TEMPLATE, receiptTemplateData(receipt, { formatDate: (iso) => receiptDate(iso, locale) }));
 }
 
+/** CHECKLIST 9.5(1): print the unpaid bill from 2.11b on the Standard template. */
+export function standardBillHtml(receipt: ReceiptData, locale: string, bill: { title: string; lineDiscountLabel(lineIndex: number, discountIndex: number): string }): string {
+  const data = receiptTemplateData(receipt, { formatDate: (iso) => receiptDate(iso, locale) });
+  const billData = {
+    ...data, document: { ...data.document, title: bill.title }, order: { ...data.order, number: '' }, payments: [], change: '',
+    lines: data.lines.map((line, i) => ({ ...line, discounts: line.discounts.map((discount, j) => ({ ...discount, label: bill.lineDiscountLabel(i, j) })) })),
+  };
+  delete billData.paidBack;
+  delete billData.refundDue;
+  return renderLogiclessTemplate(DEFAULT_RECEIPT_HTML_TEMPLATE, billData);
+}
+
 /** The live receipt's Order row (ReceiptConfig.orderNumber): the store's order code once known (a blank or whitespace-only code counts as unknown,
  *  since TallyUI trims it to empty and prints the full local id), else the screen's short reference, never the full local id. */
 export function liveReceiptOrderNumber(code: string | null, posOrder: { id: string; serverRefs?: { displayId?: string } }): string {
@@ -25,5 +37,13 @@ export async function printStandardReceipt(receipt: ReceiptData, locale: string,
   } catch {
     // A dialog print had no failure line before (window.print() never told), so a refused frame print is dropped too,
     // and so is a throw from creating the transport, the render or the print: the caller is the receipt's auto-print effect.
+  }
+}
+
+export async function printStandardBill(receipt: ReceiptData, locale: string, bill: Parameters<typeof standardBillHtml>[2], transport?: PrintTransport): Promise<void> {
+  try {
+    await (transport ?? createSystemPrintTransport()).print({ id: mintUuid(), kind: 'receipt', html: standardBillHtml(receipt, locale, bill) });
+  } catch {
+    // Drop print failures as in printStandardReceipt.
   }
 }

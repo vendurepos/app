@@ -11,7 +11,7 @@ import { cartShowsPrice } from './cart-price-column';
 import { cartTotals } from './cart-totals';
 import { OrderDetailsSheet } from './order-details-sheet';
 import { goneLineText } from './reopen-refused';
-import { SaleBill } from './sale-receipt';
+import { useSaleBillPrint } from './sale-receipt';
 import { useAppT } from './use-app-t';
 import { MIN_ORDER_CREATE_CHARGES, MIN_ORDER_CREATE_NOTE } from './use-sale-settings';
 import { loadQuickDiscounts } from './quick-discounts-setting';
@@ -69,6 +69,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
   const t = useAppT();
   const format = useCurrencyFormatter();
   const { order } = sale;
+  const printBill = useSaleBillPrint(sale.order, store);
   // No hint while a gate replaces Checkout: it would point at a button that is not there.
   const discard = locked || payGate ? null : sale.discardPayBack();
   const amount = (minor: number) => ({ amount: minor, currency: order.currency });
@@ -272,7 +273,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
           setTaxExemptReasonRefused(ok === false);
         },
       } : undefined}
-      bill={store ? <SaleBill order={sale.order} store={store} /> : undefined}
+      onPrint={printBill}
       note={order.note} onNote={noteOffered ? (note) => sale.setNote(note) : undefined} />
     </View>
   );

@@ -6,7 +6,7 @@ import {
   type PrintJob, type PrintTransport, type ReceiptData,
 } from '@tallyui/pos';
 import { receiptDate } from './receipt-date';
-import { liveReceiptCashierKind, liveReceiptOrderNumber, printStandardReceipt, standardReceiptHtml } from './standard-receipt';
+import { liveReceiptCashierKind, liveReceiptOrderNumber, printStandardBill, printStandardReceipt, standardBillHtml, standardReceiptHtml } from './standard-receipt';
 
 const LOCALE = 'en-GB';
 
@@ -169,4 +169,37 @@ it('G5: on a till session the Standard paper labels the cashier row "Till" with 
   const staff = rows(standardReceiptHtml(buildReceiptData(order, { storeName: 'S', cashier: 'sam@shop.test', cashierKind: liveReceiptCashierKind(false) }, { payments: [] }), LOCALE));
   expect(staff).toContainEqual(['Cashier', 'sam@shop.test']);
   expect(staff.some(([label]) => label === 'Till')).toBe(false);
+});
+
+const bill = { title: 'Bill — not paid', lineDiscountLabel: () => 'x' };
+
+it('a bill prints the bill title and no Order, payment or change rows (9.5(1))', () => {
+  const html = standardBillHtml(receipt, LOCALE, bill);
+  expect(html).toContain('>Bill — not paid</h2>');
+  for (const text of ['>Receipt</h2>', 'DEMO-1', '>Order<', '>Cash<', '>Change<']) expect(html).not.toContain(text);
+  expect(html).toContain('Tally Fixture Mug');
+  expect(html).toMatch(/<td>Total<\/td><td[^>]*>€9\.52<\/td>/);
+});
+
+it('a bill labels each line discount with the host label (#907)', () => {
+  const discounted = { ...receipt, lineItems: [{ ...receipt.lineItems[0], displayDiscounts: [{ label: 'percentage discount', amountMinor: 80 }] }] };
+  const html = standardBillHtml(discounted, LOCALE, { ...bill, lineDiscountLabel: (i, j) => `L${i}D${j}` });
+  expect(html).toContain('L0D0');
+  expect(html).not.toContain('percentage discount');
+});
+
+it('a bill prints no paid-back or refund-due rows', () => {
+  const html = standardBillHtml({ ...receipt, paidBack: [{ kind: 'cash_returned', method: 'cash', amountMinor: 100 }], refundDueMinor: 50 }, LOCALE, bill);
+  expect(html).not.toContain('Cash returned');
+  expect(html).not.toContain('Refund due');
+});
+
+it('printStandardBill prints the bill html through the transport and never rejects', async () => {
+  const transport = recordingTransport();
+  await printStandardBill(receipt, LOCALE, bill, transport);
+  expect(transport.jobs).toHaveLength(1);
+  expect(transport.jobs[0].kind).toBe('receipt');
+  expect(transport.jobs[0].html).toBe(standardBillHtml(receipt, LOCALE, bill));
+  const refusing: PrintTransport = { name: 'refusing', print: () => Promise.reject(new PrintError('unavailable', 'No document to print from')) };
+  await expect(printStandardBill(receipt, LOCALE, bill, refusing)).resolves.toBeUndefined();
 });

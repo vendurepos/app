@@ -6,10 +6,9 @@ import { MoneyRow, TaxRows } from './sale-cart';
 import { useAppT } from './use-app-t';
 
 /** A receipt's layout, shared by the live sale's receipt and a stored order's reprint; every testid is built from testID. */
-export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscountLabel, actions, bill }: {
+export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscountLabel, actions }: {
   receipt: ReceiptData; testID: string; orderLine?: string; customer?: string;
   lineDiscountLabel(lineIndex: number, discountIndex: number): string; actions?: ReactNode;
-  /** An unpaid bill (CHECKLIST 2.11b): titled as a bill, with no order number, payments or change. */ bill?: boolean;
 }): JSX.Element {
   const t = useAppT();
   const format = useCurrencyFormatter();
@@ -21,7 +20,7 @@ export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscount
   return (
     <VStack testID={testID} space="none" className="gap-1.5 p-3">
       <Text className="font-semibold">{receipt.header.storeName}</Text>
-      {bill ? <Text testID={`${testID}-title`} className="font-semibold">{t('vendurepos.receipt.bill_title')}</Text> : <Text testID={`${testID}-order`} className="text-xs text-muted-foreground">{orderLine}</Text>}
+      <Text testID={`${testID}-order`} className="text-xs text-muted-foreground">{orderLine}</Text>
       {customer ? <Text testID={`${testID}-customer`} className="text-xs text-muted-foreground">{t('vendurepos.receipt.customer', { name: customer })}</Text> : null}
       {receipt.lineItems.map((line, index) => (
         <VStack key={index} space="none" className="border-b border-border py-1">
@@ -53,7 +52,6 @@ export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscount
         amount: money(tax.amountMinor),
       }))} />}
       <MoneyRow label={t('vendurepos.receipt.total')} amount={money(totals.totalMinor)} testID={`${testID}-total`} strong />
-      {!bill && <>
       {receipt.payments.map((payment, index) => (
         <MoneyRow key={index} label={payment.method === 'cash' ? t('vendurepos.receipt.cash_tendered') : t('vendurepos.receipt.card')} amount={money(payment.amountMinor)}
           testID={`${testID}-payment-${payment.method}`} />
@@ -63,7 +61,6 @@ export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscount
         <MoneyRow key={index} label={entry.kind === 'cash_returned' ? t('vendurepos.receipt.cash_returned') : entry.methodTitle !== undefined ? t('vendurepos.receipt.refund_owed', { method: entry.methodTitle }) : t('vendurepos.receipt.refund_owed_unknown')}
           amount={money(entry.amountMinor)} testID={`${testID}-paid-back-${index}`} />
       ))}
-      </>}
       {actions && (
       <HStack dataSet={{ print: 'hide' }} space="sm" className="mt-2">
         {actions}
