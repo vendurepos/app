@@ -2919,7 +2919,8 @@ test('while the store has not answered whether it checks cashiers, a device-key 
   await page.getByTestId('register-bar-cashier').click();
   await page.getByTestId('stop-cashier').click();
   await expect(page.getByTestId('register-bar-cashier')).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
-  await page.route('**/tally/v1/info', () => {});
+  // An aborted probe stays unknown (cashierCheck null); a held one is released by unroute and answers (#975 review).
+  await page.route('**/tally/v1/info', route => route.abort());
   await page.reload();
   await expect(page.getByTestId('sale-settings-retrying')).toBeVisible();
   await page.unroute('**/tally/v1/info');
