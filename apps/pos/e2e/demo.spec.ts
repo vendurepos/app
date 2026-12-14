@@ -5760,6 +5760,13 @@ test('a demo cashier splits a sale between cash and card', async ({ page }) => {
   await expect(receipt.getByTestId('receipt-payment-cash')).toHaveText('€5.00');
   await expect(receipt.getByTestId('receipt-payment-external')).toBeVisible();
   await expect(receipt.getByTestId('receipt-change')).toHaveText('€0.00');
+  // A row's testID sits on its amount, so read its label through the parent (#857).
+  const subtotal = await receipt.getByTestId('receipt-subtotal').textContent();
+  await expect(receipt.getByTestId('receipt-subtotal').locator('..')).toHaveText('Subtotal' + subtotal);
+  await expect(receipt.getByTestId('receipt-total').locator('..')).toHaveText('Total€9.52');
+  await expect(receipt.getByTestId('receipt-payment-cash').locator('..')).toHaveText('Cash tendered€5.00');
+  await expect(receipt.getByTestId('receipt-payment-external').locator('..')).toHaveText('Card€4.52');
+  await expect(receipt.getByTestId('receipt-change').locator('..')).toHaveText('Change€0.00');
 });
 
 test("the register's drawer counts a payment while its sale is still open, once", async ({ page }) => {
