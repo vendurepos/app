@@ -9,6 +9,7 @@ import { DEMO_CUSTOMER_NOTE, DEMO_FRONT_COUNTER, DEMO_INFO_NO_METHODS_KEY, DEMO_
 import { APP_EN } from '../lib/app-strings';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
+import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
 import { expectClosureCash, openAllProducts, openRegister } from './register';
 import { wedgeScan } from './wedge';
@@ -59,8 +60,13 @@ const SEEDED_ORDERS = [/DEMO-000003.*€17\.84/, /DEMO-000002.*€23\.52/, /DEMO
 
 // On demo.vendurepos.com (pnpm e2e:hosted) the demo records events at PostHog: answer them here, so no test run
 // ever counts as a visitor.
-test.beforeEach(async ({ context }) => {
+test.beforeEach(async ({ context, page }) => {
   await context.route(DEMO_CAPTURE_URL, (route) => route.fulfill({ status: 200, body: '' }));
+  await installPressLog(page);
+});
+
+test.afterEach(async ({ page }, testInfo) => {
+  await reportPressLog(page, testInfo);
 });
 
 type DemoState = {
