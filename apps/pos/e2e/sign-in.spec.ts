@@ -2,6 +2,7 @@ import { devices, expect, test, type Page, type Route } from '@playwright/test';
 import { APP_EN } from '../lib/app-strings';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
+import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
 import { expectClosureCash, openAllProducts, openRegister } from './register';
 import { wedgeScan } from './wedge';
@@ -27,10 +28,12 @@ test.beforeEach(async ({ page }) => {
       window.cspViolations.push(`${event.effectiveDirective} blocked ${event.blockedURI}`);
     });
   });
+  await installPressLog(page);
 });
 
 // The till polls /tally/v1/info; a route handler still fetching when the test ends fails the next test.
-test.afterEach(async ({ page }) => {
+test.afterEach(async ({ page }, testInfo) => {
+  await reportPressLog(page, testInfo);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
