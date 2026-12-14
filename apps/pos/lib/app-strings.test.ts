@@ -78,7 +78,7 @@ const SOURCES = {
   'vendurepos.order_notes.': './order-notes.ts',
   'vendurepos.tender.': './tender-label.ts',
   'vendurepos.cart_totals.': './cart-totals.ts',
-  'vendurepos.receipt.': './receipt-view.tsx',
+  'vendurepos.receipt.': ['./receipt-view.tsx', './sale-receipt.tsx'],
   'vendurepos.sale_address.': './sale-address.ts',
   'vendurepos.sales_summary.': './sales-summary-lines.ts',
   'vendurepos.store_sales.': './store-sales.ts',
