@@ -2478,6 +2478,16 @@ test('a till signs in with a device key, sells, and asks for a new key once the 
 });
 
 test('a device-key till sells as a cashier whose own password it checked, and back under the device name', async ({ page }) => {
+  const customersAdd = async (shown: boolean) => {
+    const access = page.waitForRequest(request => request.url().endsWith('/tally/v1/info'));
+    await page.getByTestId('customers-open').click();
+    await expect(page.getByTestId('customers-panel')).toBeVisible();
+    await (await access).response();
+    await expect(page.getByTestId('customers-search')).toBeVisible();
+    await expect(page.getByTestId('customers-add')).toHaveCount(shown ? 1 : 0);
+    await page.getByTestId('customers-open').click();
+    await expect(page.getByTestId('customers-panel')).toHaveCount(0);
+  };
   const login = await page.request.post(`${STORE_URL}/admin-api`, {
     data: {
       query: 'mutation ($username: String!, $password: String!) { login(username: $username, password: $password) { __typename } }',
@@ -2524,6 +2534,7 @@ test('a device-key till sells as a cashier whose own password it checked, and ba
   await page.getByTestId('sign-in-submit').click();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   await openRegister(page);
+  await customersAdd(true);
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
   const cashier = page.getByTestId('register-bar-cashier');
   await cashier.click();
@@ -2540,6 +2551,7 @@ test('a device-key till sells as a cashier whose own password it checked, and ba
   await page.getByTestId('cashier-check-submit').click();
   await expect(username).toHaveCount(0);
   await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  await customersAdd(false);
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
 
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
@@ -2574,6 +2586,7 @@ test('a device-key till sells as a cashier whose own password it checked, and ba
   await expect(cashier).toHaveAttribute('aria-label', `Cashier: ${name}`);
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
   expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).toBeNull();
+  await customersAdd(true);
   await cashier.click();
   await expect(page.getByTestId('hand-to-0')).toContainText('Dee Cashier');
 });
@@ -2735,7 +2748,7 @@ test('a device-key till asks the store again for cashier checks when the cashier
   const { activeChannel } = await admin('query { activeChannel { id } }');
   const { createRole: cashierRole } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
     input: { code: `e2e-cashier-${suffix}`, description: 'E2E checked cashier', channelIds: [activeChannel.id],
-      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer', 'ReadOrder'] },
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadOrder'] },
   });
   const email = `cashier-${suffix}@e2e.example`;
   const rightPassword = `checked-cashier-${suffix}`;
@@ -2763,6 +2776,22 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await page.unroute('**/tally/v1/info');
   await cashier.click();
   await expect(page.getByTestId('hand-to')).toBeVisible();
+  await expect(page.getByTestId('customers-open')).toBeVisible();
+  await page.getByTestId('hand-over').press('Escape');
+  await expect(page.getByTestId('hand-to')).toHaveCount(0);
+  await page.getByTestId('customers-open').click();
+  await expect(page.getByTestId('customers-panel')).toBeVisible();
+  await cashier.click();
+  await expect(page.getByTestId('hand-to')).toBeVisible();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  await page.getByTestId('cashier-check-username').fill(email);
+  await page.getByTestId('cashier-check-password').fill(rightPassword);
+  await page.getByTestId('cashier-check-submit').click();
+  await expect(page.getByTestId('cashier-check-username')).toHaveCount(0);
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  await expect(page.getByTestId('customers-open')).toHaveCount(0);
+  await expect(page.getByTestId('customers-panel')).toHaveCount(0);
 });
 
 test('a split sale, part cash and part card, is applied by the plugin with both payments', async ({ page }) => {

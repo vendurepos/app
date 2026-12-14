@@ -44,6 +44,7 @@ import { DEMO_MODE } from '../lib/demo/mode';
 import { HandOverConfirm } from '../lib/hand-over';
 import { checkCashier, type CashierCheckFailure } from '../lib/cashier-check';
 import { CashierCheckSheet } from '../lib/cashier-check-sheet';
+import { cashierHolds, CashierPermissionsContext } from '../lib/cashier-permissions';
 import { clearDeviceCashier, deviceCashierPlace, loadDeviceCashier, saveDeviceCashier } from '../lib/device-cashier';
 import { recordCheckedCashier, savedCashiers } from '../lib/saved-cashiers';
 import { handToRows, parkedByAnother, parkForSwitch, switchCashier, type HandToRow } from '../lib/switch-cashier';
@@ -263,6 +264,10 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     setDeviceCashier(loadDeviceCashier(session));
   }
   const chosenCashier = deviceCashierFor === deviceCashierPlace(session) ? deviceCashier : loadDeviceCashier(session);
+  // M7 d3: the chosen cashier's permissions narrow what the screens show; screen only, the store enforces the key's own (ADR 0014 §4).
+  const cashierPermissions = !passwordTill && chosenCashier ? chosenCashier.permissions : null;
+  // d3: a Customers panel open when a cashier without ReadCustomer takes over closes with its door (screen only).
+  if (customersOpen && !cashierHolds(cashierPermissions, 'ReadCustomer')) setCustomersOpen(false);
   // A device-key till uses its checked cashier's identifier, or the device name when none is chosen.
   const identity = tillIdentity(session, chosenCashier);
   const shownName = chosenCashier ? (chosenCashier.name || chosenCashier.identifier) : identity;
@@ -286,7 +291,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       variantGone: variantGoneLookup(catalogue.loadedProducts ?? [], catalogue.loadedProducts !== null) }, options);
     resumeSale(orderId);
   } : undefined;
-  const blind = useRegisterBlind(session);
+  const blind = useRegisterBlind(session, cashierPermissions);
   // The sale on screen, published by Sale (lib/live-sale.ts): its taken legs and parked sales' count on the session's Z.
   const liveSale = useRef<LiveSale | null>(null);
   // The one register session hook for this store: the sale, the panel and the count share it.
@@ -492,7 +497,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   return (
     // A printed receipt is the receipt alone: the till's chrome carries print: 'hide' (lib/sale-receipt.tsx), and the
     // rail, which takes no dataSet, is hidden by the shell's print variant.
-    <AppShell navItems={tillNavItems(tillNavEntries({ ordersShown: outbox.orders !== null, customersShown, registerShown: sessionStatus === 'open',
+    <CashierPermissionsContext.Provider value={cashierPermissions}>
+    <AppShell navItems={tillNavItems(tillNavEntries({ ordersShown: outbox.orders !== null, customersShown: customersShown && cashierHolds(cashierPermissions, 'ReadCustomer'), registerShown: sessionStatus === 'open',
       rejected: outbox.state.rejected ?? 0, notices: notices.length, unreadErrors }, t))} activeId={activeTillNav({ ordersOpen, productsOpen, customersOpen, reportsOpen, healthOpen, registerOpen: registerPanelShown, notificationsOpen, settingsOpen })}
       onNavigate={navigate} registerBar={registerBar} className="print:[&>[data-testid=nav-rail]]:hidden"
       navFooter={<Text testID="nav-version" className="text-xs text-muted-foreground">{`v${APP_VERSION}`}</Text>}>
@@ -679,6 +685,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       ) : null}
     </VStack>
     </AppShell>
+    </CashierPermissionsContext.Provider>
   );
 }
 

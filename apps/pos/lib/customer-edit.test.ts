@@ -140,6 +140,10 @@ it('grants no access when neither /info nor Admin me answers: GraphQL errors, HT
     .mockRejectedValue(new TypeError('Failed to fetch')));
   for (let i = 0; i < 3; i++) await expect(customerAccess(context)).resolves.toEqual({ create: false, update: false, remove: false });
 });
+it('offers only the customer actions both the cashier and the till hold', async () => {
+  vi.stubGlobal('fetch', byUrl({ permissions: ['CreateCustomer', 'UpdateCustomer', 'DeleteCustomer'] }));
+  await expect(customerAccess(context, ['UpdateCustomer'])).resolves.toEqual({ create: false, update: true, remove: false });
+});
 it('grants remove only for DeleteCustomer on the active channel', async () => {
   vi.stubGlobal('fetch', byUrl({}, { data: { me: { channels: [{ id: 'active', permissions: ['DeleteCustomer'] }] }, activeChannel: { id: 'active' } } }));
   await expect(customerAccess(context)).resolves.toEqual({ create: false, update: false, remove: true });

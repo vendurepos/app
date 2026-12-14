@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { minorUnitDigits, moneyFromDecimalString, type Cashier, type ProductEdit as ConnectorProductEdit, type ProductEditTarget, type SyncContext } from '@tallyui/core';
 import type { AppT } from './app-strings';
+import { narrowToCashier, useCashierPermissions } from './cashier-permissions';
 import { channelPermissions } from './channel-permissions';
 import type { PanelRow } from './product-rows';
 import { sessionContext, type Session } from './session';
@@ -52,9 +53,9 @@ export function canEditCatalogue(permissions: readonly string[]): boolean { retu
  * Vendure stores prices at money precision 2 (its default strategy, the plugin's `moneyPrecision`) while the till writes ISO minor units, so the price edit is offered only for currencies with 2 ISO minor digits (#884). */
 export type CatalogueAccess = { editable: boolean; priceEditable: boolean };
 const NO_ACCESS: CatalogueAccess = { editable: false, priceEditable: false };
-export async function catalogueEditable(context: SyncContext, till: { currency: string; pricesIncludeTax: boolean }): Promise<CatalogueAccess> {
+export async function catalogueEditable(context: SyncContext, till: { currency: string; pricesIncludeTax: boolean }, cashier: readonly string[] | null = null): Promise<CatalogueAccess> {
   try {
-    const permissions = await channelPermissions(context);
+    const permissions = narrowToCashier(await channelPermissions(context), cashier);
     if (!permissions) return NO_ACCESS;
     const query = 'query CatalogueChannel { activeChannel { id defaultCurrencyCode pricesIncludeTax } }';
     const response = await fetch(`${context.baseUrl}/admin-api`, { method: 'POST',
@@ -69,14 +70,15 @@ export async function catalogueEditable(context: SyncContext, till: { currency: 
   } catch { return NO_ACCESS; }
 }
 export function useCatalogueEditable(session: Session, currency: string): CatalogueAccess {
+  const cashier = useCashierPermissions();
   const [access, setAccess] = useState(NO_ACCESS);
   useEffect(() => {
     setAccess(NO_ACCESS);
     let cancelled = false;
-    catalogueEditable(sessionContext(session), { currency, pricesIncludeTax: session.settings.pricesIncludeTax })
+    catalogueEditable(sessionContext(session), { currency, pricesIncludeTax: session.settings.pricesIncludeTax }, cashier)
       .then(result => { if (!cancelled) setAccess(result); });
     return () => { cancelled = true; };
-  }, [session, currency]);
+  }, [session, currency, cashier]);
   return access;
 }
 /** Whether the store advertises version 1 of the product edit route. */

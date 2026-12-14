@@ -29,6 +29,13 @@ it("reads the approver from /tally/v1/info's permissions, and counts blind witho
   expect(await registerBlind(context)).toBe(true);
 });
 
+it('counts blind when the chosen cashier lacks the till’s variance approval permission', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ permissions: ['ApproveTallyPosVariance', 'TallyPosSell'] })));
+  expect(await registerBlind(context, ['TallyPosSell'])).toBe(true);
+  expect(await registerBlind(context, ['SuperAdmin'])).toBe(false);
+  expect(await registerBlind(context, null)).toBe(false);
+});
+
 it("on a plugin older than #487 reads the approver from Admin me's active channel, and counts blind when me is refused", async () => {
   const fetch = vi.fn().mockResolvedValueOnce(json({ contracts: {} })).mockResolvedValueOnce(json(answer(['ReadOrder', 'ApproveTallyPosVariance'])));
   vi.stubGlobal('fetch', fetch);
