@@ -4662,6 +4662,33 @@ test("Order details › Print prints the open sale as a bill, not paid: no payme
   expect(await page.evaluate(() => (window as any).printCalls)).toBe(1);
 });
 
+test('Order details › Print shows a line discount on the bill as v2 does: the label reads 10% off, with its amount (#907)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await lineAction(page, 'TALLY-MUG', 'discount');
+  const group = page.getByTestId('cart').getByRole('group', { name: 'Discount on Tally Fixture Mug' });
+  await group.getByRole('button', { name: 'Percent' }).click();
+  await group.getByLabel('Discount value').fill('10');
+  await group.getByRole('button', { name: 'Apply' }).click();
+  await expect(group).toHaveCount(0);
+  await expect(page.getByTestId('cart').getByTestId('line-discounts-TALLY-MUG').getByRole('button')).toHaveAccessibleName('Remove discount 10% −€0.80');
+  await page.evaluate(() => { (window as any).printCalls = 0; window.print = () => { (window as any).printCalls += 1; }; });
+  await page.getByTestId('order-details-open').click();
+  await page.getByTestId('order-details-print').click();
+  await expect.poll(() => page.evaluate(() => (window as any).printCalls)).toBe(1);
+  await page.emulateMedia({ media: 'print' });
+  const bill = page.getByTestId('bill');
+  await expect(bill.getByText('10% off', { exact: true })).toBeVisible();
+  await expect(bill.getByTestId('bill-line-0-discount-0')).toHaveText('−€0.80');
+  await expect(bill).not.toContainText('discount_off');
+  await expect(bill).not.toContainText('{discount}');
+  await page.emulateMedia({ media: 'screen' });
+  await page.getByTestId('order-details-close').click();
+});
+
 test('Order details keeps a customer note on the sale and sends it to the store with the order', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
