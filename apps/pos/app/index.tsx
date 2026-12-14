@@ -441,8 +441,19 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     setCashierOpen(false);
   }
 
-  useEffect(() => { if (sessionEnded && chosenCashier !== null) void endChosenCashier(); }, [sessionEnded, chosenCashier]);
-  useEffect(() => { if (isClosingStatus(sessionStatus) && chosenCashier !== null) void endChosenCashier(); }, [sessionStatus, chosenCashier]);
+  const previousSessionEnded = useRef(false);
+  const previousSessionStatus = useRef<typeof sessionStatus>(undefined);
+  // #975 review: fire on the transition only, so a close by a checked cashier keeps closedBy and the blind count, "back to selling" keeps the cashier, and a cashier checked after the session ended or the register closed stays chosen.
+  useEffect(() => {
+    const previous = previousSessionEnded.current;
+    previousSessionEnded.current = sessionEnded;
+    if (sessionEnded && !previous && chosenCashier !== null) void endChosenCashier();
+  }, [sessionEnded, chosenCashier]);
+  useEffect(() => {
+    const previous = previousSessionStatus.current;
+    previousSessionStatus.current = sessionStatus;
+    if (previous === 'counting' && sessionStatus !== 'counting' && sessionStatus !== 'open' && chosenCashier !== null) void endChosenCashier();
+  }, [sessionStatus, chosenCashier]);
 
   const signOutLocked = signOutLockReason({ saving, savesInFlight: outbox.savesInFlight, closing: register.closing, holdsPayment: heldPayment }, t);
 

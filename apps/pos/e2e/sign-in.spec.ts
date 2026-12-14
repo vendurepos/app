@@ -2891,11 +2891,56 @@ test('a device-key till ends the checked cashier when its register is closed', a
   await page.getByTestId('register-open-panel').click();
   await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
   const count = page.getByTestId('register-count');
+  await expect(count).toBeVisible();
+  const cashier = page.getByTestId('register-bar-cashier');
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  await count.getByTestId('count-back').click();
+  await expect(page.getByTestId('register-open-panel')).toBeVisible();
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).not.toBeNull();
+  await page.getByTestId('register-open-panel').click();
+  await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
   await count.getByTestId('count-amount').fill('100.00');
   await count.getByTestId('count-close').click();
   await expect(page.getByTestId('closure-sheet')).toBeVisible();
   await expect(page.getByTestId('register-bar-cashier')).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
   expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).toBeNull();
+  const headers = { 'vendure-api-key': till.apiKey, 'vendure-token': CHANNEL_TOKEN };
+  const registers = `${STORE_URL}/tally/v1/registers`;
+  const boundId = await page.evaluate(key => localStorage.getItem(key), BOUND_REGISTER_ID_KEY);
+  const list = await page.request.get(registers, { headers });
+  await expect(list).toBeOK();
+  expect((await list.json()).items).toContainEqual(expect.objectContaining({ id: boundId }));
+  await expect.poll(async () => {
+    const detail = await page.request.get(`${registers}/${boundId}`, { headers });
+    await expect(detail).toBeOK();
+    return (await detail.json()).closures.items[0]?.closedBy;
+  }, { timeout: 30_000 }).toBe(till.email);
+});
+
+test('a device-key till keeps a cashier checked after its register closed', async ({ page }) => {
+  const till = await openDeviceTill(page);
+  await chooseCheckedCashier(page, till);
+  await page.getByTestId('register-open-panel').click();
+  await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
+  const count = page.getByTestId('register-count');
+  await count.getByTestId('count-amount').fill('100.00');
+  await count.getByTestId('count-close').click();
+  const cashier = page.getByTestId('register-bar-cashier');
+  await expect(cashier).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
+  await page.getByTestId('closure-sheet').getByTestId('closure-done').click();
+  await cashier.click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('cashier-check-username').fill(till.email);
+  await page.getByTestId('cashier-check-password').fill(till.password);
+  await page.getByTestId('cashier-check-submit').click();
+  await expect(page.getByTestId('cashier-check-username')).toHaveCount(0);
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  await cashier.click();
+  await page.getByTestId('stop-cashier').press('Escape');
+  await expect(page.getByTestId('cashier-sheet')).toHaveCount(0);
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).not.toBeNull();
 });
 
 test('a scan closes the cashier-check sheet like a panel, and adds', async ({ page }) => {
