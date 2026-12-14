@@ -43,7 +43,7 @@ import { DEMO_STORE_ORIGIN } from '../lib/demo/fetch';
 import { DEMO_MODE } from '../lib/demo/mode';
 import { HandOverConfirm } from '../lib/hand-over';
 import { savedCashiers } from '../lib/saved-cashiers';
-import { handToRows, switchCashier, type HandToRow } from '../lib/switch-cashier';
+import { handToRows, parkedByAnother, switchCashier, type HandToRow } from '../lib/switch-cashier';
 import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef } from '../lib/live-sale';
 import { subscribeLogEntries, unreadErrorCount } from '../lib/log-buffer';
 import { logout } from '../lib/logout';
@@ -752,11 +752,15 @@ function Sale({
   useEffect(() => {
     if (openSaleId === null) return;
     onOpenSale();
+    if (parkedByAnother(parked, mine, openSaleId)) {
+      setOpenSaleError(t('vendurepos.till_screen.parked_by_another'));
+      return;
+    }
     void sale.switchSale(openSaleId).then(refusal => {
       setOpenSaleError(refusal ? openSaleRefusalText(refusal, t) : '');
       if (!refusal) setSwitchError('');
     });
-  }, [openSaleId, onOpenSale, sale, t]);
+  }, [openSaleId, onOpenSale, parked, mine, sale, t]);
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
   const switchLocked = useSwitchLock(sale.switching);
   useEffect(() => onSaving(sale.saving || switchLocked), [sale.saving, switchLocked, onSaving]);

@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { loadHandOverPrefill } from './saved-cashiers';
 import type { KeyValueStore } from './session';
-import { handToRows, saleToPark, switchCashier } from './switch-cashier';
+import { handToRows, parkedByAnother, saleToPark, switchCashier } from './switch-cashier';
 
 const memory = new Map<string, string>();
 const store: KeyValueStore = {
@@ -22,6 +22,15 @@ it('keeps saved order, omits the current cashier and counts only matching stampe
     { email: 'carol@x', name: 'carol@x', openCarts: 0 },
     { email: 'bob@x', name: 'Bob', openCarts: 2 },
   ]);
+});
+
+it("a sale in this till's Parked list but not in the cashier's own waits for the cashier who parked it", () => {
+  const parked = [{ id: 'a' }, { id: 'b' }];
+  const mine = [{ id: 'b' }];
+  expect(parkedByAnother(parked, mine, 'a')).toBe(true);
+  expect(parkedByAnother(parked, mine, 'b')).toBe(false);
+  expect(parkedByAnother(parked, mine, 'new')).toBe(false);
+  expect(parkedByAnother(parked, parked, 'a')).toBe(false);
 });
 
 it('parks only sales with at least one line, fee or shipping line', () => {

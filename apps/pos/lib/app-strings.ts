@@ -975,6 +975,7 @@ export const APP_EN = {
   'vendurepos.till_screen.payment_declined': 'Payment declined',
   'vendurepos.till_screen.park': 'Park',
   'vendurepos.till_screen.parked': 'Parked ({number})',
+  'vendurepos.till_screen.parked_by_another': 'Another cashier parked this sale. It waits in their Parked sales until they sign in again.',
   'vendurepos.till_screen.scan_finish_sale': 'Finish this sale before scanning the next item.',
   'vendurepos.till_screen.scan_finish_closing': 'Finish closing the register before scanning.',
   'vendurepos.till_screen.scan_not_found': 'No products match "{code}".',
