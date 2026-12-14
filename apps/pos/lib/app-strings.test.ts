@@ -97,6 +97,7 @@ const SOURCES = {
   'vendurepos.print_title.': ['./print-x-report.ts', './closure-history-sheet.tsx', '../app/index.tsx'],
   'vendurepos.closure_history.': './closure-history-sheet.tsx',
   'vendurepos.catalogue_notice.': './catalogue-notice.ts',
+  'vendurepos.cashier_check.': './cashier-check-sheet.tsx',
   'vendurepos.till_frame.': './till-frame.tsx',
   'vendurepos.till_nav.': './till-nav.ts',
   'vendurepos.till_sales_hero.': './till-sales-hero.tsx',

@@ -1,6 +1,7 @@
 import { vendureAuth } from '@tallyui/connector-vendure';
 import type { StoreSettings, SyncContext } from '@tallyui/core';
 import { isFieldName } from './barcode-field';
+import type { DeviceCashier } from './device-cashier';
 
 export interface Session {
   /** Absent means password for sessions saved before device keys. */
@@ -99,9 +100,10 @@ export function cashierEmailIdentity(email: string): string {
   return email.length <= 1000 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) ? trimmed.toLowerCase() : trimmed;
 }
 
-/** A device is not a person; M7 cashier switching will layer a chosen cashier on top. */
-export function tillIdentity(session: Session): string {
-  return session.kind === 'api-key' ? session.device || DEVICE_KEY_FALLBACK_NAME : cashierEmailIdentity(session.email);
+/** A password till uses its signed-in cashier; a device-key till uses its chosen cashier, or the device name. */
+export function tillIdentity(session: Session, cashier?: Pick<DeviceCashier, 'identifier'> | null): string {
+  if (session.kind !== 'api-key') return cashierEmailIdentity(session.email);
+  return cashier ? cashierEmailIdentity(cashier.identifier) : session.device || DEVICE_KEY_FALLBACK_NAME;
 }
 
 /** FNV-1a of a store key as 8 hex digits: a stable, filesystem-safe database name part that never holds the key. */

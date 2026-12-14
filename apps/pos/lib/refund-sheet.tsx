@@ -4,7 +4,7 @@ import { vendureRefundable } from '@tallyui/connector-vendure';
 import { formatMoney, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
 import { mintUuid, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
 import { orderTransport } from './order-transport';
-import { tillIdentity, type Session } from './session';
+import type { Session } from './session';
 import { SignInAgain } from './sign-in-again';
 import {
   buildRefundEnvelope, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage,
@@ -19,8 +19,8 @@ function parseQuantity(text: string, max: number): number | null {
 }
 
 /** The till's refund of an order's items to their original payment, in OrderSheet's footer. */
-export function RefundSheet({ order, session, refunds, registerSession, deviceId, capabilities, onRefunded }: {
-  order: TillOrder; session: Session; refunds: PosRefundCollection | null;
+export function RefundSheet({ order, session, cashierRef, refunds, registerSession, deviceId, capabilities, onRefunded }: {
+  order: TillOrder; session: Session; cashierRef: string; refunds: PosRefundCollection | null;
   registerSession: RegisterSession | null; deviceId: string; capabilities: ServerCapabilities | undefined;
   onRefunded(): void;
 }): JSX.Element | null {
@@ -103,7 +103,7 @@ export function RefundSheet({ order, session, refunds, registerSession, deviceId
   const submit = () => void send(() => {
     if (!registerSession) throw new Error('No register session');
     return buildRefundEnvelope(order, { quantities, reason, restock }, {
-      sessionId: registerSession.id, registerId: registerSession.register_id, deviceId, cashierRef: tillIdentity(session),
+      sessionId: registerSession.id, registerId: registerSession.register_id, deviceId, cashierRef,
     }, ids ?? undefined, refundVersion(capabilities));
   });
 

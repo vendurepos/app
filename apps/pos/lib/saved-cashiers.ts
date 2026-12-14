@@ -32,13 +32,16 @@ export function savedCashiers(place: Place, store: KeyValueStore = defaultStore(
   return entries(readPlaces(store)[cashierStoreKey(place)]).sort(recentFirst);
 }
 export function recordCashier(session: Session, now: Date, store: KeyValueStore = defaultStore()): void {
-  const email = session.email.trim();
-  if (session.kind === 'api-key' || !email) return;
-  const places = readPlaces(store), key = cashierStoreKey(session);
+  if (session.kind !== 'api-key') recordCheckedCashier(session, session.email, '', now, store);
+}
+/** ADR 0014 §2: a cashier whose own password a device-key till checked joins this device's list, like a password sign-in. */
+export function recordCheckedCashier(place: Place, identifier: string, name: string, now: Date, store: KeyValueStore = defaultStore()): void {
+  const email = identifier.trim();
+  if (!email) return;
+  const places = readPlaces(store), key = cashierStoreKey(place);
   const list = entries(places[key]);
   const matches = (entry: SavedCashier) => entry.email.trim().toLowerCase() === email.toLowerCase();
-  const name = list.find(matches)?.name;
-  const next = { email, name, lastSignedInAt: now.toISOString() };
+  const next = { email, name: name.trim() || list.find(matches)?.name, lastSignedInAt: now.toISOString() };
   places[key] = [next, ...list.filter(entry => !matches(entry))].sort(recentFirst).slice(0, MAX_SAVED_CASHIERS);
   try { store.setItem(SAVED_CASHIERS_KEY, JSON.stringify(places)); } catch { return; }
 }
