@@ -11,6 +11,7 @@ import { TallyCommandsController } from './api/commands.controller';
 import { TallyCouponsController } from './api/coupons.controller';
 import { TallyDisplaysController } from './api/displays.controller';
 import { TallyInfoController } from './api/info.controller';
+import { CashierCheckController } from './api/cashier-check.controller';
 import { TALLY_RECEIPT_EMAIL, TallyReceiptEmailController, receiptEmailCaps } from './api/receipt-email.controller';
 import { TallyRegistersController } from './api/registers.controller';
 import { TallyReportsController } from './api/reports.controller';
@@ -28,6 +29,7 @@ import {
 } from './config/strategies';
 import { tallyStripeTerminalHandler } from './config/stripe-terminal-handler';
 import { DISPLAY_ENTITIES } from './entities/display.entities';
+import { TallyCashierCheck } from './entities/cashier-check.entity';
 import { TallyReceiptEmailWindow } from './entities/receipt-email.entities';
 import { REGISTER_ENTITIES } from './entities/register.entities';
 import { TallyCommand } from './entities/tally-command.entity';
@@ -44,6 +46,7 @@ import { PendingRefundReconciler } from './service/pending-refund-reconciler';
 import { ProductEditService } from './service/product-edit.service';
 import { ReceiptEmailLimits } from './service/receipt-email-limits.service';
 import { RegisterApprovalService } from './service/register-approval.service';
+import { CashierCheckService } from './service/cashier-check.service';
 import { RegisterService, TALLY_PLUGIN_OPTIONS } from './service/register.service';
 import { RefundService } from './service/refund.service';
 import { STORE_EPOCH_FIELD, STORE_EPOCH_NAMESPACE, StoreEpochService } from './service/store-epoch.service';
@@ -120,11 +123,11 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   // The Dashboard's Vite plugin resolves this next to compiled dist/plugin.js, so the build copies src/dashboard/ there.
   dashboard: './dashboard/index.tsx',
   imports: [PluginCommonModule],
-  entities: [TallyCommand, ...REGISTER_ENTITIES, ...DISPLAY_ENTITIES, TallyReceiptEmailWindow],
+  entities: [TallyCommand, ...REGISTER_ENTITIES, ...DISPLAY_ENTITIES, TallyReceiptEmailWindow, TallyCashierCheck],
   controllers: [TallyInfoController, TallyCommandsController, TallyRegistersController, TallyReportsController, TallyDisplaysController, TallyReceiptEmailController,
-    TallyStockEditController, TallyProductEditController, TallyCouponsController, TallyTerminalController],
+    TallyStockEditController, TallyProductEditController, TallyCouponsController, TallyTerminalController, CashierCheckController],
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
-    PendingRefundReconciler, StoreEpochService,
+    PendingRefundReconciler, StoreEpochService, CashierCheckService,
     CouponPricingService, TallyTerminalService, ProductEditService,
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },

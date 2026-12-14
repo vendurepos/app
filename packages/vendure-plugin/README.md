@@ -86,6 +86,7 @@ second copy on the other.
      TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
      TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000,
      TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000,
+     TallyPosCashierCheck1791800000000,
    } from '@vendurepos/plugin';
 
    export const config: VendureConfig = {
@@ -98,6 +99,7 @@ second copy on the other.
          TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
          TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000,
          TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000,
+         TallyPosCashierCheck1791800000000,
          /* your own migrations */
        ],
        // …
@@ -386,6 +388,12 @@ Off by default. Set `TallyPosPlugin.init({ registerApproval: { thresholdMinor } 
   3. For every session whose `openVersion` is below 3 or `null`, either take it over from another till at version 3 or close it at version 3. A version 3 open from the till that holds the session resumes it and leaves `openVersion` as it was. Do not close such a session at version 1 or 2, because that close is not held.
 
   A session already moved to `closed` whose closure is not yet submitted appears in neither read and cannot be taken over. Its closure at version 1 or 2 is not held. The server's expected figure counts only the sales and movements the closure lists. An approval request that ends in 403, or whose credential check throws, still counts as a failure toward the rate limits.
+
+### Check a cashier on a device-key till
+
+`POST /tally/v1/cashier-checks` takes `{ username, password }`. It checks a verified administrator's native password and their `TallyPosSell`, `CreateOrder` or `SuperAdmin` permission in the till's channel. Success returns `{ id, identifier, name, permissions }`, with no token, proof or new session. `/tally/v1/info` advertises `cashierCheck: { v: 1 }` when native admin sign-in is configured.
+
+Every refused credential or ineligible account gets the same 401 `cashier_check_refused`. After 5 failures from one key or 10 for one username in 15 minutes, the route answers 429 `cashier_check_rate_limited`. Its counters are separate from register approvals. Without native admin sign-in it answers 404 `cashier_check_unavailable`; a password session with till permission gets 403 `cashier_check_device_only`.
 
 ### Register version 4: the closure's opening float
 

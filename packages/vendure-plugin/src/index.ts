@@ -16,6 +16,7 @@ export type { RegisterEnvelope, RegisterResult } from './service/register.servic
 export {
   TallyRegister, TallyRegisterApproval, TallyRegisterClosure, TallyRegisterMovement, TallyRegisterSession, TallyRegisterSessionStatus,
 } from './entities/register.entities';
+export { TallyCashierCheck } from './entities/cashier-check.entity';
 export {
   BusinessRejection, INTERNAL_ERROR_CODE, PLATFORM_ERROR_CODE, TransientCommandError,
 } from './service/errors';
@@ -33,3 +34,4 @@ export { TallyPosReceiptEmail1791400000000 } from './migrations/1791400000000-Ta
 export { TallyPosDisplayDevice1791500000000 } from './migrations/1791500000000-TallyPosDisplayDevice';
 export { TallyPosTaxExemptReason1791600000000 } from './migrations/1791600000000-TallyPosTaxExemptReason';
 export { TallyPosClosureOpeningFloat1791700000000 } from './migrations/1791700000000-TallyPosClosureOpeningFloat';
+export { TallyPosCashierCheck1791800000000 } from './migrations/1791800000000-TallyPosCashierCheck';
