@@ -9,7 +9,7 @@ import { productFacets, usePublicFacetIds } from './product-facets';
 import { refreshCatalogue } from './catalogue';
 import { FolderIcon, RefreshIcon, StoreIcon } from './nav-icons';
 import { sessionContext, type Session } from './session';
-import { checkStockEdit, productEditCashier, productEditSheetAllowed, productEditTarget, productEditText, refreshingProductEdit, saveStock, saveVariantUpdate, useCatalogueEditable, useProductEditAdvertised, variantUpdateInput, type ProductEdit, type ProductEditError } from './product-edit';
+import { checkStockEdit, productEditCashier, productEditSheetAllowed, productEditTarget, productEditText, refreshingProductEdit, saveStock, saveVariantUpdate, useCatalogueEditable, useProductEditAdvertised, useProductEditSelection, variantUpdateInput, type ProductEdit, type ProductEditError } from './product-edit';
 
 // Rows shown at a time, as the Customers panel's page.
 const PAGE_SIZE = 25;
@@ -54,7 +54,7 @@ export function ProductsPanel({ products, traits, currency, session, searchText,
   const context = useMemo(() => sessionContext(session), [session]);
   const cashier = useMemo(() => productEditCashier(session, productEditSheetAllowed({ editable, priceEditable }, advertised)), [session, editable, priceEditable, advertised]);
   const refreshing = useMemo(() => productEdit && refreshingProductEdit(productEdit, refreshCatalogue), [productEdit]);
-  const [selection, setSelection] = useState<{ productId: string; doc: unknown; target: ProductEditTarget } | null>(null);
+  const [selection, setSelection] = useProductEditSelection<{ productId: string; doc: unknown; target: ProductEditTarget }>(Boolean(refreshing && cashier));
   // The re-pulled catalogue's document for the open product, so the sheet's title and JSON follow a save; the captured one if it left the list.
   const sheetDoc: unknown = selection ? products.find(product => product.id === selection.productId) ?? selection.doc : null;
   const targetOf = useCallback((doc: unknown) => (selection && doc === sheetDoc ? selection.target : null), [selection, sheetDoc]);
@@ -64,7 +64,7 @@ export function ProductsPanel({ products, traits, currency, session, searchText,
     const doc = products.find(product => product.id === productId);
     if (!doc) return;
     setSelection({ productId, doc, target: productEditTarget(row, doc) });
-  }, [products]);
+  }, [products, setSelection]);
   const [error, setError] = useState<ProductEditError | null>(null);
   const save = useCallback(async (row: ProductRow, edit: ProductEdit): Promise<boolean> => {
     let input = variantUpdateInput(row.id, edit, currency);
