@@ -1,0 +1,75 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { loadHandOverPrefill } from './saved-cashiers';
+import type { KeyValueStore } from './session';
+import { handToRows, saleToPark, switchCashier } from './switch-cashier';
+
+const memory = new Map<string, string>();
+const store: KeyValueStore = {
+  getItem: key => memory.get(key) ?? null,
+  setItem: (key, value) => memory.set(key, value),
+  removeItem: key => memory.delete(key),
+};
+const prefill = { url: 'https://shop.example', channelToken: 'shop', email: 'bob@x' };
+beforeEach(() => memory.clear());
+
+it('keeps saved order, omits the current cashier and counts only matching stamped carts', () => {
+  const lastSignedInAt = new Date(0).toISOString();
+  const rows = handToRows([
+    { email: 'carol@x', lastSignedInAt }, { email: 'ann@x', lastSignedInAt },
+    { email: 'bob@x', name: 'Bob', lastSignedInAt },
+  ], ' ANN@x ', [{ parkedBy: ' Bob@x ' }, { parkedBy: 'bob@x' }, { parkedBy: undefined }, { parkedBy: 'dan@x' }]);
+  expect(rows).toEqual([
+    { email: 'carol@x', name: 'carol@x', openCarts: 0 },
+    { email: 'bob@x', name: 'Bob', openCarts: 2 },
+  ]);
+});
+
+it('parks only sales with at least one line, fee or shipping line', () => {
+  expect(saleToPark(null)).toBe(false);
+  expect(saleToPark({ order: { lines: [], fees: [], shipping: [] } } as never)).toBe(false);
+  expect(saleToPark({ order: { lines: [] } } as never)).toBe(false);
+  expect(saleToPark({ order: { lines: [{}] } } as never)).toBe(true);
+  expect(saleToPark({ order: { lines: [], fees: [{}] } } as never)).toBe(true);
+  expect(saleToPark({ order: { lines: [], shipping: [{}] } } as never)).toBe(true);
+});
+
+it('saves the prefill and signs out once without parking an empty sale', async () => {
+  const park = vi.fn(async () => null), signOut = vi.fn();
+  expect(await switchCashier({ sale: { order: { lines: [] }, park }, prefill, signOut }, store)).toBeNull();
+  expect(park).not.toHaveBeenCalled();
+  expect(loadHandOverPrefill(store)).toEqual(prefill);
+  expect(signOut).toHaveBeenCalledTimes(1);
+});
+
+it('finishes parking before saving the prefill and signing out', async () => {
+  const calls: string[] = [];
+  const park = async () => {
+    await Promise.resolve();
+    expect(loadHandOverPrefill(store)).toBeNull();
+    calls.push('park');
+    return null;
+  };
+  const signOut = () => {
+    expect(loadHandOverPrefill(store)).toEqual(prefill);
+    calls.push('signOut');
+  };
+  expect(await switchCashier({ sale: { order: { lines: [{} as never] }, park }, prefill, signOut }, store)).toBeNull();
+  expect(calls).toEqual(['park', 'signOut']);
+});
+
+it('returns a parking refusal without prefill or sign-out', async () => {
+  const refusal = 'Finish or cancel the payment before parking the sale';
+  const sale = { order: { lines: [{} as never] }, park: async () => refusal };
+  const signOut = vi.fn();
+  expect(await switchCashier({ sale, prefill, signOut }, store)).toBe(refusal);
+  expect(signOut).not.toHaveBeenCalled();
+  expect(loadHandOverPrefill(store)).toBeNull();
+});
+
+it('returns the parking error message without prefill or sign-out', async () => {
+  const sale = { order: { lines: [{} as never] }, park: async () => { throw new Error('boom'); } };
+  const signOut = vi.fn();
+  expect(await switchCashier({ sale, prefill, signOut }, store)).toBe('boom');
+  expect(signOut).not.toHaveBeenCalled();
+  expect(loadHandOverPrefill(store)).toBeNull();
+});

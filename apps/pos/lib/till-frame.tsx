@@ -11,6 +11,7 @@ import { BellIcon, CashIcon, CustomersIcon, HealthIcon, OrdersIcon, PosIcon, Pro
 import type { TillNavEntry, TillNavId } from './till-nav';
 import { useDateLocale } from './language-setting';
 import { openSince } from './open-since';
+import type { HandToRow } from './switch-cashier';
 import { useFreshList } from './use-fresh-list';
 import { cashierSalesToday } from './till-reports';
 import { useAppT } from './use-app-t';
@@ -35,14 +36,17 @@ export function tillNavItems(entries: TillNavEntry[]): ShellNavItem[] {
 
 /**
  * The cashier's menu, opened from the bar's avatar: a side sheet as Tally Woo's `cashier-sheet.tsx` (v2's user sheet),
- * its header carries the register and since; the body holds the shift's actions, Hand over and Sign out with its lock message.
+ * its header carries the register and since; the body holds the shift's actions, the saved-cashier section or Hand over, and Sign out with its lock message.
  */
-export function CashierSheet({ open, onOpenChange, name, store, registerName, openedAt, children, locked, pending, onHandOver, onSignOut }: {
+export function CashierSheet({ open, onOpenChange, name, store, registerName, openedAt, children, locked, pending, handTo, onHandOver, onSignOut }: {
   open: boolean; onOpenChange(open: boolean): void; name: string; store: string; registerName?: string; openedAt: string | null; children: ReactNode;
   locked: string | null | undefined; pending: boolean; onHandOver?(): void; onSignOut(): void;
+  /** Password till (ADR 0014 §2): the saved cashiers to hand the till to, then the option to use another account. Replaces the Hand over button. */
+  handTo?: { rows: readonly HandToRow[]; offline: boolean; onHandTo(row: HandToRow): void; onAnotherAccount(): void; error?: string };
 }): JSX.Element {
   const t = useAppT();
   const locale = useDateLocale();
+  const handToDisabled = pending || !!locked || !!handTo?.offline;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent testID="cashier-sheet" dataSet={{ print: 'hide' }}
@@ -53,10 +57,29 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
           {openedAt ? <Text testID="cashier-shift-since" className="text-sm text-muted-foreground">{t('vendurepos.till_frame.open_since', { register: registerName ?? t('vendurepos.till_frame.register'), time: openSince(new Date(openedAt), new Date(), locale) })}</Text> : null}
         </DialogHeader>
         <VStack className="items-start" space="sm">{children}</VStack>
+        {handTo ? (
+          <VStack testID="hand-to" space="xs" className="w-full">
+            <Text className="text-sm text-muted-foreground">{t('vendurepos.till_frame.hand_till_to')}</Text>
+            {handTo.rows.map((row, index) => (
+              <Button key={row.email} testID={`hand-to-${index}`} variant="ghost" className="h-auto justify-start" disabled={handToDisabled} onPress={() => handTo.onHandTo(row)}>
+                <VStack className="items-start">
+                  <Text className="font-medium">{row.name}</Text>
+                  {row.name !== row.email ? <Text className="text-xs text-muted-foreground">{row.email}</Text> : null}
+                  {row.openCarts > 0 ? <Text testID={`hand-to-${index}-open-carts`} className="text-xs text-muted-foreground">{t('vendurepos.till_frame.open_carts', { count: row.openCarts })}</Text> : null}
+                </VStack>
+              </Button>
+            ))}
+            <Button testID="hand-over" variant="outline" className="self-start" disabled={handToDisabled} onPress={handTo.onAnotherAccount}>
+              <Text>{t('vendurepos.till_frame.another_account')}</Text>
+            </Button>
+            {handTo.offline ? <Text testID="hand-to-offline" className="text-sm text-muted-foreground">{t('vendurepos.till_frame.needs_store')}</Text> : null}
+            {handTo.error ? <Text testID="hand-to-error" accessibilityRole="alert" className="text-sm text-destructive">{handTo.error}</Text> : null}
+          </VStack>
+        ) : null}
         {/* A record() not yet settled would be lost with the sale, and a close with its Z; the outbox closes its store at unmount. */}
         {locked && !pending ? <Text testID="sign-out-locked" className="text-sm text-muted-foreground">{locked}</Text> : null}
         <HStack className="self-end" space="sm">
-          {onHandOver ? <Button testID="hand-over" variant="outline" disabled={pending || !!locked} onPress={onHandOver}><Text>{t('vendurepos.till_frame.hand_over')}</Text></Button> : null}
+          {!handTo && onHandOver ? <Button testID="hand-over" variant="outline" disabled={pending || !!locked} onPress={onHandOver}><Text>{t('vendurepos.till_frame.hand_over')}</Text></Button> : null}
           <Button testID="sign-out" variant="destructive" disabled={pending || !!locked} onPress={onSignOut}>
             <Text>{t('vendurepos.till_frame.sign_out')}</Text>
           </Button>
