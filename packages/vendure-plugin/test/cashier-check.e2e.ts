@@ -125,10 +125,39 @@ describe('device-key cashier checks', () => {
 
   it('Concurrent attempts cannot pass the limit', async () => {
     const headers = await key();
-    const responses = await Promise.all(Array.from({ length: MAX_CASHIER_CHECK_FAILURES_PER_ACTOR + 3 }, () =>
-      check({ username: `${randomUUID()}@unknown.example`, password: 'wrong' }, headers)));
-    expect(responses.filter(result => result.status === 401)).toHaveLength(MAX_CASHIER_CHECK_FAILURES_PER_ACTOR);
-    expect(responses.filter(result => result.status === 429)).toHaveLength(3);
+    const requestCount = MAX_CASHIER_CHECK_FAILURES_PER_ACTOR + 3;
+    const runner = connection.rawConnection.createQueryRunner();
+    await runner.connect();
+    try {
+      await runner.startTransaction();
+      await runner.query('LOCK TABLE "tally_cashier_check" IN SHARE MODE');
+      const pending = Promise.all(Array.from({ length: requestCount }, () =>
+        check({ username: `${randomUUID()}@unknown.example`, password: 'wrong' }, headers)));
+      const start = performance.now();
+      let waiters = 0;
+      while (performance.now() - start < 10_000) {
+        const [{ n }] = await connection.rawConnection.query(`SELECT count(*)::int AS n
+          FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+          WHERE NOT l.granted AND a.pid <> pg_backend_pid() AND a.datname = current_database()
+            AND l.locktype IN ('relation', 'advisory')`);
+        waiters = n;
+        if (waiters >= requestCount) break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      expect(waiters).toBeGreaterThanOrEqual(requestCount);
+      await runner.commitTransaction();
+      const responses = await pending;
+      expect(responses.filter(result => result.status === 401)).toHaveLength(MAX_CASHIER_CHECK_FAILURES_PER_ACTOR);
+      const rateLimited = responses.filter(result => result.status === 429);
+      expect(rateLimited).toHaveLength(3);
+      for (const response of rateLimited) expect(response.body).toEqual(limited);
+    } finally {
+      try {
+        if (runner.isTransactionActive) await runner.rollbackTransaction();
+      } finally {
+        await runner.release();
+      }
+    }
   });
 
   it("Approvals' counters are untouched", async () => {
