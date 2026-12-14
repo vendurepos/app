@@ -2539,7 +2539,7 @@ test('a device-key till sells as a cashier whose own password it checked, and ba
   await password.fill(rightPassword);
   await page.getByTestId('cashier-check-submit').click();
   await expect(username).toHaveCount(0);
-  await expect(cashier).toContainText('Dee Cashier');
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
 
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
@@ -2568,11 +2568,10 @@ test('a device-key till sells as a cashier whose own password it checked, and ba
 
   await page.reload();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
-  await expect(cashier).toContainText('Dee Cashier');
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
   await cashier.click();
   await page.getByTestId('stop-cashier').click();
-  await expect(cashier).toContainText(name);
-  await expect(cashier).not.toContainText('Dee Cashier');
+  await expect(cashier).toHaveAttribute('aria-label', `Cashier: ${name}`);
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
   expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).toBeNull();
   await cashier.click();
