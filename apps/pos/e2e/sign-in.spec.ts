@@ -2794,6 +2794,187 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await expect(page.getByTestId('customers-panel')).toHaveCount(0);
 });
 
+async function openDeviceTill(page: Page) {
+  const admin = await superadmin(page);
+  const { tallyEnsurePosTillRole: tillRole } = await admin('mutation { tallyEnsurePosTillRole { id } }');
+  const { activeChannel } = await admin('query { activeChannel { id } }');
+  const suffix = Date.now();
+  const name = `E2E till ${suffix}`, email = `cashier-${suffix}@e2e.example`, password = `checked-cashier-${suffix}`;
+  const { createRole: refundRole } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: { code: `e2e-refund-${suffix}`, description: 'E2E refund', permissions: ['TallyPosRefund'], channelIds: [activeChannel.id] },
+  });
+  const roleIds = [tillRole.id, refundRole.id];
+  const { createApiKey: key } = await admin('mutation ($roleIds: [ID!]!, $name: String!) { createApiKey(input: { roleIds: $roleIds, translations: [{ languageCode: en, name: $name }] }) { apiKey } }', { roleIds, name });
+  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
+    input: { firstName: 'Dee', lastName: 'Cashier', emailAddress: email, password, roleIds },
+  });
+  await page.goto('/');
+  await page.getByTestId('sign-in-kind-api-key').click();
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-api_key').fill(key.apiKey);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-barcode_field').fill('barcode');
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  return { name, apiKey: key.apiKey, email, password };
+}
+
+async function openCashierCheck(page: Page) {
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(page.getByTestId('cashier-check-username')).toBeVisible();
+}
+
+async function chooseCheckedCashier(page: Page, till: { email: string; password: string }) {
+  await openCashierCheck(page);
+  await page.getByTestId('cashier-check-username').fill(till.email);
+  await page.getByTestId('cashier-check-password').fill(till.password);
+  await page.getByTestId('cashier-check-submit').click();
+  await expect(page.getByTestId('register-bar-cashier')).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+}
+
+async function sellOneMug(page: Page) {
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+}
+
+test('a refund on a device-key till while a checked cashier sells carries that cashier as cashierRef', async ({ page }) => {
+  const till = await openDeviceTill(page);
+  await chooseCheckedCashier(page, till);
+  await sellOneMug(page);
+  await page.getByTestId('new-sale').click();
+  await page.getByTestId('orders-open').click();
+  await chooseTillOrders(page);
+  const orders = page.getByTestId('orders-panel');
+  await expect(orders.getByText(/· Synced$/)).toHaveCount(1);
+  await orders.getByTestId(/^order-open-/).click();
+  const sheet = page.getByTestId('refund-sheet');
+  await sheet.getByTestId('refund-start').click();
+  await sheet.getByTestId(/^refund-qty-/).fill('1');
+  await sheet.getByTestId('refund-reason').fill('Damaged');
+  const sent = page.waitForResponse(response => response.url().endsWith('/tally/v1/commands')
+    && response.request().method() === 'POST' && response.request().postDataJSON().commands.some((command: SentCommand) => command.type === 'order.refund'));
+  await sheet.getByTestId('refund-submit').click();
+  const response = await sent;
+  const refund = response.request().postDataJSON().commands.find((command: SentCommand) => command.type === 'order.refund');
+  expect(refund.payload.cashierRef).toBe(till.email);
+  expect(refund.payload.cashierRef).not.toBe(till.name);
+  await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €9.52 to the original payment.');
+});
+
+test('a device-key till ends the checked cashier when its session ends, and signing in again does not bring them back', async ({ page }) => {
+  const till = await openDeviceTill(page);
+  await chooseCheckedCashier(page, till);
+  await page.route('**/tally/v1/commands', route => route.request().postData()?.includes('"order.create"')
+    ? route.fulfill({ status: 401, json: { message: 'Unauthorized' } }) : route.continue());
+  await sellOneMug(page);
+  const again = page.getByTestId('sign-in-again');
+  await expect(again).toContainText("This till's device key was refused.");
+  const cashier = page.getByTestId('register-bar-cashier');
+  await expect(cashier).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).toBeNull();
+  await page.unroute('**/tally/v1/commands');
+  await again.getByTestId('sign-in-again-api-key').fill(till.apiKey);
+  await again.getByTestId('sign-in-again-submit').click();
+  await expect(again).toHaveCount(0);
+  await expect(cashier).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
+});
+
+test('a device-key till ends the checked cashier when its register is closed', async ({ page }) => {
+  const till = await openDeviceTill(page);
+  await chooseCheckedCashier(page, till);
+  await page.getByTestId('register-open-panel').click();
+  await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
+  const count = page.getByTestId('register-count');
+  await expect(count).toBeVisible();
+  const cashier = page.getByTestId('register-bar-cashier');
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  await count.getByTestId('count-back').click();
+  await expect(page.getByTestId('register-open-panel')).toBeVisible();
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).not.toBeNull();
+  await page.getByTestId('register-open-panel').click();
+  await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
+  await count.getByTestId('count-amount').fill('100.00');
+  await count.getByTestId('count-close').click();
+  await expect(page.getByTestId('closure-sheet')).toBeVisible();
+  await expect(page.getByTestId('register-bar-cashier')).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).toBeNull();
+  const headers = { 'vendure-api-key': till.apiKey, 'vendure-token': CHANNEL_TOKEN };
+  const registers = `${STORE_URL}/tally/v1/registers`;
+  const boundId = await page.evaluate(key => localStorage.getItem(key), BOUND_REGISTER_ID_KEY);
+  const list = await page.request.get(registers, { headers });
+  await expect(list).toBeOK();
+  expect((await list.json()).items).toContainEqual(expect.objectContaining({ id: boundId }));
+  await expect.poll(async () => {
+    const detail = await page.request.get(`${registers}/${boundId}`, { headers });
+    await expect(detail).toBeOK();
+    return (await detail.json()).closures.items[0]?.closedBy;
+  }, { timeout: 30_000 }).toBe(till.email);
+});
+
+test('a device-key till keeps a cashier checked after its register closed', async ({ page }) => {
+  const till = await openDeviceTill(page);
+  await chooseCheckedCashier(page, till);
+  await page.getByTestId('register-open-panel').click();
+  await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
+  const count = page.getByTestId('register-count');
+  await count.getByTestId('count-amount').fill('100.00');
+  await count.getByTestId('count-close').click();
+  const cashier = page.getByTestId('register-bar-cashier');
+  await expect(cashier).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
+  await page.getByTestId('closure-sheet').getByTestId('closure-done').click();
+  await cashier.click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('cashier-check-username').fill(till.email);
+  await page.getByTestId('cashier-check-password').fill(till.password);
+  await page.getByTestId('cashier-check-submit').click();
+  await expect(page.getByTestId('cashier-check-username')).toHaveCount(0);
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  await cashier.click();
+  await page.getByTestId('stop-cashier').press('Escape');
+  await expect(page.getByTestId('cashier-sheet')).toHaveCount(0);
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).not.toBeNull();
+});
+
+test('a scan closes the cashier-check sheet like a panel, and adds', async ({ page }) => {
+  const till = await openDeviceTill(page);
+  await openCashierCheck(page);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe('INPUT');
+  await wedgeScan(page, '2000000000015');
+  await expect(page.getByTestId('cashier-check-username')).toHaveCount(0);
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await expect(page.getByTestId('register-bar-cashier')).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
+});
+
+test('while the store has not answered whether it checks cashiers, a device-key till lists only its own parked sales', async ({ page }) => {
+  const till = await openDeviceTill(page);
+  const mug = page.getByTestId('product-tile-Tally Fixture Mug');
+  await mug.click();
+  await chooseCheckedCashier(page, till);
+  await mug.click();
+  await mug.click();
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('stop-cashier').click();
+  await expect(page.getByTestId('register-bar-cashier')).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
+  // An aborted probe stays unknown (cashierCheck null); a held one is released by unroute and answers (#975 review).
+  await page.route('**/tally/v1/info', route => route.abort());
+  await page.reload();
+  await expect(page.getByTestId('sale-settings-retrying')).toBeVisible();
+  await page.unroute('**/tally/v1/info');
+  await page.getByTestId('parked-open').click();
+  const rows = page.getByTestId(/^parked-row-/);
+  await expect(rows.filter({ hasText: '€9.52' })).toBeVisible();
+  await expect(rows.filter({ hasText: '€19.04' })).toHaveCount(0);
+});
+
 test('a split sale, part cash and part card, is applied by the plugin with both payments', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('sign-in-url').fill(STORE_URL);
