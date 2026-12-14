@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parkedFor } from '@tallyui/pos';
 import {
   SESSION_KEY, clearSession, defaultStore, loadSession, saveSession, sessionContext, sessionKey, tillIdentity,
   type KeyValueStore, type Session,
@@ -121,4 +122,13 @@ it('uses the device name or fallback for devices and email for password sessions
   expect(tillIdentity({ ...session, kind: 'api-key', device: '' })).toBe('Device key');
   expect(tillIdentity(session)).toBe(session.email);
   expect(tillIdentity({ ...session, kind: 'password' })).toBe(session.email);
+});
+
+it("a cashier's identity is their email as Vendure normalises it, so a sale parked under one case is theirs under another", () => {
+  expect(tillIdentity({ ...session, email: ' Ann@Example.COM ' })).toBe('ann@example.com');
+  expect(tillIdentity({ ...session, email: 'SuperAdmin' })).toBe('SuperAdmin');
+  expect(tillIdentity({ ...session, email: ' superadmin ' })).toBe('superadmin');
+  const parked = [{ parkedBy: tillIdentity({ ...session, email: 'Ann@Example.com' }) }];
+  expect(parkedFor(parked, tillIdentity({ ...session, email: 'ann@example.com' }))).toHaveLength(1);
+  expect(tillIdentity({ ...session, kind: 'api-key', device: 'Front Counter' })).toBe('Front Counter');
 });
