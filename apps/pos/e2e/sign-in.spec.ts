@@ -2777,7 +2777,7 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await cashier.click();
   await expect(page.getByTestId('hand-to')).toBeVisible();
   await expect(page.getByTestId('customers-open')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await page.getByTestId('hand-over').press('Escape');
   await expect(page.getByTestId('hand-to')).toHaveCount(0);
   await page.getByTestId('customers-open').click();
   await expect(page.getByTestId('customers-panel')).toBeVisible();
