@@ -11,7 +11,7 @@ import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { expectClosureCash, openAllProducts, openRegister } from './register';
+import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister } from './register';
 import { wedgeScan } from './wedge';
 const OPEN_REGISTER_TEXT = APP_EN['vendurepos.pay_gate.open_register'];
 
@@ -429,7 +429,7 @@ test('a scan on the demo sign-in screen adds nothing to the next sale', async ({
 
 async function orderEntries(page: Page) {
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   const entries = page.getByTestId('orders-panel').getByText(ORDER_ENTRY);
   return entries;
 }
@@ -477,7 +477,7 @@ test("the Orders panel lists the store's orders by day, and searches and filters
   await expect(rows).toHaveAttribute('data-testid', 'orders-row-3');
   await expect(page.getByTestId('order-filter-customer')).toHaveText('Ada Lovelace');
 
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await expect(page.getByTestId('orders-empty')).toBeVisible();
   await expect(page.getByTestId('orders-search')).toHaveCount(0);
   await page.getByTestId('orders-open').click();
@@ -2206,7 +2206,7 @@ test("a demo cashier reprints a finished sale's receipt from the order sheet and
 
   // The reprint, built from the order the store holds, shows what the live receipt showed.
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await page.getByTestId('orders-panel').getByTestId(/^order-open-/).click();
   await page.getByTestId('order-sheet-receipt').click();
   const reprint = page.getByTestId('order-receipt');
@@ -2409,7 +2409,7 @@ test("a demo cashier emails a finished sale's receipt from the order sheet", asy
   await page.getByTestId('new-sale').click();
 
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await page.getByTestId('orders-panel').getByTestId(/^order-open-/).click();
   await page.getByTestId('order-sheet-receipt').click();
   await page.getByTestId('order-receipt-email').click();
@@ -2971,7 +2971,7 @@ test('a demo cashier refunds a mug from the order sheet; stock comes back and ex
   const sold = await mugStock(page);
 
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   const panel = page.getByTestId('orders-panel');
   await expect(panel.getByText(/· Synced$/)).toHaveCount(1);
   await panel.getByTestId(/^order-open-/).first().click();
@@ -5411,7 +5411,7 @@ test.describe('with a network printer', () => {
     await sellMug(page);
     await page.getByTestId('new-sale').click();
     await page.getByTestId('orders-open').click();
-    await page.getByTestId('orders-scope-till').click();
+    await chooseTillOrders(page);
     await page.getByTestId('orders-panel').getByTestId(/^order-open-/).click();
     await page.getByTestId('order-sheet-receipt').click();
     const reprint = page.getByTestId('order-receipt');

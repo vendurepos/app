@@ -4,7 +4,7 @@ import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { expectClosureCash, openAllProducts, openRegister } from './register';
+import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister } from './register';
 import { wedgeScan } from './wedge';
 
 declare global {
@@ -503,7 +503,7 @@ test('a rejected sale needs attention, is retried from the Orders panel and appl
   // Retried against the real store: requeue sends it under a new command id, and it applies.
   await page.unroute('**/tally/v1/commands');
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await panel.getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByTestId('orders-rejected')).toHaveCount(0, { timeout: 30_000 });
   await expect(panel.getByRole('heading', { name: 'Needs attention' })).toHaveCount(0);
@@ -1783,7 +1783,7 @@ test('signing in again in place keeps the cart and sells with the new session', 
   await expect(page.getByTestId('receipt')).toBeVisible();
   await page.getByTestId('new-sale').click();
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await expect(page.getByTestId('orders-panel').getByTestId(/^order-row-/).first()).toHaveText(/· Synced$/, { timeout: 60_000 });
   await page.getByTestId('orders-open').click();
   expect(await cspViolations(page)).toEqual([]);
@@ -1893,7 +1893,7 @@ test('a sale another cashier parked cannot be resumed from Orders: it waits for 
   const panel = page.getByTestId('orders-panel');
   const mug = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await panel.getByTestId(`order-${orderId}-reopen`).click();
   await expect(mug).toBeVisible();
 
@@ -1907,7 +1907,7 @@ test('a sale another cashier parked cannot be resumed from Orders: it waits for 
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await panel.getByTestId(`order-${orderId}-resume`).click();
   await expect(page.getByTestId('open-sale-error')).toHaveText('Another cashier parked this sale. It waits in their Parked sales until they sign in again.');
   await expect(mug).toHaveCount(0);
@@ -1922,7 +1922,7 @@ test('a sale another cashier parked cannot be resumed from Orders: it waits for 
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await panel.getByTestId(`order-${orderId}-resume`).click();
   await expect(mug).toBeVisible();
 });
@@ -2025,7 +2025,7 @@ test("a till signs in clean after the store's epoch changes: its old orders are 
   const panel = page.getByTestId('orders-panel');
   const rows = panel.getByTestId(/^order-row-/);
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await expect(rows.first()).toHaveText(/· Synced$/, { timeout: 60_000 });
   await page.getByTestId('orders-open').click();
   await expectNothingWaiting(page);
@@ -2038,7 +2038,7 @@ test("a till signs in clean after the store's epoch changes: its old orders are 
   await signInAfterSignOut(page);
   await expect(notice).toHaveText('The store changed since this till last signed in, so the till refreshed its copy of the store.');
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await expect(panel).toBeVisible();
   await expect(rows).toHaveCount(0);
 
@@ -2047,7 +2047,7 @@ test("a till signs in clean after the store's epoch changes: its old orders are 
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   await expect(notice).toHaveCount(0);
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await expect(panel).toBeVisible();
   await expect(rows).toHaveCount(0);
   expect([...violations, ...await cspViolations(page)]).toEqual([]);
@@ -2089,7 +2089,7 @@ test('with a sale waiting to send, a changed epoch signs in with the count and k
   const panel = page.getByTestId('orders-panel');
   const rows = panel.getByTestId(/^order-row-/);
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await expect(rows).toHaveCount(1);
   await page.getByTestId('orders-open').click();
   await page.unroute('**/tally/v1/commands');
@@ -2109,7 +2109,7 @@ test('with a sale waiting to send, a changed epoch signs in with the count and k
   await signInAfterSignOut(page);
   await expect(notice).toHaveText('The store changed since this till last signed in, so the till refreshed its copy of the store.');
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   await expect(panel).toBeVisible();
   await expect(rows).toHaveCount(0);
   expect(await cspViolations(page)).toEqual([]);
@@ -2332,7 +2332,7 @@ test('a sale to a searched customer, and one to a new customer, land on those cu
       await page.getByTestId('new-sale').click();
     }
     await page.getByTestId('orders-open').click();
-    await page.getByTestId('orders-scope-till').click();
+    await chooseTillOrders(page);
     await expect(page.getByTestId('orders-panel').getByText(/· Synced$/)).toHaveCount(2, { timeout: 60_000 });
     const orders = await page.request.post(`${STORE_URL}/admin-api`, {
       headers,
@@ -3686,7 +3686,7 @@ test('a till refund: a cash sale is refunded a mug at a time, the first resent a
   await page.getByTestId('receipt').getByTestId('new-sale').click();
 
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   const panel = page.getByTestId('orders-panel');
   await expect(panel.getByText(/· Synced$/)).toHaveCount(1, { timeout: 30_000 });
   await panel.getByTestId(/^order-open-/).first().click();
@@ -3791,7 +3791,7 @@ test('a till refund of a till-discounted line is priced as the store prices it, 
   await page.getByTestId('receipt').getByTestId('new-sale').click();
 
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   const panel = page.getByTestId('orders-panel');
   await expect(panel.getByText(/· Synced$/)).toHaveCount(1, { timeout: 30_000 });
   await panel.getByTestId(/^order-open-/).first().click();
@@ -3873,7 +3873,7 @@ test('order.refund v2: a line remainder and the sale cash rounding go back toget
     await tender.getByTestId('tender-complete').click();
     await page.getByTestId('receipt').getByTestId('new-sale').click();
     await page.getByTestId('orders-open').click();
-    await page.getByTestId('orders-scope-till').click();
+    await chooseTillOrders(page);
     const panel = page.getByTestId('orders-panel');
     await expect(panel.getByText(/· Synced$/)).toHaveCount(1, { timeout: 30_000 });
     await panel.getByTestId(/^order-open-/).first().click();
@@ -3961,7 +3961,7 @@ test("order.refund v2: a stale till is shown the store's cash rounding and refun
     await tender.getByTestId('tender-complete').click();
     await page.getByTestId('receipt').getByTestId('new-sale').click();
     await page.getByTestId('orders-open').click();
-    await page.getByTestId('orders-scope-till').click();
+    await chooseTillOrders(page);
     const panel = page.getByTestId('orders-panel');
     await expect(panel.getByText(/· Synced$/)).toHaveCount(1, { timeout: 30_000 });
     await panel.getByTestId(/^order-open-/).first().click();
@@ -4071,7 +4071,7 @@ test('a till refund tapped twice at once sends one refund and Vendure applies on
   await tender.getByTestId('tender-complete').click();
   await page.getByTestId('receipt').getByTestId('new-sale').click();
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   const panel = page.getByTestId('orders-panel');
   await expect(panel.getByText(/· Synced$/)).toHaveCount(1, { timeout: 30_000 });
   await panel.getByTestId(/^order-open-/).first().click();
@@ -4289,7 +4289,7 @@ test('a walk-in sale reads Guest in Orders and on its sheet, and the walk-in is 
   await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
   await page.getByTestId('receipt').getByTestId('new-sale').click();
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('orders-scope-till').click();
+  await chooseTillOrders(page);
   const panel = page.getByTestId('orders-panel');
   await expect(panel.getByText(/· Synced$/)).toHaveCount(1, { timeout: 30_000 });
   await panel.getByTestId(/^order-open-/).first().click();
