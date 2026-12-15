@@ -1540,4 +1540,130 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
   });
+
+  // #704: the till resends an Error leg's PaymentIntent in a new sale B, which records it Authorized.
+  async function resend(leg: ReturnType<typeof card>) {
+    makeCaptureUncertain();
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    const order = await orderOf(result);
+    expect(order.payments).toMatchObject([{ state: 'Authorized', transactionId: leg.reference }]);
+    return { result, code: order.code, paymentId: order.payments[0].id };
+  }
+  async function handMovedError(result: OrderCreateResult) {
+    const { id, state } = (await orderOf(result)).payments[0];
+    expect(state).toBe('Authorized');
+    const { transitionPaymentToState } = await adminClient.query(parse('mutation T($id: ID!) { transitionPaymentToState(id: $id, state: "Error") { ... on Payment { state metadata } ... on ErrorResult { message } } }'),
+      { id: environment.encode(id) });
+    expect(transitionPaymentToState.state).toBe('Error');
+    expect(transitionPaymentToState.metadata.stripeHold).toBeUndefined();
+    return id;
+  }
+  async function privateNotes(result: OrderCreateResult): Promise<string[]> {
+    const { order } = await adminClient.query<{ order: { history: { items: Array<{ type: string; isPublic: boolean; data: { note?: string } }> } } }>(
+      parse('query Notes($id: ID!) { order(id: $id) { history { items { type isPublic data } } } }'), { id: result.serverRefs!.orderId });
+    return order.history.items.filter(item => item.type === 'ORDER_NOTE' && !item.isPublic).map(item => item.data.note ?? '');
+  }
+  async function expectSkipped(a: { result: OrderCreateResult; command: { id: string } }, aPaymentId: Payment['id'], b: Awaited<ReturnType<typeof resend>>, bState: string) {
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    expect(await orderOf(a.result)).toMatchObject({ state: 'Cancelled', payments: [{ id: aPaymentId, state: 'Error' }] });
+    expect(await orderOf(b.result)).toMatchObject({ payments: [{ id: b.paymentId, state: bState }] });
+    expect(await stored(a.command.id)).toMatchObject({ status: 'rejected' });
+    expect(await privateNotes(a.result)).toContainEqual(expect.stringContaining(`is held by order ${b.code} (payment ${b.paymentId})`));
+  }
+
+  it('(e16) leaves a release_failed hold that another sale holds Authorized and notes the order', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const a = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      const b = await resend(leg);
+      await a.reject();
+      expect(intents.get(pi)?.status).toBe('requires_capture');
+      await expectSkipped(a, id, b, 'Authorized');
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e17) leaves a hand-moved Error hold that another sale holds Authorized', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const a = await adminSale(leg);
+      const id = await handMovedError(a.result);
+      const b = await resend(leg);
+      intents.get(pi)!.status = 'requires_capture';
+      await a.reject();
+      expect(intents.get(pi)?.status).toBe('requires_capture');
+      await expectSkipped(a, id, b, 'Authorized');
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e18) asks for no Stripe refund of a PaymentIntent another sale captured', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const a = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      const b = await resend(leg);
+      const { settlePayment } = await adminClient.query(parse('mutation Settle($id: ID!) { settlePayment(id: $id) { ... on Payment { state } } }'),
+        { id: environment.encode(b.paymentId) });
+      expect(settlePayment).toEqual({ state: 'Settled' });
+      expect(intents.get(pi)?.status).toBe('succeeded');
+      fake.listRefunds.mockResolvedValue({ object: 'list', data: [], has_more: false });
+      await a.reject();
+      await expectSkipped(a, id, b, 'Settled');
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.listRefunds.mockReset(); }
+  });
+
+  it('(e19) still releases the hold when the other sale\'s payment on it is Cancelled', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const a = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      const b = await resend(leg);
+      await connection.rawConnection.getRepository(Payment).update(b.paymentId, { state: 'Cancelled' });
+      await a.reject();
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, `tally-cancel-${pi}-${id}`);
+      expect(await orderOf(a.result)).toMatchObject({ state: 'Cancelled', payments: [{ id, state: 'Cancelled' }] });
+      expect(await stored(a.command.id)).toMatchObject({ status: 'rejected' });
+      expect((await privateNotes(a.result)).filter(text => text.includes('was not released'))).toEqual([]);
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e20) refuses to reject an Authorized hold another order also holds Authorized', async () => {
+    const leg = card(), other = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const a = await adminSale(leg);
+      const id = (await orderOf(a.result)).payments[0].id;
+      const b = await resend(other);
+      await connection.rawConnection.getRepository(Payment).update(b.paymentId, { transactionId: pi });
+      await expect(a.reject()).rejects.toThrow(new Error(`Command ${a.command.id} is not rejected: payment ${id}: PaymentIntent ${pi} is also recorded on order ${b.code} (payment ${b.paymentId}); resolve that order's payment first, then reject again`));
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(intents.get(pi)?.status).toBe('requires_capture');
+      const order = await orderOf(a.result);
+      expect(order.state).not.toBe('Cancelled');
+      expect(order.payments).toMatchObject([{ id, state: 'Authorized' }]);
+      expect(await stored(a.command.id)).toMatchObject({ status: 'needs_admin' });
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  for (const [row, status] of [['e21', 'processing'], ['e22', 'requires_payment_method']] as const) {
+    it(`(${row}) leaves a hand-moved Error payment alone when its PaymentIntent reads ${status}`, async () => {
+      const leg = card(), pi = leg.reference;
+      try {
+        makeCaptureUncertain();
+        const { result, command, reject } = await adminSale(leg);
+        const id = await handMovedError(result);
+        intents.get(pi)!.status = status;
+        await reject();
+        expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+        expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ id, state: 'Error' }] });
+        expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+      } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+    });
+  }
 });

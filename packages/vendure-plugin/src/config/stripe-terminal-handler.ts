@@ -45,6 +45,17 @@ export async function stripePaymentIntentRecorded(connection: TransactionalConne
   return await connection.getRepository(ctx, Payment).count({ where: { transactionId: paymentIntentId, state: Not(In(['Declined', 'Cancelled', 'Error'])) } }) > 0;
 }
 
+/** #704: the live payment (Authorized or Settled) of another order that records this PaymentIntent, if any. */
+export async function stripePaymentIntentHeldElsewhere(connection: TransactionalConnection, ctx: RequestContext, paymentIntentId: string, orderId: ID): Promise<{ paymentId: ID; orderId: ID; orderCode: string } | undefined> {
+  const payment = await connection.getRepository(ctx, Payment).createQueryBuilder('payment')
+    .innerJoin('payment.order', 'order').addSelect(['order.id', 'order.code'])
+    .where('payment.transactionId = :paymentIntentId', { paymentIntentId })
+    .andWhere('payment.state IN (:...states)', { states: ['Authorized', 'Settled'] })
+    .andWhere('order.id <> :orderId', { orderId })
+    .orderBy('payment.id', 'ASC').getOne();
+  return payment ? { paymentId: payment.id, orderId: payment.order.id, orderCode: payment.order.code } : undefined;
+}
+
 export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>): PaymentMethodConfigOptions<typeof stripeTerminalArgs> {
   let connection: TransactionalConnection;
   let configService: ConfigService;
