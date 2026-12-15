@@ -341,20 +341,18 @@ export class OrderCreateService {
       const row = await ledger.findOne({ where: { id: commandId }, lock: { mode: 'pessimistic_write' } });
       if (row?.status !== 'needs_admin') throw new Error(`Command ${commandId} does not need an admin`);
       const stored = row.result as unknown as OrderCreateResult;
-      const stockIds = new Set(row.topUps?.map(topUp => topUp.variantId));
       if (resolution === 'rejected') {
         // #711: Take refund.service's order lock before stock, as a till refund does, so a racing refund is counted or refused not_till_order.
         await this.connection.getRepository(txCtx, Order).createQueryBuilder('order').setLock('for_no_key_update')
           .where('order.id = :id', { id: this.decodeId(stored.serverRefs!.orderId) }).getOne();
-        const lines = await this.connection.getRepository(txCtx, OrderLine).createQueryBuilder('line').select('line.productVariantId', 'variantId')
-          .where('line.orderId = :id', { id: this.decodeId(stored.serverRefs!.orderId) }).getRawMany<{ variantId: ID }>();
-        for (const line of lines) stockIds.add(String(line.variantId));
       }
       // Either resolution takes back the top-up the failed take-back left, exactly where it was made
       // (the admin's channel may have another default location), in the resolution's transaction.
-      // #704 review: stock before the PaymentIntent locks, as order.create takes them, so a rejection and a resend of the same sale cannot deadlock.
-      if (stockIds.size) await this.lockStock(txCtx, [...stockIds]);
-      for (const topUp of row.topUps ?? []) await this.adjustStock(txCtx, topUp.variantId, topUp.stockLocationId, -topUp.quantity);
+      const takeBackTopUps = async () => {
+        if (row.topUps?.length) await this.lockStock(txCtx, [...new Set(row.topUps.map(topUp => topUp.variantId))]);
+        for (const topUp of row.topUps ?? []) await this.adjustStock(txCtx, topUp.variantId, topUp.stockLocationId, -topUp.quantity);
+      };
+      if (resolution === 'applied') await takeBackTopUps();
       let tillCashRefundedMinor = 0;
       if (resolution === 'rejected') {
         // Rulings 4, N4 and re-ruling 1: a rejected row never keeps a live order. The top-up, the settled
@@ -390,6 +388,8 @@ export class OrderCreateService {
           try { await lockStripePaymentIntent(this.connection, txCtx, intentId); }
           catch (error) { throw error instanceof StripeConfigurationError ? refuse(error.message) : error; }
         }
+        // #704 review: order.create locks the PaymentIntent (createPayment, step 6) before stock (the recipe's lockStock), so a rejection takes its PaymentIntent locks before any stock lock.
+        await takeBackTopUps();
         const heldElsewhere = new Map<string, NonNullable<Awaited<ReturnType<typeof stripePaymentIntentHeldElsewhere>>>>();
         for (const intentId of intentIds) {
           const hit = await stripePaymentIntentHeldElsewhere(this.connection, txCtx, intentId, orderId);

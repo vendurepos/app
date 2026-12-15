@@ -1706,13 +1706,16 @@ describe('order.create on Stripe Terminal tenders', () => {
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
   });
 
-  it('(e25) takes line stock before the PaymentIntent lock when rejecting a resent sale', async () => {
+  it('(e25) the rejection holds the PI lock while it waits for stock, top-ups included', async () => {
     const leg = card(), pi = leg.reference;
     try {
       makeCaptureUncertain();
       const a = await adminSale(leg);
       const id = await errorLeg(leg, 'release_failed');
       const b = await resend(leg);
+      const variantId = String(decode(variantIds.mug[0]));
+      const [{ stockLocationId }] = await connection.rawConnection.query('SELECT "stockLocationId" FROM stock_level WHERE "productVariantId" = $1 ORDER BY "stockLocationId" LIMIT 1', [variantId]);
+      await connection.rawConnection.getRepository(TallyCommand).update(a.command.id, { topUps: [{ variantId, stockLocationId: String(stockLocationId), quantity: 1 }] });
       const holder = connection.rawConnection.createQueryRunner();
       let rejection: Promise<unknown>, ok: boolean;
       await holder.startTransaction();
@@ -1723,7 +1726,7 @@ describe('order.create on Stripe Terminal tenders', () => {
         [{ ok }] = await holder.query('SELECT pg_try_advisory_xact_lock($1, hashtext($2)) AS ok', [STRIPE_INTENT_LOCK_NAMESPACE, pi]);
       } finally { await holder.rollbackTransaction(); await holder.release(); }
       const outcome = await Promise.race([rejection, delay(10_000, 'rejection timed out', { ref: false })]);
-      expect(ok).toBe(true);
+      expect(ok).toBe(false);
       expect(outcome).toHaveProperty('result');
       expect(intents.get(pi)?.status).toBe('requires_capture');
       await expectSkipped(a, id, b, 'Authorized');
@@ -1750,6 +1753,31 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(outcome).toHaveProperty('result');
       expect(intents.get(pi)?.status).toBe('requires_capture');
       await expectSkipped(a, id, b, 'Authorized');
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it("(e27) a resend during the rejection's stock wait does not deadlock", async () => {
+    const leg = card();
+    try {
+      makeCaptureUncertain();
+      const a = await adminSale(leg);
+      await errorLeg(leg, 'release_failed');
+      const holder = connection.rawConnection.createQueryRunner();
+      let rejection: Promise<unknown>, resent: Promise<{ status: number; body: string } | { error: string }>;
+      await holder.startTransaction();
+      try {
+        await holder.query('SELECT id FROM stock_level WHERE "productVariantId" = $1 ORDER BY "stockLocationId" FOR UPDATE', [decode(variantIds.mug[0])]);
+        rejection = a.reject().then(result => ({ result }), error => ({ error: String(error) }));
+        await delay(400);
+        makeCaptureUncertain();
+        resent = request(sale(leg)).then(async response => ({ status: response.status, body: await response.text() }), error => ({ error: String(error) }));
+        await delay(600);
+      } finally { await holder.rollbackTransaction(); await holder.release(); }
+      const [outcome, response] = await Promise.all([rejection, resent]);
+      expect(outcome).toHaveProperty('result');
+      expect(response).not.toHaveProperty('error');
+      expect(response).toHaveProperty('status', 200);
+      expect(response).toHaveProperty('body', expect.stringContaining('payment_unverified'));
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
   });
 });
