@@ -1,10 +1,15 @@
+import { recordRegisterFact } from '@tallyui/pos';
 import { afterEach, expect, it, vi } from 'vitest';
 import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
+import { printLines } from './print-lines';
 import {
-  cashMovementsFromRead, remoteXReport, xReportOffered, type MovementRead,
+  cashMovementsFromRead, printRemoteXReport, remoteXReport, xReportOffered, type MovementRead,
 } from './remote-x-report';
 import type { Session } from './session';
+
+vi.mock('./print-lines', () => ({ printLines: vi.fn() }));
+vi.mock('@tallyui/pos', async (importActual) => ({ ...await importActual<typeof import('@tallyui/pos')>(), recordRegisterFact: vi.fn() }));
 
 const session: Session = {
   url: 'http://127.0.0.1:3200', email: 'cashier@example.com', token: 'token-1',
@@ -28,7 +33,38 @@ const live = {
 const context = { store: 'Shop', currency: 'EUR', timezone: 'UTC', locale: 'en', blind: false, printedAt: '2026-09-30T12:00:00.000Z', t: englishT };
 const answer = (status: number, body: unknown = {}) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.mocked(printLines).mockReset();
+  vi.mocked(recordRegisterFact).mockReset();
+});
+
+const report = { lines: ['line 1', 'line 2'], sessionId: 'session-9' };
+const actor = { id: 'cashier@example.com', name: 'Cashier' };
+
+it('records the remote dispatch only after the print resolves', async () => {
+  let finishPrint!: () => void;
+  vi.mocked(printLines).mockReturnValueOnce(new Promise<void>((resolve) => { finishPrint = resolve; }));
+  const pending = printRemoteXReport(report, 'drawer-2', actor, englishT);
+  expect(vi.mocked(printLines).mock.calls).toStrictEqual([['X report', ['line 1', 'line 2']]]);
+  expect(recordRegisterFact).not.toHaveBeenCalled();
+  finishPrint();
+  await pending;
+  expect(vi.mocked(recordRegisterFact).mock.calls).toStrictEqual([[{ kind: 'x-report-dispatched', sessionId: 'session-9', registerId: 'drawer-2', actor }]]);
+});
+
+it('rethrows a failed remote print without recording a dispatch', async () => {
+  const error = new Error('printer gone');
+  vi.mocked(printLines).mockRejectedValueOnce(error);
+  await expect(printRemoteXReport(report, 'drawer-2', actor, englishT)).rejects.toBe(error);
+  expect(recordRegisterFact).not.toHaveBeenCalled();
+});
+
+it('prints without recording a dispatch when there is no actor', async () => {
+  await printRemoteXReport(report, 'drawer-2', undefined, englishT);
+  expect(printLines).toHaveBeenCalledTimes(1);
+  expect(recordRegisterFact).not.toHaveBeenCalled();
+});
 
 it("prints another register's live session with the plugin's void as the till's", async () => {
   const fetch = answer(200, { session: live, closures: { items: [] } });

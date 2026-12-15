@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { Button, DateRangeMenu, Dialog, DialogContent, DialogTitle, Tabs, TabsList, TabsTrigger, Text } from '@tallyui/components';
-import { formatClosureDate, presetRange, recordRegisterFact, watchFresh, type Actor, type Closure, type ClosureCollection, type DatePreset, type DayRange, type RegisterSession, type useRegisterSession } from '@tallyui/pos';
+import { formatClosureDate, presetRange, watchFresh, type Actor, type Closure, type ClosureCollection, type DatePreset, type DayRange, type RegisterSession, type useRegisterSession } from '@tallyui/pos';
 import {
   closureRegisterNames,
   closureCashiers, closureCsvFileName, closureHistoryCsv, closureHistoryRows, closureSummary, fetchChannelClosures, mergeClosures, openSessionRows, zCopyLines, type ClosureFilters, type ClosureHistoryRow,
 } from './closure-history';
 import { printLines } from './print-lines';
-import { remoteXReport, xReportOffered } from './remote-x-report';
+import { printRemoteXReport, remoteXReport, xReportOffered } from './remote-x-report';
 import type { Session } from './session';
 import { useDateLocale } from './language-setting';
 import { useAppT } from './use-app-t';
@@ -118,8 +118,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
     if (!session) return;
     const answer = await remoteXReport(session, target.registerId, { store, currency, timezone, locale, blind, printedAt: new Date().toISOString(), t });
     if ('notice' in answer) { setXNotice({ registerId: target.registerId, text: answer.notice, retry: answer.retry }); if (answer.refresh) setReload((count) => count + 1); return; }
-    try { await printLines(t('vendurepos.print_title.x_report'), answer.lines); } catch (e) { setError(e instanceof Error ? e.message : String(e)); return; }
-    if (actor) recordRegisterFact({ kind: 'x-report-dispatched', sessionId: answer.sessionId, registerId: target.registerId, actor });
+    try { await printRemoteXReport(answer, target.registerId, actor, t); } catch (e) { setError(e instanceof Error ? e.message : String(e)); return; }
   };
   const openRow = rows.find((row) => row.id === openId);
   const openClosure = merged.find((row) => row.id === openId);

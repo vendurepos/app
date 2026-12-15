@@ -1,5 +1,6 @@
-import type { CashMovement } from '@tallyui/pos';
+import { recordRegisterFact, type Actor, type CashMovement } from '@tallyui/pos';
 import type { AppT } from './app-strings';
+import { printLines } from './print-lines';
 import { sessionContext, type Session } from './session';
 import { xReportLines } from './x-report';
 
@@ -86,4 +87,11 @@ export async function remoteXReport(session: Session, registerId: string, { stor
     failedRefunds: Array.isArray(live.failedRefunds) ? live.failedRefunds : [],
   }, { store, currency, timezone, locale, printedAt }, t);
   return { lines, sessionId: live.id };
+}
+
+/** Prints another register's X report (from remoteXReport) and records its dispatch, as printXReport does for this till's own.
+ * A failed print rethrows and records nothing; without an actor it prints and records nothing. */
+export async function printRemoteXReport(report: { lines: string[]; sessionId: string }, registerId: string, actor: Actor | undefined, t: AppT): Promise<void> {
+  await printLines(t('vendurepos.print_title.x_report'), report.lines);
+  if (actor) recordRegisterFact({ kind: 'x-report-dispatched', sessionId: report.sessionId, registerId, actor });
 }
