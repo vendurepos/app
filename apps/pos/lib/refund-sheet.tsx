@@ -19,10 +19,12 @@ function parseQuantity(text: string, max: number): number | null {
 }
 
 /** The till's refund of an order's items to their original payment, in OrderSheet's footer. */
-export function RefundSheet({ order, session, cashierRef, refunds, registerSession, deviceId, capabilities, onRefunded }: {
+export function RefundSheet({ order, session, cashierRef, refunds, registerSession, deviceId, capabilities, onRefunded, onReload }: {
   order: TillOrder; session: Session; cashierRef: string; refunds: PosRefundCollection | null;
   registerSession: RegisterSession | null; deviceId: string; capabilities: ServerCapabilities | undefined;
   onRefunded(): void;
+  /** Re-reads the order from the store (OrderSheet's reload); the sheet stays mounted and keeps its form. */
+  onReload(): void;
 }): JSX.Element | null {
   const t = useAppT();
   const [formOpen, setFormOpen] = useState(false);
@@ -79,8 +81,8 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
       const answer = refundAnswer(envelope, attempt, order.currencyCode, t);
       setCorrection(answer.correction);
       setMessage(answer.message);
-      // The store refused that id, so the cashier's next try is a new refund.
-      if (attempt.kind === 'answered' && attempt.outcome.kind === 'rejected') mintIds();
+      // The store refused that id, so the cashier's next try is a new refund, built from the store's current order (#581).
+      if (attempt.kind === 'answered' && attempt.outcome.kind === 'rejected') { mintIds(); onReload(); }
       // Send again is always the same envelope: the pending record's own, or the one just sent. Never a new id.
       setResend(answer.message.sendAgain ? (attempt.kind === 'pending' ? attempt.record.envelope : envelope) : null);
       if (answer.message.done) {

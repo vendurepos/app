@@ -4109,8 +4109,7 @@ test('order.refund v2: a line remainder and the sale cash rounding go back toget
   });
 });
 
-test("order.refund v2: a stale till is shown the store's cash rounding and refunds only on the cashier's confirm", async ({ page }) => {
-  await withRoundingCash(page, async (methodName) => {
+async function staleRoundingRefund(page: Page, methodName: string) {
     const commands: (SentCommand & { deviceId: string })[] = [];
     const results = new Map<string, unknown>();
     let createHeaders: Record<string, string> = {};
@@ -4175,31 +4174,28 @@ test("order.refund v2: a stale till is shown the store's cash rounding and refun
     };
     const response = await page.request.post(`${STORE_URL}/tally/v1/commands`, { headers: createHeaders, data: { commands: [outside] } });
     expect((await response.json()).results).toMatchObject([{ id: outside.id, status: 'applied', refund: { totalMinor: 952 } }]);
+    return { sheet, commands, results, readOrder, mug, coffee };
+}
 
+test("order.refund v2: a stale till is shown the store's cash rounding and refunds only on the cashier's confirm", async ({ page }) => {
+  await withRoundingCash(page, async (methodName) => {
+    const { sheet, commands, results, readOrder, coffee } = await staleRoundingRefund(page, methodName);
     await sheet.getByTestId(`refund-qty-${coffee}`).fill('1');
     await sheet.getByTestId('refund-reason').fill('Damaged');
     const refundsSent = () => commands.filter(({ type }) => type === 'order.refund');
     const message = sheet.getByTestId('refund-message');
     const confirm = sheet.getByTestId('refund-correction-confirm');
-    for (const count of [1, 2]) {
-      await sheet.getByTestId('refund-submit').click();
-      await expect(message).toHaveText('The store worked out the cash rounding differently, so nothing was refunded. This refund comes to €13.88, not €13.90. Check it with the customer, then confirm.');
-      await expect(confirm).toHaveText('Refund €13.88');
-      await expect(sheet.getByTestId('refund-form')).toHaveCount(0);
-      await expect(sheet.getByTestId('refund-start')).toHaveCount(0);
-      expect(refundsSent()).toHaveLength(count);
-      const refused = refundsSent()[count - 1];
-      expect(refused).toMatchObject({ version: 2, payload: { lines: [{ orderLineId: coffee, quantity: 1 }], reason: 'Damaged', totalMinor: 1390 } });
-      expect(refused.payload).not.toHaveProperty('cashRoundingMinor');
-      await expect.poll(() => results.get(refused.id)).toMatchObject({ status: 'rejected', error: { code: 'amount_mismatch', data: { expectedRoundingMinor: -2 } } });
-      if (count === 1) {
-        await sheet.getByTestId('refund-correction-cancel').click();
-        await expect(message).toHaveCount(0);
-        await expect(confirm).toHaveCount(0);
-        expect(refundsSent()).toHaveLength(1);
-      }
-    }
-    expect(refundsSent()).toHaveLength(2);
+    await sheet.getByTestId('refund-submit').click();
+    await expect(message).toHaveText('The store worked out the cash rounding differently, so nothing was refunded. This refund comes to €13.88, not €13.90. Check it with the customer, then confirm.');
+    await expect(confirm).toHaveText('Refund €13.88');
+    await expect(sheet.getByTestId('refund-form')).toHaveCount(0);
+    await expect(sheet.getByTestId('refund-start')).toHaveCount(0);
+    expect(refundsSent()).toHaveLength(1);
+    const refused = refundsSent()[0];
+    expect(refused).toMatchObject({ version: 2, payload: { lines: [{ orderLineId: coffee, quantity: 1 }], reason: 'Damaged', totalMinor: 1390 } });
+    expect(refused.payload).not.toHaveProperty('cashRoundingMinor');
+    await expect.poll(() => results.get(refused.id)).toMatchObject({ status: 'rejected', error: { code: 'amount_mismatch', data: { expectedRoundingMinor: -2 } } });
+    await expect(page.getByTestId('order-sheet-payment-refunded')).toContainText('€9.52');
     let release!: () => void;
     const released = new Promise<void>((resolve) => { release = resolve; });
     const hold = async (route: Route) => {
@@ -4209,7 +4205,7 @@ test("order.refund v2: a stale till is shown the store's cash rounding and refun
     };
     await page.route('**/tally/v1/commands', hold);
     await confirm.click();
-    await expect.poll(() => refundsSent().length).toBe(3);
+    await expect.poll(() => refundsSent().length).toBe(2);
     await expect(message).toHaveText('The store worked out the cash rounding differently, so nothing was refunded. This refund comes to €13.88, not €13.90. Check it with the customer, then confirm.');
     await expect(sheet.getByTestId('refund-form')).toHaveCount(0);
     await expect(sheet.getByTestId('refund-correction-cancel')).toBeDisabled();
@@ -4217,13 +4213,55 @@ test("order.refund v2: a stale till is shown the store's cash rounding and refun
     await expect(message).toHaveText('Refunded €13.88 to the original payment.');
     await page.unroute('**/tally/v1/commands', hold);
     const sent = refundsSent();
-    expect(sent).toHaveLength(3);
-    expect(new Set(sent.map(({ id }) => id)).size).toBe(3);
-    expect(new Set(sent.map(({ payload }) => payload.clientRefundId)).size).toBe(3);
-    const corrected = sent[2];
-    expect(corrected).toMatchObject({ version: 2, payload: { cashRoundingMinor: -2, totalMinor: 1388, reason: sent[1].payload.reason } });
-    expect(corrected.payload.lines).toEqual(sent[1].payload.lines);
+    expect(sent).toHaveLength(2);
+    expect(new Set(sent.map(({ id }) => id)).size).toBe(2);
+    expect(new Set(sent.map(({ payload }) => payload.clientRefundId)).size).toBe(2);
+    const corrected = sent[1];
+    expect(corrected).toMatchObject({ version: 2, payload: { cashRoundingMinor: -2, totalMinor: 1388, reason: sent[0].payload.reason } });
+    expect(corrected.payload.lines).toEqual(sent[0].payload.lines);
     await expect.poll(() => results.get(corrected.id)).toMatchObject({ status: 'applied', refund: { totalMinor: 1388 } });
+    const { payments } = await readOrder();
+    expect(payments.flatMap(({ refunds }) => refunds).filter(({ state }) => state !== 'Failed')).toEqual([
+      { total: 952, state: 'Settled' }, { total: 1388, state: 'Settled' },
+    ]);
+    expect(await cspViolations(page)).toEqual([]);
+    expect(cspConsole).toEqual([]);
+  });
+});
+
+test("order.refund v2: cancelling a store's rounding correction shows the store's current order, and the next refund carries its rounding (#581)", async ({ page }) => {
+  await withRoundingCash(page, async (methodName) => {
+    const { sheet, commands, results, readOrder, mug, coffee } = await staleRoundingRefund(page, methodName);
+    await expect(page.getByTestId('order-sheet-payment-refunded')).toHaveCount(0);
+    await sheet.getByTestId(`refund-qty-${coffee}`).fill('1');
+    await sheet.getByTestId('refund-reason').fill('Damaged');
+    const refundsSent = () => commands.filter(({ type }) => type === 'order.refund');
+    const message = sheet.getByTestId('refund-message');
+    await sheet.getByTestId('refund-submit').click();
+    await expect(message).toHaveText('The store worked out the cash rounding differently, so nothing was refunded. This refund comes to €13.88, not €13.90. Check it with the customer, then confirm.');
+    expect(refundsSent()).toHaveLength(1);
+    const refused = refundsSent()[0];
+    expect(refused.payload.totalMinor).toBe(1390);
+    expect(refused.payload).not.toHaveProperty('cashRoundingMinor');
+    await expect.poll(() => results.get(refused.id)).toMatchObject({ status: 'rejected', error: { code: 'amount_mismatch' } });
+
+    await sheet.getByTestId('refund-correction-cancel').click();
+    await expect(message).toHaveCount(0);
+    await expect(sheet.getByTestId('refund-correction-confirm')).toHaveCount(0);
+    await expect(sheet.getByTestId('refund-form')).toBeVisible();
+    await expect(sheet.getByTestId(`refund-qty-${mug}`)).toHaveCount(0);
+    await expect(sheet.getByTestId(`refund-qty-${coffee}`)).toHaveValue('1');
+    await expect(sheet.getByTestId('refund-reason')).toHaveValue('Damaged');
+    await expect(page.getByTestId('order-sheet-payment-refunded')).toContainText('€9.52');
+
+    await sheet.getByTestId('refund-submit').click();
+    await expect(message).toHaveText('Refunded €13.88 to the original payment.');
+    const sent = refundsSent();
+    expect(sent).toHaveLength(2);
+    expect(sent[1].id).not.toBe(sent[0].id);
+    expect(sent[1].payload.clientRefundId).not.toBe(sent[0].payload.clientRefundId);
+    expect(sent[1]).toMatchObject({ version: 2, payload: { lines: [{ orderLineId: coffee, quantity: 1 }], cashRoundingMinor: -2, totalMinor: 1388, reason: 'Damaged' } });
+    await expect.poll(() => results.get(sent[1].id)).toMatchObject({ status: 'applied', refund: { totalMinor: 1388 } });
     const { payments } = await readOrder();
     expect(payments.flatMap(({ refunds }) => refunds).filter(({ state }) => state !== 'Failed')).toEqual([
       { total: 952, state: 'Settled' }, { total: 1388, state: 'Settled' },
