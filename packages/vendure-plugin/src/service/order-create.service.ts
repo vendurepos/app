@@ -341,14 +341,19 @@ export class OrderCreateService {
       const row = await ledger.findOne({ where: { id: commandId }, lock: { mode: 'pessimistic_write' } });
       if (row?.status !== 'needs_admin') throw new Error(`Command ${commandId} does not need an admin`);
       const stored = row.result as unknown as OrderCreateResult;
+      const stockIds = new Set(row.topUps?.map(topUp => topUp.variantId));
       if (resolution === 'rejected') {
         // #711: Take refund.service's order lock before stock, as a till refund does, so a racing refund is counted or refused not_till_order.
         await this.connection.getRepository(txCtx, Order).createQueryBuilder('order').setLock('for_no_key_update')
           .where('order.id = :id', { id: this.decodeId(stored.serverRefs!.orderId) }).getOne();
+        const lines = await this.connection.getRepository(txCtx, OrderLine).createQueryBuilder('line').select('line.productVariantId', 'variantId')
+          .where('line.orderId = :id', { id: this.decodeId(stored.serverRefs!.orderId) }).getRawMany<{ variantId: ID }>();
+        for (const line of lines) stockIds.add(String(line.variantId));
       }
       // Either resolution takes back the top-up the failed take-back left, exactly where it was made
       // (the admin's channel may have another default location), in the resolution's transaction.
-      if (row.topUps?.length) await this.lockStock(txCtx, [...new Set(row.topUps.map(topUp => topUp.variantId))]);
+      // #704 review: stock before the PaymentIntent locks, as order.create takes them, so a rejection and a resend of the same sale cannot deadlock.
+      if (stockIds.size) await this.lockStock(txCtx, [...stockIds]);
       for (const topUp of row.topUps ?? []) await this.adjustStock(txCtx, topUp.variantId, topUp.stockLocationId, -topUp.quantity);
       let tillCashRefundedMinor = 0;
       if (resolution === 'rejected') {
@@ -437,6 +442,9 @@ export class OrderCreateService {
           const cancelledPayment = await this.payments.cancelPayment(txCtx, payment.id);
           if (isGraphQlErrorResult(cancelledPayment) || cancelledPayment.state !== 'Cancelled') {
             if (isTallyStripePayment(payment)) {
+              if (!isGraphQlErrorResult(cancelledPayment) && cancelledPayment.errorMessage?.startsWith('cancel_held_elsewhere:')) {
+                throw refuse(`payment ${payment.id}: ${cancelledPayment.errorMessage.slice('cancel_held_elsewhere: '.length)}; resolve that order's payment first, then reject again`);
+              }
               if (!isGraphQlErrorResult(cancelledPayment) && cancelledPayment.errorMessage?.startsWith('cancel_refused:')) {
                 if (payment.state === 'Error') throw refuse(`payment ${payment.id}: the card was charged on PaymentIntent ${payment.transactionId}; refund it in Stripe, then reject again`);
                 throw refuse(`payment ${payment.id} was captured by Stripe Terminal (PaymentIntent ${payment.transactionId}); settle payment ${payment.id}, refund it in full from the order, then reject again`);

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Logger, Order, Payment, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
-import { STRIPE_TERMINAL_SETUP_REFUSAL } from '../src/service/constants';
+import { STRIPE_INTENT_LOCK_NAMESPACE, STRIPE_TERMINAL_SETUP_REFUSAL } from '../src/service/constants';
 import { PluginBugError } from '../src/service/errors';
 import { TEST_HOOKS_ENV, type OrderCreateResult } from '../src/service/order-create.service';
 import type { TenderPayment } from '../src/service/payment-methods.service';
@@ -1683,7 +1684,7 @@ describe('order.create on Stripe Terminal tenders', () => {
       const id = await errorLeg(leg, 'release_failed');
       const b = await resend(leg);
       expect(await adminCancel(id)).toMatchObject({ errorCode: 'CANCEL_PAYMENT_ERROR',
-        paymentErrorMessage: `cancel_refused: PaymentIntent ${pi} is held by order ${b.code} (payment ${b.paymentId}); it was not cancelled` });
+        paymentErrorMessage: `cancel_held_elsewhere: PaymentIntent ${pi} is held by order ${b.code} (payment ${b.paymentId}); it was not cancelled` });
       expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
       expect(intents.get(pi)?.status).toBe('requires_capture');
       expect((await orderOf(a.result)).payments).toMatchObject([{ id, state: 'Error' }]);
@@ -1702,6 +1703,53 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, `tally-cancel-${pi}-${id}`);
       expect(intents.get(pi)?.status).toBe('canceled');
       expect((await orderOf(a.result)).payments).toMatchObject([{ id, state: 'Cancelled' }]);
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e25) takes line stock before the PaymentIntent lock when rejecting a resent sale', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const a = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      const b = await resend(leg);
+      const holder = connection.rawConnection.createQueryRunner();
+      let rejection: Promise<unknown>, ok: boolean;
+      await holder.startTransaction();
+      try {
+        await holder.query('SELECT id FROM stock_level WHERE "productVariantId" = $1 ORDER BY "stockLocationId" FOR UPDATE', [decode(variantIds.mug[0])]);
+        rejection = a.reject().then(result => ({ result }), error => ({ error }));
+        await delay(500);
+        [{ ok }] = await holder.query('SELECT pg_try_advisory_xact_lock($1, hashtext($2)) AS ok', [STRIPE_INTENT_LOCK_NAMESPACE, pi]);
+      } finally { await holder.rollbackTransaction(); await holder.release(); }
+      const outcome = await Promise.race([rejection, delay(10_000, 'rejection timed out', { ref: false })]);
+      expect(ok).toBe(true);
+      expect(outcome).toHaveProperty('result');
+      expect(intents.get(pi)?.status).toBe('requires_capture');
+      await expectSkipped(a, id, b, 'Authorized');
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e26) waits for the PaymentIntent lock before skipping a shared hold on rejection', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const a = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      const b = await resend(leg);
+      const holder = connection.rawConnection.createQueryRunner();
+      let rejection: Promise<unknown>, settledEarly: boolean;
+      await holder.startTransaction();
+      try {
+        await holder.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, pi]);
+        rejection = a.reject().then(result => ({ result }), error => ({ error }));
+        settledEarly = await Promise.race([rejection.then(() => true), delay(500, false)]);
+      } finally { await holder.rollbackTransaction(); await holder.release(); }
+      const outcome = await rejection;
+      expect(settledEarly).toBe(false);
+      expect(outcome).toHaveProperty('result');
+      expect(intents.get(pi)?.status).toBe('requires_capture');
+      await expectSkipped(a, id, b, 'Authorized');
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
   });
 });

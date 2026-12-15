@@ -170,7 +170,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       let pi: StripePaymentIntent | undefined;
       let refusal: string | undefined;
       // #704: the PaymentIntent lock, then never cancel a hold another order's live payment records.
-      const refused = (message: string) => ({ success: false as const, state: payment.state as Exclude<typeof payment.state, 'Cancelled'>, errorMessage: 'cancel_refused: ' + message });
+      const refused = (message: string, prefix = 'cancel_refused: ') => ({ success: false as const, state: payment.state as Exclude<typeof payment.state, 'Cancelled'>, errorMessage: prefix + message });
       try {
         await lockPaymentIntent(ctx, id);
       } catch (error) {
@@ -178,7 +178,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         throw error;
       }
       const hit = await paymentIntentHeldElsewhere(ctx, id, order.id);
-      if (hit) return refused(`PaymentIntent ${id} is held by order ${hit.orderCode} (payment ${hit.paymentId}); it was not cancelled`);
+      if (hit) return refused(`PaymentIntent ${id} is held by order ${hit.orderCode} (payment ${hit.paymentId}); it was not cancelled`, 'cancel_held_elsewhere: ');
       try {
         pi = await client.cancelPaymentIntent(id, `tally-cancel-${id}-${payment.id}`);
       } catch (error) {

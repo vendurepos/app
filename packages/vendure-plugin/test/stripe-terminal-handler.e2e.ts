@@ -138,7 +138,7 @@ it('(h704) cancelPayment refuses without calling Stripe when another order holds
   const run = fixture();
   run.paymentIntentHeldElsewhere.mockResolvedValueOnce({ paymentId: 9, orderId: 2, orderCode: 'B2' });
   expect(await run.cancel()).toEqual({ success: false, state: payment.state,
-    errorMessage: `cancel_refused: PaymentIntent ${intent.id} is held by order B2 (payment 9); it was not cancelled` });
+    errorMessage: `cancel_held_elsewhere: PaymentIntent ${intent.id} is held by order B2 (payment 9); it was not cancelled` });
   expect(run.fetch).not.toHaveBeenCalled();
   expect(run.lockPaymentIntent.mock.calls).toEqual([[run.ctx, intent.id]]);
   expect(run.paymentIntentHeldElsewhere.mock.calls).toEqual([[run.ctx, intent.id, order.id]]);
