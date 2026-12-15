@@ -4,10 +4,16 @@ import { describe, expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import {
+  closureRegisterNames,
   closureCashiers, closureCsvFileName, closureFromRead, closureHistoryCsv, closureHistoryRows, closureSummary, mergeClosures, openSessionRows, zCopyLines,
   type ClosureFilters, type TallyClosureRead,
 } from './closure-history';
 import { zReportLines } from './z-report';
+
+it('closureRegisterNames trims device names and translates unnamed registers', () => {
+  expect(closureRegisterNames([{ id: 'named', lastDeviceName: '  Front desk  ' }, { id: '123456789', lastDeviceName: null }], englishT))
+    .toEqual({ named: 'Front desk', '123456789': englishT('vendurepos.register_choice.unnamed', { id: '12345678' }) });
+});
 
 // A closure as writeClosure freezes it: a float of 100.00, a cash and a card sale of 9.52 at 19 %, a paid out of 5.00,
 // and the cash counted exactly.

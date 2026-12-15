@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { Button, DateRangeMenu, Dialog, DialogContent, DialogTitle, Tabs, TabsList, TabsTrigger, Text } from '@tallyui/components';
 import { formatClosureDate, presetRange, recordRegisterFact, watchFresh, type Actor, type Closure, type ClosureCollection, type DatePreset, type DayRange, type RegisterSession, type useRegisterSession } from '@tallyui/pos';
 import {
+  closureRegisterNames,
   closureCashiers, closureCsvFileName, closureHistoryCsv, closureHistoryRows, closureSummary, fetchChannelClosures, mergeClosures, openSessionRows, zCopyLines, type ClosureFilters, type ClosureHistoryRow,
 } from './closure-history';
 import { printLines } from './print-lines';
@@ -13,7 +14,7 @@ import { useAppT } from './use-app-t';
 import { zReportLines } from './z-report';
 
 // No other register's closures yet (or none loaded).
-const NO_REMOTE: Awaited<ReturnType<typeof fetchChannelClosures>> = { closures: [], names: {}, registers: [], floats: {}, printable: [] };
+const NO_REMOTE: Awaited<ReturnType<typeof fetchChannelClosures>> = { closures: [], registers: [], floats: {}, printable: [] };
 // The table view's figure columns (Expected, Counted, Result) and its Print again column, the same widths in the head and the rows.
 const CELL = 'w-32 text-right', PRINT = 'w-36';
 
@@ -52,6 +53,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   const [filter, setFilter] = useState('all');
   const [found, setFound] = useState<Closure[]>([]);
   const [remote, setRemote] = useState(NO_REMOTE);
+  const names = useMemo(() => closureRegisterNames(remote.registers, t), [remote.registers, t]);
   const [remoteError, setRemoteError] = useState(false);
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -67,9 +69,9 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
     setRemote(NO_REMOTE); setRemoteError(false);
     if (!open || !session) return;
     let cancelled = false;
-    fetchChannelClosures(session, storeKey, t).then((answer) => { if (!cancelled) setRemote(answer); }, () => { if (!cancelled) setRemoteError(true); });
+    fetchChannelClosures(session, storeKey).then((answer) => { if (!cancelled) setRemote(answer); }, () => { if (!cancelled) setRemoteError(true); });
     return () => { cancelled = true; };
-  }, [open, session, storeKey, reload, t]);
+  }, [open, session, storeKey, reload]);
   useEffect(() => {
     setFound([]);
     if (!open || !closures || !registerId) return;
@@ -84,11 +86,11 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   } : undefined;
   // This till's own rows keep their testIDs; another register's carry its id, as numbers repeat across registers.
   const suffix = (row: { registerId: string; number: number }) => row.registerId === registerId ? `${row.number}` : `${row.registerId}-${row.number}`;
-  const rows = closureHistoryRows(merged, { ownRegisterId: registerId, names: remote.names, storeKey, currency, timezone, locale, today, blind, filters, t });
+  const rows = closureHistoryRows(merged, { ownRegisterId: registerId, names, storeKey, currency, timezone, locale, today, blind, filters, t });
   const exportCsv = () => {
     setError('');
     try {
-      const csv = closureHistoryCsv(merged, { ownRegisterId: registerId, names: remote.names, storeKey, currency, timezone, today, store, filters, t });
+      const csv = closureHistoryCsv(merged, { ownRegisterId: registerId, names, storeKey, currency, timezone, today, store, filters, t });
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -156,7 +158,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
           options={[{ value: 'all', label: t('vendurepos.closure_history.all_cashiers') }, ...closureCashiers(merged, { storeKey, timezone, today }).map((value) => ({ value, label: value }))]} />
         <FilterSelect id="closures-filter-register" value={register} onChange={setRegister}
           options={[{ value: 'all', label: t('vendurepos.closure_history.all_registers') }, { value: registerId, label: t('vendurepos.register_choice.this_device') },
-            ...Object.entries(remote.names).filter(([id]) => id !== registerId).map(([value, label]) => ({ value, label }))]} />
+            ...Object.entries(names).filter(([id]) => id !== registerId).map(([value, label]) => ({ value, label }))]} />
         {Platform.OS === 'web' && !blind && rows.length > 0 ? (
           <Button testID="closure-history-export" variant="secondary" className="ml-auto" onPress={exportCsv}><Text>{t('vendurepos.closure_history.export_csv')}</Text></Button>
         ) : null}

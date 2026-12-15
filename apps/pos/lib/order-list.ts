@@ -9,6 +9,7 @@ import { isWalkIn } from './customer-list';
 import { toOrderStatus } from './order-detail';
 import { sessionContext, type Session } from './session';
 import { tenderLabel } from './tender-label';
+import { useStableT } from './use-stable-t';
 
 // v2's table shows 20–25 rows before "load more"; Vendure allows up to 100.
 export const ORDER_PAGE_SIZE = 25;
@@ -83,6 +84,7 @@ export async function loadOrderPage(session: Session, query: OrderListQuery, tim
 export function useOrderList(session: Session, open: boolean, query: OrderListQuery, timezone: string, t: AppT): {
   orders: VendureOrder[]; totalItems: number; notice: OrderHistoryNotice | null; loading: boolean; loadMore(): void; reload(): void;
 } {
+  const stableT = useStableT(t);
   const [orders, setOrders] = useState<VendureOrder[]>([]);
   const [totalItems, setTotalItems] = useState(0);
   const [notice, setNotice] = useState<OrderHistoryNotice | null>(null);
@@ -93,7 +95,7 @@ export function useOrderList(session: Session, open: boolean, query: OrderListQu
   const request = useCallback((skip: number) => {
     const id = ++counter.current;
     setLoading(true);
-    void loadOrderPage(session, { search, filters: JSON.parse(filters) }, timezone, skip, t).then(result => {
+    void loadOrderPage(session, { search, filters: JSON.parse(filters) }, timezone, skip, stableT).then(result => {
       if (id !== counter.current) return;
       if ('orders' in result) {
         setOrders(rows => skip === 0 ? result.orders : [...rows, ...result.orders.filter(order => !rows.some(row => row.id === order.id))]);
@@ -102,7 +104,7 @@ export function useOrderList(session: Session, open: boolean, query: OrderListQu
       } else setNotice(result.notice);
       setLoading(false);
     });
-  }, [session, search, filters, timezone, t]);
+  }, [session, search, filters, timezone, stableT]);
   useEffect(() => {
     // Only a search-only change waits; opening, filters and reloads run immediately.
     const inputs = [open, session, filters, timezone, attempt, search];
