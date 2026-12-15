@@ -120,6 +120,16 @@ describe.each([
   }
 
   if (rawPrice === 15421) {
+    it('p3 discounted sale has no discount figures warning', async () => {
+      const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: rawPrice, discountMinor: 1000 }]);
+      command.version = newestVersion;
+      const result = await run(command);
+      expect(result.status, JSON.stringify(result)).toBe('applied');
+      expect(result.warnings ?? []).not.toContainEqual(expect.objectContaining({
+        code: 'figures_mismatch', fields: expect.arrayContaining([expect.objectContaining({ field: 'discountMinor' })]),
+      }));
+    });
+
     it('p3 refuses a bridge beyond the scaled bound', async () => {
       expect(await run(shiftedSale(21))).toMatchObject({
         status: 'rejected', error: { code: 'total_mismatch', data: { bridgeMinor: 21, boundMinor: 20 } },
@@ -137,6 +147,33 @@ describe.each([
     it('JPY p2 refuses a bridge beyond the scaled bound', async () => {
       expect(await run(shiftedSale(201))).toMatchObject({
         status: 'rejected', error: { code: 'total_mismatch', data: { bridgeMinor: 201, boundMinor: 200 } },
+      });
+    });
+
+    it('JPY p2 discounted sale has no discount figures warning', async () => {
+      const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: rawPrice, discountMinor: 100 }]);
+      command.version = newestVersion;
+      command.payload.currency = currency;
+      command.payload.display!.currency = currency;
+      command.payload.display!.exponent = 0;
+      const result = await run(command);
+      expect(result.status, JSON.stringify(result)).toBe('applied');
+      expect(result.warnings ?? []).not.toContainEqual(expect.objectContaining({
+        code: 'figures_mismatch', fields: expect.arrayContaining([expect.objectContaining({ field: 'discountMinor' })]),
+      }));
+    });
+
+    it('JPY p2 discount figures stay exact inside the slack', async () => {
+      const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: rawPrice, discountMinor: 100 }]);
+      command.version = newestVersion;
+      command.payload.currency = currency;
+      command.payload.display!.currency = currency;
+      command.payload.display!.exponent = 0;
+      command.payload.discountMinor! += 1;
+      const result = await run(command);
+      expect(result.status, JSON.stringify(result)).toBe('applied');
+      expect(result.warnings).toContainEqual({
+        code: 'figures_mismatch', fields: expect.arrayContaining([{ field: 'discountMinor', tillMinor: 101, serverMinor: 100 }]),
       });
     });
 

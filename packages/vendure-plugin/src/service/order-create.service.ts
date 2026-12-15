@@ -1075,7 +1075,7 @@ export class OrderCreateService {
     }
     const figureWarnings: FiguresMismatch[] = [];
     if ((command.version as number) >= 4) {
-      // #911 (desk 2026-12-15): keep #38's exact v4 compare unless raw precision is finer than ISO resolution.
+      // #911 (desk 2026-12-15): only subtotal and tax get slack when raw precision is finer than ISO; discount stays exact.
       const slack = F > 1 ? rateToleranceMinor(payload) * F : 0;
       // TallyUI #310: per-rate rounding with any inclusive line still keeps the till's per-order figures.
       const fields: FiguresMismatch['fields'] = [];
@@ -1090,7 +1090,8 @@ export class OrderCreateService {
       };
       for (const field of ['subtotalMinor', 'taxMinor', 'discountMinor'] as const) {
         const tillMinor = payload[field] ?? 0, serverMinor = serverFigures[field];
-        if ((field === 'discountMinor' || compareTax) && Math.abs(tillMinor - serverMinor) > slack) fields.push({ field, tillMinor, serverMinor });
+        const allowance = field === 'discountMinor' ? 0 : slack;
+        if ((field === 'discountMinor' || compareTax) && Math.abs(tillMinor - serverMinor) > allowance) fields.push({ field, tillMinor, serverMinor });
       }
       if (fields.length) figureWarnings.push({ code: 'figures_mismatch', fields });
     }
