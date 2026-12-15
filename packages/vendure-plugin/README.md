@@ -359,7 +359,7 @@ its regular prices and line attributes are accepted for display and change no am
 
 ### Register version 2: resume, take-over and unknown sessions
 
-The plugin answers register contract versions 1 to 4 (`/tally/v1/info` lists `"register": [1, 2, 3, 4]`); versions 3 and 4 are below. The design is ADR 0006 (`docs/adr/0006-register-v2.md`), after TallyUI ADR-078.
+The plugin answers register contract versions 1 to 5 (`/tally/v1/info` lists `"register": [1, 2, 3, 4, 5]`); versions 3 to 5 are below. The design is ADR 0006 (`docs/adr/0006-register-v2.md`), after TallyUI ADR-078.
 
 - Every open records the till's `deviceId`; a version 2 open also records `deviceName`.
 - **Resume.** A version 2 open from the till that holds the register's live session resumes that session instead of opening a new one. The id the till sent becomes a permanent alias: later commands and orders naming it act on the live session, and its sales count in the live figures.
@@ -410,8 +410,8 @@ Version 4 is version 3 with one addition: `register.closure.submit` may carry `o
 
 Version 5 is version 4 with one addition: `register.closure.submit` may carry `countNote`, the cashier's free-text note on the count (#983). TallyUI 6.30.0 and later send version 5 when `/info` lists it. The other four register commands are the same at version 5 as at version 4, and the approval and opening float rules apply to a version 5 closure unchanged. Run the bundled migration `TallyPosClosureCountNote1792000000000`, or generate your own, first.
 
-- `countNote` is optional. When present it must be a string that is not blank after trimming and is at most 1000 code points long. Anything else, or a `countNote` at version 1 to 4, is refused `invalid_payload` and nothing is stored.
-- The closure row stores the note cleaned as TallyUI cleans it: control characters other than the line feed and lone surrogates are removed, then the note is trimmed. A note with nothing left is stored as `null`. The note changes no figure, variance or approval.
+- `countNote` is optional. When present it must be a string that is not blank after trimming and is at most 1000 code points long. Anything else, or a `countNote` at version 1 to 4, is refused `invalid_payload` and nothing is stored. A lone surrogate anywhere in a register command, the note included, is refused the same way.
+- The closure row stores the note cleaned as TallyUI cleans it: control characters other than the line feed are removed, then the note is trimmed. A note with nothing left is stored as `null`. The note changes no figure, variance or approval.
 - The register read returns it as each closure's `countNote`.
 
 ### Store epoch: GET /tally/v1/info storeEpoch
