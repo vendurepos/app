@@ -13,7 +13,7 @@ import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import {
   buildRefundEnvelope, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
-  refundLineTotals, refundMessage, refundMoney, refundTotalMinor, refundVersion, refundWire, sendTillRefund,
+  refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
   type TillOrder,
 } from './till-refund';
@@ -151,6 +151,16 @@ const S1 = [{ id: 'S1', priceWithTax: -250 }];
 const LINKED = JSON.stringify({ lineDiscounts: { L1: 'S1' } });
 // Sold before #460's links: the snapshot has no lineDiscounts key.
 const LEGACY = JSON.stringify({ display: {} });
+
+it('matches a refund order only when each till discount has its surcharge at the same price', () => {
+  const base = order();
+  expect(refundOrderMatches(base)).toBe(true);
+  const sale = discounted(base.lines, [...S1, { id: 'S2', priceWithTax: -100 }], LINKED);
+  expect(refundOrderMatches(sale)).toBe(true);
+  const changed = { ...sale, surcharges: [sale.surcharges[0], { ...sale.surcharges[1], sku: 'OTHER' }] };
+  expect(refundOrderMatches(changed)).toBe(false);
+  expect(() => refundMoney(changed, 2)).toThrow('Discount S2 is not on the order');
+});
 
 it("prices a refund of a till-discounted line on the line after its linked discount, as the plugin does (BUG 3)", () => {
   // 2 × 10.00 with 2.50 off the line: 1750 for the line, 875 a unit.

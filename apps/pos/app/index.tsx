@@ -163,7 +163,9 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const locale = useDateLocale();
   const wide = width >= WIDE_MIN_WIDTH;
   const framePhone = !wide || height < FRAME_WIDE_MIN_HEIGHT;
-  const catalogue = useCatalogue(session);
+  // Mirror the refusal because sale settings needs the catalogue's connector before it can check the store money.
+  const [moneyHeld, setMoneyHeld] = useState(false);
+  const catalogue = useCatalogue(session, moneyHeld);
   const customersShown = useCustomersReadable(session);
   const { connector, stockOverlay, stockOverlayAsOf } = catalogue;
   const collections = useCollections(session);
@@ -171,6 +173,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const storeMoney = useRef<StoreMoney | undefined>(undefined);
   const recheckMoney = useRef<MoneyRecheck | undefined>(undefined);
   const saleSettings = useSaleSettings(session, connector, recheckMoney);
+  useEffect(() => setMoneyHeld(saleSettings.status === 'store_money'), [saleSettings.status]);
   storeMoney.current = saleSettings.status === 'ready' ? saleSettings.money : undefined;
   useEffect(() => {
     // Upgrade a session saved before A1a.
@@ -530,6 +533,11 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   );
 
   const saleHidden = ordersOpen || reportsOpen || customersOpen || productsOpen || healthOpen || settingsOpen;
+  const storeMoneyText = saleSettings.status !== 'store_money' ? null : saleSettings.reason === 'precision' && saleSettings.money
+    ? t('vendurepos.till_screen.store_precision', { ...saleSettings.money, digits: minorUnitDigits(saleSettings.money.currency) })
+    : t('vendurepos.till_screen.store_money_changed');
+  const panelStoreMoney = saleSettings.status === 'store_money'
+    ? <Text testID="panel-store-money" className="p-4 text-sm text-muted-foreground">{storeMoneyText}</Text> : null;
   return (
     // A printed receipt is the receipt alone: the till's chrome carries print: 'hide' (lib/sale-receipt.tsx), and the
     // rail, which takes no dataSet, is hidden by the shell's print variant.
@@ -606,7 +614,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           <Text testID="register-sync-notice" className="flex-1 text-sm text-muted-foreground">{registerNotice}</Text>
         </HStack>
       ) : null}
-      {ordersOpen ? (
+      {ordersOpen ? panelStoreMoney ?? (
         <VStack testID="orders-panel" className="flex-1">
           {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}
             refunds={refunds} onMarkHandled={(id) => outbox.markAttentionHandled(id)}
@@ -625,7 +633,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           </View>
         </VStack>
       ) : null}
-      {reportsOpen ? <ReportsPanel session={session} orders={outbox.orders} refunds={registerStore?.refunds ?? null} currency={currency}
+      {reportsOpen ? panelStoreMoney ?? <ReportsPanel session={session} orders={outbox.orders} refunds={registerStore?.refunds ?? null} currency={currency}
         collections={collections}
         products={catalogue.products} traits={catalogue.connector.traits.product}
         onOpenOrders={() => { setReportsOpen(false); setOrdersOpen(true); }}
@@ -634,8 +642,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         timezone={TIMEZONE} drawer={<ReportsDrawerCard register={register} currency={currency} cashier={identity}
           onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, locale, actor, deviceId: registerId, sessions: registerStore?.sessions ?? null, t })}
           onOpenRegister={() => setRegisterOpen(true)} />} /> : null}
-      {customersOpen ? <CustomersPanel session={session} timezone={TIMEZONE} onOpenOrder={row => { setCustomersOpen(false); setOrdersOpen(true); setOpenOrder(row); }} /> : null}
-      {productsOpen ? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} searchText={catalogue.searchText} productEdit={catalogue.connector.productEdit} /> : null}
+      {customersOpen ? panelStoreMoney ?? <CustomersPanel session={session} timezone={TIMEZONE} onOpenOrder={row => { setCustomersOpen(false); setOrdersOpen(true); setOpenOrder(row); }} /> : null}
+      {productsOpen ? panelStoreMoney ?? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} searchText={catalogue.searchText} productEdit={catalogue.connector.productEdit} /> : null}
       {healthOpen ? <StoreHealthPanel
         session={session}
         attention={attentionRows(outbox.recent, outbox.state.stuck, t, connector.discountsAreTaxedRows === true, refunds)}
@@ -687,9 +695,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             <Text className="p-4 text-sm text-muted-foreground">{catalogue.error}</Text>
           ) : saleSettings.status === 'store_money' ? (
             <Text testID="sale-settings-store-money" className="p-4 text-sm text-muted-foreground">
-              {saleSettings.reason === 'precision' && saleSettings.money
-                ? t('vendurepos.till_screen.store_precision', { ...saleSettings.money, digits: minorUnitDigits(saleSettings.money.currency) })
-                : t('vendurepos.till_screen.store_money_changed')}
+              {storeMoneyText}
             </Text>
           ) : saleSettings.status === 'plugin' ? (
             // Below order.create 4 a discounted sale would lose the net-discount rule: no sale until the plugin is updated.

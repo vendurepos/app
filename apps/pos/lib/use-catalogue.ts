@@ -24,7 +24,7 @@ export function useCatalogueConnector(session: Session | null): TallyConnector |
     [key, searchFields, precision]);
 }
 
-export function useCatalogue(session: Session): {
+export function useCatalogue(session: Session, hold = false): {
   connector: TallyConnector;
   products: any[];
   searchText: ReturnType<typeof searchFieldsText>;
@@ -56,6 +56,7 @@ export function useCatalogue(session: Session): {
   const overlaidProducts = useMemo(() => products.map(doc => withStockOverlay(doc, connector.reconcile?.stock, stockOverlay)), [products, connector, stockOverlay]);
 
   useEffect(() => {
+    if (hold) return;
     setError(null);
     setLoadedProducts(null);
     let cancelled = false;
@@ -115,7 +116,7 @@ export function useCatalogue(session: Session): {
       // Queued behind any pending start so its replication is stopped too.
       void stopCatalogueSync().catch((error) => console.warn('Failed to stop catalogue sync', error));
     };
-  }, [session, connector, generation, searchFields]);
+  }, [session, connector, generation, searchFields, hold]);
 
   // Store health's Clear & re-download: the reset clears only the catalogue database, never the orders database.
   async function redownload(): Promise<'removed' | 'timed_out' | 'failed'> {

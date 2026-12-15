@@ -112,3 +112,26 @@ test('a restored pre-A1a session gains the store precision when the cart is read
   await expect(page.getByTestId('cart')).toBeVisible();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('vendurepos.session')!).moneyPrecision)).toBe(2);
 });
+
+test('a till signed in to EUR stops its money reads when the store switches to JPY mid-session', async ({ page }) => {
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  await expect(page.getByTestId('cart')).toBeVisible();
+  await page.waitForTimeout(3000);
+  try {
+    await setCurrency('JPY');
+    commands = 0;
+    await expect(page.getByTestId('sale-settings-store-money')).toContainText('decimal places', { timeout: 45_000 });
+    await page.getByTestId('orders-open').click();
+    await expect(page.getByTestId('panel-store-money')).toBeVisible();
+    await expect(page.getByTestId('orders-panel')).toHaveCount(0);
+    for (const panel of ['reports-open', 'customers-open', 'products-open']) {
+      await page.getByTestId(panel).click();
+      await expect(page.getByTestId('panel-store-money')).toBeVisible();
+    }
+    await page.waitForTimeout(5000);
+    expect(commands).toBe(0);
+  } finally {
+    await setCurrency(original.defaultCurrencyCode);
+  }
+});

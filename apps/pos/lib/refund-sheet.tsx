@@ -8,7 +8,7 @@ import { SignInAgain } from './sign-in-again';
 import { sessionMoneyPrecision } from './store-money';
 import { storeRefundTransport } from './store-wire';
 import {
-  buildRefundEnvelope, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage,
+  buildRefundEnvelope, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage, refundOrderMatches,
   refundTotalMinor, refundVersion, refundWire, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
 import { useAppT } from './use-app-t';
@@ -62,6 +62,12 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
   }, [refunds, order.id, order.currencyCode]);
 
   if ((capabilities?.orderRefund ?? 0) < 1 || !refunds || !order.customFields?.tallyClientOrderId) return null;
+  if (!refundOrderMatches(order)) return (
+    <VStack testID="refund-sheet" className="gap-2 border-t border-border p-4">
+      <Text testID="refund-order-changed">{t('vendurepos.refund_sheet.order_changed')}</Text>
+      <Button testID="refund-reload" onPress={onReload}><Text>{t('vendurepos.till_screen.reload')}</Text></Button>
+    </VStack>
+  );
 
   const units = { precision: sessionMoneyPrecision(session), currency: order.currencyCode };
   const money = (amount: number) => formatMoney({ amount, currency: order.currencyCode }) ?? '';

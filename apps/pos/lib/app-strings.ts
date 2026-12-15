@@ -656,6 +656,7 @@ export const APP_EN = {
   'vendurepos.till_refund.refused_status': 'The store refused the request ({status}). Nothing was refunded. Send it again or try later.',
   'vendurepos.refund_sheet.needs_register': 'Open the register to refund this order.',
   'vendurepos.refund_sheet.failed': "Can't send this refund. Check the quantities and try again.",
+  'vendurepos.refund_sheet.order_changed': 'This order changed while it was open. Reload it to refund.',
   'vendurepos.refund_sheet.send_again': 'Send again',
   'vendurepos.refund_sheet.cancel': 'Cancel',
   'vendurepos.refund_sheet.start': 'Refund items',
