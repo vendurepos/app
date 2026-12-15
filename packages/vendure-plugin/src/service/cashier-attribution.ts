@@ -24,6 +24,7 @@ export async function verifyCashierCheck(connection: TransactionalConnection, ct
   }
   if (input.cashierRef?.toLowerCase() !== admin.user.identifier.toLowerCase()) return { refused: 'cashier_mismatch' };
   const sale = Date.parse(input.createdAt);
+  if (!Number.isFinite(sale)) return { refused: 'expired' };
   const at = row.verifiedAt.getTime();
   if (sale < at - CASHIER_CHECK_SKEW_MS || sale > at + CASHIER_CHECK_ATTRIBUTION_MS) return { refused: 'expired' };
   return { administratorId: row.administratorId, checkId: row.id };

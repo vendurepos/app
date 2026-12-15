@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Order, TransactionalConnection } from '@vendure/core';
+import { Channel, Order, RequestContextService, TransactionalConnection, User } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POS_TILL_PERMISSIONS } from '../src/config/pos-till-role';
 import { TallyCashierCheck } from '../src/entities/cashier-check.entity';
+import { verifyCashierCheck } from '../src/service/cashier-attribution';
 import type { CommandResult, OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -144,6 +145,20 @@ describe('order.create cashier attribution', () => {
 
   it('attributes a verified sale to the cashier administrator', async () => {
     await expectVerified(await verified());
+  });
+
+  it('verifyCashierCheck refuses an unparseable sale time as expired', async () => {
+    const id = await verified();
+    const row = await checks().findOneByOrFail({ id });
+    const ctx = await server.app.get(RequestContextService).create({
+      apiType: 'admin', channelOrToken: new Channel({ id: row.channelId }), user: new User({ id: row.requestedBy }),
+    });
+    const input = { cashierCheckId: id, cashierRef: cashier.username };
+    expect(await verifyCashierCheck(connection, ctx, { ...input, createdAt: new Date().toISOString() }))
+      .toEqual({ administratorId: String(decode(cashier.adminId)), checkId: id });
+    for (const createdAt of ['', 'not a date']) {
+      expect(await verifyCashierCheck(connection, ctx, { ...input, createdAt })).toEqual({ refused: 'expired' });
+    }
   });
 
   it('matches cashierRef without regard to case', async () => {
