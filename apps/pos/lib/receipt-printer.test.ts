@@ -173,6 +173,18 @@ it('prints the test page on the profile code page (#891)', async () => {
   expect(body).toContain(hex('Caisse ') + 'd5');
 });
 
+it.each([
+  ['Cyrillic', 'cp866', 'Тест', 'Касса', ['1b7411', '92a5e1e2', '8aa0e1e1a0']],
+  ['Greek', 'cp737', 'Τεστ', 'Ταμείο', ['1b740e', '929ca9ab']],
+] as const)('prints a %s test page in its code page, not folded (#891)', async (_script, codePage, title, name, expected) => {
+  const t = ((...args) => args[0] === 'vendurepos.receipt_printer.test_title' ? title : englishT(...args as Parameters<AppT>)) as AppT;
+  expect(await printTestTo({ ...epson, name, codePage }, t)).toBeNull();
+  const body = String(onlyRequest().init.body);
+  for (const bytes of expected) expect(body).toContain(bytes);
+  expect(body).not.toContain('1b7400');
+  expect(body).not.toContain(hex('?') + hex('?'));
+});
+
 it('prints the test page on cp437 when the profile names no code page or an unknown one', async () => {
   for (const profile of [epson, { ...epson, codePage: 'constructor' }]) {
     expect(await printTestTo(profile, englishT)).toBeNull();
