@@ -25,6 +25,7 @@
 - The Dashboard's "Cancel the sale" dialog no longer says the till can send the sale again. From TallyUI 6.12.0 the till never resends an admin-rejected sale: the cashier hands back its cash and rings up a new sale if it should stand (#712).
 - Every Vendure stock write (cancel, release, sale, allocation) now locks the order row before the order's stock rows, the order a till refund and an admin rejection use, so an admin cancelling an order while a till refunds it no longer risks a deadlock (#715).
 - A fulfilment covering several orders now locks all of them, in id order, before any of their stock, so it can no longer deadlock with a till refund on one of those orders, or with another multi-order fulfilment listing them in a different order (#720).
+- On a store whose money precision is finer than its currency's ISO digits (for example precision 3 for EUR, or yen on Vendure's default precision 2), `order.create` now sizes its rounding allowances at the currency's ISO resolution: the bridge bound, the per-rate `tax_rate_mismatch` tolerance and, from version 4, the `figures_mismatch` compare are each multiplied by 10^(precision − ISO digits) (#911). A bridge smaller than one ISO unit is still saved on the order, without a `total_mismatch` warning. Sales that were refused `total_mismatch` only because of sub-ISO rounding now apply. Precision-2 stores in two-decimal currencies, and every store whose precision is not finer than its currency's, are unchanged.
 
 ### Fixed
 

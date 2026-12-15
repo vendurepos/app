@@ -27,7 +27,7 @@ import {
 import { cashRoundingPayloadErrors, cashRoundingRefusal, cashRoundingSum, cashRoundingUnexplained, withoutCashRounding } from './cash-rounding';
 import { isMarkedFailed } from './channel-refunds';
 import { classify } from './classification';
-import { bridgeBoundMinor, rateToleranceMinor } from './bridge-bound';
+import { bridgeBoundMinor, isoResolutionFactor, rateToleranceMinor } from './bridge-bound';
 import {
   CLAIM_LOCK_TIMEOUT, CREATED_AT_SKEW_MS, RECIPE_LOCK_TIMEOUT, claim as claimCommand, clientTimeRefusal, loneSurrogateRefusal, nulPath, refuse, replayRead,
 } from './command-ledger';
@@ -1027,11 +1027,13 @@ export class OrderCreateService {
     // TallyUI ADR-094: the bridge reaches the goods total; the cash rounding is its own surcharge, saved below.
     const cashMinor = cashRoundingSum(payload);
     const goodsMinor = payload.totalMinor - cashMinor;
+    // #911 (desk 2026-12-15): size the bridge and per-rate allowances at ISO resolution; store raw amounts.
+    const F = isoResolutionFactor(this.config.entityOptions.moneyStrategy.precision ?? 2, payload.currency);
     const bridgeMinor = goodsMinor - serverMinor;
     // Money P3 #7 (Front desk ruling, 2026-11-23): a bridge over the bound is not rounding. Refused, not stored: the
     // sale rolls back with its claim (re-ruling 3: nothing raised after the first write is stored), so a resend checks
     // again. A command already in the ledger replays its recorded answer before this point.
-    const boundMinor = bridgeBoundMinor(order);
+    const boundMinor = bridgeBoundMinor(order) * F;
     if (Math.abs(bridgeMinor) > boundMinor) {
       const figures = { expectedMinor: goodsMinor, serverMinor, bridgeMinor, boundMinor };
       Logger.warn(`order.create ${command.id} refused total_mismatch: ${JSON.stringify({
@@ -1048,10 +1050,12 @@ export class OrderCreateService {
       }));
       order.surcharges.push(bridge);
       this.calculator.calculateOrderTotals(order);
-      totalWarnings.push({ code: 'total_mismatch', expectedMinor: goodsMinor, serverMinor, bridgeMinor });
+      if (Math.abs(bridgeMinor) >= F) {
+        totalWarnings.push({ code: 'total_mismatch', expectedMinor: goodsMinor, serverMinor, bridgeMinor });
+      }
     }
     if (command.version >= 3) {
-      const T = rateToleranceMinor(payload);
+      const T = rateToleranceMinor(payload) * F;
       const pos = new Map<number, number>();
       const vendure = new Map<number, number>();
       for (const rate of payload.taxByRate!) {
@@ -1071,7 +1075,8 @@ export class OrderCreateService {
     }
     const figureWarnings: FiguresMismatch[] = [];
     if ((command.version as number) >= 4) {
-      // #38, Front desk ruling 2026-09-30: compare v4 figures exactly under the till's rounding strategy.
+      // #911 (desk 2026-12-15): keep #38's exact v4 compare unless raw precision is finer than ISO resolution.
+      const slack = F > 1 ? rateToleranceMinor(payload) * F : 0;
       // TallyUI #310: per-rate rounding with any inclusive line still keeps the till's per-order figures.
       const fields: FiguresMismatch['fields'] = [];
       const { granularity } = this.taxRounding;
@@ -1085,7 +1090,7 @@ export class OrderCreateService {
       };
       for (const field of ['subtotalMinor', 'taxMinor', 'discountMinor'] as const) {
         const tillMinor = payload[field] ?? 0, serverMinor = serverFigures[field];
-        if ((field === 'discountMinor' || compareTax) && tillMinor !== serverMinor) fields.push({ field, tillMinor, serverMinor });
+        if ((field === 'discountMinor' || compareTax) && Math.abs(tillMinor - serverMinor) > slack) fields.push({ field, tillMinor, serverMinor });
       }
       if (fields.length) figureWarnings.push({ code: 'figures_mismatch', fields });
     }
