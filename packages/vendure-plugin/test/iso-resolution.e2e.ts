@@ -65,6 +65,13 @@ describe.each([
     const message = JSON.stringify(result);
     expect(result.status, message).toBe('applied');
     expect(result.warnings ?? [], message).toEqual([]);
+    if (currency === 'JPY' && version === newestVersion) {
+      // DefaultMoneyStrategy gives per_line_items, so the v4 figures compare runs here.
+      const info = await fetch(`${await server.app.getUrl()}/tally/v1/info`, {
+        headers: { Authorization: `Bearer ${adminClient.getAuthToken()}` },
+      });
+      expect((await info.json()).taxRounding.granularity).toBe('per_line_items');
+    }
     const { order } = await adminClient.query(parse(`query($id: ID!) {
       order(id: $id) { totalWithTax lines { unitPrice } }
     }`), { id: result.serverRefs!.orderId });
@@ -75,6 +82,11 @@ describe.each([
   function shiftedSale(rawOffset: number) {
     const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]);
     const { payload } = command;
+    if (currency === 'JPY') {
+      payload.currency = 'JPY';
+      payload.display!.currency = 'JPY';
+      payload.display!.exponent = 0;
+    }
     payload.taxMinor += rawOffset;
     payload.totalMinor += rawOffset;
     payload.display!.taxMinor += rawOffset;
@@ -102,14 +114,22 @@ describe.each([
         status: 'rejected', error: { code: 'total_mismatch', data: { bridgeMinor: 21, boundMinor: 20 } },
       });
     });
+  }
 
-    it('p3 figures beyond the scaled slack still warn', async () => {
-      const command = shiftedSale(11);
+  if (currency === 'JPY') {
+    it('JPY p2 refuses a bridge beyond the scaled bound', async () => {
+      expect(await run(shiftedSale(201))).toMatchObject({
+        status: 'rejected', error: { code: 'total_mismatch', data: { bridgeMinor: 201, boundMinor: 200 } },
+      });
+    });
+
+    it('JPY p2 figures beyond the scaled slack still warn', async () => {
+      const command = shiftedSale(101);
       command.version = newestVersion;
       const result = await run(command);
       expect(result.status).toBe('applied');
       expect(result.warnings).toContainEqual({
-        code: 'figures_mismatch', fields: [{ field: 'taxMinor', tillMinor: 211, serverMinor: 200 }],
+        code: 'figures_mismatch', fields: [{ field: 'taxMinor', tillMinor: 301, serverMinor: 200 }],
       });
     });
   }

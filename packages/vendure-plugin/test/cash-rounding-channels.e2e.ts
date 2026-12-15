@@ -117,19 +117,14 @@ describe('cash rounding across channel tax modes and currencies', () => {
   });
 
   it('J2: applies a +1 yen bridge alongside the -5 yen cash rounding', async () => {
-    // Payload goods are 1235, one yen off 1234 and inside the bound of 2 (bridge-bound.ts), so order.create writes a +1 bridge.
+    // Payload goods are 1235, one raw off 1234 and inside the bound of 2 × 100 raw on a JPY p2 store (bridge-bound.ts, #911).
     await expectApplied(await yenSale(-5), 1230, -5, 1);
   });
 
-  it('J3: three yen off is refused total_mismatch, past the bound of 2', async () => {
+  it('J3: a 3-raw bridge on a JPY p2 store is below one yen: applied, no total_mismatch', async () => {
     const command = await yenSale(-7);
-    const result = await run(command as ReturnType<typeof orderCommand>);
-    expect(result).toMatchObject({ status: 'rejected', error: {
-      code: 'total_mismatch', data: { expectedMinor: 1237, serverMinor: 1234, bridgeMinor: 3 },
-    } });
-    expect(await connection.rawConnection.getRepository(TallyCommand).countBy({ id: command.id })).toBe(0);
-    expect(await connection.rawConnection.getRepository(Order).count({ where: {
-      customFields: { tallyClientOrderId: command.payload.clientOrderId },
-    } })).toBe(0);
+    await expectApplied(command, 1230, -7, 3);
+    const { result } = await connection.rawConnection.getRepository(TallyCommand).findOneByOrFail({ id: command.id });
+    expect(result!.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'total_mismatch' }));
   });
 });
