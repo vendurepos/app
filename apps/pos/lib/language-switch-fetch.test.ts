@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
+import { useCustomerList } from './customer-list';
 import { useCustomerOrders } from './customer-orders';
 import { useOrderDetail } from './order-detail';
 import * as history from './order-history';
@@ -59,6 +60,7 @@ it('useStableT keeps its identity and delegates to the latest translator', () =>
 
 const query = { search: '', filters: {} };
 it.each([
+  ['useCustomerList', (t: AppT) => useCustomerList(session, true, '', t)],
   ['useOrderList', (t: AppT) => useOrderList(session, true, query, 'UTC', t)],
   ['useCustomerOrders', (t: AppT) => useCustomerOrders(session, 'customer', t)],
   ['useOrderDetail', (t: AppT) => useOrderDetail(session, 'order', t)],
