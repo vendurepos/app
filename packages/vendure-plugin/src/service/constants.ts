@@ -53,6 +53,8 @@ export const MAX_APPROVAL_FAILURES_PER_ACTOR = 5;
 export const MAX_APPROVAL_FAILURES_PER_IDENTIFIER = 10;
 // ADR 0014 §2, front desk 2026-12-14: use the approvals window, never their counters.
 export const CASHIER_CHECK_FAILURE_WINDOW_MS = APPROVAL_FAILURE_WINDOW_MS;
+// TallyUI core's bound for cashierCheckId (front desk 2026-12-15): a longer, empty or non-string id is invalid_payload; any other unknown id warns unknown, so a bad check id never costs a sale.
+export const CASHIER_CHECK_ID_MAX_LENGTH = 255;
 // ADR 0014 Amendment 1 point 3: twelve hours covers one long shift. Compare the sale's own time to the server's
 // verifiedAt so a sale made offline and sent later is still verified.
 export const CASHIER_CHECK_ATTRIBUTION_MS = 12 * 60 * 60 * 1000;

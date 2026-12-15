@@ -1,4 +1,5 @@
 import type { OrderCreatePayload } from '../vendored/commands';
+import { CASHIER_CHECK_ID_MAX_LENGTH } from './constants';
 
 // Postgres int4: the column type of the default MoneyStrategy's money columns, of the
 // tallyUnitPrice `int` custom field and of OrderLine.quantity. A larger value would fail after the
@@ -37,8 +38,8 @@ export function maxMoneyMinor(moneyColumnType: unknown): number {
 export function valueRangeErrors(payload: OrderCreatePayload, maxMoney: number, version: number): string[] {
   const errors: string[] = [];
   const { cashierCheckId } = payload as { cashierCheckId?: unknown };
-  if (version >= 15 && cashierCheckId !== undefined && (typeof cashierCheckId !== 'string' || cashierCheckId.length < 1 || cashierCheckId.length > 64)) {
-    errors.push('cashierCheckId: expected a non-empty string of at most 64 characters');
+  if (version >= 15 && cashierCheckId !== undefined && (typeof cashierCheckId !== 'string' || cashierCheckId.length < 1 || cashierCheckId.length > CASHIER_CHECK_ID_MAX_LENGTH)) {
+    errors.push(`cashierCheckId: expected a non-empty string of at most ${CASHIER_CHECK_ID_MAX_LENGTH} characters`);
   }
   const minor = (value: unknown, path: string, max: number) => {
     if (value === undefined) return;

@@ -292,9 +292,19 @@ describe('order.create cashier attribution', () => {
     expect(await connection.rawConnection.getRepository(Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } })).toBe(0);
   });
 
-  it.each(['', 'x'.repeat(65), 42])('rejects malformed v15 cashierCheckId %j', async cashierCheckId => {
-    expect(await post(sale({ cashierCheckId }))).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
-      message: expect.stringContaining('cashierCheckId: expected a non-empty string of at most 64 characters') } });
+  it.each(['', 'x'.repeat(256), 42])('rejects malformed v15 cashierCheckId %j', async cashierCheckId => {
+    const command = sale({ cashierCheckId });
+    expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
+      message: expect.stringContaining('cashierCheckId: expected a non-empty string of at most 255 characters') } });
+    expect(await connection.rawConnection.getRepository(Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } })).toBe(0);
+  });
+
+  it.each([64, 65, 255])('warns unknown for an unknown v15 cashierCheckId of %i characters', async length => {
+    await expectRefused('k'.repeat(length), 'unknown');
+  });
+
+  it('warns unknown for a single-space v15 cashierCheckId', async () => {
+    await expectRefused(' ', 'unknown');
   });
 
   it('replays a refused check result without writing another cashier note', async () => {
@@ -370,6 +380,10 @@ describe('order.create cashier attribution', () => {
     await expectRefusedRefund(randomUUID(), 'unknown');
   });
 
+  it.each([65, 255])('R4b applies a refund with an unknown check id of %i characters', async length => {
+    await expectRefusedRefund('k'.repeat(length), 'unknown');
+  });
+
   it('R7 applies a refund under a different key', async () => {
     await expectRefusedRefund(await verified(), 'other_key', cashier.username, keyB);
   });
@@ -416,10 +430,10 @@ describe('order.create cashier attribution', () => {
     expect((await readOrder(order.id)).payments.flatMap(payment => payment.refunds)).toEqual([]);
   });
 
-  it.each(['', 'x'.repeat(65), 42])('R19 rejects malformed refund cashierCheckId %j', async cashierCheckId => {
+  it.each(['', 'x'.repeat(256), 42])('R19 rejects malformed refund cashierCheckId %j', async cashierCheckId => {
     const { order } = await sell(sale());
     expect(await post(refundFor(order, { cashierCheckId }))).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
-      message: 'cashierCheckId: expected a non-empty string of at most 64 characters' } });
+      message: 'cashierCheckId: expected a non-empty string of at most 255 characters' } });
     expect((await readOrder(order.id)).payments.flatMap(payment => payment.refunds)).toEqual([]);
   });
 
