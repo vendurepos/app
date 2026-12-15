@@ -30,8 +30,9 @@ export const TAX_EXEMPT_SUPPORT: TaxExemptSupport = { taxExempt: true, taxExempt
 // adds the customer's addresses as informational fields, stored on the order and refused when they would change its tax zone.
 // 12 is shape-only: customer.taxIds, lines[].sku and meta are refused as not supported. 13 adds the staff-only
 // taxExemptReason (vendurepos/app#542); under 'required', an exempt sale without one is refused at every version.
-// 14 adds the optional cashierCheckId (ADR 0014 Amendment 1); a refused id is a warning, never a refusal.
-export const ORDER_CREATE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+// 14 (TallyUI ADR-099) adds a custom line's informational virtual and downloadable flags: each must be true, and they are accepted and ignored (custom lines take no stock and are taxed by taxStatus/taxClass).
+// 15 adds the optional cashierCheckId (ADR 0014 Amendment 1); a refused id is a warning, never a refusal.
+export const ORDER_CREATE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 // Fees, shipping and custom lines are honoured (ADR 0005), so /tally/v1/info advertises every accepted version.
 export const ADVERTISED_ORDER_CREATE_VERSIONS: readonly number[] = ORDER_CREATE_VERSIONS;
 
