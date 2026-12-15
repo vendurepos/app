@@ -6,23 +6,35 @@ const USERNAME = 'superadmin';
 const PASSWORD = 'superadmin';
 
 let request: APIRequestContext;
-let token: string;
 let original: { id: string; defaultCurrencyCode: string; availableCurrencyCodes: string[] };
 
-async function admin(query: string, variables?: Record<string, unknown>) {
-  const response = await request.post(`${STORE_URL}/admin-api`, {
-    headers: { 'vendure-token': CHANNEL_TOKEN, ...(token && { Authorization: `Bearer ${token}` }) },
-    data: { query, variables },
+// Vendure's logout ends every session of the user, and the app logs out when it refuses a store.
+async function adminSession() {
+  const login = await request.post(`${STORE_URL}/admin-api`, {
+    headers: { 'vendure-token': CHANNEL_TOKEN },
+    data: {
+      query: 'mutation($username: String!, $password: String!) { login(username: $username, password: $password) { __typename } }',
+      variables: { username: USERNAME, password: PASSWORD },
+    },
   });
-  expect(response.ok()).toBe(true);
-  const body = await response.json();
-  expect(body.errors).toBeUndefined();
-  token ??= response.headers()['vendure-auth-token'];
+  expect(login.ok()).toBe(true);
+  expect((await login.json()).errors).toBeUndefined();
+  const token = login.headers()['vendure-auth-token'];
   expect(token).toBeTruthy();
-  return body.data;
+  return async (query: string, variables?: Record<string, unknown>) => {
+    const response = await request.post(`${STORE_URL}/admin-api`, {
+      headers: { 'vendure-token': CHANNEL_TOKEN, Authorization: `Bearer ${token}` },
+      data: { query, variables },
+    });
+    expect(response.ok()).toBe(true);
+    const body = await response.json();
+    expect(body.errors).toBeUndefined();
+    return body.data;
+  };
 }
 
 async function setCurrency(code: string, availableCurrencyCodes = [...new Set([...original.availableCurrencyCodes, code])]) {
+  const admin = await adminSession();
   const { updateChannel } = await admin(`mutation($input: UpdateChannelInput!) { updateChannel(input: $input) {
     ... on Channel { defaultCurrencyCode } } }`, { input: { id: original.id, defaultCurrencyCode: code, availableCurrencyCodes } });
   expect(updateChannel.defaultCurrencyCode).toBe(code);
@@ -30,8 +42,7 @@ async function setCurrency(code: string, availableCurrencyCodes = [...new Set([.
 
 test.beforeAll(async ({ playwright }) => {
   request = await playwright.request.newContext();
-  await admin('mutation($username: String!, $password: String!) { login(username: $username, password: $password) { __typename } }',
-    { username: USERNAME, password: PASSWORD });
+  const admin = await adminSession();
   original = (await admin('{ activeChannel { id defaultCurrencyCode availableCurrencyCodes } }')).activeChannel;
 });
 
