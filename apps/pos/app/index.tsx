@@ -600,7 +600,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             refunds={refunds} onMarkHandled={(id) => outbox.markAttentionHandled(id)}
             onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
             session={session} cashierRef={identity} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
-            capabilities={readSettingsCapabilities} onRefunded={reload} />}
+            capabilities={readSettingsCapabilities} onRefunded={reload} onReload={reload} />}
             receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} onBack={back}
               capabilities={readSettingsCapabilities} context={sessionContext(session)} paymentMethods={tenderMethods} />} /> : null}
           <View className="flex-1" style={openOrder ? { display: 'none' } : undefined}>
