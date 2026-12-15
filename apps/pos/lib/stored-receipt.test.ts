@@ -51,12 +51,20 @@ const EXCLUSIVE: Line = { quantity: 2, linePrice: 1600, linePriceWithTax: 1904, 
 const EXEMPT: Line = { quantity: 2, linePrice: 1600, linePriceWithTax: 1600, proratedLinePrice: 1600, proratedLinePriceWithTax: 1600 };
 
 describe('storedReceiptData', () => {
+  it('reads a JPY order total using the supplied store precision', () => {
+    const line = { quantity: 1, linePrice: 1200, linePriceWithTax: 1200, proratedLinePrice: 1200, proratedLinePriceWithTax: 1200 };
+    const sale = { ...order({ line, total: 1200, totalWithTax: 1200 }), currencyCode: 'JPY' };
+    const config = { storeName: 'Store', pricesIncludeTax: false };
+    expect(storedReceiptData(sale, { ...config, moneyPrecision: 0 }).totals.totalMinor).toBe(1200);
+    expect(storedReceiptData(sale, { ...config, moneyPrecision: 2 }).totals.totalMinor).toBe(12);
+  });
+
   it("never carries the order's notes, even when the order object holds its history (Front desk ruling, 2026-11-21)", () => {
     const withHistory = {
       ...order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904 }),
       history: { items: [{ id: 'h3', type: 'ORDER_NOTE', isPublic: false, data: { note: 'STAFF-ONLY-TEXT' } }] },
     } as VendureOrder;
-    const receipt = storedReceiptData(withHistory, { storeName: 'Store', pricesIncludeTax: false });
+    const receipt = storedReceiptData(withHistory, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(JSON.stringify(receipt)).not.toContain('STAFF-ONLY-TEXT');
   });
 
@@ -66,7 +74,7 @@ describe('storedReceiptData', () => {
       line: { quantity: 2, linePrice: 2000, linePriceWithTax: 2380, proratedLinePrice: 1800, proratedLinePriceWithTax: 2142 },
       total: 1800, totalWithTax: 2142, discounts: [{ description: '10% off', amount: -200, amountWithTax: -238 }],
     });
-    const receipt = storedReceiptData(inclusive, { storeName: 'Store', pricesIncludeTax: true });
+    const receipt = storedReceiptData(inclusive, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: true });
     expect(receipt.lineItems[0].displayAmountMinor).toBe(2380);
     expect(receipt.lineItems[0].displayDiscounts).toEqual([{ label: 'Discount', amountMinor: 238 }]);
     expect(receipt.totals.taxInclusive).toBe(true);
@@ -75,7 +83,7 @@ describe('storedReceiptData', () => {
 
   it('a tax-exclusive order shows net lines and adds the tax', () => {
     const exclusive = order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904 });
-    const receipt = storedReceiptData(exclusive, { storeName: 'Store', pricesIncludeTax: false });
+    const receipt = storedReceiptData(exclusive, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(receipt.totals.taxInclusive).toBe(false);
     expect(receipt.lineItems[0].displayAmountMinor).toBe(EXCLUSIVE.linePrice);
     expect(receipt.totals.taxMinor).toBe(304);
@@ -93,7 +101,7 @@ describe('storedReceiptData', () => {
       total: 2400, totalWithTax: 2856, tallyPayments: JSON.stringify(tenders),
       payments: [payment(1904), payment(952, { metadata: { tender: { method: 'external' } } })],
     });
-    const receipt = storedReceiptData(split, { storeName: 'Store', pricesIncludeTax: false });
+    const receipt = storedReceiptData(split, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 2000 }, { method: 'external', amountMinor: 952, reference: 'auth-1' }]);
     expect(receipt.changeDueMinor).toBe(96);
     expect(receipt.payments.reduce((sum, row) => sum + row.amountMinor, 0) - receipt.changeDueMinor).toBe(receipt.totals.totalMinor);
@@ -108,7 +116,7 @@ describe('storedReceiptData', () => {
       ]),
       payments: [payment(1904)],
     });
-    const receipt = storedReceiptData(overTendered, { storeName: 'Store', pricesIncludeTax: false });
+    const receipt = storedReceiptData(overTendered, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 1904 }]);
     expect(receipt.changeDueMinor).toBe(0);
     expect(receipt.payments.reduce((sum, row) => sum + row.amountMinor, 0) - receipt.changeDueMinor).toBe(receipt.totals.totalMinor);
@@ -118,7 +126,7 @@ describe('storedReceiptData', () => {
     const receipt = storedReceiptData(order({
       line: EXCLUSIVE, total: 1600, totalWithTax: 1904,
       tallyPayments: JSON.stringify([{ method: 'cash', amountMinor: 1000 }, { method: 'external', amountMinor: 1500 }]),
-    }), { storeName: 'Store', pricesIncludeTax: false });
+    }), { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 1000 }, { method: 'external', amountMinor: 904 }]);
     expect(receipt.changeDueMinor).toBe(0);
   });
@@ -131,7 +139,7 @@ describe('storedReceiptData', () => {
     const receipt = storedReceiptData({
       ...sale, totalWithTax: 952,
       customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 1904 }) },
-    }, { storeName: 'Store', pricesIncludeTax: false });
+    }, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 1000 }, { method: 'external', amountMinor: 904 }]);
   });
 
@@ -139,7 +147,7 @@ describe('storedReceiptData', () => {
     const receipt = storedReceiptData(order({
       line: EXCLUSIVE, total: 1600, totalWithTax: 1904,
       tallyPayments: JSON.stringify([{ method: 'cash', amountMinor: 2904, changeMinor: 1000 }]),
-    }), { storeName: 'Store', pricesIncludeTax: false });
+    }), { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 2904 }]);
     expect(receipt.changeDueMinor).toBe(1000);
     expect(receipt.payments.reduce((sum, row) => sum + row.amountMinor, 0) - receipt.changeDueMinor).toBe(receipt.totals.totalMinor);
@@ -148,7 +156,7 @@ describe('storedReceiptData', () => {
   it('without tallyPayments a payment is named by its tender method', () => {
     const card = order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments: null,
       payments: [payment(1904, { metadata: { tender: { method: 'card' } } }), payment(500, { state: 'Declined' })] });
-    const receipt = storedReceiptData(card, { storeName: 'Store', pricesIncludeTax: false });
+    const receipt = storedReceiptData(card, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(receipt.payments).toEqual([{ method: 'card', amountMinor: 1904 }]);
     expect(receipt.changeDueMinor).toBe(0);
   });
@@ -156,7 +164,7 @@ describe('storedReceiptData', () => {
   it("unreadable tallyPayments falls back to the store's payments", () => {
     for (const tallyPayments of ['{not json', '[{"method":"cash"}]']) {
       const unreadable = order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments, payments: [payment(1904, { metadata: {} })] });
-      const receipt = storedReceiptData(unreadable, { storeName: 'Store', pricesIncludeTax: false });
+      const receipt = storedReceiptData(unreadable, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
       expect(receipt.payments).toEqual([{ method: 'tally-pos', amountMinor: 1904 }]);
       expect(receipt.changeDueMinor).toBe(0);
     }
@@ -169,7 +177,7 @@ describe('storedReceiptData', () => {
     });
     const receipt = storedReceiptData({
       ...sale, customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 1600, taxExempt: true }) },
-    }, { storeName: 'Store', pricesIncludeTax: false });
+    }, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(receipt.totals.taxExempt).toBe(true);
     expect(receipt.totals.taxMinor).toBe(0);
     expect(receipt.totals.totalMinor).toBe(1600);
@@ -180,7 +188,7 @@ describe('storedReceiptData', () => {
     const sale = order({ line: EXEMPT, total: 1600, totalWithTax: 1600 });
     const receipt = storedReceiptData({
       ...sale, customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 1600 }) },
-    }, { storeName: 'Store', pricesIncludeTax: false });
+    }, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(receipt.totals).not.toHaveProperty('taxExempt');
   });
 
@@ -188,7 +196,7 @@ describe('storedReceiptData', () => {
     const sale = order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904 });
     const receipt = storedReceiptData({
       ...sale, customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 1904, taxExempt: true }) },
-    }, { storeName: 'Store', pricesIncludeTax: false });
+    }, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
     expect(receipt.totals).not.toHaveProperty('taxExempt');
     expect(receipt.totals.taxMinor).toBe(304);
     expect(receipt.totals.taxLines.length).toBeGreaterThan(0);
@@ -199,7 +207,7 @@ describe('storedReceiptData', () => {
       const sale = order({ line: EXEMPT, total: 1600, totalWithTax: 1600 });
       const receipt = storedReceiptData({
         ...sale, customFields: { ...sale.customFields!, tallySnapshot },
-      }, { storeName: 'Store', pricesIncludeTax: false });
+      }, { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false });
       expect(receipt.totals).not.toHaveProperty('taxExempt');
     }
   });
@@ -209,7 +217,7 @@ describe('storedReceiptData', () => {
 
   it("G2: a stored non-till order's paper prints a listed method's title and an unlisted id humanised, never the raw code", () => {
     const html = standardReceiptHtml(storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904,
-      payments: [payment(1404, { method: 'online-card', metadata: {} }), payment(500, { metadata: {} })] }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: methods }), LOCALE);
+      payments: [payment(1404, { method: 'online-card', metadata: {} }), payment(500, { metadata: {} })] }), { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false, paymentMethods: methods }), LOCALE);
     expect(html).toContain('>Mollie card<');
     expect(html).not.toContain('Online card');
     expect(html).toContain('>Tally pos<');
@@ -219,7 +227,7 @@ describe('storedReceiptData', () => {
 
   it("G2: withMethodTitle titles a tallyPayments method that is itself a listed code (a shape the till never records), and cash keeps TallyUI's own label", () => {
     const tallyPayments = JSON.stringify([{ method: 'cash', amountMinor: 404 }, { method: 'online-card', amountMinor: 1500 }]);
-    const receipt = storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: methods });
+    const receipt = storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments }), { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false, paymentMethods: methods });
     expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 404 }, { method: 'online-card', amountMinor: 1500, methodTitle: 'Mollie card' }]);
     const html = standardReceiptHtml(receipt, LOCALE);
     expect(html).toContain('>Cash<');
@@ -229,7 +237,7 @@ describe('storedReceiptData', () => {
   it("G2: a till order's real external leg (the listed code in methodId) has no methodTitle and prints Card terminal", () => {
     const voucherMethods = [{ id: 'voucher', title: 'Gift voucher' }] as unknown as PaymentMethodDescriptor[];
     const tallyPayments = JSON.stringify([{ method: 'external', methodId: 'voucher', amountMinor: 1904 }]);
-    const receipt = storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments }), { storeName: 'Store', pricesIncludeTax: false, paymentMethods: voucherMethods });
+    const receipt = storedReceiptData(order({ line: EXCLUSIVE, total: 1600, totalWithTax: 1904, tallyPayments }), { storeName: 'Store', moneyPrecision: 2, pricesIncludeTax: false, paymentMethods: voucherMethods });
     expect(receipt.payments).toHaveLength(1);
     expect(receipt.payments[0]).not.toHaveProperty('methodTitle');
     const html = standardReceiptHtml(receipt, LOCALE);

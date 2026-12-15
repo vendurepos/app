@@ -17,6 +17,8 @@ export interface Session {
   barcodeField?: string;
   email: string;
   token: string;
+  /** The store's moneyStrategyPrecision at sign-in; absent on sessions saved before A1a. */
+  moneyPrecision?: number;
   settings: StoreSettings;
   stock: { trackInventory: boolean; outOfStockThreshold: number };
 }
@@ -60,6 +62,7 @@ export function loadSession(store: KeyValueStore = defaultStore()): Session | nu
     const session = JSON.parse(store.getItem(SESSION_KEY) ?? 'null');
     if (!session || typeof session.url !== 'string' || typeof session.email !== 'string' ||
       typeof session.token !== 'string' ||
+      (session.moneyPrecision !== undefined && (!Number.isInteger(session.moneyPrecision) || session.moneyPrecision < 0 || session.moneyPrecision > 8)) ||
       (session.kind !== undefined && session.kind !== 'password' && session.kind !== 'api-key') ||
       (session.kind === 'api-key' && (typeof session.apiKey !== 'string' || !session.apiKey)) ||
       (session.device !== undefined && typeof session.device !== 'string') ||

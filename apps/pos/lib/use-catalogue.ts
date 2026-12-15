@@ -5,6 +5,7 @@ import type { RxCollection } from 'rxdb';
 import type { Subscription } from 'rxjs';
 import { catalogueConnector, removeCatalogueDatabaseWithin, startCatalogueSync, stopCatalogueSync } from './catalogue';
 import { sessionKey, type Session } from './session';
+import { sessionMoneyPrecision } from './store-money';
 import { searchFieldsText, useSearchFields } from './search-fields';
 import { catalogueStatus, INITIAL_CATALOGUE_STATUS, type CatalogueError, type CatalogueEvent, type CatalogueRefusal } from './catalogue-status';
 import { catalogueNoticeText } from './catalogue-notice';
@@ -17,9 +18,10 @@ export function useCatalogueConnector(session: Session | null): TallyConnector |
 export function useCatalogueConnector(session: Session | null): TallyConnector | null {
   const key = session ? sessionKey(session) : null;
   const searchFields = useSearchFields(session);
+  const precision = session ? sessionMoneyPrecision(session) : null;
   return useMemo(() => session ? catalogueConnector(session, searchFields) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key, searchFields]);
+    [key, searchFields, precision]);
 }
 
 export function useCatalogue(session: Session): {

@@ -26,12 +26,18 @@ afterEach(() => {
 
 it('sessionKey ignores the token and follows the store and its settings', () => {
   expect(sessionKey({ ...session, token: 'new-token' })).toBe(sessionKey(session));
+  expect(sessionKey({ ...session, moneyPrecision: 2 })).toBe(sessionKey(session));
   expect(sessionKey({ ...session, channelToken: 'channel-1' })).not.toBe(sessionKey(session));
   expect(sessionKey({ ...session, barcodeField: 'barcode' })).not.toBe(sessionKey(session));
   expect(sessionKey({ ...session, settings: { ...session.settings, pricesIncludeTax: false } })).not.toBe(sessionKey(session));
 });
 
 describe('session storage', () => {
+  it.each([2, 0])('round trips money precision %i', (moneyPrecision) => {
+    saveSession({ ...session, moneyPrecision }, store);
+    expect(loadSession(store)).toEqual({ ...session, moneyPrecision });
+  });
+
   it('round trips a device-key session', () => {
     const device = { ...session, kind: 'api-key' as const, apiKey: 'test-device-key', device: 'Front counter iPad', email: '', token: '' };
     saveSession(device, store);
@@ -61,6 +67,7 @@ describe('session storage', () => {
     ...[undefined, '', 123].map((apiKey) => JSON.stringify({ ...session, kind: 'api-key', apiKey })),
     JSON.stringify({ ...session, kind: 'other' }),
     JSON.stringify({ ...session, device: 123 }),
+    ...[2.5, -1, 9, '2'].map(moneyPrecision => JSON.stringify({ ...session, moneyPrecision })),
     ...['url', 'email', 'token'].map((key) => JSON.stringify({ ...session, [key]: 1 })),
     ...['settings', 'stock'].flatMap((key) =>
       [undefined, null, 'bad', []].map((value) => JSON.stringify({ ...session, [key]: value }))),

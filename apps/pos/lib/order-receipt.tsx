@@ -22,13 +22,13 @@ import { useAppT } from './use-app-t';
  * Email receipt is offered for a till's order only: the route refuses any other with 409 not_till_order.
  * Orders still awaiting payment show a notice instead of offering print or email.
  */
-export function OrderReceipt({ order, store, pricesIncludeTax, onBack, capabilities, context, paymentMethods }: {
-  order: VendureOrder; store: string; pricesIncludeTax: boolean; onBack(): void;
+export function OrderReceipt({ order, store, pricesIncludeTax, moneyPrecision, onBack, capabilities, context, paymentMethods }: {
+  order: VendureOrder; store: string; pricesIncludeTax: boolean; moneyPrecision: number; onBack(): void;
   capabilities?: ServerCapabilities; context?: SyncContext; paymentMethods?: readonly PaymentMethodDescriptor[];
 }): JSX.Element {
   const t = useAppT();
   const locale = useDateLocale();
-  const receipt = storedReceiptData(order, { storeName: store, pricesIncludeTax, paymentMethods });
+  const receipt = storedReceiptData(order, { storeName: store, pricesIncludeTax, moneyPrecision, paymentMethods });
   const direct = useReceiptPrinter(t);
   const email = useReceiptEmailToggle();
   const notPaid = storedOrderNotPaid(order);

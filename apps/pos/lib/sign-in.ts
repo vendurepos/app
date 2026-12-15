@@ -8,6 +8,7 @@ import { logout } from './logout';
 import { MERCHANT_TEXT_MAX, merchantTextProblem } from './merchant-text';
 import { DEVICE_KEY_FALLBACK_NAME, sessionContext, type Session } from './session';
 import { parseStoreEpoch } from './store-epoch';
+import { readStoreMoney, StorePrecisionError, type StoreMoney } from './store-money';
 import { normalizeStoreUrl } from './store-url';
 
 export type SignInOutcome = { ok: true; session: Session; storeEpoch?: string } | { ok: false; error: string };
@@ -59,7 +60,7 @@ export async function signIn(
       void logout({ url: normalized.url, token });
       return { ok: false, error: store.error };
     }
-    return { ok: true, session: { ...session, settings: store.settings, stock: store.stock }, ...(storeEpoch ? { storeEpoch } : {}) };
+    return { ok: true, session: { ...session, settings: store.settings, stock: store.stock, moneyPrecision: store.money.precision }, ...(storeEpoch ? { storeEpoch } : {}) };
   } catch (error) {
     if (signedIn) void logout({ url: normalized.url, token });
     rethrowAbort(error, init.signal);
@@ -90,16 +91,22 @@ async function readStore(
   context: ReturnType<typeof sessionContext> & { signal?: AbortSignal },
   barcodeField: string | undefined,
   t: AppT,
-): Promise<{ ok: true; settings: Session['settings']; stock: Session['stock'] } | { ok: false; error: string }> {
-  const [settings, stock] = await Promise.all([vendureStoreSettings(context), vendureGlobalStockSettings(context)]);
-  if (barcodeField) {
-    const check = await checkBarcodeField(context, barcodeField);
-    if (check !== 'ok') return { ok: false, error: check === 'missing'
-      ? t('vendurepos.sign_in_error.barcode_field_missing', { field: barcodeField })
-      : check === 'wrong_type' ? t('vendurepos.sign_in_error.barcode_field_type', { field: barcodeField })
-        : t('vendurepos.sign_in_error.barcode_field_check', { reason: check.error }) };
+): Promise<{ ok: true; settings: Session['settings']; stock: Session['stock']; money: StoreMoney } | { ok: false; error: string }> {
+  try {
+    const [settings, stock, money] = await Promise.all([vendureStoreSettings(context), vendureGlobalStockSettings(context), readStoreMoney(context)]);
+    if (barcodeField) {
+      const check = await checkBarcodeField(context, barcodeField);
+      if (check !== 'ok') return { ok: false, error: check === 'missing'
+        ? t('vendurepos.sign_in_error.barcode_field_missing', { field: barcodeField })
+        : check === 'wrong_type' ? t('vendurepos.sign_in_error.barcode_field_type', { field: barcodeField })
+          : t('vendurepos.sign_in_error.barcode_field_check', { reason: check.error }) };
+    }
+    return { ok: true, settings, stock, money };
+  } catch (error) {
+    if (!(error instanceof StorePrecisionError)) throw error;
+    const { currency, precision, digits } = error;
+    return { ok: false, error: t('vendurepos.sign_in_error.store_precision', { currency, precision, digits }) };
   }
-  return { ok: true, settings, stock };
 }
 
 function rethrowAbort(error: unknown, signal: AbortSignal | undefined): void {
@@ -141,7 +148,7 @@ async function signInWithDeviceKey(values: Record<string, string | undefined>, i
     const context = { ...sessionContext(provisional), signal: init.signal };
     const store = await readStore(context, barcodeField, t);
     if (!store.ok) return { ok: false, error: store.error };
-    return { ok: true, session: { ...provisional, device, settings: store.settings, stock: store.stock }, ...(storeEpoch ? { storeEpoch } : {}) };
+    return { ok: true, session: { ...provisional, device, settings: store.settings, stock: store.stock, moneyPrecision: store.money.precision }, ...(storeEpoch ? { storeEpoch } : {}) };
   } catch (error) {
     rethrowAbort(error, init.signal);
     const message = error instanceof Error ? error.message : String(error);

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createVendureConnector, createVendureVariantFeedReplication, getVendureOrder, listVendureOrders, type VendureOrder } from '@tallyui/connector-vendure';
+import { createVendureConnector, createVendureVariantFeedReplication, getVendureOrder, listVendureOrders, vendureChannelCurrency, type VendureOrder } from '@tallyui/connector-vendure';
 import { isCommandBatchResponse, type AnyCommandEnvelope, type CommandEnvelope, type OrderCreatePayload, type RegisterCommandEnvelope } from '@tallyui/core';
 import { parseCommandResult } from '@tallyui/core/server';
 import { englishT } from '../__fixtures__/app-t-en';
 import { signIn } from '../sign-in';
+import { readStoreMoney } from '../store-money';
 import { sessionContext, type Session } from '../session';
 import { orderTransport } from '../order-transport';
 import { loadOrderHistory } from '../order-history';
@@ -119,6 +120,12 @@ it('signs in through the app, checks the barcode field and reads the seeded tax 
     .toEqual({ ok: false, error: 'Email or password is incorrect.' });
   expect(await logout(session)).toBe('ok');
   expect(original).not.toHaveBeenCalled();
+});
+
+it('serves the channel currency and matching money precision', async () => {
+  const context = sessionContext(await signedIn());
+  await expect(vendureChannelCurrency(context)).resolves.toBe('EUR');
+  await expect(readStoreMoney(context)).resolves.toEqual({ precision: 2, currency: 'EUR' });
 });
 
 it("answers /info's permissions with the approve permission, and without it for the e2e till role", async () => {
@@ -535,7 +542,7 @@ it('a demo sale paid with change reprints with the charged total, the tendered c
   const [applied] = await send(session, ORDER);
   expect(applied).toMatchObject({ status: 'applied', serverRefs: { orderId: '4' } });
   const detail = new DemoStore(storage).order('4') as unknown as VendureOrder;
-  const receipt = storedReceiptData(detail, { storeName: 'x', pricesIncludeTax: ORDER.payload.pricesIncludeTax });
+  const receipt = storedReceiptData(detail, { storeName: 'x', moneyPrecision: 2, pricesIncludeTax: ORDER.payload.pricesIncludeTax });
   expect(receipt.totals.totalMinor).toBe(detail.totalWithTax);
   expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 2000 }]);
   expect(receipt.changeDueMinor).toBe(2000 - detail.totalWithTax);
@@ -954,7 +961,7 @@ async function detail(session: Session, id: string) {
 
 /** The app's own envelope refunding `quantity` of the order's first line, with restock, under ids named after `name`. */
 function refundEnvelope(order: Awaited<ReturnType<typeof detail>>, quantity: number, name: string, till = TILL) {
-  return buildRefundEnvelope(order, { quantities: { [order.lines[0].id]: quantity }, reason: 'Damaged', restock: true }, till,
+  return buildRefundEnvelope(order, { quantities: { [order.lines[0].id]: quantity }, reason: 'Damaged', restock: true }, till, 2,
     { id: `${name}-command`, clientRefundId: name, now: TIME });
 }
 

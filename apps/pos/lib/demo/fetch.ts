@@ -340,6 +340,7 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
       case 'CustomerPermissions': case 'CustomerFieldPermissions': case 'CataloguePermissions': case 'RegisterPermissions': case 'TillPermissions':
       case 'CatalogueChannel': data = { me: { channels: [{ id: DEMO_CHANNEL_ID, permissions: demoPermissions() }] }, activeChannel: {
         id: DEMO_CHANNEL_ID, defaultCurrencyCode: DEMO_CHANNEL.defaultCurrencyCode, pricesIncludeTax: DEMO_CHANNEL.pricesIncludeTax } }; break;
+      case 'activeChannel': data = { activeChannel: { defaultCurrencyCode: DEMO_CHANNEL.defaultCurrencyCode } }; break;
       case 'VariantStockLevel': data = { globalSettings: { outOfStockThreshold: 0 },
         productVariant: store.products().flatMap(product => product.variants).find(variant => variant.id === variables.id) ?? null }; break;
       case 'UpdateProductVariants': data = { updateProductVariants: store.updateVariants(variables.input) }; break;

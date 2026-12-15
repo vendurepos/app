@@ -7,7 +7,7 @@ import {
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
   IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useTender,
 } from '@tallyui/components';
-import { ConnectorProvider, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
+import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedFor, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
@@ -63,7 +63,8 @@ import { useCustomersReadable } from '../lib/customer-list';
 import { OrderReceipt } from '../lib/order-receipt';
 import { OrderSheet } from '../lib/order-sheet';
 import { openOrderStore, orderDrafts, ordersDatabaseName, outboxStoreKey, registerCollections } from '../lib/orders-db';
-import { orderTransport } from '../lib/order-transport';
+import { sessionMoneyPrecision, type StoreMoney } from '../lib/store-money';
+import { storeCapabilities, storeOrderTransport, storeRegisterTransport } from '../lib/store-wire';
 import { startTenderInSession } from '../lib/pay-gate';
 import { loadPriceEditAllowed } from '../lib/price-edit-setting';
 import { printLines } from '../lib/print-lines';
@@ -154,7 +155,7 @@ export default function HomeScreen() {
 }
 
 function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): void }) {
-  const { storeNotice } = useSession();
+  const { storeNotice, setSignedIn } = useSession();
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const { width, height } = useWindowDimensions();
@@ -168,6 +169,12 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const collections = useCollections(session);
   const shownTraits = usePublicCollectionTraits(session, connector.traits.product, collections);
   const saleSettings = useSaleSettings(session, connector);
+  useEffect(() => {
+    // Upgrade a session saved before A1a.
+    if (saleSettings.status === 'ready' && session.moneyPrecision === undefined) {
+      setSignedIn({ ...session, moneyPrecision: saleSettings.money.precision });
+    }
+  }, [saleSettings, session, setSignedIn]);
   const customerDisplay = useTillCustomerDisplay(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const tenderMethods = useTenderMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const readerMethodIds = useMemo(() => cardReaderMethodIds(tenderMethods), [tenderMethods]);
@@ -196,11 +203,17 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   // The store's latest capabilities, for the order.create version of each first send: set when the settings are
   // ready (before the outbox opens) and by a refresh that reads them, never cleared by a failed one.
   const capabilities = useRef<ServerCapabilities | undefined>(undefined);
-  useEffect(() => { if (saleSettings.status === 'ready') capabilities.current = saleSettings.capabilities; }, [saleSettings]);
+  const storeMoney = useRef<StoreMoney | undefined>(undefined);
+  useEffect(() => {
+    if (saleSettings.status !== 'ready') return;
+    capabilities.current = saleSettings.capabilities;
+    storeMoney.current = saleSettings.money;
+  }, [saleSettings]);
   const [storageFailure, setStorageFailure] = useState<{ error: unknown } | null>(null);
   // Here rather than in the sale, so orders keep sending while the sale shows a notice.
   const outbox = useOrderOutbox({
-    storeKey: outboxStoreKey(session, saleSettings), open: (name) => openOrderStore(name, Platform.OS), transport: () => orderTransport(() => sessionRef.current),
+    storeKey: outboxStoreKey(session, saleSettings), open: (name) => openOrderStore(name, Platform.OS),
+    transport: () => storeOrderTransport(() => sessionRef.current, () => storeMoney.current),
     deviceId: registerId,
     onOpenError: (error) => setStorageFailure({ error }),
     getMaxOrderCreateVersion: () => capabilities.current?.orderCreate,
@@ -209,7 +222,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       const read = connector.capabilities && await readCapabilities(session, connector);
       // Never below MIN_ORDER_CREATE: the outbox would re-send a refused order lower, without the net-discount rule;
       // kept at 4, such an order stays rejected and needs attention instead.
-      if (read && read.orderCreate >= MIN_ORDER_CREATE) capabilities.current = read;
+      if (read && read.orderCreate >= MIN_ORDER_CREATE) capabilities.current = storeMoney.current ? storeCapabilities(read, storeMoney.current) : read;
     },
   });
   const notice = outboxNotice(outbox.state, t);
@@ -235,7 +248,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const registerOutbox = useRegisterOutbox({
     commands: registerStore?.commands ?? null, deviceId: registerId,
     sessions: registerStore?.sessions ?? null,
-    transport: () => holdClosuresForOrders(orderTransport(() => sessionRef.current), pendingSessionOrders(outbox.orders!)),
+    transport: () => holdClosuresForOrders(storeRegisterTransport(() => sessionRef.current, () => storeMoney.current, () => capabilities.current), pendingSessionOrders(outbox.orders!)),
     onResult: (command, result) => registerCommandsLogger.debug('Register command result', { key: command.key, result }),
   });
   const refusedAccess = accessRefused(catalogue.refusal, outbox.state, registerOutbox.state);
@@ -601,7 +614,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
             session={session} cashierRef={identity} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             capabilities={readSettingsCapabilities} onRefunded={reload} onReload={reload} />}
-            receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} onBack={back}
+            receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} moneyPrecision={sessionMoneyPrecision(session)} onBack={back}
               capabilities={readSettingsCapabilities} context={sessionContext(session)} paymentMethods={tenderMethods} />} /> : null}
           <View className="flex-1" style={openOrder ? { display: 'none' } : undefined}>
             {/* OrdersList and the panel's count read the connector's discountsAreTaxedRows from this provider. */}
@@ -673,6 +686,12 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           ) : catalogue.refusal ? (
             // A refused session or account fails the settings reads too: the catalogue's notice says why.
             <Text className="p-4 text-sm text-muted-foreground">{catalogue.error}</Text>
+          ) : saleSettings.status === 'store_money' ? (
+            <Text testID="sale-settings-store-money" className="p-4 text-sm text-muted-foreground">
+              {saleSettings.reason === 'precision' && saleSettings.money
+                ? t('vendurepos.till_screen.store_precision', { ...saleSettings.money, digits: minorUnitDigits(saleSettings.money.currency) })
+                : t('vendurepos.till_screen.store_money_changed')}
+            </Text>
           ) : saleSettings.status === 'plugin' ? (
             // Below order.create 4 a discounted sale would lose the net-discount rule: no sale until the plugin is updated.
             <Text testID="sale-settings-plugin" className="p-4 text-sm text-muted-foreground">

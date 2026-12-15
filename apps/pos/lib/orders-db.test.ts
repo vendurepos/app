@@ -61,7 +61,7 @@ it("opens the outbox only once the store's settings, and so its order.create ver
   expect(outboxStoreKey(session, { status: 'resolving', attempt: 1 })).toBeNull();
   expect(outboxStoreKey(session, { status: 'retrying', attempt: 2, lastError: new Error('offline') })).toBeNull();
   expect(outboxStoreKey(session, { status: 'plugin', attempt: 3 })).toBeNull();
-  expect(outboxStoreKey(session, { status: 'ready', settings: session.settings, capabilities: { orderCreate: 4, register: 1 } }))
+  expect(outboxStoreKey(session, { status: 'ready', settings: session.settings, capabilities: { orderCreate: 4, register: 1 }, money: { precision: 2, currency: 'EUR' } }))
     .toBe(ordersDatabaseName(session));
 });
 
@@ -158,10 +158,13 @@ it('adds the refunds collection to the orders database, and a refund record surv
   const order = {
     id: 'order-1', customFields: { tallyClientOrderId: 'client-1' }, shippingWithTax: 0, payments: [],
     surcharges: [],
-    lines: [{ id: 'L1', quantity: 1, orderPlacedQuantity: 1, proratedUnitPriceWithTax: 952, proratedLinePriceWithTax: 952 }],
+    orderPlacedAt: '2026-11-10T09:00:00.000Z', currencyCode: 'EUR', customer: null, total: 952, totalWithTax: 952,
+    shippingLines: [], taxSummary: [], discounts: [],
+    lines: [{ id: 'L1', quantity: 1, orderPlacedQuantity: 1, proratedUnitPriceWithTax: 952, proratedLinePriceWithTax: 952,
+      productVariant: { id: 'v1', name: 'Item', sku: 'SKU' }, linePrice: 952, linePriceWithTax: 952, proratedLinePrice: 952 }],
   } as unknown as VendureOrder;
   const envelope = buildRefundEnvelope(order, { quantities: { L1: 1 }, reason: 'Damaged', restock: true },
-    { sessionId: 's1', registerId: 'drawer-1', deviceId: 'd1', cashierRef: session.email });
+    { sessionId: 's1', registerId: 'drawer-1', deviceId: 'd1', cashierRef: session.email }, 2);
   const record: PosRefund = {
     id: envelope.payload.clientRefundId, commandId: envelope.id, orderId: 'order-1', sessionId: 's1', registerId: 'drawer-1',
     envelope, status: 'pending', createdAt: envelope.createdAt, updatedAt: envelope.createdAt,

@@ -3,12 +3,13 @@ import { Button, HStack, Input, InputField, Label, Switch, Text, VStack } from '
 import { vendureRefundable } from '@tallyui/connector-vendure';
 import { formatMoney, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
 import { mintUuid, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
-import { orderTransport } from './order-transport';
-import type { Session } from './session';
+import { sessionContext, type Session } from './session';
 import { SignInAgain } from './sign-in-again';
+import { sessionMoneyPrecision } from './store-money';
+import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage,
-  refundTotalMinor, refundVersion, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
+  refundTotalMinor, refundVersion, refundWire, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
 import { useAppT } from './use-app-t';
 
@@ -62,6 +63,7 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
 
   if ((capabilities?.orderRefund ?? 0) < 1 || !refunds || !order.customFields?.tallyClientOrderId) return null;
 
+  const units = { precision: sessionMoneyPrecision(session), currency: order.currencyCode };
   const money = (amount: number) => formatMoney({ amount, currency: order.currencyCode }) ?? '';
   const names = new Map(order.lines.map((line) => [line.id, line.customFields?.tallyCustomName || line.productVariant.name]));
   const lines = vendureRefundable(order).lines.filter((line) => line.refundableQuantity > 0)
@@ -71,13 +73,14 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
   const quantities: Record<string, number> = Object.fromEntries(lines.map((line, index) => [line.orderLineId, parsed[index] ?? 0]));
 
   // The plugin re-checks quantities, amount, session and permission: a wrong envelope is refused, never paid out.
-  async function send(build: () => OrderRefundEnvelope) {
+  async function send(build: () => OrderRefundEnvelope, fresh: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
     setSending(true);
     try {
       const envelope = build();
-      const attempt = await sendTillRefund(refunds!, orderTransport(session), envelope);
+      const wire = fresh ? await refundWire(sessionContext(session), envelope, units) : undefined;
+      const attempt = await sendTillRefund(refunds!, storeRefundTransport(session, units), envelope, wire);
       const answer = refundAnswer(envelope, attempt, order.currencyCode, t);
       setCorrection(answer.correction);
       setMessage(answer.message);
@@ -106,21 +109,21 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
     if (!registerSession) throw new Error('No register session');
     return buildRefundEnvelope(order, { quantities, reason, restock }, {
       sessionId: registerSession.id, registerId: registerSession.register_id, deviceId, cashierRef,
-    }, ids ?? undefined, refundVersion(capabilities));
-  });
+    }, units.precision, ids ?? undefined, refundVersion(capabilities));
+  }, true);
 
   return (
     <VStack testID="refund-sheet" className="gap-2 border-t border-border p-4">
       {message ? <Text testID="refund-message">{message.text}</Text> : null}
       {message?.signInAgain ? <SignInAgain session={session} onSignedIn={() => {}} /> : null}
       {resend ? (
-        <Button testID="refund-send-again" disabled={sending} onPress={() => void send(() => resend)}>
+        <Button testID="refund-send-again" disabled={sending} onPress={() => void send(() => resend, false)}>
           <Text>{t('vendurepos.refund_sheet.send_again')}</Text>
         </Button>
       ) : null}
       {correction ? (
         <HStack className="gap-2">
-          <Button testID="refund-correction-confirm" disabled={sending} onPress={() => void send(() => correction.envelope)}>
+          <Button testID="refund-correction-confirm" disabled={sending} onPress={() => void send(() => correction.envelope, true)}>
             <Text>{refundCorrectionButtonText(correction.toMinor, order.currencyCode, t)}</Text>
           </Button>
           <Button testID="refund-correction-cancel" variant="secondary" disabled={sending} onPress={() => { setCorrection(null); setMessage(null); }}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
@@ -151,7 +154,7 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
           <Label nativeID="refund-reason-label">{t('vendurepos.refund_sheet.reason')}</Label>
           <Input><InputField testID="refund-reason" value={reason} onChangeText={setReason}
             accessibilityLabel={t('vendurepos.refund_sheet.reason')} accessibilityLabelledBy="refund-reason-label" /></Input>
-          <Text testID="refund-total">{valid ? t('vendurepos.refund_sheet.total', { amount: money(refundTotalMinor(order, quantities)) }) : t('vendurepos.refund_sheet.pick_items')}</Text>
+          <Text testID="refund-total">{valid ? t('vendurepos.refund_sheet.total', { amount: money(refundTotalMinor(order, quantities, units.precision)) }) : t('vendurepos.refund_sheet.pick_items')}</Text>
           <HStack className="gap-2">
             <Button testID="refund-submit" disabled={!valid || !reason.trim() || sending} onPress={submit}><Text>{t('vendurepos.refund_sheet.submit')}</Text></Button>
             <Button testID="refund-cancel" variant="secondary" disabled={sending} onPress={() => setFormOpen(false)}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
