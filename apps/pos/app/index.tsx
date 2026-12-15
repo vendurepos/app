@@ -644,7 +644,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           onOpenRegister={() => setRegisterOpen(true)} />} /> : null}
       {customersOpen ? panelStoreMoney ?? <CustomersPanel session={session} timezone={TIMEZONE} onOpenOrder={row => { setCustomersOpen(false); setOrdersOpen(true); setOpenOrder(row); }} /> : null}
       {productsOpen ? panelStoreMoney ?? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} searchText={catalogue.searchText} productEdit={catalogue.connector.productEdit} /> : null}
-      {healthOpen ? <StoreHealthPanel
+      {healthOpen ? panelStoreMoney ?? <StoreHealthPanel
         session={session}
         attention={attentionRows(outbox.recent, outbox.state.stuck, t, connector.discountsAreTaxedRows === true, refunds)}
         onMarkHandled={(id) => outbox.markAttentionHandled(id)}

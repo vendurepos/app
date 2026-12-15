@@ -155,6 +155,7 @@ it('holds catalogue sync and the money panels only for a store-money refusal', (
   expect(till).toContain('useCatalogue(session, moneyHeld)');
   expect(till).toContain("useEffect(() => setMoneyHeld(saleSettings.status === 'store_money'), [saleSettings.status])");
   expect(till).toContain('testID="panel-store-money"');
+  expect(till).toContain('healthOpen ? panelStoreMoney ?? <StoreHealthPanel');
   const catalogue = readFileSync(resolve(__dirname, 'use-catalogue.ts'), 'utf8');
   expect(catalogue).toMatch(/}, \[session, connector, generation,[^\]]*\bhold\b[^\]]*\]\)/);
 });

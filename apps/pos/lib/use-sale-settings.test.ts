@@ -539,6 +539,28 @@ describe('money re-check after ready', () => {
     expect(states).toEqual([...initial, { status: 'store_money', reason: 'changed', attempt: 1, money: usd }]);
   });
 
+  it("returns false when a keep re-run's attempt refuses the store during an on-demand read", async () => {
+    start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states).toEqual(initial);
+    let finishAttempt!: (answer: typeof money) => void;
+    let finishOnDemand!: (answer: typeof money) => void;
+    vi.mocked(readStoreMoney)
+      .mockImplementationOnce(() => new Promise((resolve) => { finishAttempt = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishOnDemand = resolve; }));
+    const tokenB = { ...signedIn, token: 'token-B' };
+    render(tokenB, current.connector, ref);
+    await vi.advanceTimersByTimeAsync(0);
+    const pending = ref.current!();
+    await vi.advanceTimersByTimeAsync(0);
+    finishAttempt(usd);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toMatchObject({ status: 'store_money', reason: 'changed', attempt: 1, money: usd });
+    finishOnDemand(money);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await pending).toBe(false);
+  });
+
   it('returns false without reading after a cadence mismatch', async () => {
     start();
     await vi.advanceTimersByTimeAsync(0);

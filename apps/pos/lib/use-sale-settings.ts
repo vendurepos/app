@@ -125,7 +125,7 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
         console.warn("Could not re-check the store's money", error);
       }
       if (readyRef.current) schedule();
-      return true;
+      return !refused;
     };
     if (recheck) recheck.current = checkMoney;
     const attempt = async (count: number) => {

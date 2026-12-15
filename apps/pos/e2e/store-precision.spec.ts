@@ -139,6 +139,9 @@ test('a till signed in to EUR stops its money reads when the store switches to J
     await page.getByTestId('sync-now').click();
     await page.getByTestId('products-open').click();
     await expect(page.getByTestId('panel-store-money')).toBeVisible();
+    await page.getByTestId('store-health-open').click();
+    await expect(page.getByTestId('panel-store-money')).toBeVisible();
+    await expect(page.getByTestId('store-health-panel')).toHaveCount(0);
     await page.waitForTimeout(5000);
     expect(pulls).toBe(0);
     expect(commands).toBe(0);
