@@ -459,7 +459,15 @@ test("the Orders panel lists the store's orders by day, and searches and filters
   await page.getByTestId('orders-search').fill('');
   await expect(rows).toHaveCount(3);
   await page.getByTestId('order-filter-status').click();
+  await expect(page.getByTestId('order-filter-status-PaymentAuthorized')).toHaveText('Payment authorized');
+  await expect(page.getByTestId('order-filter-status-PaymentSettled')).toHaveText('Payment settled');
+  await expect(page.getByTestId('order-filter-status-PartiallyShipped')).toHaveText('Partially shipped');
+  await expect(page.getByTestId('order-filter-status-Shipped')).toHaveText('Shipped');
+  await expect(page.getByTestId('order-filter-status-PartiallyDelivered')).toHaveText('Partially delivered');
+  await expect(page.getByTestId('order-filter-status-Delivered')).toHaveText('Delivered');
+  await expect(page.getByTestId('order-filter-status-Cancelled')).toHaveText('Cancelled');
   await page.getByTestId('order-filter-status-Cancelled').click();
+  await expect(page.getByTestId('order-filter-status')).toHaveText('Cancelled');
   await expect(page.getByTestId('orders-store-empty')).toHaveText('No orders match this search and these filters.');
   await page.getByTestId('order-filter-status-remove').click();
   await expect(rows).toHaveCount(3);
@@ -2636,6 +2644,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
   await page.getByTestId('sales-filter-status').click();
   await expect(page.getByTestId('sales-filter-status-option-all')).toBeVisible();
+  await expect(page.getByTestId('sales-filter-status-option-all')).toHaveText('All');
   await expect(page.getByTestId('sales-filter-status-option-applied')).toHaveCount(0);
   await expect(page.getByTestId('sales-filter-status-option-pending')).toHaveCount(0);
   await page.getByTestId('sales-filter-status-option-all').click();
@@ -2649,7 +2658,11 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('card-products')).not.toContainText('€9.52');
   await page.getByTestId('sales-filter-status').click();
   await expect(page.getByTestId('sales-filter-status-option-applied')).toBeVisible();
+  await expect(page.getByTestId('sales-filter-status-option-all')).toHaveText('All');
+  await expect(page.getByTestId('sales-filter-status-option-applied')).toHaveText('Synced');
+  await expect(page.getByTestId('sales-filter-status-option-pending')).toHaveText('Waiting to sync');
   await page.getByTestId('sales-filter-status-option-all').click();
+  await expect(page.getByTestId('sales-filter-status')).toHaveText('All');
   await expect(legend).toContainText('In store');
   await expect(legend).toContainText('€9.52');
   const cashierLegend = page.getByTestId('card-cashiers-legend-0');
