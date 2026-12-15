@@ -30,7 +30,8 @@ export const TAX_EXEMPT_SUPPORT: TaxExemptSupport = { taxExempt: true, taxExempt
 // adds the customer's addresses as informational fields, stored on the order and refused when they would change its tax zone.
 // 12 is shape-only: customer.taxIds, lines[].sku and meta are refused as not supported. 13 adds the staff-only
 // taxExemptReason (vendurepos/app#542); under 'required', an exempt sale without one is refused at every version.
-export const ORDER_CREATE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+// 14 adds the optional cashierCheckId (ADR 0014 Amendment 1); a refused id is a warning, never a refusal.
+export const ORDER_CREATE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 // Fees, shipping and custom lines are honoured (ADR 0005), so /tally/v1/info advertises every accepted version.
 export const ADVERTISED_ORDER_CREATE_VERSIONS: readonly number[] = ORDER_CREATE_VERSIONS;
 
@@ -50,13 +51,19 @@ export const MAX_APPROVAL_FAILURES_PER_ACTOR = 5;
 export const MAX_APPROVAL_FAILURES_PER_IDENTIFIER = 10;
 // ADR 0014 §2, front desk 2026-12-14: use the approvals window, never their counters.
 export const CASHIER_CHECK_FAILURE_WINDOW_MS = APPROVAL_FAILURE_WINDOW_MS;
+// ADR 0014 Amendment 1 point 3: twelve hours covers one long shift. Compare the sale's own time to the server's
+// verifiedAt so a sale made offline and sent later is still verified.
+export const CASHIER_CHECK_ATTRIBUTION_MS = 12 * 60 * 60 * 1000;
+// The till clock may run behind the server's verifiedAt by this much.
+export const CASHIER_CHECK_SKEW_MS = 5 * 60 * 1000;
 // ADR 0014 §2, front desk 2026-12-14: use the approvals actor threshold, never their counters.
 export const MAX_CASHIER_CHECK_FAILURES_PER_ACTOR = MAX_APPROVAL_FAILURES_PER_ACTOR;
 // ADR 0014 §2, front desk 2026-12-14: use the approvals identifier threshold, never their counters.
 export const MAX_CASHIER_CHECK_FAILURES_PER_IDENTIFIER = MAX_APPROVAL_FAILURES_PER_IDENTIFIER;
 
 // ADR 0007: the order.refund versions this plugin implements; /info advertises them and RefundService gates on them; 2 is 1 plus cashRoundingMinor (TallyUI ADR-080 amendment 4, ADR 0009 item 6).
-export const ORDER_REFUND_VERSIONS: readonly number[] = [1, 2];
+// 3 adds the optional cashierCheckId (ADR 0014 Amendment 1); a refused id is a warning, never a refusal.
+export const ORDER_REFUND_VERSIONS: readonly number[] = [1, 2, 3];
 
 // ADR 0005 ruling (b): one shipping charge per order. /tally/v1/info advertises it and the strict shape check enforces it.
 export const MAX_SHIPPING_LINES = 1;

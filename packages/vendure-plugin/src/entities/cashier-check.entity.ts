@@ -17,6 +17,9 @@ export class TallyCashierCheck {
   @Column('timestamp with time zone', { nullable: true })
   verifiedAt: Date | null;
 
+  @Column('varchar', { nullable: true })
+  administratorId: string | null;
+
   @CreateDateColumn({ type: 'timestamp with time zone' })
   createdAt: Date;
 }

@@ -37,7 +37,7 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   chargeTaxMode: { v: 1 }; taxExempt: boolean; taxExemptReason?: 'required'; taxExemptCoupons: boolean; receiptEmail?: { v: 1 };
   /** #332: only when the plugin's `registerApproval` option is set. */
   registerApproval?: { thresholdMinor: number };
-  cashierCheck?: { v: 1 };
+  cashierCheck?: { v: 2 };
   /** #487: the caller's own permissions on the active channel (a device-key till cannot read Admin `me`). */
   permissions: string[] };
 
@@ -93,7 +93,7 @@ export class TallyInfoController {
     if (this.receiptEmail) info.receiptEmail = { v: 1 };
     const approval = this.options.registerApproval;
     if (approval) info.registerApproval = { thresholdMinor: approval.thresholdMinor };
-    if (configuredNativeStrategy(this.configService.authOptions.adminAuthenticationStrategy)) info.cashierCheck = { v: 1 };
+    if (configuredNativeStrategy(this.configService.authOptions.adminAuthenticationStrategy)) info.cashierCheck = { v: 2 };
     return info;
   }
 

@@ -1,6 +1,6 @@
 import { RequestContextService, TransactionalConnection, runMigrations } from '@vendure/core';
 import { TestServer } from '@vendure/testing';
-import { TallyPosCashierCheck1791800000000 } from '../src';
+import { TallyPosCashierAttribution1791900000000, TallyPosCashierCheck1791800000000 } from '../src';
 import { describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, RegisterService, TallyPos1790648006022, TallyPosRegister1790800000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000, TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosV51790900000000, TallyPosVp2a1790720000000 } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
@@ -24,11 +24,21 @@ describe('the TallyPos migration', () => {
     const raw = seeded.server.app.get(TransactionalConnection).rawConnection;
     const runner = raw.createQueryRunner();
     try {
+      const orderAttributionColumns = [
+        'ALTER TABLE "order" ADD "customFieldsTallycashieradministratorid" character varying(64)',
+        'ALTER TABLE "order" ADD "customFieldsTallycashiercheckid" character varying(64)',
+      ];
+      await new TallyPosCashierAttribution1791900000000().down(runner);
+      expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([
+        ...orderAttributionColumns, 'ALTER TABLE "tally_cashier_check" ADD "administratorId" character varying',
+      ]);
       await new TallyPosCashierCheck1791800000000().down(runner);
-      expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query)).toEqual([
-        'CREATE TABLE "tally_cashier_check" ("id" character varying NOT NULL, "channelId" character varying NOT NULL, "requestedBy" character varying NOT NULL, "targetIdentifier" character varying NOT NULL, "verifiedAt" TIMESTAMP WITH TIME ZONE, "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_111e3d817dfccf5aef7998e28a5" PRIMARY KEY ("id"))',
+      expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([
+        ...orderAttributionColumns,
+        'CREATE TABLE "tally_cashier_check" ("id" character varying NOT NULL, "channelId" character varying NOT NULL, "requestedBy" character varying NOT NULL, "targetIdentifier" character varying NOT NULL, "verifiedAt" TIMESTAMP WITH TIME ZONE, "administratorId" character varying, "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_111e3d817dfccf5aef7998e28a5" PRIMARY KEY ("id"))',
       ]);
       await new TallyPosCashierCheck1791800000000().up(runner);
+      await new TallyPosCashierAttribution1791900000000().up(runner);
       await new TallyPosClosureOpeningFloat1791700000000().down(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([
         'ALTER TABLE "tally_register_closure" ADD "openingFloatCountedMinor" bigint',
@@ -107,7 +117,7 @@ describe('the TallyPos migration', () => {
       'tally_display_claim_window', 'tally_register_session_alias', 'tally_command', 'tally_register_closure', 'tally_register_movement', 'tally_register_session_status',
       'tally_register_session', 'tally_register']) await raw.query(`DROP TABLE "${table}"`);
     for (const [table, columns] of [
-      ['order', ['Tallyclientorderid', 'Tallysaleat', 'Tallyregisterid', 'Tallysessionid', 'Tallycashierref', 'Tallypayments', 'Tallysnapshot',
+      ['order', ['Tallyclientorderid', 'Tallysaleat', 'Tallyregisterid', 'Tallysessionid', 'Tallycashierref', 'Tallycashieradministratorid', 'Tallycashiercheckid', 'Tallypayments', 'Tallysnapshot',
         'Tallyrejectedclientorderid', 'Tallyrejected', 'Tallyshipping', 'Tallytaxexemptreason', 'Tallytaxexemptcertificateid']],
       ['order_line', ['Tallyunitprice', 'Tallyclientlineid', 'Tallypriceincludestax', 'Tallycustomname', 'Tallycustomsku']],
     ] as const) {
@@ -122,15 +132,15 @@ describe('the TallyPos migration', () => {
     const config = pluginTestConfig({ dbConnectionOptions: {
       ...dbConnectionOptions, database, synchronize: false,
       migrations: [TallyPos1790648006022, TallyPosVp2a1790720000000, TallyPosRegister1790800000000, TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
-        TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosCashierCheck1791800000000],
+        TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000],
     } });
     // runMigrations prints "Your database schema does not match…" when the schema diff is not empty.
     const printed = vi.spyOn(console, 'log');
     try {
       expect(await runMigrations(config)).toEqual(['TallyPos1790648006022', 'TallyPosVp2a1790720000000', 'TallyPosRegister1790800000000', 'TallyPosV51790900000000', 'TallyPosRegisterV21791000000000', 'TallyPosRegisterOpenVersion1791100000000',
-        'TallyPosDisplay1791200000000', 'TallyPosRegisterApproval1791300000000', 'TallyPosReceiptEmail1791400000000', 'TallyPosDisplayDevice1791500000000', 'TallyPosTaxExemptReason1791600000000', 'TallyPosClosureOpeningFloat1791700000000', 'TallyPosCashierCheck1791800000000']);
+        'TallyPosDisplay1791200000000', 'TallyPosRegisterApproval1791300000000', 'TallyPosReceiptEmail1791400000000', 'TallyPosDisplayDevice1791500000000', 'TallyPosTaxExemptReason1791600000000', 'TallyPosClosureOpeningFloat1791700000000', 'TallyPosCashierCheck1791800000000', 'TallyPosCashierAttribution1791900000000']);
       const output = printed.mock.calls.flat().join('\n');
-      expect(output).toMatch(/Successfully ran migration: TallyPos1790648006022[\s\S]*Successfully ran migration: TallyPosVp2a1790720000000[\s\S]*Successfully ran migration: TallyPosRegister1790800000000[\s\S]*Successfully ran migration: TallyPosV51790900000000[\s\S]*Successfully ran migration: TallyPosRegisterV21791000000000[\s\S]*Successfully ran migration: TallyPosRegisterOpenVersion1791100000000[\s\S]*Successfully ran migration: TallyPosDisplay1791200000000[\s\S]*Successfully ran migration: TallyPosRegisterApproval1791300000000[\s\S]*Successfully ran migration: TallyPosReceiptEmail1791400000000[\s\S]*Successfully ran migration: TallyPosDisplayDevice1791500000000[\s\S]*Successfully ran migration: TallyPosTaxExemptReason1791600000000[\s\S]*Successfully ran migration: TallyPosClosureOpeningFloat1791700000000[\s\S]*Successfully ran migration: TallyPosCashierCheck1791800000000/);
+      expect(output).toMatch(/Successfully ran migration: TallyPos1790648006022[\s\S]*Successfully ran migration: TallyPosVp2a1790720000000[\s\S]*Successfully ran migration: TallyPosRegister1790800000000[\s\S]*Successfully ran migration: TallyPosV51790900000000[\s\S]*Successfully ran migration: TallyPosRegisterV21791000000000[\s\S]*Successfully ran migration: TallyPosRegisterOpenVersion1791100000000[\s\S]*Successfully ran migration: TallyPosDisplay1791200000000[\s\S]*Successfully ran migration: TallyPosRegisterApproval1791300000000[\s\S]*Successfully ran migration: TallyPosReceiptEmail1791400000000[\s\S]*Successfully ran migration: TallyPosDisplayDevice1791500000000[\s\S]*Successfully ran migration: TallyPosTaxExemptReason1791600000000[\s\S]*Successfully ran migration: TallyPosClosureOpeningFloat1791700000000[\s\S]*Successfully ran migration: TallyPosCashierCheck1791800000000[\s\S]*Successfully ran migration: TallyPosCashierAttribution1791900000000/);
       expect(output).not.toMatch(/does not match/);
     } finally {
       printed.mockRestore();
@@ -143,6 +153,7 @@ describe('the TallyPos migration', () => {
       expect(migrated.options.synchronize).toBe(false);
       const migratedQuery: Query = sql => migrated.query(sql);
       expect(await tallyColumns(migratedQuery)).toEqual([
+        'customFieldsTallycashieradministratorid', 'customFieldsTallycashiercheckid',
         'customFieldsTallycashierref', 'customFieldsTallyclientlineid', 'customFieldsTallyclientorderid',
         'customFieldsTallycustomname', 'customFieldsTallycustomsku', 'customFieldsTallypayments',
         'customFieldsTallypriceincludestax', 'customFieldsTallyregisterid', 'customFieldsTallyrejected', 'customFieldsTallyrejectedclientorderid',

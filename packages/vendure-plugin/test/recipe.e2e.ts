@@ -65,7 +65,7 @@ describe('order.create recipe through OrderCreateService', () => {
     return levels.reduce((sum, level) => sum + level.stockOnHand, 0);
   }
 
-  it('refuses malformed envelopes, invalid payloads and unsupported versions writing no sale', async () => {
+  it('refuses malformed envelopes, invalid payloads and unsupported version 15 writing no sale', async () => {
     const before = await counts();
     const command = orderCommand([mug()]);
     const invalid = [
@@ -73,14 +73,14 @@ describe('order.create recipe through OrderCreateService', () => {
       { ...command, payload: null },
       { ...command, payload: { ...command.payload, lines: [] } },
       { ...command, payload: { ...command.payload, display: { ...command.payload.display, totalMinor: 1 } } },
-      { ...command, version: 14 },
+      { ...command, version: 15 },
     ];
     const results = [];
     for (const item of invalid) results.push(await run(item as unknown as CommandEnvelope<OrderCreatePayload>));
     expect(results.map(result => [result.status, result.error?.code])).toEqual([
       ...Array(6).fill(['rejected', 'invalid_payload']), ['rejected', 'unsupported_version'],
     ]);
-    expect(results.at(-1)!.error!.data).toEqual({ orderCreate: 13 });
+    expect(results.at(-1)!.error!.data).toEqual({ orderCreate: 14 });
     expect(await counts()).toEqual(before);
   });
 

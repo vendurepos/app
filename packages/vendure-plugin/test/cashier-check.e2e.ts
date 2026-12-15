@@ -59,12 +59,12 @@ describe('device-key cashier checks', () => {
     const before = await sessions.count();
     const result = await check({ username: cashier.username, password }, headers);
     expect(result.status).toBe(200);
-    expect(Object.keys(result.body).sort()).toEqual(['id', 'identifier', 'name', 'permissions']);
-    expect(result.body).toEqual({ id: cashier.userId, identifier: cashier.username, name: 'First Last', permissions: expect.arrayContaining(['TallyPosSell']) });
+    expect(Object.keys(result.body).sort()).toEqual(['checkId', 'id', 'identifier', 'name', 'permissions']);
+    expect(result.body).toEqual({ checkId: expect.any(String), id: cashier.userId, identifier: cashier.username, name: 'First Last', permissions: expect.arrayContaining(['TallyPosSell']) });
     expect(result.headers.has('vendure-auth-token')).toBe(false);
     expect(result.headers.has('set-cookie')).toBe(false);
     expect(await sessions.count()).toBe(before);
-    expect(await attempts().findBy({ targetIdentifier: cashier.username })).toEqual([expect.objectContaining({ verifiedAt: expect.any(Date) })]);
+    expect(await attempts().findBy({ targetIdentifier: cashier.username })).toEqual([expect.objectContaining({ id: result.body.checkId, verifiedAt: expect.any(Date), administratorId: String(decode(cashier.adminId)) })]);
   });
 
   it('SuperAdmin is checked', async () => {
@@ -102,7 +102,7 @@ describe('device-key cashier checks', () => {
       const headers = [...result.headers.entries()].filter(([name]) => name !== 'date');
       baseline ??= headers;
       expect(headers).toEqual(baseline);
-      expect(await attempts().findBy({ targetIdentifier: username })).toEqual([expect.objectContaining({ verifiedAt: null })]);
+      expect(await attempts().findBy({ targetIdentifier: username })).toEqual([expect.objectContaining({ verifiedAt: null, administratorId: null })]);
     }
   });
 
@@ -269,6 +269,6 @@ describe('device-key cashier checks', () => {
       expect(await attempts().count()).toBe(before);
       expect(await info()).not.toHaveProperty('cashierCheck');
     } finally { options.adminAuthenticationStrategy = strategies; }
-    expect((await info()).cashierCheck).toEqual({ v: 1 });
+    expect((await info()).cashierCheck).toEqual({ v: 2 });
   });
 });

@@ -29,7 +29,7 @@ describe('POS order custom field visibility', () => {
   afterAll(() => server.destroy());
 
   it('P1: every tally order and order-line field is private', () => {
-    expect(orderCustomFields).toHaveLength(12);
+    expect(orderCustomFields).toHaveLength(14);
     expect(orderLineCustomFields).toHaveLength(5);
     for (const field of [...orderCustomFields, ...orderLineCustomFields]) {
       expect(field.name).toMatch(/^tally/);
@@ -42,7 +42,7 @@ describe('POS order custom field visibility', () => {
         counts[entity] = (counts[entity] ?? 0) + 1;
       }
     }
-    expect(counts).toEqual({ Order: 12, OrderLine: 5 });
+    expect(counts).toEqual({ Order: 14, OrderLine: 5 });
   });
 
   it('P2: an anonymous shopper can read a fresh POS order but not its custom fields', async () => {

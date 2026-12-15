@@ -1,7 +1,7 @@
 # @vendurepos/plugin
 
 The VendurePOS server plugin for [Vendure](https://vendure.io). It records TallyUI's
-`order.create` command (versions 1–13) as a Vendure order, in one database transaction per
+`order.create` command (versions 1–14) as a Vendure order, in one database transaction per
 command, with an idempotency ledger. The design is ADR 0002
 (`docs/adr/0002-order-path-vendure-plugin.md`), proven by spike S1
 (`docs/spikes/s1-order-recipe.md`).
@@ -391,7 +391,9 @@ Off by default. Set `TallyPosPlugin.init({ registerApproval: { thresholdMinor } 
 
 ### Check a cashier on a device-key till
 
-`POST /tally/v1/cashier-checks` takes `{ username, password }`. It checks a verified administrator's native password and their `TallyPosSell`, `CreateOrder` or `SuperAdmin` permission in the till's channel. Success returns `{ id, identifier, name, permissions }`, with no token, proof or new session. `/tally/v1/info` advertises `cashierCheck: { v: 1 }` when native admin sign-in is configured.
+`POST /tally/v1/cashier-checks` takes `{ username, password }`. It checks a verified administrator's native password and their `TallyPosSell`, `CreateOrder` or `SuperAdmin` permission in the till's channel. Success returns `{ checkId, id, identifier, name, permissions }`, with no token, proof or new session. `/tally/v1/info` advertises `cashierCheck: { v: 2 }` when native admin sign-in is configured.
+
+A till sends a passed check's `checkId` as `cashierCheckId` on `order.create` version 14 and `order.refund` version 3 (ADR 0014 Amendment 1). The plugin accepts it only when the check passed on the same till key and channel, its administrator still exists and holds `TallyPosSell`, `CreateOrder` or `SuperAdmin` there, its name matches the command's `cashierRef` (case ignored), and the sale's `createdAt` is at most 5 minutes before the check and at most 12 hours after it. An accepted id stores the administrator's database id and the check id: on a sale in the private Order custom fields `tallyCashierAdministratorId` and `tallyCashierCheckId`, on a refund as `cashierAdministratorId` and `cashierCheckId` in the refund's metadata. A refused id never refuses the command. It is applied under `cashierRef` alone, with the warning `{ code: 'cashier_check_refused', cashierCheckId, reason }` (reason `unknown`, `other_key`, `other_channel`, `administrator_gone`, `cashier_mismatch` or `expired`) and a private order note. A command without the id gets no warning. An accepted id shows that this cashier's password was checked on that till, not that they stood at it, and signing the cashier out on the till revokes nothing.
 
 Every refused credential or ineligible account gets the same 401 `cashier_check_refused`. After 5 failures from one key or 10 for one username in 15 minutes, the route answers 429 `cashier_check_rate_limited`. Its counters are separate from register approvals. Without native admin sign-in it answers 404 `cashier_check_unavailable`; a password session with till permission gets 403 `cashier_check_device_only`.
 

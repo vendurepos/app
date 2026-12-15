@@ -18,7 +18,7 @@ export function refundEnvelopeStrictErrors(command: Record<string, unknown>, ver
 const PAYLOAD = {
   ...since(1, 'clientOrderId createdAt currency pricesIncludeTax lines subtotalMinor taxMinor totalMinor payments customer registerId cashierRef locationId'),
   discountMinor: 2, ...since(3, 'display taxByRate sessionId'), ...since(5, 'fees shipping'), ...since(6, 'coupons'), note: 7, taxAddress: 8,
-  cashRoundings: 1, taxExempt: 1, meta: 12, taxExemptReason: 13,
+  cashRoundings: 1, taxExempt: 1, meta: 12, taxExemptReason: 13, cashierCheckId: 14,
 };
 const LINE = { ...since(1, 'clientLineId variantId title quantity unitPriceMinor taxInclusive'), discountMinor: 2, custom: 5,
   ...since(6, 'regularUnitPriceMinor attributes anyAttributes'), sku: 12 };

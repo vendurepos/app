@@ -531,8 +531,8 @@ describe('order.refund v1', () => {
     await refused(refundFor(order, session, { lines, totalMinor: server + 1 }), order.id, 'amount_mismatch',
       `Refund total ${server + 1} does not match the server's ${server}`, { expectedMinor: server + 1, serverMinor: server });
     await refused(refundFor(order, session, { lines: [], shippingMinor: 0, adjustmentMinor: 0 }), order.id, 'nothing_to_refund', 'Nothing to refund');
-    await refused({ ...refundFor(order, session, { lines }), version: 3 }, order.id, 'unsupported_version',
-      'order.refund version 3 is not supported; this server supports 1, 2', { orderRefund: 2 });
+    await refused({ ...refundFor(order, session, { lines }), version: 4 }, order.id, 'unsupported_version',
+      'order.refund version 4 is not supported; this server supports 1, 2, 3', { orderRefund: 3 });
   });
 
   it('a till sale an administrator cancelled is refused order_state, and a replay is refused the same', async () => {
@@ -662,10 +662,10 @@ describe('order.refund v1', () => {
     expect(refunded).toBe(paid);
   });
 
-  it('/info advertises order.refund 1 and 2', async () => {
+  it('/info advertises order.refund 1, 2 and 3', async () => {
     const response = await fetch(`${base}/tally/v1/info`, { headers: headers(refunder) });
     expect(response.status).toBe(200);
-    expect((await response.json()).contracts['order.refund']).toEqual([1, 2]);
+    expect((await response.json()).contracts['order.refund']).toEqual([1, 2, 3]);
   });
 
   describe('refunds in register figures', () => {
