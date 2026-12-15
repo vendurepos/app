@@ -87,6 +87,7 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cadence: ReturnType<typeof setTimeout> | undefined;
     let nextCount = 1;
+    let refused = false;
     const readMoney = async (count: number): Promise<StoreMoney | Extract<SaleSettingsState, { status: 'store_money' }>> => {
       try {
         const money = await readWithTimeout((signal) => readStoreMoney({ ...sessionContext(sessionRef.current), signal }), unmount.signal);
@@ -104,12 +105,14 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
       cadence = setTimeout(() => void checkMoney(), retryDelayMs(nextCount));
     };
     const checkMoney: MoneyRecheck = async () => {
+      if (refused) return false;
       if (!readyRef.current || unmount.signal.aborted) return true;
       clearTimeout(cadence);
       try {
         const money = await readMoney(nextCount++);
-        if (unmount.signal.aborted) return true;
+        if (unmount.signal.aborted) return !refused;
         if ('status' in money) {
+          refused = true;
           readyRef.current = false;
           setState(money);
           unmount.abort();
@@ -118,7 +121,7 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
           return false;
         }
       } catch (error) {
-        if (unmount.signal.aborted) return true;
+        if (unmount.signal.aborted) return !refused;
         console.warn("Could not re-check the store's money", error);
       }
       if (readyRef.current) schedule();
@@ -144,6 +147,7 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
           } else {
             const taxRounding = capabilities?.taxRounding;
             const next = taxRounding ? { ...sessionRef.current.settings, taxRounding } : sessionRef.current.settings;
+            refused = false;
             readyRef.current = true;
             setState((previous) => ({ status: 'ready', money,
               settings: previous.status === 'ready' && JSON.stringify(previous.settings) === JSON.stringify(next) ? previous.settings : next, capabilities }));
@@ -157,7 +161,10 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
       }
       if (unmount.signal.aborted) return;
       console.warn("Could not read the store's sale settings; retrying", waiting.status === 'plugin' ? waiting.capabilities : waiting.lastError ?? waiting);
-      if (waiting.status === 'store_money') readyRef.current = false;
+      if (waiting.status === 'store_money') {
+        refused = true;
+        readyRef.current = false;
+      }
       if (!keep || waiting.status === 'store_money') setState(waiting);
       timer = setTimeout(() => void attempt(count + 1), retryDelayMs(count));
     };

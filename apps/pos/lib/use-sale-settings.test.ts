@@ -513,10 +513,52 @@ describe('money re-check after ready', () => {
     await expect(ref.current!()).resolves.toBe(false);
     const expected = [...initial, { status: 'store_money', reason: 'changed', attempt: 1, money: usd }];
     expect(states).toEqual(expected);
-    await expect(ref.current!()).resolves.toBe(true);
+    await expect(ref.current!()).resolves.toBe(false);
     await vi.advanceTimersByTimeAsync(300_000);
     expect(readStoreMoney).toHaveBeenCalledTimes(2);
     expect(states).toEqual(expected);
+  });
+
+  it('returns false when the cadence refuses the store during an on-demand read', async () => {
+    start();
+    await vi.advanceTimersByTimeAsync(0);
+    let finishCadence!: (answer: typeof money) => void;
+    vi.mocked(readStoreMoney).mockImplementationOnce(() => new Promise((resolve) => { finishCadence = resolve; }));
+    await vi.advanceTimersByTimeAsync(retryDelayMs(1));
+    let finishOnDemand!: (answer: typeof money) => void;
+    vi.mocked(readStoreMoney).mockImplementationOnce(() => new Promise((resolve) => { finishOnDemand = resolve; }));
+    const pending = ref.current!();
+    await vi.advanceTimersByTimeAsync(0);
+    const signal = vi.mocked(readStoreMoney).mock.calls[2][0].signal;
+    finishCadence(usd);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(pending).resolves.toBe(false);
+    expect(signal!.aborted).toBe(true);
+    finishOnDemand(money);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states).toEqual([...initial, { status: 'store_money', reason: 'changed', attempt: 1, money: usd }]);
+  });
+
+  it('returns false without reading after a cadence mismatch', async () => {
+    start();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(readStoreMoney).mockResolvedValueOnce(usd);
+    await vi.advanceTimersByTimeAsync(retryDelayMs(1));
+    await expect(ref.current!()).resolves.toBe(false);
+    expect(readStoreMoney).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns true when unmount aborts an on-demand read without a refusal', async () => {
+    start();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(readStoreMoney).mockImplementationOnce(() => new Promise(() => {}));
+    const pending = ref.current!();
+    await vi.advanceTimersByTimeAsync(0);
+    const signal = vi.mocked(readStoreMoney).mock.calls[1][0].signal;
+    unmount();
+    await expect(pending).resolves.toBe(true);
+    expect(signal!.aborted).toBe(true);
+    expect(states).toEqual(initial);
   });
 
   it('returns true on an on-demand read failure, without changing state', async () => {
