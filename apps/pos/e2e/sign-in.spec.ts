@@ -4362,6 +4362,123 @@ async function withRoundingCash(page: Page, body: (methodName: string) => Promis
     expect(deletePaymentMethod.result).toBe('DELETED');
   }
 }
+
+// #566: voiding a cash leg after cash rounding. The 5c cash method on the Mug (€9.52) and the Filter Coffee (€13.90), €23.42 → €23.40.
+type CashVoidOrder = { totalWithTax: number; surcharges: { sku: string; priceWithTax: number }[]; payments: { amount: number }[] };
+const CASH_VOID_ORDER = `query ($id: String!) { orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items {
+  totalWithTax surcharges { sku priceWithTax } payments { amount } } } }`;
+async function cashVoidSale(page: Page, methodName: string) {
+  const commands: SentCommand[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/tally/v1/commands')) commands.push(...request.postDataJSON().commands);
+  });
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  const token = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!).token;
+  await openRegister(page, '100.00');
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await page.getByTestId('product-tile-Filter Coffee').click();
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  const cart = page.getByTestId('cart');
+  await tender.getByTestId(/^tender-method-/).filter({ hasText: methodName }).click();
+  await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€23.40');
+  // The ledger's legs in the order they were taken; a leg's id is its testID's tail.
+  const legId = async (n: number) => (await tender.locator('[data-testid="tender-ledger"] > [data-testid^="tender-leg-"]').nth(n)
+    .getAttribute('data-testid'))!.slice('tender-leg-'.length);
+  const pickItem = async (sku: string, amount: string) => {
+    await tender.getByTestId('tender-split-chip').click();
+    const line = cart.getByTestId(`cart-line-${sku}`);
+    await line.locator('[data-testid$="-pick-plus"]').click();
+    await expect(line.locator('[data-testid$="-pick-amount"]')).toHaveText(amount);
+  };
+  const shows = async (paid: string, remaining: string, entry: string) => {
+    await expect(cart.getByTestId('cart-paid')).toHaveText(paid);
+    await expect(cart.getByTestId('cart-remaining')).toHaveText(remaining);
+    if (remaining === '€0.00') await expect(tender.getByTestId('tender-entry-amount')).toHaveCount(0);
+    else await expect(tender.getByTestId('tender-entry-amount')).toHaveText(entry);
+    if (remaining !== entry) await expect(tender.getByTestId('tender-balance')).toHaveText(remaining);
+  };
+  const rounding = (id: string) => tender.getByTestId(`tender-rounding-${id}`);
+  // Completes the sale, then reads the order.create the till sent and the order Vendure made of it, in minor units. The wire
+  // mints its own payment ids, so a rounding entry is checked by the index of the sent payment it names.
+  const finish = async (live: number[], roundings: { leg: number; minor: number }[]) => {
+    await expect(tender.getByTestId('tender-complete')).toBeEnabled();
+    await tender.getByTestId('tender-complete').click();
+    await expect(page.getByTestId('receipt')).toBeVisible();
+    await expect.poll(() => commands.filter(({ type }) => type === 'order.create').length).toBe(1);
+    const payload = commands.find(({ type }) => type === 'order.create')!.payload as {
+      clientOrderId: string; payments: { clientPaymentId: string; amountMinor: number }[]; cashRoundings?: unknown; totalMinor: number };
+    expect(payload.payments.map(({ amountMinor }) => amountMinor)).toEqual(live);
+    const ids = payload.payments.map(({ clientPaymentId }) => clientPaymentId);
+    expect(payload.cashRoundings).toEqual(roundings.map(({ leg, minor }) => ({ paymentId: ids[leg], minor })));
+    expect(payload.totalMinor).toBe(2340);
+    const readOrders = async (): Promise<CashVoidOrder[]> => (await (await page.request.post(`${STORE_URL}/admin-api`, {
+      headers: { Authorization: `Bearer ${token}`, 'vendure-token': CHANNEL_TOKEN },
+      data: { query: CASH_VOID_ORDER, variables: { id: payload.clientOrderId } },
+    })).json()).data.orders.items;
+    await expect.poll(async () => (await readOrders()).length, { timeout: 30_000 }).toBe(1);
+    const [order] = await readOrders();
+    const sum = roundings.reduce((total, { minor }) => total + minor, 0);
+    expect(order.surcharges.filter(({ sku }) => sku === 'TALLY-CASH-ROUNDING').reduce((total, row) => total + row.priceWithTax, 0)).toBe(sum);
+    expect(order.totalWithTax).toBe(2340);
+    expect(order.payments.map(({ amount }) => amount)).toEqual(live);
+    expect(order.payments.reduce((total, { amount }) => total + amount, 0)).toBe(order.totalWithTax);
+    expect(cspConsole).toEqual([]);
+  };
+  return { tender, legId, pickItem, shows, rounding, finish };
+}
+
+// R1: €10.00 typed cash, then the rest settled at €13.40 (-2, depending on the first leg); voiding the first re-derives the -2 to 0.
+test('#566 R1: voiding a cash leg with no rounding re-derives the later leg\'s settle part to 0, and a third leg settles at -2', async ({ page }) => {
+  await withRoundingCash(page, async (methodName) => {
+    const { tender, legId, shows, rounding, finish } = await cashVoidSale(page, methodName);
+    await typeAmount(page, '10.00');
+    await takePayment(page);
+    await shows('€10.00', '€13.42', '€13.40');
+    await takePayment(page);
+    const [first, second] = [await legId(0), await legId(1)];
+    await expect(rounding(first)).toHaveCount(0);
+    await expect(rounding(second)).toContainText('-€0.02');
+    await shows('€23.40', '€0.00', '€0.00');
+    await tender.getByTestId(`tender-leg-${first}-void`).click();
+    await expect(tender.getByTestId(`tender-leg-${first}-status`)).toHaveText('Cancelled');
+    await expect(tender.getByTestId(`tender-leg-${second}-status`)).not.toHaveText('Cancelled');
+    await expect(rounding(second)).toHaveCount(0);
+    await shows('€13.40', '€10.02', '€10.00');
+    await takePayment(page);
+    const third = await legId(2);
+    await expect(rounding(third)).toContainText('-€0.02');
+    await shows('€23.40', '€0.00', '€0.00');
+    await finish([1340, 1000], [{ leg: 1, minor: -2 }]);
+  });
+});
+
+test('#566 R3: by items, voiding the zero-rounding Coffee leg re-derives the Mug leg\'s settle part to 0', async ({ page }) => {
+  await withRoundingCash(page, async (methodName) => {
+    const { tender, legId, pickItem, shows, rounding, finish } = await cashVoidSale(page, methodName);
+    await pickItem('FIL-500', '€13.90');
+    await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€13.90');
+    await takePayment(page);
+    const first = await legId(0);
+    await expect(rounding(first)).toHaveCount(0);
+    await shows('€13.90', '€9.52', '€9.50');
+    await takePayment(page);
+    const second = await legId(1);
+    await expect(rounding(second)).toContainText('-€0.02');
+    await shows('€23.40', '€0.00', '€0.00');
+    await tender.getByTestId(`tender-leg-${first}-void`).click();
+    await expect(tender.getByTestId(`tender-leg-${first}-status`)).toHaveText('Cancelled');
+    await expect(tender.getByTestId(`tender-leg-${second}-status`)).not.toHaveText('Cancelled');
+    await expect(rounding(second)).toHaveCount(0);
+    await shows('€9.50', '€13.92', '€13.90');
+    await takePayment(page);
+    const third = await legId(2);
+    await expect(rounding(third)).toContainText('-€0.02');
+    await finish([950, 1390], [{ leg: 1, minor: -2 }]);
+  });
+});
+
 type StoreVariant = {
   id: string; price: number; priceWithTax: number; useGlobalOutOfStockThreshold: boolean; outOfStockThreshold: number;
   stockLevels: { stockLocationId: string; stockOnHand: number; stockAllocated: number }[];
