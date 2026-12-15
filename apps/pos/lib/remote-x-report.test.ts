@@ -88,13 +88,16 @@ it('prints no expected figures while the count is blind', async () => {
   expect(lines.filter((line) => line.includes('expected'))).toEqual([]);
 });
 
-it('prints a failed refund after the unchanged expected amount', async () => {
-  const failedRefunds = [{ refundId: 'rf-9', method: 'stripe', amountMinor: 452, observedAt: '2026-09-30T09:15:00.000Z' }];
+it.each([
+  [{ orderCode: 'T7Q2KD' }, 'Card refund €4.52 for order T7Q2KD failed (observed Sep 30, 2026, 09:15); retry it or pay it out another way'],
+  [{}, 'Card refund €4.52 failed (observed Sep 30, 2026, 09:15); retry it or pay it out another way'],
+])('prints a failed refund with %j after the unchanged expected amount', async (order, expectedLine) => {
+  const failedRefunds = [{ refundId: 'rf-9', method: 'stripe', amountMinor: 452, observedAt: '2026-09-30T09:15:00.000Z', ...order }];
   vi.stubGlobal('fetch', answer(200, { session: { ...live, failedRefunds }, closures: { items: [] } }));
   const result = await remoteXReport(session, 'drawer-2', context);
   expect('lines' in result && result.lines.slice(-2)).toEqual([
     'Cash expected €103.00',
-    'Card refund €4.52 failed (observed Sep 30, 2026, 09:15); retry it or pay it out another way',
+    expectedLine,
   ]);
 });
 

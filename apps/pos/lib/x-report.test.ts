@@ -68,6 +68,26 @@ it('appends failed refunds in order without changing any figures, even for a bli
   }
 });
 
+it('names each failed refund’s own order without changing the preceding report lines', () => {
+  const failedRefunds = [
+    { method: 'stripe', amountMinor: 125, observedAt: session.opened_at_gmt, orderCode: 'T7Q2KD' },
+    { method: 'stripe', amountMinor: 452, observedAt: '2026-09-30T09:15:00.000Z', orderCode: 'J9XW4P' },
+    { method: 'stripe', amountMinor: 300, observedAt: '2026-09-30T10:30:00.000Z' },
+  ];
+  expect(xReportLines({ ...register, failedRefunds }, context, englishT)).toEqual([
+    ...xReportLines(register, context, englishT),
+    'Card refund €1.25 for order T7Q2KD failed (observed Sep 30, 2026, 07:00); retry it or pay it out another way',
+    'Card refund €4.52 for order J9XW4P failed (observed Sep 30, 2026, 09:15); retry it or pay it out another way',
+    'Card refund €3.00 failed (observed Sep 30, 2026, 10:30); retry it or pay it out another way',
+  ]);
+});
+
+it('prints the original failed refund wording for an empty order code', () => {
+  const failedRefunds = [{ method: 'stripe', amountMinor: 125, observedAt: session.opened_at_gmt, orderCode: '' }];
+  expect(xReportLines({ ...register, failedRefunds }, context, englishT).at(-1))
+    .toBe('Card refund €1.25 failed (observed Sep 30, 2026, 07:00); retry it or pay it out another way');
+});
+
 it('reads every word of the X report from the catalogue', () => {
   const keyT = ((key: string) => key) as AppT;
   expect(xReportLines(register, context, keyT)).toEqual([
@@ -78,4 +98,6 @@ it('reads every word of the X report from the catalogue', () => {
   ]);
   expect(xReportLines({ ...register, failedRefunds: [{ method: 'stripe', amountMinor: 125, observedAt: session.opened_at_gmt }] }, context, keyT).at(-1))
     .toBe('vendurepos.x_report.failed_refund');
+  const failedRefunds = [{ method: 'stripe', amountMinor: 125, observedAt: session.opened_at_gmt, orderCode: 'T7Q2KD' }];
+  expect(xReportLines({ ...register, failedRefunds }, context, keyT).at(-1)).toBe('vendurepos.x_report.failed_refund_order');
 });

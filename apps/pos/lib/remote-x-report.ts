@@ -6,7 +6,7 @@ import { xReportLines } from './x-report';
 
 // The X print waits at most this long for the store, then prints without the list.
 export const FAILED_REFUNDS_READ_TIMEOUT_MS = 3000;
-export type FailedRefund = { refundId: string; method: string; amountMinor: number; observedAt: string };
+export type FailedRefund = { refundId: string; method: string; amountMinor: number; observedAt: string; orderCode?: string };
 
 /** One movement of the plugin's live session (packages/vendure-plugin/src/api/registers.controller.ts). */
 export type MovementRead = {
