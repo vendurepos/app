@@ -163,7 +163,7 @@ describe.each([
       }));
     });
 
-    it('JPY p2 discount figures stay exact inside the slack', async () => {
+    it('JPY p2 refuses an order discount that is not the line sum, so discount figures are exact by construction', async () => {
       const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: rawPrice, discountMinor: 100 }]);
       command.version = newestVersion;
       command.payload.currency = currency;
@@ -171,9 +171,10 @@ describe.each([
       command.payload.display!.exponent = 0;
       command.payload.discountMinor! += 1;
       const result = await run(command);
-      expect(result.status, JSON.stringify(result)).toBe('applied');
-      expect(result.warnings).toContainEqual({
-        code: 'figures_mismatch', fields: expect.arrayContaining([{ field: 'discountMinor', tillMinor: 101, serverMinor: 100 }]),
+      // This refusal is why the figures compare holds discount at 0 slack (#911, desk 2026-12-15).
+      expect(result).toMatchObject({
+        status: 'rejected',
+        error: { code: 'invalid_payload', message: 'discountMinor: expected the sum of lines[].discountMinor' },
       });
     });
 
