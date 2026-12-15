@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DefaultMoneyStrategy } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TallyPosPlugin } from '../src';
@@ -8,6 +9,7 @@ import type { CommandResult, OrderRefundPayload } from '../src/vendored/commands
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
+class ThreeDecimalMoneyStrategy extends DefaultMoneyStrategy { readonly precision = 3; }
 const now = () => new Date().toISOString();
 const envelope = <Payload>(type: string, payload: Payload, version = Math.max(...REGISTER_VERSIONS)) => ({
   id: randomUUID(), type, payload, version, createdAt: now(), deviceId: 'iso-till', attempt: 1,
@@ -132,6 +134,16 @@ describe.each(['JPY', 'EUR'])('%s precision-2 approval gate', currency => {
       expect(await send(closure(next, await expectedCash(next), [], { number: 3 }))).toMatchObject({ status: 'rejected',
         error: { code: 'register_closure_number_invalid', data: { counters } } });
     });
+
+    it('A5 a count short by 49 raw applies; one yen short requires approval', async () => {
+      const first = await open(), firstOrder = await sale(first);
+      expect(await expectedCash(first)).toBe(20000);
+      expect((await applied(closure(first, 19951, [firstOrder.clientOrderId]))).register!.closure).toMatchObject({ variance: { cash: -49 } });
+      const second = await open(), secondOrder = await sale(second);
+      expect(await expectedCash(second)).toBe(20000);
+      expect(await send(closure(second, 19900, [secondOrder.clientOrderId]))).toMatchObject({ status: 'rejected',
+        error: { code: 'register_approval_required', data: { variance: { cash: -100 } } } });
+    });
   } else {
     it('C1 one minor unit over expected cash still requires approval', async () => {
       const session = await open();
@@ -140,4 +152,61 @@ describe.each(['JPY', 'EUR'])('%s precision-2 approval gate', currency => {
         error: { code: 'register_approval_required', data: { variance: { cash: 1 } } } });
     });
   }
+});
+
+describe('EUR precision-3 approval gate', () => {
+  const { init, server, adminClient } = createPluginTestEnvironment({ entityOptions: { moneyStrategy: new ThreeDecimalMoneyStrategy() } },
+    [TallyPosPlugin.init({ registerApproval: { thresholdMinor: 0 } })]);
+  let base: string, headers: Record<string, string>;
+  beforeAll(async () => {
+    await init();
+    base = `${await server.app.getUrl()}/tally/v1`;
+    headers = { Authorization: `Bearer ${adminClient.getAuthToken()}`, 'Content-Type': 'application/json', 'X-Tally-Protocol': '1' };
+  });
+  afterAll(() => server.destroy());
+
+  async function send(command: unknown): Promise<CommandResult> {
+    const response = await fetch(`${base}/commands`, { method: 'POST', headers, body: JSON.stringify({ commands: [command] }) });
+    expect(response.status).toBe(200);
+    return (await response.json()).results[0];
+  }
+  async function applied(command: unknown) {
+    const result = await send(command);
+    expect(result, JSON.stringify(result.error)).toMatchObject({ status: 'applied' });
+    return result;
+  }
+  async function open(): Promise<Session> {
+    const session = { registerId: randomUUID(), sessionId: randomUUID(), openedAt: now() };
+    await applied(envelope('register.session.open', { ...session, countedFloatMinor: 10000 }));
+    return session;
+  }
+  async function expectedCash({ registerId }: Session): Promise<number> {
+    const response = await fetch(`${base}/registers/${registerId}`, { headers });
+    expect(response.status).toBe(200);
+    return (await response.json()).session.expected.cash;
+  }
+  function closure(session: Session, cash: number) {
+    return envelope('register.closure.submit', { ...session, closureId: randomUUID(), number: 1, closedAt: now(),
+      tillExpected: { cash }, counted: { cash }, periodSalesTotalMinor: 0, periodRefundsTotalMinor: 0,
+      perpetualSalesTotalMinor: 0, perpetualRefundsTotalMinor: 0, unsyncedCount: 0, unsyncedTotalMinor: 0,
+      softwareVersion: '6.11.0', orderIds: [], movementIds: [] });
+  }
+
+  it('P3a four raw over applies; a half-cent over requires approval', async () => {
+    const first = await open();
+    expect((await applied(closure(first, await expectedCash(first) + 4))).register!.closure).toMatchObject({
+      variance: { cash: 4 }, approvalVerified: false,
+    });
+    const second = await open();
+    expect(await send(closure(second, await expectedCash(second) + 5))).toMatchObject({ status: 'rejected',
+      error: { code: 'register_approval_required', data: { variance: { cash: 5 } } } });
+  });
+
+  it('P3b four raw short applies; a half-cent short requires approval', async () => {
+    const first = await open();
+    expect((await applied(closure(first, await expectedCash(first) - 4))).register!.closure).toMatchObject({ variance: { cash: -4 } });
+    const second = await open();
+    expect(await send(closure(second, await expectedCash(second) - 5))).toMatchObject({ status: 'rejected',
+      error: { code: 'register_approval_required', data: { variance: { cash: -5 } } } });
+  });
 });
