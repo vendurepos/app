@@ -1,5 +1,5 @@
 import {
-  vendureSignIn, vendureStoreSettings, vendureGlobalStockSettings,
+  vendureSignIn, vendureStoreSettings, vendureGlobalStockSettings, vendureChannelCurrency, vendureMoneyPrecision,
 } from '@tallyui/connector-vendure';
 import { SignInError, StoreSettingsError } from '@tallyui/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,8 @@ vi.mock('@tallyui/connector-vendure', async (importActual) => ({
   vendureSignIn: vi.fn(),
   vendureStoreSettings: vi.fn(),
   vendureGlobalStockSettings: vi.fn(),
+  vendureChannelCurrency: vi.fn(),
+  vendureMoneyPrecision: vi.fn(),
 }));
 
 const values = {
@@ -29,6 +31,7 @@ const settings = {
   pricingContext: { channel: 'channel-1' },
 };
 const stock = { trackInventory: true, outOfStockThreshold: 2 };
+const jpyRefusal = "This store keeps JPY to 2 decimal places, but JPY uses 0. This till can't sell here yet: ask the store owner to set the store's money precision to 0.";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -36,6 +39,8 @@ beforeEach(() => {
   vi.mocked(vendureSignIn).mockResolvedValue({ token: 'test-token' });
   vi.mocked(vendureStoreSettings).mockResolvedValue(settings);
   vi.mocked(vendureGlobalStockSettings).mockResolvedValue(stock);
+  vi.mocked(vendureChannelCurrency).mockResolvedValue('EUR');
+  vi.mocked(vendureMoneyPrecision).mockResolvedValue(2);
   vi.mocked(checkBarcodeField).mockResolvedValue('ok');
 });
 
@@ -55,7 +60,7 @@ describe('a device key', () => {
     expect(await signIn({ ...keyValues, barcode_field: ' barcode ' }, { t, signal })).toEqual({
       ok: true, session: {
         kind: 'api-key', url: 'https://shop.example.com', channelToken: 'channel-1', apiKey: 'test-device-key',
-        device: 'Front counter iPad', email: '', token: '', barcodeField: 'barcode', settings, stock,
+        device: 'Front counter iPad', email: '', token: '', barcodeField: 'barcode', settings, stock, moneyPrecision: 2,
       },
     });
     const headers = { 'vendure-api-key': 'test-device-key', 'vendure-token': 'channel-1' };
@@ -64,6 +69,8 @@ describe('a device key', () => {
     expect(vendureStoreSettings).toHaveBeenCalledExactlyOnceWith(context);
     expect(vendureGlobalStockSettings).toHaveBeenCalledExactlyOnceWith(context);
     expect(checkBarcodeField).toHaveBeenCalledExactlyOnceWith(context, 'barcode');
+    expect(vendureChannelCurrency).toHaveBeenCalledExactlyOnceWith(context);
+    expect(vendureMoneyPrecision).toHaveBeenCalledExactlyOnceWith(context);
     expect(vendureSignIn).not.toHaveBeenCalled();
     expect(logout).not.toHaveBeenCalled();
   });
@@ -103,6 +110,13 @@ describe('a device key', () => {
     expect(await signIn(keyValues, { t })).toEqual({
       ok: false, error: 'Could not read the store settings: Settings unavailable. Check the channel token.',
     });
+    expect(logout).not.toHaveBeenCalled();
+  });
+
+  it('refuses a precision-2 JPY channel without a device-key session', async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json({}));
+    vi.mocked(vendureChannelCurrency).mockResolvedValue('JPY');
+    expect(await signIn(keyValues, { t })).toEqual({ ok: false, error: jpyRefusal });
     expect(logout).not.toHaveBeenCalled();
   });
 
@@ -219,7 +233,7 @@ describe('signIn', () => {
       ok: true,
       session: {
         url: 'https://shop.example.com', email: 'cashier@example.com',
-        channelToken: 'channel-1', token: 'test-token', settings, stock,
+        channelToken: 'channel-1', token: 'test-token', settings, stock, moneyPrecision: 2,
       },
     });
     expect(vendureSignIn).toHaveBeenCalledExactlyOnceWith(
@@ -235,6 +249,30 @@ describe('signIn', () => {
     expect(vendureStoreSettings).toHaveBeenCalledExactlyOnceWith(context);
     expect(vendureGlobalStockSettings).toHaveBeenCalledExactlyOnceWith(context);
     expect(logout).not.toHaveBeenCalled();
+    expect(vendureChannelCurrency).toHaveBeenCalledExactlyOnceWith(context);
+    expect(vendureMoneyPrecision).toHaveBeenCalledExactlyOnceWith(context);
+  });
+
+  it('signs in to a precision-0 JPY channel and keeps its precision', async () => {
+    vi.mocked(vendureChannelCurrency).mockResolvedValue('JPY');
+    vi.mocked(vendureMoneyPrecision).mockResolvedValue(0);
+    expect(await signIn(values, { t })).toMatchObject({ ok: true, session: { moneyPrecision: 0 } });
+  });
+
+  it.each([
+    ['JPY', 2, jpyRefusal],
+    ['EUR', 0, "This store keeps EUR to 0 decimal places, but EUR uses 2. This till can't sell here yet: ask the store owner to set the store's money precision to 2."],
+  ] as const)('refuses %s at precision %i and logs the token out', async (currency, precision, error) => {
+    vi.mocked(vendureChannelCurrency).mockResolvedValue(currency);
+    vi.mocked(vendureMoneyPrecision).mockResolvedValue(precision);
+    expect(await signIn(values, { t })).toEqual({ ok: false, error });
+    expect(logout).toHaveBeenCalledExactlyOnceWith({ url: 'https://shop.example.com', token: 'test-token' });
+  });
+
+  it.each([vendureChannelCurrency, vendureMoneyPrecision])('reports a money read failure and logs the token out', async (read) => {
+    vi.mocked(read).mockRejectedValue(new Error('GraphQL unavailable.'));
+    expect(await signIn(values, { t })).toEqual({ ok: false, error: 'Could not read the store settings: GraphQL unavailable. Check the channel token.' });
+    expect(logout).toHaveBeenCalledExactlyOnceWith({ url: 'https://shop.example.com', token: 'test-token' });
   });
 
   it.each([undefined, '   '])('uses the default channel for %j', async (channel_token) => {

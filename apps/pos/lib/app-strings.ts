@@ -21,6 +21,7 @@ export const APP_EN = {
   'vendurepos.sign_in_error.barcode_field_too_long': 'Barcode field is too long: use at most {max} characters.',
   'vendurepos.sign_in_error.barcode_field_nul': 'Barcode field contains a NUL character; remove it.',
   'vendurepos.sign_in_error.store_read': 'Could not read the store settings: {reason}',
+  'vendurepos.sign_in_error.store_precision': "This store keeps {currency} to {precision} decimal places, but {currency} uses {digits}. This till can't sell here yet: ask the store owner to set the store's money precision to {digits}.",
   'vendurepos.sign_in_error.store_read_channel': 'Could not read the store settings: {reason} Check the channel token.',
   'vendurepos.sign_in_error.device_key_missing': 'Enter the device key.',
   'vendurepos.sign_in_error.device_key_refused': 'This device key was refused. Check the key, and that it was created in this channel: a key works only in the channel it was created in. Or create a new one on the Dashboard\'s API keys page.',

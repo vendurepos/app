@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createVendureConnector, createVendureVariantFeedReplication, getVendureOrder, listVendureOrders, type VendureOrder } from '@tallyui/connector-vendure';
+import { createVendureConnector, createVendureVariantFeedReplication, getVendureOrder, listVendureOrders, vendureChannelCurrency, type VendureOrder } from '@tallyui/connector-vendure';
 import { isCommandBatchResponse, type AnyCommandEnvelope, type CommandEnvelope, type OrderCreatePayload, type RegisterCommandEnvelope } from '@tallyui/core';
 import { parseCommandResult } from '@tallyui/core/server';
 import { englishT } from '../__fixtures__/app-t-en';
 import { signIn } from '../sign-in';
+import { readStoreMoney } from '../store-money';
 import { sessionContext, type Session } from '../session';
 import { orderTransport } from '../order-transport';
 import { loadOrderHistory } from '../order-history';
@@ -119,6 +120,12 @@ it('signs in through the app, checks the barcode field and reads the seeded tax 
     .toEqual({ ok: false, error: 'Email or password is incorrect.' });
   expect(await logout(session)).toBe('ok');
   expect(original).not.toHaveBeenCalled();
+});
+
+it('serves the channel currency and matching money precision', async () => {
+  const context = sessionContext(await signedIn());
+  await expect(vendureChannelCurrency(context)).resolves.toBe('EUR');
+  await expect(readStoreMoney(context)).resolves.toEqual({ precision: 2, currency: 'EUR' });
 });
 
 it("answers /info's permissions with the approve permission, and without it for the e2e till role", async () => {
