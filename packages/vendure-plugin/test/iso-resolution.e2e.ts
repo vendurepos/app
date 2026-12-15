@@ -125,6 +125,12 @@ describe.each([
         status: 'rejected', error: { code: 'total_mismatch', data: { bridgeMinor: 21, boundMinor: 20 } },
       });
     });
+
+    it('p3 applies a bridge at the scaled bound', async () => {
+      const result = await run(shiftedSale(20));
+      expect(result.status).toBe('applied');
+      expect(result.warnings).toContainEqual(expect.objectContaining({ code: 'total_mismatch', bridgeMinor: 20 }));
+    });
   }
 
   if (currency === 'JPY') {
@@ -132,6 +138,21 @@ describe.each([
       expect(await run(shiftedSale(201))).toMatchObject({
         status: 'rejected', error: { code: 'total_mismatch', data: { bridgeMinor: 201, boundMinor: 200 } },
       });
+    });
+
+    it('JPY p2 applies a bridge at the scaled bound', async () => {
+      const result = await run(shiftedSale(200));
+      expect(result.status).toBe('applied');
+      expect(result.warnings).toContainEqual(expect.objectContaining({ code: 'total_mismatch', bridgeMinor: 200 }));
+    });
+
+    it('JPY p2 figures at the scaled slack edge do not warn', async () => {
+      // Slack is the rate tolerance × F (here 1 × 100), so 100 is inside it; a slack of F − 1 would warn.
+      const command = shiftedSale(100);
+      command.version = newestVersion;
+      const result = await run(command);
+      expect(result.status).toBe('applied');
+      expect(result.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'figures_mismatch' }));
     });
 
     it('JPY p2 figures beyond the scaled slack still warn', async () => {
