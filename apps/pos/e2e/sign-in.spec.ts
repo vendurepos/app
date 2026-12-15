@@ -4423,7 +4423,8 @@ async function cashVoidSale(page: Page, methodName: string, mugs = 1, offered = 
     const sum = roundings.reduce((total, { minor }) => total + minor, 0);
     expect(order.surcharges.filter(({ sku }) => sku === 'TALLY-CASH-ROUNDING').reduce((total, row) => total + row.priceWithTax, 0)).toBe(sum);
     expect(order.totalWithTax).toBe(totalMinor);
-    expect(order.payments.map(({ amount }) => amount)).toEqual(live);
+    // Vendure lists an order's payments in no fixed order; the amounts are what must match.
+    expect(order.payments.map(({ amount }) => amount).sort((a, b) => a - b)).toEqual([...live].sort((a, b) => a - b));
     expect(order.payments.reduce((total, { amount }) => total + amount, 0)).toBe(order.totalWithTax);
     expect(cspConsole).toEqual([]);
   };
