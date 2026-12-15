@@ -215,7 +215,7 @@ export class TallyPosPlugin implements OnApplicationBootstrap {
       const ctx = await this.contexts.create({ apiType: 'admin', channelOrToken: channel.token });
       await this.connection.withTransaction(ctx, tx => this.storeSetup.ensureChannelSetup(tx));
     }
-    await this.moneyUnits.logLegacyChannels();
+    await this.moneyUnits.logLegacyChannels().catch((error: unknown) => Logger.warn(`Money units check skipped: ${String(error)}`, loggerCtx));
     // Not awaited: the check never delays the start.
     void this.warnWithoutEmailIndex().catch((error: unknown) => Logger.debug(`Customer index check skipped: ${String(error)}`, loggerCtx));
   }

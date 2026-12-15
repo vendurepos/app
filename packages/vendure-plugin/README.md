@@ -430,6 +430,9 @@ On an advertising channel with finer precision, new commands below version 6 are
 
 At server startup, each finer-precision channel with legacy sessions gets one error line naming its code, currency, precision and counts of register sessions, closures and POS orders. It keeps register contract 1–5 without `moneyUnits` until that data is migrated. The plugin rewrites nothing.
 
+`POST /tally/v1/terminal/collect` `amountMinor` is always hundredths (Stripe minor = ISO minor = Vendure raw): the plugin refuses card collection on any store whose precision is not 2 or whose currency is not two-decimal, so the till sends it unconverted.
+Vendure also assigns every order to the default channel, so on a default channel the line's POS-order count includes every channel's POS orders.
+
 ### Store epoch: GET /tally/v1/info storeEpoch
 
 `storeEpoch` is a UUID shared by all tills for this store. Vendure keeps it under the settings store key `tallyPos.storeEpoch`.

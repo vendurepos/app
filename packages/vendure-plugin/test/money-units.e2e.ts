@@ -7,6 +7,7 @@ import { loggerCtx } from '../src/service/errors';
 import { createPluginTestEnvironment } from './env';
 
 const at = new Date().toISOString();
+const v5RefusalMessage = "register version 5 is not supported on this channel: it carries money in the store's units (moneyUnits 'store'); update the till to TallyUI 6.33.0 or later";
 const envelope = <Payload>(type: string, version: number, payload: Payload) =>
   ({ id: randomUUID(), type, version, createdAt: at, deviceId: 'units-till', attempt: 1, payload });
 const open = (version: number, countedFloatMinor = 1000000) => envelope('register.session.open', version,
@@ -66,7 +67,7 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
   async function refused(version: 5 | 6, token?: string) {
     const command = open(version);
     const message = version === 5
-      ? "register version 5 is not supported on this channel: it carries money in the store's units (moneyUnits 'store'); update the till to TallyUI 6.33.0 or later"
+      ? v5RefusalMessage
       : "register version 6 is not supported on this channel: it does not carry money in the store's units; this server supports 1, 2, 3, 4, 5";
     expect(await send(command, token)).toEqual({ id: command.id, status: 'rejected', error: { code: 'unsupported_version', message,
       data: { register: version === 5 ? 6 : 5 } } });
@@ -77,6 +78,14 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
     const stored = (await commands().findOneByOrFail({ id: command.id })).result;
     expect(stored).toEqual(result);
     expect(await send(command, token)).toEqual({ ...stored, status: 'duplicate' });
+  }
+
+  async function bootstrapErrors() {
+    const errors = vi.spyOn(Logger, 'error');
+    try {
+      await server.app.get(TallyPosPlugin).onApplicationBootstrap();
+      return errors.mock.calls.filter(([, context]) => context === loggerCtx);
+    } finally { errors.mockRestore(); }
   }
 
   if (precision === 3) {
@@ -92,6 +101,12 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
       await info(false);
       await refused(6);
       await applied(open(5));
+    });
+    it('P0b: bootstrap is silent for a legacy session at k < 0', async () => {
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      await sessions().insert({ channelId: String(ctx.channelId), id: randomUUID(), registerId: randomUUID(), openedAt: at,
+        countedFloatMinor: 500, commandId: randomUUID(), openVersion: 5 });
+      expect(await bootstrapErrors()).toEqual([]);
     });
     return;
   }
@@ -138,13 +153,6 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
       await sessions().insert({ channelId: yen.id, id: randomUUID(), registerId: randomUUID(), openedAt: at,
         countedFloatMinor: 500, commandId: randomUUID(), openVersion });
     }
-    async function bootstrapErrors() {
-      const errors = vi.spyOn(Logger, 'error');
-      try {
-        await server.app.get(TallyPosPlugin).onApplicationBootstrap();
-        return errors.mock.calls.filter(([, context]) => context === loggerCtx);
-      } finally { errors.mockRestore(); }
-    }
     it('J1: JPY with no sessions advertises', () => info(true, yen.token));
     it('J2: a refused v5 open leaves a fresh channel advertising', async () => {
       await refused(5, yen.token);
@@ -171,6 +179,17 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
       await sessions().delete({ channelId: yen.id });
       await info(true, yen.token);
       await replay(command, result, yen.token);
+    });
+    it('J9: an advertising channel refuses v5 movements and closures of a v6 session', async () => {
+      const start = open(6);
+      await applied(start, yen.token);
+      const movement = envelope('register.movement.record', 5, { movementId: randomUUID(), sessionId: start.payload.sessionId,
+        type: 'paid_in', amountMinor: 20, reason: 'float', createdAt: at });
+      for (const command of [movement, close(5, start.payload)]) {
+        expect(await send(command, yen.token)).toEqual({ id: command.id, status: 'rejected', error: {
+          code: 'unsupported_version', message: v5RefusalMessage, data: { register: 6 } } });
+        expect(await commands().countBy({ id: command.id })).toBe(0);
+      }
     });
     it('C1: the channel token isolates legacy sessions', async () => {
       await seed(5);
