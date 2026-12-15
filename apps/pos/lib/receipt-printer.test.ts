@@ -175,7 +175,7 @@ it('prints the test page on the profile code page (#891)', async () => {
 
 it.each([
   ['Cyrillic', 'cp866', 'Тест', 'Касса', ['1b7411', '92a5e1e2', '8aa0e1e1a0']],
-  ['Greek', 'cp737', 'Τεστ', 'Ταμείο', ['1b740e', '929ca9ab']],
+  ['Greek', 'cp737', 'Τεστ', 'Ταμείο', ['1b740e', '929ca9ab', '9298a39ce5a6']],
 ] as const)('prints a %s test page in its code page, not folded (#891)', async (_script, codePage, title, name, expected) => {
   const t = ((...args) => args[0] === 'vendurepos.receipt_printer.test_title' ? title : englishT(...args as Parameters<AppT>)) as AppT;
   expect(await printTestTo({ ...epson, name, codePage }, t)).toBeNull();
