@@ -239,6 +239,8 @@ describe('till refunds of sales an admin later rejects (#698)', () => {
   it('j6: retains the marked failure on the register but not its report correction', async () => {
     const session = await open();
     const rejected = await sale(session, 'cash', 1000, { needsAdmin: true });
+    const { order } = await adminClient.query<{ order: { code: string } }>(
+      parse(`query Order($id: ID!) { order(id: $id) { code } }`), { id: rejected.orderId });
     const result = await refund(session, rejected.orderId, 1000);
     expect(result.byMethod).toEqual({ cash: 1000 });
     const refundId = result.refunds[0].id, observedAt = new Date(Date.now() + 86400000).toISOString();
@@ -250,7 +252,7 @@ describe('till refunds of sales an admin later rejects (#698)', () => {
     const after = (await get(session)).session;
     expect(after.expected).toEqual(before.expected);
     expect(after.salesCount).toBe(0);
-    expect(after.failedRefunds).toEqual([{ refundId, method: 'cash', amountMinor: 1000, observedAt }]);
+    expect(after.failedRefunds).toEqual([{ refundId, method: 'cash', amountMinor: 1000, observedAt, orderCode: order.code }]);
     expect(await report(session, observedAt)).toMatchObject({ refunds: { count: 0, totalMinor: 0 }, byMethod: [] });
   });
 
