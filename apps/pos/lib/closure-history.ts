@@ -25,9 +25,10 @@ export type TallyClosureRead = {
   perpetualSalesTotalMinor: number; perpetualRefundsTotalMinor: number; unsyncedCount: number; unsyncedTotalMinor: number;
   softwareVersion: string; orderIds: string[]; movementIds: string[]; receivedAt: string;
   countedFloatMinor?: number; paidInMinor?: number; paidOutMinor?: number; // an older plugin lacks these
+  countNote?: string | null; // Register contract 5: withheld from blind readers and absent from older plugins.
 };
 
-/** A server closure as TallyUI's Closure: its float as the only breakdown (none from an older plugin) and no print state. */
+/** A server closure as TallyUI's Closure: its float and count note when present, and no print state. */
 export function closureFromRead(read: TallyClosureRead, storeKey: string): Closure {
   return {
     id: read.closureId, server_closure_id: read.closureId, session_id: read.sessionId, register_id: read.registerId, store_key: storeKey,
@@ -36,8 +37,11 @@ export function closureFromRead(read: TallyClosureRead, storeKey: string): Closu
     period_sales_total_minor: read.periodSalesTotalMinor, period_refunds_total_minor: read.periodRefundsTotalMinor,
     perpetual_sales_total_minor: read.perpetualSalesTotalMinor, perpetual_refunds_total_minor: read.perpetualRefundsTotalMinor,
     unsynced_count: read.unsyncedCount, unsynced_total_minor: read.unsyncedTotalMinor, software_version: read.softwareVersion,
-    breakdowns: typeof read.countedFloatMinor === 'number'
-      ? { opening_float: { expected_minor: null, counted_minor: read.countedFloatMinor, variance_minor: null } } : {},
+    breakdowns: {
+      ...(typeof read.countedFloatMinor === 'number'
+        ? { opening_float: { expected_minor: null, counted_minor: read.countedFloatMinor, variance_minor: null } } : {}),
+      ...(typeof read.countNote === 'string' && read.countNote.trim() !== '' ? { variance_note: read.countNote } : {}),
+    },
     order_ids: read.orderIds, movement_ids: read.movementIds, printed_at: null, print_count: 0, number_retried: false, corrections_count: 0,
   };
 }
