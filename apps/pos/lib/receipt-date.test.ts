@@ -38,6 +38,16 @@ it.each(locales)('formats the receipt date in %s without seconds or no-break spa
   expect(date).not.toMatch(/\d:\d\d:\d\d/);
 });
 
+it("replaces ICU's no-break and narrow no-break spaces with plain spaces", () => {
+  const proto = Intl.DateTimeFormat.prototype as unknown as Record<'format', unknown>;
+  const spy = vi.spyOn(proto, 'format', 'get').mockReturnValue(() => 'Dec 28, 2025,\u00a010:00\u202fAM');
+  try {
+    expect(receiptDate(iso, 'en-US')).toBe('Dec 28, 2025, 10:00 AM');
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 it('preserves unparseable dates and distinguishes British and US dates', () => {
   expect(receiptDate('not a date', 'en-GB')).toBe('not a date');
   expect(receiptDate(iso, 'en-GB')).not.toBe(receiptDate(iso, 'en-US'));
