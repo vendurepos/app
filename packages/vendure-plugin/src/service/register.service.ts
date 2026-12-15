@@ -469,12 +469,13 @@ export class RegisterService {
 
   private async failedRefunds(tx: RequestContext, sessionId: string) {
     const refunds = await channelFailedCorrections(this.connection, tx)
+      .addSelect(['payment.id', 'sale.id', 'sale.code'])
       .andWhere(`${jsonbOf('refund.metadata')} ->> 'tallySessionId' = :sessionId`, { sessionId }).getMany();
     return refunds.filter(refund => typeof refund.metadata.tallyMethod === 'string' && refund.metadata.tallyMethod.length)
       .sort((left, right) => Date.parse(left.metadata.tallyFailedObservedAt) - Date.parse(right.metadata.tallyFailedObservedAt)
         || String(left.id).localeCompare(String(right.id), 'en', { numeric: true }))
       .map(refund => ({ refundId: this.orders.encodeId(refund.id), method: refund.metadata.tallyMethod,
-        amountMinor: refund.total, observedAt: String(refund.metadata.tallyFailedObservedAt) }));
+        amountMinor: refund.total, observedAt: String(refund.metadata.tallyFailedObservedAt), orderCode: refund.payment.order.code }));
   }
 
   private async sessionRefunds(tx: RequestContext, sessionId: string): Promise<{ byMethod: Record<string, number> }[]> {
