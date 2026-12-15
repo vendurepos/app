@@ -4,7 +4,7 @@ import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { printLines } from './print-lines';
 import {
-  cashMovementsFromRead, printRemoteXReport, remoteXReport, xReportOffered, type MovementRead,
+  cashMovementsFromRead, failedRefundsAtPrint, printRemoteXReport, remoteXReport, xReportOffered, type MovementRead,
 } from './remote-x-report';
 import type { Session } from './session';
 
@@ -30,7 +30,9 @@ const live = {
   id: 'session-2', status: 'open', openedAt: '2026-09-30T07:00:00.000Z', openedBy: 'other@example.com', deviceId: 'device-2', deviceName: 'Front',
   countedFloatMinor: 10000, expected: { cash: 10300 }, salesCount: 2, paidInMinor: 500, paidOutMinor: 200, movements,
 };
-const context = { store: 'Shop', currency: 'EUR', timezone: 'UTC', locale: 'en', blind: false, printedAt: '2026-09-30T12:00:00.000Z', t: englishT };
+const EUR_P2 = { precision: 2, currency: 'EUR', capabilities: undefined };
+const JPY_P2 = { precision: 2, currency: 'JPY', capabilities: { moneyUnits: 'store' } } as const;
+const context = { units: EUR_P2, store: 'Shop', currency: 'EUR', timezone: 'UTC', locale: 'en', blind: false, printedAt: '2026-09-30T12:00:00.000Z', t: englishT };
 const answer = (status: number, body: unknown = {}) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
 afterEach(() => {
@@ -78,6 +80,28 @@ it("prints another register's live session with the plugin's void as the till's"
   ]));
   expect(lines.some((line) => line.endsWith('expected €103.00'))).toBe(true);
   expect(String((fetch.mock.calls[0] as unknown[])[0])).toMatch(/\/tally\/v1\/registers\/drawer-2\?take=1$/);
+});
+
+it.each([
+  [JPY_P2, '¥10,000', '¥500', '¥15,000'], [EUR_P2, '€10,000.00', '€500.00', '€15,000.00'],
+] as const)('prints float, movement and expected cash in $currency units', async (units, float, paidIn, expected) => {
+  vi.stubGlobal('fetch', answer(200, { session: { ...live, countedFloatMinor: 1000000, expected: { cash: 1500000 },
+    movements: [movement({ id: 'm', amountMinor: 50000, reason: 'float' })] } }));
+  const result = await remoteXReport(session, 'drawer-2', { ...context, units, currency: units.currency });
+  expect(result).toMatchObject({ lines: expect.arrayContaining([`Opening float ${float}`, `Paid in ${paidIn} float`, expect.stringContaining(`expected ${expected}`)]) });
+});
+
+it('reads failed refunds in yen for a local X print', async () => {
+  const refund = { refundId: 'ref', method: 'card', amountMinor: 120000, observedAt: live.openedAt };
+  vi.stubGlobal('fetch', answer(200, { session: { ...live, failedRefunds: [refund] } }));
+  expect(await failedRefundsAtPrint(session, 'drawer-2', live.id, 'device-2', JPY_P2, vi.fn())).toEqual([{ ...refund, amountMinor: 1200 }]);
+});
+
+it('refuses both register reads without units', async () => {
+  vi.stubGlobal('fetch', vi.fn());
+  expect(await failedRefundsAtPrint(session, 'drawer-2', live.id, 'device-2', null, vi.fn())).toBe('unchecked');
+  expect(await remoteXReport(session, 'drawer-2', { ...context, units: null })).toEqual({ notice: "Couldn't reach the store.", retry: true, refresh: false });
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it('prints no expected figures while the count is blind', async () => {

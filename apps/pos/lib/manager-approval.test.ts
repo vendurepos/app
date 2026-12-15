@@ -6,6 +6,8 @@ import { approvalFailureText, approvalVariance, requestManagerApproval, requestR
 import { sessionContext, type Session } from './session';
 
 const session = { url: 'https://shop.example.com', token: 'till-token', channelToken: 'chan' } as Session;
+const EUR_P2 = { precision: 2, currency: 'EUR', capabilities: undefined };
+const JPY_P2 = { precision: 2, currency: 'JPY', capabilities: { moneyUnits: 'store' } } as const;
 const PASSWORD = 'hunter2-manager-secret';
 const input = { sessionId: 'sess-1', variance: { cash: -1000 }, username: 'manager', password: PASSWORD };
 const fetchMock = vi.fn<typeof fetch>();
@@ -48,9 +50,22 @@ describe('approvalVariance', () => {
 });
 
 describe('requestManagerApproval', () => {
+  it('converts only the variance from yen before posting', async () => {
+    fetchMock.mockResolvedValue(Response.json({ approval: 'proof' }));
+    await requestManagerApproval(session, { ...input, variance: { cash: -500, external: 0 } }, JPY_P2);
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({ ...input, variance: { cash: -50000, external: 0 } });
+  });
+
+  it('refuses missing or invalid store units before posting', async () => {
+    for (const units of [null, { ...JPY_P2, currency: 'XXX' }]) {
+      expect(await requestManagerApproval(session, input, units)).toEqual({ ok: false, code: 'failed' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('posts the four fields with the session headers and a JSON content type', async () => {
     fetchMock.mockResolvedValue(Response.json({ approval: 'proof', approvedBy: '7', approvedByName: 'Mia Manager', expiresAt: 'x' }));
-    expect(await requestManagerApproval(session, input)).toEqual({ ok: true, approval: 'proof', approvedBy: '7', approvedByName: 'Mia Manager' });
+    expect(await requestManagerApproval(session, input, EUR_P2)).toEqual({ ok: true, approval: 'proof', approvedBy: '7', approvedByName: 'Mia Manager' });
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${session.url}/tally/v1/register-approvals`, {
       method: 'POST', headers: { ...sessionContext(session).headers, 'content-type': 'application/json' }, body: expect.any(String),
     });
@@ -67,17 +82,17 @@ describe('requestManagerApproval', () => {
     [404, 'approval_request_unknown', 'request_unknown'],
   ])('maps %i %s', async (status, storeCode, code) => {
     fetchMock.mockResolvedValue(Response.json({ code: storeCode, message: 'server text' }, { status }));
-    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, code });
+    expect(await requestManagerApproval(session, input, EUR_P2)).toEqual({ ok: false, code });
   });
 
   it.each([401, 403])("reads the till's own %i (no approval code) as a session that ended", async (status) => {
     fetchMock.mockResolvedValue(Response.json({ message: 'Unauthorized' }, { status }));
-    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, code: 'session_ended' });
+    expect(await requestManagerApproval(session, input, EUR_P2)).toEqual({ ok: false, code: 'session_ended' });
   });
 
   it('says the store is unreachable when fetch rejects', async () => {
     fetchMock.mockRejectedValue(new TypeError(`failed ${PASSWORD}`));
-    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, code: 'store_unreachable' });
+    expect(await requestManagerApproval(session, input, EUR_P2)).toEqual({ ok: false, code: 'store_unreachable' });
   });
 
   it.each([
@@ -85,7 +100,7 @@ describe('requestManagerApproval', () => {
     ['a 500', () => new Response('boom', { status: 500 })],
   ])('falls back to try again for %s', async (_, response) => {
     fetchMock.mockResolvedValue(response());
-    expect(await requestManagerApproval(session, input)).toEqual({ ok: false, code: 'failed' });
+    expect(await requestManagerApproval(session, input, EUR_P2)).toEqual({ ok: false, code: 'failed' });
   });
 });
 
@@ -98,13 +113,13 @@ describe('4.3d: approval by closure id', () => {
 
   it('requestManagerApproval with a closureId posts the four fields and no variance', async () => {
     fetchMock.mockResolvedValue(Response.json(PROOF));
-    expect(await requestManagerApproval(session, byId)).toEqual(OK);
+    expect(await requestManagerApproval(session, byId, JPY_P2)).toEqual(OK);
     expect(sent(0)).toEqual(byId);
   });
 
   it("requestReapproval posts the closure id alone, and a 400 invalid_payload (an older plugin) posts once more with the refusal's variance", async () => {
     fetchMock.mockResolvedValueOnce(legacy()).mockResolvedValueOnce(Response.json(PROOF));
-    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } })).toEqual(OK);
+    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } }, EUR_P2)).toEqual(OK);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(sent(0)).toEqual(byId);
     expect(sent(1)).toEqual({ sessionId: 'sess-1', variance: { cash: 600 }, username: 'manager', password: PASSWORD });
@@ -112,13 +127,13 @@ describe('4.3d: approval by closure id', () => {
 
   it("shows the second answer after the fallback, with exactly 2 calls", async () => {
     fetchMock.mockResolvedValueOnce(legacy()).mockResolvedValueOnce(Response.json(INVALID_BODY, { status: 401 }));
-    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } })).toEqual({ ok: false, code: 'invalid_credentials' });
+    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } }, EUR_P2)).toEqual({ ok: false, code: 'invalid_credentials' });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('a first 404 approval_request_unknown makes no second call', async () => {
     fetchMock.mockResolvedValue(Response.json({ code: 'approval_request_unknown', message: 'x' }, { status: 404 }));
-    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } }))
+    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } }, EUR_P2))
       .toEqual({ ok: false, code: 'request_unknown' });
     expect(fetchMock).toHaveBeenCalledOnce();
   });
