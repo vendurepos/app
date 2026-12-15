@@ -73,14 +73,14 @@ describe('GET /tally/v1/registers/:id lists marked-failed refunds (ADR 0010 d3)'
       payments: [{ clientPaymentId: randomUUID(), method: 'external', methodId: 'card', amountMinor }] });
     const result = await applied({ ...sale, createdAt, version: 10 });
     const orderId = result.serverRefs!.orderId;
-    const { order } = await adminClient.query<{ order: { lines: Array<{ id: string; quantity: number }> } }>(
-      parse(`query Order($id: ID!) { order(id: $id) { lines { id quantity } } }`), { id: orderId });
+    const { order } = await adminClient.query<{ order: { code: string; lines: Array<{ id: string; quantity: number }> } }>(
+      parse(`query Order($id: ID!) { order(id: $id) { code lines { id quantity } } }`), { id: orderId });
     const refund = await applied(envelope('order.refund', { clientRefundId: randomUUID(), orderId, ...session, createdAt: now(),
       lines: order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity, restock: true })),
       shippingMinor: 0, adjustmentMinor: 0, destination: 'original_method', reason: 'Returned at till', totalMinor: amountMinor,
     } satisfies OrderRefundPayload));
     expect(refund.refund).toMatchObject({ byMethod: { external: amountMinor }, refunds: [{ state: 'Settled', totalMinor: amountMinor }] });
-    return { refundId: refund.refund!.refunds[0].id, clientOrderId: sale.payload.clientOrderId };
+    return { refundId: refund.refund!.refunds[0].id, clientOrderId: sale.payload.clientOrderId, orderCode: order.code };
   }
   async function fail(refundId: string, observedAt?: string) {
     const repo = server.app.get(TransactionalConnection).rawConnection.getRepository(Refund);
@@ -92,7 +92,7 @@ describe('GET /tally/v1/registers/:id lists marked-failed refunds (ADR 0010 d3)'
 
   describe('live session', () => {
     let session: Session, expected: Record<string, number>;
-    let rows: { refundId: string; method: string; amountMinor: number; observedAt: string }[];
+    let rows: { refundId: string; method: string; amountMinor: number; observedAt: string; orderCode: string }[];
 
     beforeAll(async () => {
       session = await open();
@@ -107,8 +107,8 @@ describe('GET /tally/v1/registers/:id lists marked-failed refunds (ADR 0010 d3)'
       const firstAt = new Date(instant - 10 * 60_000).toISOString(), lastAt = new Date(instant - 20 * 60_000).toISOString();
       await fail(first.refundId, firstAt);
       await fail(last.refundId, lastAt);
-      rows = [{ refundId: last.refundId, method: 'external', amountMinor: 300, observedAt: lastAt },
-        { refundId: first.refundId, method: 'external', amountMinor: 1000, observedAt: firstAt }];
+      rows = [{ refundId: last.refundId, method: 'external', amountMinor: 300, observedAt: lastAt, orderCode: last.orderCode },
+        { refundId: first.refundId, method: 'external', amountMinor: 1000, observedAt: firstAt, orderCode: first.orderCode }];
     });
 
     it('g1: lists only the marked failures, oldest observation first, without changing expected', async () => {
@@ -116,6 +116,7 @@ describe('GET /tally/v1/registers/:id lists marked-failed refunds (ADR 0010 d3)'
       expect(expected).toEqual({ cash: 10000, external: 0 });
       expect(read.expected).toEqual(expected);
       expect(read.failedRefunds).toEqual(rows);
+      expect([...new Set(rows.map(row => row.orderCode))]).toEqual([expect.stringMatching(/./s), expect.stringMatching(/./s)]);
     });
     it('g2: excludes an unmarked failure and another session’s marked refund', async () => {
       const unmarked = await sellAndRefund(session, 400);
@@ -125,11 +126,11 @@ describe('GET /tally/v1/registers/:id lists marked-failed refunds (ADR 0010 d3)'
       expect(after.expected.external).toBe(before.external + 400);
       expect(after.failedRefunds).toEqual(rows);
       const other = await open();
-      const { refundId } = await sellAndRefund(other, 600);
+      const { refundId, orderCode } = await sellAndRefund(other, 600);
       const observedAt = now();
       await fail(refundId, observedAt);
       expect((await get(session)).session.failedRefunds).toEqual(rows);
-      expect((await get(other)).session.failedRefunds).toEqual([{ refundId, method: 'external', amountMinor: 600, observedAt }]);
+      expect((await get(other)).session.failedRefunds).toEqual([{ refundId, method: 'external', amountMinor: 600, observedAt, orderCode }]);
     });
     it('g3: shows blind callers the same failures but no expected figures', async () => {
       const read = (await get(session, blind)).session;

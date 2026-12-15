@@ -217,7 +217,7 @@ What the administrator id fixes:
 - **The command is accepted.** `tallyCashierRef` is stored as sent and the administrator field stays empty, exactly as on a till today.
 - **A missing id is normal and draws no warning** (front desk, 2026-12-15). A v15 order.create or v3 order.refund with no `cashierCheckId` is a sale or refund under the device name, as today.
 - **Only a refused id warns.** The response carries `cashier_check_refused` with a reason, as `register_session_unknown` does today. The reason is one of `unknown`, `other_key`, `other_channel`, `administrator_gone`, `cashier_mismatch` or `expired`.
-- **A bad id never costs a sale** (front desk, 2026-12-15). Only a `cashierCheckId` that is not a string, is empty or is over 255 characters (TallyUI core's bound) is refused `invalid_payload`. Any other string that names no passed check, of any length up to 255, is applied with the warning and reason `unknown`.
+- **A bad id never costs a sale** (front desk, 2026-12-15). Only a `cashierCheckId` that is not a string, is empty or is over 255 characters (TallyUI core's bound) is refused `invalid_payload`. A `cashierCheckId` containing U+0000 or a lone surrogate is refused `invalid_payload` too, as any string field of a command is. Any other string that names no passed check, of any length up to 255, is applied with the warning and reason `unknown`.
 - **The order history notes the refusal** for an admin to read.
 
 Why fall back rather than refuse:
