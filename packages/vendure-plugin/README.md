@@ -359,7 +359,7 @@ its regular prices and line attributes are accepted for display and change no am
 
 ### order.create version 14: a custom line's virtual and downloadable flags
 
-Version 14 (TallyUI ADR-099) lets a custom line carry `virtual: true` and `downloadable: true`. Each must be `true` when sent; any other value is refused as `invalid_payload`. The plugin stores and acts on neither: a custom line takes no stock, its tax comes from `taxStatus` and `taxClass` only, and Vendure has no virtual or downloadable product flag, so a v14 sale is priced, taxed and stocked exactly as without them. Version 15 adds `cashierCheckId` (see "Check a cashier on a device-key till").
+Version 14 (TallyUI ADR-099) lets a custom line carry `virtual: true` and `downloadable: true`. Each must be `true` when sent; any other value is refused as `invalid_payload`. The plugin stores and acts on neither: a custom line takes no stock, its tax comes from `taxStatus` and `taxClass` only, and Vendure has no virtual or downloadable product flag, so a v14 sale is priced, taxed and stocked exactly as without them. `/tally/v1/info` lists no `customLineFacts` (ADR-099: absent means the store records none), so a TallyUI till does not add the flags when it first sends a sale; the plugin still accepts them so any valid v14 command applies. Version 15 adds `cashierCheckId` (see "Check a cashier on a device-key till").
 
 ### Register version 2: resume, take-over and unknown sessions
 

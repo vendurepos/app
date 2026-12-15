@@ -72,11 +72,11 @@ describe('order.create v14 informational custom-line flags', () => {
     expect(flagged.allocated).toBe(plain.allocated);
   });
 
-  it('V4: a v13 sale cannot send custom.virtual', async () => {
-    await expectRefused(13, { virtual: true }, 'lines[1].custom.virtual: requires order.create version 14, command is version 13');
+  it.each(['virtual', 'downloadable'])('V4: a v13 sale cannot send custom.%s', async field => {
+    await expectRefused(13, { [field]: true }, `lines[1].custom.${field}: requires order.create version 14, command is version 13`);
   });
 
-  it.each([['virtual', false], ['downloadable', false], ['virtual', 'yes'], ['downloadable', 1]] as const)(
+  it.each([['virtual', false], ['downloadable', false], ['virtual', 'yes'], ['downloadable', 1], ['virtual', null]] as const)(
     'V5: rejects custom.%s = %j at v14 without writing an order', async (field, value) => {
       await expectRefused(14, { [field]: value }, `lines[1].custom.${field}: expected true`);
     });
@@ -87,5 +87,9 @@ describe('order.create v14 informational custom-line flags', () => {
 
   it('V7: v15 accepts the flags without a cashierCheckId', async () => {
     expect((await run(sale(15, flags))).status).toBe('applied');
+  });
+
+  it('V8: v14 accepts downloadable without virtual', async () => {
+    expect((await run(sale(14, { downloadable: true }))).status).toBe('applied');
   });
 });

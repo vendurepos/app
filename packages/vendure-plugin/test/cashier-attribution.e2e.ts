@@ -105,8 +105,9 @@ describe('order.create cashier attribution', () => {
       payload: { ...ids, openedAt: createdAt, countedFloatMinor: 0 } })).toMatchObject({ status: 'applied' });
     return ids;
   }
-  function sale({ createdAt: saleTime = new Date(), ...fields }: { cashierRef?: string; cashierCheckId?: unknown; createdAt?: Date } = {}, version = 15) {
-    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]);
+  function sale({ createdAt: saleTime = new Date(), ...fields }: { cashierRef?: string; cashierCheckId?: unknown; createdAt?: Date } = {}, version = 15,
+    extraLines: Parameters<typeof orderCommand>[0] = []) {
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }, ...extraLines]);
     const createdAt = saleTime.toISOString();
     return { ...command, createdAt, version, payload: { ...command.payload, createdAt, ...session, cashierRef: cashier.username, ...fields } };
   }
@@ -145,6 +146,14 @@ describe('order.create cashier attribution', () => {
 
   it('attributes a verified sale to the cashier administrator', async () => {
     await expectVerified(await verified());
+  });
+
+  it('attributes a verified v15 sale that also carries custom-line virtual and downloadable flags', async () => {
+    const cashierCheckId = await verified();
+    const custom = { name: 'Gift card', taxStatus: 'none', virtual: true, downloadable: true } as const;
+    const { result, order } = await sell(sale({ cashierCheckId }, 15, [{ custom, quantity: 1, unitPriceMinor: 500, ratePpm: 0 }]));
+    expect(order.customFields).toMatchObject({ tallyCashierAdministratorId: String(decode(cashier.adminId)), tallyCashierCheckId: cashierCheckId });
+    expect(result.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'cashier_check_refused' }));
   });
 
   it('verifyCashierCheck refuses an unparseable sale time as expired', async () => {
