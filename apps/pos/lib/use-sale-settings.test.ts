@@ -95,6 +95,13 @@ describe('useSaleSettings', () => {
     expect(ready()).toEqual([{ status: 'ready', settings, capabilities: storeCapabilities, money }]);
   });
 
+  it('keeps the store approval threshold in cents when an EUR p2 till reaches ready', async () => {
+    const capabilities = { ...storeCapabilities, moneyUnits: 'store', registerApproval: { thresholdMinor: 5000 } };
+    mount({ capabilities: vi.fn().mockResolvedValue(capabilities) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ready()).toEqual([{ status: 'ready', settings, money, capabilities: { ...capabilities, registerApproval: { thresholdMinor: 5000 } } }]);
+  });
+
   it('refuses JPY at precision 2 before the plugin verdict and rechecks with backoff', async () => {
     vi.mocked(readStoreMoney).mockRejectedValue(new StorePrecisionError(2, 'JPY', 0));
     mount({ capabilities: vi.fn().mockResolvedValue({ orderCreate: 1 }) });

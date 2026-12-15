@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ServerCapabilities, StoreSettings, TallyConnector } from '@tallyui/core';
 import { sessionContext, sessionKey, type Session } from './session';
 import { readStoreMoney, StorePrecisionError, type StoreMoney } from './store-money';
+import { storeCapabilities } from './store-wire';
 
 export type SaleSettings = { settings: StoreSettings; capabilities?: ServerCapabilities };
 export type SaleSettingsState =
@@ -73,29 +74,32 @@ export function useSaleSettings(session: Session, connector: TallyConnector): Sa
     const attempt = async (count: number) => {
       let waiting: Extract<SaleSettingsState, { attempt: number }>;
       try {
-        const [money, capabilities] = await Promise.all([
+        const [money, read] = await Promise.all([
           readWithTimeout((signal) => readStoreMoney({ ...sessionContext(sessionRef.current), signal }), unmount.signal)
             .catch((error: unknown) => { if (error instanceof StorePrecisionError) return error; throw error; }),
           connector.capabilities ? readCapabilities(sessionRef.current, connector, unmount.signal) : undefined,
         ]);
         if (unmount.signal.aborted) return;
-        if (connector.capabilities && capabilities === undefined) throw new Error("The store's capabilities read was inconclusive");
+        if (connector.capabilities && read === undefined) throw new Error("The store's capabilities read was inconclusive");
         if (money instanceof StorePrecisionError) {
           const { precision, currency } = money;
           waiting = { status: 'store_money', reason: 'precision', attempt: count, money: { precision, currency }, lastError: money };
         } else if ((sessionRef.current.moneyPrecision !== undefined && sessionRef.current.moneyPrecision !== money.precision) ||
           sessionRef.current.settings.currency !== money.currency) {
           waiting = { status: 'store_money', reason: 'changed', attempt: count, money };
-        // Written so a missing or non-numeric orderCreate or register waits too.
-        } else if (capabilities && (!(capabilities.orderCreate >= MIN_ORDER_CREATE) || !((capabilities.register ?? 0) >= MIN_REGISTER))) {
-          waiting = { status: 'plugin', attempt: count, capabilities };
         } else {
-          const taxRounding = capabilities?.taxRounding;
-          const next = taxRounding ? { ...sessionRef.current.settings, taxRounding } : sessionRef.current.settings;
-          readyRef.current = true;
-          setState((previous) => ({ status: 'ready', money,
-            settings: previous.status === 'ready' && JSON.stringify(previous.settings) === JSON.stringify(next) ? previous.settings : next, capabilities }));
-          return;
+          const capabilities = read && storeCapabilities(read, money);
+          // Written so a missing or non-numeric orderCreate or register waits too.
+          if (capabilities && (!(capabilities.orderCreate >= MIN_ORDER_CREATE) || !((capabilities.register ?? 0) >= MIN_REGISTER))) {
+            waiting = { status: 'plugin', attempt: count, capabilities };
+          } else {
+            const taxRounding = capabilities?.taxRounding;
+            const next = taxRounding ? { ...sessionRef.current.settings, taxRounding } : sessionRef.current.settings;
+            readyRef.current = true;
+            setState((previous) => ({ status: 'ready', money,
+              settings: previous.status === 'ready' && JSON.stringify(previous.settings) === JSON.stringify(next) ? previous.settings : next, capabilities }));
+            return;
+          }
         }
       } catch (error) {
         waiting = { status: 'retrying', attempt: count, lastError: error };

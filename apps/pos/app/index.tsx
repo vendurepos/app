@@ -63,7 +63,8 @@ import { useCustomersReadable } from '../lib/customer-list';
 import { OrderReceipt } from '../lib/order-receipt';
 import { OrderSheet } from '../lib/order-sheet';
 import { openOrderStore, orderDrafts, ordersDatabaseName, outboxStoreKey, registerCollections } from '../lib/orders-db';
-import { orderTransport } from '../lib/order-transport';
+import type { StoreMoney } from '../lib/store-money';
+import { storeCapabilities, storeOrderTransport, storeRegisterTransport } from '../lib/store-wire';
 import { startTenderInSession } from '../lib/pay-gate';
 import { loadPriceEditAllowed } from '../lib/price-edit-setting';
 import { printLines } from '../lib/print-lines';
@@ -202,11 +203,17 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   // The store's latest capabilities, for the order.create version of each first send: set when the settings are
   // ready (before the outbox opens) and by a refresh that reads them, never cleared by a failed one.
   const capabilities = useRef<ServerCapabilities | undefined>(undefined);
-  useEffect(() => { if (saleSettings.status === 'ready') capabilities.current = saleSettings.capabilities; }, [saleSettings]);
+  const storeMoney = useRef<StoreMoney | undefined>(undefined);
+  useEffect(() => {
+    if (saleSettings.status !== 'ready') return;
+    capabilities.current = saleSettings.capabilities;
+    storeMoney.current = saleSettings.money;
+  }, [saleSettings]);
   const [storageFailure, setStorageFailure] = useState<{ error: unknown } | null>(null);
   // Here rather than in the sale, so orders keep sending while the sale shows a notice.
   const outbox = useOrderOutbox({
-    storeKey: outboxStoreKey(session, saleSettings), open: (name) => openOrderStore(name, Platform.OS), transport: () => orderTransport(() => sessionRef.current),
+    storeKey: outboxStoreKey(session, saleSettings), open: (name) => openOrderStore(name, Platform.OS),
+    transport: () => storeOrderTransport(() => sessionRef.current, () => storeMoney.current),
     deviceId: registerId,
     onOpenError: (error) => setStorageFailure({ error }),
     getMaxOrderCreateVersion: () => capabilities.current?.orderCreate,
@@ -215,7 +222,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       const read = connector.capabilities && await readCapabilities(session, connector);
       // Never below MIN_ORDER_CREATE: the outbox would re-send a refused order lower, without the net-discount rule;
       // kept at 4, such an order stays rejected and needs attention instead.
-      if (read && read.orderCreate >= MIN_ORDER_CREATE) capabilities.current = read;
+      if (read && read.orderCreate >= MIN_ORDER_CREATE) capabilities.current = storeMoney.current ? storeCapabilities(read, storeMoney.current) : read;
     },
   });
   const notice = outboxNotice(outbox.state, t);
@@ -241,7 +248,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const registerOutbox = useRegisterOutbox({
     commands: registerStore?.commands ?? null, deviceId: registerId,
     sessions: registerStore?.sessions ?? null,
-    transport: () => holdClosuresForOrders(orderTransport(() => sessionRef.current), pendingSessionOrders(outbox.orders!)),
+    transport: () => holdClosuresForOrders(storeRegisterTransport(() => sessionRef.current, () => storeMoney.current, () => capabilities.current), pendingSessionOrders(outbox.orders!)),
     onResult: (command, result) => registerCommandsLogger.debug('Register command result', { key: command.key, result }),
   });
   const refusedAccess = accessRefused(catalogue.refusal, outbox.state, registerOutbox.state);
