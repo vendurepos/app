@@ -741,6 +741,8 @@ export const APP_EN = {
   'vendurepos.x_report.tender_expected': '{tender} expected {amount}',
   'vendurepos.x_report.failed_refund': 'Card refund {amount} failed (observed {time}); retry it or pay it out another way',
   'vendurepos.x_report.failed_refund_order': 'Card refund {amount} for order {order} failed (observed {time}); retry it or pay it out another way',
+  'vendurepos.x_report.failed_refund_cash': 'Cash refund {amount} failed (observed {time}); retry it or pay it out another way',
+  'vendurepos.x_report.failed_refund_cash_order': 'Cash refund {amount} for order {order} failed (observed {time}); retry it or pay it out another way',
   'vendurepos.z_report.title': 'Z report · Closure #{number}',
   'vendurepos.z_report.opened': 'Opened {datetime}',
   'vendurepos.z_report.closed': 'Closed {datetime}',
