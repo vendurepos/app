@@ -10,11 +10,14 @@ export function sessionMoneyPrecision(session: Pick<Session, 'moneyPrecision' | 
   return session.moneyPrecision ?? minorUnitDigits(session.settings.currency);
 }
 
-/** The units every A1b read and write converts with. Ready settings give the store's money and capabilities. Before they are
- * ready, a session whose precision equals its currency's digits converts nothing, so identity units are safe; otherwise null,
- * and the caller refuses the read or write rather than show or send unconverted money. */
+/** Ready settings supply store units unless conversion is needed but not advertised. A store_money mismatch gives no units;
+ * while resolving, retrying or waiting for the plugin, only identity units from the session are safe. */
 export function tillStoreUnits(session: Pick<Session, 'moneyPrecision' | 'settings'>, settings: SaleSettingsState): VendureMoneyUnits | null {
-  if (settings.status === 'ready') return { ...settings.money, capabilities: settings.capabilities };
+  if (settings.status === 'ready') {
+    if (settings.money.precision !== minorUnitDigits(settings.money.currency) && settings.capabilities?.moneyUnits !== 'store') return null;
+    return { ...settings.money, capabilities: settings.capabilities };
+  }
+  if (settings.status === 'store_money') return null;
   const precision = sessionMoneyPrecision(session), currency = session.settings.currency;
   return precision === minorUnitDigits(currency) ? { precision, currency, capabilities: undefined } : null;
 }

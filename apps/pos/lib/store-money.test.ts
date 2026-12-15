@@ -8,6 +8,21 @@ it('takes ready settings over the saved currency and precision', () => {
   expect(tillStoreUnits({ settings, moneyPrecision: 3 }, { status: 'ready', money, capabilities, settings })).toEqual({ ...money, capabilities });
 });
 
+it('requires advertised store units only when the ready store needs conversion', () => {
+  const session = { settings, moneyPrecision: 2 }, capabilities = { orderCreate: 4 };
+  const ready = { status: 'ready', settings, capabilities } as const;
+  expect(tillStoreUnits(session, { ...ready, money: { precision: 2, currency: 'JPY' } })).toBeNull();
+  const money = { precision: 2, currency: 'EUR' };
+  expect(tillStoreUnits(session, { ...ready, money })).toStrictEqual({ ...money, capabilities });
+});
+
+it('refuses identity units during a store money mismatch, with or without the live money', () => {
+  const session = { settings, moneyPrecision: 2 };
+  const changed = { status: 'store_money', reason: 'changed', attempt: 1 } as const;
+  expect(tillStoreUnits(session, changed)).toBeNull();
+  expect(tillStoreUnits(session, { ...changed, money: { precision: 2, currency: 'JPY' } })).toBeNull();
+});
+
 it('only supplies identity units before settings are ready', () => {
   const waiting = { status: 'resolving', attempt: 1 } as const;
   expect(tillStoreUnits({ settings, moneyPrecision: 2 }, waiting)).toStrictEqual({ precision: 2, currency: 'EUR', capabilities: undefined });
