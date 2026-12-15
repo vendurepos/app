@@ -961,7 +961,7 @@ async function detail(session: Session, id: string) {
 
 /** The app's own envelope refunding `quantity` of the order's first line, with restock, under ids named after `name`. */
 function refundEnvelope(order: Awaited<ReturnType<typeof detail>>, quantity: number, name: string, till = TILL) {
-  return buildRefundEnvelope(order, { quantities: { [order.lines[0].id]: quantity }, reason: 'Damaged', restock: true }, till,
+  return buildRefundEnvelope(order, { quantities: { [order.lines[0].id]: quantity }, reason: 'Damaged', restock: true }, till, 2,
     { id: `${name}-command`, clientRefundId: name, now: TIME });
 }
 

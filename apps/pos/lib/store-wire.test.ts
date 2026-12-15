@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { CommandResult, RegisterCommandEnvelope, ServerCapabilities } from '@tallyui/core';
+import type { CommandResult, OrderRefundEnvelope, RegisterCommandEnvelope, ServerCapabilities } from '@tallyui/core';
 import { createOrderBuilder, finalizeOrder, toOrderCreateEnvelope } from '@tallyui/pos';
 import { afterEach, expect, it, vi } from 'vitest';
 import { orderTransport } from './order-transport';
 import type { Session } from './session';
 import type { StoreMoney } from './store-money';
-import { storeCapabilities, storeOrderTransport, storeRegisterTransport } from './store-wire';
+import { storeCapabilities, storeOrderTransport, storeRefundTransport, storeRegisterTransport } from './store-wire';
 
 const session: Session = {
   url: 'http://127.0.0.1:3200/', email: 'cashier@example.com', token: 'test-token',
@@ -104,6 +104,47 @@ it('converts the approval threshold for JPY p2 and keeps the same capabilities o
   const capabilities = { ...caps, registerApproval: { thresholdMinor: 50000 } };
   expect(storeCapabilities(capabilities, { currency: 'JPY', precision: 2 }).registerApproval?.thresholdMinor).toBe(500);
   expect(storeCapabilities(capabilities, { currency: 'EUR', precision: 2 })).toBe(capabilities);
+});
+
+const refund: OrderRefundEnvelope = { ...stamp, id: 'refund-1', type: 'order.refund', version: 1, payload: {
+  clientRefundId: 'rf-1', orderId: 'order-1', lines: [{ orderLineId: 'L1', quantity: 1, restock: true }],
+  totalMinor: 952, shippingMinor: 0, adjustmentMinor: 0, destination: 'original_method', reason: 'Damaged',
+  registerId: 'register-1', sessionId: 'session-1', createdAt: stamp.createdAt,
+} };
+
+it('keeps EUR p2 refund results unchanged and reads JPY p2 refund amounts in yen', async () => {
+  const leg = { id: 'rf-1', paymentId: 'p1', totalMinor: 95200, state: 'Settled' };
+  const result: CommandResult = { id: refund.id, status: 'applied', refund: { totalMinor: 95200, byMethod: { cash: 95200 }, refunds: [leg] } };
+  captureRequests([result]);
+  expect(await storeRefundTransport(session, { currency: 'EUR', precision: 2 }).send([refund])).toEqual({ kind: 'results', results: [result] });
+  expect(await storeRefundTransport(session, { currency: 'JPY', precision: 2 }).send([refund])).toEqual({ kind: 'results', results: [
+    { ...result, refund: { totalMinor: 952, byMethod: { cash: 952 }, refunds: [{ ...leg, totalMinor: 952 }] } },
+  ] });
+});
+
+it('reads amount_mismatch in ISO units', async () => {
+  const error = { code: 'amount_mismatch', message: 'Different total', data: { expectedMinor: 95200, serverMinor: 95300 } };
+  const result: CommandResult = { id: refund.id, status: 'rejected', error };
+  captureRequests([result]);
+  const transport = storeRefundTransport(session, { currency: 'JPY', precision: 2 });
+  expect(await transport.send([refund])).toEqual({ kind: 'results', results: [
+    { ...result, error: { ...error, data: { expectedMinor: 952, serverMinor: 953 } } },
+  ] });
+});
+
+it('passes a non-results refund outcome through', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
+  const transport = storeRefundTransport(session, { currency: 'JPY', precision: 2 });
+  expect(await transport.send([refund])).toEqual({ kind: 'unauthorized' });
+});
+
+it('builds wires only for fresh refunds and displays the total in ISO units', () => {
+  const sheet = readFileSync(resolve(__dirname, 'refund-sheet.tsx'), 'utf8');
+  expect(sheet).toContain('storeRefundTransport(session, units)');
+  expect(sheet).toContain('refundWire(sessionContext(session), envelope, units)');
+  expect(sheet).toContain('send(() => resend, false)');
+  expect(sheet).toContain('refundTotalMinor(order, quantities, units.precision)');
+  expect(sheet).not.toContain('orderTransport(');
 });
 
 it('uses the store converters in both outboxes, the capabilities refresh and the sale settings read', () => {

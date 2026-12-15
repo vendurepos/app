@@ -1,5 +1,5 @@
-import { vendureLineRefundWithTax, vendureRefundable, type VendureOrder } from '@tallyui/connector-vendure';
-import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundPayload, type OrderRefundResult, type ServerCapabilities, type SyncContext } from '@tallyui/core';
+import { toVendureStoreOrder, vendureLineRefundWithTax, vendureRefundable, vendureRefundToStore, type VendureOrder } from '@tallyui/connector-vendure';
+import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundPayload, type OrderRefundResult, type OrderRefundWire, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import {
   mintUuid, RefundAnswerPendingError, refundNeedsAdminLine, submitOrderRefund,
   type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
@@ -35,10 +35,27 @@ export async function fetchTillDiscounts(context: SyncContext, orderId: string):
   return surcharges.filter(item => item.sku === TALLY_DISCOUNT_SKU).map(({ id, priceWithTax }) => ({ id, priceWithTax }));
 }
 
+export type RefundMoney = { lines: Readonly<Record<string, number>>; surcharges: readonly number[]; discounts: readonly number[] };
+
+/** The refund's figures in ISO minor units, read through the connector's mapping, never converted here. */
+export function refundMoney(order: TillOrder, precision: number): RefundMoney {
+  // pricesIncludeTax only labels the result.
+  const store = toVendureStoreOrder(order, false, precision);
+  const lines = Object.fromEntries(store.lines.map(line => [line.id, line.totalMinor + line.taxMinor]));
+  const surcharges = store.fees.map(fee => fee.totalMinor + fee.taxMinor);
+  const discounts = (order.tallyDiscounts ?? []).map(discount => {
+    const index = order.surcharges.findIndex(item => item.sku === TALLY_DISCOUNT_SKU && item.priceWithTax === discount.priceWithTax);
+    if (index < 0) throw new Error(`Discount ${discount.id} is not on the order`);
+    return surcharges[index];
+  });
+  return { lines, surcharges, discounts };
+}
+
 /** Each line's total for a refund, after its till discount where the plugin's lineTotalsForRefund (#460) places one. */
-export function refundLineTotals(order: TillOrder, quantities: RefundDraft['quantities']): Record<string, number> {
+export function refundLineTotals(order: TillOrder, quantities: RefundDraft['quantities'], precision: number): Record<string, number> {
+  const money = refundMoney(order, precision);
   const lines = vendureRefundable(order).lines;
-  const totals = Object.fromEntries(lines.map(line => [line.orderLineId, line.lineTotalWithTax]));
+  const totals = Object.fromEntries(lines.map(line => [line.orderLineId, money.lines[line.orderLineId]]));
   const discounts = order.tallyDiscounts ?? [];
   if (!discounts.length) return totals;
   let links: unknown;
@@ -47,10 +64,10 @@ export function refundLineTotals(order: TillOrder, quantities: RefundDraft['quan
     const linked = Object.entries(links).map(([lineId, id]) => [lineId, discounts.find(item => item.id === String(id))] as const);
     // A missing or unlinked discount: the plugin refuses (discount_unlinked), so undiscounted, and the till shows that answer.
     if (linked.some(([, discount]) => !discount) || discounts.some(discount => !linked.some(([, item]) => item === discount))) return totals;
-    for (const [lineId, discount] of linked) if (Object.hasOwn(totals, lineId)) totals[lineId] += discount!.priceWithTax;
+    for (const [lineId, discount] of linked) if (Object.hasOwn(totals, lineId)) totals[lineId] += money.discounts[discounts.indexOf(discount!)];
     return totals;
   }
-  const sum = discounts.reduce((total, discount) => total + discount.priceWithTax, 0);
+  const sum = money.discounts.reduce((total, discount) => total + discount, 0);
   // Unlinked: the one line, or everything left with no earlier refund by line on the highest refunded line id; else undiscounted.
   const whole = lines.every(line => line.refundedQuantity === 0 && (quantities[line.orderLineId] ?? 0) === line.refundableQuantity);
   const last = lines.length === 1 ? lines[0].orderLineId : !whole ? undefined : lines.map(line => line.orderLineId)
@@ -63,10 +80,10 @@ export function takesEverythingLeft(order: TillOrder, quantities: RefundDraft['q
     && vendureRefundable(order).lines.every(line => (quantities[line.orderLineId] ?? 0) === line.refundableQuantity);
 }
 
-/** connector-vendure 6.2.0 maps no cashRoundingMinor; read the Admin API order's own cash surcharges. */
-export function saleCashRoundingMinor(order: TillOrder): number {
-  return order.surcharges.filter(surcharge => surcharge.sku === TALLY_CASH_ROUNDING_SKU)
-    .reduce((sum, surcharge) => sum + surcharge.priceWithTax, 0);
+/** Sum the order's cash rounding surcharges in ISO minor units. */
+export function saleCashRoundingMinor(order: TillOrder, precision: number): number {
+  const money = refundMoney(order, precision);
+  return order.surcharges.reduce((sum, surcharge, index) => sum + (surcharge.sku === TALLY_CASH_ROUNDING_SKU ? money.surcharges[index] : 0), 0);
 }
 
 export function refundVersion(capabilities: ServerCapabilities | undefined): 1 | 2 {
@@ -74,8 +91,8 @@ export function refundVersion(capabilities: ServerCapabilities | undefined): 1 |
 }
 
 /** Sum of vendureLineRefundWithTax over the lines with a quantity above 0; quantities are by order line id. */
-export function refundTotalMinor(order: TillOrder, quantities: RefundDraft['quantities']): number {
-  const totals = refundLineTotals(order, quantities);
+export function refundTotalMinor(order: TillOrder, quantities: RefundDraft['quantities'], precision: number): number {
+  const totals = refundLineTotals(order, quantities, precision);
   let total = 0;
   for (const line of vendureRefundable(order).lines) {
     const quantity = quantities[line.orderLineId] ?? 0;
@@ -83,20 +100,22 @@ export function refundTotalMinor(order: TillOrder, quantities: RefundDraft['quan
     if (quantity > 0) total += vendureLineRefundWithTax({ ...line, lineTotalWithTax: totals[line.orderLineId] }, quantity);
   }
   // The plugin's roundingForRefund adds the bridge and the cash rounding only when this refund takes everything left on the lines.
-  if (takesEverythingLeft(order, quantities))
-    total += order.surcharges.filter(surcharge => surcharge.sku === TALLY_ROUNDING_SKU || surcharge.sku === TALLY_CASH_ROUNDING_SKU)
-      .reduce((sum, surcharge) => sum + surcharge.priceWithTax, 0);
+  if (takesEverythingLeft(order, quantities)) {
+    const money = refundMoney(order, precision);
+    total += order.surcharges.reduce((sum, surcharge, index) => sum + (surcharge.sku === TALLY_ROUNDING_SKU || surcharge.sku === TALLY_CASH_ROUNDING_SKU
+      ? money.surcharges[index] : 0), 0);
+  }
   return total;
 }
 
 /** The order.refund envelope: v1, or v2 with the sale's cash rounding. The plugin is authoritative. */
-export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: RefundTill,
+export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: RefundTill, precision: number,
   ids?: { id?: string; clientRefundId?: string; now?: string }, version: 1 | 2 = 1): OrderRefundEnvelope {
   const id = ids?.id ?? mintUuid();
   const clientRefundId = ids?.clientRefundId ?? mintUuid();
   const now = ids?.now ?? new Date().toISOString();
   const clientOrderId = order.customFields?.tallyClientOrderId;
-  const cashRoundingMinor = version === 2 && takesEverythingLeft(order, draft.quantities) ? saleCashRoundingMinor(order) : 0;
+  const cashRoundingMinor = version === 2 && takesEverythingLeft(order, draft.quantities) ? saleCashRoundingMinor(order, precision) : 0;
   const payload: OrderRefundPayload = {
     clientRefundId, orderId: order.id,
     // Left out, never undefined or null, for an order without one: the plugin checks it against the order's when sent.
@@ -106,13 +125,19 @@ export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: 
       .map((line) => ({ orderLineId: line.id, quantity: draft.quantities[line.id], restock: draft.restock })),
     shippingMinor: 0, adjustmentMinor: 0,
     ...(cashRoundingMinor !== 0 ? { cashRoundingMinor } : {}),
-    totalMinor: refundTotalMinor(order, draft.quantities),
+    totalMinor: refundTotalMinor(order, draft.quantities, precision),
     destination: 'original_method',
     reason: draft.reason.trim(),
     registerId: till.registerId, sessionId: till.sessionId, cashierRef: till.cashierRef,
     createdAt: now,
   };
   return { id, type: 'order.refund', version, payload, createdAt: now, deviceId: till.deviceId, attempt: 1 };
+}
+
+/** Build time only, never on a resend. */
+export async function refundWire(context: SyncContext, envelope: OrderRefundEnvelope, money: { precision: number; currency: string }): Promise<OrderRefundWire | undefined> {
+  const wire = await vendureRefundToStore(context, envelope.payload, money);
+  return Object.is(wire, envelope.payload) ? undefined : wire;
 }
 
 export type RefundCorrection = { envelope: OrderRefundEnvelope; fromMinor: number; toMinor: number };
@@ -156,12 +181,12 @@ export type RefundAttempt =
   | { kind: 'not_sent'; code: 'rounding_exceeds_rest' };
 /** submitOrderRefund, with RefundAnswerPendingError as { kind: 'pending' }; any other error is rethrown. */
 export async function sendTillRefund(refunds: PosRefundCollection, transport: CommandTransport<OrderRefundEnvelope>,
-  envelope: OrderRefundEnvelope): Promise<RefundAttempt> {
+  envelope: OrderRefundEnvelope, wire?: OrderRefundWire): Promise<RefundAttempt> {
   // #525, desk ruling 2026-11-26: a total below 0 is the order's negative rounding taking more than the lines left
   // (shipping still on the order). The till never sends it; the plugin's invalid_payload stays the backstop.
   if (envelope.payload.totalMinor < 0) return { kind: 'not_sent', code: 'rounding_exceeds_rest' };
   try {
-    const { outcome, record } = await submitOrderRefund({ refunds, transport, envelope });
+    const { outcome, record } = await submitOrderRefund({ refunds, transport, envelope, ...(wire ? { wire } : {}) });
     return { kind: 'answered', outcome, record };
   } catch (error) {
     if (error instanceof RefundAnswerPendingError) return { kind: 'pending', record: error.record };

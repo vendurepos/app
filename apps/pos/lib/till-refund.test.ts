@@ -13,7 +13,7 @@ import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import {
   buildRefundEnvelope, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
-  refundLineTotals, refundMessage, refundTotalMinor, refundVersion, sendTillRefund,
+  refundLineTotals, refundMessage, refundMoney, refundTotalMinor, refundVersion, refundWire, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
   type TillOrder,
 } from './till-refund';
@@ -95,7 +95,7 @@ const storeRefund = { totalMinor: 952, byMethod: { cash: 952 }, refunds: [{ id: 
 const applied = (id: string): TransportOutcome => ({ kind: 'results', results: [{ id, status: 'applied', refund: storeRefund }] });
 
 it('builds an order.refund v1 envelope the plugin accepts', () => {
-  const envelope = buildRefundEnvelope(order(), draft, till, ids);
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
   expect(envelope).toEqual({
     id: 'command-1', type: 'order.refund', version: 1, createdAt: NOW, deviceId: 'd1', attempt: 1,
     payload: {
@@ -110,29 +110,29 @@ it('builds an order.refund v1 envelope the plugin accepts', () => {
 });
 
 it('leaves clientOrderId out for an order without one', () => {
-  const { payload } = buildRefundEnvelope(order([], { tallyClientOrderId: null }), draft, till, ids);
+  const { payload } = buildRefundEnvelope(order([], { tallyClientOrderId: null }), draft, till, 2, ids);
   expect(Object.keys(payload)).not.toContain('clientOrderId');
   expect(refundPayloadErrors(payload)).toEqual([]);
 });
 
 it("sums each line's share of its total, so partial refunds add up to the line", () => {
-  expect(refundTotalMinor(order(), { L2: 1 })).toBe(333);
+  expect(refundTotalMinor(order(), { L2: 1 }, 2)).toBe(333);
   const refund = (id: string, quantity: number) => ({
     id, total: 0, items: 0, shipping: 0, adjustment: 0, state: 'Settled', reason: 'Damaged', metadata: {},
     lines: [{ orderLineId: 'L2', quantity }],
   });
-  expect(refundTotalMinor(order([refund('rf1', 1)]), { L2: 1 })).toBe(334);
-  expect(refundTotalMinor(order([refund('rf1', 1), refund('rf2', 1)]), { L2: 1 })).toBe(333);
-  expect(refundTotalMinor(order(), { L1: 1, L2: 3 })).toBe(1952);
+  expect(refundTotalMinor(order([refund('rf1', 1)]), { L2: 1 }, 2)).toBe(334);
+  expect(refundTotalMinor(order([refund('rf1', 1), refund('rf2', 1)]), { L2: 1 }, 2)).toBe(333);
+  expect(refundTotalMinor(order(), { L1: 1, L2: 3 }, 2)).toBe(1952);
 });
 
 it('throws for a quantity above what is left to refund', () => {
-  expect(() => buildRefundEnvelope(order(), { ...draft, quantities: { L1: 3 } }, till, ids)).toThrow(RangeError);
+  expect(() => buildRefundEnvelope(order(), { ...draft, quantities: { L1: 3 } }, till, 2, ids)).toThrow(RangeError);
   const refunded = order([{
     id: 'rf1', total: 952, items: 952, shipping: 0, adjustment: 0, state: 'Settled', reason: 'Damaged', metadata: {},
     lines: [{ orderLineId: 'L1', quantity: 2 }],
   }]);
-  expect(() => refundTotalMinor(refunded, { L1: 1 })).toThrow(RangeError);
+  expect(() => refundTotalMinor(refunded, { L1: 1 }, 2)).toThrow(RangeError);
 });
 
 /** As order(), with these lines, the till's TALLY-DISCOUNT surcharges as fetchTillDiscounts reads them, and tallySnapshot. */
@@ -154,31 +154,31 @@ const LEGACY = JSON.stringify({ display: {} });
 
 it("prices a refund of a till-discounted line on the line after its linked discount, as the plugin does (BUG 3)", () => {
   // 2 × 10.00 with 2.50 off the line: 1750 for the line, 875 a unit.
-  expect(refundTotalMinor(discounted([line('L1', 2, 2000)], S1, LINKED), { L1: 1 })).toBe(875);
-  expect(refundTotalMinor(discounted([line('L1', 2, 2000)], S1, LINKED), { L1: 2 })).toBe(1750);
+  expect(refundTotalMinor(discounted([line('L1', 2, 2000)], S1, LINKED), { L1: 1 }, 2)).toBe(875);
+  expect(refundTotalMinor(discounted([line('L1', 2, 2000)], S1, LINKED), { L1: 2 }, 2)).toBe(1750);
   // 1904 - 119 = 1785 for the line: round(892.5) = 893 for the first mug, 1785 - 893 = 892 for the second.
-  expect(refundTotalMinor(discounted([line('L1', 2, 1904)], [{ id: 'S1', priceWithTax: -119 }], LINKED), { L1: 1 })).toBe(893);
-  expect(refundTotalMinor(discounted([line('L1', 2, 1904)], [{ id: 'S1', priceWithTax: -119 }], LINKED, [refundOf('L1', 1)]), { L1: 1 })).toBe(892);
+  expect(refundTotalMinor(discounted([line('L1', 2, 1904)], [{ id: 'S1', priceWithTax: -119 }], LINKED), { L1: 1 }, 2)).toBe(893);
+  expect(refundTotalMinor(discounted([line('L1', 2, 1904)], [{ id: 'S1', priceWithTax: -119 }], LINKED, [refundOf('L1', 1)]), { L1: 1 }, 2)).toBe(892);
   // Only the linked line carries the discount.
-  expect(refundTotalMinor(discounted([line('L1', 2, 2000), line('L2', 1, 500)], S1, LINKED), { L1: 1, L2: 1 })).toBe(1375);
+  expect(refundTotalMinor(discounted([line('L1', 2, 2000), line('L2', 1, 500)], S1, LINKED), { L1: 1, L2: 1 }, 2)).toBe(1375);
   // A link to a surcharge the order does not have: undiscounted, and the plugin answers discount_unlinked.
-  expect(refundTotalMinor(discounted([line('L1', 2, 2000)], S1, JSON.stringify({ lineDiscounts: { L1: 'S9' } })), { L1: 1 })).toBe(1000);
+  expect(refundTotalMinor(discounted([line('L1', 2, 2000)], S1, JSON.stringify({ lineDiscounts: { L1: 'S9' } })), { L1: 1 }, 2)).toBe(1000);
   // No discount surcharges read: the snapshot's links are not applied, so the figure is today's.
-  expect(refundTotalMinor({ ...order([], { tallySnapshot: JSON.stringify({ lineDiscounts: { L2: 'S1' } }) }) }, { L2: 1 })).toBe(333);
+  expect(refundTotalMinor({ ...order([], { tallySnapshot: JSON.stringify({ lineDiscounts: { L2: 'S1' } }) }) }, { L2: 1 }, 2)).toBe(333);
 });
 
 it('a linked order with a discount no link names prices undiscounted, so the plugin refuses it', () => {
   const sale = discounted(order().lines, [{ id: 'S1', priceWithTax: -119 }, { id: 'S2', priceWithTax: -50 }], LINKED);
-  expect(refundLineTotals(sale, { L1: 2, L2: 3 })).toEqual({ L1: 1904, L2: 1000 });
+  expect(refundLineTotals(sale, { L1: 2, L2: 3 }, 2)).toEqual({ L1: 1904, L2: 1000 });
 });
 
 it('the refund that takes everything left on the lines takes the rounding bridge too, whatever its sign', () => {
   const surcharges = [{ description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -2, priceWithTax: -2 }];
   const sale = { ...order(), surcharges };
-  expect(refundTotalMinor(sale, { L1: 2, L2: 3 })).toBe(2902);
-  expect(refundTotalMinor(sale, { L1: 1, L2: 0 })).toBe(952);
-  expect(refundTotalMinor({ ...order([refundOf('L1', 1)]), surcharges }, { L1: 1, L2: 3 })).toBe(1950);
-  expect(refundTotalMinor({ ...sale, surcharges: [{ ...surcharges[0], priceWithTax: 3 }] }, { L1: 2, L2: 3 })).toBe(2907);
+  expect(refundTotalMinor(sale, { L1: 2, L2: 3 }, 2)).toBe(2902);
+  expect(refundTotalMinor(sale, { L1: 1, L2: 0 }, 2)).toBe(952);
+  expect(refundTotalMinor({ ...order([refundOf('L1', 1)]), surcharges }, { L1: 1, L2: 3 }, 2)).toBe(1950);
+  expect(refundTotalMinor({ ...sale, surcharges: [{ ...surcharges[0], priceWithTax: 3 }] }, { L1: 2, L2: 3 }, 2)).toBe(2907);
 });
 
 describe("the cash rounding goes with the refund that takes everything left on the lines (the plugin's roundingForRefund)", () => {
@@ -187,23 +187,23 @@ describe("the cash rounding goes with the refund that takes everything left on t
 
   it('R1: the refund of all lines of a cash-rounded order is the line totals − 2', () => {
     expect(TALLY_CASH_ROUNDING_SKU).toBe('TALLY-CASH-ROUNDING');
-    expect(refundTotalMinor({ ...order(), surcharges: [cashRounding] }, { L1: 2, L2: 3 })).toBe(2904 - 2);
+    expect(refundTotalMinor({ ...order(), surcharges: [cashRounding] }, { L1: 2, L2: 3 }, 2)).toBe(2904 - 2);
   });
 
   it('R2: a partial refund of the same order is the line totals, without the −2', () => {
-    expect(refundTotalMinor({ ...order(), surcharges: [cashRounding] }, { L1: 1, L2: 0 })).toBe(952);
+    expect(refundTotalMinor({ ...order(), surcharges: [cashRounding] }, { L1: 1, L2: 0 }, 2)).toBe(952);
   });
 
   it("R3: after R2's refund, the refund of everything left includes the −2", () => {
-    expect(refundTotalMinor({ ...order([refundOf('L1', 1)]), surcharges: [cashRounding] }, { L1: 1, L2: 3 })).toBe(952 + 1000 - 2);
+    expect(refundTotalMinor({ ...order([refundOf('L1', 1)]), surcharges: [cashRounding] }, { L1: 1, L2: 3 }, 2)).toBe(952 + 1000 - 2);
   });
 
   it('R4: an order with the bridge −1 and the cash rounding −2 refunds −3 with everything left', () => {
-    expect(refundTotalMinor({ ...order(), surcharges: [bridge, cashRounding] }, { L1: 2, L2: 3 })).toBe(2904 - 3);
+    expect(refundTotalMinor({ ...order(), surcharges: [bridge, cashRounding] }, { L1: 2, L2: 3 }, 2)).toBe(2904 - 3);
   });
 
   it('R5: an order with neither refunds the line totals, as before (also pinned by "sums each line\'s share …")', () => {
-    expect(refundTotalMinor(order(), { L1: 2, L2: 3 })).toBe(2904);
+    expect(refundTotalMinor(order(), { L1: 2, L2: 3 }, 2)).toBe(2904);
   });
 });
 
@@ -213,7 +213,7 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
   const sale = { ...order(), surcharges: [cash] };
   const whole = { ...draft, quantities: { L1: 2, L2: 3 } };
   const v2 = (source = sale, selection = whole) => {
-    const envelope = buildRefundEnvelope(source, selection, till, ids, refundVersion({ orderCreate: 1, orderRefund: 2 }));
+    const envelope = buildRefundEnvelope(source, selection, till, 2, ids, refundVersion({ orderCreate: 1, orderRefund: 2 }));
     expect(envelope.version).toBe(2);
     expect(refundPayloadErrors(envelope.payload, 2)).toEqual([]);
     return envelope;
@@ -252,7 +252,7 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
 
   it('V7: the default and older stores keep the exact v1 payload; version negotiation caps at 2', () => {
     for (const version of [undefined, refundVersion(undefined), refundVersion({} as ServerCapabilities), refundVersion({ orderCreate: 1, orderRefund: 1 })]) {
-      const envelope = buildRefundEnvelope(sale, whole, till, ids, version);
+      const envelope = buildRefundEnvelope(sale, whole, till, 2, ids, version);
       expect(envelope.version).toBe(1);
       expect(Object.keys(envelope.payload).sort()).toEqual([...PAYLOAD_FIELDS].sort());
     }
@@ -288,7 +288,7 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
   });
 
   it('C4: only a v2 rounding rejection with a different safe integer offers a correction', () => {
-    expect(correctedRefund(buildRefundEnvelope(sale, draft, till, ids), mismatch(-2, 0))).toBeNull();
+    expect(correctedRefund(buildRefundEnvelope(sale, draft, till, 2, ids), mismatch(-2, 0))).toBeNull();
     const sent = v2();
     const outcomes: OrderRefundOutcome[] = [
       { kind: 'rejected', error: { code: 'amount_mismatch', message: 'Total mismatch', data: { expectedMinor: 952, serverMinor: 950 } } },
@@ -337,7 +337,7 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
       });
     }
 
-    const v1 = buildRefundEnvelope(sale, draft, till, ids);
+    const v1 = buildRefundEnvelope(sale, draft, till, 2, ids);
     for (const [envelope, attempt] of [
       [sent, answered(sent, { kind: 'applied', refund: storeRefund, duplicate: false })],
       [sent, answered(sent, { kind: 'rejected', error: { code: 'forbidden', message: 'Forbidden' } })],
@@ -358,8 +358,8 @@ describe('#525: a refund total below 0 is refused at the till', () => {
 
   it('keeps the negative figure and explains the refusal without storing or sending the refund', async () => {
     const quantities = { L1: 0, L2: 1 };
-    expect(refundTotalMinor(shipped, quantities)).toBe(-1);
-    const envelope = buildRefundEnvelope(shipped, { quantities, reason: 'Returned', restock: true }, till, ids);
+    expect(refundTotalMinor(shipped, quantities, 2)).toBe(-1);
+    const envelope = buildRefundEnvelope(shipped, { quantities, reason: 'Returned', restock: true }, till, 2, ids);
     expect(envelope.payload.totalMinor).toBe(-1);
     const fake = transport();
     const attempt = await sendTillRefund(refunds, fake, envelope);
@@ -373,8 +373,8 @@ describe('#525: a refund total below 0 is refused at the till', () => {
     // 1904 + 2 + 6 = 1912, cash-5 nearest -2: a sale the plugin produces.
     const sale = { ...shipped, lines: [line('L1', 2, 1904), line('L2', 2, 2)], shippingWithTax: 6 };
     const quantities = { L1: 0, L2: 2 };
-    expect(refundTotalMinor(sale, quantities)).toBe(0);
-    const envelope = buildRefundEnvelope(sale, { quantities, reason: 'Returned', restock: true }, till, ids);
+    expect(refundTotalMinor(sale, quantities, 2)).toBe(0);
+    const envelope = buildRefundEnvelope(sale, { quantities, reason: 'Returned', restock: true }, till, 2, ids);
     const fake = transport(applied(envelope.id));
     const attempt = await sendTillRefund(refunds, fake, envelope);
     expect(fake.send).toHaveBeenCalledOnce();
@@ -387,22 +387,107 @@ it('an empty refund of a bridged order sends nothing, not the bridge', () => {
     ...order(order().lines.map(line => refundOf(line.id, line.quantity))),
     surcharges: [{ description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -2, priceWithTax: -2 }],
   };
-  expect(refundTotalMinor(sale, {})).toBe(0);
-  expect(refundTotalMinor(sale, { L1: 0, L2: 0 })).toBe(0);
+  expect(refundTotalMinor(sale, {}, 2)).toBe(0);
+  expect(refundTotalMinor(sale, { L1: 0, L2: 0 }, 2)).toBe(0);
 });
 
 it('places an unlinked (legacy) discount as the plugin does: the one line, or everything left on the highest line id', () => {
-  expect(refundTotalMinor(discounted([line('L1', 2, 2000)], S1, LEGACY), { L1: 2 })).toBe(1750);
-  expect(refundTotalMinor(discounted([line('L1', 2, 2000)], S1, null), { L1: 1 })).toBe(875);
+  expect(refundTotalMinor(discounted([line('L1', 2, 2000)], S1, LEGACY), { L1: 2 }, 2)).toBe(1750);
+  expect(refundTotalMinor(discounted([line('L1', 2, 2000)], S1, null), { L1: 1 }, 2)).toBe(875);
   const two = discounted([line('L1', 2, 2000), line('L2', 1, 500)], S1, LEGACY);
-  expect(refundTotalMinor(two, { L1: 2, L2: 1 })).toBe(2250);
-  expect(refundLineTotals(two, { L1: 2, L2: 1 })).toEqual({ L1: 2000, L2: 250 });
+  expect(refundTotalMinor(two, { L1: 2, L2: 1 }, 2)).toBe(2250);
+  expect(refundLineTotals(two, { L1: 2, L2: 1 }, 2)).toEqual({ L1: 2000, L2: 250 });
   // Numeric-aware, as the plugin's localeCompare(..., { numeric: true }): 10 is after 9.
-  expect(refundLineTotals(discounted([line('9', 1, 2000), line('10', 1, 500)], S1, LEGACY), { 9: 1, 10: 1 })).toEqual({ 9: 2000, 10: 250 });
+  expect(refundLineTotals(discounted([line('9', 1, 2000), line('10', 1, 500)], S1, LEGACY), { 9: 1, 10: 1 }, 2)).toEqual({ 9: 2000, 10: 250 });
   // A part of the order, or anything after an earlier refund by line: undiscounted, and the plugin answers discount_unlinked.
-  expect(refundTotalMinor(two, { L1: 1 })).toBe(1000);
-  expect(refundTotalMinor(discounted([line('L1', 2, 2000), line('L2', 1, 500)], S1, LEGACY, [refundOf('L1', 1)]), { L1: 1, L2: 1 }))
+  expect(refundTotalMinor(two, { L1: 1 }, 2)).toBe(1000);
+  expect(refundTotalMinor(discounted([line('L1', 2, 2000), line('L2', 1, 500)], S1, LEGACY, [refundOf('L1', 1)]), { L1: 1, L2: 1 }, 2))
     .toBe(1500);
+});
+
+describe('refund money at store and ISO precision', () => {
+  const context: SyncContext = { connectorId: 'vendure', baseUrl: 'https://shop.example.com', headers: {} };
+  const bridge = { description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
+  const cash = { description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
+  afterEach(() => vi.unstubAllGlobals());
+
+  describe.each([['EUR', 2], ['JPY', 0]] as const)('%s at precision %i', (currencyCode, precision) => {
+    const sale = { ...order(), currencyCode };
+    const expected = {
+      clientRefundId: 'refund-1', orderId: 'order-1', clientOrderId: 'client-1',
+      lines: [{ orderLineId: 'L1', quantity: 1, restock: true }],
+      shippingMinor: 0, adjustmentMinor: 0, totalMinor: 952, destination: 'original_method', reason: 'Damaged',
+      registerId: 'r1', sessionId: 's1', cashierRef: 'sam', createdAt: NOW,
+    };
+
+    it('keeps the partial refund payload, including after an earlier refund', () => {
+      expect(buildRefundEnvelope(sale, draft, till, precision, ids).payload).toEqual(expected);
+      const remaining = { ...order([refundOf('L1', 1)]), currencyCode };
+      expect(buildRefundEnvelope(remaining, draft, till, precision, ids).payload).toEqual(expected);
+    });
+
+    it('keeps linked and unlinked discount amounts', () => {
+      for (const snapshot of [LINKED, LEGACY]) {
+        const discountedSale = { ...discounted([line('L1', 2, 2000)], S1, snapshot), currencyCode };
+        expect(buildRefundEnvelope(discountedSale, draft, till, precision, ids).payload).toEqual({ ...expected, totalMinor: 875 });
+      }
+    });
+
+    it('keeps the v2 payload when the refund takes both kinds of rounding', () => {
+      const whole = { ...draft, quantities: { L1: 2, L2: 3 } };
+      const envelope = buildRefundEnvelope({ ...sale, surcharges: [bridge, cash] }, whole, till, precision, ids, 2);
+      expect(envelope.payload).toEqual({ ...expected, lines: [
+        { orderLineId: 'L1', quantity: 2, restock: true }, { orderLineId: 'L2', quantity: 3, restock: true },
+      ], cashRoundingMinor: -2, totalMinor: 2904 - 3 });
+    });
+
+    it('needs no wire or order request and sends and stores the original envelope', async () => {
+      const fetch = vi.fn();
+      vi.stubGlobal('fetch', fetch);
+      const envelope = buildRefundEnvelope(sale, draft, till, precision, ids);
+      expect(await refundWire(context, envelope, { precision, currency: currencyCode })).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+      const fake = transport(applied(envelope.id));
+      await sendTillRefund(refunds, fake, envelope);
+      const record = (await refunds.findOne(ids.clientRefundId).exec())!.toJSON();
+      expect(record.envelope).not.toHaveProperty('wire');
+      expect(record.envelope).toEqual(envelope);
+      expect(fake.send).toHaveBeenCalledWith([envelope]);
+    });
+  });
+
+  const base = order();
+  const yen = { ...base, currencyCode: 'JPY', lines: [line('L1', 2, 190400), line('L2', 3, 100000)],
+    total: 290400, totalWithTax: 290400, payments: base.payments!.map(payment => ({ ...payment, amount: 290400 })) };
+
+  it('uses ISO yen for line shares, rounding and linked discounts at precision 2', () => {
+    expect(refundTotalMinor(yen, draft.quantities, 2)).toBe(952);
+    const rounded = { ...yen, surcharges: [{ ...bridge, price: -300, priceWithTax: -300 }, { ...cash, price: -200, priceWithTax: -200 }] };
+    const whole = { ...draft, quantities: { L1: 2, L2: 3 } };
+    expect(buildRefundEnvelope(rounded, whole, till, 2, ids, 2).payload).toMatchObject({ cashRoundingMinor: -2, totalMinor: 2904 - 3 - 2 });
+    const discount = discounted(yen.lines, [{ id: 'S1', priceWithTax: -25000 }], LINKED);
+    const sale = { ...yen, customFields: discount.customFields, surcharges: discount.surcharges, tallyDiscounts: discount.tallyDiscounts };
+    expect(refundLineTotals(sale, draft.quantities, 2)).toEqual({ L1: 1904 - 250, L2: 1000 });
+    expect(() => refundMoney({ ...sale, surcharges: [] }, 2)).toThrow('Discount S1 is not on the order');
+  });
+
+  it('builds a store-unit wire once and resends the stored wire after a retry', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ data: { order: yen } }));
+    vi.stubGlobal('fetch', fetch);
+    const envelope = buildRefundEnvelope(yen, draft, till, 2, ids);
+    const original = structuredClone(envelope.payload);
+    const wire = await refundWire(context, envelope, { precision: 2, currency: 'JPY' });
+    expect(wire).toEqual({ ...original, totalMinor: 95200 });
+    expect(envelope.payload.totalMinor).toBe(952);
+    expect(envelope.payload).toEqual(original);
+    const fake = transport({ kind: 'retry', reason: 'network' }, applied(envelope.id));
+    await sendTillRefund(refunds, fake, envelope, wire);
+    expect((await refunds.findOne(ids.clientRefundId).exec())!.toJSON().envelope.wire).toEqual(wire);
+    await sendTillRefund(refunds, fake, envelope);
+    expect(fake.send.mock.calls).toEqual([[[{ ...envelope, payload: wire }]], [[{ ...envelope, payload: wire }]]]);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith(`${context.baseUrl}/admin-api`, expect.objectContaining({ method: 'POST' }));
+  });
 });
 
 describe('fetchTillDiscounts', () => {
@@ -463,7 +548,7 @@ describe('fetchTillDiscounts', () => {
 });
 
 it('records an applied refund that the register can count', async () => {
-  const envelope = buildRefundEnvelope(order(), draft, till, ids);
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
   const fake = transport(applied(envelope.id));
   const attempt = await sendTillRefund(refunds, fake, envelope);
   expect(attempt.kind).toBe('answered');
@@ -478,7 +563,7 @@ it('records an applied refund that the register can count', async () => {
 });
 
 it('keeps an unanswered refund pending and sends the same envelope again', async () => {
-  const envelope = buildRefundEnvelope(order(), draft, till, ids);
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
   const fake = transport({ kind: 'retry', reason: 'network' }, applied(envelope.id));
   const first = await sendTillRefund(refunds, fake, envelope);
   expect(first.kind === 'answered' && first.outcome.kind).toBe('unknown');
@@ -491,7 +576,7 @@ it('keeps an unanswered refund pending and sends the same envelope again', async
 });
 
 it('answers a new attempt while one is pending with the pending record', async () => {
-  const envelope = buildRefundEnvelope(order(), draft, till, ids);
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
   const fake = transport({ kind: 'retry', reason: 'timeout' });
   await sendTillRefund(refunds, fake, envelope);
   const attempt = await sendTillRefund(refunds, fake, { ...envelope, id: 'command-2' });
@@ -501,7 +586,7 @@ it('answers a new attempt while one is pending with the pending record', async (
 });
 
 it('says every rejection code and outcome in words', () => {
-  const envelope = buildRefundEnvelope(order(), draft, till, ids);
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
   const record: PosRefund = {
     id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 's1', registerId: 'r1', envelope,
     status: 'rejected', createdAt: NOW, updatedAt: NOW,
@@ -536,7 +621,7 @@ it('says every rejection code and outcome in words', () => {
 it('says a Pending card leg is in progress (#610)', () => {
   const record: PosRefund = {
     id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 's1', registerId: 'r1',
-    envelope: buildRefundEnvelope(order(), draft, till, ids), status: 'applied', createdAt: NOW, updatedAt: NOW,
+    envelope: buildRefundEnvelope(order(), draft, till, 2, ids), status: 'applied', createdAt: NOW, updatedAt: NOW,
   };
   const say = (refund: OrderRefundResult) => refundMessage({ kind: 'answered', record, outcome: { kind: 'applied', refund, duplicate: false } }, 'EUR', englishT);
   const words = (text: string) => ({ text, sendAgain: false, signInAgain: false, done: true });
@@ -552,7 +637,7 @@ it('says a Pending card leg is in progress (#610)', () => {
 });
 
 describe('a refund an admin must finish (needs_admin)', () => {
-  const envelope = buildRefundEnvelope(order(), draft, till, ids);
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
   const base: PosRefund = {
     id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 's1', registerId: 'r1', envelope,
     status: 'pending', createdAt: NOW, updatedAt: NOW,
@@ -591,7 +676,7 @@ describe('a refund an admin must finish (needs_admin)', () => {
 });
 
 it('a refused resend after an unknown answer stays pending and says the answer is unknown', async () => {
-  const envelope = buildRefundEnvelope(order(), draft, till, ids);
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
   const fake = transport({ kind: 'retry', reason: 'timeout' }, { kind: 'refused', status: 503, reason: 'status_503' });
   const first = await sendTillRefund(refunds, fake, envelope);
   expect(refundMessage(first, 'EUR', englishT).text).toBe(REFUND_UNKNOWN_TEXT);
@@ -602,7 +687,7 @@ it('a refused resend after an unknown answer stays pending and says the answer i
 });
 
 it("parks a refund the store answers needs_admin, and the reopened form says the same line", async () => {
-  const envelope = buildRefundEnvelope(order(), draft, till, ids);
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
   const fake = transport({
     kind: 'retry', reason: 'needs_admin:session_closed',
     needsAdmin: { id: envelope.id, reason: 'session_closed', message: 'The session closed before the refund finished.' },
@@ -618,7 +703,7 @@ it("parks a refund the store answers needs_admin, and the reopened form says the
 
 it('words every answer through the till translator', () => {
   const keyT = ((key: string, values?: Record<string, unknown>) => values ? `${key} ${JSON.stringify(values)}` : key) as AppT;
-  const envelope = buildRefundEnvelope(order(), draft, till, ids);
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
   const record: PosRefund = {
     id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 's1', registerId: 'r1', envelope,
     status: 'rejected', createdAt: NOW, updatedAt: NOW,
