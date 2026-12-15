@@ -119,6 +119,15 @@ it('only passes customFields to the connector when fields are configured', async
   expect(createVendureConnector).toHaveBeenLastCalledWith(expect.objectContaining({ customFields: fields }));
 });
 
+it('passes the effective session money precision to the connector', async () => {
+  const { catalogueConnector } = await import('./catalogue');
+  const { createVendureConnector } = await import('@tallyui/connector-vendure');
+  catalogueConnector(session);
+  expect(createVendureConnector).toHaveBeenLastCalledWith(expect.objectContaining({ moneyPrecision: 2 }));
+  catalogueConnector({ ...session, moneyPrecision: 0 });
+  expect(createVendureConnector).toHaveBeenLastCalledWith(expect.objectContaining({ moneyPrecision: 0 }));
+});
+
 it('rejects invalid field names before constructing a connector', async () => {
   const { catalogueConnector } = await import('./catalogue');
   const { createVendureConnector } = await import('@tallyui/connector-vendure');

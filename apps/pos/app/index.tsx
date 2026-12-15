@@ -63,7 +63,7 @@ import { useCustomersReadable } from '../lib/customer-list';
 import { OrderReceipt } from '../lib/order-receipt';
 import { OrderSheet } from '../lib/order-sheet';
 import { openOrderStore, orderDrafts, ordersDatabaseName, outboxStoreKey, registerCollections } from '../lib/orders-db';
-import type { StoreMoney } from '../lib/store-money';
+import { sessionMoneyPrecision, type StoreMoney } from '../lib/store-money';
 import { storeCapabilities, storeOrderTransport, storeRegisterTransport } from '../lib/store-wire';
 import { startTenderInSession } from '../lib/pay-gate';
 import { loadPriceEditAllowed } from '../lib/price-edit-setting';
@@ -614,7 +614,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
             session={session} cashierRef={identity} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             capabilities={readSettingsCapabilities} onRefunded={reload} onReload={reload} />}
-            receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} onBack={back}
+            receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} moneyPrecision={sessionMoneyPrecision(session)} onBack={back}
               capabilities={readSettingsCapabilities} context={sessionContext(session)} paymentMethods={tenderMethods} />} /> : null}
           <View className="flex-1" style={openOrder ? { display: 'none' } : undefined}>
             {/* OrdersList and the panel's count read the connector's discountsAreTaxedRows from this provider. */}

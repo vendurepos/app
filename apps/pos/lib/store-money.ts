@@ -1,7 +1,13 @@
 import { vendureChannelCurrency, vendureMoneyPrecision } from '@tallyui/connector-vendure';
 import { minorUnitDigits, type SyncContext } from '@tallyui/core';
+import type { Session } from './session';
 
 export type StoreMoney = { precision: number; currency: string };
+
+// Pre-A1a sessions have no saved precision; the guard holds every store a till reaches to its currency digits.
+export function sessionMoneyPrecision(session: Pick<Session, 'moneyPrecision' | 'settings'>): number {
+  return session.moneyPrecision ?? minorUnitDigits(session.settings.currency);
+}
 
 export class StorePrecisionError extends Error {
   name = 'StorePrecisionError';

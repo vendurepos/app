@@ -542,7 +542,7 @@ it('a demo sale paid with change reprints with the charged total, the tendered c
   const [applied] = await send(session, ORDER);
   expect(applied).toMatchObject({ status: 'applied', serverRefs: { orderId: '4' } });
   const detail = new DemoStore(storage).order('4') as unknown as VendureOrder;
-  const receipt = storedReceiptData(detail, { storeName: 'x', pricesIncludeTax: ORDER.payload.pricesIncludeTax });
+  const receipt = storedReceiptData(detail, { storeName: 'x', moneyPrecision: 2, pricesIncludeTax: ORDER.payload.pricesIncludeTax });
   expect(receipt.totals.totalMinor).toBe(detail.totalWithTax);
   expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 2000 }]);
   expect(receipt.changeDueMinor).toBe(2000 - detail.totalWithTax);

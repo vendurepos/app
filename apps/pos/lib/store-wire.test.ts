@@ -110,6 +110,10 @@ it('uses the store converters in both outboxes, the capabilities refresh and the
   const till = readFileSync(resolve(__dirname, '../app/index.tsx'), 'utf8');
   expect(till).toContain('storeOrderTransport(');
   expect(till).toContain('storeRegisterTransport(');
+  expect(till).toContain('storeOrderTransport(() => sessionRef.current, () => storeMoney.current)');
+  expect(till).toContain('holdClosuresForOrders(storeRegisterTransport(() => sessionRef.current, () => storeMoney.current, () => capabilities.current)');
+  expect(till).toContain('moneyPrecision={sessionMoneyPrecision(session)}');
+  expect(readFileSync(resolve(__dirname, 'catalogue.ts'), 'utf8')).toContain('moneyPrecision: sessionMoneyPrecision(session)');
   expect(till).toContain('storeCapabilities(');
   expect(till).not.toContain('orderTransport(');
   expect(readFileSync(resolve(__dirname, 'use-sale-settings.ts'), 'utf8')).toContain('storeCapabilities(');

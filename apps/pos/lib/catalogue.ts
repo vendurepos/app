@@ -2,6 +2,7 @@ import { createVendureConnector } from '@tallyui/connector-vendure';
 import type { ServerCapabilities, TallyConnector } from '@tallyui/core';
 import type { TallyDatabase, TallyReplicationState, STOCK_LEVELS_COLLECTION, getStorageHealth } from '@tallyui/database';
 import { sessionContext, storeKeyHash, type Session } from './session';
+import { sessionMoneyPrecision } from './store-money';
 import { appStorage } from './app-storage';
 import { loadSyncCadence, onSyncCadenceChange } from './sync-cadence';
 import { hasSearchFields, isValidSearchFields, type SearchFields } from './search-fields';
@@ -42,6 +43,7 @@ export function catalogueConnector(session: Session, searchFields?: SearchFields
     ...(hasSearchFields(searchFields) && { customFields: { product: [...searchFields.product], variant: [...searchFields.variant] } }),
     barcodeField: session.barcodeField,
     pricesIncludeTax: session.settings.pricesIncludeTax,
+    moneyPrecision: sessionMoneyPrecision(session),
     globalTrackInventory: session.stock.trackInventory,
     globalOutOfStockThreshold: session.stock.outOfStockThreshold,
   });

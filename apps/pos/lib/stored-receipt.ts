@@ -28,9 +28,9 @@ function withMethodTitle<P extends { method: string }>(payment: P, methods: Rece
 }
 
 /** A stored Vendure order's receipt, with the payments and change the till recorded for it, named by `config.paymentMethods`. */
-export function storedReceiptData(order: VendureOrder, config: ReceiptConfig & { pricesIncludeTax: boolean }): ReceiptData {
-  const { pricesIncludeTax, ...rest } = config;
-  const receipt = buildReceiptDataFromStoreOrder(toVendureStoreOrder(order, pricesIncludeTax), rest);
+export function storedReceiptData(order: VendureOrder, config: ReceiptConfig & { pricesIncludeTax: boolean; moneyPrecision: number }): ReceiptData {
+  const { pricesIncludeTax, moneyPrecision, ...rest } = config;
+  const receipt = buildReceiptDataFromStoreOrder(toVendureStoreOrder(order, pricesIncludeTax, moneyPrecision), rest);
   // The plugin records each tender under its methodId, else the listed code equal to its method, else Vendure method
   // 'tally-pos', and under 'tally-pos' too when that method is unknown, shared, disabled or ineligible (R3,
   // payment-methods.service.ts / order-create.service.ts); the till's own payment stays in metadata.tender and the
