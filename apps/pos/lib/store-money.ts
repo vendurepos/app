@@ -6,7 +6,7 @@ export type StoreMoney = { precision: number; currency: string };
 export class StorePrecisionError extends Error {
   name = 'StorePrecisionError';
   constructor(readonly precision: number, readonly currency: string, readonly digits: number) {
-    super();
+    super(`${currency} has ${digits} decimal places but the store's money precision is ${precision}`);
   }
 }
 

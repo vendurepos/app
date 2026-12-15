@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ServerCapabilities, StoreSettings, TallyConnector } from '@tallyui/core';
 import { sessionContext, sessionKey, type Session } from './session';
+import { readStoreMoney, StorePrecisionError, type StoreMoney } from './store-money';
 
 export type SaleSettings = { settings: StoreSettings; capabilities?: ServerCapabilities };
 export type SaleSettingsState =
   | { status: 'resolving' | 'retrying' | 'plugin'; attempt: number; lastError?: unknown; capabilities?: ServerCapabilities }
-  | ({ status: 'ready' } & SaleSettings);
+  | { status: 'store_money'; reason: 'precision' | 'changed'; attempt: number; money?: StoreMoney; lastError?: unknown; capabilities?: ServerCapabilities }
+  | ({ status: 'ready'; money: StoreMoney } & SaleSettings);
 
 // A read that has not settled by then is a failed read, so a hung request is retried rather than waited on forever.
 export const READ_TIMEOUT_MS = 10_000;
@@ -52,6 +54,7 @@ export function readCapabilities(session: Session, connector: TallyConnector, un
  * comes back inconclusive (`undefined` from `connector.capabilities`) keeps the sale waiting and is retried with
  * backoff, so no sale runs on guessed rounding. A store whose plugin is below MIN_ORDER_CREATE or MIN_REGISTER waits the
  * same way, as `plugin`. Only a connector with no `capabilities` read gets default rounding. Once ready, each sign-in to the same store, and each new catalogue connector for it (a changed Product search, 1.11), swaps capabilities in place only after a successful re-read.
+ * Each attempt also checks that the live precision matches the currency's digits and neither value has changed since sign-in.
  */
 export function useSaleSettings(session: Session, connector: TallyConnector): SaleSettingsState {
   const [state, setState] = useState<SaleSettingsState>({ status: 'resolving', attempt: 1 });
@@ -68,30 +71,37 @@ export function useSaleSettings(session: Session, connector: TallyConnector): Sa
     const unmount = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const attempt = async (count: number) => {
-      let capabilities: ServerCapabilities | undefined;
-      let waiting: Extract<SaleSettingsState, { attempt: number }> | undefined;
-      if (connector.capabilities) {
-        try {
-          capabilities = await readCapabilities(sessionRef.current, connector, unmount.signal);
-          if (capabilities === undefined) throw new Error("The store's capabilities read was inconclusive");
-          // Written so a missing or non-numeric orderCreate or register waits too.
-          if (!(capabilities.orderCreate >= MIN_ORDER_CREATE) || !((capabilities.register ?? 0) >= MIN_REGISTER)) {
-            waiting = { status: 'plugin', attempt: count, capabilities };
-          }
-        } catch (error) {
-          waiting = { status: 'retrying', attempt: count, lastError: error };
+      let waiting: Extract<SaleSettingsState, { attempt: number }>;
+      try {
+        const [money, capabilities] = await Promise.all([
+          readWithTimeout((signal) => readStoreMoney({ ...sessionContext(sessionRef.current), signal }), unmount.signal)
+            .catch((error: unknown) => { if (error instanceof StorePrecisionError) return error; throw error; }),
+          connector.capabilities ? readCapabilities(sessionRef.current, connector, unmount.signal) : undefined,
+        ]);
+        if (unmount.signal.aborted) return;
+        if (connector.capabilities && capabilities === undefined) throw new Error("The store's capabilities read was inconclusive");
+        if (money instanceof StorePrecisionError) {
+          const { precision, currency } = money;
+          waiting = { status: 'store_money', reason: 'precision', attempt: count, money: { precision, currency }, lastError: money };
+        } else if ((sessionRef.current.moneyPrecision !== undefined && sessionRef.current.moneyPrecision !== money.precision) ||
+          sessionRef.current.settings.currency !== money.currency) {
+          waiting = { status: 'store_money', reason: 'changed', attempt: count, money };
+        // Written so a missing or non-numeric orderCreate or register waits too.
+        } else if (capabilities && (!(capabilities.orderCreate >= MIN_ORDER_CREATE) || !((capabilities.register ?? 0) >= MIN_REGISTER))) {
+          waiting = { status: 'plugin', attempt: count, capabilities };
+        } else {
+          const taxRounding = capabilities?.taxRounding;
+          const next = taxRounding ? { ...sessionRef.current.settings, taxRounding } : sessionRef.current.settings;
+          readyRef.current = true;
+          setState((previous) => ({ status: 'ready', money,
+            settings: previous.status === 'ready' && JSON.stringify(previous.settings) === JSON.stringify(next) ? previous.settings : next, capabilities }));
+          return;
         }
+      } catch (error) {
+        waiting = { status: 'retrying', attempt: count, lastError: error };
       }
       if (unmount.signal.aborted) return;
-      if (!waiting) {
-        const taxRounding = capabilities?.taxRounding;
-        const next = taxRounding ? { ...sessionRef.current.settings, taxRounding } : sessionRef.current.settings;
-        readyRef.current = true;
-        setState((previous) => ({ status: 'ready',
-          settings: previous.status === 'ready' && JSON.stringify(previous.settings) === JSON.stringify(next) ? previous.settings : next, capabilities }));
-        return;
-      }
-      console.warn("Could not read the store's sale settings; retrying", waiting.status === 'plugin' ? capabilities : waiting.lastError);
+      console.warn("Could not read the store's sale settings; retrying", waiting.status === 'plugin' ? waiting.capabilities : waiting.lastError ?? waiting);
       if (!keep) setState(waiting);
       timer = setTimeout(() => void attempt(count + 1), retryDelayMs(count));
     };

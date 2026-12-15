@@ -61,7 +61,7 @@ it("opens the outbox only once the store's settings, and so its order.create ver
   expect(outboxStoreKey(session, { status: 'resolving', attempt: 1 })).toBeNull();
   expect(outboxStoreKey(session, { status: 'retrying', attempt: 2, lastError: new Error('offline') })).toBeNull();
   expect(outboxStoreKey(session, { status: 'plugin', attempt: 3 })).toBeNull();
-  expect(outboxStoreKey(session, { status: 'ready', settings: session.settings, capabilities: { orderCreate: 4, register: 1 } }))
+  expect(outboxStoreKey(session, { status: 'ready', settings: session.settings, capabilities: { orderCreate: 4, register: 1 }, money: { precision: 2, currency: 'EUR' } }))
     .toBe(ordersDatabaseName(session));
 });
 

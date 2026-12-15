@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { checkStoreMoney, StorePrecisionError } from './store-money';
 
 // The restored-till job adds apps/pos/lib/use-sale-settings.ts here.
-export const GUARDED = ['apps/pos/lib/sign-in.ts'];
+export const GUARDED = ['apps/pos/lib/sign-in.ts', 'apps/pos/lib/use-sale-settings.ts'];
 
 it('guards sign-in while any A1b money conversion is missing', () => {
   const sites = [

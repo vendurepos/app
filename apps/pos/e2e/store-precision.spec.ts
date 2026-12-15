@@ -1,0 +1,103 @@
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+
+const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
+const CHANNEL_TOKEN = 'vendurepos-dev-pos';
+const USERNAME = 'superadmin';
+const PASSWORD = 'superadmin';
+
+let request: APIRequestContext;
+let token: string;
+let original: { id: string; defaultCurrencyCode: string; availableCurrencyCodes: string[] };
+
+async function admin(query: string, variables?: Record<string, unknown>) {
+  const response = await request.post(`${STORE_URL}/admin-api`, {
+    headers: { 'vendure-token': CHANNEL_TOKEN, ...(token && { Authorization: `Bearer ${token}` }) },
+    data: { query, variables },
+  });
+  expect(response.ok()).toBe(true);
+  const body = await response.json();
+  expect(body.errors).toBeUndefined();
+  token ??= response.headers()['vendure-auth-token'];
+  expect(token).toBeTruthy();
+  return body.data;
+}
+
+async function setCurrency(code: string, availableCurrencyCodes = [...new Set([...original.availableCurrencyCodes, code])]) {
+  const { updateChannel } = await admin(`mutation($input: UpdateChannelInput!) { updateChannel(input: $input) {
+    ... on Channel { defaultCurrencyCode } } }`, { input: { id: original.id, defaultCurrencyCode: code, availableCurrencyCodes } });
+  expect(updateChannel.defaultCurrencyCode).toBe(code);
+}
+
+test.beforeAll(async ({ playwright }) => {
+  request = await playwright.request.newContext();
+  await admin('mutation($username: String!, $password: String!) { login(username: $username, password: $password) { __typename } }',
+    { username: USERNAME, password: PASSWORD });
+  original = (await admin('{ activeChannel { id defaultCurrencyCode availableCurrencyCodes } }')).activeChannel;
+});
+
+test.afterAll(async () => {
+  try {
+    if (original) await setCurrency(original.defaultCurrencyCode, original.availableCurrencyCodes);
+  } finally {
+    await request.dispose();
+  }
+});
+
+async function signIn(page: Page) {
+  await page.goto('/');
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(USERNAME);
+  await page.getByTestId('sign-in-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-submit').click();
+}
+
+let commands: number;
+test.beforeEach(async ({ page }) => {
+  commands = 0;
+  page.on('request', (sent) => {
+    if (sent.method() === 'POST' && sent.url().endsWith('/tally/v1/commands')) commands++;
+  });
+});
+
+test('password sign-in refuses JPY at precision 2 without saving a session or sending commands', async ({ page }) => {
+  await setCurrency('JPY');
+  try {
+    await signIn(page);
+    await expect(page.getByTestId('sign-in-error')).toContainText('decimal places');
+    await expect(page.getByTestId('signed-in-store')).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('vendurepos.session'))).toBeNull();
+    expect(commands).toBe(0);
+  } finally {
+    await setCurrency(original.defaultCurrencyCode);
+  }
+});
+
+test('a restored till waits without a cart or command POSTs after the store switches to JPY', async ({ page }) => {
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  try {
+    await setCurrency('JPY');
+    commands = 0;
+    await page.reload();
+    await expect(page.getByTestId('sale-settings-store-money')).toContainText('decimal places');
+    await expect(page.getByTestId('cart')).toHaveCount(0);
+    await page.waitForTimeout(5000);
+    expect(commands).toBe(0);
+  } finally {
+    await setCurrency(original.defaultCurrencyCode);
+  }
+});
+
+test('a restored pre-A1a session gains the store precision when the cart is ready', async ({ page }) => {
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  await page.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('vendurepos.session')!);
+    delete saved.moneyPrecision;
+    localStorage.setItem('vendurepos.session', JSON.stringify(saved));
+  });
+  await page.reload();
+  await expect(page.getByTestId('cart')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('vendurepos.session')!).moneyPrecision)).toBe(2);
+});

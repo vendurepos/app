@@ -983,6 +983,8 @@ export const APP_EN = {
   'vendurepos.till_screen.account_refused': 'The store refused this account. Sign in again below; orders are kept.',
   'vendurepos.till_screen.orders_refused': 'The store refused the orders ({reason}). They are kept; send them again once the store is fixed.',
   'vendurepos.till_screen.plugin_missing': "This store's VendurePOS plugin is missing or out of date. Install or update it, then this till continues.",
+  'vendurepos.till_screen.store_precision': "This store keeps {currency} to {precision} decimal places, but {currency} uses {digits}. No sales until the store's money precision is set to {digits}.",
+  'vendurepos.till_screen.store_money_changed': "This store's currency or money precision changed after this till signed in. Sign out, then sign in again.",
   'vendurepos.till_screen.settings_retrying': "Can't reach the store's settings yet. Retrying…",
   'vendurepos.till_screen.settings_loading': 'Loading store settings…',
   'vendurepos.till_screen.signing_out': 'Signing out…',

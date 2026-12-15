@@ -7,7 +7,7 @@ import {
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
   IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useTender,
 } from '@tallyui/components';
-import { ConnectorProvider, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
+import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedFor, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
@@ -154,7 +154,7 @@ export default function HomeScreen() {
 }
 
 function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): void }) {
-  const { storeNotice } = useSession();
+  const { storeNotice, setSignedIn } = useSession();
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const { width, height } = useWindowDimensions();
@@ -168,6 +168,12 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const collections = useCollections(session);
   const shownTraits = usePublicCollectionTraits(session, connector.traits.product, collections);
   const saleSettings = useSaleSettings(session, connector);
+  useEffect(() => {
+    // Upgrade a session saved before A1a.
+    if (saleSettings.status === 'ready' && session.moneyPrecision === undefined) {
+      setSignedIn({ ...session, moneyPrecision: saleSettings.money.precision });
+    }
+  }, [saleSettings, session, setSignedIn]);
   const customerDisplay = useTillCustomerDisplay(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const tenderMethods = useTenderMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const readerMethodIds = useMemo(() => cardReaderMethodIds(tenderMethods), [tenderMethods]);
@@ -673,6 +679,12 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           ) : catalogue.refusal ? (
             // A refused session or account fails the settings reads too: the catalogue's notice says why.
             <Text className="p-4 text-sm text-muted-foreground">{catalogue.error}</Text>
+          ) : saleSettings.status === 'store_money' ? (
+            <Text testID="sale-settings-store-money" className="p-4 text-sm text-muted-foreground">
+              {saleSettings.reason === 'precision' && saleSettings.money
+                ? t('vendurepos.till_screen.store_precision', { ...saleSettings.money, digits: minorUnitDigits(saleSettings.money.currency) })
+                : t('vendurepos.till_screen.store_money_changed')}
+            </Text>
           ) : saleSettings.status === 'plugin' ? (
             // Below order.create 4 a discounted sale would lose the net-discount rule: no sale until the plugin is updated.
             <Text testID="sale-settings-plugin" className="p-4 text-sm text-muted-foreground">
