@@ -139,7 +139,7 @@ describe('#614: a marked-failed refund keeps its units refunded and frees its mo
   it.each([
     { name: 'marked failed', metadata: { tallyFailedObservedAt: NOW }, quantity: 0 },
     { name: 'Failed, not marked', metadata: {}, quantity: 2 },
-    { name: 'Failed, empty marker', metadata: { tallyFailedObservedAt: '' }, quantity: 2 },
+    { name: 'Failed, empty marker (connector side; the plugin counts it marked, #1024)', metadata: { tallyFailedObservedAt: '' }, quantity: 2 },
   ])('$name', ({ metadata, quantity }) => {
     const o = order([{
       id: 'rf-failed', total: 1904, items: 1904, shipping: 0, adjustment: 0, state: 'Failed', reason: 'Damaged', metadata,
