@@ -471,6 +471,13 @@ describe('refund money at store and ISO precision', () => {
     expect(() => refundMoney({ ...sale, surcharges: [] }, 2)).toThrow('Discount S1 is not on the order');
   });
 
+  it('takes the unlinked discount in ISO yen on a full refund at precision 2', () => {
+    const discount = discounted(yen.lines, [{ id: 'S1', priceWithTax: -25000 }], LEGACY);
+    const unlinkedSale = { ...yen, customFields: discount.customFields, surcharges: discount.surcharges, tallyDiscounts: discount.tallyDiscounts };
+    expect(refundLineTotals(unlinkedSale, { L1: 2, L2: 3 }, 2)).toEqual({ L1: 1904, L2: 1000 - 250 });
+    expect(refundTotalMinor(unlinkedSale, { L1: 2, L2: 3 }, 2)).toBe(2904 - 250);
+  });
+
   it('builds a store-unit wire once and resends the stored wire after a retry', async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ data: { order: yen } }));
     vi.stubGlobal('fetch', fetch);

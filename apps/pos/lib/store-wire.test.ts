@@ -140,6 +140,7 @@ it('passes a non-results refund outcome through', async () => {
 
 it('builds wires only for fresh refunds and displays the total in ISO units', () => {
   const sheet = readFileSync(resolve(__dirname, 'refund-sheet.tsx'), 'utf8');
+  expect(sheet).toContain('precision: sessionMoneyPrecision(session)');
   expect(sheet).toContain('storeRefundTransport(session, units)');
   expect(sheet).toContain('refundWire(sessionContext(session), envelope, units)');
   expect(sheet).toContain('send(() => resend, false)');
