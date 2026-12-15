@@ -24,6 +24,7 @@ import {
 // A namespace import: RegisterService has its own claim and replayAnswer methods.
 import * as ledger from './command-ledger';
 import { REGISTER_LOCK_NAMESPACE, REGISTER_VERSIONS } from './constants';
+import { MoneyUnitsService, moneyUnitsExponentGap } from './money-units.service';
 import { OrderCreateService, TEST_HOOKS_ENV } from './order-create.service';
 import { jsonbOf } from './sql-json';
 import { isTallyStripePayment } from './stripe-marker';
@@ -79,7 +80,7 @@ export type RegisterEnvelope = RegisterCommandEnvelope<Record<string, unknown>>;
 type Status = 'open' | 'counting' | 'closed' | 'superseded';
 
 /**
- * TallyUI's five register commands at contract versions 1 to 5 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
+ * TallyUI's five register commands at contract versions 1 to 6 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
  * manager approval, ADR 0011 the closure's opening float, and #983 the closure's count note), each in its own transaction, in
  * order.create's step order: shape, replay read, strict fields and client time, claim, the register's lock, the
  * state checks, the writes and the stored result.
@@ -92,6 +93,7 @@ export class RegisterService {
   constructor(private connection: TransactionalConnection,
     private orders: OrderCreateService,
     private config: ConfigService,
+    private moneyUnits: MoneyUnitsService,
     @Optional() @Inject(TALLY_PLUGIN_OPTIONS) private readonly options: RegisterApprovalOptions = {}) {}
 
   async apply(ctx: RequestContext, command: RegisterEnvelope, options: { requestTimeMs?: number } = {}): Promise<RegisterResult> {
@@ -105,6 +107,13 @@ export class RegisterService {
       // 2. The replay read: a committed id answers as recorded.
       const replay = await ledger.replayRead(this.connection, ctx, command);
       if (replay) return replay;
+      if (moneyUnitsExponentGap(this.config.entityOptions.moneyStrategy.precision ?? 2, ctx.channel.defaultCurrencyCode) !== 0) {
+        const advertises = await this.moneyUnits.advertises(ctx);
+        if (advertises && command.version < 6) return refuse(id, 'unsupported_version',
+          `register version ${command.version} is not supported on this channel: it carries money in the store's units (moneyUnits 'store'); update the till to TallyUI 6.33.0 or later`, { register: 6 });
+        if (!advertises && command.version === 6) return refuse(id, 'unsupported_version',
+          "register version 6 is not supported on this channel: it does not carry money in the store's units; this server supports 1, 2, 3, 4, 5", { register: 5 });
+      }
       // 3. A lone surrogate (#515), unknown fields and map keys (ADR-070 d1), then the client-time stage (field-kinds.md): unstored.
       const lone = ledger.loneSurrogateRefusal(id, command);
       if (lone) return lone;
