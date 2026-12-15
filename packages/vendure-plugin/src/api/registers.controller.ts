@@ -46,6 +46,8 @@ export type TallyClosureRead = {
   perpetualSalesTotalMinor: number; perpetualRefundsTotalMinor: number;
   unsyncedCount: number; unsyncedTotalMinor: number; softwareVersion: string;
   orderIds: string[]; movementIds: string[];
+  /** Register v5's count note (#983), null when none; omitted for a caller without ApproveTallyPosVariance. */
+  countNote?: string | null;
   countedFloatMinor: number; paidInMinor?: number; paidOutMinor?: number; receivedAt: string;
   /** #332: the closure used a manager's approval proof, so `approvedBy` is that manager's user id; false for every other closure. */
   approvalVerified: boolean;

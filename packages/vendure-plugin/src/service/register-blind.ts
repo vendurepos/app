@@ -10,7 +10,7 @@ import type { CommandResult } from '../vendored/commands';
  * till asks for approval by `data.closureId` and the store reads the variance back from that refusal's ledger row.
  */
 export const WITHHELD_SESSION_KEYS = ['expected', 'paidInMinor', 'paidOutMinor'] as const;
-export const WITHHELD_CLOSURE_KEYS = ['expected', 'variance', 'tillExpected', 'paidInMinor', 'paidOutMinor'] as const;
+export const WITHHELD_CLOSURE_KEYS = ['expected', 'variance', 'tillExpected', 'paidInMinor', 'paidOutMinor', 'countNote'] as const;
 export const WITHHELD_RESULT_SESSION_KEYS = ['expected'] as const;
 export const WITHHELD_RESULT_CLOSURE_KEYS = ['expected', 'variance'] as const;
 

@@ -36,3 +36,4 @@ export { TallyPosTaxExemptReason1791600000000 } from './migrations/1791600000000
 export { TallyPosClosureOpeningFloat1791700000000 } from './migrations/1791700000000-TallyPosClosureOpeningFloat';
 export { TallyPosCashierCheck1791800000000 } from './migrations/1791800000000-TallyPosCashierCheck';
 export { TallyPosCashierAttribution1791900000000 } from './migrations/1791900000000-TallyPosCashierAttribution';
+export { TallyPosClosureCountNote1792000000000 } from './migrations/1792000000000-TallyPosClosureCountNote';
