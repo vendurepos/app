@@ -77,7 +77,7 @@ Vendure 3.6 and 3.7 use NestJS 11, 3.8 uses NestJS 12, and a range covering one 
 second copy on the other.
 
 1. Add the plugin to your Vendure config. If using the bundled migrations instead
-   of generating a migration for your store, register all eleven below; do not run
+   of generating a migration for your store, register all of them below; do not run
    both approaches for the same schema changes:
 
    ```ts
@@ -86,7 +86,7 @@ second copy on the other.
      TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
      TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000,
      TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000,
-     TallyPosCashierCheck1791800000000,
+     TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000,
    } from '@vendurepos/plugin';
 
    export const config: VendureConfig = {
@@ -99,7 +99,7 @@ second copy on the other.
          TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
          TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000,
          TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000,
-         TallyPosCashierCheck1791800000000,
+         TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000,
          /* your own migrations */
        ],
        // …
@@ -121,6 +121,7 @@ second copy on the other.
    From this version, an exempt sale without `taxExemptReason` is refused at every version, including an integrator's exempt sale below `order.create` 13 that 0.7.0 accepted.
    An exempt sale that 0.7.0 refused as `forbidden` and parked in Needs attention is refused again (`invalid_payload`) when resent after the upgrade because it carries no reason. Payment was already taken, so settle such sales before upgrading.
    Upgrading to `TallyPosClosureOpeningFloat1791700000000`: run the migration before starting the new version. It adds three nullable columns to `tally_register_closure`. A rollback can leave them in place; the old version ignores them. Running its `down` drops them and the opening float figures that register version 4 closures recorded.
+   Upgrading to `TallyPosClosureCountNote1792000000000`: run the migration before starting the new version. It adds one nullable text column, `countNote`, to `tally_register_closure`. A rollback can leave it in place; the old version ignores it. Running its `down` drops it and every count note that register version 5 closures recorded.
 
 2. POS orders send no order-confirmation email. If you use `@vendure/email-plugin` (an
    optional peer dependency), install `tallyOrderConfirmationHandler` from the
@@ -405,6 +406,14 @@ Version 4 is version 3 with one addition: `register.closure.submit` may carry `o
 - The closure row stores the three figures as sent, or `null` for each one the till left out. The plugin does not check them against the session's `countedFloatMinor` or against each other, and they change no expected figure, variance or approval.
 - The register read does not return them yet.
 
+### Register version 5: the closure's count note
+
+Version 5 is version 4 with one addition: `register.closure.submit` may carry `countNote`, the cashier's free-text note on the count (#983). TallyUI 6.30.0 and later send version 5 when `/info` lists it. The other four register commands are the same at version 5 as at version 4, and the approval and opening float rules apply to a version 5 closure unchanged. Run the bundled migration `TallyPosClosureCountNote1792000000000`, or generate your own, first.
+
+- `countNote` is optional. When present it must be a string that is not blank after trimming and is at most 1000 code points long. Anything else, or a `countNote` at version 1 to 4, is refused `invalid_payload` and nothing is stored.
+- The closure row stores the note cleaned as TallyUI cleans it: control characters other than the line feed and lone surrogates are removed, then the note is trimmed. A note with nothing left is stored as `null`. The note changes no figure, variance or approval.
+- The register read returns it as each closure's `countNote`.
+
 ### Store epoch: GET /tally/v1/info storeEpoch
 
 `storeEpoch` is a UUID shared by all tills for this store. Vendure keeps it under the settings store key `tallyPos.storeEpoch`.
@@ -420,6 +429,7 @@ A till or back office reads one register of the active channel, to show or repri
 
 - The answer is `{ version: 1, register, counters, session, closures }`. `session` is the live session, or `null` when none is open. `closures` is `{ items, totalItems, skip, take }`, newest first, each item with the figures frozen at `register.closure.submit`.
 - A live `session` carries `openVersion`: the register contract version of the `register.session.open` that created it. It is `null` for a session stored before the plugin kept the version, which the store treats as version 1. Each live session in `GET /tally/v1/registers` carries it too. Both are additive at version 1.
+- Each closure item also carries `countNote`: the note a version 5 closure sent, cleaned, or `null`. Like `expected`, `variance` and `tillExpected`, it is left out for a caller without `ApproveTallyPosVariance`, because a cashier's note on the count usually names the shortfall.
 - Each closure item also carries `countedFloatMinor` (its session's opening float), `paidInMinor` and `paidOutMinor`: the `paid_in` and `paid_out` movements in its `movementIds` that its `expected` counted, skipping each one voided by a void in that same list. The three fields are additive at version 1.
 - A live `session` also carries `movements`, every movement of the session oldest first (`id`, `type`, `amountMinor`, `reason`, `voids`, `createdAt`, `createdBy`), and `paidInMinor` and `paidOutMinor` over all of them under the closure item's rule, all additive at version 1.
 - `skip` (default 0) and `take` (default 20, at most 100) page the closures. Any other value answers 400 `invalid_query`.
