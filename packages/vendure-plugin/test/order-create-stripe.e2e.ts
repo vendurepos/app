@@ -1666,4 +1666,42 @@ describe('order.create on Stripe Terminal tenders', () => {
       } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
     });
   }
+
+  // #704 sibling path: the dashboard's cancelPayment on an Error payment reaches the handler's cancelPayment.
+  async function adminCancel(paymentId: Payment['id']) {
+    const { cancelPayment } = await adminClient.query(parse(`mutation Cancel($id: ID!) { cancelPayment(id: $id) {
+      ... on Payment { state } ... on ErrorResult { errorCode message } ... on CancelPaymentError { paymentErrorMessage } } }`),
+    { id: environment.encode(paymentId) });
+    return cancelPayment;
+  }
+
+  it('(e23) refuses an admin cancel of an Error payment whose PaymentIntent another sale holds Authorized', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const a = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      const b = await resend(leg);
+      expect(await adminCancel(id)).toMatchObject({ errorCode: 'CANCEL_PAYMENT_ERROR',
+        paymentErrorMessage: `cancel_refused: PaymentIntent ${pi} is held by order ${b.code} (payment ${b.paymentId}); it was not cancelled` });
+      expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(intents.get(pi)?.status).toBe('requires_capture');
+      expect((await orderOf(a.result)).payments).toMatchObject([{ id, state: 'Error' }]);
+      expect((await orderOf(b.result)).payments).toMatchObject([{ id: b.paymentId, state: 'Authorized' }]);
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e24) lets an admin cancel an Error payment whose PaymentIntent no other order holds', async () => {
+    const leg = card(), pi = leg.reference;
+    try {
+      makeCaptureUncertain();
+      const a = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      expect(await adminCancel(id)).toEqual({ state: 'Cancelled' });
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, `tally-cancel-${pi}-${id}`);
+      expect(intents.get(pi)?.status).toBe('canceled');
+      expect((await orderOf(a.result)).payments).toMatchObject([{ id, state: 'Cancelled' }]);
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
 });

@@ -25,6 +25,8 @@ export type StripeTerminalDeps = {
   lockPaymentIntent: (ctx: RequestContext, paymentIntentId: string) => Promise<void>;
   /** True when a Payment other than Declined/Cancelled/Error already has this transactionId. */
   transactionIdInUse: (ctx: RequestContext, transactionId: string) => Promise<boolean>;
+  /** #704: the live payment (Authorized or Settled) of another order that records this PaymentIntent, if any; read after the PaymentIntent lock. */
+  paymentIntentHeldElsewhere: (ctx: RequestContext, paymentIntentId: string, orderId: ID) => Promise<{ paymentId: ID; orderId: ID; orderCode: string } | undefined>;
   /** The payment's Refund rows as the database holds them now; read after the PaymentIntent lock (#604). */
   recordedRefunds: (ctx: RequestContext, payment: Payment) => Promise<Array<Pick<Refund, 'transactionId' | 'state' | 'metadata'>>>;
   /** Moves the payment's Pending refunds on by Stripe's list, under the PaymentIntent lock (ADR 0010 decision 2). */
@@ -64,6 +66,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
   const clientFor = deps?.clientFor ?? (key => new StripeTerminalClient(key));
   const lockPaymentIntent = deps?.lockPaymentIntent ?? ((ctx, id) => lockStripePaymentIntent(connection, ctx, id));
   const transactionIdInUse = deps?.transactionIdInUse ?? ((ctx, id) => stripePaymentIntentRecorded(connection, ctx, id));
+  const paymentIntentHeldElsewhere = deps?.paymentIntentHeldElsewhere ?? ((ctx, id, orderId) => stripePaymentIntentHeldElsewhere(connection, ctx, id, orderId));
   const recordedRefunds = deps?.recordedRefunds ?? (async (ctx, payment) =>
     connection.getRepository(ctx, Refund).find({ where: { paymentId: payment.id } }));
   const convergePendingRefunds = deps?.convergePendingRefunds ?? (async (ctx, order, payment, list, secretKey) => {
@@ -166,6 +169,16 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       const id = payment.transactionId;
       let pi: StripePaymentIntent | undefined;
       let refusal: string | undefined;
+      // #704: the PaymentIntent lock, then never cancel a hold another order's live payment records.
+      const refused = (message: string) => ({ success: false as const, state: payment.state as Exclude<typeof payment.state, 'Cancelled'>, errorMessage: 'cancel_refused: ' + message });
+      try {
+        await lockPaymentIntent(ctx, id);
+      } catch (error) {
+        if (error instanceof StripeConfigurationError) return refused(error.message);
+        throw error;
+      }
+      const hit = await paymentIntentHeldElsewhere(ctx, id, order.id);
+      if (hit) return refused(`PaymentIntent ${id} is held by order ${hit.orderCode} (payment ${hit.paymentId}); it was not cancelled`);
       try {
         pi = await client.cancelPaymentIntent(id, `tally-cancel-${id}-${payment.id}`);
       } catch (error) {
