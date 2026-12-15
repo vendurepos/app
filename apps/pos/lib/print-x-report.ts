@@ -1,4 +1,4 @@
-import { recordRegisterFact, type Actor, type RegisterSessionCollection, type useRegisterSession } from '@tallyui/pos';
+import { recordRegisterFact, type Actor, type useRegisterSession } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { printLines } from './print-lines';
 import { failedRefundsAtPrint } from './remote-x-report';
@@ -13,15 +13,14 @@ let inFlight: { sessionId: string; run: Promise<void> } | null = null;
  * records nothing, and the panel shows its "Printing failed" line. Without an open session it does nothing.
  * A second call while a print of the same session is running joins it.
  */
-export function printXReport(register: ReturnType<typeof useRegisterSession>, { store, storeSession, currency, timezone, locale, actor, deviceId, sessions, t }: {
-  store: string; storeSession: Session; currency: string; timezone: string; locale: string; actor: Actor; deviceId: string; sessions: RegisterSessionCollection | null; t: AppT;
+export function printXReport(register: ReturnType<typeof useRegisterSession>, { store, storeSession, currency, timezone, locale, actor, t }: {
+  store: string; storeSession: Session; currency: string; timezone: string; locale: string; actor: Actor; t: AppT;
 }): Promise<void> {
   const { session } = register;
   if (session?.status !== 'open') return Promise.resolve();
   if (inFlight?.sessionId === session.id) return inFlight.run;
   const run = (async () => {
-    const failedRefunds = await failedRefundsAtPrint(storeSession, session.register_id, session.id, deviceId,
-      async (id) => sessions === null || (await sessions.findOne(id).exec()) !== null);
+    const failedRefunds = await failedRefundsAtPrint(storeSession, session.register_id, session.id, session.server_session_id);
     const lines = xReportLines({
       session, expected: register.expected, movements: register.movements, salesCount: register.salesCount, blind: register.blind,
       ...(failedRefunds === 'unchecked' ? {} : { failedRefunds }),

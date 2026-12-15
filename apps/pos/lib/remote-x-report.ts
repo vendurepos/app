@@ -20,11 +20,11 @@ export type RemoteXReport = { lines: string[]; sessionId: string } | { notice: s
 
 /** Reads the live session's failed card refunds for the X print; never throws and gives up after FAILED_REFUNDS_READ_TIMEOUT_MS.
  * Returns 'unchecked' when the list can't be read or the store's live session isn't this till's.
- * If the ids differ (e.g. a resume, ADR-078), the live session must be open on this device and must not be one
- * this till holds locally (its previous session while that closure waits to be sent).
+ * If the ids differ, the live session must be the store session this session was resumed as (its `server_session_id`, ADR-078);
+ * anything else is 'unchecked' (#639).
  */
-export async function failedRefundsAtPrint(session: Session, registerId: string, sessionId: string, deviceId: string,
-  heldLocally: (id: string) => Promise<boolean>): Promise<FailedRefund[] | 'unchecked'> {
+export async function failedRefundsAtPrint(session: Session, registerId: string, sessionId: string,
+  storeSessionId: string | null | undefined): Promise<FailedRefund[] | 'unchecked'> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FAILED_REFUNDS_READ_TIMEOUT_MS);
   try {
@@ -34,8 +34,7 @@ export async function failedRefundsAtPrint(session: Session, registerId: string,
     if (!response.ok) return 'unchecked';
     const { session: live }: { session: LiveSessionRead | null } = await response.json();
     if (!live) return 'unchecked';
-    if (live.id !== sessionId && (typeof live.deviceId !== 'string' || live.deviceId !== deviceId ||
-      live.status !== 'open' || await heldLocally(live.id))) return 'unchecked';
+    if (!(live.id === sessionId || (typeof storeSessionId === 'string' && storeSessionId.length > 0 && live.id === storeSessionId))) return 'unchecked';
     return Array.isArray(live.failedRefunds) ? live.failedRefunds : [];
   } catch {
     return 'unchecked';
