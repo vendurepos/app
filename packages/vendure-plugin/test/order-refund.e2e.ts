@@ -662,10 +662,10 @@ describe('order.refund v1', () => {
     expect(refunded).toBe(paid);
   });
 
-  it('/info advertises order.refund 1 and 2', async () => {
+  it('/info advertises order.refund 1, 2 and 3', async () => {
     const response = await fetch(`${base}/tally/v1/info`, { headers: headers(refunder) });
     expect(response.status).toBe(200);
-    expect((await response.json()).contracts['order.refund']).toEqual([1, 2]);
+    expect((await response.json()).contracts['order.refund']).toEqual([1, 2, 3]);
   });
 
   describe('refunds in register figures', () => {
