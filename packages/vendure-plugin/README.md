@@ -460,7 +460,7 @@ A till or back office reads one register of the active channel, to show or repri
 
 A card processor can accept a refund and pay it out later (ADR 0010). The plugin adds a refund process to `paymentOptions.refundProcess` that allows Pending → Pending, so such a refund stays `Pending` until it is known. If you set your own list, keep `defaultRefundProcess` in it. The process also re-reads each refund row under a lock on every transition, under any payment handler. A transition whose stored state has moved on, such as a second admin settling a refund already settled, is refused: `Refund <id> is Settled now, not Pending; reload the order before changing it`.
 
-Stripe Terminal refunds are the only ones the plugin itself leaves `Pending`, and that handler is not registered yet. For them:
+Stripe Terminal refunds (handler `tally-stripe-terminal`, registered since 0.11.0) are the only ones the plugin itself leaves `Pending`. For them:
 
 - The Admin mutation `tallyReconcilePendingRefunds(orderId: ID!)` (`UpdateOrder`) reads the order's `Pending` refunds at Stripe and settles or fails them. It answers one row per refund with `id`, `state`, `needsAttention` (still `Pending` after 45 days) and `checked` (false when Stripe could not be read, or its refund list lacks the refund or shows a status the plugin does not handle).
 - An Admin read of a `Pending` refund's `state` does the same for its order first, once per order per request.
