@@ -4,7 +4,7 @@
 
 **Card payments through Stripe Terminal, and money on stores whose precision is not their currency's.**
 - The plugin now registers its Stripe Terminal payment handler. A till can take a card on a reader through the plugin and refund it.
-- On a store whose money precision differs from its currency's ISO digits, `order.create` now checks its figures at the store's precision, and register contract 6 carries money in store units. Such a store needs TallyUI 6.33.0 or later on every till.
+- On a store whose money precision differs from its currency's ISO digits, `order.create` now checks its figures at the store's precision, and register contract 6 carries money in store units. Such a store needs TallyUI 6.33.0 or later on every till, and it cannot sell from the VendurePOS till yet (see Known gaps).
 - The release also adds:
   - cashier checks and attribution on device-key tills;
   - the till's product edit;
@@ -29,7 +29,7 @@
 - **Fulfilment process:** the plugin appends its own fulfilment process to `shippingOptions.process`, after Vendure's `defaultFulfillmentProcess` when you set none (#720). If you set your own list, keep `defaultFulfillmentProcess` in it.
 - **Settings store:** the plugin adds the read-only global field for `storeEpoch` to `settingsStoreFields`. No migration.
 - **Stores whose precision differs from their currency's ISO digits** (for example yen on Vendure's default precision 2):
-  - update every till to TallyUI 6.33.0 or later first;
+  - update every till to TallyUI 6.33.0 or later first. That alone does not make such a store work: see Known gaps for the VendurePOS till and for refunds;
   - a till older than that is refused on `order.create` and, on an advertising channel, on register commands;
   - stores at precision 2 with a two-decimal currency are unchanged.
 
@@ -85,6 +85,11 @@
 
 ### Known gaps
 
+These two apply to stores whose money precision differs from their currency's ISO digits, for example yen on Vendure's default precision 2.
+- **The VendurePOS till cannot sell there yet.** The till app refuses to sign in to such a store until its remaining money conversions ship (vendurepos/app#1004). The plugin accepts these stores, but our own till does not use them yet.
+- **Refunds can be refused.** TallyUI up to and including 6.34.0 works out a till refund's total wrongly on such a store when the sale has a till discount or a rounding line (TallyUI #2431). The till refuses the refund, or the plugin refuses it as `amount_mismatch`. Nothing is refunded.
+
+The other gaps:
 - **Store precision is checked against the channel's default currency only.** On a store whose precision differs from its currency's ISO digits, a sale in a second channel currency with different digits is checked against the default currency's digits (vendurepos/app#1003).
 - **Attempt tables are never pruned.** Register approvals and cashier checks keep every attempt. The approval window is not yet time-zone proof (vendurepos/app#974).
 - **Test gaps** after the money cutover: an off-grid bridge bound and cash rounding e2e (vendurepos/app#1001), and the register's replay-before-strict order (vendurepos/app#987).

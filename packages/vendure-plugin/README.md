@@ -428,6 +428,10 @@ Register contract 6 has version 5's exact fields. Every money figure is in the s
 
 On an advertising channel with finer precision, new commands below version 6 are refused with `unsupported_version` and `{ register: 6 }`: update the till to TallyUI 6.33.0 or later. A non-advertising channel refuses version 6 with `unsupported_version` and `{ register: 5 }`. Neither refusal is stored; previously recorded commands still replay.
 
+TallyUI 6.33.0 is not enough on its own to make such a store work. Two gaps remain:
+- **No VendurePOS till yet.** The VendurePOS till app refuses to sign in to a store whose precision differs from its currency's digits until its remaining money conversions ship (vendurepos/app#1004).
+- **Some refunds are refused.** TallyUI up to and including 6.34.0 works out a till refund's total wrongly there when the sale has a till discount or a rounding line (TallyUI #2431). The till refuses the refund, or the plugin refuses it as `amount_mismatch`. Nothing is refunded.
+
 At server startup, each finer-precision channel with legacy sessions gets one error line naming its code, currency, precision and counts of register sessions, closures and POS orders. It keeps register contract 1–5 without `moneyUnits` until that data is migrated. The plugin rewrites nothing.
 
 `POST /tally/v1/terminal/collect` `amountMinor` is always hundredths (Stripe minor = ISO minor = Vendure raw): the plugin refuses card collection on any store whose precision is not 2 or whose currency is not two-decimal, so the till sends it unconverted.
