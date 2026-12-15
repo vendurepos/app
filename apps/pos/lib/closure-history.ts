@@ -52,9 +52,11 @@ export function mergeClosures(local: readonly Closure[], remote: readonly Closur
   return [...local, ...remote.filter((row) => !held.has(row.id))];
 }
 
-/** Every listed register's closures (one page of 100 each: the 92-day window at one a day), each register's label and its live session's float. */
-export async function fetchChannelClosures(session: Session, storeKey: string, t: AppT): Promise<{
-  closures: Closure[]; names: Record<string, string>; registers: ListedRegister[]; floats: Record<string, number>; printable: string[];
+export const closureRegisterNames = (registers: readonly Pick<ListedRegister, 'id' | 'lastDeviceName'>[], t: AppT): Record<string, string> =>
+  Object.fromEntries(registers.map(register => [register.id, registerLabel(register, t)]));
+/** Every listed register's closures (one page of 100 each: the 92-day window at one a day) and its live session's float. */
+export async function fetchChannelClosures(session: Session, storeKey: string): Promise<{
+  closures: Closure[]; registers: ListedRegister[]; floats: Record<string, number>; printable: string[];
 }> {
   const listed = await fetchRegisters(session);
   const pages = await Promise.all(listed.map(async ({ id }) => {
@@ -66,7 +68,7 @@ export async function fetchChannelClosures(session: Session, storeKey: string, t
     const printable = body.session?.status === 'open' && Array.isArray(body.session.movements);
     return { id, float: typeof float === 'number' ? float : undefined, printable, closures: body.closures.items.map((read) => closureFromRead(read, storeKey)) };
   }));
-  return { closures: pages.flatMap((page) => page.closures), names: Object.fromEntries(listed.map((register) => [register.id, registerLabel(register, t)])),
+  return { closures: pages.flatMap((page) => page.closures),
     registers: listed, floats: Object.fromEntries(pages.flatMap(({ id, float }) => float === undefined ? [] : [[id, float]])),
     printable: pages.flatMap(({ id, printable }) => printable ? [id] : []) };
 }

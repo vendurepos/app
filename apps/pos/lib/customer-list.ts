@@ -3,6 +3,7 @@ import { ConnectorUnauthorizedError, type SyncContext } from '@tallyui/core';
 import type { AppT } from './app-strings';
 import type { OrderHistoryNotice } from './order-history';
 import { sessionContext, type Session } from './session';
+import { useStableT } from './use-stable-t';
 
 // v2's table shows 20–25 rows before "load more"; the same page as the Orders table.
 export const CUSTOMER_PAGE_SIZE = 25;
@@ -131,6 +132,7 @@ export async function loadCustomerPage(session: Session, search: string, skip: n
 export function useCustomerList(session: Session, open: boolean, search: string, t: AppT, sort = DEFAULT_CUSTOMER_SORT): {
   customers: CustomerRow[]; totalItems: number; notice: OrderHistoryNotice | null; loading: boolean; loadMore(): void; reload(): void;
 } {
+  const stableT = useStableT(t);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [totalItems, setTotalItems] = useState(0);
   const [notice, setNotice] = useState<OrderHistoryNotice | null>(null);
@@ -141,7 +143,7 @@ export function useCustomerList(session: Session, open: boolean, search: string,
     counter.current += 1;
     const id = counter.current;
     setLoading(true);
-    void loadCustomerPage(session, search, skip, t, sort).then(result => {
+    void loadCustomerPage(session, search, skip, stableT, sort).then(result => {
       if (id !== counter.current) return;
       if ('customers' in result) {
         setCustomers(rows => skip === 0 ? result.customers : [...rows, ...result.customers.filter(customer => !rows.some(row => row.id === customer.id))]);
@@ -150,7 +152,7 @@ export function useCustomerList(session: Session, open: boolean, search: string,
       } else setNotice(result.notice);
       setLoading(false);
     });
-  }, [session, search, t, sort]);
+  }, [session, search, stableT, sort]);
   useEffect(() => {
     // Only a search-only change waits; opening and reloads run immediately.
     const inputs = [open, session, attempt, sort, search];

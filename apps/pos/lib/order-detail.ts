@@ -10,6 +10,7 @@ import { paymentTenderName, storeDayOf } from './order-list';
 import { registerLabel, type ListedRegister } from './register-choice';
 import { sessionContext, type Session } from './session';
 import { fetchTillDiscounts, TALLY_DISCOUNT_SKU, type TillOrder } from './till-refund';
+import { useStableT } from './use-stable-t';
 
 /** The order sheet's customer line: the customer's name, or the guest label without one or for the plugin's walk-in. */
 export function orderCustomerName(order: Pick<VendureOrder, 'customer'>, t: AppT): string {
@@ -123,6 +124,7 @@ export function orderDetailNotice(error: unknown, t: AppT): OrderHistoryNotice {
 export function useOrderDetail(session: Session, orderId: string | null, t: AppT): {
   order: TillOrder | null; notice: OrderHistoryNotice | null; loading: boolean; reload(): void;
 } {
+  const stableT = useStableT(t);
   const [order, setOrder] = useState<TillOrder | null>(null);
   const [notice, setNotice] = useState<OrderHistoryNotice | null>(null);
   const [loading, setLoading] = useState(false);
@@ -134,6 +136,7 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
   }, [session, orderId]);
   useEffect(() => {
     if (orderId === null) return;
+    const t = stableT;
     let cancelled = false;
     setLoading(true);
     const context = sessionContext(session);
@@ -151,6 +154,6 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [session, orderId, attempt, t]);
+  }, [session, orderId, attempt, stableT]);
   return { order, notice, loading, reload: () => setAttempt(value => value + 1) };
 }
