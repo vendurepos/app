@@ -145,7 +145,19 @@ it('builds wires only for fresh refunds and displays the total in ISO units', ()
   expect(sheet).toContain('refundWire(sessionContext(session), envelope, units)');
   expect(sheet).toContain('send(() => resend, false)');
   expect(sheet).toContain('refundTotalMinor(order, quantities, units.precision)');
+  expect(sheet).toContain('refundOrderMatches(order)');
+  expect(sheet).toContain('testID="refund-reload"');
   expect(sheet).not.toContain('orderTransport(');
+});
+
+it('holds catalogue sync and the money panels only for a store-money refusal', () => {
+  const till = readFileSync(resolve(__dirname, '../app/index.tsx'), 'utf8');
+  expect(till).toContain('useCatalogue(session, moneyHeld)');
+  expect(till).toContain("useEffect(() => setMoneyHeld(saleSettings.status === 'store_money'), [saleSettings.status])");
+  expect(till).toContain('testID="panel-store-money"');
+  expect(till).toContain('healthOpen ? panelStoreMoney ?? <StoreHealthPanel');
+  const catalogue = readFileSync(resolve(__dirname, 'use-catalogue.ts'), 'utf8');
+  expect(catalogue).toMatch(/}, \[session, connector, generation,[^\]]*\bhold\b[^\]]*\]\)/);
 });
 
 it('uses the store converters in both outboxes, the capabilities refresh and the sale settings read', () => {
@@ -156,7 +168,7 @@ it('uses the store converters in both outboxes, the capabilities refresh and the
   expect(till).toContain('holdClosuresForOrders(storeRegisterTransport(() => sessionRef.current, () => storeMoney.current, () => capabilities.current)');
   expect(till).toContain('moneyPrecision={sessionMoneyPrecision(session)}');
   expect(readFileSync(resolve(__dirname, 'catalogue.ts'), 'utf8')).toContain('moneyPrecision: sessionMoneyPrecision(session)');
-  expect(till).toContain('storeCapabilities(');
+  expect(till).toContain('refreshCapabilities: () => refreshSaleCapabilities(');
   expect(till).not.toContain('orderTransport(');
   expect(readFileSync(resolve(__dirname, 'use-sale-settings.ts'), 'utf8')).toContain('storeCapabilities(');
 });

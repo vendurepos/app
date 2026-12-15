@@ -37,6 +37,14 @@ export async function fetchTillDiscounts(context: SyncContext, orderId: string):
 
 export type RefundMoney = { lines: Readonly<Record<string, number>>; surcharges: readonly number[]; discounts: readonly number[] };
 
+function discountSurchargeIndex(order: TillOrder, discount: RefundDiscount): number {
+  return order.surcharges.findIndex(item => item.sku === TALLY_DISCOUNT_SKU && item.priceWithTax === discount.priceWithTax);
+}
+
+export function refundOrderMatches(order: TillOrder): boolean {
+  return (order.tallyDiscounts ?? []).every(discount => discountSurchargeIndex(order, discount) >= 0);
+}
+
 /** The refund's figures in ISO minor units, read through the connector's mapping, never converted here. */
 export function refundMoney(order: TillOrder, precision: number): RefundMoney {
   // pricesIncludeTax only labels the result.
@@ -44,7 +52,7 @@ export function refundMoney(order: TillOrder, precision: number): RefundMoney {
   const lines = Object.fromEntries(store.lines.map(line => [line.id, line.totalMinor + line.taxMinor]));
   const surcharges = store.fees.map(fee => fee.totalMinor + fee.taxMinor);
   const discounts = (order.tallyDiscounts ?? []).map(discount => {
-    const index = order.surcharges.findIndex(item => item.sku === TALLY_DISCOUNT_SKU && item.priceWithTax === discount.priceWithTax);
+    const index = discountSurchargeIndex(order, discount);
     if (index < 0) throw new Error(`Discount ${discount.id} is not on the order`);
     return surcharges[index];
   });

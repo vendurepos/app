@@ -112,3 +112,40 @@ test('a restored pre-A1a session gains the store precision when the cart is read
   await expect(page.getByTestId('cart')).toBeVisible();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('vendurepos.session')!).moneyPrecision)).toBe(2);
 });
+
+test('a till signed in to EUR stops its money reads when the store switches to JPY mid-session', async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  await expect(page.getByTestId('cart')).toBeVisible();
+  let pulls = 0;
+  let counting = false;
+  page.on('request', (sent) => {
+    if (counting && sent.method() === 'POST' && sent.url().endsWith('/admin-api') &&
+        /GetVariants|GetProductsMark/.test(sent.postData() ?? '')) pulls++;
+  });
+  await page.getByTestId('orders-open').click();
+  await expect(page.getByTestId('orders-panel')).toBeVisible();
+  try {
+    await setCurrency('JPY');
+    commands = 0;
+    await expect(page.getByTestId('panel-store-money')).toContainText('decimal places', { timeout: 45_000 });
+    await expect(page.getByTestId('orders-panel')).toHaveCount(0);
+    await expect(page.getByTestId('sale-settings-store-money')).toContainText('decimal places');
+    for (const panel of ['orders-open', 'customers-open', 'reports-open']) {
+      await expect(page.getByTestId(panel)).toHaveCount(0);
+    }
+    counting = true;
+    await page.getByTestId('sync-now').click();
+    await page.getByTestId('products-open').click();
+    await expect(page.getByTestId('panel-store-money')).toBeVisible();
+    await page.getByTestId('store-health-open').click();
+    await expect(page.getByTestId('panel-store-money')).toBeVisible();
+    await expect(page.getByTestId('store-health-panel')).toHaveCount(0);
+    await page.waitForTimeout(5000);
+    expect(pulls).toBe(0);
+    expect(commands).toBe(0);
+  } finally {
+    await setCurrency(original.defaultCurrencyCode);
+  }
+});
