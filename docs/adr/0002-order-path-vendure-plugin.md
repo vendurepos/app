@@ -133,7 +133,10 @@ check; `a71d29c` is a type fix in `fiscal-figures.ts`. A re-vendor from
 medusapos@8667f71 would drop them, so each file's header names these
 commits. Both files leave this state through core: `payload-shape.ts` when
 TallyUI/tallyui#275 lands, `fiscal-figures.ts` with core's own copy, which
-adds refusals (tidy pass B8, 2026-10-14). Money cutover P2 (2026-12-15) copied core 6.33.0's store-precision rule into `fiscal-figures.ts` verbatim (lines 10-21, 115-118, 136-137); the rest of core's copy still awaits its own re-vendor.
+adds refusals (tidy pass B8, 2026-10-14). Money cutover P2 (2026-12-15)
+copied core 6.33.0's store-precision rule into `fiscal-figures.ts`
+verbatim (lines 10-21, 115-118, 136-137); the rest of core's copy still
+awaits its own re-vendor.
 
 `vendored/versions.ts` was deleted on 2026-10-14 (tidy pass B8): it was unread since
 vendurepos/app#53. `/info` and the gate read the plugin's own `ORDER_CREATE_VERSIONS`
