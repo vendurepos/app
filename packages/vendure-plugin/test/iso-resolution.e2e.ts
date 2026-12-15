@@ -1,10 +1,19 @@
 import { DefaultMoneyStrategy } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { isoResolutionFactor } from '../src/service/bridge-bound';
+import { ORDER_CREATE_VERSIONS } from '../src/service/constants';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 class ThreeDecimalMoneyStrategy extends DefaultMoneyStrategy { readonly precision = 3; }
+const newestVersion = Math.max(...ORDER_CREATE_VERSIONS) as ReturnType<typeof orderCommand>['version'];
+
+it('isoResolutionFactor', () => {
+  for (const [precision, currency, expected] of [
+    [2, 'EUR', 1], [3, 'EUR', 10], [2, 'JPY', 100], [2, 'KWD', 1], [0, 'EUR', 1], [4, 'JPY', 10000],
+  ] as const) expect(isoResolutionFactor(precision, currency)).toBe(expected);
+});
 
 function scaleMinorAmounts(value: unknown, factor: number) {
   if (value === null || typeof value !== 'object') return;
@@ -24,10 +33,8 @@ describe.each([
   const { init, server, variantIds, adminClient, run } = createPluginTestEnvironment(precision === 3
     ? { entityOptions: { moneyStrategy: new ThreeDecimalMoneyStrategy() } } : undefined);
 
-  beforeAll(async () => { await init(); });
-  afterAll(() => server.destroy());
-
-  it('applies the ISO-resolution sale at the scaled till price without warnings', async () => {
+  beforeAll(async () => {
+    await init();
     const mug = variantIds.mug[0];
     if (currency === 'JPY') {
       const { activeChannel } = await adminClient.query(parse('query { activeChannel { id } }'));
@@ -40,8 +47,12 @@ describe.each([
     await adminClient.query(parse(`mutation($input: [UpdateProductVariantInput!]!) {
       updateProductVariants(input: $input) { id }
     }`), { input: [{ id: mug, ...price }] });
+  });
+  afterAll(() => server.destroy());
 
-    const command = orderCommand([{ variantId: mug, quantity: 1, unitPriceMinor: isoPrice }]);
+  it.each([3, newestVersion] as const)('v%i applies the ISO-resolution sale at the scaled till price without warnings', async version => {
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: isoPrice }]);
+    command.version = version;
     if (currency === 'JPY') {
       command.payload.currency = 'JPY';
       command.payload.display!.currency = 'JPY';
@@ -60,4 +71,46 @@ describe.each([
     expect(order.totalWithTax, message).toBe(command.payload.totalMinor);
     expect(order.lines, message).toEqual([{ unitPrice: isoPrice * factor }]);
   });
+
+  function shiftedSale(rawOffset: number) {
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]);
+    const { payload } = command;
+    payload.taxMinor += rawOffset;
+    payload.totalMinor += rawOffset;
+    payload.display!.taxMinor += rawOffset;
+    payload.display!.totalMinor += rawOffset;
+    payload.taxByRate![0].taxMinor += rawOffset;
+    payload.taxByRate![0].grossMinor += rawOffset;
+    payload.payments[0].amountMinor += rawOffset;
+    return command;
+  }
+
+  if (precision === 2 && currency === 'EUR') {
+    it("p2 stores keep today's allowances", async () => {
+      expect(await run(shiftedSale(3))).toMatchObject({
+        status: 'rejected', error: { code: 'total_mismatch', data: { bridgeMinor: 3, boundMinor: 2 } },
+      });
+      expect(await run(shiftedSale(1))).toMatchObject({
+        status: 'applied', warnings: [{ code: 'total_mismatch', bridgeMinor: 1 }],
+      });
+    });
+  }
+
+  if (rawPrice === 15421) {
+    it('p3 refuses a bridge beyond the scaled bound', async () => {
+      expect(await run(shiftedSale(21))).toMatchObject({
+        status: 'rejected', error: { code: 'total_mismatch', data: { bridgeMinor: 21, boundMinor: 20 } },
+      });
+    });
+
+    it('p3 figures beyond the scaled slack still warn', async () => {
+      const command = shiftedSale(11);
+      command.version = newestVersion;
+      const result = await run(command);
+      expect(result.status).toBe('applied');
+      expect(result.warnings).toContainEqual({
+        code: 'figures_mismatch', fields: [{ field: 'taxMinor', tillMinor: 211, serverMinor: 200 }],
+      });
+    });
+  }
 });

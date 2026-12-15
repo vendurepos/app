@@ -1,6 +1,12 @@
 import type { Order } from '@vendure/core';
 import type { OrderCreatePayload } from '../vendored/commands';
+import { currencyDecimals } from '../vendored/money';
 import { roundHalfAwayFromZero } from './rounding';
+
+/** #911 (desk ruling 2026-12-15): raw units per ISO minor unit, floored at one for rounding allowances. */
+export function isoResolutionFactor(precision: number, currency: string): number {
+  return 10 ** Math.max(0, precision - currencyDecimals(currency));
+}
 
 /** The smallest bound, in minor units, whatever the line count. */
 export const BRIDGE_FLOOR_MINOR = 2;
