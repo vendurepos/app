@@ -3,6 +3,7 @@
 // is an unstored invalid_payload in step 4 (after the replay read, so a stored answer wins), since a money field
 // accepted and ignored (v1 `discountMinor`) would charge the full price for a sale the till discounted. The contract
 // declares no free-form map inside order.create.
+import { COUNT_NOTE_MAX_CODE_POINTS } from '../vendored/count-note';
 import { MAX_SHIPPING_LINES, type TaxExemptSupport } from './constants';
 
 type Fields = Record<string, number>;
@@ -125,7 +126,7 @@ const REGISTER_PAYLOADS: Record<string, Fields> = {
   'register.movement.void': since(1, 'movementId sessionId voids createdAt createdBy'),
   'register.closure.submit': { ...since(1, 'closureId sessionId registerId number businessDay openedAt closedAt closedBy approvedBy tillExpected '
     + 'counted periodSalesTotalMinor periodRefundsTotalMinor perpetualSalesTotalMinor perpetualRefundsTotalMinor unsyncedCount '
-    + 'unsyncedTotalMinor softwareVersion orderIds movementIds'), ...since(3, 'approval'), ...since(4, 'openingFloat') },
+    + 'unsyncedTotalMinor softwareVersion orderIds movementIds'), ...since(3, 'approval'), ...since(4, 'openingFloat'), ...since(5, 'countNote') },
 };
 const METHOD_KINDS = since(1, 'cash external');
 const OPENING_FLOAT = since(4, 'countedMinor expectedMinor varianceMinor');
@@ -167,6 +168,11 @@ export function registerStrictErrors(command: Record<string, unknown>, type: str
       if (errors.length < 10 && varianceMinor !== undefined && !Number.isSafeInteger(varianceMinor))
         errors.push('openingFloat.varianceMinor: expected a safe integer');
     }
+  }
+  const countNote: unknown = payload.countNote;
+  if (type === 'register.closure.submit' && version >= 5 && countNote !== undefined && errors.length < 10 &&
+      (typeof countNote !== 'string' || !countNote.trim().length || Array.from(countNote).length > COUNT_NOTE_MAX_CODE_POINTS)) {
+    errors.push(`countNote: expected a non-blank string of at most ${COUNT_NOTE_MAX_CODE_POINTS} code points`);
   }
   return errors;
 }

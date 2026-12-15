@@ -12,6 +12,7 @@ import type {
   CommandResult, OrderRefundEnvelope, RegisterClosureSubmitPayload, RegisterCommandEnvelope, RegisterCommandResult, RegisterCommandType,
   RegisterMovementRecordPayload, RegisterMovementVoidPayload, RegisterSessionOpenPayload, RegisterSessionSupersededData, RegisterSessionTransitionPayload,
 } from '../vendored/commands';
+import { countNoteOf } from '../vendored/count-note';
 import { deriveSessionFigures, deriveVariance } from '../vendored/register-figures';
 import type { RegisterConflictCode } from '../vendored/register-outcome';
 import { registerPayloadErrors } from '../vendored/register-payload-shape';
@@ -53,6 +54,7 @@ export type RegisterApprovalOptions = { registerApproval?: { thresholdMinor: num
 // Register v3 (ADR-082): the closure's opaque proof and the two refusals, which the vendored copies predate.
 type ClosureSubmitPayload = RegisterClosureSubmitPayload & {
   approval?: string; openingFloat?: { countedMinor: number; expectedMinor?: number; varianceMinor?: number };
+  countNote?: string;
 };
 type ConflictCode = RegisterConflictCode | 'register_approval_required' | 'register_approval_invalid';
 const sameFigures = (a: Record<string, number>, b: Record<string, number>) =>
@@ -63,6 +65,7 @@ const closureRead = (row: TallyRegisterClosure, session: TallyRegisterSession, m
   closureId: row.id, sessionId: row.sessionId, registerId: row.registerId, number: row.number, businessDay: row.businessDay,
   openedAt: row.openedAt, closedAt: row.closedAt, closedBy: row.closedBy, approvedBy: row.approvedBy,
   tillExpected: row.tillExpected, counted: row.counted, expected: row.expected, variance: row.variance,
+  countNote: row.countNote,
   periodSalesTotalMinor: row.periodSalesTotalMinor, periodRefundsTotalMinor: row.periodRefundsTotalMinor,
   perpetualSalesTotalMinor: row.perpetualSalesTotalMinor, perpetualRefundsTotalMinor: row.perpetualRefundsTotalMinor,
   unsyncedCount: row.unsyncedCount, unsyncedTotalMinor: row.unsyncedTotalMinor, softwareVersion: row.softwareVersion,
@@ -76,8 +79,8 @@ export type RegisterEnvelope = RegisterCommandEnvelope<Record<string, unknown>>;
 type Status = 'open' | 'counting' | 'closed' | 'superseded';
 
 /**
- * TallyUI's five register commands at contract versions 1 to 4 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
- * manager approval, and ADR 0011 the closure's opening float), each in its own transaction, in
+ * TallyUI's five register commands at contract versions 1 to 5 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
+ * manager approval, ADR 0011 the closure's opening float, and #983 the closure's count note), each in its own transaction, in
  * order.create's step order: shape, replay read, strict fields and client time, claim, the register's lock, the
  * state checks, the writes and the stored result.
  */
@@ -372,6 +375,7 @@ export class RegisterService {
         openingFloatCountedMinor: p.openingFloat?.countedMinor ?? null,
         openingFloatExpectedMinor: p.openingFloat?.expectedMinor ?? null,
         openingFloatVarianceMinor: p.openingFloat?.varianceMinor ?? null,
+        countNote: countNoteOf(p.countNote) ?? null,
         softwareVersion: p.softwareVersion, orderIds: p.orderIds, movementIds: p.movementIds, expected, variance, commandId,
       });
       if (approval) await repo(TallyRegisterApproval).update(approval.id, { usedAt: new Date(), usedByCommandId: commandId, closureId: p.closureId });

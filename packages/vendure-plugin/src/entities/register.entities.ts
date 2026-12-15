@@ -251,6 +251,10 @@ export class TallyRegisterClosure {
   @Column({ ...minor, nullable: true })
   openingFloatVarianceMinor: number | null;
 
+  // Register v5's count note (#983), as countNoteOf cleans it; null when the closure carried none or nothing was left.
+  @Column({ type: 'text', nullable: true })
+  countNote: string | null;
+
   @Column('simple-json')
   orderIds: string[];
 
