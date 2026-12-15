@@ -1,5 +1,5 @@
 import { formatMoney, minorUnitDigits } from '@tallyui/core';
-import { buildClosureDocument, type Closure } from '@tallyui/pos';
+import { buildClosureDocument, closureFigures, type Closure } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { tenderLabel } from './tender-label';
 
@@ -36,6 +36,7 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
     store: { name: store }, currency, timezone, locale, printedAt, exponent, formatMoney: closureMoney(currency), i18n: closureWords(t),
   });
   const { breakdowns } = z;
+  const note = closureFigures(closure).varianceNote;
   return [
     t('vendurepos.z_report.title', { number: closure.number }),
     store,
@@ -65,6 +66,7 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
         ]),
       ];
     }),
+    ...(typeof note === 'string' && note.trim() !== '' ? [t('vendurepos.z_report.count_note', { note: note.trim() })] : []),
     ...frozenLine(closure.perpetual_sales_total_minor, t('vendurepos.z_report.perpetual_sales', { amount: String(z.perpetual_sales_total_display) })),
     ...frozenLine(closure.perpetual_refunds_total_minor, t('vendurepos.z_report.perpetual_refunds', { amount: String(z.perpetual_refunds_total_display) })),
     ...(typeof breakdowns.approved_by_name === 'string' && breakdowns.approved_by_name !== ''

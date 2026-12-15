@@ -169,6 +169,16 @@ it("maps a read's float into the opening float breakdown; an older read keeps no
   expect(closureFromRead(read, options.storeKey).breakdowns).toEqual({});
 });
 
+it("keeps another register's count note beside its float and prints it on the Z copy", () => {
+  const noted = closureFromRead({ ...read, countedFloatMinor: 12000, countNote: 'Two coins in the safe' }, options.storeKey);
+  expect(noted.breakdowns).toEqual({ ...floated.breakdowns, variance_note: 'Two coins in the safe' });
+  expect(zCopyLines(noted, context, englishT)).toContain('Count note: Two coins in the safe');
+});
+
+it.each([{}, { countNote: null }, { countNote: '' }, { countNote: '   ' }])('omits the variance_note key for %j', (fields) => {
+  expect(closureFromRead({ ...read, ...fields }, options.storeKey).breakdowns).not.toHaveProperty('variance_note');
+});
+
 it("prints another register's Z copy without the lines its read lacks", () => {
   const context = { store: 'http://127.0.0.1:3200', currency: 'EUR', timezone: 'UTC', locale: 'en', printedAt: '2026-09-30T18:15:00.000Z' };
   const lines = zCopyLines(remote, context, englishT);

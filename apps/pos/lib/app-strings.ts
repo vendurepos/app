@@ -752,6 +752,7 @@ export const APP_EN = {
   'vendurepos.z_report.tender_expected': '{tender} expected {amount}',
   'vendurepos.z_report.tender_counted': '{tender} counted {amount}',
   'vendurepos.z_report.tender_variance': '{tender} variance {amount}',
+  'vendurepos.z_report.count_note': 'Count note: {note}',
   'vendurepos.z_report.perpetual_sales': 'Perpetual sales {amount}',
   'vendurepos.z_report.perpetual_refunds': 'Perpetual refunds {amount}',
   'vendurepos.z_report.approved_by': 'Approved by {name}',

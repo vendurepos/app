@@ -33,12 +33,13 @@ it('dates the Z report in the till language', () => {
 
 it('reads every word of the Z report from the catalogue', () => {
   const keyT = ((key: string) => key) as AppT;
-  expect(zReportLines(closure, context, keyT)).toEqual([
+  const noted = { ...closure, breakdowns: { ...closure.breakdowns, variance_note: 'Till drawer jammed' } };
+  expect(zReportLines(noted, context, keyT)).toEqual([
     'vendurepos.z_report.title', 'http://127.0.0.1:3200', 'vendurepos.z_report.opened', 'vendurepos.z_report.closed',
     'vendurepos.z_report.sales', 'vendurepos.z_report.sales_total', 'vendurepos.z_report.refunds_total', 'vendurepos.z_report.opening_float',
     'vendurepos.z_report.tender_sales', 'vendurepos.z_report.tender_sales', 'vendurepos.z_report.tax_rate', 'vendurepos.z_report.movement',
     'vendurepos.z_report.tender_expected', 'vendurepos.z_report.tender_counted', 'vendurepos.z_report.tender_variance',
-    'vendurepos.z_report.tender_expected', 'vendurepos.z_report.perpetual_sales', 'vendurepos.z_report.perpetual_refunds',
+    'vendurepos.z_report.tender_expected', 'vendurepos.z_report.count_note', 'vendurepos.z_report.perpetual_sales', 'vendurepos.z_report.perpetual_refunds',
   ]);
   const voided = { ...closure, breakdowns: { ...closure.breakdowns,
     movements: [{ ...(closure.breakdowns.movements as Record<string, unknown>[])[0], voided_by: 'movement-2' }], approved_by_name: 'Sam' }, unsynced_count: 2 };
@@ -46,6 +47,22 @@ it('reads every word of the Z report from the catalogue', () => {
   expect(lines).toContain('vendurepos.z_report.movement_voided');
   expect(lines).toContain('vendurepos.z_report.approved_by');
   expect(lines.at(-1)).toBe('vendurepos.z_report.unsynced');
+});
+
+it('prints the trimmed count note once between the last tender and perpetual sales', () => {
+  const noted = { ...closure, breakdowns: { ...closure.breakdowns, variance_note: '  Till drawer jammed  ' } };
+  const lines = zReportLines(noted, context, englishT);
+  const note = 'Count note: Till drawer jammed';
+  expect(lines.filter((line) => line.startsWith('Count note'))).toEqual([note]);
+  const lastTender = lines.indexOf('Card expected €9.52');
+  expect(lines.slice(lastTender, lastTender + 3)).toEqual(['Card expected €9.52', note, 'Perpetual sales €19.04']);
+});
+
+it('omits the count note when absent or blank', () => {
+  const blank = { ...closure, breakdowns: { ...closure.breakdowns, variance_note: '  ' } };
+  for (const row of [closure, blank]) {
+    expect(zReportLines(row, context, englishT).filter((line) => line.startsWith('Count note'))).toEqual([]);
+  }
 });
 
 it('says the still-syncing note in English by count', () => {
