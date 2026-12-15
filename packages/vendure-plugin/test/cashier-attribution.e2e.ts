@@ -4,7 +4,7 @@ import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POS_TILL_PERMISSIONS } from '../src/config/pos-till-role';
 import { TallyCashierCheck } from '../src/entities/cashier-check.entity';
-import type { CommandResult } from '../src/vendored/commands';
+import type { CommandResult, OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
@@ -12,8 +12,11 @@ const password = 'secret-password';
 type Headers = Record<string, string>;
 type Cashier = { username: string; adminId: string };
 type ReadOrder = {
+  id: string; shippingWithTax: number;
+  lines: Array<{ id: string; quantity: number; proratedLinePriceWithTax: number; proratedUnitPriceWithTax: number }>;
   customFields: { tallyCashierRef: string | null; tallyCashierAdministratorId: string | null; tallyCashierCheckId: string | null };
-  totalWithTax: number; payments: Array<{ amount: number }>; history: { items: Array<{ data: { note: string } }> };
+  totalWithTax: number; payments: Array<{ amount: number; refunds: Array<{ id: string; metadata: Record<string, unknown> }> }>;
+  history: { items: Array<{ isPublic: boolean; data: { note: string } }> };
 };
 
 describe('order.create cashier attribution', () => {
@@ -108,8 +111,9 @@ describe('order.create cashier attribution', () => {
   }
   async function readOrder(id: string) {
     const { order } = await adminClient.query<{ order: ReadOrder }>(parse(`query Order($id: ID!) { order(id: $id) {
-      customFields { tallyCashierRef tallyCashierAdministratorId tallyCashierCheckId } totalWithTax payments { amount }
-      history(options: { filter: { type: { eq: "ORDER_NOTE" } } }) { items { data } }
+      id shippingWithTax lines { id quantity proratedLinePriceWithTax proratedUnitPriceWithTax }
+      customFields { tallyCashierRef tallyCashierAdministratorId tallyCashierCheckId } totalWithTax payments { amount refunds { id metadata } }
+      history(options: { filter: { type: { eq: "ORDER_NOTE" } } }) { items { data isPublic } }
     } }`), { id });
     return order;
   }
@@ -239,5 +243,133 @@ describe('order.create cashier attribution', () => {
     const { order: unchecked } = await sell(sale());
     expect(refused.totalWithTax).toBe(unchecked.totalWithTax);
     expect(refused.payments).toEqual(unchecked.payments);
+  });
+
+  function refundFor(order: ReadOrder, overrides: Partial<OrderRefundPayload> & { cashierCheckId?: unknown } = {}, refunded: Record<string, number> = {}) {
+    const createdAt = new Date().toISOString();
+    const payload = {
+      clientRefundId: randomUUID(), orderId: order.id, ...session, cashierRef: cashier.username, createdAt,
+      lines: order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity, restock: true })),
+      shippingMinor: order.shippingWithTax, adjustmentMinor: 0, destination: 'original_method' as const, reason: 'Returned at till',
+      ...overrides,
+    };
+    return { id: randomUUID(), type: 'order.refund', version: 3, createdAt, deviceId: 'refund-till', attempt: 1,
+      payload: { ...payload, totalMinor: overrides.totalMinor ?? payload.lines.reduce((sum, line) => {
+        const item = order.lines.find(item => item.id === line.orderLineId)!;
+        if (item.quantity === 0) return sum;
+        const before = refunded[line.orderLineId] ?? 0;
+        return sum + Math.round((before + line.quantity) * item.proratedLinePriceWithTax / item.quantity)
+          - Math.round(before * item.proratedLinePriceWithTax / item.quantity);
+      }, 0)
+        + payload.shippingMinor + payload.adjustmentMinor } };
+  }
+
+  function expectRefundMetadata(order: ReadOrder, attribution?: { cashierAdministratorId: string; cashierCheckId: string }) {
+    const refunds = order.payments.flatMap(payment => payment.refunds);
+    expect(refunds.length).toBeGreaterThan(0);
+    for (const { metadata } of refunds) {
+      if (attribution) expect(metadata).toMatchObject(attribution);
+      else {
+        expect(metadata).not.toHaveProperty('cashierAdministratorId');
+        expect(metadata).not.toHaveProperty('cashierCheckId');
+      }
+    }
+  }
+
+  async function expectRefusedRefund(cashierCheckId: string, reason: string, cashierRef = cashier.username, headers = keyA) {
+    const { order } = await sell(sale());
+    const command = refundFor(order, { cashierCheckId, cashierRef });
+    const result = await post(command, headers);
+    expect(result.status).toBe('applied');
+    expect(result.warnings).toEqual([{ code: 'cashier_check_refused', cashierCheckId, reason }]);
+    const updated = await readOrder(order.id);
+    expectRefundMetadata(updated);
+    const note = `Cashier check ${cashierCheckId} was refused (${reason}) for refund ${command.payload.clientRefundId}; it is recorded under the till's cashier ${cashierRef} only.`;
+    expect(cashierNotes(updated)).toEqual([note]);
+    expect(updated.history.items.find(item => item.data.note === note)?.isPublic).toBe(false);
+    return { command, result, note };
+  }
+
+  it('R1 attributes every refund to the verified administrator', async () => {
+    const { order } = await sell(sale());
+    const cashierCheckId = await verified();
+    const result = await post(refundFor(order, { cashierCheckId }));
+    expect(result.status).toBe('applied');
+    expect(result).not.toHaveProperty('warnings');
+    const updated = await readOrder(order.id);
+    expectRefundMetadata(updated, { cashierAdministratorId: String(decode(cashier.adminId)), cashierCheckId });
+    expect(cashierNotes(updated)).toEqual([]);
+  });
+
+  it('R4 applies a refund with an unknown check', async () => {
+    await expectRefusedRefund(randomUUID(), 'unknown');
+  });
+
+  it('R7 applies a refund under a different key', async () => {
+    await expectRefusedRefund(await verified(), 'other_key', cashier.username, keyB);
+  });
+
+  it('R9 applies a refund with a check from another channel', async () => {
+    const id = await verified();
+    await checks().update(id, { channelId: '999999' });
+    await expectRefusedRefund(id, 'other_channel');
+  });
+
+  it('R10 applies a refund after the verified administrator is deleted', async () => {
+    const account = await admin(await role(['TallyPosSell']));
+    const id = await verified(account);
+    const { deleteAdministrator } = await adminClient.query(parse(`mutation Delete($id: ID!) { deleteAdministrator(id: $id) { result } }`),
+      { id: account.adminId });
+    expect(deleteAdministrator.result).toBe('DELETED');
+    await expectRefusedRefund(id, 'administrator_gone', account.username);
+  });
+
+  it('R12 applies a refund with a mismatched cashier', async () => {
+    await expectRefusedRefund(await verified(), 'cashier_mismatch', 'another@staff.example');
+  });
+
+  it('R14 applies a refund after its check expires', async () => {
+    const id = await verified();
+    await checks().update(id, { verifiedAt: new Date(Date.now() - (12 * 60 + 1) * 60_000) });
+    await expectRefusedRefund(id, 'expired');
+  });
+
+  it.each([['R16', 3], ['R17', 2]] as const)('%s applies a v%i refund without a check', async (_row, version) => {
+    const { order } = await sell(sale());
+    const result = await post({ ...refundFor(order), version });
+    expect(result.status).toBe('applied');
+    expect(result).not.toHaveProperty('warnings');
+    const updated = await readOrder(order.id);
+    expectRefundMetadata(updated);
+    expect(cashierNotes(updated)).toEqual([]);
+  });
+
+  it('R18 rejects a v2 refund with a check id without writing a refund', async () => {
+    const { order } = await sell(sale());
+    expect(await post({ ...refundFor(order, { cashierCheckId: await verified() }), version: 2 })).toMatchObject({ status: 'rejected',
+      error: { code: 'invalid_payload', message: expect.stringContaining('cashierCheckId: unknown field for order.refund version 2') } });
+    expect((await readOrder(order.id)).payments.flatMap(payment => payment.refunds)).toEqual([]);
+  });
+
+  it.each(['', 'x'.repeat(65), 42])('R19 rejects malformed refund cashierCheckId %j', async cashierCheckId => {
+    const { order } = await sell(sale());
+    expect(await post(refundFor(order, { cashierCheckId }))).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
+      message: 'cashierCheckId: expected a non-empty string of at most 64 characters' } });
+    expect((await readOrder(order.id)).payments.flatMap(payment => payment.refunds)).toEqual([]);
+  });
+
+  it('R20 replays a refused refund check without a second note', async () => {
+    const { command, result, note } = await expectRefusedRefund(randomUUID(), 'unknown');
+    expect(await post(command)).toEqual({ ...result, status: 'duplicate' });
+    expect(cashierNotes(await readOrder(command.payload.orderId))).toEqual([note]);
+  });
+
+  it('R21 refunds the same total by method with a refused check as without a check', async () => {
+    const { result: refused } = await expectRefusedRefund(randomUUID(), 'unknown');
+    const { order } = await sell(sale());
+    const unchecked = await post(refundFor(order));
+    expect(unchecked.status).toBe('applied');
+    expect(unchecked.refund!.totalMinor).toBe(refused.refund!.totalMinor);
+    expect(unchecked.refund!.byMethod).toEqual(refused.refund!.byMethod);
   });
 });

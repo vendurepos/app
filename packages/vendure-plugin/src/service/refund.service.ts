@@ -8,6 +8,7 @@ import { withTallyRefund } from '../config/strategies';
 import { TallyCommand } from '../entities/tally-command.entity';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload, OrderRefundResult } from '../vendored/commands';
 import { refundPayloadErrors } from '../vendored/refund-payload-shape';
+import { type CashierCheckRefused, cashierCheckRefusedNote, verifyCashierCheck } from './cashier-attribution';
 import { channelRefunds, isMarkedFailed } from './channel-refunds';
 import {
   CREATED_AT_SKEW_MS, Unstored, claim, clientTimeRefusal, loneSurrogateRefusal, nulRefusal, refuse, replayRead, storeRejection, transientAfterClaim, versionRefusal,
@@ -25,6 +26,7 @@ import { isTallyStripePayment } from './stripe-marker';
 
 /** order.refund v2's payload (TallyUI ADR-080 amendment 4); vendored/commands.ts is core 3.9.1's, from before the field. */
 type RefundPayload = OrderRefundPayload & { cashRoundingMinor?: number };
+export type RefundResult = Omit<CommandResult, 'warnings'> & { warnings?: CashierCheckRefused[] };
 
 /** ADR 0007: one till refund, with the register lock before the order lock. */
 @Injectable()
@@ -39,12 +41,23 @@ export class RefundService {
     private reconciler: PendingRefundReconciler,
   ) {}
 
-  async apply(ctx: RequestContext, command: OrderRefundEnvelope<Record<string, unknown>>, options: { requestTimeMs?: number } = {}): Promise<CommandResult> {
+  async apply(ctx: RequestContext, command: OrderRefundEnvelope<Record<string, unknown>>, options: { requestTimeMs?: number } = {}): Promise<CommandResult | RefundResult> {
     const { id, version } = command;
     const refusal = nulRefusal(command) ?? versionRefusal(id, version, 'order.refund', 'orderRefund', ORDER_REFUND_VERSIONS);
     if (refusal) return refusal;
-    const shape = refundPayloadErrors(command.payload, version);
-    if (shape.length) return refuse(id, 'invalid_payload', shape.join('; '));
+    let cashierCheckId: string | undefined;
+    if (version >= 3) {
+      const { cashierCheckId: checkId, ...rest } = command.payload;
+      const shape = refundPayloadErrors(rest, version);
+      if (shape.length) return refuse(id, 'invalid_payload', shape.join('; '));
+      if (checkId !== undefined && (typeof checkId !== 'string' || checkId.length < 1 || checkId.length > 64)) {
+        return refuse(id, 'invalid_payload', 'cashierCheckId: expected a non-empty string of at most 64 characters');
+      }
+      cashierCheckId = checkId;
+    } else {
+      const shape = refundPayloadErrors(command.payload, version);
+      if (shape.length) return refuse(id, 'invalid_payload', shape.join('; '));
+    }
     const payload = command.payload as unknown as RefundPayload;
     const { totalMinor, shippingMinor, adjustmentMinor } = payload;
     let claimed = false;
@@ -73,7 +86,10 @@ export class RefundService {
         const session = await this.registers.openSessionFor(tx, payload.sessionId, payload.registerId);
         if (!session) throw new Unstored(refuse(id, 'no_open_session',
           `Session ${payload.sessionId} is not open on register ${payload.registerId}`, { sessionId: payload.sessionId }));
+        const attribution = cashierCheckId === undefined ? undefined : await verifyCashierCheck(this.connection, tx,
+          { cashierCheckId, cashierRef: payload.cashierRef, createdAt: payload.createdAt });
         const tallyRefund = {
+          ...(attribution && 'administratorId' in attribution ? { cashierAdministratorId: attribution.administratorId, cashierCheckId: attribution.checkId } : {}),
           clientRefundId: payload.clientRefundId, registerId: payload.registerId, sessionId: session.id,
           ...(payload.cashierRef === undefined ? {} : { cashierRef: payload.cashierRef }), destination: payload.destination,
           lines: [],
@@ -239,7 +255,13 @@ export class RefundService {
           if (quantity > 0) restock.push({ orderLineId: line.id, quantity });
         }
         if (restock.length) await this.stock.createCancellationsForOrderLines(tx, restock);
-        const result: CommandResult = { id, status: 'applied', refund: { totalMinor: server, byMethod, refunds } };
+        let warning: CashierCheckRefused | undefined;
+        if (attribution && 'refused' in attribution && cashierCheckId !== undefined) {
+          warning = { code: 'cashier_check_refused', cashierCheckId, reason: attribution.refused };
+          await this.orderService.addNoteToOrder(tx, { id: order.id, isPublic: false,
+            note: cashierCheckRefusedNote(warning, payload.cashierRef, payload.clientRefundId) });
+        }
+        const result: RefundResult = { id, status: 'applied', refund: { totalMinor: server, byMethod, refunds }, ...(warning ? { warnings: [warning] } : {}) };
         await this.connection.getRepository(tx, TallyCommand).update(id, { status: result.status, result: { ...result } });
         return result;
       });

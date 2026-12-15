@@ -141,6 +141,7 @@ export function isTallyRoute(ctx: RequestContext): boolean {
  * cashRoundingMinor is the TallyUI ADR-094 cash rounding the command returns, on its first Refund only (0 or absent on the rest).
  */
 export type TallyRefundContext = {
+  cashierAdministratorId?: string; cashierCheckId?: string;
   clientRefundId: string; registerId: string; sessionId: string; cashierRef?: string; destination: 'original_method' | 'cash';
   lines: Array<{ orderLineId: string; quantity: number }>;
   cashRoundingMinor?: number;
@@ -170,6 +171,8 @@ export function tallyRefundMetadata(ctx: RequestContext, payment: Payment): Reco
   return {
     tallyClientRefundId: clientRefundId, tallyRegisterId: registerId, tallySessionId: sessionId,
     ...(cashierRef ? { tallyCashierRef: cashierRef } : {}),
+    ...(refund.cashierAdministratorId !== undefined ? { cashierAdministratorId: refund.cashierAdministratorId } : {}),
+    ...(refund.cashierCheckId !== undefined ? { cashierCheckId: refund.cashierCheckId } : {}),
     tallyDestination: destination, tallyMethod: tallyRefundMethod(destination, payment),
     tallyLines: lines,
     // TallyUI ADR-094: the only record of the cash rounding a refund returned, read by the v4 sales report.
