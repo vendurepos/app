@@ -112,8 +112,9 @@ function displaysBodyParser(): Middleware['handler'] {
 /** `receiptEmail` (12.1a): `true` or an object turns on the receipt-email route and its `/info` key; set it only with `tallyReceiptEmailHandler` installed in EmailPlugin. The object overrides the caps: `perOrder` sends per order in 30 days (default 3), `perUserPerMinute` requests per user (default 20), `perUserPerDay` sends per user (default 500) and `perChannelPerDay` sends per channel (default 1000) in 24 hours. The per-minute cap is kept in memory, per server process (#318); `perOrder` and the two daily caps are kept in the database, so they hold across restarts and server instances (#345). */
 export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   receiptEmail?: boolean | { perOrder?: number; perUserPerMinute?: number; perUserPerDay?: number; perChannelPerDay?: number };
-  /** Off by default (#332). With it set, a register v3 closure whose server cash variance is over `thresholdMinor` (minor units,
-   * either way) needs a manager's proof from `POST /tally/v1/register-approvals`, and `/info` advertises the threshold. Do not set
+  /** Off by default (#332). With it set, a register v3 closure whose server cash variance, rounded half away from zero to whole currency
+   * minor units, is over `thresholdMinor` (either way, in Vendure's stored money units at the store's precision) needs a manager's proof
+   * from `POST /tally/v1/register-approvals`, and `/info` advertises the threshold. Do not set
    * this yet: with it set, a register opens only at v3 (#334), and TallyUI's till still opens at v1 or v2 until TallyUI/tallyui#1105 ships. */
   registerApproval?: { thresholdMinor: number } };
 

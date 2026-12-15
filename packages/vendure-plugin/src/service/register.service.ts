@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { Order, RequestContext, TransactionalConnection } from '@vendure/core';
+import { ConfigService, Order, RequestContext, TransactionalConnection } from '@vendure/core';
 import { In, IsNull, Not } from 'typeorm';
 import type { FindOptionsWhere, ObjectType } from 'typeorm';
 import type { TallyClosureRead, TallyRegisterListItem, TallyRegisterRead } from '../api/registers.controller';
@@ -15,6 +15,7 @@ import type {
 import { deriveSessionFigures, deriveVariance } from '../vendored/register-figures';
 import type { RegisterConflictCode } from '../vendored/register-outcome';
 import { registerPayloadErrors } from '../vendored/register-payload-shape';
+import { isoResolutionFactor, isoRoundMinor } from './bridge-bound';
 import { channelFailedCorrections, channelRefunds } from './channel-refunds';
 import {
   CREATED_AT_SKEW_MS, Unstored, clientTimeRefusal, ledgerTablePath, nulRefusal, refuse, transientAfterClaim, versionRefusal,
@@ -87,6 +88,7 @@ export class RegisterService {
 
   constructor(private connection: TransactionalConnection,
     private orders: OrderCreateService,
+    private config: ConfigService,
     @Optional() @Inject(TALLY_PLUGIN_OPTIONS) private readonly options: RegisterApprovalOptions = {}) {}
 
   async apply(ctx: RequestContext, command: RegisterEnvelope, options: { requestTimeMs?: number } = {}): Promise<RegisterResult> {
@@ -353,7 +355,9 @@ export class RegisterService {
         const reason = !approval ? 'unknown' : approval.usedAt ? 'used' : approval.expiresAt! <= new Date() ? 'expired'
           : approval.sessionId !== session!.id ? 'session_mismatch' : !sameFigures(approval.variance, approvalVariance) ? 'variance_mismatch' : undefined;
         if (reason) return conflict('register_approval_invalid', `The approval is not valid for this closure: ${reason}`, { reason });
-      } else if (threshold !== undefined && (command.version >= 3 || (session!.openVersion ?? 1) >= 3) && Math.abs(approvalVariance.cash) > threshold) {
+      } else if (threshold !== undefined && (command.version >= 3 || (session!.openVersion ?? 1) >= 3)
+        // #911 cutover P1: refund shares can sit off the till's grid; round variance to whole currency minor units against the raw threshold. Stored figures stay exact.
+        && isoRoundMinor(Math.abs(approvalVariance.cash), isoResolutionFactor(this.config.entityOptions.moneyStrategy.precision ?? 2, tx.channel.defaultCurrencyCode)) > threshold) {
         return conflict('register_approval_required', `Session ${p.sessionId} needs a manager's approval: its cash variance is over ${threshold}`,
           { sessionId: p.sessionId, closureId: p.closureId, thresholdMinor: threshold, variance: approvalVariance });
       }

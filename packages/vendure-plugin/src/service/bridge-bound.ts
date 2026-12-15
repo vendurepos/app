@@ -8,6 +8,12 @@ export function isoResolutionFactor(precision: number, currency: string): number
   return 10 ** Math.max(0, precision - currencyDecimals(currency));
 }
 
+/** #911 cutover P1: round an absolute raw variance half away from zero to whole currency minor units. */
+export function isoRoundMinor(minor: number, factor: number): number {
+  const remainder = minor % factor;
+  return 2 * remainder >= factor ? minor - remainder + factor : minor - remainder;
+}
+
 /** The smallest bound, in minor units, whatever the line count. */
 export const BRIDGE_FLOOR_MINOR = 2;
 
