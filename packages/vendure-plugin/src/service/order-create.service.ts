@@ -837,7 +837,7 @@ export class OrderCreateService {
     order.customer = customer;
     const reason = (payload as { taxExemptReason?: { text: string; certificateId?: string } }).taxExemptReason;
     const { cashierCheckId } = payload as { cashierCheckId?: string };
-    const attribution = command.version >= 14 && cashierCheckId !== undefined
+    const attribution = command.version >= 15 && cashierCheckId !== undefined
       ? await verifyCashierCheck(this.connection, ctx, { cashierCheckId, cashierRef: payload.cashierRef, createdAt: payload.createdAt }) : undefined;
     order.customFields = {
       ...order.customFields,

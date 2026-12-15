@@ -105,7 +105,7 @@ describe('order.create cashier attribution', () => {
       payload: { ...ids, openedAt: createdAt, countedFloatMinor: 0 } })).toMatchObject({ status: 'applied' });
     return ids;
   }
-  function sale({ createdAt: saleTime = new Date(), ...fields }: { cashierRef?: string; cashierCheckId?: unknown; createdAt?: Date } = {}, version = 14) {
+  function sale({ createdAt: saleTime = new Date(), ...fields }: { cashierRef?: string; cashierCheckId?: unknown; createdAt?: Date } = {}, version = 15) {
     const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]);
     const createdAt = saleTime.toISOString();
     return { ...command, createdAt, version, payload: { ...command.payload, createdAt, ...session, cashierRef: cashier.username, ...fields } };
@@ -269,21 +269,21 @@ describe('order.create cashier attribution', () => {
     await expectRefused(id, 'expired');
   });
 
-  it.each([14, 13])('applies v%i sales without a check id or attribution', async version => {
+  it.each([15, 14, 13])('applies v%i sales without a check id or attribution', async version => {
     const { result, order } = await sell(sale({}, version));
     expect(result).not.toHaveProperty('warnings');
     expect(order.customFields).toEqual({ tallyCashierRef: cashier.username, tallyCashierAdministratorId: null, tallyCashierCheckId: null });
     expect(cashierNotes(order)).toEqual([]);
   });
 
-  it('rejects a v13 check id without writing an order', async () => {
-    const command = sale({ cashierCheckId: await verified() }, 13);
+  it.each([14, 13])('rejects a v%i check id without writing an order', async version => {
+    const command = sale({ cashierCheckId: await verified() }, version);
     expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
-      message: expect.stringContaining('cashierCheckId: requires order.create version 14, command is version 13') } });
+      message: expect.stringContaining(`cashierCheckId: requires order.create version 15, command is version ${version}`) } });
     expect(await connection.rawConnection.getRepository(Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } })).toBe(0);
   });
 
-  it.each(['', 'x'.repeat(65), 42])('rejects malformed v14 cashierCheckId %j', async cashierCheckId => {
+  it.each(['', 'x'.repeat(65), 42])('rejects malformed v15 cashierCheckId %j', async cashierCheckId => {
     expect(await post(sale({ cashierCheckId }))).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
       message: expect.stringContaining('cashierCheckId: expected a non-empty string of at most 64 characters') } });
   });

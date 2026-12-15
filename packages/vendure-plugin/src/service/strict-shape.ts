@@ -19,13 +19,13 @@ export function refundEnvelopeStrictErrors(command: Record<string, unknown>, ver
 const PAYLOAD = {
   ...since(1, 'clientOrderId createdAt currency pricesIncludeTax lines subtotalMinor taxMinor totalMinor payments customer registerId cashierRef locationId'),
   discountMinor: 2, ...since(3, 'display taxByRate sessionId'), ...since(5, 'fees shipping'), ...since(6, 'coupons'), note: 7, taxAddress: 8,
-  cashRoundings: 1, taxExempt: 1, meta: 12, taxExemptReason: 13, cashierCheckId: 14,
+  cashRoundings: 1, taxExempt: 1, meta: 12, taxExemptReason: 13, cashierCheckId: 15,
 };
 const LINE = { ...since(1, 'clientLineId variantId title quantity unitPriceMinor taxInclusive'), discountMinor: 2, custom: 5,
   ...since(6, 'regularUnitPriceMinor attributes anyAttributes'), sku: 12 };
 const FEE = since(1, 'clientFeeId name amountMinor amountIncludesTax taxStatus taxClass taxMinor');
 const SHIPPING = since(1, 'clientShippingId name methodId amountMinor amountIncludesTax taxStatus taxClass taxMinor');
-const LINE_CUSTOM = since(1, 'name sku taxClass taxStatus');
+const LINE_CUSTOM = { ...since(1, 'name sku taxClass taxStatus'), ...since(14, 'virtual downloadable') };
 const PAYMENT = { ...since(1, 'clientPaymentId method amountMinor tenderedMinor changeMinor reference'), methodId: 10 };
 // TallyUI ADR-094: core has no version gate on cashRoundings, so it is accepted at every version.
 const CASH_ROUNDING = since(1, 'paymentId minor');

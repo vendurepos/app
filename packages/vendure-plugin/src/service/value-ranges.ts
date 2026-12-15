@@ -37,7 +37,7 @@ export function maxMoneyMinor(moneyColumnType: unknown): number {
 export function valueRangeErrors(payload: OrderCreatePayload, maxMoney: number, version: number): string[] {
   const errors: string[] = [];
   const { cashierCheckId } = payload as { cashierCheckId?: unknown };
-  if (version >= 14 && cashierCheckId !== undefined && (typeof cashierCheckId !== 'string' || cashierCheckId.length < 1 || cashierCheckId.length > 64)) {
+  if (version >= 15 && cashierCheckId !== undefined && (typeof cashierCheckId !== 'string' || cashierCheckId.length < 1 || cashierCheckId.length > 64)) {
     errors.push('cashierCheckId: expected a non-empty string of at most 64 characters');
   }
   const minor = (value: unknown, path: string, max: number) => {
@@ -97,6 +97,12 @@ export function valueRangeErrors(payload: OrderCreatePayload, maxMoney: number, 
   }
   payload.lines.forEach((line, index) => {
     const path = `lines[${index}]`;
+    if (version >= 14 && line.custom) {
+      const flags = line.custom as { virtual?: unknown; downloadable?: unknown };
+      for (const field of ['virtual', 'downloadable'] as const) {
+        if (flags[field] !== undefined && flags[field] !== true) errors.push(`${path}.custom.${field}: expected true`);
+      }
+    }
     if (!Number.isSafeInteger(line.quantity) || line.quantity < 1) errors.push(`${path}.quantity: expected a positive integer`);
     else if (line.quantity > MAX_INT4) errors.push(`${path}.quantity: expected at most ${MAX_INT4}`);
     minor(line.unitPriceMinor, `${path}.unitPriceMinor`, MAX_INT4);
