@@ -4,7 +4,7 @@ import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { PaymentMethodDescriptor, StoreSettings } from '@tallyui/core';
 import type { AddLineInput, Payment, PosOrder, ReceiptData } from '@tallyui/pos';
-import { act, createElement } from 'react';
+import { act, createElement, type ReactElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
 import type { RxCollection } from 'rxdb';
@@ -29,10 +29,11 @@ const hooks = registerHooks({
 afterAll(() => hooks.deregister());
 
 type Pos = typeof import('@tallyui/pos');
+let ui: typeof import('@tallyui/components');
 let pos: Pos, db: typeof import('./orders-db'), reopen: typeof import('./reopen-refused');
 beforeAll(async () => {
   pos = await import('@tallyui/pos');
-  await import('@tallyui/components');
+  ui = await import('@tallyui/components');
   db = await import('./orders-db');
   reopen = await import('./reopen-refused');
 });
@@ -75,9 +76,9 @@ afterEach(async () => {
 });
 
 type TillProps = { paymentMethods?: readonly PaymentMethodDescriptor[]; orders?: RxCollection<PosOrder> };
-function Till(props: TillProps) {
+function Till({ renderSale, ...props }: TillProps & { renderSale?: (liveSale: typeof sale) => ReactElement }) {
   sale = pos.useSale(settings, { ...identity, capabilities, drafts, session: { id: session.id, sessions: register.sessions }, ...props });
-  return null;
+  return renderSale?.(sale) ?? null;
 }
 async function refusedSale(lines: AddLineInput[], legs: Omit<Payment, 'id'>[]) {
   const builder = pos.createOrderBuilder({ currency: 'EUR', taxContext });
@@ -281,4 +282,88 @@ it('N1 leaves all lines available before sync and completes without pay-back', a
   expect(posOrder.saleId).toBe(original.id);
   expect(posOrder.totalMinor).toBe(original.totalMinor);
   expect(posOrder.payments.every(leg => leg.paidBackMinor === undefined)).toBe(true);
+});
+
+const byId = (id: string) => host.querySelector(`[data-testid="${id}"]`);
+const hint = () => byId('cart-discard-pay-back-hint');
+const refusal = () => byId('cart-discard-pay-back-refused');
+
+async function resumeCashDiscard() {
+  const props = { orders: store.orders };
+  await resume(await refusedSale([tee, hat], [cash(2380)]), props);
+  await remove('tee');
+  await remove('hat');
+  await act(async () => { expect(sale.closeSale()).toBe(pos.REOPEN_DISCARD_PAY_BACK); });
+  return props;
+}
+
+async function resumeReaderDiscard() {
+  const props = { paymentMethods: serverMethods, orders: store.orders };
+  await resume(await refusedSale([tee], [reader(1428)]), props);
+  return props;
+}
+
+function Tender({ liveSale, methods }: { liveSale: typeof sale; methods: PaymentMethodDescriptor[] }) {
+  const { state, dispatch } = ui.useTender(liveSale, methods);
+  return createElement(ui.TenderPane, { sale: liveSale, state, dispatch, methods });
+}
+
+async function renderCart(props: TillProps, { payGate, locked, tenderMethods }: {
+  payGate?: ReactElement; locked?: boolean; tenderMethods?: PaymentMethodDescriptor[];
+} = {}) {
+  const { SaleCart } = await import('./sale-cart');
+  if (tenderMethods) await act(async () => { sale.startTender('cash'); });
+  const renderSale = (liveSale: typeof sale) => createElement(ui.I18nProvider,
+    { locale: 'en', resources: APP_CATALOGUES } as Parameters<typeof ui.I18nProvider>[0],
+    createElement(pos.CurrencyProvider, { currencyCode: 'EUR', locale: 'en-IE' } as Parameters<Pos['CurrencyProvider']>[0],
+      createElement(SaleCart, { sale: liveSale, onCheckout: () => {}, canEditPrice: false, taxClasses: [], payGate, locked }),
+      tenderMethods && createElement(Tender, { liveSale, methods: tenderMethods })));
+  await act(async () => root.render(createElement(pos.TaxProvider, pos.taxProviderProps(settings) as Parameters<Pos['TaxProvider']>[0],
+    createElement(Till, { ...props, renderSale }))));
+}
+
+it('R1 shows the server-leg refusal in the cart and offers no discard in tender', async () => {
+  await renderCart(await resumeReaderDiscard(), { tenderMethods: serverMethods });
+  expect(pos.DISCARD_SERVER_LEG).toMatch(/\S/);
+  expect(refusal()?.textContent).toBe(pos.DISCARD_SERVER_LEG);
+  expect(hint()).toBeNull();
+  expect(byId('tender-discard-pay-back')).toBeNull();
+});
+
+it('R2 shows the unlisted-method refusal instead of the checkout hint', async () => {
+  const props = { paymentMethods, orders: store.orders };
+  await resume(await refusedSale([tee], [{ method: 'external', methodId: 'retired-card', amountMinor: 1428 }]), props);
+  await renderCart(props);
+  expect(refusal()?.textContent).toBe(pos.discardLegNotRefundable());
+  expect(hint()).toBeNull();
+});
+
+it('R3 directs the cashier to Checkout for a cash discard', async () => {
+  await renderCart(await resumeCashDiscard());
+  expect(hint()?.textContent).toBe('This sale was paid. Choose Checkout to discard it and pay the customer back.');
+  expect(refusal()).toBeNull();
+});
+
+it('R4 offers discard and pay-back in tender for a cash sale', async () => {
+  await renderCart(await resumeCashDiscard(), { tenderMethods: paymentMethods });
+  expect(byId('tender-discard-pay-back')).not.toBeNull();
+});
+
+it('R5 hides the cash hint behind a pay gate and hides the reader refusal in a locked cart', async () => {
+  const { Text } = await import('react-native');
+  const cashProps = await resumeCashDiscard();
+  await renderCart(cashProps);
+  expect(hint()).not.toBeNull();
+  await renderCart(cashProps, { payGate: createElement(Text, { testID: 'test-pay-gate' }, 'gate') });
+  expect(byId('test-pay-gate')).not.toBeNull();
+  expect(hint()).toBeNull();
+  expect(refusal()).toBeNull();
+
+  await act(async () => root.render(null));
+  const readerProps = await resumeReaderDiscard();
+  await renderCart(readerProps);
+  expect(refusal()).not.toBeNull();
+  await renderCart(readerProps, { locked: true });
+  expect(hint()).toBeNull();
+  expect(refusal()).toBeNull();
 });
