@@ -24,7 +24,7 @@ describe('order.create cashier attribution', () => {
   const { server, adminClient, variantIds, decode } = environment;
   let base: string;
   let connection: TransactionalConnection;
-  let channel: { id: string; token: string };
+  let channel: { id: string; token: string; defaultTaxZone: { id: string } };
   let session: { registerId: string; sessionId: string };
   let keyA: Headers, keyB: Headers, bearer: Headers;
   let cashier: Cashier, deletedCashier: Cashier, demotedCashier: Cashier;
@@ -34,7 +34,7 @@ describe('order.create cashier attribution', () => {
     await environment.init();
     base = await server.app.getUrl();
     connection = server.app.get(TransactionalConnection);
-    channel = (await adminClient.query(parse('query { activeChannel { id token } }'))).activeChannel;
+    channel = (await adminClient.query(parse('query { activeChannel { id token defaultTaxZone { id } } }'))).activeChannel;
     await adminClient.query(parse(`mutation Stock($input: [UpdateProductVariantInput!]!) {
       updateProductVariants(input: $input) { id }
     }`), { input: [{ id: variantIds.mug[0], stockOnHand: 1000 }] });
@@ -52,9 +52,9 @@ describe('order.create cashier attribution', () => {
   afterAll(() => server.destroy());
 
   const checks = () => connection.rawConnection.getRepository(TallyCashierCheck);
-  async function role(permissions: string[]): Promise<string> {
+  async function role(permissions: string[], channelIds = [channel.id]): Promise<string> {
     const { createRole } = await adminClient.query(parse(`mutation Role($input: CreateRoleInput!) { createRole(input: $input) { id } }`),
-      { input: { code: `cashier-${randomUUID()}`, description: 'test', permissions, channelIds: [channel.id] } });
+      { input: { code: `cashier-${randomUUID()}`, description: 'test', permissions, channelIds } });
     return createRole.id;
   }
   async function admin(roleId: string): Promise<Cashier> {
@@ -104,9 +104,9 @@ describe('order.create cashier attribution', () => {
       payload: { ...ids, openedAt: createdAt, countedFloatMinor: 0 } })).toMatchObject({ status: 'applied' });
     return ids;
   }
-  function sale(fields: { cashierRef?: string; cashierCheckId?: unknown } = {}, version = 14) {
+  function sale({ createdAt: saleTime = new Date(), ...fields }: { cashierRef?: string; cashierCheckId?: unknown; createdAt?: Date } = {}, version = 14) {
     const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]);
-    const createdAt = new Date().toISOString();
+    const createdAt = saleTime.toISOString();
     return { ...command, createdAt, version, payload: { ...command.payload, createdAt, ...session, cashierRef: cashier.username, ...fields } };
   }
   async function readOrder(id: string) {
@@ -123,19 +123,22 @@ describe('order.create cashier attribution', () => {
     return { result, order: await readOrder(result.serverRefs!.orderId) };
   }
   const cashierNotes = (order: ReadOrder) => order.history.items.map(item => item.data.note).filter(note => note.startsWith('Cashier check '));
-  async function expectVerified(cashierCheckId: string, cashierRef = cashier.username) {
-    const { result, order } = await sell(sale({ cashierCheckId, cashierRef }));
+  async function expectVerified(cashierCheckId: string, fields: { cashierRef?: string; createdAt?: Date } = {}, adminId = cashier.adminId) {
+    const { cashierRef = cashier.username } = fields;
+    const { result, order } = await sell(sale({ cashierCheckId, ...fields }));
     expect(result).not.toHaveProperty('warnings');
-    expect(order.customFields).toEqual({ tallyCashierRef: cashierRef, tallyCashierAdministratorId: String(decode(cashier.adminId)), tallyCashierCheckId: cashierCheckId });
+    expect(order.customFields).toEqual({ tallyCashierRef: cashierRef, tallyCashierAdministratorId: String(decode(adminId)), tallyCashierCheckId: cashierCheckId });
     expect(cashierNotes(order)).toEqual([]);
   }
-  async function expectRefused(cashierCheckId: string, reason: string, fields: { cashierRef?: string } = {}, headers = keyA) {
+  async function expectRefused(cashierCheckId: string, reason: string, fields: { cashierRef?: string; createdAt?: Date } = {}, headers = keyA) {
     const command = sale({ cashierCheckId, ...fields });
     const { cashierRef } = command.payload;
     const { result, order } = await sell(command, headers);
     expect(result.warnings).toEqual([{ code: 'cashier_check_refused', cashierCheckId, reason }]);
     expect(order.customFields).toEqual({ tallyCashierRef: cashierRef ?? null, tallyCashierAdministratorId: null, tallyCashierCheckId: null });
-    expect(cashierNotes(order)).toEqual([`Cashier check ${cashierCheckId} was refused (${reason}); the sale is recorded under the till's cashier ${cashierRef ?? '(none)'} only.`]);
+    const note = `Cashier check ${cashierCheckId} was refused (${reason}); the sale is recorded under the till's cashier ${cashierRef ?? '(none)'} only.`;
+    expect(cashierNotes(order)).toEqual([note]);
+    expect(order.history.items.find(item => item.data.note === note)?.isPublic).toBe(false);
     return { command, result, order };
   }
 
@@ -144,13 +147,27 @@ describe('order.create cashier attribution', () => {
   });
 
   it('matches cashierRef without regard to case', async () => {
-    await expectVerified(await verified(), cashier.username.toUpperCase());
+    await expectVerified(await verified(), { cashierRef: cashier.username.toUpperCase() });
   });
 
   it.each([-(12 * 60 - 1), 4])('accepts a check with a verification offset of %i minutes', async minutes => {
     const id = await verified();
     await checks().update(id, { verifiedAt: new Date(Date.now() + minutes * 60_000) });
     await expectVerified(id);
+  });
+
+  it('accepts an offline sale sent hours later when its createdAt is inside the window', async () => {
+    const id = await verified();
+    const now = Date.now();
+    await checks().update(id, { verifiedAt: new Date(now - 20 * 3_600_000) });
+    await expectVerified(id, { createdAt: new Date(now - 19 * 3_600_000) });
+  });
+
+  it('refuses a sale whose createdAt is before the window even when sent right after the check', async () => {
+    const id = await verified();
+    const now = Date.now();
+    await checks().update(id, { verifiedAt: new Date(now) });
+    await expectRefused(id, 'expired', { createdAt: new Date(now - 6 * 3_600_000) });
   });
 
   it('records a sale with an unknown check', async () => {
@@ -197,6 +214,30 @@ describe('order.create cashier attribution', () => {
     await adminClient.query(parse(`mutation Update($input: UpdateRoleInput!) { updateRole(input: $input) { id } }`),
       { input: { id: demotedRole, permissions: ['ReadCatalog'] } });
     await expectRefused(id, 'administrator_gone', { cashierRef: demotedCashier.username });
+  });
+
+  it('refuses attribution when the cashier can sell only in another channel', async () => {
+    const zone = channel.defaultTaxZone.id;
+    const { createChannel } = await adminClient.query(parse(`mutation Channel($input: CreateChannelInput!) { createChannel(input: $input) { ... on Channel { id } } }`),
+      { input: { code: 'cashier-other', token: 'cashier-other-token', defaultLanguageCode: 'en', pricesIncludeTax: false,
+        defaultCurrencyCode: 'EUR', availableCurrencyCodes: ['EUR'], defaultTaxZoneId: zone, defaultShippingZoneId: zone } });
+    const roleId = await role(['TallyPosSell', 'CreateOrder'], [channel.id, createChannel.id]);
+    const account = await admin(roleId);
+    const id = await verified(account);
+    const { updateRole } = await adminClient.query(parse(`mutation Update($input: UpdateRoleInput!) { updateRole(input: $input) { channels { id } } }`),
+      { input: { id: roleId, channelIds: [createChannel.id] } });
+    expect(updateRole.channels).toEqual([{ id: createChannel.id }]);
+    await expectRefused(id, 'administrator_gone', { cashierRef: account.username });
+  });
+
+  it("matches cashierRef against the cashier's identifier at sale time", async () => {
+    const account = await admin(await role(['TallyPosSell']));
+    const id = await verified(account);
+    const emailAddress = `${randomUUID()}@staff.example`;
+    await adminClient.query(parse(`mutation Update($input: UpdateAdministratorInput!) { updateAdministrator(input: $input) { id } }`),
+      { input: { id: account.adminId, emailAddress } });
+    await expectRefused(id, 'cashier_mismatch', { cashierRef: account.username });
+    await expectVerified(id, { cashierRef: emailAddress }, account.adminId);
   });
 
   it('refuses attribution when cashierRef identifies someone else', async () => {
