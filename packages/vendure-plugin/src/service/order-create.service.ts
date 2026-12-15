@@ -523,7 +523,11 @@ export class OrderCreateService {
     errors.push(...cashRoundingPayloadErrors(command.payload));
     errors.push(...taxExemptPayloadErrors(command.payload));
     errors.push(...taxExemptReasonErrors(command.payload));
-    if (!errors.length && command.version >= 3) errors.push(...fiscalFiguresErrors(withoutCashRounding(command.payload)));
+    if (!errors.length && command.version >= 3) {
+      // money cutover P2: display is ISO, payload at the store's precision.
+      const precision = this.config.entityOptions.moneyStrategy.precision ?? 2;
+      errors.push(...fiscalFiguresErrors(withoutCashRounding(command.payload, precision), { precision }));
+    }
     return errors.length ? refuse(command.id, 'invalid_payload', errors.join('; ')) : undefined;
   }
 

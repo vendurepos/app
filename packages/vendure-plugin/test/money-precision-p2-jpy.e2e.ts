@@ -7,7 +7,7 @@ import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
-import { orderCommand } from './payloads';
+import { displayAtIso, orderCommand } from './payloads';
 
 describe('a precision-2 store selling JPY: refund and product edit compare raw units, not ISO yen (#911)', () => {
   const { init, server, adminClient, variantIds, run } = createPluginTestEnvironment();
@@ -65,6 +65,7 @@ describe('a precision-2 store selling JPY: refund and product edit compare raw u
     command.payload.currency = 'JPY';
     command.payload.display!.currency = 'JPY';
     command.payload.display!.exponent = 0;
+    displayAtIso(command.payload, 2);
     T = command.payload.totalMinor;
     expect(T).toBe(150000);
     command.payload.payments = [{ clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: T }];
@@ -79,6 +80,17 @@ describe('a precision-2 store selling JPY: refund and product edit compare raw u
 
   it('the store runs at precision 2', () => {
     expect(server.app.get(ConfigService).entityOptions.moneyStrategy.precision).toBe(2);
+  });
+
+  it('o1: a sale whose display is in raw units, as a till before the cutover sends it, is refused invalid_payload', async () => {
+    const command = orderCommand([{ variantId: mug, quantity: 1, unitPriceMinor: 120000 }],
+      [{ method: 'external', reference: 'card-1', amountMinor: 150000 }]);
+    command.payload.currency = 'JPY';
+    Object.assign(command.payload.display!, { currency: 'JPY', exponent: 0 });
+    const result = await run(command);
+    expect(result).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
+      message: expect.stringContaining("display.totalMinor: expected payload.totalMinor at the store's precision") } });
+    expect(result).not.toHaveProperty('serverRefs');
   });
 
   it('r1: refuses a refund one raw unit short without recording a refund', async () => {

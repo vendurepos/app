@@ -7,7 +7,7 @@ import { isoRoundMinor } from '../src/service/bridge-bound';
 import { ORDER_CREATE_VERSIONS, ORDER_REFUND_VERSIONS, REGISTER_VERSIONS } from '../src/service/constants';
 import type { CommandResult, OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
-import { orderCommand } from './payloads';
+import { displayAtIso, orderCommand } from './payloads';
 
 class ThreeDecimalMoneyStrategy extends DefaultMoneyStrategy { readonly precision = 3; }
 const now = () => new Date().toISOString();
@@ -36,7 +36,7 @@ describe.each(['JPY', 'EUR'])('%s precision-2 approval gate', currency => {
       }) { ... on Channel { defaultCurrencyCode } } }`), { id: activeChannel.id });
       expect(updateChannel.defaultCurrencyCode).toBe('JPY');
       await adminClient.query(parse(`mutation($input: [UpdateProductVariantInput!]!) { updateProductVariants(input: $input) { id } }`),
-        { input: [10000, 10049].map((price, index) => ({ id: variantIds.beans[index], prices: [{ currencyCode: 'JPY', price }] })) });
+        { input: [10000, 10500].map((price, index) => ({ id: variantIds.beans[index], prices: [{ currencyCode: 'JPY', price }] })) });
       await adminClient.query(parse(`mutation($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
         code: 'card', enabled: true, handler: { code: 'tally-pos', arguments: [{ name: 'tender', value: 'card' }] },
         translations: [{ languageCode: 'en', name: 'Card', description: '' }],
@@ -72,12 +72,13 @@ describe.each(['JPY', 'EUR'])('%s precision-2 approval gate', currency => {
       softwareVersion: '6.11.0', orderIds, movementIds: [], ...extra });
   }
   async function sale({ registerId, sessionId }: Session, split = false) {
-    const card = { method: 'external', methodId: 'card', amountMinor: 49 } as const;
-    const command = orderCommand([{ variantId: variantIds.beans[split ? 1 : 0], quantity: 1, unitPriceMinor: split ? 10049 : 10000 }],
+    const card = { method: 'external', methodId: 'card', amountMinor: 500 } as const;
+    const command = orderCommand([{ variantId: variantIds.beans[split ? 1 : 0], quantity: 1, unitPriceMinor: split ? 10500 : 10000 }],
       [...(split ? [card] : []), { method: 'cash', amountMinor: 10000 }], undefined, { pricesIncludeTax: true, sessionId });
     command.createdAt = now();
     Object.assign(command.payload, { createdAt: command.createdAt, registerId, currency });
     Object.assign(command.payload.display!, { currency, exponent: 0 });
+    displayAtIso(command.payload, 2);
     const result = await applied({ ...command, version: Math.max(...ORDER_CREATE_VERSIONS) });
     expect(result.serverRefs!.totalMinor).toBe(command.payload.totalMinor);
     return { orderId: result.serverRefs!.orderId, clientOrderId: command.payload.clientOrderId };
@@ -102,9 +103,9 @@ describe.each(['JPY', 'EUR'])('%s precision-2 approval gate', currency => {
     it('A2 a split refund leaves exact raw figures but needs no approval for two raw units', async () => {
       const session = await open(), order = await sale(session, true);
       expect(await expectedCash(session)).toBe(20000);
-      const result = await refund(session, order.orderId, 51, 'original_method');
-      expect(result.byMethod).toEqual({ external: 49, cash: 2 });
-      expect(result.refunds).toMatchObject([{ totalMinor: 49, state: 'Settled' }, { totalMinor: 2, state: 'Settled' }]);
+      const result = await refund(session, order.orderId, 502, 'original_method');
+      expect(result.byMethod).toEqual({ external: 500, cash: 2 });
+      expect(result.refunds).toMatchObject([{ totalMinor: 500, state: 'Settled' }, { totalMinor: 2, state: 'Settled' }]);
       expect(await expectedCash(session)).toBe(19998);
       expect((await applied(closure(session, 20000, [order.clientOrderId]))).register!.closure).toMatchObject({
         expected: { cash: 19998 }, variance: { cash: 2 }, approvalVerified: false,

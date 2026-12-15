@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { CommandEnvelope, OrderCreateLine, OrderCreatePayload, OrderCreatePayment } from '../src/vendored/commands';
+import { currencyDecimals } from '../src/vendored/money';
 import { roundMicrosToMinor, taxLinesByRate, taxMicros } from '../src/vendored/tax-exact';
 
 function id() {
@@ -9,6 +10,25 @@ function id() {
 
 type Line = Omit<OrderCreateLine, 'clientLineId'> & { clientLineId?: string; ratePpm?: number };
 type Tender = Omit<OrderCreatePayment, 'clientPaymentId'> & { clientPaymentId?: string };
+
+export function displayAtIso(payload: OrderCreatePayload, precision: number): void {
+  const display = payload.display!;
+  const delta = precision - currencyDecimals(display.currency);
+  if (delta === 0) return;
+  const factor = 10 ** Math.abs(delta);
+  const convert = (minor: number) => delta < 0 ? minor * factor : Math.sign(minor) * Math.round(Math.abs(minor) / factor);
+  for (const field of ['totalMinor', 'taxMinor'] as const) {
+    if (delta > 0 && display[field] % factor !== 0) throw new Error(`displayAtIso: ${field} is not on the ISO grid`);
+  }
+  for (const field of ['totalMinor', 'taxMinor', 'subtotalMinor', 'discountMinor', 'orderDiscountMinor'] as const) {
+    display[field] = convert(display[field]);
+  }
+  for (const line of display.lines) {
+    line.amountMinor = convert(line.amountMinor);
+    for (const discount of line.discounts) discount.amountMinor = convert(discount.amountMinor);
+  }
+  for (const charge of [...(display.fees ?? []), ...(display.shipping ?? [])]) charge.amountMinor = convert(charge.amountMinor);
+}
 
 // ADR-037/062: tax the discounted line amount in its own mode, then round once.
 // Default DK 25% keeps the original callers working; tax proofs supply DE rates.
