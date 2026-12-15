@@ -685,6 +685,45 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(raced.transactionId).not.toBe('hand-settled');
   });
 
+  it.each([
+    ['r26d', 'pending', true, 'pending at Stripe for more than 45 days'],
+    ['r26e', 'missing', false, "is not in Stripe's refund list"],
+  ] as const)('(%s) a queued hand settle keeps reconcile metadata when the Stripe refund is %s', async (_label, stripe, checked, note) => {
+    const stripeId = `re_${stripe}`;
+    const { ids, pi, orderId, paymentId } = await cardPayment([{ transactionId: stripeId, createdAt: new Date(+NOW - 46 * 86_400_000) }]);
+    if (checked) answer(pi, stripeId, 'pending');
+    const historyService = server.app.get(HistoryService);
+    const write = historyService.createHistoryEntryForOrder.bind(historyService);
+    let settle!: Promise<unknown>;
+    let settledEarly: boolean | undefined;
+    const spy = vi.spyOn(historyService, 'createHistoryEntryForOrder').mockImplementationOnce(async (...args) => {
+      settle = adminClient.query(settleMutation, { id: encode(ids[0]), transactionId: 'hand-settled' })
+        .then(result => ({ result }), error => ({ error }));
+      settledEarly = await Promise.race([settle.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 500))]);
+      return write(...args);
+    });
+    try {
+      expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id: ids[0], state: 'Pending', checked, needsAttention: true }]);
+      expect(settledEarly).toBe(false);
+    } finally { spy.mockRestore(); }
+    expect(await bounded(settle, 10_000)).toMatchObject({ result: { settleRefund: { state: 'Settled', transactionId: 'hand-settled' } } });
+    const refund = await stored(ids[0]);
+    expect(refund).toMatchObject({ state: 'Settled', transactionId: 'hand-settled' });
+    expect(refund.metadata).toMatchObject({ ...(checked ? { stripeRefundStatus: 'pending' } : {}),
+      tallyCheckedAt: NOW.toISOString(), tallyAttentionAt: NOW.toISOString() });
+    expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: { note: expect.stringContaining(note) } }]);
+  });
+
+  it('(r26f) a hand settle keeps existing metadata without a reconcile', async () => {
+    const metadata = { stripeRefundId: 're_keep', tallyCheckedAt: '2026-11-30T00:00:00.000Z' };
+    const { ids } = await cardPayment([{ transactionId: 're_keep', metadata }]);
+    const result = await adminClient.query(settleMutation, { id: encode(ids[0]), transactionId: 'hand-settled' });
+    expect(result).toMatchObject({ settleRefund: { state: 'Settled', transactionId: 'hand-settled' } });
+    const refund = await stored(ids[0]);
+    expect(refund).toMatchObject({ state: 'Settled', transactionId: 'hand-settled' });
+    expect(refund.metadata).toMatchObject(metadata);
+  });
+
   it('(f1) returns both fresh states with one Stripe read for the payment', async () => {
     const { ids, pi, orderId } = await cardPayment([{ transactionId: 're_read_fail' }, { transactionId: 're_read_wait' }]);
     answer(pi, 're_read_fail', 'failed');
