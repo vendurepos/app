@@ -106,6 +106,17 @@ describe.each([
         status: 'applied', warnings: [{ code: 'total_mismatch', bridgeMinor: 1 }],
       });
     });
+
+    it('p2 stores still compare v4 figures exactly', async () => {
+      // Pin #38's exact compare on p2 stores: #911's slack applies only when F > 1.
+      const command = shiftedSale(1);
+      command.version = newestVersion;
+      const result = await run(command);
+      expect(result.status).toBe('applied');
+      expect(result.warnings).toContainEqual({
+        code: 'figures_mismatch', fields: [{ field: 'taxMinor', tillMinor: 201, serverMinor: 200 }],
+      });
+    });
   }
 
   if (rawPrice === 15421) {
