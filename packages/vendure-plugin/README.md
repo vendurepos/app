@@ -24,6 +24,8 @@ warning. Once the sale has started writing (Vendure publishes its first event th
 failure rolls the whole transaction back as a transient 503 and Vendure drops the events it had
 emitted; the resend is checked again. A plugin bug before that point is a stored `internal_error`.
 
+When a store's money precision p differs from its currency's ISO digits e, `order.create` sends `display` in ISO units and the payload in store units. `display.totalMinor × 10^(p−e)` must equal `payload.totalMinor`, and likewise for `taxMinor`, compared exactly by cross-multiplication when p < e. When p > e, each `cashRoundings[].minor` must be a multiple of 10^(p−e). The payload is in store units only when the till's transport scales it (TallyUI 6.33.0's `createVendureOrderTransport`); a till that sends the whole sale in ISO units there (TallyUI before 6.33.0, or a host that does not wire that transport yet) is refused `invalid_payload`. The common case is a zero-decimal currency such as JPY or KRW on Vendure's default precision 2. At p = e nothing changes.
+
 **Needs an admin.** A sale whose stock take-back fails, or that a plugin bug stops part-way, is
 kept as far as it got and marked `needs_admin` in the `tally_command` ledger; it answers 409
 until an admin resolves it through the Admin API. `tallyNeedsAdminCommands` lists the waiting sales;

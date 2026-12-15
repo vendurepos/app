@@ -3,7 +3,7 @@ import { parse } from 'graphql';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { TallyCommand } from '../src';
 import { createPluginTestEnvironment } from './env';
-import { orderCommand } from './payloads';
+import { displayAtIso, orderCommand } from './payloads';
 
 type AdminOrder = {
   totalWithTax: number;
@@ -38,7 +38,7 @@ describe('cash rounding across channel tax modes and currencies', () => {
     expect(updateChannel).toMatchObject({ pricesIncludeTax, defaultCurrencyCode, availableCurrencyCodes });
   }
 
-  async function createMethod(increment: 5 | 10) {
+  async function createMethod(increment: 5 | 10 | 1000) {
     const code = `cash-${increment}`;
     const args = { tender: 'cash', roundingIncrement: String(increment), roundingMode: 'nearest' };
     const { createPaymentMethod } = await adminClient.query<{ createPaymentMethod: { id: string } }>(parse(`
@@ -60,7 +60,7 @@ describe('cash rounding across channel tax modes and currencies', () => {
     }
   });
 
-  function rounded(command: ReturnType<typeof orderCommand>, method: 'cash-5' | 'cash-10', minor: number) {
+  function rounded(command: ReturnType<typeof orderCommand>, method: 'cash-5' | 'cash-10' | 'cash-1000', minor: number) {
     const { payload } = command;
     const [payment] = payload.payments;
     return { ...command, version: 10, payload: { ...payload, totalMinor: payment.amountMinor,
@@ -68,15 +68,17 @@ describe('cash rounding across channel tax modes and currencies', () => {
       payments: [{ ...payment, methodId: method }], cashRoundings: [{ paymentId: payment.clientPaymentId, minor }],
     } };
   }
-  async function yenSale(minor: number) {
+  async function yenSale(minor: number, unitPriceMinor = 123400) {
     await setChannel(false, 'JPY');
-    await createMethod(10);
-    const command = orderCommand([{ custom: { name: 'Item', taxStatus: 'none' }, quantity: 1, unitPriceMinor: 1234, ratePpm: 0 }],
-      [{ method: 'cash', amountMinor: 1230 }]);
+    await createMethod(1000);
+    const command = orderCommand([{ custom: { name: 'Item', taxStatus: 'none' }, quantity: 1, unitPriceMinor, ratePpm: 0 }],
+      [{ method: 'cash', amountMinor: 123000 }]);
     command.payload.currency = 'JPY';
     command.payload.display!.currency = 'JPY';
     command.payload.display!.exponent = 0;
-    return rounded(command, 'cash-10', minor);
+    const sale = rounded(command, 'cash-1000', minor);
+    displayAtIso(sale.payload, 2);
+    return sale;
   }
 
   async function expectApplied(command: ReturnType<typeof rounded>, total: number, cashMinor: number, bridgeMinor?: number) {
@@ -112,18 +114,18 @@ describe('cash rounding across channel tax modes and currencies', () => {
     expect(order.taxSummary.reduce((sum, rate) => sum + rate.taxTotal, 0)).toBe(command.payload.taxMinor);
   });
 
-  it('J1: rounds 1234 yen to a cash payment of 1230 yen', async () => {
-    await expectApplied(await yenSale(-4), 1230, -4);
+  it('J1: rounds ¥1234 to a cash payment of ¥1230 (raw 123400 to 123000)', async () => {
+    await expectApplied(await yenSale(-400), 123000, -400);
   });
 
   it('J2: applies a +1 yen bridge alongside the -5 yen cash rounding', async () => {
-    // Payload goods are 1235, one raw off 1234 and inside the bound of 2 × 100 raw on a JPY p2 store (bridge-bound.ts, #911).
-    await expectApplied(await yenSale(-5), 1230, -5, 1);
+    // Payload goods are 123500, one yen over the line's 123400 and inside the bound of 2 × 100 raw.
+    await expectApplied(await yenSale(-500), 123000, -500, 100);
   });
 
   it('J3: a 3-raw bridge on a JPY p2 store is below one yen: applied, no total_mismatch', async () => {
-    const command = await yenSale(-7);
-    await expectApplied(command, 1230, -7, 3);
+    const command = await yenSale(-400, 123397);
+    await expectApplied(command, 123000, -400, 3);
     const { result } = await connection.rawConnection.getRepository(TallyCommand).findOneByOrFail({ id: command.id });
     expect(result!.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'total_mismatch' }));
   });

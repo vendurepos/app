@@ -6,7 +6,7 @@ import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
-import { orderCommand } from './payloads';
+import { displayAtIso, orderCommand } from './payloads';
 
 class ThreeDecimalMoneyStrategy extends DefaultMoneyStrategy { readonly precision = 3; }
 
@@ -59,9 +59,10 @@ describe('a precision-3 store selling EUR: refund and product edit compare raw t
       { id: mug })).productVariant.product.id;
     const opened = await post(envelope('register.session.open', { ...session, openedAt: new Date().toISOString(), countedFloatMinor: 0 }));
     expect(opened).toMatchObject({ status: 'applied' });
-    const command = orderCommand([{ variantId: mug, quantity: 1, unitPriceMinor: 12345 }]);
+    const command = orderCommand([{ variantId: mug, quantity: 1, unitPriceMinor: 12360 }]);
+    displayAtIso(command.payload, 3);
     T = command.payload.totalMinor;
-    expect(T).toBe(15431);
+    expect(T).toBe(15450);
     command.payload.payments = [{ clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: T }];
     const result = await run(command);
     expect(result, JSON.stringify(result.error)).toMatchObject({ status: 'applied' });
@@ -79,22 +80,22 @@ describe('a precision-3 store selling EUR: refund and product edit compare raw t
   it('r1: refuses a refund one raw unit short without recording a refund', async () => {
     const command = refund(T - 1);
     expect(await post(command)).toEqual({ id: command.id, status: 'rejected', error: { code: 'amount_mismatch',
-      message: "Refund total 15430 does not match the server's 15431", data: { expectedMinor: 15430, serverMinor: 15431 } } });
+      message: "Refund total 15449 does not match the server's 15450", data: { expectedMinor: 15449, serverMinor: 15450 } } });
     expect((await adminOrder()).payments.flatMap(payment => payment.refunds)).toEqual([]);
   });
 
   it('r2: refuses a refund rescaled to cents without recording a refund', async () => {
     const command = refund(Math.round(T / 10));
     expect(await post(command)).toEqual({ id: command.id, status: 'rejected', error: { code: 'amount_mismatch',
-      message: "Refund total 1543 does not match the server's 15431", data: { expectedMinor: 1543, serverMinor: 15431 } } });
+      message: "Refund total 1545 does not match the server's 15450", data: { expectedMinor: 1545, serverMinor: 15450 } } });
     expect((await adminOrder()).payments.flatMap(payment => payment.refunds)).toEqual([]);
   });
 
   it('r3: settles the external refund for the raw order total', async () => {
     expect(await post(refund(T))).toMatchObject({ status: 'applied', refund: {
-      byMethod: { external: 15431 }, refunds: [{ state: 'Settled', totalMinor: 15431 }],
+      byMethod: { external: 15450 }, refunds: [{ state: 'Settled', totalMinor: 15450 }],
     } });
-    expect((await adminOrder()).payments.flatMap(payment => payment.refunds)).toEqual([{ total: 15431 }]);
+    expect((await adminOrder()).payments.flatMap(payment => payment.refunds)).toEqual([{ total: 15450 }]);
   });
 
   it('e1: reads the raw stored base price', async () => {

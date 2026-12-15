@@ -1,11 +1,12 @@
 // TallyUI ADR-094: order.create's `cashRoundings`, the till's cash rounding per payment. The plugin checks the entries
 // against the channel's own rounding cash methods and never takes the till's figure on trust.
 import type { CashRounding } from '../config/strategies';
+import { currencyDecimals } from '../vendored/money';
 import { CASH_ROUNDING_BOUND_FACTOR, MAX_CASH_ROUNDINGS } from './constants';
 import type { TenderMethod, TenderPayment } from './payment-methods.service';
 
 export type CashRoundingEntry = { paymentId: string; minor: number };
-type CashPayload = { totalMinor: number; payments: TenderPayment[]; display?: { totalMinor: number }; cashRoundings?: unknown };
+type CashPayload = { currency?: string; totalMinor: number; payments: TenderPayment[]; display?: { totalMinor: number }; cashRoundings?: unknown };
 export type CashRoundingRefusal = { code: 'invalid_payload' | 'total_mismatch'; message: string; data?: Record<string, number> };
 
 const entriesOf = (payload: CashPayload): CashRoundingEntry[] => Array.isArray(payload.cashRoundings) ? payload.cashRoundings : [];
@@ -43,12 +44,18 @@ export function cashRoundingPayloadErrors(payload: CashPayload): string[] {
   return errors;
 }
 
-/** The payload as it would be without the cash rounding (the goods total); the same object when the sum is 0. */
-export function withoutCashRounding<P extends CashPayload>(payload: P): P {
+/** Restore the goods total in store units and the display total in ISO units when the rounding is on its grid. */
+export function withoutCashRounding<P extends CashPayload>(payload: P, precision?: number): P {
   const sum = cashRoundingSum(payload);
   if (sum === 0) return payload;
+  let delta = 0;
+  if (precision !== undefined && payload.currency && payload.currency !== 'XXX') {
+    try { delta = precision - currencyDecimals(payload.currency); } catch { delta = 0; }
+  }
+  const factor = 10 ** Math.abs(delta);
+  const displaySum = delta <= 0 ? sum * factor : sum % factor === 0 ? sum / factor : 0;
   return { ...payload, totalMinor: payload.totalMinor - sum,
-    ...(payload.display ? { display: { ...payload.display, totalMinor: payload.display.totalMinor - sum } } : {}) };
+    ...(payload.display ? { display: { ...payload.display, totalMinor: payload.display.totalMinor - displaySum } } : {}) };
 }
 
 // Per entry, in payload order, the figures any one of which inside a limit explains it: the entry and the running sum

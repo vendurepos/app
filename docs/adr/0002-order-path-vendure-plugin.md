@@ -133,7 +133,10 @@ check; `a71d29c` is a type fix in `fiscal-figures.ts`. A re-vendor from
 medusapos@8667f71 would drop them, so each file's header names these
 commits. Both files leave this state through core: `payload-shape.ts` when
 TallyUI/tallyui#275 lands, `fiscal-figures.ts` with core's own copy, which
-adds refusals (tidy pass B8, 2026-10-14).
+adds refusals (tidy pass B8, 2026-10-14). Money cutover P2 (2026-12-15)
+copied core 6.33.0's store-precision rule into `fiscal-figures.ts`
+verbatim (lines 10-21, 115-118, 136-137); the rest of core's copy still
+awaits its own re-vendor.
 
 `vendored/versions.ts` was deleted on 2026-10-14 (tidy pass B8): it was unread since
 vendurepos/app#53. `/info` and the gate read the plugin's own `ORDER_CREATE_VERSIONS`
@@ -651,11 +654,11 @@ every field is checked against its version in step 4 (ruling 17).
 | `customerId` (v3+) | instruction | the customer by id. A well-formed id the store cannot resolve (unknown, in another channel, deleted) never holds the sale: the sale is kept with the email or walk-in customer and a `customer_ignored` warning naming the id. An id over 64 characters is malformed and refused as unstored `invalid_payload`, "customer.customerId: expected a string of at most 64 characters" (TallyUI core's message), after the replay read, so an applied command still replays (Front desk, 2026-09-30, vendurepos/app#43). A refusal is for a problem that would make every sale from this till fail until the store is fixed (a stock location, a sales channel), so it is noticed at once and the retry applies; a problem with one sale's own references is not, because a sale stuck in an outbox for days is worse (Front desk, 2026-09-30) | value-ranges.ts:42-48, payload-shape.ts:65, svc:575-581; tested at ledger.e2e.ts:246 (unknown; another channel: the walk-in, not added to it), ledger.e2e.ts:271 (64 applies, over 64 refused), ledger.e2e.ts:642 (over 64 replays) |
 | **`display` (v3+)** | | | |
 | `currency` | informational | must equal `payload.currency` | fiscal-figures.ts:91 |
-| `exponent` | informational | must equal the currency's decimals | fiscal-figures.ts:105 |
+| `exponent` | informational | must equal the currency's decimals | fiscal-figures.ts:145 |
 | `taxInclusive` | informational | type-checked only | fiscal-figures.ts:64 |
 | `subtotalMinor`, `discountMinor`, `orderDiscountMinor` | informational | type-checked only | fiscal-figures.ts:65 |
-| `taxMinor` | informational | must equal `payload.taxMinor` | fiscal-figures.ts:93 |
-| `totalMinor` | informational | must equal `payload.totalMinor` | fiscal-figures.ts:92 |
+| `taxMinor` | informational | must equal `payload.taxMinor` after scaling by 10^(p−e) | fiscal-figures.ts:127-128 |
+| `totalMinor` | informational | must equal `payload.totalMinor` after scaling by 10^(p−e); `cashRoundings[].minor`: a multiple of 10^(p−e) when p > e | fiscal-figures.ts:125-126, fiscal-figures.ts:141-142 |
 | `lines[].clientLineId` | informational | must name a `payload.lines[]` line, once | fiscal-figures.ts:100-101 |
 | `lines[].amountMinor` | informational | type-checked only | fiscal-figures.ts:71 |
 | `lines[].discounts[].discountId`, `.label`, `.amountMinor` | informational | type-checked only | fiscal-figures.ts:76-78 |
