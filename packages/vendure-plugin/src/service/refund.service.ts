@@ -13,7 +13,7 @@ import { channelRefunds, isMarkedFailed } from './channel-refunds';
 import {
   CREATED_AT_SKEW_MS, Unstored, claim, clientTimeRefusal, loneSurrogateRefusal, nulRefusal, refuse, replayRead, storeRejection, transientAfterClaim, versionRefusal,
 } from './command-ledger';
-import { ORDER_REFUND_VERSIONS } from './constants';
+import { CASHIER_CHECK_ID_MAX_LENGTH, ORDER_REFUND_VERSIONS } from './constants';
 import { ErrorResultThrown, loggerCtx, unwrap } from './errors';
 import { OrderCreateService } from './order-create.service';
 import { PaymentMethodsService, handlerLabel } from './payment-methods.service';
@@ -50,8 +50,8 @@ export class RefundService {
       const { cashierCheckId: checkId, ...rest } = command.payload;
       const shape = refundPayloadErrors(rest, version);
       if (shape.length) return refuse(id, 'invalid_payload', shape.join('; '));
-      if (checkId !== undefined && (typeof checkId !== 'string' || checkId.length < 1 || checkId.length > 64)) {
-        return refuse(id, 'invalid_payload', 'cashierCheckId: expected a non-empty string of at most 64 characters');
+      if (checkId !== undefined && (typeof checkId !== 'string' || checkId.length < 1 || checkId.length > CASHIER_CHECK_ID_MAX_LENGTH)) {
+        return refuse(id, 'invalid_payload', `cashierCheckId: expected a non-empty string of at most ${CASHIER_CHECK_ID_MAX_LENGTH} characters`);
       }
       cashierCheckId = checkId;
     } else {
