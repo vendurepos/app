@@ -48,6 +48,7 @@ import { ReceiptEmailLimits } from './service/receipt-email-limits.service';
 import { RegisterApprovalService } from './service/register-approval.service';
 import { CashierCheckService } from './service/cashier-check.service';
 import { RegisterService, TALLY_PLUGIN_OPTIONS } from './service/register.service';
+import { MoneyUnitsService } from './service/money-units.service';
 import { RefundService } from './service/refund.service';
 import { STORE_EPOCH_FIELD, STORE_EPOCH_NAMESPACE, StoreEpochService } from './service/store-epoch.service';
 import { ReportService } from './service/report.service';
@@ -127,7 +128,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   entities: [TallyCommand, ...REGISTER_ENTITIES, ...DISPLAY_ENTITIES, TallyReceiptEmailWindow, TallyCashierCheck],
   controllers: [TallyInfoController, TallyCommandsController, TallyRegistersController, TallyReportsController, TallyDisplaysController, TallyReceiptEmailController,
     TallyStockEditController, TallyProductEditController, TallyCouponsController, TallyTerminalController, CashierCheckController],
-  providers: [OrderCreateService, PaymentMethodsService, RegisterService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
+  providers: [OrderCreateService, PaymentMethodsService, RegisterService, MoneyUnitsService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
     PendingRefundReconciler, StoreEpochService, CashierCheckService,
     CouponPricingService, TallyTerminalService, ProductEditService,
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
@@ -201,6 +202,7 @@ export class TallyPosPlugin implements OnApplicationBootstrap {
     private contexts: RequestContextService,
     private processContext: ProcessContext,
     private storeSetup: StoreSetupService,
+    private moneyUnits: MoneyUnitsService,
   ) {}
 
   // ADR 0002 "Store configuration" (review 9): in the server process only, every channel gets the
@@ -213,6 +215,7 @@ export class TallyPosPlugin implements OnApplicationBootstrap {
       const ctx = await this.contexts.create({ apiType: 'admin', channelOrToken: channel.token });
       await this.connection.withTransaction(ctx, tx => this.storeSetup.ensureChannelSetup(tx));
     }
+    await this.moneyUnits.logLegacyChannels().catch((error: unknown) => Logger.warn(`Money units check skipped: ${String(error)}`, loggerCtx));
     // Not awaited: the check never delays the start.
     void this.warnWithoutEmailIndex().catch((error: unknown) => Logger.debug(`Customer index check skipped: ${String(error)}`, loggerCtx));
   }

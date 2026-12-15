@@ -365,7 +365,7 @@ Version 14 (TallyUI ADR-099) lets a custom line carry `virtual: true` and `downl
 
 ### Register version 2: resume, take-over and unknown sessions
 
-The plugin answers register contract versions 1 to 5 (`/tally/v1/info` lists `"register": [1, 2, 3, 4, 5]`); versions 3 to 5 are below. The design is ADR 0006 (`docs/adr/0006-register-v2.md`), after TallyUI ADR-078.
+The plugin implements register contract versions 1 to 6. `/tally/v1/info` lists `"register": [1, 2, 3, 4, 5, 6]` on channels that advertise store money units and omits 6 elsewhere. Versions 3 to 6 are below. The design is ADR 0006 (`docs/adr/0006-register-v2.md`), after TallyUI ADR-078.
 
 - Every open records the till's `deviceId`; a version 2 open also records `deviceName`.
 - **Resume.** A version 2 open from the till that holds the register's live session resumes that session instead of opening a new one. The id the till sent becomes a permanent alias: later commands and orders naming it act on the live session, and its sales count in the live figures.
@@ -419,6 +419,19 @@ Version 5 is version 4 with one addition: `register.closure.submit` may carry `c
 - `countNote` is optional. When present it must be a string that is not blank after trimming and is at most 1000 code points long. Anything else, or a `countNote` at version 1 to 4, is refused `invalid_payload` and nothing is stored. A lone surrogate anywhere in a register command, the note included, is refused the same way.
 - The closure row stores the note cleaned as TallyUI cleans it: control characters other than the line feed are removed, then the note is trimmed. A note with nothing left is stored as `null`. The note changes no figure, variance or approval.
 - The register read returns it as each closure's `countNote`.
+
+### Money units per channel
+
+Register contract 6 has version 5's exact fields. Every money figure is in the store's units: for example, at precision 2 a float of ¥10,000 is sent and stored as `1000000`. The plugin does not convert it.
+
+`GET /tally/v1/info` adds `moneyUnits: 'store'` and lists register versions 1–6 when the store precision equals the channel currency's ISO digits. All six versions then use identical numbers. When the precision is finer, the channel advertises only if it has no session (open or closed) whose `openVersion` is null or below 6. Otherwise, or when the precision is coarser or the digits cannot be determined, `/info` omits `moneyUnits` and lists versions 1–5.
+
+On an advertising channel with finer precision, new commands below version 6 are refused with `unsupported_version` and `{ register: 6 }`: update the till to TallyUI 6.33.0 or later. A non-advertising channel refuses version 6 with `unsupported_version` and `{ register: 5 }`. Neither refusal is stored; previously recorded commands still replay.
+
+At server startup, each finer-precision channel with legacy sessions gets one error line naming its code, currency, precision and counts of register sessions, closures and POS orders. It keeps register contract 1–5 without `moneyUnits` until that data is migrated. The plugin rewrites nothing.
+
+`POST /tally/v1/terminal/collect` `amountMinor` is always hundredths (Stripe minor = ISO minor = Vendure raw): the plugin refuses card collection on any store whose precision is not 2 or whose currency is not two-decimal, so the till sends it unconverted.
+Vendure also assigns every order to the default channel, so on a default channel the line's POS-order count includes every channel's POS orders.
 
 ### Store epoch: GET /tally/v1/info storeEpoch
 

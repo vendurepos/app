@@ -59,7 +59,7 @@ describe('a precision-2 store selling JPY: refund and product edit compare raw u
     }]) { id } }`), { id: mug });
     mugProduct = (await adminClient.query(parse('query($id: ID!) { productVariant(id: $id) { product { id } } }'),
       { id: mug })).productVariant.product.id;
-    const opened = await post(envelope('register.session.open', { ...session, openedAt: new Date().toISOString(), countedFloatMinor: 0 }));
+    const opened = await post({ ...envelope('register.session.open', { ...session, openedAt: new Date().toISOString(), countedFloatMinor: 0 }), version: 6 });
     expect(opened).toMatchObject({ status: 'applied' });
     const command = orderCommand([{ variantId: mug, quantity: 1, unitPriceMinor: 120000 }]);
     command.payload.currency = 'JPY';

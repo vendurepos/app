@@ -8,6 +8,7 @@ import { DisplaySignallingService } from '../service/display-signalling.service'
 import type { IceServer } from '../service/display-signalling.service';
 import { ADVERTISED_ORDER_CREATE_VERSIONS, MAX_SHIPPING_LINES, ORDER_REFUND_VERSIONS, REGISTER_VERSIONS, TAX_EXEMPT_SUPPORT } from '../service/constants';
 import { PaymentMethodsService } from '../service/payment-methods.service';
+import { MoneyUnitsService } from '../service/money-units.service';
 import type { StripeTenderMethod, TenderMethod } from '../service/payment-methods.service';
 import { TALLY_PLUGIN_OPTIONS } from '../service/register.service';
 import type { RegisterApprovalOptions } from '../service/register.service';
@@ -38,6 +39,7 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   /** #332: only when the plugin's `registerApproval` option is set. */
   registerApproval?: { thresholdMinor: number };
   cashierCheck?: { v: 2 };
+  moneyUnits?: 'store';
   /** #487: the caller's own permissions on the active channel (a device-key till cannot read Admin `me`). */
   permissions: string[] };
 
@@ -56,6 +58,7 @@ export class TallyInfoController {
     @Inject(TALLY_PLUGIN_OPTIONS) private readonly options: RegisterApprovalOptions,
     private readonly paymentMethods: PaymentMethodsService, private readonly zones: ZoneService,
     private readonly storeEpoch: StoreEpochService,
+    private readonly moneyUnits: MoneyUnitsService,
   ) {
     const { taxOptions, entityOptions } = configService;
     this.taxRounding = taxRoundingFor({
@@ -73,7 +76,8 @@ export class TallyInfoController {
   async info(@Ctx() ctx: RequestContext): Promise<TallyInfo> {
     const zones = await this.zones.getAllWithMembers(ctx);
     const taxExempt = TAX_EXEMPT_SUPPORT.taxExempt && !ctx.channel.pricesIncludeTax && ctx.userHasPermissions([tallyPosTaxExempt.Permission]);
-    const info: TallyInfo = { contracts: { 'order.create': [...ADVERTISED_ORDER_CREATE_VERSIONS], register: [...REGISTER_VERSIONS],
+    const advertises = await this.moneyUnits.advertises(ctx);
+    const info: TallyInfo = { contracts: { 'order.create': [...ADVERTISED_ORDER_CREATE_VERSIONS], register: REGISTER_VERSIONS.filter(v => v < 6 || advertises),
       'order.refund': [...ORDER_REFUND_VERSIONS] }, taxRounding: this.taxRounding,
       storeEpoch: await this.storeEpoch.current(ctx),
       taxZone: { byAddress: this.taxByAddress, countries: this.zoneCountries(ctx, zones), strategy: this.strategyKind,
@@ -94,6 +98,7 @@ export class TallyInfoController {
     const approval = this.options.registerApproval;
     if (approval) info.registerApproval = { thresholdMinor: approval.thresholdMinor };
     if (configuredNativeStrategy(this.configService.authOptions.adminAuthenticationStrategy)) info.cashierCheck = { v: 2 };
+    if (advertises) info.moneyUnits = 'store';
     return info;
   }
 
