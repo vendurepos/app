@@ -1,16 +1,50 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-15)
+
+**Card payments through Stripe Terminal, and money on stores whose precision is not their currency's.**
+- The plugin now registers its Stripe Terminal payment handler. A till can take a card on a reader through the plugin and refund it.
+- On a store whose money precision differs from its currency's ISO digits, `order.create` now checks its figures at the store's precision, and register contract 6 carries money in store units. Such a store needs TallyUI 6.33.0 or later on every till, and it cannot sell from the VendurePOS till yet (see Known gaps).
+- The release also adds:
+  - cashier checks and attribution on device-key tills;
+  - the till's product edit;
+  - register contracts 4 and 5 (opening float, count note);
+  - sales report v6;
+  - the store epoch.
+- Four migrations.
 
 ### Upgrading
 
-- Run `TallyPosCashierCheck1791800000000` before starting this version. It creates `tally_cashier_check`. A rollback can leave the table in place; `down` drops it and every recorded attempt.
-- Then run `TallyPosCashierAttribution1791900000000`. It adds `administratorId` to `tally_cashier_check` and the nullable `customFieldsTallycashieradministratorid` and `customFieldsTallycashiercheckid` columns to `order`. A rollback can leave them in place; the old version ignores them. Its `down` drops them and every recorded attribution.
-- Then run `TallyPosClosureCountNote1792000000000`. It adds the nullable text column `countNote` to `tally_register_closure`. A rollback can leave it in place; the old version ignores it. Its `down` drops the column and every stored count note.
-- **Migration:** run the new migration `TallyPosClosureOpeningFloat1791700000000` before starting this version. It adds three nullable columns to `tally_register_closure`. A rollback can leave them in place; the old version ignores them. Its `down` drops them and every recorded opening float.
+- **Migrations, in this order, before starting this version.** Vendure runs pending migrations in timestamp order, which is this order.
+  1. `TallyPosClosureOpeningFloat1791700000000` adds three nullable columns to `tally_register_closure`. Its `down` drops them and every recorded opening float.
+  2. `TallyPosCashierCheck1791800000000` creates `tally_cashier_check`. Its `down` drops it and every recorded attempt.
+  3. `TallyPosCashierAttribution1791900000000` adds `administratorId` to `tally_cashier_check`, and the nullable `customFieldsTallycashieradministratorid` and `customFieldsTallycashiercheckid` columns to `order`. Its `down` drops them and every recorded attribution.
+  4. `TallyPosClosureCountNote1792000000000` adds the nullable text column `countNote` to `tally_register_closure`. Its `down` drops the column and every stored count note.
+
+  A rollback can leave all four in place, and 0.10.0 ignores them.
+- **Stripe Terminal handler:** the plugin adds `tally-stripe-terminal` to `paymentOptions.paymentMethodHandlers`, and a handler of your own with that code is kept.
+  - Its args are the Stripe secret key and the Stripe Terminal location id.
+  - A store without a Stripe Terminal payment method makes no Stripe calls.
+  - Card collection needs money precision 2 and a two-decimal currency.
+- **Fulfilment process:** the plugin appends its own fulfilment process to `shippingOptions.process`, after Vendure's `defaultFulfillmentProcess` when you set none (#720). If you set your own list, keep `defaultFulfillmentProcess` in it.
+- **Settings store:** the plugin adds the read-only global field for `storeEpoch` to `settingsStoreFields`. No migration.
+- **Stores whose precision differs from their currency's ISO digits** (for example yen on Vendure's default precision 2):
+  - update every till to TallyUI 6.33.0 or later first. That alone does not make such a store work: see Known gaps for the VendurePOS till and for refunds;
+  - a till older than that is refused on `order.create` and, on an advertising channel, on register commands;
+  - stores at precision 2 with a two-decimal currency are unchanged.
+
+  See Changed, and the README's "Money units per channel".
+- **Rolling back to 0.10.0:**
+  - `/tally/v1/info` loses the new markers (`cashierCheck`, `productEdit`, `storeEpoch`, `moneyUnits`, register 4 to 6, `order.create` 14 and 15, `order.refund` 3, the Stripe Terminal entries in `paymentMethods`), so a till stops using those features.
+  - 0.10.0 has no `tally-stripe-terminal` handler. Disable the Stripe Terminal payment methods first. A payment taken under 0.11.0 stays on its order, but refund it in Stripe, not from Vendure.
+  - A rollback of more than 7 days lets Vendure's orphaned settings cleanup delete the store epoch. Tills then clear their local data after the re-upgrade.
 
 ### Added
 
+- **Stripe Terminal card payments (VP-2, VP-3c).** The plugin registers the `tally-stripe-terminal` payment handler. A till drives the reader through four new routes: `POST /tally/v1/terminal/readers`, `collect`, `status` and `cancel` (`TallyPosSell` or `CreateOrder`).
+  - `order.create` checks each Stripe Terminal leg against Stripe before it writes the sale. A leg that does not match is stored as `payment_unverified`. A disabled or shared Stripe Terminal code is refused `store_configuration` and not stored. Such a leg never falls back to `tally-pos`.
+  - The payment is created `Authorized` and captured just before the fulfilment. A failed or uncertain capture leaves the order `PaymentAuthorized`, with no fulfilment and a `payment_capture_*` warning.
+  - `order.refund` refunds such a payment at Stripe (ADR 0010).
 - Register contract 6 uses version 5's fields with money in store units. `GET /tally/v1/info` advertises it with `moneyUnits: 'store'` per channel.
 - `GET /tally/v1/registers/:id`: each `failedRefunds` entry carries `orderCode`, the Vendure order code of the refund's sale (vendurepos/app#635), so a till can name the order to retry or pay out. Additive; older tills ignore it.
 - `POST /tally/v1/cashier-checks` lets a device-key till check a cashier's password and channel permissions without a login or token. A passed check returns `checkId`, the id of the stored check. `/tally/v1/info` advertises `cashierCheck: { v: 2 }` when native admin sign-in is configured.
@@ -48,6 +82,18 @@
 - Every sales report excludes orders with unsettled Stripe Terminal payments from sales (#678). It lists possible charges under `unsettled` and orders whose unsettled card legs were all cancelled or released under `notPaid`. Both lines show settled payments in total and by method so they tie to the register. Once every card leg of a sale under `unsettled` settles, the sale counts once in sales; a sale under `notPaid` counts once in sales when its settled payments cover its total, for example when an admin adds a manual payment for the rest; a register closed before that keeps the expected amount it closed with.
 - A till refund with `destination: 'cash'` whose refund would take any amount from a Stripe Terminal payment is now refused (`invalid_payload`, path `destination`) before anything is refunded. Before, Stripe refunded the card while the till handed back cash. A cash refund that lands only on the sale's Tally payments still applies (#717).
 - A Stripe Terminal setup refusal on `order.create` (an invalid API key, a currency the reader cannot take, money precision other than 2) now answers the same fixed sentence as the till's Stripe Terminal routes, plus the leg's `path` and `clientPaymentId` in `error.data` when it is found before the sale. Stripe's or the handler's own reason, with Stripe's request id, goes only to the server log as a warning, never to the till (#680, #734). The same refusal found after the check, if the key breaks while the sale is written, now answers `store_configuration` too. Before, the sale rolled back with HTTP 503, so the till retried it until the key was fixed. Both stay unstored, so the till's same command applies once the store is fixed.
+
+### Known gaps
+
+These two apply to stores whose money precision differs from their currency's ISO digits, for example yen on Vendure's default precision 2.
+- **The VendurePOS till cannot sell there yet.** The till app refuses to sign in to such a store until its remaining money conversions ship (vendurepos/app#1004). The plugin accepts these stores, but our own till does not use them yet.
+- **Refunds can be refused.** TallyUI up to and including 6.34.0 works out a till refund's total wrongly on such a store when the sale has a till discount or a rounding line (TallyUI #2431). The till refuses the refund, or the plugin refuses it as `amount_mismatch`. Nothing is refunded.
+
+The other gaps:
+- **Store precision is checked against the channel's default currency only.** On a store whose precision differs from its currency's ISO digits, a sale in a second channel currency with different digits is checked against the default currency's digits (vendurepos/app#1003).
+- **Attempt tables are never pruned.** Register approvals and cashier checks keep every attempt. The approval window is not yet time-zone proof (vendurepos/app#974).
+- **Test gaps** after the money cutover: an off-grid bridge bound and cash rounding e2e (vendurepos/app#1001), and the register's replay-before-strict order (vendurepos/app#987).
+- **Closed before this release:** the product edit's 2-digit price gate (#884), and the till's amounts on non-2-digit channels (#886, app#910).
 
 ## 0.10.0 (2026-12-03)
 

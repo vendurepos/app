@@ -428,6 +428,10 @@ Register contract 6 has version 5's exact fields. Every money figure is in the s
 
 On an advertising channel with finer precision, new commands below version 6 are refused with `unsupported_version` and `{ register: 6 }`: update the till to TallyUI 6.33.0 or later. A non-advertising channel refuses version 6 with `unsupported_version` and `{ register: 5 }`. Neither refusal is stored; previously recorded commands still replay.
 
+TallyUI 6.33.0 is not enough on its own to make such a store work. Two gaps remain:
+- **No VendurePOS till yet.** The VendurePOS till app refuses to sign in to a store whose precision differs from its currency's digits until its remaining money conversions ship (vendurepos/app#1004).
+- **Some refunds are refused.** TallyUI up to and including 6.34.0 works out a till refund's total wrongly there when the sale has a till discount or a rounding line (TallyUI #2431). The till refuses the refund, or the plugin refuses it as `amount_mismatch`. Nothing is refunded.
+
 At server startup, each finer-precision channel with legacy sessions gets one error line naming its code, currency, precision and counts of register sessions, closures and POS orders. It keeps register contract 1–5 without `moneyUnits` until that data is migrated. The plugin rewrites nothing.
 
 `POST /tally/v1/terminal/collect` `amountMinor` is always hundredths (Stripe minor = ISO minor = Vendure raw): the plugin refuses card collection on any store whose precision is not 2 or whose currency is not two-decimal, so the till sends it unconverted.
@@ -460,7 +464,7 @@ A till or back office reads one register of the active channel, to show or repri
 
 A card processor can accept a refund and pay it out later (ADR 0010). The plugin adds a refund process to `paymentOptions.refundProcess` that allows Pending → Pending, so such a refund stays `Pending` until it is known. If you set your own list, keep `defaultRefundProcess` in it. The process also re-reads each refund row under a lock on every transition, under any payment handler. A transition whose stored state has moved on, such as a second admin settling a refund already settled, is refused: `Refund <id> is Settled now, not Pending; reload the order before changing it`.
 
-Stripe Terminal refunds are the only ones the plugin itself leaves `Pending`, and that handler is not registered yet. For them:
+Stripe Terminal refunds (handler `tally-stripe-terminal`, registered since 0.11.0) are the only ones the plugin itself leaves `Pending`. For them:
 
 - The Admin mutation `tallyReconcilePendingRefunds(orderId: ID!)` (`UpdateOrder`) reads the order's `Pending` refunds at Stripe and settles or fails them. It answers one row per refund with `id`, `state`, `needsAttention` (still `Pending` after 45 days) and `checked` (false when Stripe could not be read, or its refund list lacks the refund or shows a status the plugin does not handle).
 - An Admin read of a `Pending` refund's `state` does the same for its order first, once per order per request.
