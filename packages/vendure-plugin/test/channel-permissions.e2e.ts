@@ -1,4 +1,5 @@
 import { Permission, type User } from '@vendure/core';
+// The oracle only: if Vendure moves this internal file, this test fails at import, never the plugin (#974 item 6).
 import { getChannelPermissions } from '@vendure/core/dist/service/helpers/utils/get-user-channels-permissions';
 import { describe, expect, it } from 'vitest';
 import { channelPermissions } from '../src/service/channel-permissions';
@@ -22,6 +23,13 @@ describe('channelPermissions', () => {
     expect(channelPermissions({ roles: [reader] } as User, second.id)).toEqual([]);
   });
 
+  it('does not lend a role held only on another channel', () => {
+    const approver = { permissions: [Permission.SuperAdmin], channels: [second] };
+    const user = { roles: [reader, approver] } as User;
+    expect(channelPermissions(user, first.id)).toEqual(reader.permissions);
+    expect(channelPermissions(user, second.id)).toEqual(approver.permissions);
+  });
+
   it('grants a shared role’s permissions on each listed channel', () => {
     const user = { roles: [writer] } as User;
     expect(channelPermissions(user, first.id)).toEqual(writer.permissions);
@@ -42,7 +50,9 @@ describe('channelPermissions', () => {
   });
 
   it('matches Vendure for a multi-role user on each channel', () => {
-    const user = { roles: [reader, writer] } as User;
+    const user = {
+      roles: [reader, writer, { permissions: [Permission.UpdateSettings], channels: [second] }],
+    } as User;
     const vendure = getChannelPermissions(user.roles);
     for (const channel of [first, second]) {
       const expected = vendure.find(entry => entry.id === channel.id);
