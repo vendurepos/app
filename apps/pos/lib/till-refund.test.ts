@@ -1,4 +1,4 @@
-import type { VendureOrder } from '@tallyui/connector-vendure';
+import { vendureRefundable, type VendureOrder } from '@tallyui/connector-vendure';
 import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundResult, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import { refundPayloadErrors } from '@tallyui/core/server';
 import {
@@ -133,6 +133,24 @@ it('throws for a quantity above what is left to refund', () => {
     lines: [{ orderLineId: 'L1', quantity: 2 }],
   }]);
   expect(() => refundTotalMinor(refunded, { L1: 1 }, 2)).toThrow(RangeError);
+});
+
+describe('#614: a marked-failed refund keeps its units refunded and frees its money', () => {
+  it.each([
+    { name: 'marked failed', metadata: { tallyFailedObservedAt: NOW }, quantity: 0 },
+    { name: 'Failed, not marked', metadata: {}, quantity: 2 },
+    { name: 'Failed, empty marker (connector side; the plugin counts it marked, #1024)', metadata: { tallyFailedObservedAt: '' }, quantity: 2 },
+  ])('$name', ({ metadata, quantity }) => {
+    const o = order([{
+      id: 'rf-failed', total: 1904, items: 1904, shipping: 0, adjustment: 0, state: 'Failed', reason: 'Damaged', metadata,
+      lines: [{ orderLineId: 'L1', quantity: 2 }],
+    }]);
+    const refundable = vendureRefundable(o);
+    expect(refundable.lines.find(l => l.orderLineId === 'L1')!.refundableQuantity).toBe(quantity);
+    if (quantity === 0) expect(() => refundTotalMinor(o, { L1: 1 }, 2)).toThrow(RangeError);
+    else expect(refundTotalMinor(o, { L1: 1 }, 2)).toBe(952);
+    expect(refundable.moneyWithTax).toBe(2904);
+  });
 });
 
 /** As order(), with these lines, the till's TALLY-DISCOUNT surcharges as fetchTillDiscounts reads them, and tallySnapshot. */
