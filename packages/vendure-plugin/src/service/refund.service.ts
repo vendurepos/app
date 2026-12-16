@@ -5,6 +5,7 @@ import {
 import type { ID } from '@vendure/core';
 import { tallyPosRefund } from '../config/permissions';
 import { withTallyRefund } from '../config/strategies';
+import { lockStripePaymentIntent } from '../config/stripe-terminal-handler';
 import { TallyCommand } from '../entities/tally-command.entity';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload, OrderRefundResult } from '../vendored/commands';
 import { refundPayloadErrors } from '../vendored/refund-payload-shape';
@@ -219,6 +220,10 @@ export class RefundService {
               : `no longer exists in this channel; add a Tally POS payment method with code ${payment.method}, then refund again` }[unusable]}`);
         }
         const paidOut: Array<{ transactionId: string; total: number }> = [];
+        // #1046: lock every planned Stripe leg's PaymentIntent in sorted order before any refund, the order order.create (#1030) and the admin rejection use, so a split-card refund cannot deadlock against them.
+        if (stripe) for (const intentId of [...new Set(plan.map(({ payment }) => payment).filter(isTallyStripePayment).map(payment => payment.transactionId))].sort()) {
+          await lockStripePaymentIntent(this.connection, tx, intentId);
+        }
         for (const { payment, share } of plan) {
           withTallyRefund(tx, { ...tallyRefund,
             lines: refunds.length ? [] : lines.map(({ input, line }) => ({ orderLineId: String(line.id), quantity: input.quantity })),
