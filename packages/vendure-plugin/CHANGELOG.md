@@ -24,7 +24,7 @@
 - **Rejecting a sale never cancels a Stripe hold that another order holds (#704).**
   - Error leg: when another order holds the same PaymentIntent live, the rejection skips it and adds a private note naming that order.
   - Authorized leg: when another order holds the same PaymentIntent, the rejection is refused, naming both orders.
-  - The Stripe handler's `cancelPayment`, which the Dashboard reaches when it cancels an `Error` payment, refuses (`cancel_refused`) without calling Stripe in that case.
+  - The Stripe handler's `cancelPayment`, which the Dashboard reaches when it cancels an `Error` payment, refuses (`cancel_held_elsewhere`) without calling Stripe in that case.
   - A rejection takes its PaymentIntent locks before any stock lock, in the same order as `order.create`, so a rejection and a till resend of the same sale can no longer deadlock.
 - **Every Stripe hold release and cancel uses a fresh idempotency key (#702).** Stripe replays a saved response for a key for 24 hours, so one failed release or cancel used to keep failing for a day. Now an admin's retry can release the hold. The capture key stays fixed.
 - **A hand settle of a pending refund keeps the metadata that a reconcile saved in the meantime (#661).** Before, a settle that waited on the reconcile's row lock overwrote those keys.
