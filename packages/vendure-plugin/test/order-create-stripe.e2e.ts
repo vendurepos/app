@@ -1682,7 +1682,7 @@ describe('order.create on Stripe Terminal tenders', () => {
       await connection.rawConnection.getRepository(Payment).update(b.paymentId, { state: 'Cancelled' });
       await a.reject();
       expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
-      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, `tally-cancel-${pi}-${id}`);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, expect.stringMatching(new RegExp(`^tally-cancel-${pi}-${id}-[0-9a-f-]{36}$`)));
       expect(await orderOf(a.result)).toMatchObject({ state: 'Cancelled', payments: [{ id, state: 'Cancelled' }] });
       expect(await stored(a.command.id)).toMatchObject({ status: 'rejected' });
       expect((await privateNotes(a.result)).filter(text => text.includes('was not released'))).toEqual([]);
@@ -1755,7 +1755,7 @@ describe('order.create on Stripe Terminal tenders', () => {
       const id = await errorLeg(leg, 'release_failed');
       expect(await adminCancel(id)).toEqual({ state: 'Cancelled' });
       expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
-      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, `tally-cancel-${pi}-${id}`);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, expect.stringMatching(new RegExp(`^tally-cancel-${pi}-${id}-[0-9a-f-]{36}$`)));
       expect(intents.get(pi)?.status).toBe('canceled');
       expect((await orderOf(a.result)).payments).toMatchObject([{ id, state: 'Cancelled' }]);
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
