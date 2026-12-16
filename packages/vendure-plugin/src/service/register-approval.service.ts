@@ -1,13 +1,12 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { Administrator, ConfigService, Injector, NativeAuthenticationStrategy, Permission, RequestContext, RequestContextService, TransactionalConnection,
-  idsAreEqual } from '@vendure/core';
-import { getUserChannelsPermissions } from '@vendure/core/dist/service/helpers/utils/get-user-channels-permissions';
+import { Administrator, ConfigService, Injector, NativeAuthenticationStrategy, Permission, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { IsNull, Not, type Repository } from 'typeorm';
 import { tallyPosApproveVariance } from '../config/permissions';
 import { TallyRegisterApproval } from '../entities/register.entities';
 import { TallyCommand } from '../entities/tally-command.entity';
+import { channelPermissions } from './channel-permissions';
 import { APPROVAL_FAILURE_WINDOW_MS, APPROVAL_TTL_MS, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, REGISTER_LOCK_NAMESPACE } from './constants';
 import { RegisterService } from './register.service';
 import { jsonbOf } from './sql-json';
@@ -125,7 +124,7 @@ export class RegisterApprovalService {
     const user = await (await this.native()).authenticate(adminCtx, { username: body.username, password: body.password });
     // One answer for an unknown username, a customer and a wrong password: the same status, body and headers.
     if (!user) return answer(401, 'approval_invalid_credentials', 'The username or password is wrong.');
-    const permissions = getUserChannelsPermissions(user).find(channel => idsAreEqual(channel.id, ctx.channelId))?.permissions ?? [];
+    const permissions = channelPermissions(user, ctx.channelId);
     if (!permissions.includes(Permission.SuperAdmin) && !permissions.includes(tallyPosApproveVariance.Permission as Permission)) {
       return answer(403, 'approval_forbidden', body.parkedSale ? "This user can't approve taking over a parked sale." : "This user can't approve register variances.");
     }
