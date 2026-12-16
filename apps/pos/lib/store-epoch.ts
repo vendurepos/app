@@ -7,6 +7,7 @@ import { displayStoreId } from './customer-display';
 import { DEFAULT_CUSTOMER_KEY } from './default-customer';
 import { draftHoldsMoney } from './discard-parked';
 import { openOrderStore, ordersDatabaseName, registerCollections, removeOrderStore, type OrderStore } from './orders-db';
+import { clearSavedCashiers } from './saved-cashiers';
 import { loadSearchFields } from './search-fields';
 import { defaultStore, type KeyValueStore, type Session } from './session';
 import { TERMINAL_LEGS_KEY } from './terminal-legs';
@@ -82,6 +83,7 @@ export async function clearStoreData(session: Session, kv: KeyValueStore = defau
   kv.removeItem(`${DEFAULT_CUSTOMER_KEY}:${scope}`);
   kv.removeItem(`${TERMINAL_LEGS_KEY}:${scope}`);
   kv.removeItem(`${DISPLAY_DEVICE_KEY_KEY}:${displayStoreId(session)}`);
+  clearSavedCashiers({ url: session.url, channelToken: session.channelToken }, kv);
 }
 
 /** Records a reset only once no money is unsent and the store's stale data is gone. */

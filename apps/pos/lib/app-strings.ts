@@ -895,6 +895,8 @@ export const APP_EN = {
   'vendurepos.till_frame.hand_over': 'Hand over',
   'vendurepos.till_frame.hand_till_to': 'Hand the till to',
   'vendurepos.till_frame.another_account': 'Another account…',
+  'vendurepos.till_frame.forget': 'Forget',
+  'vendurepos.till_frame.forget_cashier': 'Forget {name} on this device',
   'vendurepos.till_frame.needs_store': 'Needs the store to switch',
   'vendurepos.till_frame.open_carts_one': '{count} open cart',
   'vendurepos.till_frame.open_carts_other': '{count} open carts',
