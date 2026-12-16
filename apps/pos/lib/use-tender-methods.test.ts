@@ -71,6 +71,22 @@ describe('useTenderMethods', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('H2: changing currency or precision alone recomputes cash rounding without refetching', async () => {
+    const jpy = { precision: 2, currency: 'JPY', capabilities: { orderCreate: 10, register: 1, moneyUnits: 'store' } } as const;
+    const eur = { ...jpy, currency: 'EUR' };
+    fetchMock.mockImplementation(() => answer({ paymentMethods: [
+      { code: 'cash', name: 'Cash', kind: 'cash', rounding: { incrementMinor: 51, mode: 'nearest' } },
+    ] }));
+    await render(jpy.capabilities, jpy);
+    expect(last()![0].unavailable).toEqual({ message: "This cash method's rounding cannot be paid in JPY; fix it in the store." });
+    await render(eur.capabilities, eur);
+    expect('unavailable' in last()![0]).toBe(false);
+    expect(last()![0].defaults.rounding).toEqual({ incrementMinor: 51, mode: 'nearest' });
+    await render(eur.capabilities, { ...eur, precision: 3 });
+    expect(last()![0].unavailable).toEqual({ message: "This cash method's rounding cannot be paid in EUR; fix it in the store." });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the session's /tally/v1/info and keeps the raw list in device storage", async () => {
     fetchMock.mockImplementation(() => answer(DEMO_INFO));
     await render(caps(10));
