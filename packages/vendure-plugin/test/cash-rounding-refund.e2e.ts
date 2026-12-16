@@ -3,7 +3,7 @@ import { TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TallyCommand } from '../src';
-import { REFUND_ROUNDING_EXCEEDS_MESSAGE } from '../src/service/refund-line-totals';
+import { REFUND_ROUNDING_EXCEEDS_MESSAGE, REFUND_ROUNDING_RETURNED_MESSAGE } from '../src/service/refund-line-totals';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -256,6 +256,31 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
     await applied(refundFor(order, session, [{ line: a }], 1000), 1000);
     await refused(refundFor(order, session, [{ line: b }], -1), order.id, 'invalid_payload', 'totalMinor: expected a safe integer >= 0');
     expect(await refundedOf(order.id)).toBe(paid);
+  });
+
+  it('R12 (#578): after an emptying refund, a line the admin adds refunds without the rounding a second time', async () => {
+    const session = await openSession();
+    const { order, paid, a } = await sellRounded([{ unitPriceMinor: 1000 }, { unitPriceMinor: 503 }], -2, -1);
+    expect(paid).toBe(1500);
+    await applied(everything(order, session, paid), paid);
+    const [payment] = (await readOrder(order.id)).payments;
+    expect(payment.refunds).toMatchObject([{ metadata: { tallyRoundingMinor: -3, tallyCashRoundingMinor: -2 } }]);
+
+    await connection.rawConnection.query('UPDATE order_line SET quantity = quantity + 1 WHERE id = $1', [environment.decode(a.id)]);
+    await connection.rawConnection.query('UPDATE payment SET amount = amount + 1000 WHERE id = $1', [environment.decode(payment.id)]);
+    const again = await readOrder(order.id);
+    const a2 = again.lines.find(line => line.id === a.id)!;
+    expect(a2).toMatchObject({ quantity: 2, proratedLinePriceWithTax: 2000 });
+    await mismatch(refundFor(again, session, [{ line: a2, quantity: 1 }], 997), again.id, 1000);
+    await refused(refundFor(again, session, [{ line: a2, quantity: 1 }], 998, 2, -2), again.id, 'amount_mismatch',
+      REFUND_ROUNDING_RETURNED_MESSAGE, { expectedRoundingMinor: 0, requestedRoundingMinor: -2 });
+
+    const added = refundFor(again, session, [{ line: a2, quantity: 1 }], 1000, 2);
+    await applied(added, 1000);
+    const newest = (await readOrder(order.id)).payments[0].refunds.find(refund => refund.metadata.tallyClientRefundId === added.payload.clientRefundId)!;
+    expect(newest.metadata).not.toHaveProperty('tallyRoundingMinor');
+    expect(newest.metadata).not.toHaveProperty('tallyCashRoundingMinor');
+    expect(await refundedOf(order.id)).toBe(2500);
   });
 
   describe('order.refund v2: cashRoundingMinor (TallyUI ADR-080 amendment 4)', () => {

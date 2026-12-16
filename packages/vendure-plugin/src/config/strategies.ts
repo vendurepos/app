@@ -145,6 +145,7 @@ export type TallyRefundContext = {
   clientRefundId: string; registerId: string; sessionId: string; cashierRef?: string; destination: 'original_method' | 'cash';
   lines: Array<{ orderLineId: string; quantity: number }>;
   cashRoundingMinor?: number;
+  roundingMinor?: number;
 };
 const TALLY_REFUND = Symbol('vendurepos.tallyRefund');
 
@@ -167,7 +168,7 @@ export function tallyRefundMethod(destination: TallyRefundContext['destination']
 export function tallyRefundMetadata(ctx: RequestContext, payment: Payment): Record<string, unknown> | undefined {
   const refund = tallyRefundOf(ctx);
   if (!isTallyRoute(ctx) || !refund) return undefined;
-  const { clientRefundId, registerId, sessionId, cashierRef, destination, lines, cashRoundingMinor } = refund;
+  const { clientRefundId, registerId, sessionId, cashierRef, destination, lines, cashRoundingMinor, roundingMinor } = refund;
   return {
     tallyClientRefundId: clientRefundId, tallyRegisterId: registerId, tallySessionId: sessionId,
     ...(cashierRef ? { tallyCashierRef: cashierRef } : {}),
@@ -177,6 +178,8 @@ export function tallyRefundMetadata(ctx: RequestContext, payment: Payment): Reco
     tallyLines: lines,
     // TallyUI ADR-094: the only record of the cash rounding a refund returned, read by the v4 sales report.
     ...(typeof cashRoundingMinor === 'number' && cashRoundingMinor !== 0 ? { tallyCashRoundingMinor: cashRoundingMinor } : {}),
+    // #578: the bridge + cash rounding this refund returned, so the order's rounding goes back once.
+    ...(typeof roundingMinor === 'number' && roundingMinor !== 0 ? { tallyRoundingMinor: roundingMinor } : {}),
   };
 }
 

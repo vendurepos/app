@@ -19,7 +19,7 @@ import { OrderCreateService } from './order-create.service';
 import { PaymentMethodsService, handlerLabel } from './payment-methods.service';
 import { PendingRefundReconciler } from './pending-refund-reconciler';
 import { RegisterService } from './register.service';
-import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, saleCashRoundingMinor } from './refund-line-totals';
+import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, roundingReturned, saleCashRoundingMinor } from './refund-line-totals';
 import { jsonbOf } from './sql-json';
 import { refundEnvelopeStrictErrors } from './strict-shape';
 import { isTallyStripePayment } from './stripe-marker';
@@ -121,6 +121,7 @@ export class RefundService {
         });
         // ADR 0010 d4: a marked-failed refund's lines stay refunded.
         const previous = payments.flatMap(payment => payment.refunds).filter(refund => refund.state !== 'Failed' || isMarkedFailed(refund));
+        const returned = roundingReturned(payments.flatMap(payment => payment.refunds));
         const lines = payload.lines.map((input, index) => {
           const decoded = this.orders.decodeId(input.orderLineId);
           const line = decoded === undefined ? undefined : order.lines.find(line => idsAreEqual(line.id, decoded));
@@ -158,14 +159,14 @@ export class RefundService {
         const tenders = payments.filter(payment => payment.metadata?.tender && payment.state === 'Settled');
         const moneyRemainder = tenders.reduce((sum, payment) => sum + remainderOf(payment), 0);
         // Money P2 #2: the refund taking everything left on the lines also takes the order's rounding bridge.
-        const roundingMinor = roundingForRefund(order, lines.map(({ input, line }) => ({ line, quantity: input.quantity })), refundedOf);
+        const roundingMinor = roundingForRefund(order, lines.map(({ input, line }) => ({ line, quantity: input.quantity })), refundedOf, returned);
         const raw = lines.reduce((sum, { input, line }) => sum + shareOf(line, input.quantity), 0) + shippingMinor + adjustmentMinor
           + roundingMinor;
         // TallyUI ADR-094: the cash rounding part of that, recorded on the command's first Refund for the v4 sales report.
-        const cashRoundingMinor = cashRoundingForRefund(order, lines.map(({ input, line }) => ({ line, quantity: input.quantity })), refundedOf);
+        const cashRoundingMinor = cashRoundingForRefund(order, lines.map(({ input, line }) => ({ line, quantity: input.quantity })), refundedOf, returned);
         // ADR 0009 item 6: on v2 the till names the cash rounding this refund returns; it must be the server's figure.
         const roundingRefusal = version >= 2
-          ? cashRoundingRefusal(payload.cashRoundingMinor ?? 0, saleCashRoundingMinor(order), cashRoundingMinor) : undefined;
+          ? cashRoundingRefusal(payload.cashRoundingMinor ?? 0, saleCashRoundingMinor(order), cashRoundingMinor, returned) : undefined;
         if (roundingRefusal) throw new Unstored(refuse(id, 'amount_mismatch', roundingRefusal.message,
           { expectedRoundingMinor: roundingRefusal.expectedRoundingMinor, requestedRoundingMinor: payload.cashRoundingMinor ?? 0 }));
         const server = Math.min(Math.max(raw, 0), moneyRemainder);
@@ -222,6 +223,7 @@ export class RefundService {
           withTallyRefund(tx, { ...tallyRefund,
             lines: refunds.length ? [] : lines.map(({ input, line }) => ({ orderLineId: String(line.id), quantity: input.quantity })),
             cashRoundingMinor: refunds.length ? 0 : cashRoundingMinor,
+            roundingMinor: refunds.length ? 0 : roundingMinor,
           });
           const refund = unwrap(await this.orderService.refundOrder(tx, {
             paymentId: payment.id, amount: share, reason: payload.reason,
