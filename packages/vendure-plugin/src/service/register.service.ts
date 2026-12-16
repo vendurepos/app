@@ -49,6 +49,10 @@ const countedMovements = (movementIds: string[], sessionMovements: TallyRegister
   return { paidInMinor: sum('paid_in'), paidOutMinor: sum('paid_out') };
 };
 
+/** #332: the variance a closure's approval is bound to; deriveVariance maps only counted's keys, so cash is always set. */
+export const closeApprovalVariance = (counted: Record<string, number>, expected: Record<string, number>) =>
+  ({ ...deriveVariance(counted, expected), cash: (counted.cash ?? 0) - (expected.cash ?? 0) });
+
 /** The plugin's `init` options, read at each command so a test may toggle them. */
 export const TALLY_PLUGIN_OPTIONS = Symbol('TALLY_PLUGIN_OPTIONS');
 export type RegisterApprovalOptions = { registerApproval?: { thresholdMinor: number } };
@@ -190,6 +194,11 @@ export class RegisterService {
     const { status } = await this.sessionState(tx, session);
     const closure = await this.connection.getRepository(tx, TallyRegisterClosure).existsBy({ channelId: session.channelId, sessionId: session.id });
     return closure || status === 'superseded' ? 'closed' : session;
+  }
+
+  /** #1012: the close's approval variance for `counted` against the session's live expected, for the counted approval form. */
+  async countedApprovalVariance(tx: RequestContext, session: TallyRegisterSession, counted: Record<string, number>) {
+    return closeApprovalVariance(counted, (await this.liveSession(tx, session, 'open')).expected);
   }
 
   /** `GET /tally/v1/registers/:id`: the register's counters, live session and a page of its closures, newest first; undefined
@@ -358,7 +367,7 @@ export class RegisterService {
       // #332: the server's variance decides, never counted − tillExpected. A session opened at v3 needs approval at every
       // version (a v1 or v2 closure cannot carry a proof); sessions opened before v3 close as they always did. deriveVariance
       // maps only counted's keys, so the approval's cash is set from the server's expected even when counted has no cash.
-      const approvalVariance = { ...variance, cash: (p.counted.cash ?? 0) - (expected.cash ?? 0) };
+      const approvalVariance = closeApprovalVariance(p.counted, expected);
       const threshold = this.options.registerApproval?.thresholdMinor;
       let approval: TallyRegisterApproval | null = null;
       if (p.approval !== undefined) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Approval from counted figures (#1012).** `POST /tally/v1/register-approvals` also accepts `{ sessionId, counted, username, password }`, with `counted` in store units. The store computes the variance from `counted` and its own live expected for the session, by the close's own formula, and binds the proof to it; the answer never carries a figure. A till on a store whose money precision differs from its currency's digits no longer has its proof refused `variance_mismatch` for a variance it could not compute exactly. Additive: the variance and closure id forms are unchanged, no migration, and `GET /tally/v1/info` gains `registerApprovalCounted: { v: 1 }`.
+
 ## 0.12.0 (2026-12-16)
 
 **Rounding refunded once per order, and safer Stripe Terminal holds.**
