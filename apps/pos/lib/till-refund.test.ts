@@ -381,8 +381,8 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
 });
 
 describe('#578: the rounding goes back once per order', () => {
-  const cash = { description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
-  const bridge = { description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
+  const cash = { id: 'surcharge-cash-rounding', description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
+  const bridge = { id: 'surcharge-rounding', description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
   const quantities = { L1: 2, L2: 3 };
   const v2 = (source: TillOrder) => buildRefundEnvelope(source, { ...draft, quantities }, till, 2, ids, refundVersion({ orderCreate: 1, orderRefund: 2 }));
 
