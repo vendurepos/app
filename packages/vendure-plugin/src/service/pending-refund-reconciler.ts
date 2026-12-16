@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { HistoryEntryType } from '@vendure/common/lib/generated-types';
 import { EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
-import { In, Like, MoreThanOrEqual } from 'typeorm';
+import { In, Like, Raw } from 'typeorm';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
 import { loggerCtx } from './errors';
 import { isTallyStripePayment } from './stripe-marker';
@@ -13,8 +13,8 @@ export const PENDING_REFUND_ATTENTION_DAYS = 45;
 export const UNCERTAIN_REFUND_GRACE_MS = 3_600_000;
 /** ADR 0010 decision 7: the task and the admin mutation look for a late landing this long after the row was created, Stripe's idempotency-key lifetime (docs.stripe.com/api/idempotent_requests, read 2026-12-05). A refund command's handler pass looks at any age. */
 export const LATE_ADOPTION_WINDOW_MS = 24 * 3_600_000;
-/** ADR 0010 decision 7, "Which clock": refund.createdAt is filled by the database's now() in its session timezone and read in Node's, so it can be off by up to 14 hours (UTC+14); the task's database filter is widened by this much. */
-export const CREATED_AT_SKEW_MS = 14 * 3_600_000;
+/** ADR 0010 decision 7, "Which clock": refund.createdAt is the start of the refund mutation's transaction, which begins before the handler runs (Vendure saves the row after it returns), and the handler stamps tallyUncertainAt after its payment-intent lock and its Stripe calls, so the task's database filter reaches this much further back than the 24 hours. A margin, not a bound: the lock waits for its holder; a row stamped later is left to the handler pass and the admin mutation. */
+export const UNCERTAIN_STAMP_LAG_MS = 3_600_000;
 /** ADR 0010 decision 7, "Which clock": when the plugin recorded the uncertain answer; rows from before the stamp fall back to createdAt. */
 function uncertainSince(refund: Pick<Refund, 'createdAt' | 'metadata'>): number {
   const stamped = Date.parse(refund.metadata?.tallyUncertainAt);
@@ -282,7 +282,9 @@ export class PendingRefundReconciler {
     const allMethods = await this.connection.rawConnection.getRepository(PaymentMethod).find({ relations: ['channels'] });
     const methods = allMethods.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
     if (!methods.length) return { payments: 0 };
-    const createdAt = MoreThanOrEqual(new Date(this.now().getTime() - LATE_ADOPTION_WINDOW_MS - CREATED_AT_SKEW_MS));
+    const createdAt = Raw(alias => `(${alias} AT TIME ZONE current_setting('TimeZone')) >= CAST(:lateSince AS timestamptz)`, {
+      lateSince: new Date(this.now().getTime() - LATE_ADOPTION_WINDOW_MS - UNCERTAIN_STAMP_LAG_MS).toISOString(),
+    });
     const pending = (await this.connection.rawConnection.getRepository(Refund).find({
       where: [
         { state: 'Pending', payment: { method: In(methods.map(method => method.code)) } },

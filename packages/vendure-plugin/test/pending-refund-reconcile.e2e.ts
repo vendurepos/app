@@ -1726,9 +1726,11 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(await notes(orderId)).toEqual([]);
   });
 
-  it('(w6) the task adopts a late landing within 24 hours of tallyUncertainAt even when createdAt reads 30 hours old', async () => {
-    const seed = neverReached('k-w6', 500, new Date(NOW.getTime() - 30 * 3_600_000));
-    const { ids: [id], pi } = await cardPayment([{ ...seed, metadata: { ...seed.metadata, tallyUncertainAt: new Date(NOW.getTime() - 23 * 3_600_000).toISOString() } }]);
+  it('(w6) the task adopts a late landing within 24 hours of tallyUncertainAt even when createdAt is more than 24 hours old', async () => {
+    const seed = neverReached('k-w6');
+    const { ids: [id], pi } = await cardPayment([{ ...seed, metadata: { ...seed.metadata, tallyUncertainAt: new Date(NOW.getTime() - 23 * 3_600_000 - 30 * 60_000).toISOString() } }]);
+    await connection.rawConnection.query(`UPDATE refund SET "createdAt" = CAST($2 AS timestamptz) AT TIME ZONE current_setting('TimeZone') WHERE id = $1`,
+      [id, new Date(NOW.getTime() - 24 * 3_600_000 - 30 * 60_000).toISOString()]);
     answerKey(pi, 're_w6', 'succeeded', 'k-w6');
     await tallyReconcilePendingRefundsTask.options.execute({ injector: new Injector(server.app.get(ModuleRef)), scheduledContext: ctx, params: { maxPayments: 1000 } });
     expect(await stored(id)).toMatchObject({ state: 'Settled', transactionId: 're_w6' });
@@ -1799,6 +1801,7 @@ describe('pending Stripe Terminal refund reconciliation', () => {
   it('(x4) refund_pending spares a Pending row that already has its stripeRefundId', async () => {
     const metadata = { tallyRefundKey: 'k-x4', stripeRefundId: 're_x4', stripeRefundStatus: 'pending' };
     const { ids: [id], pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_x4', metadata }]);
+    // The key is forced: this row counts itself in refundedSoFar, so no real sequence gives it this key; it pins the branch (a stale payment.refunds read is the real path).
     const key = `tally-refund-${pi}-${paymentId}-500-500`;
     await connection.rawConnection.getRepository(Refund).update(id, { metadata: { ...metadata, tallyRefundKey: key } as Refund['metadata'] });
     answerKey(pi, 're_x4', 'pending', key, 500);
@@ -1809,6 +1812,7 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     const result = await connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 500, order!, payment, method.handler.args, method));
     expect(result).toMatchObject({ state: 'Failed', metadata: { stripeRefundError: expect.stringMatching(/^refund_already_recorded: Stripe refund re_x4 /) } });
     expect(handlerFake.createRefund).not.toHaveBeenCalled();
+    expect((await stored(id)).state).toBe('Pending');
   });
 
   it('(x5) the one-hour grace is inclusive at exactly 60 minutes', async () => {
@@ -1817,7 +1821,7 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(await reconciler.reconcilePayment(ctx, within.paymentId)).toEqual([{ id: within.ids[0], state: 'Pending', checked: true, needsAttention: false }]);
     const pending = await stored(within.ids[0]);
     expect(pending.state).toBe('Pending');
-    expect(pending.metadata.stripeRefundError).not.toEqual(expect.stringMatching(/^never_reached/));
+    expect(pending.metadata.stripeRefundError).toBeUndefined();
 
     const beyond = await cardPayment([{ transactionId: '', metadata: { tallyRefundKey: 'k-x5b', stripeRefundStatus: 'uncertain',
       tallyUncertainAt: new Date(NOW.getTime() - 3_600_001).toISOString() } }]);
