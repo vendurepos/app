@@ -165,10 +165,12 @@ describe('the till’s Stripe Terminal routes', () => {
     await setCurrencies([...channel.availableCurrencyCodes, 'JPY']);
     const warn = vi.spyOn(Logger, 'warn');
     try {
-      expect(await post('collect', { ...leg(), currency: 'JPY' })).toMatchObject({ status: 409, body: { code: 'store_configuration', message: STRIPE_TERMINAL_SETUP_REFUSAL } });
-      expect(warn.mock.calls.filter(([message]) => ['store_configuration', 'currency JPY', 'money precision 2'].every(part => String(message).includes(part)))).toHaveLength(1);
+      const jpy = await post('collect', { ...leg(), currency: 'JPY' });
+      expect({ status: jpy.status, body: jpy.body }).toEqual({ status: 409, body: { code: 'store_configuration', message: STRIPE_TERMINAL_SETUP_REFUSAL } });
+      expect(warn.mock.calls.filter(([message]) => ['store_configuration', 'currency JPY', 'money precision 2;'].every(part => String(message).includes(part)))).toHaveLength(1);
       service.moneyPrecision = () => 3;
-      expect(await post('collect', leg())).toMatchObject({ status: 409, body: { code: 'store_configuration', message: STRIPE_TERMINAL_SETUP_REFUSAL } });
+      const precisionThree = await post('collect', leg());
+      expect({ status: precisionThree.status, body: precisionThree.body }).toEqual({ status: 409, body: { code: 'store_configuration', message: STRIPE_TERMINAL_SETUP_REFUSAL } });
       expect(warn.mock.calls.filter(([message]) => ['store_configuration', 'money precision 3'].every(part => String(message).includes(part)))).toHaveLength(1);
     } finally { warn.mockRestore(); await setCurrencies(channel.availableCurrencyCodes); }
     noStripe();
@@ -296,8 +298,9 @@ describe('the till’s Stripe Terminal routes', () => {
     service.clientFor = () => { throw new StripeConfigurationError('Stripe secret key must start with sk_ or rk_'); };
     const warn = vi.spyOn(Logger, 'warn');
     try {
-      expect(await post('collect', { ...leg(), paymentIntentId: 'pi_route1' })).toMatchObject({
-        status: 409, body: { code: 'store_configuration', paymentIntentId: 'pi_route1', message: STRIPE_TERMINAL_SETUP_REFUSAL },
+      const { status, body } = await post('collect', { ...leg(), paymentIntentId: 'pi_route1' });
+      expect({ status, body }).toEqual({
+        status: 409, body: { code: 'store_configuration', message: STRIPE_TERMINAL_SETUP_REFUSAL, paymentIntentId: 'pi_route1' },
       });
       expect(warn.mock.calls.filter(([message]) => ['store_configuration', 'PaymentIntent pi_route1', 'Stripe secret key must start with sk_ or rk_'].every(part => String(message).includes(part)))).toHaveLength(1);
     } finally { warn.mockRestore(); service.clientFor = clientFor; }
@@ -354,12 +357,16 @@ describe('the till’s Stripe Terminal routes', () => {
     expect(text).not.toContain('sk_test_routes');
     const clientFor = service.clientFor;
     service.clientFor = () => { throw new StripeConfigurationError('Stripe secret key must start with sk_ or rk_'); };
+    const warn = vi.spyOn(Logger, 'warn');
     try {
       for (const result of [await post('collect', leg()), await post('readers', { methodId })]) {
-        expect(result).toMatchObject({ status: 409, body: { code: 'store_configuration' } });
+        expect({ status: result.status, body: result.body }).toEqual({ status: 409, body: { code: 'store_configuration', message: STRIPE_TERMINAL_SETUP_REFUSAL } });
         expect(result.text).not.toContain('sk_');
       }
-    } finally { service.clientFor = clientFor; }
+      const causes = warn.mock.calls.map(([message]) => String(message)).filter(message => message.includes('Stripe secret key must start with sk_ or rk_'));
+      expect(causes).toHaveLength(2);
+      expect(causes.some(message => message.includes('PaymentIntent'))).toBe(false);
+    } finally { warn.mockRestore(); service.clientFor = clientFor; }
   });
 
   it('(r1) reuses the named PaymentIntent and sends it to the reader', async () => {

@@ -118,8 +118,9 @@ export class TallyTerminalService {
     const method = await this.resolve(ctx, methodId);
     if ('status' in method) return method;
     if (!ctx.channel.availableCurrencyCodes.includes(currency)) return refusal(422, 'unsupported_currency', MESSAGES.unsupported_currency);
-    if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(currency) || this.moneyPrecision() !== 2) {
-      Logger.warn(`Stripe Terminal collect ${clientPaymentId} refused store_configuration: currency ${currency}, money precision ${this.moneyPrecision()}; Stripe Terminal takes two-decimal currencies at money precision 2`, loggerCtx);
+    const precision = this.moneyPrecision();
+    if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(currency) || precision !== 2) {
+      Logger.warn(`Stripe Terminal collect ${clientPaymentId} refused store_configuration: currency ${currency}, money precision ${precision}; Stripe Terminal takes two-decimal currencies at money precision 2`, loggerCtx);
       return refusal(409, 'store_configuration', MESSAGES.store_configuration);
     }
     let paymentIntentId = (body as { paymentIntentId?: string }).paymentIntentId;
