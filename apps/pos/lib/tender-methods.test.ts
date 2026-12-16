@@ -151,6 +151,21 @@ describe('parseTenderMethods', () => {
     expect(warn).toHaveBeenCalledWith("Ignored 1 of the store's cash roundings that the till cannot apply");
   });
 
+  it('P8: propagates the connector RangeError for invalid store precision', () => {
+    const body = { paymentMethods: [{ ...cash, rounding }] };
+    const parse = () => parseTenderMethods(body, 10, { ...jpy, precision: 9 });
+    expect(parse).toThrow(RangeError);
+    expect(parse).toThrow('Money precision must be an integer from 0 to 8');
+  });
+
+  it('P9: an unknown store currency marks only the cash method unavailable', () => {
+    const body = { paymentMethods: [{ ...cash, rounding }, card] };
+    const methods = parseTenderMethods(body, 10, { ...jpy, currency: 'XXX' })!;
+    expect(methods.map(({ id }) => id)).toEqual(['cash', 'card']);
+    expect(methods[0].unavailable?.message).toBe('The store currency is unknown, so its money cannot be converted');
+    expect('unavailable' in methods[1]).toBe(false);
+  });
+
   const serverCard = {
     code: 'stripe-terminal', name: 'Card reader', kind: 'card',
     capture: { mode: 'server', provider: 'stripe_terminal', hardware: { discovery: 'server', readers: [], defaultReader: null, lockToDefault: false } },
