@@ -103,9 +103,10 @@ describe('order.create on Stripe Terminal tenders', () => {
     const command = orderCommand([{ variantId: variantIds.mug[0], quantity, unitPriceMinor: 800 }]);
     return { ...command, version: 10, payload: { ...command.payload, payments } };
   }
-  function card(amountMinor = 1000) {
+  function card(amountMinor = 1000, idPrefix = '') {
     const clientPaymentId = orderCommand([]).id;
-    const reference = `pi_${randomUUID().replaceAll('-', '')}`;
+    // idPrefix fixes a leg's place in order.create's PaymentIntent lock order (#1030), which sorts by id.
+    const reference = `pi_${idPrefix}${randomUUID().replaceAll('-', '')}`;
     intents.set(reference, { object: 'payment_intent', id: reference, status: 'requires_capture', amount: amountMinor,
       amount_capturable: amountMinor, amount_received: 0, currency: 'eur', metadata: { tally_client_payment_id: clientPaymentId },
       latest_charge: { payment_method_details: { card_present: { brand: 'visa', last4: '4242' } } } });
@@ -889,7 +890,8 @@ describe('order.create on Stripe Terminal tenders', () => {
   });
 
   it('(c41) names only the captured leg when a released second card refuses the resend', async () => {
-    const first = card(400), second = card(600), command = sale(first, second), recipe = server.app.get(OrderCreateService);
+    const first = card(400, 'a'), second = card(600, 'z'), command = sale(first, second), recipe = server.app.get(OrderCreateService);
+    // Captures run in PaymentIntent id order (#1030): the prefixes keep the first leg first.
     fake.capturePaymentIntent.mockImplementationOnce(fake.capturePaymentIntent.getMockImplementation()!)
       .mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
     recipe.testHooks.afterCaptures = async id => {
@@ -1005,10 +1007,14 @@ describe('order.create on Stripe Terminal tenders', () => {
   });
 
   it('(h3) names an unreadable leg and a held leg in payment order', async () => {
-    const first = card(400), second = card(600), id = variantIds.mug[0];
+    const first = card(400, 'z'), second = card(600, 'a'), id = variantIds.mug[0];
     try {
       await adminClient.query(setVariantEnabled, { id, enabled: false });
-      fake.retrievePaymentIntent.mockRejectedValueOnce(uncertain());
+      let unread = true;
+      fake.retrievePaymentIntent.mockImplementation(async (id: string) => {
+        if (id === first.reference && unread) { unread = false; throw uncertain(); }
+        return intents.get(id)!;
+      });
       const result = await post(sale(first, second));
       expect(result).toMatchObject({ status: 'rejected', error: { code: 'unknown_variant' } });
       expect(result.error!.data?.stripeLegs).toEqual([
