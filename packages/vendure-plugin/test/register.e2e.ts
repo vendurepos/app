@@ -7,6 +7,8 @@ import type { RegisterEnvelope, RegisterResult } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
 import { TEST_HOOKS_ENV } from '../src/service/order-create.service';
 import { ReportService } from '../src/service/report.service';
+import * as strictShape from '../src/service/strict-shape';
+import { registerStrictErrors } from '../src/service/strict-shape';
 import { parseCommandResult } from '../src/vendored/command-result';
 import type { RegisterCommandType } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
@@ -395,5 +397,25 @@ describe('register commands', () => {
     }
     expect((await post(`Bearer ${adminClient.getAuthToken()}`, close)).register!.closure)
       .toMatchObject({ expected: { cash: 10000 }, variance: { cash: 0 } });
+  });
+
+  it('#987: a stored answer wins over the strict check; the same id resent answers as recorded, a new id is refused unstored', async () => {
+    const input = open(uuid(), 'register-987', { unexpectedField: 1 });
+    expect(registerStrictErrors(input as unknown as Record<string, unknown>, input.type, input.version)).not.toEqual([]);
+    const strict = vi.spyOn(strictShape, 'registerStrictErrors').mockReturnValue([]);
+    try {
+      const applied = await send(input);
+      expect(applied).toMatchObject({ id: input.id, status: 'applied' });
+    } finally {
+      strict.mockRestore();
+    }
+
+    const replay = await send(structuredClone(input));
+    expect(replay).toMatchObject({ id: input.id, status: 'duplicate' });
+    expect(replay.error).toBeUndefined();
+
+    const fresh = { ...structuredClone(input), id: uuid() };
+    expect(await send(fresh)).toMatchObject({ id: fresh.id, status: 'rejected', error: { code: 'invalid_payload' } });
+    expect(await ledger(fresh)).toBeNull();
   });
 });
