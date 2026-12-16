@@ -93,6 +93,64 @@ describe('parseTenderMethods', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  const jpy = { precision: 2, currency: 'JPY', capabilities: { orderCreate: 10, register: 1, moneyUnits: 'store' } } as const;
+  const eur = { ...jpy, currency: 'EUR' };
+  const cash = { code: 'cash', name: 'Cash', kind: 'cash' };
+  const card = { code: 'card', name: 'Card', kind: 'card' };
+  const rounding = { incrementMinor: 5, mode: 'nearest' };
+
+  it('P1: omitted, null and unadvertised store units give the same descriptors', () => {
+    const body = { paymentMethods: [{ ...cash, rounding }, card] };
+    const methods = parseTenderMethods(body, 10);
+    expect(parseTenderMethods(body, 10, null)).toEqual(methods);
+    expect(parseTenderMethods(body, 10, { ...eur, capabilities: {} })).toEqual(methods);
+  });
+
+  it('P2: an EUR p2 store increment is already in ISO cents', () => {
+    const [method] = parseTenderMethods({ paymentMethods: [{ ...cash, rounding }] }, 10, eur)!;
+    expect(method.defaults.rounding).toEqual({ incrementMinor: 5, mode: 'nearest' });
+    expect('unavailable' in method).toBe(false);
+  });
+
+  it('P3: converts a JPY p2 increment of 500 to five yen', () => {
+    const [method] = parseTenderMethods({ paymentMethods: [{ ...cash, rounding: { ...rounding, incrementMinor: 500 } }] }, 10, jpy)!;
+    expect(method.defaults.rounding).toEqual({ incrementMinor: 5, mode: 'nearest' });
+    expect('unavailable' in method).toBe(false);
+  });
+
+  it('P4: keeps an off-grid cash method in place with the connector reason and leaves its neighbours alone', () => {
+    const body = { paymentMethods: [{ ...cash, rounding: { ...rounding, incrementMinor: 50 } }, card, { ...cash, code: 'cash2' }] };
+    const methods = parseTenderMethods(body, 10, jpy)!;
+    expect(methods.map(({ id }) => id)).toEqual(['cash', 'card', 'cash2']);
+    expect(methods[0].unavailable).toEqual({ message: "This cash method's rounding cannot be paid in JPY; fix it in the store." });
+    expect(methods[0].defaults.rounding).toEqual(paymentMethodOf('cash').defaults.rounding);
+    expect(methods.slice(1)).toEqual(parseTenderMethods(body, 10)!.slice(1));
+    expect('unavailable' in methods[1]).toBe(false);
+    expect('unavailable' in methods[2]).toBe(false);
+  });
+
+  it('P5: a JPY p2 increment of 100 rounds nothing and is not logged as invalid', () => {
+    const [method] = parseTenderMethods({ paymentMethods: [{ ...cash, rounding: { ...rounding, incrementMinor: 100 } }] }, 10, jpy)!;
+    expect(method.defaults.rounding).toEqual(paymentMethodOf('cash').defaults.rounding);
+    expect('unavailable' in method).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each(['card', 'other'])('P6: ignores off-grid rounding on a %s method', (kind) => {
+    const [method] = parseTenderMethods({ paymentMethods: [{ ...card, kind, rounding: { ...rounding, incrementMinor: 50 } }] }, 10, jpy)!;
+    expect(method.defaults.rounding).toEqual(paymentMethodOf('external').defaults.rounding);
+    expect('unavailable' in method).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 100_001])('P7: counts invalid raw cash increment %i before JPY conversion', (incrementMinor) => {
+    const [method] = parseTenderMethods({ paymentMethods: [{ ...cash, rounding: { ...rounding, incrementMinor } }] }, 10, jpy)!;
+    expect(method.defaults.rounding).toEqual(paymentMethodOf('cash').defaults.rounding);
+    expect('unavailable' in method).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Ignored 1 of the store's cash roundings that the till cannot apply");
+  });
+
   const serverCard = {
     code: 'stripe-terminal', name: 'Card reader', kind: 'card',
     capture: { mode: 'server', provider: 'stripe_terminal', hardware: { discovery: 'server', readers: [], defaultReader: null, lockToDefault: false } },

@@ -184,7 +184,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     }
   }, [saleSettings, session, setSignedIn]);
   const customerDisplay = useTillCustomerDisplay(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
-  const tenderMethods = useTenderMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
+  const tenderMethods = useTenderMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined, storeUnits);
   const readerMethodIds = useMemo(() => cardReaderMethodIds(tenderMethods), [tenderMethods]);
   const notices = tillNotices({ capabilities: saleSettings.capabilities }, t);
   const unreadErrors = useSyncExternalStore(subscribeLogEntries, unreadErrorCount, unreadErrorCount);

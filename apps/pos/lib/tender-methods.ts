@@ -1,3 +1,4 @@
+import { vendurePaymentMethodToIso, VendureRegisterPrecisionError, type VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { paymentMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
 import { createLogger } from '@tallyui/pos';
 import { STRIPE_TERMINAL_PROVIDER } from './payment-drivers';
@@ -44,8 +45,10 @@ const usable = (entry: unknown): entry is ListedTenderMethod => {
  * none, or the store's order.create is below MIN_ORDER_CREATE_METHOD_ID. Malformed entries and captures other than manual or Stripe Terminal cards are dropped (logged as a
  * count), and a repeated code keeps its first entry. A cash entry's valid rounding becomes its `defaults.rounding`, which
  * TallyUI reads; an invalid one is ignored (logged as a count), and a rounding on any other kind is ignored.
+ * With store units, the connector converts valid cash increments to ISO minor units; an increment of one rounds nothing.
+ * A precision error marks only that method `unavailable`, with the connector's message.
  */
-export function parseTenderMethods(body: unknown, orderCreate: number): PaymentMethodDescriptor[] | undefined {
+export function parseTenderMethods(body: unknown, orderCreate: number, units?: VendureMoneyUnits | null): PaymentMethodDescriptor[] | undefined {
   const listed = (body as { paymentMethods?: unknown } | null | undefined)?.paymentMethods;
   if (!Array.isArray(listed) || !(orderCreate >= MIN_ORDER_CREATE_METHOD_ID)) return undefined;
   const methods: PaymentMethodDescriptor[] = [];
@@ -59,10 +62,16 @@ export function parseTenderMethods(body: unknown, orderCreate: number): PaymentM
       descriptor.capabilities = { ...descriptor.capabilities, offline: 'none' };
     }
     const rounding = entry.kind === 'cash' ? entry.rounding : undefined;
-    const valid = validRounding(rounding);
-    if (rounding !== undefined && !valid) unrounded++;
-    const defaults = valid ? { ...descriptor.defaults, rounding: { incrementMinor: rounding.incrementMinor, mode: rounding.mode } } : descriptor.defaults;
-    methods.push({ ...descriptor, defaults, id: entry.code, title: entry.name, kind: entry.kind });
+    if (validRounding(rounding)) {
+      try {
+        const { incrementMinor, mode } = units ? vendurePaymentMethodToIso({ code: entry.code, rounding }, units).rounding : rounding;
+        if (incrementMinor >= 2) descriptor.defaults.rounding = { incrementMinor, mode };
+      } catch (error) {
+        if (!(error instanceof VendureRegisterPrecisionError)) throw error;
+        descriptor.unavailable = { message: error.message };
+      }
+    } else if (rounding !== undefined) unrounded++;
+    methods.push({ ...descriptor, id: entry.code, title: entry.name, kind: entry.kind });
   }
   const dropped = listed.length - listed.filter(usable).length;
   if (dropped > 0) tenderMethodsLogger.warn(`Dropped ${dropped} of the store's payment methods that the till cannot offer`);
