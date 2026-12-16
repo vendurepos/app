@@ -56,7 +56,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
         <Button testID="order-sheet-close" variant="secondary" size="sm" onPress={onClose}>
           <Text>{t('vendurepos.order_sheet.back')}</Text>
         </Button>
-        {order && receipt && !showReceipt ? (
+        {order && iso && receipt && !showReceipt ? (
           <Button testID="order-sheet-receipt" variant="secondary" size="sm" onPress={() => setShowReceipt(true)}>
             <Text>{t('vendurepos.order_sheet.receipt')}</Text>
           </Button>
@@ -103,7 +103,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
           ) : null}
         </HStack>
       ) : null}
-      {order && receipt && showReceipt ? receipt(order, () => setShowReceipt(false)) : order && view ? (
+      {order && iso && receipt && showReceipt ? receipt(order, () => setShowReceipt(false)) : order && view ? (
         <RecordTabs testID="order-sheet-tabs" json={order} copyText={ORDER_JSON_COPY}
           tabs={[{ value: 'view', label: t('vendurepos.order_sheet.tab_view'), content: (
         <OrderDetail testID="order-sheet-detail" orderNumber={view.orderNumber} status={view.status} lineItems={view.lineItems}
