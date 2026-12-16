@@ -11,7 +11,7 @@ import { useAppT } from './use-app-t';
 type Approved = { approvedBy: string; approvedByName?: string; approval?: string; approvedVariance?: Record<string, number> };
 type Signed = { approvedBy: string; approvedByName: string; approval: string };
 /** What the open sheet is for: a typed name, or a manager's sign-in bound to one session and variance (a refused closure's by its id). */
-type Sheet = { kind: 'typed' } | { kind: 'refused' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure?: ApprovalFigure; closureId?: string; liveAtStore: boolean;
+type Sheet = { kind: 'typed' } | { kind: 'refused' } | { kind: 'unreachable' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure?: ApprovalFigure; closureId?: string; liveAtStore: boolean;
   result: (signed: Signed) => unknown };
 
 /** #332: a count over the store's limit asks a manager to sign in (the store checks it); otherwise a typed name, as before. */
@@ -31,7 +31,11 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
   const [error, setError] = useState<ApprovalFailureCode | null>(null);
   const [busy, setBusy] = useState(false);
   const resolve = useRef<((value: never) => void) | null>(null);
-  useEffect(() => () => { resolve.current?.(null as never); resolve.current = null; }, []);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; resolve.current?.(null as never); resolve.current = null; };
+  }, []);
   const answer = (value: unknown) => {
     resolve.current?.(value as never);
     resolve.current = null;
@@ -52,6 +56,7 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
   const approve = async (input: { counted: Record<string, number> }) => {
     const opening = await approvalOpening({ session, capabilities, liveAtStore: register.liveAtStore, sessionId: register.session?.id,
       units, counted: input.counted, expected: register.expected });
+    if (!mounted.current) return null;
     if (opening.kind !== 'manager') return show<Approved>({ kind: opening.kind });
     const { variance } = opening;
     return show<Approved>({ ...opening, liveAtStore: true,
@@ -96,6 +101,8 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
           </>
         ) : sheet?.kind === 'refused' ? (
           <Text testID="approver-refused">{t('vendurepos.approval_sheet.precision_unsupported')}</Text>
+        ) : sheet?.kind === 'unreachable' ? (
+          <Text testID="approver-unreachable" role="alert">{t('vendurepos.approval_sheet.store_unreachable')}</Text>
         ) : (
           <>
             <Text>{t('vendurepos.approval_sheet.typed_intro')}</Text>

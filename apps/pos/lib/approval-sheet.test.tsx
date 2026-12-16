@@ -51,15 +51,15 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  act(() => root.unmount());
+  act(() => root?.unmount());
   vi.unstubAllGlobals();
   for (const key of Object.keys(props)) delete props[key];
 });
 
-async function openSheet(info: object, units: VendureMoneyUnits) {
+async function openSheet(info: object | Promise<object>, units: VendureMoneyUnits, status = 200) {
   const posts: unknown[] = [];
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === `${session.url}/tally/v1/info` && (init?.method ?? 'GET') === 'GET') return Response.json(info);
+    if (url === `${session.url}/tally/v1/info` && (init?.method ?? 'GET') === 'GET') return Response.json(await info, { status });
     if (url === `${session.url}/tally/v1/register-approvals` && init?.method === 'POST') {
       posts.push(JSON.parse(String(init.body)));
       return Response.json({ approval: 'proof', approvedBy: '7', approvedByName: 'Mo Manager' });
@@ -102,4 +102,24 @@ it('a scaled store without the counted form refuses with a plain reason and post
   act(() => { props['approver-cancel'].onPress(); });
   await expect(pending).resolves.toBeNull();
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${session.url}/tally/v1/info`]);
+});
+
+it('a scaled store whose info read fails says the store could not be reached, not that the plugin is old', async () => {
+  const { pending, fetch } = await openSheet({}, JPY_P2, 500);
+  expect(container.querySelector('[data-testid="approver-unreachable"]')?.textContent).toBe('vendurepos.approval_sheet.store_unreachable');
+  expect(container.querySelector('[data-testid="approver-refused"]')).toBeNull();
+  expect(container.querySelector('[data-testid="approver-confirm"]')).toBeNull();
+  act(() => { props['approver-cancel'].onPress(); });
+  await expect(pending).resolves.toBeNull();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${session.url}/tally/v1/info`]);
+});
+
+it('unmounting during the info read resolves null and opens nothing', async () => {
+  let answerInfo!: (info: object) => void;
+  const info = new Promise<object>((resolve) => { answerInfo = resolve; });
+  const { pending } = await openSheet(info, JPY_P2);
+  act(() => { root.unmount(); root = null; });
+  await act(async () => { answerInfo({ registerApprovalCounted: { v: 1 } }); });
+  await expect(pending).resolves.toBeNull();
+  expect(container.childElementCount).toBe(0);
 });

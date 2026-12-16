@@ -4,6 +4,10 @@ import { closureVariance } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { sessionContext, type Session } from './session';
 
+// #1012: the count screen waits on the info read before any sheet opens, so a stalled store is given up on after this long
+// (the same bound as READ_TIMEOUT_MS in use-sale-settings.ts).
+export const APPROVAL_INFO_TIMEOUT_MS = 10_000;
+
 /** The store checks a manager's sign-in (#332): contract 3, the store's registerApproval, and a session the store holds. */
 export function usesStoreApproval(capabilities: ServerCapabilities | undefined, liveAtStore: boolean): boolean {
   return (capabilities?.register ?? 0) >= 3 && capabilities?.registerApproval !== undefined && liveAtStore;
@@ -24,30 +28,39 @@ export function approvalCountedAdvertised(info: unknown): boolean {
   const flag = info && typeof info === 'object' && 'registerApprovalCounted' in info && info.registerApprovalCounted;
   return !!flag && typeof flag === 'object' && !Array.isArray(flag) && 'v' in flag && typeof flag.v === 'number' && Number.isInteger(flag.v) && flag.v >= 1;
 }
-/** One GET /tally/v1/info: true or false from the answer, null when the store could not be reached. */
+/** One GET /tally/v1/info: true or false only from a 2xx answer, null when the store gave no usable answer. */
 export async function readApprovalCountedAdvertised(session: Session, signal?: AbortSignal): Promise<boolean | null> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const aborted = new Promise<null>((resolve) => controller.signal.addEventListener('abort', () => resolve(null), { once: true }));
+  signal?.addEventListener('abort', abort);
+  if (signal?.aborted) abort();
+  const timer = setTimeout(abort, APPROVAL_INFO_TIMEOUT_MS);
   try {
-    const response = await fetch(`${session.url}/tally/v1/info`, { headers: sessionContext(session).headers, signal });
-    return response.ok && approvalCountedAdvertised(await response.json().catch(() => null));
+    const read = fetch(`${session.url}/tally/v1/info`, { headers: sessionContext(session).headers, signal: controller.signal })
+      .then(async (response) => response.ok ? approvalCountedAdvertised(await response.json().catch(() => null)) : null);
+    return await Promise.race([aborted, read]);
   } catch { return null; }
+  finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
 /** The store keeps money in units other than its currency's, or cannot name its currency. */
 export function storeScalesMoney(units: VendureMoneyUnits | null): boolean {
   return units?.capabilities?.moneyUnits === 'store' && (typeof units.currency !== 'string' || !/^[A-Z]{3}$/.test(units.currency) || units.currency === 'XXX' || units.precision !== minorUnitDigits(units.currency));
 }
 export type ApprovalFigure = { variance: Record<string, number> } | { counted: Record<string, number> };
-export type ApprovalOpening = { kind: 'typed' } | { kind: 'refused' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure: ApprovalFigure };
+export type ApprovalOpening = { kind: 'typed' } | { kind: 'refused' } | { kind: 'unreachable' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure: ApprovalFigure };
 /** #1012: Advertised, either scale: send counted in store units.
  * Absent or unreadable, same scale: send variance.
- * Absent or unreadable, different scale: refuse. */
+ * Different scale: refuse when absent; report the store as unreachable when unreadable. */
 export async function approvalOpening({ session, capabilities, liveAtStore, sessionId, units, counted, expected }: {
   session: Session; capabilities: ServerCapabilities | undefined; liveAtStore: boolean; sessionId: string | undefined;
   units: VendureMoneyUnits | null; counted: Record<string, number>; expected: Record<string, number>;
 }, read: (session: Session) => Promise<boolean | null> = readApprovalCountedAdvertised): Promise<ApprovalOpening> {
   if (!usesStoreApproval(capabilities, liveAtStore) || !sessionId) return { kind: 'typed' };
   const variance = approvalVariance(counted, expected);
-  if (await read(session) === true) return { kind: 'manager', sessionId, variance, figure: { counted: approvalTenders(counted) } };
-  return storeScalesMoney(units) ? { kind: 'refused' } : { kind: 'manager', sessionId, variance, figure: { variance } };
+  const advertised = await read(session);
+  if (advertised === true) return { kind: 'manager', sessionId, variance, figure: { counted: approvalTenders(counted) } };
+  return storeScalesMoney(units) ? { kind: advertised === null ? 'unreachable' : 'refused' } : { kind: 'manager', sessionId, variance, figure: { variance } };
 }
 export type ApprovalFailureCode = 'invalid_credentials' | 'forbidden' | 'rate_limited' | 'session_gone' | 'request_unknown'
   | 'session_ended' | 'store_unreachable' | 'failed';
