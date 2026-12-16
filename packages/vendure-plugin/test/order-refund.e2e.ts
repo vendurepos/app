@@ -1223,5 +1223,21 @@ describe('order.refund v1', () => {
       const retry = refundFor(order, session, { lines }, { [order.lines[0].id]: 1 });
       expect(await post(retry)).toMatchObject({ status: 'applied' });
     });
+
+    it('(c5) frees both units when the failure marker is empty or not a string', async () => {
+      const session = await openSession();
+      for (const marker of ['', 12345]) {
+        const { order } = await sell(2, 'cash', 334);
+        const line = order.lines[0];
+        const lines = [{ orderLineId: line.id, quantity: 1, restock: true }];
+        const first = await post(refundFor(order, session, { lines }));
+        expect(first).toMatchObject({ status: 'applied', refund: { totalMinor: Math.round(line.proratedLinePriceWithTax / 2) } });
+        const id = environment.decode(first.refund!.refunds[0].id);
+        const refunds = connection.rawConnection.getRepository(Refund);
+        const { metadata } = await refunds.findOneByOrFail({ id });
+        await refunds.update(id, { state: 'Failed', metadata: { ...metadata, tallyFailedObservedAt: marker } as Refund['metadata'] });
+        expect(await post(refundFor(order, session))).toMatchObject({ status: 'applied', refund: { totalMinor: line.proratedLinePriceWithTax } });
+      }
+    });
   });
 });
