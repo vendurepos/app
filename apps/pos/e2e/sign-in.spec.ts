@@ -664,9 +664,11 @@ test('Print receipt prints the receipt alone through the browser', async ({ page
 });
 
 type SentCommand = { id: string; type: string; payload: Record<string, unknown> };
-type CommandResult = { id: string; status: string; register?: { closure?: { expected?: Record<string, number>; variance?: Record<string, number> } } };
+type CommandResult = { id: string; status: string; register?: { closure?: { number: number; expected?: Record<string, number>; variance?: Record<string, number> } } };
 
-test('a register day: open with a float, sell, move cash, count and close; the Z report and the plugin agree', async ({ page }) => {
+test('a register day: open with a float, sell, move cash, count and close; the Z report and the plugin agree', async ({ page, browser }) => {
+  test.setTimeout(3 * 60_000);
+  const NOTE = 'Two coins in the safe';
   // Every command the till sends and the store's answer to it, unchanged.
   const commands: SentCommand[] = [];
   const results = new Map<string, CommandResult>();
@@ -724,6 +726,7 @@ test('a register day: open with a float, sell, move cash, count and close; the Z
   await panel.getByTestId('register-panel-close').click();
   const count = page.getByTestId('register-count');
   await count.getByTestId('count-amount').fill('104.52');
+  await count.getByTestId('count-note').fill(NOTE);
   await count.getByTestId('count-close').click();
   const sheet = page.getByTestId('closure-sheet');
   await expectClosureCash(page, 'Expected', '€104.52');
@@ -734,7 +737,7 @@ test('a register day: open with a float, sell, move cash, count and close; the Z
   expect(printed).toEqual(expect.arrayContaining([
     'Z report · Closure #1', 'Sales 2', 'Sales total €19.04', 'Opening float €100.00', 'Cash sales €9.52', 'Card sales €9.52',
     'Tax 19%: net €16.00, tax €3.04, gross €19.04', 'Cash expected €104.52', 'Cash counted €104.52', 'Cash variance €0.00',
-    'Card expected €9.52',
+    'Card expected €9.52', 'Count note: Two coins in the safe',
   ]));
   // The plugin applied the closure, and its expected and variance, from its own ledger, are the Z's.
   const open = commands.find(({ type }) => type === 'register.session.open')!;
@@ -744,6 +747,7 @@ test('a register day: open with a float, sell, move cash, count and close; the Z
   await expect.poll(() => results.get(closure!.id)?.status, { timeout: 30_000 }).toBe('applied');
   expect(results.get(closure!.id)!.register!.closure).toMatchObject({ expected: { cash: 10452, external: 952 }, variance: { cash: 0 } });
   expect(closure!.payload).toMatchObject({ sessionId: open.payload.sessionId, tillExpected: { cash: 10452, external: 952 }, counted: { cash: 10452 } });
+  expect(closure!.payload.countNote).toBe(NOTE);
   // Each sale went to the store stamped with the session, and the closure lists both.
   const orders = commands.filter(({ type }) => type === 'order.create');
   expect(new Set(orders.map(({ payload }) => payload.sessionId))).toEqual(new Set([open.payload.sessionId]));
@@ -756,6 +760,33 @@ test('a register day: open with a float, sell, move cash, count and close; the Z
   await expect(page.getByTestId('register-open-panel')).toHaveCount(0);
   expect(await cspViolations(page)).toEqual([]);
   expect(cspConsole).toEqual([]);
+
+  const context = await browser.newContext();
+  try {
+    const other = await context.newPage();
+    await signIn(other);
+    // The Closures button appears only after this till has closed its own register.
+    await openRegister(other, '50.00');
+    await other.getByTestId('register-open-panel').click();
+    await other.getByTestId('register-panel').getByTestId('register-panel-close').click();
+    await other.getByTestId('register-count').getByTestId('count-amount').fill('50.00');
+    await other.getByTestId('register-count').getByTestId('count-close').click();
+    await other.getByTestId('closure-sheet').getByTestId('closure-done').click();
+    await other.getByTestId('register-bar-cashier').click();
+    await other.getByTestId('closure-history-open').click();
+    const history = other.getByTestId('closure-history');
+    const number = results.get(closure!.id)!.register!.closure!.number;
+    const suffix = `${closure!.payload.registerId}-${number}`;
+    await expect(history.getByTestId(`closure-history-row-${suffix}`)).toBeVisible();
+    await history.getByTestId(`closure-history-print-${suffix}`).click();
+    const frame = other.frameLocator('#vendurepos-print').locator('p');
+    await expect(frame.filter({ hasText: 'Count note: Two coins in the safe' })).toHaveCount(1);
+    const reprinted = await frame.allTextContents();
+    expect(reprinted).toContain('Cash counted €104.52');
+    expect(reprinted[0]).toBe(`Z report · Closure #${number}`);
+  } finally {
+    await context.close();
+  }
 });
 
 test('a discounted sale: line and order discounts, paid, and applied by the plugin with the receipt\'s totals', async ({ page }) => {
