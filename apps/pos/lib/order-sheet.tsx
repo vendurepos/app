@@ -1,15 +1,16 @@
-import { Fragment, useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 import { Button, HStack, OrderDetail, RecordTabs, Text, VStack, type OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { PosOrder, PosRefund } from '@tallyui/pos';
 import { useDateLocale } from './language-setting';
-import { orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
+import { isoOrder, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
 import { noteLabel, useOrderNotes } from './order-notes';
 import { fetchRegisters, type ListedRegister } from './register-choice';
 import { canReopen, reopenRefusedText } from './reopen-refused';
 import type { Session } from './session';
 import { adminRejected, attentionReason, canSendAgain, canSendWithoutAddress } from './store-health';
+import { sessionMoneyPrecision } from './store-money';
 import { useAppT } from './use-app-t';
 
 // v2's JSON view copies a node's JSON; web only, where the browser offers a clipboard (as the sync log's Copy).
@@ -35,7 +36,8 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
   const { order, notice, loading, reload } = useOrderDetail(session, 'orderId' in target ? target.orderId : null, t);
   const notes = useOrderNotes(session, 'orderId' in target ? target.orderId : null);
   const [showReceipt, setShowReceipt] = useState(false);
-  const view = order ? orderDetailView(order, t) : null;
+  const iso = useMemo(() => order ? isoOrder(order, sessionMoneyPrecision(session)) : null, [order, session]);
+  const view = iso ? orderDetailView(iso, t) : null;
   const refused = 'syncStatus' in row && row.syncStatus === 'rejected' ? row : null;
   const resend = refused && onRetry ? canSendAgain(refused) ? 'send-again' : canSendWithoutAddress(refused) ? 'send-without-address' : null : null;
   const [sending, setSending] = useState(false);
@@ -87,6 +89,9 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
       ) : null}
       {loading && !order ? (
         <Text testID="order-sheet-loading" className="px-4 py-2 text-sm text-muted-foreground">{t('vendurepos.order_sheet.loading')}</Text>
+      ) : null}
+      {order && !iso ? (
+        <Text testID="order-sheet-unreadable" className="px-4 py-2 text-sm text-muted-foreground">{t('vendurepos.order_detail.unreadable')}</Text>
       ) : null}
       {notice ? (
         <HStack className="items-center border-b border-border px-4 py-2" space="sm">

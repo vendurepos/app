@@ -50,6 +50,10 @@ export function toOrderHistoryRow(order: VendureOrderSummary, t: AppT): OrderHis
   };
 }
 
+export function ordersUnreadableNotice(t: AppT): OrderHistoryNotice {
+  return { text: t('vendurepos.order_history.unreadable'), retry: false };
+}
+
 export function orderHistoryNotice(error: unknown, t: AppT): OrderHistoryNotice {
   if (error instanceof ConnectorUnauthorizedError) {
     return { text: error.status === 403 ? t('vendurepos.order_history.forbidden') : t('vendurepos.catalogue_notice.session_ended'), retry: false };

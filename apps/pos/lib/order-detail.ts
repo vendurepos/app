@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { OrderHistoryRow, OrderStatus } from '@tallyui/components';
-import { getVendureOrder, type VendureOrder } from '@tallyui/connector-vendure';
+import { getVendureOrder, vendureOrderToIso, VendureRegisterPrecisionError, type VendureOrder, type VendureOrderSummary } from '@tallyui/connector-vendure';
 import { formatMoney } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import type { AppT } from './app-strings';
@@ -11,6 +11,16 @@ import { registerLabel, type ListedRegister } from './register-choice';
 import { sessionContext, type Session } from './session';
 import { fetchTillDiscounts, TALLY_DISCOUNT_SKU, type TillOrder } from './till-refund';
 import { useStableT } from './use-stable-t';
+
+/** The order with its money in ISO minor units for display, or null when the store's precision or a figure cannot be converted (never raw figures). */
+export function isoOrder<T extends VendureOrderSummary | VendureOrder>(order: T, moneyPrecision: number): T | null {
+  try {
+    return vendureOrderToIso(order, moneyPrecision);
+  } catch (error) {
+    if (error instanceof VendureRegisterPrecisionError) return null;
+    throw error;
+  }
+}
 
 /** The order sheet's customer line: the customer's name, or the guest label without one or for the plugin's walk-in. */
 export function orderCustomerName(order: Pick<VendureOrder, 'customer'>, t: AppT): string {

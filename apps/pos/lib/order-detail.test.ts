@@ -5,7 +5,7 @@ import { ConnectorUnauthorizedError, formatMoney } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import {
-  orderCustomerName, orderHeaderMeta, orderDetailNotice, orderDetailTarget, orderDetailView, toOrderStatus,
+  isoOrder, orderCustomerName, orderHeaderMeta, orderDetailNotice, orderDetailTarget, orderDetailView, toOrderStatus,
 } from './order-detail';
 
 const historyRow: OrderHistoryRow = {
@@ -108,6 +108,32 @@ const order = (() => {
     }],
   } as unknown as VendureOrder;
 })();
+
+it('converts JPY-p2 detail figures for display without changing the raw order', () => {
+  const payment = order.payments![0];
+  const raw = { ...order, currencyCode: 'JPY', total: 123400, totalWithTax: 123400, subTotalWithTax: 123400,
+    lines: [{ ...order.lines[0], proratedLinePriceWithTax: 123400, discounts: [] }], taxSummary: [], discounts: [],
+    payments: [{ ...payment, amount: 123400, refunds: [{ ...payment.refunds[0], total: 50000 }] }],
+  };
+  const original = structuredClone(raw);
+  const iso = isoOrder(raw, 2)!;
+  expect(iso).toMatchObject({ totalWithTax: 1234, lines: [{ proratedLinePriceWithTax: 1234 }], payments: [{ amount: 1234, refunds: [{ total: 500 }] }] });
+  const yen = (amount: number) => formatMoney({ amount, currency: 'JPY' });
+  expect(orderDetailView(iso, englishT)).toMatchObject({ total: yen(1234), lineItems: [{ total: yen(1234) }],
+    payments: [{ text: `Cash ${yen(1234)} · Settled`, refunds: [{ text: `Refunded ${yen(500)} · Settled` }] }],
+  });
+  expect(raw).toEqual(original);
+});
+
+it('keeps the original EUR-p2 order for display', () => {
+  expect(isoOrder(order, 2)).toBe(order);
+});
+
+it('refuses invalid precision and rethrows unrelated errors', () => {
+  expect(isoOrder(order, 9)).toBeNull();
+  expect(isoOrder(order, -1)).toBeNull();
+  expect(() => isoOrder({ ...order, get currencyCode(): string { throw new Error('boom'); } }, 2)).toThrow('boom');
+});
 
 it("shows a Vendure order's lines, totals, payments and refunds as text", () => {
   expect(orderDetailView(order, englishT)).toEqual({
