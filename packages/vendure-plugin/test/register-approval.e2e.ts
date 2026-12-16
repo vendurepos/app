@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { SUPER_ADMIN_ROLE_CODE } from '@vendure/common/lib/shared-constants';
-import { Logger, RequestContextService, Role, TransactionalConnection } from '@vendure/core';
+import { Logger, NativeAuthenticationStrategy, RequestContextService, Role, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { IsNull } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -691,6 +691,42 @@ describe('register approval (contract 3)', () => {
       const { status, body } = await approve(request(s), auth);
       expect(status).toBe(200);
       expect(typeof body.approval).toBe('string');
+    });
+
+    it('T11. two takers of one parked sale, both admitted before either issues: exactly one 200, the other 409 takeover_recorded naming the winner, one row stored', async () => {
+      // Use a separate manager so earlier failures for manager's username can't trigger a per-identifier 429 before the second request reaches the barrier.
+      const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
+      const auth = await cashier();
+      const sale = subject();
+      const other = { ...sale, takenBy: stamp() };
+      let arrivals = 0;
+      let release!: () => void;
+      const bothAdmitted = new Promise<void>(resolve => { release = resolve; });
+      const real = NativeAuthenticationStrategy.prototype.authenticate;
+      const spy = vi.spyOn(NativeAuthenticationStrategy.prototype, 'authenticate').mockImplementation(async function (this: NativeAuthenticationStrategy, ...args: Parameters<typeof real>) {
+        if (++arrivals === 2) release();
+        let timer: ReturnType<typeof setTimeout>;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('T11 barrier: the second take-over never reached the credential check')), 10_000);
+        });
+        await Promise.race([bothAdmitted, timeout]).finally(() => clearTimeout(timer));
+        return real.apply(this, args);
+      });
+      try {
+        const [a, b] = await Promise.all([approve(takeover(sale, { username: own.email }), auth), approve(takeover(other, { username: own.email }), auth)]);
+        expect([a.status, b.status].sort()).toEqual([200, 409]);
+        const [winner, loser] = a.status === 200 ? [a.body.takeover, b.body] : [b.body.takeover, a.body];
+        expect([sale.takenBy, other.takenBy]).toContain(winner.takenBy);
+        expect(loser).toMatchObject({ code: 'takeover_recorded', message: 'This parked sale was already taken over.',
+          data: { takenBy: winner.takenBy, approvedByName: 'Mia Manager', takenAt: winner.takenAt } });
+        const rows = await issued(sale.draftId);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].takenBy).toBe(winner.takenBy);
+        expect(await approvals().countBy({ draftId: sale.draftId })).toBe(1);
+        expect(spy).toHaveBeenCalledTimes(2);
+      } finally {
+        spy.mockRestore();
+      }
     });
   });
 });
