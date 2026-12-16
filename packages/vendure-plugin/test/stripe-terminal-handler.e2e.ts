@@ -379,6 +379,72 @@ it('settlePayment resolves an uncertain capture by reading the PaymentIntent', a
   }
 });
 
+const uncertainPayment = new Payment({ ...payment });
+uncertainPayment.metadata = { stripeCapture: 'uncertain' };
+const freshCaptureKey = /^tally-capture-pi_A123-[0-9a-f-]{36}$/;
+
+it('(U1) settlePayment reads an uncertain payment and skips capture when already settled', async () => {
+  const run = fixture(response(captured));
+  expect(await run.settle(uncertainPayment)).toEqual({ success: true });
+  expect(run.fetch.mock.calls.map(([url, init]) => [init.method, decodeURIComponent(url)])).toEqual([
+    ['GET', `${piPath}?expand[]=latest_charge`],
+  ]);
+});
+
+it('(U2) settlePayment uses a fresh key each time an uncertain payment still requires capture', async () => {
+  const keys: string[] = [];
+  for (const run of [fixture(response(intent), response(captured)), fixture(response(intent), response(captured))]) {
+    expect(await run.settle(uncertainPayment)).toEqual({ success: true });
+    expect(run.fetch.mock.calls.map(([url, init]) => [init.method, decodeURIComponent(url)])).toEqual([
+      ['GET', `${piPath}?expand[]=latest_charge`], ['POST', `${piPath}/capture?expand[]=latest_charge`],
+    ]);
+    const key = run.fetch.mock.calls[1][1].headers['Idempotency-Key'];
+    expect(key).toMatch(freshCaptureKey);
+    keys.push(key);
+  }
+  expect(keys[0]).not.toBe(keys[1]);
+});
+
+it('(U3) settlePayment reads again after a fresh-key capture returns 500', async () => {
+  const run = fixture(response(intent), refusal(500), response(intent));
+  expect(await run.settle(uncertainPayment)).toEqual({ success: false, state: 'Authorized',
+    errorMessage: 'capture_uncertain: refused 500', metadata: { stripeCapture: 'uncertain' } });
+  expect(run.fetch.mock.calls.map(([url, init]) => [init.method, decodeURIComponent(url)])).toEqual([
+    ['GET', `${piPath}?expand[]=latest_charge`], ['POST', `${piPath}/capture?expand[]=latest_charge`], ['GET', `${piPath}?expand[]=latest_charge`],
+  ]);
+  expect(run.fetch.mock.calls[1][1].headers['Idempotency-Key']).toMatch(freshCaptureKey);
+});
+
+it('(U4) settlePayment keeps the fixed key when the first read fails or shows a canceled intent', async () => {
+  const canceled = { ...intent, status: 'canceled' };
+  for (const read of [new Error('offline'), refusal(500), response(canceled)]) {
+    const run = fixture(read, refusal(400), response(canceled));
+    expect(await run.settle(uncertainPayment)).toEqual({ success: false, state: 'Error',
+      errorMessage: 'capture_failed: refused 400', metadata: { stripeCapture: 'failed' } });
+    expect(run.fetch.mock.calls.map(([url, init]) => [init.method, decodeURIComponent(url)])).toEqual([
+      ['GET', `${piPath}?expand[]=latest_charge`], ['POST', `${piPath}/capture?expand[]=latest_charge`], ['GET', `${piPath}?expand[]=latest_charge`],
+    ]);
+    expect(run.fetch.mock.calls[1][1].headers['Idempotency-Key']).toBe('tally-capture-pi_A123');
+  }
+});
+
+it('(U5) settlePayment reads first only for an uncertain mark and money precision 2', async () => {
+  const failed = fixture(response(captured));
+  const failedPayment = new Payment({ ...payment });
+  failedPayment.metadata = { stripeCapture: 'failed' };
+  expect(await failed.settle(failedPayment)).toEqual({ success: true });
+  expect(failed.fetch.mock.calls.map(([url, init]) => [init.method, decodeURIComponent(url), init.headers['Idempotency-Key']])).toEqual([
+    ['POST', `${piPath}/capture?expand[]=latest_charge`, 'tally-capture-pi_A123'],
+  ]);
+  for (const precision of [0, 1, 3]) {
+    const run = fixture();
+    run.moneyPrecision.mockReturnValue(precision);
+    expect(await run.settle(uncertainPayment)).toEqual({ success: false, state: 'Authorized', metadata: { stripeCapture: 'refused' },
+      errorMessage: `capture_refused: Stripe Terminal needs Vendure's money precision of 2; this server uses ${precision}; capture in Stripe` });
+    expect(run.fetch).not.toHaveBeenCalled();
+  }
+});
+
 it('settlePayment treats an unreadable capture answer as uncertain', async () => {
   const unreadable = { status: 200, json: async () => { throw new TypeError('terminated ' + secret); } };
   const capture = fixture(unreadable, new Error('offline'));

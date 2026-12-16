@@ -158,8 +158,14 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         return { success: false as const, state: 'Error' as const, errorMessage: 'capture_failed: ' + message,
           metadata: { stripeCapture: 'failed', ...(stripeHold && { stripeHold }) } };
       };
+      let key = `tally-capture-${id}`;
+      if (payment.metadata?.stripeCapture === 'uncertain') {
+        const pi = await client.retrievePaymentIntent(id).catch(() => undefined);
+        if (pi && settled(pi)) return { success: true };
+        if (pi?.status === 'requires_capture') key += `-${randomUUID()}`;
+      }
       try {
-        const pi = await client.capturePaymentIntent(id, payment.amount, `tally-capture-${id}`);
+        const pi = await client.capturePaymentIntent(id, payment.amount, key);
         return settled(pi) ? { success: true } : failed(pi, `PaymentIntent ${id} is ${pi.status}, received ${pi.amount_received} of ${payment.amount}`);
       } catch (error) {
         if (!(error instanceof StripeRequestError)) throw error;
