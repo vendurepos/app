@@ -82,7 +82,7 @@ describe('GET /tally/v1/registers/:id lists marked-failed refunds (ADR 0010 d3)'
     expect(refund.refund).toMatchObject({ byMethod: { external: amountMinor }, refunds: [{ state: 'Settled', totalMinor: amountMinor }] });
     return { refundId: refund.refund!.refunds[0].id, clientOrderId: sale.payload.clientOrderId, orderCode: order.code };
   }
-  async function fail(refundId: string, observedAt?: string) {
+  async function fail(refundId: string, observedAt?: string | number) {
     const repo = server.app.get(TransactionalConnection).rawConnection.getRepository(Refund);
     const original = await repo.findOneByOrFail({ id: environment.decode(refundId) });
     const metadata = { ...original.metadata, ...(observedAt !== undefined ? { tallyFailedObservedAt: observedAt } : {}) };
@@ -136,6 +136,14 @@ describe('GET /tally/v1/registers/:id lists marked-failed refunds (ADR 0010 d3)'
       const { refundId } = await sellAndRefund(session, 400);
       const before = (await get(session)).session.expected;
       await fail(refundId, '');
+      const after = (await get(session)).session;
+      expect(after.expected.external).toBe(before.external + 400);
+      expect(after.failedRefunds).toEqual(rows);
+    });
+    it('g2c: excludes a failure with a non-string marker', async () => {
+      const { refundId } = await sellAndRefund(session, 400);
+      const before = (await get(session)).session.expected;
+      await fail(refundId, 12345);
       const after = (await get(session)).session;
       expect(after.expected.external).toBe(before.external + 400);
       expect(after.failedRefunds).toEqual(rows);
