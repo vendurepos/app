@@ -6,6 +6,7 @@ import { IsNull, Not, type Repository } from 'typeorm';
 import { tallyPosApproveVariance } from '../config/permissions';
 import { TallyRegisterApproval } from '../entities/register.entities';
 import { TallyCommand } from '../entities/tally-command.entity';
+import { attemptIdentifier } from './attempt-identifier';
 import { channelPermissions } from './channel-permissions';
 import { APPROVAL_FAILURE_WINDOW_MS, APPROVAL_TTL_MS, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, REGISTER_LOCK_NAMESPACE } from './constants';
 import { RegisterService } from './register.service';
@@ -84,7 +85,7 @@ export class RegisterApprovalService {
   async approve(ctx: RequestContext, body: ApprovalBody): Promise<ApprovalAnswer> {
     const channelId = String(ctx.channelId);
     const requestedBy = String(ctx.activeUserId);
-    const targetIdentifier = body.username.trim().toLowerCase();
+    const targetIdentifier = attemptIdentifier(body.username);
     const limits = [`approval-actor:${requestedBy}`, `approval-identifier:${targetIdentifier}`];
     // #970: one lock per take-over subject, so two managers can't both record the same hand-over.
     const takeover = body.parkedSale && `approval-takeover:${channelId}:${body.parkedSale.draftId}:${body.parkedSale.parkedBy}:${body.parkedSale.parkedAt}`;

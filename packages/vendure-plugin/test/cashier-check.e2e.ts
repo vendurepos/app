@@ -3,6 +3,7 @@ import { ConfigService, NativeAuthenticationMethod, Session, TransactionalConnec
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TallyCashierCheck, TallyRegisterApproval } from '../src';
+import { attemptIdentifier } from '../src/service/attempt-identifier';
 import { configuredNativeStrategy } from '../src/service/cashier-check.service';
 import { MAX_CASHIER_CHECK_FAILURES_PER_ACTOR, MAX_CASHIER_CHECK_FAILURES_PER_IDENTIFIER } from '../src/service/constants';
 import { createPluginTestEnvironment } from './env';
@@ -64,7 +65,7 @@ describe('device-key cashier checks', () => {
     expect(result.headers.has('vendure-auth-token')).toBe(false);
     expect(result.headers.has('set-cookie')).toBe(false);
     expect(await sessions.count()).toBe(before);
-    expect(await attempts().findBy({ targetIdentifier: cashier.username })).toEqual([expect.objectContaining({ id: result.body.checkId, verifiedAt: expect.any(Date), administratorId: String(decode(cashier.adminId)) })]);
+    expect(await attempts().findBy({ targetIdentifier: attemptIdentifier(cashier.username) })).toEqual([expect.objectContaining({ id: result.body.checkId, verifiedAt: expect.any(Date), administratorId: String(decode(cashier.adminId)) })]);
   });
 
   it('SuperAdmin is checked', async () => {
@@ -102,8 +103,20 @@ describe('device-key cashier checks', () => {
       const headers = [...result.headers.entries()].filter(([name]) => name !== 'date');
       baseline ??= headers;
       expect(headers).toEqual(baseline);
-      expect(await attempts().findBy({ targetIdentifier: username })).toEqual([expect.objectContaining({ verifiedAt: null, administratorId: null })]);
+      expect(await attempts().findBy({ targetIdentifier: attemptIdentifier(username) })).toEqual([expect.objectContaining({ verifiedAt: null, administratorId: null })]);
+      expect(JSON.stringify(await attempts().findBy({ targetIdentifier: attemptIdentifier(username) }))).not.toContain(username.trim().toLowerCase());
     }
+  });
+
+  it('A password typed as the username is not stored', async () => {
+    const username = `pw-${randomUUID()}`;
+    const headers = await key();
+    expect((await check({ username, password }, headers)).status).toBe(401);
+    const { lookupId } = server.app.get(ConfigService).authOptions.adminApiKeyStrategy.parse(headers['vendure-api-key'])!;
+    const [device] = await connection.rawConnection.query('SELECT "userId" FROM api_key WHERE "lookupId" = $1', [lookupId]);
+    const [row] = await connection.rawConnection.query('SELECT * FROM tally_cashier_check WHERE "requestedBy" = $1 ORDER BY "createdAt" DESC LIMIT 1', [device.userId]);
+    expect(JSON.stringify(row)).not.toContain(username);
+    expect(row.targetIdentifier).toBe(attemptIdentifier(username));
   });
 
   it('Identifier variants share one counter', async () => {
@@ -138,7 +151,7 @@ describe('device-key cashier checks', () => {
         await runner.query(`SET TIME ZONE '${zone}'`);
         for (let attempt = 0; attempt < MAX_CASHIER_CHECK_FAILURES_PER_IDENTIFIER; attempt++) {
           await runner.query(`INSERT INTO tally_cashier_check (id, "channelId", "requestedBy", "targetIdentifier", "createdAt")
-            VALUES ($1, $2, $3, $4, ${createdAt})`, [randomUUID(), decode(channel.id), userId, username.toLowerCase()]);
+            VALUES ($1, $2, $3, $4, ${createdAt})`, [randomUUID(), decode(channel.id), userId, attemptIdentifier(username)]);
         }
       } finally {
         await runner.query('RESET TIME ZONE');

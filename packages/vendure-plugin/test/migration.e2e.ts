@@ -1,9 +1,10 @@
 import { RequestContextService, TransactionalConnection, runMigrations } from '@vendure/core';
 import { TestServer } from '@vendure/testing';
-import { TallyPosCashierAttribution1791900000000, TallyPosCashierCheck1791800000000, TallyPosClosureCountNote1792000000000, TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000 } from '../src';
+import { TallyPosCashierAttribution1791900000000, TallyPosCashierCheck1791800000000, TallyPosClosureCountNote1792000000000, TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000, TallyPosHashedAttemptIdentifiers1792400000000 } from '../src';
 import { describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, RegisterService, TallyPos1790648006022, TallyPosRegister1790800000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000, TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosV51790900000000, TallyPosVp2a1790720000000 } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
+import { attemptIdentifier } from '../src/service/attempt-identifier';
 import { createPluginTestEnvironment, dbConnectionOptions, pluginTestConfig } from './env';
 import { orderCommand } from './payloads';
 
@@ -39,6 +40,27 @@ describe('the TallyPos migration', () => {
         'CREATE INDEX "IDX_tally_cashier_check_failures_created" ON "tally_cashier_check" ("createdAt") WHERE "verifiedAt" IS NULL',
         ...approvalIndexes,
       ].sort();
+      const annDigest = attemptIdentifier('ann@x.example');
+      await runner.query(`INSERT INTO tally_cashier_check (id, "channelId", "requestedBy", "targetIdentifier") VALUES
+        ('hash-974-check', '1', 'actor', 'josé@example.com'), ('hash-974-check-done', '1', 'actor', $1)`, [annDigest]);
+      await runner.query(`INSERT INTO tally_register_approval (id, "channelId", "requestedBy", "targetIdentifier") VALUES
+        ('hash-974-approval', '1', 'actor', 'josé@example.com'), ('hash-974-approval-done', '1', 'actor', $1)`, [annDigest]);
+      const identifiers = `SELECT "targetIdentifier" FROM (
+        SELECT id, "targetIdentifier" FROM tally_cashier_check WHERE id IN ('hash-974-check', 'hash-974-check-done')
+        UNION ALL SELECT id, "targetIdentifier" FROM tally_register_approval WHERE id IN ('hash-974-approval', 'hash-974-approval-done')
+      ) AS attempts ORDER BY id`;
+      const hashed = { targetIdentifier: attemptIdentifier('josé@example.com') };
+      const alreadyHashed = { targetIdentifier: annDigest };
+      const expected = [hashed, alreadyHashed, hashed, alreadyHashed];
+      await new TallyPosHashedAttemptIdentifiers1792400000000().up(runner);
+      expect(await runner.query(identifiers)).toEqual(expected);
+      await new TallyPosHashedAttemptIdentifiers1792400000000().up(runner);
+      expect(await runner.query(identifiers)).toEqual(expected);
+      await new TallyPosHashedAttemptIdentifiers1792400000000().down(runner);
+      expect(await runner.query(identifiers)).toEqual(expected);
+      await runner.query(`DELETE FROM tally_cashier_check WHERE id IN ('hash-974-check', 'hash-974-check-done')`);
+      await runner.query(`DELETE FROM tally_register_approval WHERE id IN ('hash-974-approval', 'hash-974-approval-done')`);
+      expect((await raw.driver.createSchemaBuilder().log()).upQueries).toEqual([]);
       await new TallyPosAttemptIndexes1792300000000().down(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual(attemptIndexes);
       await new TallyPosAttemptIndexes1792300000000().up(runner);
@@ -196,15 +218,15 @@ describe('the TallyPos migration', () => {
     const config = pluginTestConfig({ dbConnectionOptions: {
       ...dbConnectionOptions, database, synchronize: false,
       migrations: [TallyPos1790648006022, TallyPosVp2a1790720000000, TallyPosRegister1790800000000, TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
-        TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000, TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000],
+        TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000, TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000, TallyPosHashedAttemptIdentifiers1792400000000],
     } });
     // runMigrations prints "Your database schema does not match…" when the schema diff is not empty.
     const printed = vi.spyOn(console, 'log');
     try {
       expect(await runMigrations(config)).toEqual(['TallyPos1790648006022', 'TallyPosVp2a1790720000000', 'TallyPosRegister1790800000000', 'TallyPosV51790900000000', 'TallyPosRegisterV21791000000000', 'TallyPosRegisterOpenVersion1791100000000',
-        'TallyPosDisplay1791200000000', 'TallyPosRegisterApproval1791300000000', 'TallyPosReceiptEmail1791400000000', 'TallyPosDisplayDevice1791500000000', 'TallyPosTaxExemptReason1791600000000', 'TallyPosClosureOpeningFloat1791700000000', 'TallyPosCashierCheck1791800000000', 'TallyPosCashierAttribution1791900000000', 'TallyPosClosureCountNote1792000000000', 'TallyPosParkedTakeover1792100000000', 'TallyPosApprovalCreatedAtTz1792200000000', 'TallyPosAttemptIndexes1792300000000']);
+        'TallyPosDisplay1791200000000', 'TallyPosRegisterApproval1791300000000', 'TallyPosReceiptEmail1791400000000', 'TallyPosDisplayDevice1791500000000', 'TallyPosTaxExemptReason1791600000000', 'TallyPosClosureOpeningFloat1791700000000', 'TallyPosCashierCheck1791800000000', 'TallyPosCashierAttribution1791900000000', 'TallyPosClosureCountNote1792000000000', 'TallyPosParkedTakeover1792100000000', 'TallyPosApprovalCreatedAtTz1792200000000', 'TallyPosAttemptIndexes1792300000000', 'TallyPosHashedAttemptIdentifiers1792400000000']);
       const output = printed.mock.calls.flat().join('\n');
-      expect(output).toMatch(/Successfully ran migration: TallyPos1790648006022[\s\S]*Successfully ran migration: TallyPosVp2a1790720000000[\s\S]*Successfully ran migration: TallyPosRegister1790800000000[\s\S]*Successfully ran migration: TallyPosV51790900000000[\s\S]*Successfully ran migration: TallyPosRegisterV21791000000000[\s\S]*Successfully ran migration: TallyPosRegisterOpenVersion1791100000000[\s\S]*Successfully ran migration: TallyPosDisplay1791200000000[\s\S]*Successfully ran migration: TallyPosRegisterApproval1791300000000[\s\S]*Successfully ran migration: TallyPosReceiptEmail1791400000000[\s\S]*Successfully ran migration: TallyPosDisplayDevice1791500000000[\s\S]*Successfully ran migration: TallyPosTaxExemptReason1791600000000[\s\S]*Successfully ran migration: TallyPosClosureOpeningFloat1791700000000[\s\S]*Successfully ran migration: TallyPosCashierCheck1791800000000[\s\S]*Successfully ran migration: TallyPosCashierAttribution1791900000000[\s\S]*Successfully ran migration: TallyPosClosureCountNote1792000000000[\s\S]*Successfully ran migration: TallyPosParkedTakeover1792100000000[\s\S]*Successfully ran migration: TallyPosApprovalCreatedAtTz1792200000000[\s\S]*Successfully ran migration: TallyPosAttemptIndexes1792300000000/);
+      expect(output).toMatch(/Successfully ran migration: TallyPos1790648006022[\s\S]*Successfully ran migration: TallyPosVp2a1790720000000[\s\S]*Successfully ran migration: TallyPosRegister1790800000000[\s\S]*Successfully ran migration: TallyPosV51790900000000[\s\S]*Successfully ran migration: TallyPosRegisterV21791000000000[\s\S]*Successfully ran migration: TallyPosRegisterOpenVersion1791100000000[\s\S]*Successfully ran migration: TallyPosDisplay1791200000000[\s\S]*Successfully ran migration: TallyPosRegisterApproval1791300000000[\s\S]*Successfully ran migration: TallyPosReceiptEmail1791400000000[\s\S]*Successfully ran migration: TallyPosDisplayDevice1791500000000[\s\S]*Successfully ran migration: TallyPosTaxExemptReason1791600000000[\s\S]*Successfully ran migration: TallyPosClosureOpeningFloat1791700000000[\s\S]*Successfully ran migration: TallyPosCashierCheck1791800000000[\s\S]*Successfully ran migration: TallyPosCashierAttribution1791900000000[\s\S]*Successfully ran migration: TallyPosClosureCountNote1792000000000[\s\S]*Successfully ran migration: TallyPosParkedTakeover1792100000000[\s\S]*Successfully ran migration: TallyPosApprovalCreatedAtTz1792200000000[\s\S]*Successfully ran migration: TallyPosAttemptIndexes1792300000000[\s\S]*Successfully ran migration: TallyPosHashedAttemptIdentifiers1792400000000/);
       expect(output).not.toMatch(/does not match/);
     } finally {
       printed.mockRestore();
