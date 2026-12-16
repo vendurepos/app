@@ -339,7 +339,7 @@ export class TallyRegisterApproval {
   @Column('varchar', { nullable: true })
   closureId: string | null;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamp with time zone' })
   createdAt: Date;
 }
 
