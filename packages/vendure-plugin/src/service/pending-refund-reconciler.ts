@@ -175,17 +175,27 @@ export class PendingRefundReconciler {
       const unadopted = typeof key === 'string' && !refund.metadata.stripeRefundId;
       const match = unadopted ? list.data.find(entry => entry.metadata?.tally_refund_key === key) : list.data.find(entry => entry.id === stripeId);
       if (unadopted && match) {
+        const money = `${(refund.total / 100).toFixed(2)} ${order.currencyCode}`;
+        const saveUnmatched = async (note: string) => {
+          const first = !refund.metadata.tallyUnmatchedAt;
+          refund.metadata.tallyCheckedAt = this.now().toISOString();
+          if (first) refund.metadata.tallyUnmatchedAt = refund.metadata.tallyCheckedAt;
+          await refunds.save(refund);
+          if (first) {
+            published = true;
+            await this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: 'ORDER_NOTE' as HistoryEntryType.ORDER_NOTE, data: { note } }, false);
+          }
+        };
         if (recorded.has(match.id)) {
           this.warn(`Stripe refund ${match.id} carries key ${key} but is already recorded on another refund of this payment; not adopting it`, secretKey);
-          refund.metadata.tallyCheckedAt = this.now().toISOString();
-          await refunds.save(refund);
+          await saveUnmatched(`Card refund of ${money} stays pending: Stripe's refund ${match.id} under its key (${key}) is already recorded on another refund of this payment, so the POS does not record it twice. This refund still counts as paid out. Check the order's refunds in Stripe. Do not pay the customer again until you have.`);
           rows.push({ id: refund.id, state: 'Pending', checked: false, needsAttention: this.overdue(refund) });
           continue;
         }
         if (match.amount !== refund.total) {
           this.warn(`Stripe refund ${match.id} carries key ${key} but refunds ${match.amount}, not ${refund.total}; not adopting it`, secretKey);
-          refund.metadata.tallyCheckedAt = this.now().toISOString();
-          await refunds.save(refund);
+          const stripeMoney = `${(match.amount / 100).toFixed(2)} ${order.currencyCode}`;
+          await saveUnmatched(`Card refund of ${money} stays pending: Stripe's refund ${match.id} under its key (${key}) refunds ${stripeMoney}, not ${money}, so the POS does not match it to this refund. This refund still counts as paid out. Check it in Stripe. Do not pay the customer again until you have.`);
           rows.push({ id: refund.id, state: 'Pending', checked: false, needsAttention: this.overdue(refund) });
           continue;
         }
