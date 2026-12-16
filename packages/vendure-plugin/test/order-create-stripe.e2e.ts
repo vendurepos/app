@@ -1851,4 +1851,58 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(response).toHaveProperty('body', expect.stringContaining('payment_unverified'));
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
   });
+
+  it('(u1030) takes split-sale locks without deadlocking against a rejection', async () => {
+    const [lo, hi] = [card(800), card(800)].sort((left, right) => left.reference < right.reference ? -1 : 1);
+    const holder = connection.rawConnection.createQueryRunner();
+    let posted: Promise<unknown> | undefined;
+    await holder.startTransaction();
+    try {
+      await holder.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, lo.reference]);
+      posted = post(saleWithQuantity(2, hi, lo)).catch(error => ({ error }));
+      let waiting = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const [{ n }] = await holder.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted");
+        if (n >= 1) { waiting = true; break; }
+        await delay(50);
+      }
+      expect(waiting).toBe(true);
+      await holder.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, hi.reference]);
+    } finally {
+      await holder.rollbackTransaction();
+      await holder.release();
+      await posted;
+    }
+    expect(await posted).toMatchObject({ status: 'applied' });
+  });
+
+  it('(u1030) reads split-sale PaymentIntents in reference order', async () => {
+    const [lo, hi] = [card(800), card(800)].sort((left, right) => left.reference < right.reference ? -1 : 1);
+    expect(await post(saleWithQuantity(2, hi, lo))).toMatchObject({ status: 'applied' });
+    const reads = fake.retrievePaymentIntent.mock.calls.map(([id]) => id);
+    expect([...new Set(reads)]).toEqual([lo.reference, hi.reference]);
+  });
+
+  it('(u1030) checks refused legs in reference order but reports holds in payload order', async () => {
+    const [lo, mid, hi] = [card(800), card(800), card(800)].sort((left, right) => left.reference < right.reference ? -1 : 1);
+    intents.get(mid.reference)!.status = 'canceled';
+    const result = await post(saleWithQuantity(3, hi, mid, lo));
+    expect(result).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified', data: {
+      path: 'payments[1]', stripeLegs: [{ path: 'payments[0]', paymentIntentId: hi.reference, state: 'held' },
+        { path: 'payments[2]', paymentIntentId: lo.reference, state: 'held' }],
+    } } });
+    const reads = fake.retrievePaymentIntent.mock.calls.map(([id]) => id);
+    const sorted = [lo.reference, mid.reference, hi.reference];
+    expect([...new Set(reads)]).toEqual(sorted);
+    expect(reads.filter((id, index) => reads.lastIndexOf(id) === index)).toEqual(sorted);
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('(u1030) reports the sorted-first canceled leg at its payload path', async () => {
+    const [lo, hi] = [card(800), card(800)].sort((left, right) => left.reference < right.reference ? -1 : 1);
+    intents.get(lo.reference)!.status = 'canceled';
+    intents.get(hi.reference)!.status = 'canceled';
+    expect(await post(saleWithQuantity(2, hi, lo))).toMatchObject({ status: 'rejected',
+      error: { code: 'payment_unverified', data: { path: 'payments[1]' } } });
+  });
 });

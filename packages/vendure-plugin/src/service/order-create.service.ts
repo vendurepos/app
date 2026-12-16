@@ -668,13 +668,19 @@ export class OrderCreateService {
       }
     }
     let remaining = totalMinor;
+    const amounts = [];
     for (const [index, payment] of payments.entries()) {
       const amount = Math.min(payment.amountMinor, remaining);
       remaining -= amount;
-      const method = stripe[index];
-      if (!method) continue;
+      amounts.push(amount);
+      if (stripe[index] && !amount) {
+        const data = { path: `payments[${index}]`, clientPaymentId: payment.clientPaymentId };
+        return refuse(command.id, 'payment_unverified', `${data.path}: the payments before this Stripe Terminal payment cover the total, so its PaymentIntent would not be captured`, data);
+      }
+    }
+    for (const index of this.stripeLockOrder(payments, stripe)) {
+      const method = stripe[index]!, payment = payments[index], amount = amounts[index];
       const data = { path: `payments[${index}]`, clientPaymentId: payment.clientPaymentId };
-      if (!amount) return refuse(command.id, 'payment_unverified', `${data.path}: the payments before this Stripe Terminal payment cover the total, so its PaymentIntent would not be captured`, data);
       const handler = this.config.paymentOptions.paymentMethodHandlers.find(handler => handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
       if (!handler) throw new SetupRefusal(storeConfiguration(command.id));
       const answer = await handler.createPayment(ctx, { currencyCode: currency } as Order, amount, method.handler.args, { tender: payment }, method);
@@ -689,13 +695,24 @@ export class OrderCreateService {
     return undefined;
   }
 
+  // #1030: the same order as resolveNeedsAdmin's PaymentIntent locks, so a resend during a rejection cannot deadlock.
+  private stripeLockOrder(payments: OrderCreatePayload['payments'], stripe: Array<PaymentMethod | undefined>) {
+    return payments.flatMap((payment, index) => stripe[index] ? [{ index, reference: String(payment.reference ?? '') }] : [])
+      .sort((left, right) => left.reference < right.reference ? -1 : left.reference > right.reference ? 1 : left.index - right.index)
+      .map(leg => leg.index);
+  }
+
   private async capturedStripeLegs(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, stripe: Array<PaymentMethod | undefined>) {
     const { payments, currency, totalMinor } = command.payload;
     const entries = [];
     let remaining = totalMinor;
-    for (const [index, payment] of payments.entries()) {
+    const amounts = payments.map(payment => {
       const amountMinor = Math.min(payment.amountMinor, remaining);
       remaining -= amountMinor;
+      return amountMinor;
+    });
+    for (const index of this.stripeLockOrder(payments, stripe)) {
+      const payment = payments[index], amountMinor = amounts[index];
       const method = stripe[index];
       if (!method || !amountMinor || typeof payment.reference !== 'string') continue;
       const handler = this.config.paymentOptions.paymentMethodHandlers.find(handler => handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
@@ -705,9 +722,9 @@ export class OrderCreateService {
       else if (answer?.state === 'Authorized') state = 'held';
       else if (!answer || answer.state === 'Error' || (answer.state === 'Declined' && answer.errorMessage?.startsWith('store_configuration: '))) state = 'unverified';
       else continue;
-      entries.push({ path: `payments[${index}]`, clientPaymentId: payment.clientPaymentId, paymentIntentId: payment.reference, amountMinor, state });
+      entries[index] = { path: `payments[${index}]`, clientPaymentId: payment.clientPaymentId, paymentIntentId: payment.reference, amountMinor, state };
     }
-    return entries;
+    return entries.filter(Boolean);
   }
 
   private async withStripeLegs(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, stripe: Array<PaymentMethod | undefined>, refusal: ReturnType<typeof refuse>) {
