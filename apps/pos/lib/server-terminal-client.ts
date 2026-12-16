@@ -3,6 +3,14 @@ import type { TerminalLegStore } from './terminal-legs';
 
 /** One timer covers the request and body read; expiry leaves the payment state unknown. */
 export const SERVER_TERMINAL_TIMEOUT_MS = 30_000;
+/** The codes the plugin's terminal routes answer (packages/vendure-plugin/src/service/terminal.service.ts MESSAGES, plus
+ * invalid_payload). Any other code on a non-2xx came from something in front of the store, so the outcome is unknown
+ * and the call throws: TallyUI 6.40.0 reads stripe_refused without an id as no hold only when no call threw (tallyui#2476).
+ * A code the plugin adds later is treated as unknown until it is listed here, which is the safe direction. */
+const PLUGIN_REFUSAL_CODES: ReadonlySet<string> = new Set(['invalid_payload', 'unknown_payment', 'unknown_reader',
+  'unknown_method', 'method_unusable', 'unsupported_currency', 'store_configuration', 'stripe_uncertain',
+  'client_payment_id_reused', 'reader_busy', 'reader_offline', 'stripe_refused', 'payment_cancelled', 'already_captured',
+  'payment_recorded', 'payment_busy']);
 /** A reader id that names no reader. The plugin's cancel reads the named reader and stops it only when it is showing this
  * PaymentIntent; a reader it cannot read never blocks the PaymentIntent cancel (plugin terminal.service.ts cancel). So a
  * Void with this id cancels the payment and sends no command to any reader. It matches the plugin's READER_ID pattern. */
@@ -42,7 +50,7 @@ export function createServerTerminalClient(options: ServerTerminalClientOptions)
       return { ok: true, paymentIntentId, state, failureReason: typeof failureReason === 'string' ? failureReason : null };
     }
     if (response.ok) throw unknown;
-    if (typeof code === 'string') {
+    if (typeof code === 'string' && PLUGIN_REFUSAL_CODES.has(code)) {
       return { ok: false, code: ['unknown_method', 'method_unusable', 'unsupported_currency'].includes(code) ? 'store_configuration' : code,
         ...(typeof message === 'string' && { message }), ...(retryable === true && { retryable }),
         ...(typeof paymentIntentId === 'string' && paymentIntentId && { paymentIntentId }) };

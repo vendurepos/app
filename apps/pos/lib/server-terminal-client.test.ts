@@ -123,6 +123,28 @@ it('c7: the timeout still rejects after headers arrive if the body never finishe
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it.each([[502, { code: 'ECONNRESET', message: 'upstream reset' }], [504, { code: 'GATEWAY_TIMEOUT' }],
+  [409, { code: 'conflict', paymentIntentId: 'pi_1' }], [500, { code: 'stripe_refused_upstream' }]] as const)(
+  'c7: rejects a %i answer whose code the plugin never sends', async (status, body) => {
+    const { client, fetch } = setup();
+    fetch.mockResolvedValueOnce(response(status, body));
+    await expect(client.collect(request)).rejects.toThrow(/collect/);
+  });
+
+it.each([401, 403] as const)('c6: maps %i with a foreign code to unauthorized', async (status) => {
+  const { client, fetch } = setup();
+  fetch.mockResolvedValueOnce(response(status, { code: 'FORBIDDEN', message: 'Forbidden' }));
+  expect(await client.collect(request)).toStrictEqual({ ok: false, code: 'unauthorized' });
+});
+
+it.each(['invalid_payload', 'unknown_payment', 'unknown_reader', 'store_configuration', 'stripe_uncertain',
+  'client_payment_id_reused', 'reader_busy', 'reader_offline', 'stripe_refused', 'payment_cancelled', 'already_captured',
+  'payment_recorded', 'payment_busy'])('c3: preserves every plugin refusal code: %s', async (code) => {
+  const { client, fetch } = setup();
+  fetch.mockResolvedValueOnce(response(409, { code, message: 'Refused' }));
+  expect(await client.collect(request)).toStrictEqual({ ok: false, code, message: 'Refused' });
+});
+
 it.each([undefined, ''])('c8: sends no collect for unknown method %s', async (methodId) => {
   const { client, fetch } = setup({ methodOf: () => methodId });
   expect(await client.collect(request)).toStrictEqual({ ok: false, code: 'invalid_payload', message: 'methodId unknown for this payment' });
