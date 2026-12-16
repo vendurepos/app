@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- After an uncertain Stripe Terminal capture, settling again checks the PaymentIntent first. A full capture is reported as settled without another capture request; if the hold still requires capture, the retry uses a fresh key so Stripe does not replay the earlier failure (#1032).
+
 ## 0.12.0 (2026-12-16)
 
 **Rounding refunded once per order, and safer Stripe Terminal holds.**
