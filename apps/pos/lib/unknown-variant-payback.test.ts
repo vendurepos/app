@@ -2,6 +2,7 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
 import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import type { Catalogues } from '@tallyui/components';
 import type { PaymentMethodDescriptor, StoreSettings } from '@tallyui/core';
 import type { AddLineInput, Payment, PosOrder, ReceiptData } from '@tallyui/pos';
 import { act, createElement, type ReactElement } from 'react';
@@ -308,15 +309,26 @@ function Tender({ liveSale, methods }: { liveSale: typeof sale; methods: Payment
   return createElement(ui.TenderPane, { sale: liveSale, state, dispatch, methods });
 }
 
-async function renderCart(props: TillProps, { payGate, locked, tenderMethods }: {
+const GERMAN = { ...APP_CATALOGUES, de: {
+  'pos_sale.discard_server_leg': 'Diese Zahlung lief über den Server.',
+  'pos_sale.discard_leg_not_refundable': 'Diese Zahlungsart kann nicht erstatten.',
+  'pos_sale.reopen_last_line': 'Der letzte zu bezahlende Artikel kann nicht entfernt werden. Bitte eine Führungskraft hinzuziehen.',
+  'pos_sale.reopen_discard_pay_back': 'Dieser Verkauf wurde bezahlt. Zum Verwerfen den Betrag zurückzahlen.',
+} };
+
+async function renderCart(props: TillProps, { payGate, locked, tenderMethods, locale = 'en', resources = APP_CATALOGUES }: {
   payGate?: ReactElement; locked?: boolean; tenderMethods?: PaymentMethodDescriptor[];
+  locale?: string; resources?: Catalogues;
 } = {}) {
   const { SaleCart } = await import('./sale-cart');
+  const { PortalHost } = await import('@tallyui/primitives');
   if (tenderMethods) await act(async () => { sale.startTender('cash'); });
   const renderSale = (liveSale: typeof sale) => createElement(ui.I18nProvider,
-    { locale: 'en', resources: APP_CATALOGUES } as Parameters<typeof ui.I18nProvider>[0],
+    { locale, resources } as Parameters<typeof ui.I18nProvider>[0],
     createElement(pos.CurrencyProvider, { currencyCode: 'EUR', locale: 'en-IE' } as Parameters<Pos['CurrencyProvider']>[0],
-      createElement(SaleCart, { sale: liveSale, onCheckout: () => {}, canEditPrice: false, taxClasses: [], payGate, locked }),
+      createElement(ui.ShortcutProvider, null,
+        createElement(SaleCart, { sale: liveSale, onCheckout: () => {}, canEditPrice: false, taxClasses: [], payGate, locked })),
+      createElement(PortalHost),
       tenderMethods && createElement(Tender, { liveSale, methods: tenderMethods })));
   await act(async () => root.render(createElement(pos.TaxProvider, pos.taxProviderProps(settings) as Parameters<Pos['TaxProvider']>[0],
     createElement(Till, { ...props, renderSale }))));
@@ -329,6 +341,12 @@ it('R1 shows the server-leg refusal in the cart and offers no discard in tender'
   expect(hint()).toBeNull();
   expect(byId('tender-discard-pay-back')).toBeNull();
   expect(byId('tender-discard-pay-back-refused')?.textContent).toBe(pos.DISCARD_SERVER_LEG);
+});
+
+it("R1de the cart's discard refusal is translated like the tender pane's (#1015)", async () => {
+  await renderCart(await resumeReaderDiscard(), { tenderMethods: serverMethods, locale: 'de', resources: GERMAN });
+  expect(refusal()?.textContent).toBe(GERMAN.de['pos_sale.discard_server_leg']);
+  expect(byId('tender-discard-pay-back-refused')?.textContent).toBe(GERMAN.de['pos_sale.discard_server_leg']);
 });
 
 it('R2 shows the unlisted-method refusal instead of the checkout hint', async () => {
@@ -350,6 +368,27 @@ it('R2b shows the named-method refusal for a listed method that cannot refund (#
   expect(text).toBe(pos.discardLegNotRefundable(noRefundMethods.find(method => method.id === 'card-terminal')!.title));
   expect(text).not.toBe(pos.discardLegNotRefundable());
   expect(hint()).toBeNull();
+});
+
+it("R2de the cart's sale error is translated (#1015)", async () => {
+  await renderCart(await resumeCashDiscard(), { locale: 'de', resources: GERMAN });
+  expect(sale.error).toBe(pos.REOPEN_LAST_LINE);
+  expect(byId('cart')?.querySelector('[role="alert"]')?.textContent).toBe(GERMAN.de['pos_sale.reopen_last_line']);
+});
+
+it('R3de the order-details Void refusal is translated (#1015)', async () => {
+  await renderCart(await resumeCashDiscard(), { locale: 'de', resources: GERMAN });
+  await act(async () => (byId('order-details-open') as HTMLElement).click());
+  await act(async () => (byId('order-details-void') as HTMLElement).click());
+  const text = byId('order-details-error')?.textContent;
+  expect(text).toBe(GERMAN.de['pos_sale.reopen_discard_pay_back']);
+  expect(text).not.toBe(pos.REOPEN_DISCARD_PAY_BACK);
+});
+
+it('R4de the cart.void and Remove refusals are translated (#1015, N1)', async () => {
+  await renderCart(await resumeCashDiscard(), { locale: 'de', resources: GERMAN });
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', altKey: true })); });
+  expect(byId('cart')?.querySelector('[role="alert"]')?.textContent).toBe(GERMAN.de['pos_sale.reopen_discard_pay_back']);
 });
 
 it('R3 directs the cashier to Checkout for a cash discard', async () => {
@@ -378,7 +417,7 @@ it('R5 hides the cash hint behind a pay gate and hides the reader refusal in a l
   await renderCart(readerProps);
   expect(refusal()).not.toBeNull();
   await renderCart(readerProps, { locked: true });
+  expect(byId('cart-subtotal')).not.toBeNull();
   expect(hint()).toBeNull();
   expect(refusal()).toBeNull();
-  expect(byId('cart-subtotal')).not.toBeNull();
 });

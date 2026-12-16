@@ -6,7 +6,7 @@ import Constants from 'expo-constants';
 import {
   AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel, Tabs, TabsList,
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
-  IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useTender,
+  IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, saleErrorText, useT, useTender,
 } from '@tallyui/components';
 import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
@@ -161,6 +161,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   sessionRef.current = session;
   const { width, height } = useWindowDimensions();
   const t = useAppT();
+  const tc = useT();
   const locale = useDateLocale();
   const wide = width >= WIDE_MIN_WIDTH;
   const framePhone = !wide || height < FRAME_WIDE_MIN_HEIGHT;
@@ -409,7 +410,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         prefill: { url: session.url, channelToken: session.channelToken, barcodeField: session.barcodeField, email: handOverTarget?.email },
         signOut: () => { void handleSignOut(); },
       });
-      if (refusal) { setHandOverOpen(false); setHandToError(refusal); setCashierOpen(true); }
+      if (refusal) { setHandOverOpen(false); setHandToError(saleErrorText(tc, refusal)); setCashierOpen(true); }
     } finally {
       switching.current = false;
     }
@@ -426,7 +427,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     try {
       const refusal = await parkForSwitch(liveSale.current);
       if (run !== checkRun.current) return null;
-      if (refusal !== null) { setCheckOpen(false); setHandOverTarget(null); setHandToError(refusal); setCashierOpen(true); return null; }
+      if (refusal !== null) { setCheckOpen(false); setHandOverTarget(null); setHandToError(saleErrorText(tc, refusal)); setCashierOpen(true); return null; }
       const now = new Date();
       setDeviceCashier(saveDeviceCashier(session, result.cashier, now));
       recordCheckedCashier({ url: session.url, channelToken: session.channelToken }, result.cashier.identifier, result.cashier.name, now);
@@ -441,7 +442,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     switching.current = true;
     try {
       const refusal = await parkForSwitch(liveSale.current);
-      if (refusal !== null) { setStopError(refusal); return; }
+      if (refusal !== null) { setStopError(saleErrorText(tc, refusal)); return; }
       clearDeviceCashier();
       setDeviceCashier(null);
       setCashierOpen(false);
@@ -812,6 +813,7 @@ function Sale({
   liveSale: LiveSaleRef;
 }) {
   const t = useAppT();
+  const tc = useT();
   const locale = useDateLocale();
   const methodTitle = useCallback((method: string) => tenderLabel(method, t), [t]);
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
@@ -865,9 +867,9 @@ function Sale({
   const [openSaleError, setOpenSaleError] = useState('');
   const switchTo = useCallback(async (id: string | null) => {
     const refusal = await sale.switchSale(id);
-    setSwitchError(refusal ?? '');
+    setSwitchError(refusal ? saleErrorText(tc, refusal) : '');
     if (!refusal) setOpenSaleError('');
-  }, [sale]);
+  }, [sale, tc]);
   // Whatever sale is now on screen, a line about another sale waiting in Parked no longer applies (#593 re-review S1).
   useEffect(() => setOpenSaleError(''), [sale.order.id]);
   useEffect(() => {
@@ -878,10 +880,10 @@ function Sale({
       return;
     }
     void sale.switchSale(openSaleId).then(refusal => {
-      setOpenSaleError(refusal ? openSaleRefusalText(refusal, t) : '');
+      setOpenSaleError(refusal ? openSaleRefusalText(refusal, t, (r) => saleErrorText(tc, r)) : '');
       if (!refusal) setSwitchError('');
     });
-  }, [openSaleId, onOpenSale, parked, mine, sale, t]);
+  }, [openSaleId, onOpenSale, parked, mine, sale, t, tc]);
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
   const switchLocked = useSwitchLock(sale.switching);
   useEffect(() => onSaving(sale.saving || switchLocked), [sale.saving, switchLocked, onSaving]);

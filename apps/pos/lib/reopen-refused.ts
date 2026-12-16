@@ -15,9 +15,10 @@ export function canReopen(order: PosOrder): boolean {
 /** `switchSale` refuses with these before it parks or resumes anything, so the sale asked for is still in Parked. */
 const REFUSED_BEFORE_SWITCH: readonly string[] = [SALE_SAVING, REGISTER_CLOSING, SALE_PARTLY_PAID, PAYMENT_IN_MOTION, SALE_IN_TENDER];
 
-/** The line under the till when a sale opened from Store health, the order sheet or Orders could not come into the cart. */
-export function openSaleRefusalText(refusal: string, t: AppT): string {
-  const sentence = /[.!?]$/.test(refusal.trim()) ? refusal.trim() : `${refusal.trim()}.`;
+/** The line under the till when a sale opened from Store health, the order sheet or Orders could not come into the cart, with the refusal shown through TallyUI's own translation. */
+export function openSaleRefusalText(refusal: string, t: AppT, saleText: (refusal: string) => string): string {
+  const translated = saleText(refusal).trim();
+  const sentence = /[.!?]$/.test(translated) ? translated : `${translated}.`;
   return REFUSED_BEFORE_SWITCH.includes(refusal) ? t('vendurepos.reopen.open_sale_parked', { refusal: sentence }) : sentence;
 }
 export function reopenRefusedText(error: unknown, t: AppT): string {
