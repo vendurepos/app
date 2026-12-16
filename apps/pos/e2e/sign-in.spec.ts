@@ -765,6 +765,13 @@ test('a register day: open with a float, sell, move cash, count and close; the Z
   try {
     const other = await context.newPage();
     await signIn(other);
+    // The Closures button appears only after this till has closed its own register.
+    await openRegister(other, '50.00');
+    await other.getByTestId('register-open-panel').click();
+    await other.getByTestId('register-panel').getByTestId('register-panel-close').click();
+    await other.getByTestId('register-count').getByTestId('count-amount').fill('50.00');
+    await other.getByTestId('register-count').getByTestId('count-close').click();
+    await other.getByTestId('closure-sheet').getByTestId('closure-done').click();
     await other.getByTestId('register-bar-cashier').click();
     await other.getByTestId('closure-history-open').click();
     const history = other.getByTestId('closure-history');
