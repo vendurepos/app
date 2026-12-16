@@ -837,6 +837,7 @@ export const APP_EN = {
   'vendurepos.closure_list.csv_status': 'Status',
   'vendurepos.closure_list.csv_unsynced': 'Unsynced',
   'vendurepos.closure_list.csv_corrected': 'Corrected',
+  'vendurepos.closure_list.csv_note': 'Note',
   'vendurepos.approval_sheet.title': 'Manager approval',
   'vendurepos.approval_sheet.not_live': "This register session is no longer open at the store, so a manager can't approve it here.",
   'vendurepos.approval_sheet.manager_intro': "This count is over the store's limit. A manager signs in here to approve it; the store checks the sign-in.",

@@ -85,7 +85,7 @@ const csvLabels = (t: AppT): Record<string, string> => ({
   'register.variance': t('vendurepos.closure_list.csv_variance'), 'register.short': t('vendurepos.closure_list.variance_short'),
   'register.over': t('vendurepos.closure_list.variance_over'), 'reports.exact': t('vendurepos.closure_list.variance_exact'),
   'reports.csv_status': t('vendurepos.closure_list.csv_status'), 'register.unsynced': t('vendurepos.closure_list.csv_unsynced'),
-  'reports.corrected': t('vendurepos.closure_list.csv_corrected'),
+  'reports.corrected': t('vendurepos.closure_list.csv_corrected'), 'reports.csv_note': t('vendurepos.closure_list.csv_note'),
 });
 
 function listedClosures(rows: readonly Closure[], { storeKey, timezone, today, filters }: {

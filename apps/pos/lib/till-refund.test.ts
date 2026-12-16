@@ -159,7 +159,7 @@ function discounted(lines: Line[], tallyDiscounts: RefundDiscount[], tallySnapsh
   refunds: NonNullable<VendureOrder['payments']>[number]['refunds'] = []): TillOrder {
   return {
     ...order(refunds, { tallyClientOrderId: 'client-1', tallySnapshot }), lines, tallyDiscounts,
-    surcharges: tallyDiscounts.map(({ priceWithTax }) => ({ description: 'POS discount', sku: 'TALLY-DISCOUNT', price: priceWithTax, priceWithTax })),
+    surcharges: tallyDiscounts.map(({ priceWithTax }, index) => ({ id: `discount-${index}`, description: 'POS discount', sku: 'TALLY-DISCOUNT', price: priceWithTax, priceWithTax })),
   };
 }
 const refundOf = (orderLineId: string, quantity: number) => ({
@@ -202,7 +202,7 @@ it('a linked order with a discount no link names prices undiscounted, so the plu
 });
 
 it('the refund that takes everything left on the lines takes the rounding bridge too, whatever its sign', () => {
-  const surcharges = [{ description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -2, priceWithTax: -2 }];
+  const surcharges = [{ id: 'surcharge-rounding', description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -2, priceWithTax: -2 }];
   const sale = { ...order(), surcharges };
   expect(refundTotalMinor(sale, { L1: 2, L2: 3 }, 2)).toBe(2902);
   expect(refundTotalMinor(sale, { L1: 1, L2: 0 }, 2)).toBe(952);
@@ -211,8 +211,8 @@ it('the refund that takes everything left on the lines takes the rounding bridge
 });
 
 describe("the cash rounding goes with the refund that takes everything left on the lines (the plugin's roundingForRefund)", () => {
-  const cashRounding = { description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
-  const bridge = { description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
+  const cashRounding = { id: 'surcharge-cash-rounding', description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
+  const bridge = { id: 'surcharge-rounding', description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
 
   it('R1: the refund of all lines of a cash-rounded order is the line totals − 2', () => {
     expect(TALLY_CASH_ROUNDING_SKU).toBe('TALLY-CASH-ROUNDING');
@@ -237,8 +237,8 @@ describe("the cash rounding goes with the refund that takes everything left on t
 });
 
 describe('order.refund v2 cash rounding and cashier-confirmed corrections', () => {
-  const cash = { description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
-  const bridge = { description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
+  const cash = { id: 'surcharge-cash-rounding', description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
+  const bridge = { id: 'surcharge-rounding', description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
   const sale = { ...order(), surcharges: [cash] };
   const whole = { ...draft, quantities: { L1: 2, L2: 3 } };
   const v2 = (source = sale, selection = whole) => {
@@ -276,7 +276,7 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
 
   it('V6: positive cash rounding adds to the refund', () => {
     const positive = { ...cash, price: 1, priceWithTax: 1 };
-    expect(v2({ ...sale, surcharges: [positive, positive] }).payload).toMatchObject({ cashRoundingMinor: 2, totalMinor: 2904 + 2 });
+    expect(v2({ ...sale, surcharges: [positive, { ...positive, id: 'surcharge-cash-rounding-2' }] }).payload).toMatchObject({ cashRoundingMinor: 2, totalMinor: 2904 + 2 });
   });
 
   it('V7: the default and older stores keep the exact v1 payload; version negotiation caps at 2', () => {
@@ -420,7 +420,7 @@ describe('off-grid store rounding (#1004)', () => {
 describe('#525: a refund total below 0 is refused at the till', () => {
   // 1904 + 1 + 7 = 1912, cash-5 nearest -2 (paid 1910): a sale the plugin produces.
   const shipped = { ...order([refundOf('L1', 2)]), lines: [line('L1', 2, 1904), line('L2', 1, 1)], shippingWithTax: 7,
-    surcharges: [{ description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 }] };
+    surcharges: [{ id: 'surcharge-cash-rounding', description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 }] };
 
   it('keeps the negative figure and explains the refusal without storing or sending the refund', async () => {
     const quantities = { L1: 0, L2: 1 };
@@ -451,7 +451,7 @@ describe('#525: a refund total below 0 is refused at the till', () => {
 it('an empty refund of a bridged order sends nothing, not the bridge', () => {
   const sale = {
     ...order(order().lines.map(line => refundOf(line.id, line.quantity))),
-    surcharges: [{ description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -2, priceWithTax: -2 }],
+    surcharges: [{ id: 'surcharge-rounding', description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -2, priceWithTax: -2 }],
   };
   expect(refundTotalMinor(sale, {}, 2)).toBe(0);
   expect(refundTotalMinor(sale, { L1: 0, L2: 0 }, 2)).toBe(0);
@@ -473,8 +473,8 @@ it('places an unlinked (legacy) discount as the plugin does: the one line, or ev
 
 describe('refund money at store and ISO precision', () => {
   const context: SyncContext = { connectorId: 'vendure', baseUrl: 'https://shop.example.com', headers: {} };
-  const bridge = { description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
-  const cash = { description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
+  const bridge = { id: 'surcharge-rounding', description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
+  const cash = { id: 'surcharge-cash-rounding', description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
   afterEach(() => vi.unstubAllGlobals());
 
   describe.each([['EUR', 2], ['JPY', 0]] as const)('%s at precision %i', (currencyCode, precision) => {
