@@ -9,7 +9,7 @@ import type { RegisterEnvelope } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
 import type { CommandResult, RegisterCommandType } from '../src/vendored/commands';
 import { TallyRegisterSession, TallyRegisterSessionAlias } from '../src/entities/register.entities';
-import { MAX_APPROVAL_FAILURES_PER_ACTOR } from '../src/service/constants';
+import { MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER } from '../src/service/constants';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
@@ -162,6 +162,31 @@ describe('register approval (contract 3)', () => {
       for (let i = 0; i < 5; i++) expect((await approve(request(s, { username: `  ${target.toUpperCase()} ` }), auth)).status).toBe(401);
     }
     expect((await approve(request(s, { username: target }), await cashier())).body.code).toBe('approval_rate_limited');
+  });
+
+  it("3b. the failure window does not depend on the session's time zone (#974)", async () => {
+    const { s } = await session();
+    const auth = await cashier();
+    for (const [zone, createdAt, status] of [
+      ['Etc/GMT+11', 'DEFAULT', 429],
+      ['Etc/GMT-14', "now() - interval '16 minutes'", 200],
+    ] as const) {
+      const { email } = await admin(['ApproveTallyPosVariance']);
+      const runner = connection.rawConnection.createQueryRunner();
+      try {
+        await runner.query(`SET TIME ZONE '${zone}'`);
+        for (let attempt = 0; attempt < MAX_APPROVAL_FAILURES_PER_IDENTIFIER; attempt++) {
+          await runner.query(`INSERT INTO tally_register_approval (id, "channelId", "requestedBy", "targetIdentifier", "approvedBy", "createdAt")
+            VALUES ($1, $2, $3, $4, NULL, ${createdAt})`, [uuid(), decode(channelId), uuid(), email.trim().toLowerCase()]);
+        }
+      } finally {
+        await runner.query('RESET TIME ZONE');
+        await runner.release();
+      }
+      const result = await approve(request(s, { username: email }), auth);
+      expect(result.status).toBe(status);
+      if (status === 429) expect(result.body.code).toBe('approval_rate_limited');
+    }
   });
 
   it("4. an administrator without ApproveTallyPosVariance gets 403; a customer's correct credentials get the unknown username's 401", async () => {
