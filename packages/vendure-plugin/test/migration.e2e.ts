@@ -40,17 +40,26 @@ describe('the TallyPos migration', () => {
         'CREATE INDEX "IDX_tally_cashier_check_failures_created" ON "tally_cashier_check" ("createdAt") WHERE "verifiedAt" IS NULL',
         ...approvalIndexes,
       ].sort();
-      await runner.query(`INSERT INTO tally_cashier_check (id, "channelId", "requestedBy", "targetIdentifier") VALUES ('hash-974-check', '1', 'actor', 'josé@example.com')`);
-      await runner.query(`INSERT INTO tally_register_approval (id, "channelId", "requestedBy", "targetIdentifier") VALUES ('hash-974-approval', '1', 'actor', 'josé@example.com')`);
-      const identifiers = `SELECT "targetIdentifier" FROM tally_cashier_check WHERE id = 'hash-974-check'
-        UNION ALL SELECT "targetIdentifier" FROM tally_register_approval WHERE id = 'hash-974-approval'`;
+      const annDigest = attemptIdentifier('ann@x.example');
+      await runner.query(`INSERT INTO tally_cashier_check (id, "channelId", "requestedBy", "targetIdentifier") VALUES
+        ('hash-974-check', '1', 'actor', 'josé@example.com'), ('hash-974-check-done', '1', 'actor', $1)`, [annDigest]);
+      await runner.query(`INSERT INTO tally_register_approval (id, "channelId", "requestedBy", "targetIdentifier") VALUES
+        ('hash-974-approval', '1', 'actor', 'josé@example.com'), ('hash-974-approval-done', '1', 'actor', $1)`, [annDigest]);
+      const identifiers = `SELECT "targetIdentifier" FROM (
+        SELECT id, "targetIdentifier" FROM tally_cashier_check WHERE id IN ('hash-974-check', 'hash-974-check-done')
+        UNION ALL SELECT id, "targetIdentifier" FROM tally_register_approval WHERE id IN ('hash-974-approval', 'hash-974-approval-done')
+      ) AS attempts ORDER BY id`;
       const hashed = { targetIdentifier: attemptIdentifier('josé@example.com') };
+      const alreadyHashed = { targetIdentifier: annDigest };
+      const expected = [hashed, alreadyHashed, hashed, alreadyHashed];
       await new TallyPosHashedAttemptIdentifiers1792400000000().up(runner);
-      expect(await runner.query(identifiers)).toEqual([hashed, hashed]);
+      expect(await runner.query(identifiers)).toEqual(expected);
+      await new TallyPosHashedAttemptIdentifiers1792400000000().up(runner);
+      expect(await runner.query(identifiers)).toEqual(expected);
       await new TallyPosHashedAttemptIdentifiers1792400000000().down(runner);
-      expect(await runner.query(identifiers)).toEqual([hashed, hashed]);
-      await runner.query(`DELETE FROM tally_cashier_check WHERE id = 'hash-974-check'`);
-      await runner.query(`DELETE FROM tally_register_approval WHERE id = 'hash-974-approval'`);
+      expect(await runner.query(identifiers)).toEqual(expected);
+      await runner.query(`DELETE FROM tally_cashier_check WHERE id IN ('hash-974-check', 'hash-974-check-done')`);
+      await runner.query(`DELETE FROM tally_register_approval WHERE id IN ('hash-974-approval', 'hash-974-approval-done')`);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries).toEqual([]);
       await new TallyPosAttemptIndexes1792300000000().down(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual(attemptIndexes);
