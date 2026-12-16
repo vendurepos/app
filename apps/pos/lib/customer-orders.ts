@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { OrderHistoryRow } from '@tallyui/components';
 import { listVendureOrders, type VendureOrderSummary } from '@tallyui/connector-vendure';
-import { orderHistoryNotice, toOrderHistoryRow, type OrderHistoryNotice } from './order-history';
+import { isoOrder } from './order-detail';
+import { orderHistoryNotice, ordersUnreadableNotice, toOrderHistoryRow, type OrderHistoryNotice } from './order-history';
 import { sessionContext, type Session } from './session';
+import { sessionMoneyPrecision } from './store-money';
 import type { AppT } from './app-strings';
 import { useStableT } from './use-stable-t';
 
@@ -13,7 +15,13 @@ export const CUSTOMER_ORDERS_TAKE = 5;
 export async function loadCustomerOrders(session: Session, customerId: string, t: AppT): Promise<{ orders: VendureOrderSummary[] } | { notice: OrderHistoryNotice }> {
   try {
     const { items } = await listVendureOrders(sessionContext(session), { customerId, take: CUSTOMER_ORDERS_TAKE });
-    return { orders: items };
+    const orders: VendureOrderSummary[] = [];
+    for (const item of items) {
+      const iso = isoOrder(item, sessionMoneyPrecision(session));
+      if (!iso) return { notice: ordersUnreadableNotice(t) };
+      orders.push(iso);
+    }
+    return { orders };
   } catch (error) {
     return { notice: orderHistoryNotice(error, t) };
   }

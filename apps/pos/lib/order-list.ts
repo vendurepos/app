@@ -4,10 +4,11 @@ import type { OrderFilterField } from '@tallyui/core';
 import { listVendureOrderDetails, type VendureOrder, type VendureOrderListOptions } from '@tallyui/connector-vendure';
 import { orderFiltersQuery, type OrderFilterValue, type StoreDay } from '@tallyui/pos';
 import type { AppT } from './app-strings';
-import { orderHistoryNotice, orderStateLabel, toOrderHistoryRow, type OrderHistoryNotice } from './order-history';
+import { orderHistoryNotice, ordersUnreadableNotice, orderStateLabel, toOrderHistoryRow, type OrderHistoryNotice } from './order-history';
 import { isWalkIn } from './customer-list';
-import { toOrderStatus } from './order-detail';
+import { isoOrder, toOrderStatus } from './order-detail';
 import { sessionContext, type Session } from './session';
+import { sessionMoneyPrecision } from './store-money';
 import { tenderLabel } from './tender-label';
 import { useStableT } from './use-stable-t';
 
@@ -77,7 +78,13 @@ export function groupOrdersByDay(rows: readonly OrderTableRow[], today: StoreDay
 export async function loadOrderPage(session: Session, query: OrderListQuery, timezone: string, skip: number, t: AppT): Promise<{ orders: VendureOrder[]; totalItems: number } | { notice: OrderHistoryNotice }> {
   try {
     const { items, totalItems } = await listVendureOrderDetails(sessionContext(session), orderListOptions(query, timezone, skip));
-    return { orders: items, totalItems };
+    const orders: VendureOrder[] = [];
+    for (const item of items) {
+      const iso = isoOrder(item, sessionMoneyPrecision(session));
+      if (!iso) return { notice: ordersUnreadableNotice(t) };
+      orders.push(iso);
+    }
+    return { orders, totalItems };
   } catch (error) { return { notice: orderHistoryNotice(error, t) }; }
 }
 

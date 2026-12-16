@@ -3,8 +3,16 @@ import { CUSTOMER_ORDERS_TAKE, loadCustomerOrders } from './customer-orders';
 import { englishT } from './__fixtures__/app-t-en';
 import type { Session } from './session';
 
-const session = { url: 'https://shop.example.com', email: 'till@example.com', token: 'test-token', settings: {}, stock: { trackInventory: true, outOfStockThreshold: 0 } } as Session;
+const session = { url: 'https://shop.example.com', email: 'till@example.com', token: 'test-token', moneyPrecision: 2, settings: { currency: 'JPY' }, stock: { trackInventory: true, outOfStockThreshold: 0 } } as Session;
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([2, 9])('loadCustomerOrders converts JPY or reports unreadable amounts at precision %i', async moneyPrecision => {
+  const items = [{ id: '7', code: 'ABC7', currencyCode: 'JPY', totalWithTax: 123400 }];
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ data: { customer: { orders: { items, totalItems: 1 } } } })));
+  const result = await loadCustomerOrders({ ...session, moneyPrecision }, 'c1', englishT);
+  if (moneyPrecision === 2) expect(result).toEqual({ orders: [{ ...items[0], totalWithTax: 1234 }] });
+  else expect(result).toEqual({ notice: { text: "This store's order amounts can't be read, so they aren't shown.", retry: false } });
+});
 
 it("loadCustomerOrders reads that customer's 5 newest orders and returns the items", async () => {
   const items = [{ id: '7', code: 'ABC7' }, { id: '3', code: 'ABC3' }];

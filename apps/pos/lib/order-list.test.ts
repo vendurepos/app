@@ -1,9 +1,10 @@
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { groupOrdersByDay, orderListOptions, orderStatusOptions, toOrderTableRow, VENDURE_ORDER_FILTER_FIELDS } from './order-list';
+import { groupOrdersByDay, loadOrderPage, orderListOptions, orderStatusOptions, toOrderTableRow, VENDURE_ORDER_FILTER_FIELDS } from './order-list';
 import { toOrderHistoryRow } from './order-history';
+import type { Session } from './session';
 
 const order: VendureOrder = {
   id: '2', code: 'AB12', state: 'PaymentSettled', active: false, orderPlacedAt: '2026-11-17T03:00:00.000Z',
@@ -17,6 +18,17 @@ const order: VendureOrder = {
     amount: 100, state: index === 3 ? 'Declined' : 'Settled', transactionId: '', createdAt: '2026-11-17T03:00:00.000Z',
     metadata: { tender: { method } }, refunds: [] })),
 };
+
+afterEach(() => vi.unstubAllGlobals());
+
+it.each([2, 9])('loadOrderPage converts JPY or reports unreadable amounts at precision %i', async moneyPrecision => {
+  const session = { url: 'https://shop.example.com', token: 'test-token', moneyPrecision, settings: { currency: 'JPY' } } as Session;
+  const items = [{ ...order, currencyCode: 'JPY', totalWithTax: 123400 }];
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ data: { orders: { items, totalItems: 1 } } })));
+  const result = await loadOrderPage(session, { search: '', filters: {} }, 'UTC', 0, englishT);
+  if (moneyPrecision === 2) expect(result).toMatchObject({ orders: [{ totalWithTax: 1234 }], totalItems: 1 });
+  else expect(result).toEqual({ notice: { text: "This store's order amounts can't be read, so they aren't shown.", retry: false } });
+});
 
 it('a catalogue key changes only the words of an order row, never a figure, id or code', () => {
   const keyT = ((key: string) => key) as AppT;
