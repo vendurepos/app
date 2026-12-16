@@ -4254,6 +4254,40 @@ test('A cashier saved on this device is offered to hand the till to, and the sig
   await expect(page.getByTestId('sign-in-password')).toHaveValue('');
 });
 
+test('Forget removes a saved cashier from Hand the till to, and it stays gone', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  const ann = 'ann@demo.vendurepos.com', bo = 'bo@demo.vendurepos.com';
+  const place = await page.evaluate(({ ann, bo }) => {
+    const places = JSON.parse(localStorage.getItem('vendurepos.cashiers')!);
+    const [key] = Object.keys(places);
+    const now = Date.now();
+    places[key].push({ email: ann, name: 'Ann Lee', lastSignedInAt: new Date(now).toISOString() },
+      { email: bo, name: 'Bo Park', lastSignedInAt: new Date(now - 3_600_000).toISOString() });
+    localStorage.setItem('vendurepos.cashiers', JSON.stringify(places));
+    return key;
+  }, { ann, bo });
+
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('hand-to-0')).toContainText('Ann Lee');
+  await expect(page.getByTestId('hand-to-1')).toContainText('Bo Park');
+  const forget = page.getByTestId('hand-to-0-forget');
+  await expect(forget).toHaveAccessibleName('Forget Ann Lee on this device');
+  await forget.click();
+  await expect(page.getByTestId('hand-to-0')).toContainText('Bo Park');
+  await expect(page.getByTestId('hand-to-1')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('hand-to')).toHaveCount(0);
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('hand-to-0')).toContainText('Bo Park');
+  await expect(page.getByTestId('hand-to-1')).toHaveCount(0);
+  const emails = await page.evaluate(key => JSON.parse(localStorage.getItem('vendurepos.cashiers')!)[key].map((row: { email: string }) => row.email), place);
+  expect(emails).not.toContain(ann);
+  expect(emails).toContain(bo);
+});
+
 test('No switching offline: the cashier sheet says the switch needs the store', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();

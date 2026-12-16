@@ -9,6 +9,7 @@ import { catalogueConnector, databaseName } from './catalogue';
 import { displayStoreId } from './customer-display';
 import { DEFAULT_CUSTOMER_KEY } from './default-customer';
 import * as ordersDb from './orders-db';
+import { recordCheckedCashier, savedCashiers } from './saved-cashiers';
 import { loadSearchFields, saveSearchFields } from './search-fields';
 import type { KeyValueStore, Session } from './session';
 import { parseStoreEpoch, settleStoreEpoch, storeEpochChanged, storeEpochKey } from './store-epoch';
@@ -346,6 +347,9 @@ it("clears this store's data and records the new epoch when nothing is unsent", 
   await ordersDb.registerCollections(store.orders)!.refunds.bulkInsert([refund('rejected')]);
   await store.close();
   const otherSession = { ...session, channelToken: 'other' };
+  const now = new Date();
+  recordCheckedCashier(session, session.email, 'Ann', now, kv);
+  recordCheckedCashier(otherSession, otherSession.email, 'Bo', now, kv);
   const other = await open(otherSession);
   const otherSale = await other.orders.insert(cashSale());
   await other.close();
@@ -353,6 +357,8 @@ it("clears this store's data and records the new epoch when nothing is unsent", 
   expect(await settle('new')).toEqual({ kind: 'cleared' });
   expect(kv.getItem(storeEpochKey(session))).toBe('new');
   for (const key of stale) expect(kv.getItem(key)).toBeNull();
+  expect(savedCashiers(session, kv)).toEqual([]);
+  expect(savedCashiers(otherSession, kv)).toEqual([{ email: otherSession.email, name: 'Bo', lastSignedInAt: now.toISOString() }]);
   for (const key of kept) expect(kv.getItem(key)).toBe('saved');
   expect(loadSearchFields(session, kv)).toEqual(searchFields);
   const after = await catalogue();

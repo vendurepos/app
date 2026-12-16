@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { KeyValueStore, Session } from './session';
 import {
-  administratorName, cashierStoreKey, clearHandOverPrefill, HAND_OVER_PREFILL_KEY, loadHandOverPrefill,
+  administratorName, cashierStoreKey, clearHandOverPrefill, clearSavedCashiers, forgetCashier, HAND_OVER_PREFILL_KEY, loadHandOverPrefill,
   MAX_SAVED_CASHIERS, nameCashier, recordCashier, recordCheckedCashier, SAVED_CASHIERS_KEY, savedCashiers, saveHandOverPrefill,
 } from './saved-cashiers';
 
@@ -33,6 +33,44 @@ it('replaces a checked cashier across email cases, retaining the old name only f
   expect(savedCashiers(session, store)).toEqual([{ email, name: 'Ann', lastSignedInAt: later.toISOString() }]);
   recordCheckedCashier(session, email, 'Ann Lee', later, store);
   expect(savedCashiers(session, store)).toEqual([{ email, name: 'Ann Lee', lastSignedInAt: later.toISOString() }]);
+});
+
+it('forgets a cashier across email cases and keeps the others and other channels', () => {
+  const other = { ...session, channelToken: 'b' };
+  const ann = { email: session.email, name: 'Ann', lastSignedInAt: first.toISOString() };
+  const bo = { email: 'bo@shop.example', name: 'Bo', lastSignedInAt: later.toISOString() };
+  store.setItem(SAVED_CASHIERS_KEY, JSON.stringify({
+    [cashierStoreKey(session)]: [ann, bo, { ...ann, email: ` ${ann.email.toUpperCase()} ` }],
+    [cashierStoreKey(other)]: [ann],
+  }));
+  forgetCashier(session, ` ${ann.email.toLowerCase()} `, store);
+  expect(savedCashiers(session, store)).toEqual([bo]);
+  expect(savedCashiers(other, store)).toEqual([ann]);
+});
+
+it('drops the place when its last cashier is forgotten, and writes nothing for an unknown email', () => {
+  recordCashier(session, first, store);
+  const tracked = { ...store, setItem: vi.fn(store.setItem), removeItem: vi.fn(store.removeItem) };
+  forgetCashier(session, 'unknown@shop.example', tracked);
+  expect(tracked.setItem).not.toHaveBeenCalled();
+  expect(tracked.removeItem).not.toHaveBeenCalled();
+  forgetCashier(session, session.email, store);
+  expect(store.getItem(SAVED_CASHIERS_KEY)).toBeNull();
+});
+
+it("clears one store's list, keeps other stores, and removes the key when none is left", () => {
+  const other = { ...session, url: 'https://other.example' };
+  recordCashier(session, first, store);
+  recordCashier(other, later, store);
+  clearSavedCashiers(session, store);
+  expect(Object.keys(JSON.parse(store.getItem(SAVED_CASHIERS_KEY)!))).toEqual([cashierStoreKey(other)]);
+  expect(savedCashiers(other, store)).toEqual([{ email: other.email, lastSignedInAt: later.toISOString() }]);
+  const tracked = { ...store, setItem: vi.fn(store.setItem), removeItem: vi.fn(store.removeItem) };
+  clearSavedCashiers(session, tracked);
+  expect(tracked.setItem).not.toHaveBeenCalled();
+  expect(tracked.removeItem).not.toHaveBeenCalled();
+  clearSavedCashiers(other, store);
+  expect(store.getItem(SAVED_CASHIERS_KEY)).toBeNull();
 });
 
 it('writes nothing for a blank checked identifier', () => {

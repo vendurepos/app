@@ -42,7 +42,7 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
   open: boolean; onOpenChange(open: boolean): void; name: string; store: string; registerName?: string; openedAt: string | null; children: ReactNode;
   locked: string | null | undefined; pending: boolean; onStopCashier?(): void; stopError?: string; onHandOver?(): void; onSignOut(): void;
   /** Password till (ADR 0014 §2): the saved cashiers to hand the till to, then the option to use another account. Replaces the Hand over button. */
-  handTo?: { rows: readonly HandToRow[]; offline: boolean; onHandTo(row: HandToRow): void; onAnotherAccount(): void; error?: string };
+  handTo?: { rows: readonly HandToRow[]; offline: boolean; onHandTo(row: HandToRow): void; onForget(row: HandToRow): void; onAnotherAccount(): void; error?: string };
 }): JSX.Element {
   const t = useAppT();
   const locale = useDateLocale();
@@ -66,15 +66,18 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
         {handTo ? (
           <VStack testID="hand-to" space="xs" className="w-full">
             <Text className="text-sm text-muted-foreground">{t('vendurepos.till_frame.hand_till_to')}</Text>
-            {handTo.rows.map((row, index) => (
-              <Button key={row.email} testID={`hand-to-${index}`} variant="ghost" className="h-auto justify-start" disabled={handToDisabled} onPress={() => handTo.onHandTo(row)}>
+            {handTo.rows.map((row, index) => <HStack key={row.email} className="w-full items-center">
+              <Button testID={`hand-to-${index}`} variant="ghost" className="h-auto flex-1 justify-start" disabled={handToDisabled} onPress={() => handTo.onHandTo(row)}>
                 <VStack className="items-start">
                   <Text className="font-medium">{row.name}</Text>
                   {row.name !== row.email ? <Text className="text-xs text-muted-foreground">{row.email}</Text> : null}
                   {row.openCarts > 0 ? <Text testID={`hand-to-${index}-open-carts`} className="text-xs text-muted-foreground">{t('vendurepos.till_frame.open_carts', { count: row.openCarts })}</Text> : null}
                 </VStack>
               </Button>
-            ))}
+              <Button testID={`hand-to-${index}-forget`} variant="ghost" size="sm" accessibilityLabel={t('vendurepos.till_frame.forget_cashier', { name: row.name })} onPress={() => handTo.onForget(row)}>
+                <Text className="text-sm text-muted-foreground">{t('vendurepos.till_frame.forget')}</Text>
+              </Button>
+            </HStack>)}
             <Button testID="hand-over" variant="outline" className="self-start" disabled={handToDisabled} onPress={handTo.onAnotherAccount}>
               <Text>{t('vendurepos.till_frame.another_account')}</Text>
             </Button>

@@ -55,6 +55,29 @@ export function nameCashier(place: Place, email: string, name: string, store: Ke
   places[key] = list;
   try { store.setItem(SAVED_CASHIERS_KEY, JSON.stringify(places)); } catch { return; }
 }
+/** Forgets a cashier on this device for this store and channel only. */
+export function forgetCashier(place: Place, email: string, store: KeyValueStore = defaultStore()): void {
+  const places = readPlaces(store), key = cashierStoreKey(place);
+  const list = entries(places[key]);
+  const remaining = list.filter(entry => entry.email.trim().toLowerCase() !== email.trim().toLowerCase());
+  if (remaining.length === list.length) return;
+  if (remaining.length) places[key] = remaining;
+  else delete places[key];
+  try {
+    if (Object.keys(places).length) store.setItem(SAVED_CASHIERS_KEY, JSON.stringify(places));
+    else store.removeItem(SAVED_CASHIERS_KEY);
+  } catch { return; }
+}
+/** A store reset (#836) forgets every cashier saved for that store and channel. */
+export function clearSavedCashiers(place: Place, store: KeyValueStore = defaultStore()): void {
+  const places = readPlaces(store), key = cashierStoreKey(place);
+  if (!(key in places)) return;
+  delete places[key];
+  try {
+    if (Object.keys(places).length) store.setItem(SAVED_CASHIERS_KEY, JSON.stringify(places));
+    else store.removeItem(SAVED_CASHIERS_KEY);
+  } catch { return; }
+}
 export async function administratorName(context: SyncContext): Promise<string | undefined> {
   try {
     const query = 'query TillAdministrator { activeAdministrator { firstName lastName } }';

@@ -47,7 +47,7 @@ import { checkCashier, type CashierCheckFailure } from '../lib/cashier-check';
 import { CashierCheckSheet } from '../lib/cashier-check-sheet';
 import { cashierHolds, CashierPermissionsContext } from '../lib/cashier-permissions';
 import { clearDeviceCashier, deviceCashierPlace, loadDeviceCashier, saveDeviceCashier } from '../lib/device-cashier';
-import { recordCheckedCashier, savedCashiers } from '../lib/saved-cashiers';
+import { forgetCashier, recordCheckedCashier, savedCashiers } from '../lib/saved-cashiers';
 import { handToRows, parkedByAnother, parkForSwitch, switchCashier, type HandToRow } from '../lib/switch-cashier';
 import { useCashierCheckAdvertised } from '../lib/use-cashier-check';
 import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef } from '../lib/live-sale';
@@ -340,11 +340,12 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   }, []);
   const [handOverOpen, setHandOverOpen] = useState(false);
   const [handOverTarget, setHandOverTarget] = useState<HandToRow | null>(null);
+  const [savedVersion, setSavedVersion] = useState(0);
   const [handToError, setHandToError] = useState('');
   const [stopError, setStopError] = useState('');
   const checkRun = useRef(0);
   const switching = useRef(false);
-  const savedHere = useMemo(() => cashierOpen ? savedCashiers({ url: session.url, channelToken: session.channelToken }) : [], [cashierOpen, session.url, session.channelToken]);
+  const savedHere = useMemo(() => cashierOpen ? savedCashiers({ url: session.url, channelToken: session.channelToken }) : [], [cashierOpen, session.url, session.channelToken, savedVersion]);
   // What the sale leaves behind on a hand-over (switchWarnings): parked sales and the paid part of the sale in progress.
   const [saleHolds, setSaleHolds] = useState({ parkedSales: 0, paidMinor: 0 });
   const [supportOpen, setSupportOpen] = useState(false);
@@ -558,6 +559,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           // The till's online signal (as the register bar's): the browser's, read at render. No switching offline (ADR 0014 §8).
           offline: typeof navigator !== 'undefined' && navigator.onLine === false,
           onHandTo: (row) => { setHandToError(''); setStopError(''); setHandOverTarget(row); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
+          onForget: (row) => { forgetCashier({ url: session.url, channelToken: session.channelToken }, row.email); setSavedVersion((version) => version + 1); },
           onAnotherAccount: () => { setHandToError(''); setStopError(''); setHandOverTarget(null); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
           error: handToError || undefined,
         } : undefined}
