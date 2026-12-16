@@ -843,7 +843,7 @@ export const APP_EN = {
   'vendurepos.approval_sheet.title': 'Manager approval',
   'vendurepos.approval_sheet.not_live': "This register session is no longer open at the store, so a manager can't approve it here.",
   'vendurepos.approval_sheet.precision_unsupported': "This store's money settings need a newer VendurePOS plugin before a manager can approve a count here. Ask the store's admin to update the plugin.",
-  'vendurepos.approval_sheet.store_unreachable': "Couldn't reach the store to check how a manager can approve this count. Check the connection, then close again.",
+  'vendurepos.approval_sheet.store_unreachable': "Couldn't reach the store to check how a manager can approve this count. Check the connection, then try closing the register again.",
   'vendurepos.approval_sheet.manager_intro': "This count is over the store's limit. A manager signs in here to approve it; the store checks the sign-in.",
   'vendurepos.approval_sheet.username': "Manager's username",
   'vendurepos.approval_sheet.password': 'Password',

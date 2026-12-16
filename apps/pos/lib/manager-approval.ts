@@ -28,7 +28,7 @@ export function approvalCountedAdvertised(info: unknown): boolean {
   const flag = info && typeof info === 'object' && 'registerApprovalCounted' in info && info.registerApprovalCounted;
   return !!flag && typeof flag === 'object' && !Array.isArray(flag) && 'v' in flag && typeof flag.v === 'number' && Number.isInteger(flag.v) && flag.v >= 1;
 }
-/** One GET /tally/v1/info: true or false only from a 2xx answer, null when the store gave no usable answer. */
+/** One GET /tally/v1/info: true or false only from a 2xx JSON object, null otherwise. */
 export async function readApprovalCountedAdvertised(session: Session, signal?: AbortSignal): Promise<boolean | null> {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -38,7 +38,11 @@ export async function readApprovalCountedAdvertised(session: Session, signal?: A
   const timer = setTimeout(abort, APPROVAL_INFO_TIMEOUT_MS);
   try {
     const read = fetch(`${session.url}/tally/v1/info`, { headers: sessionContext(session).headers, signal: controller.signal })
-      .then(async (response) => response.ok ? approvalCountedAdvertised(await response.json().catch(() => null)) : null);
+      .then(async (response) => {
+        if (!response.ok) return null;
+        const body = await response.json().catch(() => undefined);
+        return body !== null && typeof body === 'object' && !Array.isArray(body) ? approvalCountedAdvertised(body) : null;
+      });
     return await Promise.race([aborted, read]);
   } catch { return null; }
   finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }

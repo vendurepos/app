@@ -64,9 +64,20 @@ describe('readApprovalCountedAdvertised', () => {
     expect(await readApprovalCountedAdvertised(session)).toBe(advertised);
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith('https://shop.example.com/tally/v1/info', { headers: sessionContext(session).headers, signal: expect.any(AbortSignal) });
   });
-  it('returns false for a successful non-JSON answer', async () => {
-    fetchMock.mockResolvedValue(new Response('not json', { status: 200 }));
-    expect(await readApprovalCountedAdvertised(session)).toBe(false);
+  it.each(['not json', 'null', '[]'])('returns null for a successful answer that is not a JSON object', async (body) => {
+    fetchMock.mockResolvedValue(new Response(body, { status: 200 }));
+    expect(await readApprovalCountedAdvertised(session)).toBeNull();
+  });
+  it("releases its timer and the caller's abort listener after an answer", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValue(Response.json({ registerApprovalCounted: { v: 1 } }));
+      const caller = new AbortController();
+      const removeListener = vi.spyOn(caller.signal, 'removeEventListener');
+      await expect(readApprovalCountedAdvertised(session, caller.signal)).resolves.toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function));
+    } finally { vi.useRealTimers(); }
   });
   it('returns null when the store cannot be reached', async () => {
     fetchMock.mockRejectedValue(new Error('offline'));
