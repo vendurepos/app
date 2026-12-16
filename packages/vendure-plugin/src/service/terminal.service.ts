@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { ConfigService, type CurrencyCode, Payment, type RequestContext, TransactionalConnection } from '@vendure/core';
+import { ConfigService, type CurrencyCode, Logger, Payment, type RequestContext, TransactionalConnection } from '@vendure/core';
 import { lockStripePaymentIntent, STRIPE_NON_TWO_DECIMAL_CURRENCIES, stripePaymentIntentRecorded } from '../config/stripe-terminal-handler';
 import { STRIPE_TERMINAL_SETUP_REFUSAL } from './constants';
-import { transientKind } from './errors';
+import { loggerCtx, transientKind } from './errors';
 import { PaymentMethodsService } from './payment-methods.service';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient } from './stripe-terminal-client';
 import type { StripePaymentIntent, StripeReader } from './stripe-terminal-client';
@@ -81,7 +81,11 @@ export class TallyTerminalService {
   }
 
   stripeFailure(error: unknown, extra: Record<string, unknown> = {}): Answer {
-    if (error instanceof StripeConfigurationError) return refusal(409, 'store_configuration', MESSAGES.store_configuration, extra);
+    if (error instanceof StripeConfigurationError) {
+      const pi = typeof extra.paymentIntentId === 'string' ? ` (PaymentIntent ${extra.paymentIntentId})` : '';
+      Logger.warn(`Stripe Terminal refused store_configuration${pi}: ${error.message}`, loggerCtx);
+      return refusal(409, 'store_configuration', MESSAGES.store_configuration, extra);
+    }
     if (!(error instanceof StripeRequestError)) throw error;
     if (error.uncertain) return refusal(503, 'stripe_uncertain', MESSAGES.stripe_uncertain, { retryable: true, ...extra });
     if (error.type === 'idempotency_error') return refusal(409, 'client_payment_id_reused', MESSAGES.client_payment_id_reused, extra);
@@ -114,7 +118,10 @@ export class TallyTerminalService {
     const method = await this.resolve(ctx, methodId);
     if ('status' in method) return method;
     if (!ctx.channel.availableCurrencyCodes.includes(currency)) return refusal(422, 'unsupported_currency', MESSAGES.unsupported_currency);
-    if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(currency) || this.moneyPrecision() !== 2) return refusal(409, 'store_configuration', MESSAGES.store_configuration);
+    if (STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(currency) || this.moneyPrecision() !== 2) {
+      Logger.warn(`Stripe Terminal collect ${clientPaymentId} refused store_configuration: currency ${currency}, money precision ${this.moneyPrecision()}; Stripe Terminal takes two-decimal currencies at money precision 2`, loggerCtx);
+      return refusal(409, 'store_configuration', MESSAGES.store_configuration);
+    }
     let paymentIntentId = (body as { paymentIntentId?: string }).paymentIntentId;
     try {
       const client = this.clientFor(method.secretKey);

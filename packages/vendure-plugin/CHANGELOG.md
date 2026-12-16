@@ -6,6 +6,7 @@
 - A Failed refund whose `tallyFailedObservedAt` is empty or not a string is no longer marked-failed, matching TallyUI’s connector (#1024). Previously its lines stayed refunded and a sales report including it could fail on the timestamp cast. No migration.
 - After an uncertain Stripe Terminal capture, settling again checks the PaymentIntent first. A full capture is reported as settled without another capture request; if the hold still requires capture, the retry uses a fresh key so Stripe does not replay the earlier failure (#1032).
 - **Migration `TallyPosApprovalCreatedAtTz1792200000000`.** `tally_register_approval.createdAt` becomes `timestamp with time zone`, so the approval rate-limit window no longer depends on the connection's time zone (#974), as #973 did for cashier checks. Existing rows are converted as if written in the time zone of the session that runs the migration; only stores whose database connections differ in TimeZone were affected. The migration briefly locks and rewrites the table. Add the migration to your `migrations` list.
+- A Stripe Terminal till route that refuses `store_configuration` now logs the cause (the secret key or isolation fault, or the currency and money precision) as a server warning, as `order.create` does since #680. The answer to the till is unchanged (#733).
 
 ## 0.12.0 (2026-12-16)
 
