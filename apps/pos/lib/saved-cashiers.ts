@@ -63,7 +63,10 @@ export function forgetCashier(place: Place, email: string, store: KeyValueStore 
   if (remaining.length === list.length) return;
   if (remaining.length) places[key] = remaining;
   else delete places[key];
-  try { store.setItem(SAVED_CASHIERS_KEY, JSON.stringify(places)); } catch { return; }
+  try {
+    if (Object.keys(places).length) store.setItem(SAVED_CASHIERS_KEY, JSON.stringify(places));
+    else store.removeItem(SAVED_CASHIERS_KEY);
+  } catch { return; }
 }
 /** A store reset (#836) forgets every cashier saved for that store and channel. */
 export function clearSavedCashiers(place: Place, store: KeyValueStore = defaultStore()): void {

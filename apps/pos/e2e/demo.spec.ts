@@ -4278,6 +4278,11 @@ test('Forget removes a saved cashier from Hand the till to, and it stays gone', 
   await forget.click();
   await expect(page.getByTestId('hand-to-0')).toContainText('Bo Park');
   await expect(page.getByTestId('hand-to-1')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('hand-to')).toHaveCount(0);
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('hand-to-0')).toContainText('Bo Park');
+  await expect(page.getByTestId('hand-to-1')).toHaveCount(0);
   const emails = await page.evaluate(key => JSON.parse(localStorage.getItem('vendurepos.cashiers')!)[key].map((row: { email: string }) => row.email), place);
   expect(emails).not.toContain(ann);
   expect(emails).toContain(bo);

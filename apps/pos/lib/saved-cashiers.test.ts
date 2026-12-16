@@ -55,7 +55,7 @@ it('drops the place when its last cashier is forgotten, and writes nothing for a
   expect(tracked.setItem).not.toHaveBeenCalled();
   expect(tracked.removeItem).not.toHaveBeenCalled();
   forgetCashier(session, session.email, store);
-  expect(JSON.parse(store.getItem(SAVED_CASHIERS_KEY) ?? '{}')).toEqual({});
+  expect(store.getItem(SAVED_CASHIERS_KEY)).toBeNull();
 });
 
 it("clears one store's list, keeps other stores, and removes the key when none is left", () => {
