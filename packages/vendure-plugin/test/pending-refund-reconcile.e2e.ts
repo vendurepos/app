@@ -1742,4 +1742,103 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect((await stored(id)).state).toBe('Failed');
     expect(fake.listRefunds).not.toHaveBeenCalledWith(pi);
   });
+
+  it('(x1) the recorded set falls back to transactionId for rows recorded before stripeRefundId existed', async () => {
+    const { ids: [settledId, pendingId], pi, paymentId } = await cardPayment([
+      { transactionId: 're_x1', state: 'Settled', metadata: {} },
+      { transactionId: '', metadata: { tallyRefundKey: 'k-x1', stripeRefundStatus: 'uncertain' }, createdAt: new Date(NOW.getTime() - 2 * 3_600_000) },
+    ]);
+    answerKey(pi, 're_x1', 'succeeded', 'k-x1');
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      expect(await reconciler.reconcilePayment(ctx, paymentId)).toMatchObject([{ id: pendingId, state: 'Pending', checked: false }]);
+      const pending = await stored(pendingId);
+      expect(pending).toMatchObject({ state: 'Pending', metadata: { tallyCheckedAt: NOW.toISOString() } });
+      expect(pending.metadata).not.toHaveProperty('stripeRefundId');
+      expect(await stored(settledId)).toMatchObject({ state: 'Settled', transactionId: 're_x1' });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('already recorded on another refund of this payment'), expect.any(String));
+    } finally { warn.mockRestore(); }
+  });
+
+  it('(x2) a Failed row adopting a key blocks a later Pending row with the same key in the same pass', async () => {
+    const { ids: [failedId, pendingId], pi, paymentId } = await cardPayment([
+      neverReached('k-x2'),
+      { transactionId: '', metadata: { tallyRefundKey: 'k-x2', stripeRefundStatus: 'uncertain' }, createdAt: new Date(NOW.getTime() - 2 * 3_600_000) },
+    ]);
+    answerKey(pi, 're_x2', 'succeeded', 'k-x2');
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      await reconciler.reconcilePayment(ctx, paymentId);
+      expect(await stored(failedId)).toMatchObject({ state: 'Settled', transactionId: 're_x2', metadata: { tallyLateAdoptionAt: NOW.toISOString() } });
+      const pending = await stored(pendingId);
+      expect(pending).toMatchObject({ state: 'Pending', transactionId: '' });
+      expect(pending.metadata).not.toHaveProperty('stripeRefundId');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('already recorded on another refund of this payment'), expect.any(String));
+    } finally { warn.mockRestore(); }
+  });
+
+  it('(x3) a Pending row adopting a key blocks a later never-reached row with the same key in the same pass', async () => {
+    const { ids: [pendingId, failedId], pi, orderId, paymentId } = await cardPayment([
+      { transactionId: '', metadata: { tallyRefundKey: 'k-x3', stripeRefundStatus: 'uncertain' }, createdAt: new Date(NOW.getTime() - 2 * 3_600_000) },
+      neverReached('k-x3'),
+    ]);
+    answerKey(pi, 're_x3', 'succeeded', 'k-x3');
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      await reconciler.reconcilePayment(ctx, paymentId);
+      expect(await stored(pendingId)).toMatchObject({ state: 'Settled', transactionId: 're_x3' });
+      const failed = await stored(failedId);
+      expect(failed).toMatchObject({ state: 'Failed', metadata: { tallyCheckedAt: NOW.toISOString() } });
+      expect(failed.metadata).not.toHaveProperty('stripeRefundId');
+      expect(failed.metadata).not.toHaveProperty('tallyLateAdoptionAt');
+      expect((await notes(orderId)).some(entry => entry.data.note?.includes('reached Stripe after it was marked as not reached'))).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('already recorded on another refund of this payment'), expect.any(String));
+    } finally { warn.mockRestore(); }
+  });
+
+  it('(x4) refund_pending spares a Pending row that already has its stripeRefundId', async () => {
+    const metadata = { tallyRefundKey: 'k-x4', stripeRefundId: 're_x4', stripeRefundStatus: 'pending' };
+    const { ids: [id], pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_x4', metadata }]);
+    const key = `tally-refund-${pi}-${paymentId}-500-500`;
+    await connection.rawConnection.getRepository(Refund).update(id, { metadata: { ...metadata, tallyRefundKey: key } as Refund['metadata'] });
+    answerKey(pi, 're_x4', 'pending', key, 500);
+    const order = await server.app.get(OrderService).findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    handlerFake.createRefund.mockClear();
+    const result = await connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 500, order!, payment, method.handler.args, method));
+    expect(result).toMatchObject({ state: 'Failed', metadata: { stripeRefundError: expect.stringMatching(/^refund_already_recorded: Stripe refund re_x4 /) } });
+    expect(handlerFake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(x5) the one-hour grace is inclusive at exactly 60 minutes', async () => {
+    const within = await cardPayment([{ transactionId: '', metadata: { tallyRefundKey: 'k-x5a', stripeRefundStatus: 'uncertain',
+      tallyUncertainAt: new Date(NOW.getTime() - 3_600_000).toISOString() } }]);
+    expect(await reconciler.reconcilePayment(ctx, within.paymentId)).toEqual([{ id: within.ids[0], state: 'Pending', checked: true, needsAttention: false }]);
+    const pending = await stored(within.ids[0]);
+    expect(pending.state).toBe('Pending');
+    expect(pending.metadata.stripeRefundError).not.toEqual(expect.stringMatching(/^never_reached/));
+
+    const beyond = await cardPayment([{ transactionId: '', metadata: { tallyRefundKey: 'k-x5b', stripeRefundStatus: 'uncertain',
+      tallyUncertainAt: new Date(NOW.getTime() - 3_600_001).toISOString() } }]);
+    await reconciler.reconcilePayment(ctx, beyond.paymentId);
+    expect(await stored(beyond.ids[0])).toMatchObject({ state: 'Failed', metadata: { stripeRefundError: 'never_reached: Stripe lists no refund with key k-x5b' } });
+  });
+
+  it("(x6) an unknown Stripe status on a never-reached row's key match changes nothing but the check stamp", async () => {
+    const { ids: [id], pi, orderId, paymentId } = await cardPayment([neverReached('k-x6')]);
+    answerKey(pi, 're_x6', 'mystery', 'k-x6');
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      await reconciler.reconcilePayment(ctx, paymentId);
+      const failed = await stored(id);
+      expect(failed).toMatchObject({ state: 'Failed', transactionId: '', metadata: {
+        tallyCheckedAt: NOW.toISOString(), stripeRefundError: expect.stringMatching(/^never_reached:/),
+      } });
+      expect(failed.metadata).not.toHaveProperty('stripeRefundId');
+      expect(failed.metadata).not.toHaveProperty('tallyLateAdoptionAt');
+      expect(await notes(orderId)).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Unknown Stripe status mystery for refund re_x6'), expect.any(String));
+    } finally { warn.mockRestore(); }
+  });
 });
