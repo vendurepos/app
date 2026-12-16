@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerCapabilities } from '@tallyui/core';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { approvalFailureText, approvalVariance, requestManagerApproval, requestReapproval, usesStoreApproval, type ApprovalFailureCode } from './manager-approval';
+import { approvalCountedAdvertised, approvalFailureText, approvalOpening, approvalVariance, readApprovalCountedAdvertised, requestManagerApproval,
+  requestReapproval, storeScalesMoney, usesStoreApproval, type ApprovalFailureCode } from './manager-approval';
 import { sessionContext, type Session } from './session';
 
 const session = { url: 'https://shop.example.com', token: 'till-token', channelToken: 'chan' } as Session;
@@ -43,6 +44,61 @@ describe('usesStoreApproval', () => {
   });
 });
 
+describe('approvalCountedAdvertised', () => {
+  it.each([
+    [{ registerApprovalCounted: { v: 1 } }, true], [{ registerApprovalCounted: { v: 2 } }, true],
+    [{}, false], [null, false], [{ registerApprovalCounted: null }, false], [{ registerApprovalCounted: true }, false],
+    [{ registerApprovalCounted: { v: 0 } }, false], [{ registerApprovalCounted: { v: '1' } }, false],
+    [{ registerApprovalCounted: { v: 1.5 } }, false], [{ registerApprovalCounted: [] }, false], [[], false],
+  ])('reads %j as %s', (info, advertised) => {
+    expect(approvalCountedAdvertised(info)).toBe(advertised);
+  });
+});
+
+describe('readApprovalCountedAdvertised', () => {
+  it.each([
+    [200, { registerApprovalCounted: { v: 1 } }, true], [200, {}, false], [404, { registerApprovalCounted: { v: 1 } }, false],
+  ] as const)('reads status %i and body %j', async (status, body, advertised) => {
+    fetchMock.mockResolvedValue(Response.json(body, { status }));
+    expect(await readApprovalCountedAdvertised(session)).toBe(advertised);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('https://shop.example.com/tally/v1/info', { headers: sessionContext(session).headers, signal: undefined });
+  });
+  it('returns null when the store cannot be reached', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+    expect(await readApprovalCountedAdvertised(session)).toBeNull();
+  });
+});
+
+describe('storeScalesMoney', () => {
+  it.each([
+    [null, false], [EUR_P2, false], [{ ...JPY_P2, currency: 'EUR' }, false], [JPY_P2, true], [{ ...JPY_P2, currency: undefined }, true],
+  ] as const)('checks the store scale for %j', (units, scaled) => {
+    expect(storeScalesMoney(units)).toBe(scaled);
+  });
+});
+
+describe('approvalOpening', () => {
+  const counted = { cash: 9000, external: 2500 };
+  const variance = { cash: -1000, external: 500 };
+  const opening = { session, capabilities: caps(3, { thresholdMinor: 500 }), liveAtStore: true, sessionId: 'sess-1', units: EUR_P2,
+    counted: { ...counted, card: 7 }, expected: { cash: 10000, external: 2000 } };
+
+  it('opens the typed sheet without reading info on contract 2', async () => {
+    const read = vi.fn();
+    expect(await approvalOpening({ ...opening, capabilities: caps(2, { thresholdMinor: 500 }) }, read)).toEqual({ kind: 'typed' });
+    expect(read).not.toHaveBeenCalled();
+  });
+  it.each([
+    [JPY_P2, true, { counted }], [EUR_P2, true, { counted }], [EUR_P2, false, { variance }], [EUR_P2, null, { variance }],
+    [JPY_P2, false, null], [JPY_P2, null, null],
+  ] as const)('opens for %j with advertised=%s', async (units, advertised, figure) => {
+    const read = vi.fn().mockResolvedValue(advertised);
+    expect(await approvalOpening({ ...opening, units }, read)).toEqual(figure === null ? { kind: 'refused' }
+      : { kind: 'manager', sessionId: 'sess-1', variance, figure });
+    expect(read).toHaveBeenCalledExactlyOnceWith(session);
+  });
+});
+
 describe('approvalVariance', () => {
   it('is counted minus expected per key', () => {
     expect(approvalVariance({ cash: 9000, external: 2500 }, { cash: 10000, external: 2000 })).toEqual({ cash: -1000, external: 500 });
@@ -50,6 +106,18 @@ describe('approvalVariance', () => {
 });
 
 describe('requestManagerApproval', () => {
+  const countedInput = { sessionId: 'sess-1', counted: { cash: 500, external: 0 }, username: 'manager', password: PASSWORD };
+  it.each([[JPY_P2, 50000], [EUR_P2, 500]] as const)('posts only counted in store units for %j', async (units, cash) => {
+    fetchMock.mockResolvedValue(Response.json({ approval: 'proof' }));
+    await requestManagerApproval(session, countedInput, units);
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({ ...countedInput, counted: { cash, external: 0 } });
+  });
+
+  it('refuses an unknown counted currency before posting', async () => {
+    expect(await requestManagerApproval(session, countedInput, { ...JPY_P2, currency: 'XXX' })).toEqual({ ok: false, code: 'failed' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('converts only the variance from yen before posting', async () => {
     fetchMock.mockResolvedValue(Response.json({ approval: 'proof' }));
     await requestManagerApproval(session, { ...input, variance: { cash: -500, external: 0 } }, JPY_P2);

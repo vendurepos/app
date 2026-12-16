@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, DialogContent, DialogTitle, Input, InputField, Label, Text } from '@tallyui/components';
 import type { ServerCapabilities } from '@tallyui/core';
 import type { ApprovalNeeded, useRegisterSession } from '@tallyui/pos';
-import { approvalFailureText, approvalVariance, requestManagerApproval, requestReapproval, usesStoreApproval, type ApprovalFailureCode } from './manager-approval';
+import { approvalFailureText, approvalOpening, requestManagerApproval, requestReapproval, type ApprovalFailureCode, type ApprovalFigure } from './manager-approval';
 import { typedApprover } from './register-approval';
 import type { Session } from './session';
 import { useAppT } from './use-app-t';
@@ -11,7 +11,7 @@ import { useAppT } from './use-app-t';
 type Approved = { approvedBy: string; approvedByName?: string; approval?: string; approvedVariance?: Record<string, number> };
 type Signed = { approvedBy: string; approvedByName: string; approval: string };
 /** What the open sheet is for: a typed name, or a manager's sign-in bound to one session and variance (a refused closure's by its id). */
-type Sheet = { kind: 'typed' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; closureId?: string; liveAtStore: boolean;
+type Sheet = { kind: 'typed' } | { kind: 'refused' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure?: ApprovalFigure; closureId?: string; liveAtStore: boolean;
   result: (signed: Signed) => unknown };
 
 /** #332: a count over the store's limit asks a manager to sign in (the store checks it); otherwise a typed name, as before. */
@@ -49,10 +49,12 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
     setBusy(false);
     setSheet(next);
   });
-  const approve = (input: { counted: Record<string, number> }) => {
-    if (!usesStoreApproval(capabilities, register.liveAtStore) || !register.session) return show<Approved>({ kind: 'typed' });
-    const variance = approvalVariance(input.counted, register.expected);
-    return show<Approved>({ kind: 'manager', sessionId: register.session.id, variance, liveAtStore: true,
+  const approve = async (input: { counted: Record<string, number> }) => {
+    const opening = await approvalOpening({ session, capabilities, liveAtStore: register.liveAtStore, sessionId: register.session?.id,
+      units, counted: input.counted, expected: register.expected });
+    if (opening.kind !== 'manager') return show<Approved>({ kind: opening.kind });
+    const { variance } = opening;
+    return show<Approved>({ ...opening, liveAtStore: true,
       result: ({ approvedBy, approvedByName, approval }) => ({ approvedBy, approvedByName, approval, approvedVariance: variance }) });
   };
   const reapprove = (needed: ApprovalNeeded) => show<{ approvedBy: string; approval: string }>({
@@ -64,8 +66,9 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
     setBusy(true);
     setError(null);
     const signIn = { sessionId: manager.sessionId, variance: manager.variance, username: username.trim(), password };
+    const { variance, ...credentials } = signIn;
     const result = manager.closureId !== undefined ? await requestReapproval(session, { ...signIn, closureId: manager.closureId }, units)
-      : await requestManagerApproval(session, signIn, units);
+      : await requestManagerApproval(session, { ...credentials, ...(manager.figure ?? { variance }) }, units);
     if (resolve.current !== pending) return; // cancelled, or another sheet opened, while the store answered
     if (result.ok) return answer(manager.result(result));
     setError(result.code);
@@ -91,6 +94,8 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
             {error ? <Text testID="approver-error" role="alert" className="text-destructive">{approvalFailureText(error, t)}</Text> : null}
             <Button testID="approver-confirm" disabled={busy || !username.trim() || !password} onPress={() => void submit(sheet)}><Text>{t('vendurepos.approval_sheet.approve')}</Text></Button>
           </>
+        ) : sheet?.kind === 'refused' ? (
+          <Text testID="approver-refused">{t('vendurepos.approval_sheet.precision_unsupported')}</Text>
         ) : (
           <>
             <Text>{t('vendurepos.approval_sheet.typed_intro')}</Text>
