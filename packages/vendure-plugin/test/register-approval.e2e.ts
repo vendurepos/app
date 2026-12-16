@@ -694,6 +694,8 @@ describe('register approval (contract 3)', () => {
     });
 
     it('T11. two takers of one parked sale, both admitted before either issues: exactly one 200, the other 409 takeover_recorded naming the winner, one row stored', async () => {
+      // Use a separate manager so earlier failures for manager's username can't trigger a per-identifier 429 before the second request reaches the barrier.
+      const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
       const auth = await cashier();
       const sale = subject();
       const other = { ...sale, takenBy: stamp() };
@@ -711,7 +713,7 @@ describe('register approval (contract 3)', () => {
         return real.apply(this, args);
       });
       try {
-        const [a, b] = await Promise.all([approve(takeover(sale), auth), approve(takeover(other), auth)]);
+        const [a, b] = await Promise.all([approve(takeover(sale, { username: own.email }), auth), approve(takeover(other, { username: own.email }), auth)]);
         expect([a.status, b.status].sort()).toEqual([200, 409]);
         const [winner, loser] = a.status === 200 ? [a.body.takeover, b.body] : [b.body.takeover, a.body];
         expect([sale.takenBy, other.takenBy]).toContain(winner.takenBy);
