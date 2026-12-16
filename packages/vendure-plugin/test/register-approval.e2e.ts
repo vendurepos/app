@@ -7,10 +7,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { RegisterService, TallyCommand, TallyPosPlugin, TallyRegisterApproval, TallyRegisterClosure } from '../src';
 import type { RegisterEnvelope } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
-import type { RegisterCommandType } from '../src/vendored/commands';
+import type { CommandResult, RegisterCommandType } from '../src/vendored/commands';
 import { TallyRegisterSession, TallyRegisterSessionAlias } from '../src/entities/register.entities';
 import { MAX_APPROVAL_FAILURES_PER_ACTOR } from '../src/service/constants';
 import { createPluginTestEnvironment } from './env';
+import { orderCommand } from './payloads';
 
 const NOW = Date.parse('2026-10-01T00:00:00.000Z');
 const AT = '2026-09-30T10:00:00.000Z';
@@ -601,6 +602,44 @@ describe('register approval (contract 3)', () => {
     expect(await ask({ sessionId: uuid() })).toMatchObject({ status: 404, body: { code: 'approval_session_unknown' } });
     expect(await send(closure(s, r, 10000))).toMatchObject({ status: 'applied' });
     expect(await ask()).toMatchObject({ status: 409, body: { code: 'approval_session_closed' } });
+  });
+
+  it("38. a counted proof over a session with a cash sale and its cash refund: the store's figures agree and the closure applies", async () => {
+    const { s, r } = await session();
+    async function applied(command: unknown): Promise<CommandResult> {
+      const response = await fetch(`${base}/tally/v1/commands`, { method: 'POST', body: JSON.stringify({ commands: [command] }),
+        headers: { 'Content-Type': 'application/json', Authorization: superAdmin(), 'X-Tally-Protocol': '1' } });
+      expect(response.status).toBe(200);
+      const result = (await response.json()).results[0];
+      expect(result, JSON.stringify(result.error)).toMatchObject({ status: 'applied' });
+      return result;
+    }
+    const sale = orderCommand([{ variantId: environment.variantIds.mug[0], unitPriceMinor: 1000, quantity: 1, taxInclusive: true }],
+      [{ method: 'cash', amountMinor: 1000 }]);
+    Object.assign(sale.payload, { sessionId: s, registerId: r, createdAt: AT });
+    const { clientOrderId } = sale.payload;
+    const result = await applied({ ...sale, createdAt: AT, version: 10 });
+    const orderId = result.serverRefs!.orderId;
+    const { order } = await adminClient.query<{ order: { lines: Array<{ id: string; quantity: number }> } }>(
+      parse(`query Order($id: ID!) { order(id: $id) { lines { id quantity } } }`), { id: orderId });
+    const refund = await applied({ id: uuid(), type: 'order.refund', version: 1, createdAt: AT, deviceId: 'till-1', attempt: 1,
+      payload: { clientRefundId: uuid(), orderId, sessionId: s, registerId: r, createdAt: AT,
+        lines: order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity, restock: true })),
+        shippingMinor: 0, adjustmentMinor: 0, destination: 'original_method', reason: 'Returned at till', totalMinor: 1000 } });
+    expect(refund.refund?.byMethod).toEqual({ cash: 1000 });
+    const proof = await countedProof(s);
+    expect((await approvals().findOneByOrFail({ tokenHash: sha256(proof) })).variance).toEqual({ cash: 600 });
+    expect(await send(closure(s, r, 10600, { approval: proof, orderIds: [clientOrderId] }))).toMatchObject({ status: 'applied' });
+    expect(await closureRead(r)).toMatchObject({ approvalVerified: true });
+  });
+
+  it('39. a counted proof with no cash key: the store still binds cash from its own expected', async () => {
+    const { s, r } = await session();
+    const counted = { external: 0 };
+    const { status, body } = await approve({ sessionId: s, counted, username: manager.email, password: 'secret-password' }, superAdmin());
+    expect(status).toBe(200);
+    expect((await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) })).variance).toEqual({ external: 0, cash: -10000 });
+    expect(await send(closure(s, r, 0, { approval: body.approval, counted, tillExpected: { cash: 10000 } }))).toMatchObject({ status: 'applied' });
   });
 
   // #515 S5: the closure lookup casts the result of every rejected row in the channel, so one stored lone-surrogate escape
