@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.12.0 (2026-12-16)
+
+**Rounding refunded once per order, and safer Stripe Terminal holds.**
+- No migrations, and no new `/tally/v1/info` markers.
+
+### Upgrading
+
+- **Release the plugin before the app.** Update the plugin first, then the tills.
+- **Upgrade every till after the plugin.** Take this case: a till older than the VendurePOS app release that ships with 0.12.0, on an order whose rounding already went back in an earlier refund, refunds a line added later. That refund hits a dead end: the plugin refuses it, the till offers a correction, and the plugin refuses the correction too. No money moves.
+- **Refunds made before 0.12.0 carry no marker.** On an order whose earlier refund returned only the `TALLY-ROUNDING` bridge, that bridge can go back a second time (vendurepos/app#1036).
+- **Rolling back to 0.11.0:** no schema change. 0.11.0 ignores the new `tallyRoundingMinor` refund metadata and goes back to returning the rounding on every emptying refund.
+
+### Changed
+
+- **An order's rounding goes back once (#578).** A refund returns the `TALLY-ROUNDING` bridge and the cash rounding only if no earlier refund of the order already returned them. Failed refunds do not count. An earlier refund is recognised by the new `tallyRoundingMinor` key in its metadata, or by `tallyCashRoundingMinor` on refunds made before this version.
+  - A line an admin adds after the order was refunded in full now refunds at its own value, never with the rounding a second time.
+  - A till that still sends the cash rounding on such a refund is refused, told the rounding went back earlier, and offered 0.
+  - Each refund that returns rounding records the bridge and cash rounding together in `tallyRoundingMinor`, on its first leg only.
+
+### Fixed
+
+- **Rejecting a sale never cancels a Stripe hold that another order holds (#704).**
+  - Error leg: when another order holds the same PaymentIntent live, the rejection skips it and adds a private note naming that order.
+  - Authorized leg: when another order holds the same PaymentIntent, the rejection is refused, naming both orders.
+  - The Stripe handler's `cancelPayment`, which the Dashboard reaches when it cancels an `Error` payment, refuses (`cancel_held_elsewhere`) without calling Stripe in that case.
+  - A rejection takes its PaymentIntent locks before any stock lock, in the same order as `order.create`, so a rejection and a till resend of the same sale can no longer deadlock.
+- **Every Stripe hold release and cancel uses a fresh idempotency key (#702).** Stripe replays a saved response for a key for 24 hours, so one failed release or cancel used to keep failing for a day. Now an admin's retry can release the hold. The capture key stays fixed.
+- **A hand settle of a pending refund keeps the metadata that a reconcile saved in the meantime (#661).** Before, a settle that waited on the reconcile's row lock overwrote those keys.
+
+### Known gaps
+
+- The gaps listed under 0.11.0 still apply.
+- Pre-0.12.0 bridge-only refunds carry no marker (see Upgrading, vendurepos/app#1036).
+- Test gaps: the marker on a split emptying refund, and a Pending refund carrying a marker on the till (vendurepos/app#1036).
+
 ## 0.11.0 (2026-12-15)
 
 **Card payments through Stripe Terminal, and money on stores whose precision is not their currency's.**
