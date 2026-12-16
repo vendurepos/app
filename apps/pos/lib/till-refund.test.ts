@@ -386,8 +386,12 @@ describe('#578: the rounding goes back once per order', () => {
   const quantities = { L1: 2, L2: 3 };
   const v2 = (source: TillOrder) => buildRefundEnvelope(source, { ...draft, quantities }, till, 2, ids, refundVersion({ orderCreate: 1, orderRefund: 2 }));
 
-  it.each([{ tallyRoundingMinor: -3 }, { tallyCashRoundingMinor: -2 }])('T1: an earlier settled marker %j keeps both roundings out', metadata => {
-    const earlier = { ...refundOf('L9', 1), metadata };
+  it.each([
+    { state: 'Settled', metadata: { tallyRoundingMinor: -3 } },
+    { state: 'Settled', metadata: { tallyCashRoundingMinor: -2 } },
+    { state: 'Pending', metadata: { tallyRoundingMinor: -3 } },
+  ])('T1: an earlier $state refund with marker $metadata keeps both roundings out', ({ state, metadata }) => {
+    const earlier = { ...refundOf('L9', 1), state, metadata };
     const sale = { ...order([earlier]), surcharges: [bridge, cash] };
     expect(roundingReturned(sale)).toBe(true);
     expect(refundTotalMinor(sale, quantities, 2)).toBe(2904);
