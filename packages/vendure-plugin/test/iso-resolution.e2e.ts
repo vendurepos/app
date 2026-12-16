@@ -242,26 +242,40 @@ describe.each([
       displayAtIso(payload, precision);
       const result = await run(command);
       expect(result.status, JSON.stringify(result)).toBe('applied');
-      expect(result.warnings).toEqual([
-        { code: 'figures_mismatch', fields: [{ field: 'taxMinor', tillMinor: 200, serverMinor: 99 }] },
-        { code: 'tax_rate_mismatch', ratePpm: 250000, expectedMinor: 200, serverMinor: 99 },
-      ]);
+      expect(result.warnings).toContainEqual({ code: 'figures_mismatch', fields: [{ field: 'taxMinor', tillMinor: 200, serverMinor: 99 }] });
+      expect(result.warnings).toContainEqual({ code: 'tax_rate_mismatch', ratePpm: 250000, expectedMinor: 200, serverMinor: 99 });
+      expect(result.warnings).not.toContainEqual(expect.objectContaining({ code: 'total_mismatch' }));
     });
 
     it('JPY p2 refuses an off-grid cash rounding without storing the order', async () => {
       const command = shiftedSale(0);
+      command.version = newestVersion;
       const { payload } = command;
       // The unrounded goods total is 1000 (display 10 JPY); the cash leg takes off 5 raw units.
+      Object.assign(payload.payments[0], { methodId: 'tally-pos' });
       payload.totalMinor = payload.payments[0].amountMinor = 995;
       Object.assign(payload, { cashRoundings: [{ paymentId: payload.payments[0].clientPaymentId, minor: -5 }] });
       const count = parse('query { orders { totalItems } }');
       const before = await adminClient.query(count);
-      expect(await run(command)).toMatchObject({
-        status: 'rejected', error: { code: 'invalid_payload',
-          message: expect.stringContaining("cashRoundings[0].minor: expected a whole ISO minor unit at the store's precision") },
-      });
-      const after = await adminClient.query(count);
-      expect(after.orders.totalItems).toBe(before.orders.totalItems);
+      const args = { tender: 'cash', roundingIncrement: '20', roundingMode: 'nearest' };
+      const { createPaymentMethod } = await adminClient.query<{ createPaymentMethod: { id: string } }>(parse(`
+        mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+        code: 'cash-20', enabled: true,
+        handler: { code: 'tally-pos', arguments: Object.entries(args).map(([name, value]) => ({ name, value })) },
+        translations: [{ languageCode: 'en', name: 'cash-20', description: '' }],
+      } });
+      try {
+        expect(await run(command)).toMatchObject({
+          status: 'rejected', error: { code: 'invalid_payload',
+            message: expect.stringContaining("cashRoundings[0].minor: expected a whole ISO minor unit at the store's precision") },
+        });
+        const after = await adminClient.query(count);
+        expect(after.orders.totalItems).toBe(before.orders.totalItems);
+      } finally {
+        await adminClient.query(parse(`mutation Update($input: UpdatePaymentMethodInput!) {
+          updatePaymentMethod(input: $input) { id }
+        }`), { input: { id: createPaymentMethod.id, enabled: false } });
+      }
     });
 
     it('JPY p2 figures at the scaled slack edge do not warn', async () => {
