@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { VendureMoneyUnits } from '@tallyui/connector-vendure';
 import type { PaymentMethodDescriptor, ServerCapabilities } from '@tallyui/core';
 import { act, createElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
@@ -27,16 +28,16 @@ let results: (PaymentMethodDescriptor[] | undefined)[];
 // A real React root, so the hook's effects and memo run as in the app.
 let root: { render(node: unknown): void; unmount(): void } | undefined;
 
-function Probe({ capabilities }: { capabilities?: ServerCapabilities }) {
-  results.push(useTenderMethods(session, capabilities));
+function Probe({ capabilities, units }: { capabilities?: ServerCapabilities; units?: VendureMoneyUnits | null }) {
+  results.push(useTenderMethods(session, capabilities, units));
   return null;
 }
 async function settle() {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
-async function render(capabilities?: ServerCapabilities) {
+async function render(capabilities?: ServerCapabilities, units?: VendureMoneyUnits | null) {
   root ??= createRoot(document.createElement('div'));
-  await act(async () => root!.render(createElement(Probe, { capabilities })));
+  await act(async () => root!.render(createElement(Probe, { capabilities, units })));
   await settle();
 }
 function unmount() {
@@ -58,6 +59,18 @@ afterEach(() => {
 });
 
 describe('useTenderMethods', () => {
+  it('H1: changing units recomputes cash availability without fetching the list again', async () => {
+    const units = { precision: 2, currency: 'JPY', capabilities: { orderCreate: 10, register: 1, moneyUnits: 'store' } } as const;
+    fetchMock.mockImplementation(() => answer({ paymentMethods: [
+      { code: 'cash', name: 'Cash', kind: 'cash', rounding: { incrementMinor: 50, mode: 'nearest' } },
+    ] }));
+    await render(units.capabilities, units);
+    expect(last()![0].unavailable).toEqual({ message: "This cash method's rounding cannot be paid in JPY; fix it in the store." });
+    await render(units.capabilities, null);
+    expect('unavailable' in last()![0]).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the session's /tally/v1/info and keeps the raw list in device storage", async () => {
     fetchMock.mockImplementation(() => answer(DEMO_INFO));
     await render(caps(10));
