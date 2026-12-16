@@ -52,7 +52,7 @@ export const APPROVAL_FAILURE_WINDOW_MS = 15 * 60_000;
 export const MAX_APPROVAL_FAILURES_PER_ACTOR = 5;
 // medusapos ADR 0023: failed approvals per manager username in the window, across cashiers.
 export const MAX_APPROVAL_FAILURES_PER_IDENTIFIER = 10;
-// ADR 0014 §2: the approvals' window; the failures are counted separately from approvals'.
+// ADR 0014 §2: the same window as approvals; cashier-check failures have their own counters.
 export const CASHIER_CHECK_FAILURE_WINDOW_MS = APPROVAL_FAILURE_WINDOW_MS;
 // TallyUI core's bound for cashierCheckId (front desk 2026-12-15): a longer, empty or non-string id is invalid_payload; any other unknown id warns unknown, so a bad check id never costs a sale.
 export const CASHIER_CHECK_ID_MAX_LENGTH = 255;
@@ -61,9 +61,9 @@ export const CASHIER_CHECK_ID_MAX_LENGTH = 255;
 export const CASHIER_CHECK_ATTRIBUTION_MS = 12 * 60 * 60 * 1000;
 // The till clock may run behind the server's verifiedAt by this much.
 export const CASHIER_CHECK_SKEW_MS = 5 * 60 * 1000;
-// ADR 0014 §2: the approvals' per-actor threshold; the failures are counted separately from approvals'.
+// ADR 0014 §2: the same per-actor threshold as approvals; cashier-check failures have their own counters.
 export const MAX_CASHIER_CHECK_FAILURES_PER_ACTOR = MAX_APPROVAL_FAILURES_PER_ACTOR;
-// ADR 0014 §2: the approvals' per-identifier threshold; the failures are counted separately from approvals'.
+// ADR 0014 §2: the same per-identifier threshold as approvals; cashier-check failures have their own counters.
 export const MAX_CASHIER_CHECK_FAILURES_PER_IDENTIFIER = MAX_APPROVAL_FAILURES_PER_IDENTIFIER;
 
 // ADR 0007: the order.refund versions this plugin implements; /info advertises them and RefundService gates on them; 2 is 1 plus cashRoundingMinor (TallyUI ADR-080 amendment 4, ADR 0009 item 6).
