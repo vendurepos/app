@@ -52,7 +52,7 @@ mutation {
 ## Requirements
 
 - Vendure `^3.6.0` (tested on 3.7.3), with `@vendure/email-plugin` if you send email.
-- **Postgres only.** The ledger claim relies on Postgres semantics: `INSERT … ON CONFLICT`
+- **Postgres 11 or later only.** The ledger claim relies on Postgres semantics: `INSERT … ON CONFLICT`
   waits on another transaction's uncommitted row, and `SET LOCAL lock_timeout` bounds that
   wait. MySQL, MariaDB and SQLite are not supported.
 - **Run the Vendure server with `TZ=UTC`, and keep it there.** The sale time (`tallySaleAt`) is
@@ -89,6 +89,8 @@ second copy on the other.
      TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000,
      TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000,
      TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000,
+     TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000,
+     TallyPosHashedAttemptIdentifiers1792400000000,
    } from '@vendurepos/plugin';
 
    export const config: VendureConfig = {
@@ -102,6 +104,8 @@ second copy on the other.
          TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000,
          TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000,
          TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000,
+         TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000,
+         TallyPosHashedAttemptIdentifiers1792400000000,
          /* your own migrations */
        ],
        // …
@@ -124,6 +128,7 @@ second copy on the other.
    An exempt sale that 0.7.0 refused as `forbidden` and parked in Needs attention is refused again (`invalid_payload`) when resent after the upgrade because it carries no reason. Payment was already taken, so settle such sales before upgrading.
    Upgrading to `TallyPosClosureOpeningFloat1791700000000`: run the migration before starting the new version. It adds three nullable columns to `tally_register_closure`. A rollback can leave them in place; the old version ignores them. Running its `down` drops them and the opening float figures that register version 4 closures recorded.
    Upgrading to `TallyPosClosureCountNote1792000000000`: run the migration before starting the new version. It adds one nullable text column, `countNote`, to `tally_register_closure`. A rollback can leave it in place; the old version ignores it. Running its `down` drops it and every count note that register version 5 closures recorded.
+   Upgrading to `TallyPosHashedAttemptIdentifiers1792400000000`: run the migration before starting the new version. It replaces the username on every manager-approval and cashier-check attempt row with its SHA-256 digest and cannot be undone; a rollback leaves the digests, so the older version counts failures per name from zero for one 15-minute window.
 
 2. POS orders send no order-confirmation email. If you use `@vendure/email-plugin` (an
    optional peer dependency), install `tallyOrderConfirmationHandler` from the

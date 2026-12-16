@@ -175,7 +175,7 @@ Corrected 2026-12-15 (front desk): TallyUI's own order.create 14 is a custom lin
 
 ### Context
 
-Under the Consequences above, `tallyCashierRef` on a device-key till is only what the till asserted. The check route (`POST /tally/v1/cashier-checks`, slice (c)) already writes one `tally_cashier_check` row per attempt: `id` (a random UUID), `channelId`, `requestedBy` (the key's user, `ctx.activeUserId`), `targetIdentifier` (the name as typed, trimmed and lower-cased) and `verifiedAt`. It never returns that id. The route answers with the administrator's id, identifier, name and permissions, which prove nothing to the server later (§2).
+Under the Consequences above, `tallyCashierRef` on a device-key till is only what the till asserted. The check route (`POST /tally/v1/cashier-checks`, slice (c)) already writes one `tally_cashier_check` row per attempt: `id` (a random UUID), `channelId`, `requestedBy` (the key's user, `ctx.activeUserId`), `targetIdentifier` (the SHA-256 hex of the name as typed, trimmed and lower-cased; #974) and `verifiedAt`. It never returns that id. The route answers with the administrator's id, identifier, name and permissions, which prove nothing to the server later (§2).
 
 ### Decision
 
