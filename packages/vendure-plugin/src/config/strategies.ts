@@ -255,6 +255,8 @@ export const tallyPendingRefundProcess: RefundProcess<'Pending'> = {
         return `Refund ${refund.id} is Failed; only a card refund Stripe lists late under its key can leave Failed`;
       }
     }
+    // #661: Vendure saves the entity it loaded before this locked read; keep the metadata a reconcile committed meanwhile.
+    refund.metadata = row.metadata;
     return true;
   },
 };
