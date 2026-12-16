@@ -1154,7 +1154,8 @@ function Sale({
             </>} cartEmpty={!sale.order.lineItems.length}>
             {cart()}
           </RegisterColumn>
-        ) : cart(registerReady
+        // #585: while the session loads after sign-in, register.session is still null; the card would flash for a till whose drawer is open.
+        ) : cart(registerReady && !register.loading
           // The cart stays usable with no session; only Checkout waits for the register to open (INTEGRATION.md).
           ? <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}

@@ -418,11 +418,19 @@ test('a scan on the demo sign-in screen adds nothing to the next sale', async ({
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe('INPUT');
   await wedgeScan(page, 'TALLY-MUG');
+  // #585: count every open-register card rendered from here on; the drawer opened above stays open, so there must be none.
+  await page.evaluate(() => {
+    const w = window as unknown as { __openCardSeen?: number };
+    w.__openCardSeen = 0;
+    new MutationObserver(() => {
+      if (document.querySelector('[data-testid="open-register-card"]')) w.__openCardSeen = (w.__openCardSeen ?? 0) + 1;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
-  if (await page.getByTestId('open-register-card').count()) {
-    await openRegister(page);
-  }
+  await expect(page.getByTestId('register-open-panel')).toBeVisible();
+  await expect(page.getByTestId('open-register-card')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __openCardSeen?: number }).__openCardSeen)).toBe(0);
   await expect(page.getByTestId('cart')).not.toContainText('Tally Fixture Mug');
   await expect(page.getByTestId('scan-not-found')).toHaveCount(0);
 });
