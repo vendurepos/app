@@ -282,6 +282,10 @@ export class TallyRegisterClosure {
  * as a failure towards the rate limits; issued with the proof's sha256, used once by a v3 closure of `sessionId`.
  * #970: a `parked_takeover` row records a manager's hand-over of a parked sale; it has no session, variance or proof. */
 @Entity()
+// #974: the rate-limit window and the prune read failures only.
+@Index('IDX_tally_register_approval_actor_failures', ['requestedBy', 'createdAt'], { where: `"approvedBy" IS NULL` })
+@Index('IDX_tally_register_approval_identifier_failures', ['targetIdentifier', 'createdAt'], { where: `"approvedBy" IS NULL` })
+@Index('IDX_tally_register_approval_failures_created', ['createdAt'], { where: `"approvedBy" IS NULL` })
 @Index('IDX_tally_register_approval_takeover', ['channelId', 'draftId', 'parkedBy', 'parkedAt'], { unique: true, where: `"kind" = 'parked_takeover' AND "approvedBy" IS NOT NULL` })
 export class TallyRegisterApproval {
   @PrimaryColumn('varchar')
