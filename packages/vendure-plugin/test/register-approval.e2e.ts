@@ -661,5 +661,16 @@ describe('register approval (contract 3)', () => {
       expect(response.status).toBe(200);
       expect((await response.json()).parkedTakeover).toEqual({ v: 1 });
     });
+
+    it('T10. successful take-overs are not failures: one cashier records more than the failure limit, then a variance approval still issues', async () => {
+      const auth = await cashier();
+      for (let count = 0; count < MAX_APPROVAL_FAILURES_PER_ACTOR + 1; count++) {
+        expect((await approve(takeover(subject()), auth)).status).toBe(200);
+      }
+      const { s } = await session();
+      const { status, body } = await approve(request(s), auth);
+      expect(status).toBe(200);
+      expect(typeof body.approval).toBe('string');
+    });
   });
 });
