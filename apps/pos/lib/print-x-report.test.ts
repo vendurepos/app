@@ -1,4 +1,4 @@
-import type { RegisterSession, RegisterSessionCollection, useRegisterSession } from '@tallyui/pos';
+import type { RegisterSession, useRegisterSession } from '@tallyui/pos';
 import { recordRegisterFact } from '@tallyui/pos';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
@@ -26,15 +26,12 @@ const storeSession: Session = {
   settings: { currency: 'EUR', pricesIncludeTax: true, taxRatesPpm: { default: 190000 } },
   stock: { trackInventory: true, outOfStockThreshold: 0 },
 };
-const held = new Set<string>();
-const context = { units: { precision: 2, currency: 'EUR', capabilities: undefined }, store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', locale: 'en', actor, deviceId: 'till-device-1', t: englishT,
-  sessions: { findOne: (id: string) => ({ exec: async () => (held.has(id) ? { id } : null) }) } as unknown as RegisterSessionCollection };
+const context = { units: { precision: 2, currency: 'EUR', capabilities: undefined }, store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', locale: 'en', actor, t: englishT };
 const fetchMock = vi.fn<typeof fetch>();
 const printedLines = () => vi.mocked(printLines).mock.lastCall![1];
 const failedRefund = { refundId: 'refund-1', method: 'card', amountMinor: 452, observedAt: '2026-09-30T09:15:00Z' };
 
 beforeEach(() => {
-  held.clear();
   vi.useFakeTimers();
   vi.stubGlobal('fetch', fetchMock.mockReset().mockResolvedValue(Response.json({ session: { id: session.id, failedRefunds: [] } })));
   vi.mocked(printLines).mockReset().mockResolvedValue(undefined);
@@ -109,46 +106,38 @@ it.each([false, true])('prints a matching failed refund and records dispatch (bl
   expect(recordRegisterFact).toHaveBeenCalledWith({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
 });
 
-it('prints a failed refund from a resumed session opened on this device', async () => {
+it('prints a failed refund from the store session this session was resumed as', async () => {
   fetchMock.mockResolvedValueOnce(Response.json({ session: { id: 'store-session-9', deviceId: 'till-device-1', status: 'open', failedRefunds: [failedRefund] } }));
-  await printXReport(register(), context);
+  await printXReport(register({ session: { ...session, server_session_id: 'store-session-9' } as RegisterSession }), context);
   expect(printedLines().at(-1)).toBe('Card refund €4.52 failed (observed Sep 30, 2026, 09:15); retry it or pay it out another way');
 });
 
 it.each([
-  ['fetch rejects', () => Promise.reject(new Error('offline'))],
-  ['status 500', async () => Response.json({ session: { id: session.id, failedRefunds: [failedRefund] } }, { status: 500 })],
-  ['status 401', async () => Response.json({ session: { id: session.id, failedRefunds: [failedRefund] } }, { status: 401 })],
-  ['no live session', async () => Response.json({ session: null })],
-  ['different session on another device', async () => Response.json({ session: { id: 'session-2', deviceId: 'till-device-2' } })],
-  ['different session, no device', async () => Response.json({ session: { id: 'session-2', deviceId: null } })],
-  ["this till's previous session, held locally", async () => {
-    held.add('previous-session');
-    return Response.json({ session: { id: 'previous-session', deviceId: 'till-device-1', status: 'open', failedRefunds: [failedRefund] } });
-  }],
-  ['same device, not open', async () => Response.json({ session: { id: 'store-session-9', deviceId: 'till-device-1', status: 'counting', failedRefunds: [failedRefund] } })],
-  ['same device, no local sessions', async () => Response.json({ session: { id: 'store-session-9', deviceId: 'till-device-1', status: 'open', failedRefunds: [failedRefund] } })],
-] as const)('prints the unchecked notice and records dispatch: %s', async (label, read) => {
-  await printXReport(register(), context);
+  ['fetch rejects', null, () => Promise.reject(new Error('offline'))],
+  ['status 500', null, async () => Response.json({ session: { id: session.id, failedRefunds: [failedRefund] } }, { status: 500 })],
+  ['status 401', null, async () => Response.json({ session: { id: session.id, failedRefunds: [failedRefund] } }, { status: 401 })],
+  ['no live session', null, async () => Response.json({ session: null })],
+  ['different session on another device', null, async () => Response.json({ session: { id: 'session-2', deviceId: 'till-device-2' } })],
+  ['#639: a resumed previous session open on this device, not held locally', null,
+    async () => Response.json({ session: { id: 'store-session-9', deviceId: 'till-device-1', status: 'open', failedRefunds: [failedRefund] } })],
+  ['resumed as another store session', 'store-session-7',
+    async () => Response.json({ session: { id: 'store-session-9', deviceId: 'till-device-1', status: 'open', failedRefunds: [failedRefund] } })],
+  ['empty store session id', '', async () => Response.json({ session: { id: '', status: 'open', failedRefunds: [failedRefund] } })],
+] as const)('prints the unchecked notice and records dispatch: %s', async (_label, serverSessionId, read) => {
+  const local = register({ session: { ...session, server_session_id: serverSessionId } as RegisterSession });
+  await printXReport(local, context);
   const baseline = printedLines();
   vi.mocked(recordRegisterFact).mockClear();
   fetchMock.mockImplementationOnce(read);
-  await printXReport(register(), label === 'same device, no local sessions' ? { ...context, sessions: null } : context);
+  await printXReport(local, context);
   expect(printedLines()).toEqual([...baseline, UNCHECKED]);
   expect(recordRegisterFact).toHaveBeenCalledWith({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
-});
-
-it('prints the unchecked notice when the local session lookup rejects', async () => {
-  const sessions = { findOne: () => ({ exec: async () => { throw new Error('read failed'); } }) } as unknown as RegisterSessionCollection;
-  fetchMock.mockResolvedValueOnce(Response.json({ session: { id: 'store-session-9', deviceId: 'till-device-1', status: 'open', failedRefunds: [failedRefund] } }));
-  await printXReport(register(), { ...context, sessions });
-  expect(printedLines().at(-1)).toBe(UNCHECKED);
 });
 
 it('reads its print title and unchecked notice from the catalogue', async () => {
   const keyT = ((key: string) => key) as AppT;
   fetchMock.mockResolvedValueOnce(Response.json({ session: { id: 'store-session-9', deviceId: 'till-device-1', status: 'open', failedRefunds: [failedRefund] } }));
-  await printXReport(register(), { ...context, sessions: null, t: keyT });
+  await printXReport(register(), { ...context, t: keyT });
   expect(printLines).toHaveBeenCalledWith('vendurepos.print_title.x_report', expect.arrayContaining(['vendurepos.x_report_notice.failed_refunds_unchecked']));
 });
 
