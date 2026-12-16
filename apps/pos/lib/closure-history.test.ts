@@ -1,13 +1,14 @@
 import { formatMoney } from '@tallyui/core';
 import { formatClosureDate, type Closure } from '@tallyui/pos';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import {
-  closureRegisterNames,
+  closureRegisterNames, fetchChannelClosures,
   closureCashiers, closureCsvFileName, closureFromRead, closureHistoryCsv, closureHistoryRows, closureSummary, mergeClosures, openSessionRows, zCopyLines,
   type ClosureFilters, type TallyClosureRead,
 } from './closure-history';
+import type { Session } from './session';
 import { zReportLines } from './z-report';
 
 it('closureRegisterNames trims device names and translates unnamed registers', () => {
@@ -155,6 +156,19 @@ const read: TallyClosureRead = {
   periodSalesTotalMinor: 24550, periodRefundsTotalMinor: 0, perpetualSalesTotalMinor: 24550, perpetualRefundsTotalMinor: 0,
   unsyncedCount: 0, unsyncedTotalMinor: 0, softwareVersion: '0.1.0', orderIds: ['order-9'], movementIds: [], receivedAt: '2026-09-30T18:00:01.000Z',
 };
+it('refuses unknown units and converts both the live float and closure cash once for JPY', async () => {
+  const session = { url: 'https://store.test', token: 't' } as Session;
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ items: [{ id: read.registerId }] }))
+    .mockResolvedValueOnce(Response.json({ session: { countedFloatMinor: 1000000 }, closures: { items: [{ ...read, counted: { cash: 1500000 } }] } }));
+  try {
+    await expect(fetchChannelClosures(session, options.storeKey, null)).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+    const result = await fetchChannelClosures(session, options.storeKey, { precision: 2, currency: 'JPY', capabilities: { moneyUnits: 'store' } });
+    expect(result.floats[read.registerId]).toBe(10000);
+    expect(result.closures[0].counted.cash).toBe(15000);
+  } finally { fetch.mockRestore(); }
+});
+
 const remote = closureFromRead(read, options.storeKey);
 const names = { 'drawer-2': 'Front counter' };
 

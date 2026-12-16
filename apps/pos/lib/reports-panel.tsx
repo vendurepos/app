@@ -1,3 +1,4 @@
+import type { VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import { Button, SalesCardPanel, SalesCards, SalesFiltersBar, Tabs, TabsList, TabsTrigger, Text, VStack, type SalesPanelId } from '@tallyui/components';
@@ -27,10 +28,10 @@ export function categoriesHelp(view: Pick<ReportsView, 'storeWide' | 'hide'>, t:
   return view.storeWide && !view.hide.includes('categories') ? t('vendurepos.reports.categories_help') : null;
 }
 
-export function ReportsPanel({ session, orders, refunds, products, traits, collections, currency, timezone, drawer, closures, onOpenOrders }: {
+export function ReportsPanel({ session, units, orders, refunds, products, traits, collections, currency, timezone, drawer, closures, onOpenOrders }: {
   collections: readonly CollectionImage[] | null;
   products: readonly unknown[]; traits: ProductTraits<any>;
-  session: Session | null; orders: RxCollection<PosOrder> | null; refunds: PosRefundCollection | null; currency: string; timezone: string; drawer?: ReactNode; closures?: ReactNode;
+  session: Session | null; units: VendureMoneyUnits | null; orders: RxCollection<PosOrder> | null; refunds: PosRefundCollection | null; currency: string; timezone: string; drawer?: ReactNode; closures?: ReactNode;
   onOpenOrders: () => void;
 }) {
   const t = useAppT();
@@ -47,7 +48,7 @@ export function ReportsPanel({ session, orders, refunds, products, traits, colle
   const [exportFailed, setExportFailed] = useState(false);
   // A sale or refund reaching the store changes the key, so the store's figures are fetched again.
   const refreshKey = `${orderList.filter((order) => order.syncStatus === 'applied').length}:${refundList.filter((refund) => refund.status === 'applied').length}`;
-  const store = useStoreSales({ session, filters, timezone, refreshKey });
+  const store = useStoreSales({ session, units, filters, timezone, refreshKey });
   // A filtered store answer names only the picked cashier (#650).
   // Remember the unfiltered ids so the other cashiers stay available.
   const [storeCashierIds, setStoreCashierIds] = useState<string[]>([]);

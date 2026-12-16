@@ -88,6 +88,30 @@ it('prints the original failed refund wording for an empty order code', () => {
     .toBe('Card refund €1.25 failed (observed Sep 30, 2026, 07:00); retry it or pay it out another way');
 });
 
+it('names a failed cash refund as a cash refund (#1022)', () => {
+  const failedRefunds = [
+    { method: 'cash', amountMinor: 125, observedAt: session.opened_at_gmt, orderCode: 'T7Q2KD' },
+    { method: 'cash', amountMinor: 300, observedAt: session.opened_at_gmt },
+    { method: 'stripe', amountMinor: 452, observedAt: session.opened_at_gmt, orderCode: 'J9XW4P' },
+  ];
+  expect(xReportLines({ ...register, failedRefunds }, context, englishT).slice(-3)).toEqual([
+    'Cash refund €1.25 for order T7Q2KD failed (observed Sep 30, 2026, 07:00); retry it or pay it out another way',
+    'Cash refund €3.00 failed (observed Sep 30, 2026, 07:00); retry it or pay it out another way',
+    'Card refund €4.52 for order J9XW4P failed (observed Sep 30, 2026, 07:00); retry it or pay it out another way',
+  ]);
+});
+
+it('trims the order code and ignores a blank or non-string one (#1021 review)', () => {
+  const failedRefunds = ['  T7Q2KD  ', '   ', 42 as unknown as string].map((orderCode) => ({
+    method: 'stripe', amountMinor: 125, observedAt: session.opened_at_gmt, orderCode,
+  }));
+  const lines = xReportLines({ ...register, failedRefunds }, context, englishT);
+  const noOrder = 'Card refund €1.25 failed (observed Sep 30, 2026, 07:00); retry it or pay it out another way';
+  expect(lines.at(-3)).toContain('for order T7Q2KD failed');
+  expect(lines.at(-2)).toBe(noOrder);
+  expect(lines.at(-1)).toBe(noOrder);
+});
+
 it('reads every word of the X report from the catalogue', () => {
   const keyT = ((key: string) => key) as AppT;
   expect(xReportLines(register, context, keyT)).toEqual([
@@ -100,4 +124,7 @@ it('reads every word of the X report from the catalogue', () => {
     .toBe('vendurepos.x_report.failed_refund');
   const failedRefunds = [{ method: 'stripe', amountMinor: 125, observedAt: session.opened_at_gmt, orderCode: 'T7Q2KD' }];
   expect(xReportLines({ ...register, failedRefunds }, context, keyT).at(-1)).toBe('vendurepos.x_report.failed_refund_order');
+  const cash = { method: 'cash', amountMinor: 125, observedAt: session.opened_at_gmt };
+  expect(xReportLines({ ...register, failedRefunds: [{ ...cash, orderCode: 'T7Q2KD' }, cash] }, context, keyT).slice(-2))
+    .toEqual(['vendurepos.x_report.failed_refund_cash_order', 'vendurepos.x_report.failed_refund_cash']);
 });

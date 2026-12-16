@@ -154,6 +154,9 @@ export type RefundCorrection = { envelope: OrderRefundEnvelope; fromMinor: numbe
 export function correctedRefund(envelope: OrderRefundEnvelope, outcome: OrderRefundOutcome,
   ids?: { id?: string; clientRefundId?: string; now?: string }): RefundCorrection | null {
   if (envelope.version !== 2 || outcome.kind !== 'rejected' || outcome.error.code !== 'amount_mismatch') return null;
+  // The store's rounding is off the currency's grid (the connector removed expectedRoundingMinor, #1004): the till shows the
+  // rejection and never offers or sends a correction.
+  if (outcome.error.data?.expectedRoundingOffGrid === true) return null;
   const expected = outcome.error.data?.expectedRoundingMinor;
   const { cashRoundingMinor: sent = 0, ...rest } = envelope.payload;
   if (typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected === sent) return null;

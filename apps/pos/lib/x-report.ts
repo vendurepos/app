@@ -34,12 +34,15 @@ export function xReportLines(
       return movement.voided ? t('vendurepos.x_report.movement_voided', values) : t('vendurepos.x_report.movement', values);
     }),
     ...closure.tenders.map((tender) => t('vendurepos.x_report.tender_expected', { tender: tenderLabel(tender.name, t), amount: String(tender.expected_display) })),
-    ...failedRefunds.map(({ amountMinor, observedAt, orderCode }) => {
+    ...failedRefunds.map(({ method, amountMinor, observedAt, orderCode }) => {
       const money = formatMoney({ amount: amountMinor, currency }) ?? '';
       const time = formatClosureDate(observedAt, { timezone, locale }).datetime;
-      if (typeof orderCode === 'string' && orderCode.length > 0) {
-        return t('vendurepos.x_report.failed_refund_order', { amount: money, order: orderCode, time });
+      const order = typeof orderCode === 'string' ? orderCode.trim() : '';
+      if (order.length > 0) {
+        if (method === 'cash') return t('vendurepos.x_report.failed_refund_cash_order', { amount: money, order, time });
+        return t('vendurepos.x_report.failed_refund_order', { amount: money, order, time });
       }
+      if (method === 'cash') return t('vendurepos.x_report.failed_refund_cash', { amount: money, time });
       return t('vendurepos.x_report.failed_refund', { amount: money, time });
     }),
   ];

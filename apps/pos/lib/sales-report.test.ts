@@ -9,6 +9,8 @@ const session: Session = {
   settings: { currency: 'EUR', pricesIncludeTax: false, taxRatesPpm: { default: 0 } },
   stock: { trackInventory: false, outOfStockThreshold: 0 },
 };
+const EUR_P2 = { precision: 2, currency: 'EUR', capabilities: undefined };
+const JPY_P2 = { precision: 2, currency: 'JPY', capabilities: { moneyUnits: 'store' } } as const;
 const query = { from: '2026-11-17T00:00:00+01:00', to: '2026-11-18T00:00:00+01:00', timezone: 'Europe/Berlin' };
 const report: SalesReportV2 = {
   version: 2, ...query, currencyCode: 'EUR', registerId: null, cashierId: null,
@@ -35,7 +37,7 @@ afterEach(() => {
 describe('fetchSalesReportV2', () => {
   it('reads the v2 route with the session headers and only the given filters', async () => {
     fetchMock.mockResolvedValue(Response.json(report));
-    expect(await fetchSalesReportV2(session, query)).toEqual({ status: 'ok', report });
+    expect(await fetchSalesReportV2(session, query, EUR_P2)).toEqual({ status: 'ok', report });
     const [url, init] = fetchMock.mock.calls[0];
     const parsed = new URL(String(url));
     expect(parsed.origin + parsed.pathname).toBe('https://shop.example.com/tally/v1/reports/sales/v2');
@@ -47,7 +49,7 @@ describe('fetchSalesReportV2', () => {
     fetchMock.mockResolvedValue(Response.json(report));
     const signal = new AbortController().signal;
     await fetchSalesReportV2({ ...session, kind: 'api-key', apiKey: 'device-key', channelToken: undefined },
-      { ...query, registerId: 'register-1', cashierId: 'cashier-1' }, { signal });
+      { ...query, registerId: 'register-1', cashierId: 'cashier-1' }, EUR_P2, { signal });
     const [url, init] = fetchMock.mock.calls[0];
     expect(Object.fromEntries(new URL(String(url)).searchParams)).toEqual({ ...query, registerId: 'register-1', cashierId: 'cashier-1' });
     expect(init).toEqual({ headers: { 'vendure-api-key': 'device-key' }, signal });
@@ -55,26 +57,26 @@ describe('fetchSalesReportV2', () => {
 
   it('answers unsupported for an older plugin (404)', async () => {
     fetchMock.mockResolvedValue(new Response('Not Found', { status: 404 }));
-    expect(await fetchSalesReportV2(session, query)).toEqual({ status: 'unsupported' });
+    expect(await fetchSalesReportV2(session, query, EUR_P2)).toEqual({ status: 'unsupported' });
   });
 
   it('answers forbidden without TallyPosSell and ReadOrder (403)', async () => {
     fetchMock.mockResolvedValue(Response.json({ code: 'forbidden', message: 'The sales report needs TallyPosSell and ReadOrder' }, { status: 403 }));
-    expect(await fetchSalesReportV2(session, query)).toEqual({ status: 'forbidden' });
+    expect(await fetchSalesReportV2(session, query, EUR_P2)).toEqual({ status: 'forbidden' });
   });
 
   it('answers error with the server message, or the status when there is none', async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ code: 'invalid_query', message: 'cashierId must be 1 to 64 characters' }, { status: 400 }));
-    expect(await fetchSalesReportV2(session, query)).toEqual({ status: 'error', message: 'cashierId must be 1 to 64 characters' });
+    expect(await fetchSalesReportV2(session, query, EUR_P2)).toEqual({ status: 'error', message: 'cashierId must be 1 to 64 characters' });
     fetchMock.mockResolvedValueOnce(new Response('oops', { status: 500 }));
-    expect(await fetchSalesReportV2(session, query)).toEqual({ status: 'error', message: 'Sales report failed (HTTP 500)' });
+    expect(await fetchSalesReportV2(session, query, EUR_P2)).toEqual({ status: 'error', message: 'Sales report failed (HTTP 500)' });
   });
 
   it('answers error when the request fails, and rethrows an abort', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
-    expect(await fetchSalesReportV2(session, query)).toEqual({ status: 'error', message: 'Network request failed' });
+    expect(await fetchSalesReportV2(session, query, EUR_P2)).toEqual({ status: 'error', message: 'Network request failed' });
     fetchMock.mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'));
-    await expect(fetchSalesReportV2(session, query)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(fetchSalesReportV2(session, query, EUR_P2)).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
 
@@ -115,10 +117,23 @@ describe('fetchSalesReport', () => {
     ],
   };
 
+  it.each([2, 6])('converts the v%i route once, and leaves identity figures alone', async (version) => {
+    const base = version === 2 ? report : { ...v5, version: 6, online: null };
+    const body = { ...base, orders: { ...base.orders, salesMinor: 1234500 }, byMethod: [{ ...base.byMethod[0], salesMinor: 56700 }] };
+    fetchMock.mockImplementation(async url => new URL(String(url)).pathname.endsWith(`/v${version}`) ? Response.json(body) : notFound());
+    expect(await fetchSalesReport(session, query, JPY_P2)).toMatchObject({ status: 'ok', report: { orders: { salesMinor: 12345 }, byMethod: [{ salesMinor: 567 }] } });
+    expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'ok', report: body });
+  });
+
+  it('refuses a sales report without units before querying any version', async () => {
+    expect(await fetchSalesReport(session, query, null)).toEqual({ status: 'error', message: 'The store money has not been read' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('P0v6: asks v6 first, and returns its answer as is', async () => {
     const v6: SalesReportV6 = { ...v5, version: 6, online: { orderCount: 2, salesMinor: 3000 } };
     fetchMock.mockResolvedValue(Response.json(v6));
-    expect(await fetchSalesReport(session, query)).toEqual({ status: 'ok', report: v6 });
+    expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'ok', report: v6 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(path(0)).toBe('/tally/v1/reports/sales/v6');
   });
@@ -126,7 +141,7 @@ describe('fetchSalesReport', () => {
   it('P0: falls back to v5 on a v6 404, and maps its cashiers as TallyUI keys and sorts them, with no cashier as ""', async () => {
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(v5));
-    const outcome = await fetchSalesReport(session, query);
+    const outcome = await fetchSalesReport(session, query, EUR_P2);
     expect(outcome).toEqual({ status: 'ok', report: v5 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect([path(0), path(1)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5']);
@@ -161,7 +176,7 @@ describe('fetchSalesReport', () => {
 
   it('P0d: never falls back from a v6 refusal (403): no v5, v4, v3 or v2 request', async () => {
     fetchMock.mockResolvedValue(Response.json({ code: 'forbidden', message: 'The sales report needs TallyPosSell and ReadOrder' }, { status: 403 }));
-    expect(await fetchSalesReport(session, query)).toEqual({ status: 'forbidden' });
+    expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'forbidden' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(path(0)).toBe('/tally/v1/reports/sales/v6');
   });
@@ -170,7 +185,7 @@ describe('fetchSalesReport', () => {
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(v4));
-    const outcome = await fetchSalesReport(session, query);
+    const outcome = await fetchSalesReport(session, query, EUR_P2);
     expect(outcome).toEqual({ status: 'ok', report: v4 });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect([path(0), path(1), path(2)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5', '/tally/v1/reports/sales/v4']);
@@ -190,7 +205,7 @@ describe('fetchSalesReport', () => {
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(v3));
-    const outcome = await fetchSalesReport(session, query);
+    const outcome = await fetchSalesReport(session, query, EUR_P2);
     expect(outcome).toEqual({ status: 'ok', report: v3 });
     expect([path(0), path(1), path(2), path(3)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5', '/tally/v1/reports/sales/v4', '/tally/v1/reports/sales/v3']);
     expect(fetchMock).toHaveBeenCalledTimes(4);
@@ -213,7 +228,7 @@ describe('fetchSalesReport', () => {
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(Response.json(report));
     const signal = new AbortController().signal;
-    const outcome = await fetchSalesReport(session, { ...query, cashierId: 'cashier-1' }, { signal });
+    const outcome = await fetchSalesReport(session, { ...query, cashierId: 'cashier-1' }, EUR_P2, { signal });
     expect(outcome).toEqual({ status: 'ok', report });
     expect([path(0), path(1), path(2), path(3), path(4)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5',
       '/tally/v1/reports/sales/v4', '/tally/v1/reports/sales/v3', '/tally/v1/reports/sales/v2']);
@@ -231,7 +246,7 @@ describe('fetchSalesReport', () => {
 
   it('P4: answers unsupported when v6, v5, v4, v3 and v2 are all missing', async () => {
     fetchMock.mockImplementation(async () => notFound());
-    expect(await fetchSalesReport(session, query)).toEqual({ status: 'unsupported' });
+    expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'unsupported' });
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
@@ -239,7 +254,7 @@ describe('fetchSalesReport', () => {
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json({ code: 'forbidden', message: 'The sales report needs TallyPosSell and ReadOrder' }, { status: 403 }));
-    expect(await fetchSalesReport(session, query)).toEqual({ status: 'forbidden' });
+    expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'forbidden' });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(path(2)).toBe('/tally/v1/reports/sales/v4');
   });
@@ -249,7 +264,7 @@ describe('fetchSalesReport', () => {
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(broken));
-    const outcome = await fetchSalesReport(session, query);
+    const outcome = await fetchSalesReport(session, query, EUR_P2);
     expect(outcome).toEqual({ status: 'ok', report: broken });
     expect(storeAnswer(outcome, outcome, day, day, true)).toEqual({ status: 'error' });
     expect(storeAnswer({ status: 'ok', report: v4 }, outcome, day, day, true)).toEqual({ status: 'error' });

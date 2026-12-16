@@ -10,7 +10,7 @@ it('guards sign-in while any A1b money conversion is missing', () => {
   const sites = [
     ['manager-approval.ts', 'vendureRegisterApprovalToStore'],
     ['remote-x-report.ts', 'vendureRegisterReadToIso'],
-    ['closure-history.ts', 'vendureClosureReadToIso'],
+    ['closure-history.ts', 'vendureRegisterReadToIso'],
     ['sales-report.ts', 'vendureSalesReportToIso'],
     ['use-tender-methods.ts', 'vendurePaymentMethodToIso'],
     ['till-refund.ts', 'expectedRoundingOffGrid'],

@@ -328,6 +328,7 @@ it('R1 shows the server-leg refusal in the cart and offers no discard in tender'
   expect(refusal()?.textContent).toBe(pos.DISCARD_SERVER_LEG);
   expect(hint()).toBeNull();
   expect(byId('tender-discard-pay-back')).toBeNull();
+  expect(byId('tender-discard-pay-back-refused')?.textContent).toBe(pos.DISCARD_SERVER_LEG);
 });
 
 it('R2 shows the unlisted-method refusal instead of the checkout hint', async () => {
@@ -335,6 +336,19 @@ it('R2 shows the unlisted-method refusal instead of the checkout hint', async ()
   await resume(await refusedSale([tee], [{ method: 'external', methodId: 'retired-card', amountMinor: 1428 }]), props);
   await renderCart(props);
   expect(refusal()?.textContent).toBe(pos.discardLegNotRefundable());
+  expect(hint()).toBeNull();
+});
+
+it('R2b shows the named-method refusal for a listed method that cannot refund (#1015)', async () => {
+  const noRefundMethods = paymentMethods.map(method => method.id === 'card-terminal'
+    ? { ...method, capabilities: { ...method.capabilities, refunds: { ...method.capabilities.refunds, via: 'none' as const } } }
+    : method);
+  const props = { paymentMethods: noRefundMethods, orders: store.orders };
+  await resume(await refusedSale([tee], [card(1428)]), props);
+  await renderCart(props);
+  const text = refusal()?.textContent;
+  expect(text).toBe(pos.discardLegNotRefundable(noRefundMethods.find(method => method.id === 'card-terminal')!.title));
+  expect(text).not.toBe(pos.discardLegNotRefundable());
   expect(hint()).toBeNull();
 });
 
@@ -366,4 +380,5 @@ it('R5 hides the cash hint behind a pay gate and hides the reader refusal in a l
   await renderCart(readerProps, { locked: true });
   expect(hint()).toBeNull();
   expect(refusal()).toBeNull();
+  expect(byId('cart-subtotal')).not.toBeNull();
 });

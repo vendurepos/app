@@ -26,7 +26,7 @@ const storeSession: Session = {
   settings: { currency: 'EUR', pricesIncludeTax: true, taxRatesPpm: { default: 190000 } },
   stock: { trackInventory: true, outOfStockThreshold: 0 },
 };
-const context = { store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', locale: 'en', actor, t: englishT };
+const context = { units: { precision: 2, currency: 'EUR', capabilities: undefined }, store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', locale: 'en', actor, t: englishT };
 const fetchMock = vi.fn<typeof fetch>();
 const printedLines = () => vi.mocked(printLines).mock.lastCall![1];
 const failedRefund = { refundId: 'refund-1', method: 'card', amountMinor: 452, observedAt: '2026-09-30T09:15:00Z' };

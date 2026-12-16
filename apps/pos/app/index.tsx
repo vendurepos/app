@@ -1,3 +1,4 @@
+import type { VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Redirect, Stack, useFocusEffect } from 'expo-router';
@@ -63,7 +64,7 @@ import { useCustomersReadable } from '../lib/customer-list';
 import { OrderReceipt } from '../lib/order-receipt';
 import { OrderSheet } from '../lib/order-sheet';
 import { openOrderStore, orderDrafts, ordersDatabaseName, outboxStoreKey, registerCollections } from '../lib/orders-db';
-import { sessionMoneyPrecision, type StoreMoney } from '../lib/store-money';
+import { sessionMoneyPrecision, tillStoreUnits, type StoreMoney } from '../lib/store-money';
 import { storeOrderTransport, storeRegisterTransport } from '../lib/store-wire';
 import { startTenderInSession } from '../lib/pay-gate';
 import { loadPriceEditAllowed } from '../lib/price-edit-setting';
@@ -173,6 +174,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const storeMoney = useRef<StoreMoney | undefined>(undefined);
   const recheckMoney = useRef<MoneyRecheck | undefined>(undefined);
   const saleSettings = useSaleSettings(session, connector, recheckMoney);
+  const storeUnits = useMemo(() => tillStoreUnits(session, saleSettings), [session, saleSettings]);
   useEffect(() => setMoneyHeld(saleSettings.status === 'store_money'), [saleSettings.status]);
   storeMoney.current = saleSettings.status === 'ready' ? saleSettings.money : undefined;
   useEffect(() => {
@@ -322,7 +324,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     drafts, liveSale: () => liveSaleView(liveSale),
   });
   // #332: the "approval needed again" card's button, only where the store has the approval route.
-  const approvalSheet = useApprovalSheet({ session, register, capabilities: readSettingsCapabilities });
+  const approvalSheet = useApprovalSheet({ session, register, capabilities: readSettingsCapabilities, units: storeUnits });
   const storeApproves = (readSettingsCapabilities?.register ?? 0) >= 3 && readSettingsCapabilities?.registerApproval !== undefined;
   const [registerOpen, setRegisterOpen] = useState(false);
   const [closuresOpen, setClosuresOpen] = useState(false);
@@ -564,7 +566,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           orders={outbox.orders} refunds={registerStore?.refunds ?? null} cashierRef={identity} timezone={TIMEZONE} />
         <RegisterSwitchRows session={session} store={store} held={holdsRegister(sessionStatus, closureShown)}
           onSwitched={() => setBoundRegisterId(mintBoundRegisterId(defaultStore()))} />
-        <ClosureHistory closures={registerStore?.closures ?? null} session={session} register={register} registerId={boundRegisterId} storeKey={ordersDatabaseName(session)} store={store} currency={currency} timezone={TIMEZONE} open={closuresOpen} onOpenChange={setClosuresOpen} />
+        <ClosureHistory units={storeUnits} closures={registerStore?.closures ?? null} session={session} register={register} registerId={boundRegisterId} storeKey={ordersDatabaseName(session)} store={store} currency={currency} timezone={TIMEZONE} open={closuresOpen} onOpenChange={setClosuresOpen} />
         {framePhone ? sync : null}
       </CashierSheet>
       {handOverOpen && sessionStatus === 'open' ? (
@@ -633,14 +635,14 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           </View>
         </VStack>
       ) : null}
-      {reportsOpen ? panelStoreMoney ?? <ReportsPanel session={session} orders={outbox.orders} refunds={registerStore?.refunds ?? null} currency={currency}
+      {reportsOpen ? panelStoreMoney ?? <ReportsPanel units={storeUnits} session={session} orders={outbox.orders} refunds={registerStore?.refunds ?? null} currency={currency}
         collections={collections}
         products={catalogue.products} traits={catalogue.connector.traits.product}
         onOpenOrders={() => { setReportsOpen(false); setOrdersOpen(true); }}
-        closures={registerStore && boundRegisterId ? <ClosureList view="table" closures={registerStore.closures} session={session} registerId={boundRegisterId}
+        closures={registerStore && boundRegisterId ? <ClosureList units={storeUnits} view="table" closures={registerStore.closures} session={session} registerId={boundRegisterId}
           storeKey={ordersDatabaseName(session)} store={store} currency={currency} timezone={TIMEZONE} blind={register.blind} active actor={actor} ownSession={register.session} /> : undefined}
         timezone={TIMEZONE} drawer={<ReportsDrawerCard register={register} currency={currency} cashier={identity}
-          onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, locale, actor, t })}
+          onPrintXReport={() => printXReport(register, { units: storeUnits, store, storeSession: session, currency, timezone: TIMEZONE, locale, actor, t })}
           onOpenRegister={() => setRegisterOpen(true)} />} /> : null}
       {customersOpen ? panelStoreMoney ?? <CustomersPanel session={session} timezone={TIMEZONE} onOpenOrder={row => { setCustomersOpen(false); setOrdersOpen(true); setOpenOrder(row); }} /> : null}
       {productsOpen ? panelStoreMoney ?? <ProductsPanel products={catalogue.products} traits={shownTraits} currency={currency} session={session} searchText={catalogue.searchText} productEdit={catalogue.connector.productEdit} /> : null}
@@ -673,7 +675,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           {saleSettings.status === 'ready' ? (
             <CurrencyProvider currencyCode={saleSettings.settings.currency}>
               <TaxProvider {...taxProviderProps(saleSettings.settings)}>
-                <Sale session={session} identity={identity} parkedByCashier={passwordTill || deviceSwitching || chosenCashier !== null || (session.kind === 'api-key' && cashierCheck === null)} capabilities={saleSettings.capabilities} catalogue={catalogue}
+                <Sale units={storeUnits} session={session} identity={identity} parkedByCashier={passwordTill || deviceSwitching || chosenCashier !== null || (session.kind === 'api-key' && cashierCheck === null)} capabilities={saleSettings.capabilities} catalogue={catalogue}
                   tenderMethods={tenderMethods}
                   collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
@@ -712,7 +714,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {/* Mounted only while open, so a scan that closes it closes a cash-movement sheet within it for good. */}
       {registerPanelShown ? <RegisterPanel register={register} currency={currency} open onOpenChange={setRegisterOpen} presentation="side" storeName={store} registerName={registerName}
         reapprove={storeApproves ? approvalSheet.reapprove : undefined}
-        onPrintXReport={() => printXReport(register, { store, storeSession: session, currency, timezone: TIMEZONE, locale, actor, t })} /> : null}
+        onPrintXReport={() => printXReport(register, { units: storeUnits, store, storeSession: session, currency, timezone: TIMEZONE, locale, actor, t })} /> : null}
       {approvalSheet.dialog}
       {closureShown && register.lastClosure ? (
         <>
@@ -768,11 +770,11 @@ function outboxNotice({ authRequired, refused }: OutboxState, t: AppT): string |
 
 function Sale({
   countRegisterName, identity, parkedByCashier,
-  session, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
+  session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
   onSettingsCard, onCardReaderSettings, tenderMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
 }: {
-  session: Session; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
+  session: Session; units: VendureMoneyUnits | null; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
   identity: string; parkedByCashier: boolean;
   /** The store's tender methods, shared with the Card readers section. */
   tenderMethods: PaymentMethodDescriptor[] | undefined;
@@ -822,7 +824,7 @@ function Sale({
   // as the catalogue, so a private collection never shows under a product's name (#667).
   const traitContext = useTraitContext();
   const productColumns = useMemo(() => posProductColumns(facetPills.traits, traitContext, tableColumns), [facetPills.traits, traitContext, tableColumns]);
-  const approvalSheet = useApprovalSheet({ session, register, capabilities });
+  const approvalSheet = useApprovalSheet({ session, register, capabilities, units });
   const receiptContext = useMemo(() => sessionContext(session), [session]);
   const [tenderDrawer, setTenderDrawer] = useState<string | null>(null);
   // The sale's register: the drawer its tender pinned (pay-gate), else the bound one (Front desk, 2026-11-20).
@@ -1154,7 +1156,8 @@ function Sale({
             </>} cartEmpty={!sale.order.lineItems.length}>
             {cart()}
           </RegisterColumn>
-        ) : cart(registerReady
+        // #585: while the session loads after sign-in, register.session is still null; the card would flash for a till whose drawer is open.
+        ) : cart(registerReady && !register.loading
           // The cart stays usable with no session; only Checkout waits for the register to open (INTEGRATION.md).
           ? <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
