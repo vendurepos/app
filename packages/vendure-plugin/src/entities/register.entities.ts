@@ -282,7 +282,7 @@ export class TallyRegisterClosure {
  * as a failure towards the rate limits; issued with the proof's sha256, used once by a v3 closure of `sessionId`.
  * #970: a `parked_takeover` row records a manager's hand-over of a parked sale; it has no session, variance or proof. */
 @Entity()
-@Index('IDX_tally_register_approval_takeover', ['channelId', 'draftId', 'parkedBy'], { unique: true, where: `"kind" = 'parked_takeover' AND "approvedBy" IS NOT NULL` })
+@Index('IDX_tally_register_approval_takeover', ['channelId', 'draftId', 'parkedBy', 'parkedAt'], { unique: true, where: `"kind" = 'parked_takeover' AND "approvedBy" IS NOT NULL` })
 export class TallyRegisterApproval {
   @PrimaryColumn('varchar')
   id: string;
@@ -307,6 +307,10 @@ export class TallyRegisterApproval {
 
   @Column('varchar', { nullable: true })
   parkedBy: string | null;
+
+  /** The client's exact toISOString() string, kept verbatim because it is part of the key. */
+  @Column({ type: 'varchar', nullable: true })
+  parkedAt: string | null;
 
   @Column('varchar', { nullable: true })
   takenBy: string | null;

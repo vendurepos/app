@@ -18,7 +18,7 @@ export const sha256 = (value: string) => createHash('sha256').update(value).dige
 /** #970: a parked sale handed from `parkedBy` to `takenBy`; no session and no proof. */
 export type ApprovalBody = ({ sessionId: string; username: string; password: string; parkedSale?: never; takenBy?: never }
   & ({ variance: Record<string, number>; closureId?: never } | { closureId: string; variance?: never }))
-  | { parkedSale: { draftId: string; parkedBy: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never };
+  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never };
 export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
 const TENDERS = ['cash', 'external'];
@@ -36,9 +36,11 @@ export function approvalBody(body: unknown): ApprovalBody | string {
     const sale = body.parkedSale;
     if (body.variance !== undefined || body.closureId !== undefined) return ONE_OF;
     if (body.sessionId !== undefined) return 'sessionId: not allowed with parkedSale';
-    if (!object(sale) || Object.keys(sale).length !== 2 || !('draftId' in sale) || !('parkedBy' in sale)) return 'parkedSale: expected { draftId, parkedBy }';
+    if (!object(sale) || Object.keys(sale).length !== 3 || !('draftId' in sale) || !('parkedBy' in sale) || !('parkedAt' in sale)) return 'parkedSale: expected { draftId, parkedBy, parkedAt }';
     if (!text(sale.draftId, 64)) return 'parkedSale.draftId: expected a non-empty string of at most 64 characters';
     if (!text(sale.parkedBy, 255)) return 'parkedSale.parkedBy: expected a non-empty string of at most 255 characters';
+    if (typeof sale.parkedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(sale.parkedAt)
+      || Number.isNaN(Date.parse(sale.parkedAt)) || new Date(sale.parkedAt).toISOString() !== sale.parkedAt) return 'parkedSale.parkedAt: expected an ISO 8601 UTC timestamp';
     if (!text(body.takenBy, 255)) return 'takenBy: expected a non-empty string of at most 255 characters';
     if (body.takenBy === sale.parkedBy) return 'takenBy: expected a cashier other than parkedBy';
   } else {
@@ -57,6 +59,9 @@ export function approvalBody(body: unknown): ApprovalBody | string {
 }
 
 const answer = (status: number, code: string, message: string): ApprovalAnswer => ({ status, body: { code, message } });
+const takeoverAnswer = ({ draftId, parkedBy, parkedAt, takenBy, approvedBy, approvedByName, usedAt }:
+  Pick<TallyRegisterApproval, 'draftId' | 'parkedBy' | 'parkedAt' | 'takenBy' | 'approvedBy' | 'approvedByName' | 'usedAt'>): ApprovalAnswer =>
+  ({ status: 200, body: { takeover: { draftId, parkedBy, parkedAt, takenBy, approvedBy, approvedByName, takenAt: usedAt!.toISOString() } } });
 
 /**
  * `POST /tally/v1/register-approvals` (#332, medusapos ADR 0023): a manager's username and password, checked without a
@@ -77,14 +82,14 @@ export class RegisterApprovalService {
     const targetIdentifier = body.username.trim().toLowerCase();
     const limits = [`approval-actor:${requestedBy}`, `approval-identifier:${targetIdentifier}`];
     // #970: one lock per take-over subject, so two managers can't both record the same hand-over.
-    const takeover = body.parkedSale && `approval-takeover:${channelId}:${body.parkedSale.draftId}:${body.parkedSale.parkedBy}`;
+    const takeover = body.parkedSale && `approval-takeover:${channelId}:${body.parkedSale.draftId}:${body.parkedSale.parkedBy}:${body.parkedSale.parkedAt}`;
     // 1. Admit and 2. rate-limit, in one transaction: the pending row counts as a failure until it is issued.
     const admitted = await this.connection.withTransaction(ctx, async tx => {
       const repo = this.connection.getRepository(tx, TallyRegisterApproval);
       if (body.parkedSale !== undefined) {
         await this.lock(repo, [...limits, takeover!]);
-        return await this.recorded(repo, channelId, body.parkedSale) ?? this.admit(repo, { channelId, kind: 'parked_takeover', sessionId: null,
-          variance: null, draftId: body.parkedSale.draftId, parkedBy: body.parkedSale.parkedBy, takenBy: body.takenBy, requestedBy, targetIdentifier });
+        return await this.recorded(repo, channelId, body.parkedSale, body.takenBy) ?? this.admit(repo, { channelId, kind: 'parked_takeover', sessionId: null,
+          variance: null, ...body.parkedSale, takenBy: body.takenBy, requestedBy, targetIdentifier });
       }
       const session = await this.registers.approvalSession(tx, body.sessionId);
       if (session === 'unknown') return answer(404, 'approval_session_unknown', 'This register session is not known to the store.');
@@ -125,12 +130,11 @@ export class RegisterApprovalService {
       return this.connection.withTransaction(ctx, async tx => {
         const repo = this.connection.getRepository(tx, TallyRegisterApproval);
         await this.lock(repo, [takeover!]);
-        const recorded = await this.recorded(repo, channelId, sale);
+        const recorded = await this.recorded(repo, channelId, sale, takenBy);
         if (recorded) return repo.delete(admitted).then(() => recorded); // a late duplicate: nothing stays stored
         const usedAt = new Date();
         await repo.update(admitted, { approvedBy, approvedByName, usedAt });
-        return { status: 200, body: { takeover: { draftId: sale.draftId, parkedBy: sale.parkedBy, takenBy, approvedBy, approvedByName,
-          takenAt: usedAt.toISOString() } } };
+        return takeoverAnswer({ ...sale, takenBy, approvedBy, approvedByName, usedAt });
       });
     }
     // 4. Issue: only the proof's hash is stored.
@@ -158,11 +162,11 @@ export class RegisterApprovalService {
     for (const key of keys) await repo.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [REGISTER_LOCK_NAMESPACE, key]);
   }
 
-  /** #970: the 409 for a take-over already recorded from this stamp, or undefined. */
-  private async recorded(repo: Repository<TallyRegisterApproval>, channelId: string, sale: { draftId: string; parkedBy: string }) {
-    const row = await repo.findOneBy({ channelId, kind: 'parked_takeover', draftId: sale.draftId, parkedBy: sale.parkedBy, approvedBy: Not(IsNull()) });
+  private async recorded(repo: Repository<TallyRegisterApproval>, channelId: string, sale: NonNullable<ApprovalBody['parkedSale']>, takenBy: string) {
+    const row = await repo.findOneBy({ channelId, kind: 'parked_takeover', ...sale, approvedBy: Not(IsNull()) });
     if (!row) return undefined;
-    return { status: 409, body: { code: 'takeover_recorded', message: 'This parked sale was already taken over from this cashier.',
+    if (row.takenBy === takenBy) return takeoverAnswer(row);
+    return { status: 409, body: { code: 'takeover_recorded', message: 'This parked sale was already taken over.',
       data: { takenBy: row.takenBy, approvedByName: row.approvedByName, takenAt: row.usedAt?.toISOString() } } };
   }
 

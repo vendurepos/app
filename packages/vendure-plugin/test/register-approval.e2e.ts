@@ -16,6 +16,7 @@ const NOW = Date.parse('2026-10-01T00:00:00.000Z');
 const AT = '2026-09-30T10:00:00.000Z';
 const THRESHOLD = 500;
 const uuid = () => randomUUID();
+let n = 0;
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 const INVALID = { code: 'approval_invalid_credentials', message: 'The username or password is wrong.' };
 
@@ -554,11 +555,11 @@ describe('register approval (contract 3)', () => {
 
   // #970: the same route records a manager's take-over of a parked sale; no proof, so it can never approve a closure.
   describe('parked-sale take-over (#970)', () => {
-    type Subject = { draftId: string; parkedBy: string; takenBy: string };
+    type Subject = { draftId: string; parkedBy: string; parkedAt: string; takenBy: string };
     const stamp = () => `cashier-${uuid()}`;
-    const subject = (): Subject => ({ draftId: uuid(), parkedBy: stamp(), takenBy: stamp() });
-    const takeover = ({ draftId, parkedBy, takenBy }: Subject, extra: Record<string, unknown> = {}) =>
-      ({ parkedSale: { draftId, parkedBy }, takenBy, username: manager.email, password: 'secret-password', ...extra });
+    const subject = (): Subject => ({ draftId: uuid(), parkedBy: stamp(), parkedAt: new Date(Date.now() + n++).toISOString(), takenBy: stamp() });
+    const takeover = ({ draftId, parkedBy, parkedAt, takenBy }: Subject, extra: Record<string, unknown> = {}) =>
+      ({ parkedSale: { draftId, parkedBy, parkedAt }, takenBy, username: manager.email, password: 'secret-password', ...extra });
     async function whoAmI(auth: string) {
       const response = await fetch(`${base}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth },
         body: JSON.stringify({ query: 'query { me { id } }' }) });
@@ -592,11 +593,11 @@ describe('register approval (contract 3)', () => {
         body: { code: 'approval_forbidden', message: "This user can't approve taking over a parked sale." } });
     });
 
-    it("T4. T1's draft and stamp again answer 409 takeover_recorded with the first take-over, before any credential check; nothing is stored", async () => {
+    it("T4. T1's triple from a different taker answers 409 takeover_recorded before any credential check; nothing is stored", async () => {
       expect(first).toBeDefined();
       const auth = await cashier();
       const before = await approvals().countBy({ draftId: first.draftId });
-      const RECORDED = { status: 409, body: { code: 'takeover_recorded', message: 'This parked sale was already taken over from this cashier.',
+      const RECORDED = { status: 409, body: { code: 'takeover_recorded', message: 'This parked sale was already taken over.',
         data: { takenBy: first.takenBy, approvedByName: 'Mia Manager', takenAt: first.takenAt } } };
       const again = { ...first, takenBy: stamp() };
       expect(await approve(takeover(again), auth)).toMatchObject(RECORDED);
@@ -605,12 +606,27 @@ describe('register approval (contract 3)', () => {
       expect(await issued(first.draftId)).toHaveLength(1);
     });
 
-    it("T5. the same draft re-parked by T1's taker is taken over again, a second issued row", async () => {
-      expect(first).toBeDefined();
-      const sale = { draftId: first.draftId, parkedBy: first.takenBy, takenBy: stamp() };
-      expect(await approve(takeover(sale), await cashier())).toMatchObject({ status: 200, body: { takeover: sale } });
-      expect((await issued(first.draftId)).map(row => [row.parkedBy, row.takenBy]).sort())
-        .toEqual([[first.parkedBy, first.takenBy], [sale.parkedBy, sale.takenBy]].sort());
+    it("T4b. T1's triple from T1's taker is a true retry: 200 with the original row, even with a wrong password, and no new row", async () => {
+      const auth = await cashier();
+      const before = await approvals().countBy({ draftId: first.draftId });
+      const original = { status: 200, headers: expect.anything(), body: { takeover: { ...first, approvedBy: manager.userId, approvedByName: 'Mia Manager' } } };
+      expect(await approve(takeover(first), auth)).toEqual(original);
+      expect(await approve(takeover(first, { password: 'not-the-password' }), auth)).toEqual(original);
+      expect(await approvals().countBy({ draftId: first.draftId })).toBe(before);
+    });
+
+    it('T5. the cycle A→B, B→A, A→B again: each park instance needs and gets its own approval', async () => {
+      const auth = await cashier();
+      const start = subject();
+      const second = { ...start, parkedBy: start.takenBy, takenBy: start.parkedBy, parkedAt: subject().parkedAt };
+      const third = { ...start, parkedAt: subject().parkedAt };
+      const original = await approve(takeover(start), auth);
+      expect(original).toMatchObject({ status: 200, body: { takeover: start } });
+      expect(await approve(takeover(second), auth)).toMatchObject({ status: 200, body: { takeover: second } });
+      expect(await approve(takeover(third, { password: 'not-the-password' }), auth)).toMatchObject({ status: 401, body: INVALID });
+      expect(await approve(takeover(third), auth)).toMatchObject({ status: 200, body: { takeover: third } });
+      expect((await issued(start.draftId)).map(row => row.parkedAt).sort()).toEqual([start.parkedAt, second.parkedAt, third.parkedAt].sort());
+      expect(await approve(takeover(start), auth)).toEqual({ status: 200, headers: expect.anything(), body: original.body });
     });
 
     it('T6. no string a take-over answers with approves a closure: each is refused register_approval_invalid unknown', async () => {
@@ -646,9 +662,13 @@ describe('register approval (contract 3)', () => {
         [{ ...valid, sessionId: uuid() }, 'sessionId: not allowed with parkedSale'],
         [request(uuid(), { takenBy: sale.takenBy }), 'takenBy: allowed only with parkedSale'],
         [{ ...valid, takenBy: sale.parkedBy }, 'takenBy: expected a cashier other than parkedBy'],
-        [{ ...valid, parkedSale: { ...valid.parkedSale, extra: 1 } }, 'parkedSale: expected { draftId, parkedBy }'],
+        [{ ...valid, parkedSale: { ...valid.parkedSale, extra: 1 } }, 'parkedSale: expected { draftId, parkedBy, parkedAt }'],
+        [{ ...valid, parkedSale: { draftId: sale.draftId, parkedBy: sale.parkedBy } }, 'parkedSale: expected { draftId, parkedBy, parkedAt }'],
         [{ ...valid, parkedSale: { ...valid.parkedSale, draftId: 'd'.repeat(65) } }, 'parkedSale.draftId: expected a non-empty string of at most 64 characters'],
       ];
+      for (const parkedAt of ['yesterday', '2026-12-16T10:00:00Z', '2026-02-30T10:00:00.000Z']) {
+        cases.push([{ ...valid, parkedSale: { ...valid.parkedSale, parkedAt } }, 'parkedSale.parkedAt: expected an ISO 8601 UTC timestamp']);
+      }
       for (const [body, message] of cases) {
         const answer = await approve(body);
         expect.soft({ status: answer.status, body: answer.body }, message).toEqual({ status: 400, body: { code: 'invalid_payload', message } });

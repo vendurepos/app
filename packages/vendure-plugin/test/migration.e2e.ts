@@ -43,11 +43,12 @@ describe('the TallyPos migration', () => {
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([
         'ALTER TABLE "tally_register_approval" ADD "draftId" character varying',
         'ALTER TABLE "tally_register_approval" ADD "kind" character varying NOT NULL DEFAULT \'variance\'',
+        'ALTER TABLE "tally_register_approval" ADD "parkedAt" character varying',
         'ALTER TABLE "tally_register_approval" ADD "parkedBy" character varying',
         'ALTER TABLE "tally_register_approval" ADD "takenBy" character varying',
         'ALTER TABLE "tally_register_approval" ALTER COLUMN "sessionId" DROP NOT NULL',
         'ALTER TABLE "tally_register_approval" ALTER COLUMN "variance" DROP NOT NULL',
-        'CREATE UNIQUE INDEX "IDX_tally_register_approval_takeover" ON "tally_register_approval" ("channelId", "draftId", "parkedBy") WHERE "kind" = \'parked_takeover\' AND "approvedBy" IS NOT NULL',
+        'CREATE UNIQUE INDEX "IDX_tally_register_approval_takeover" ON "tally_register_approval" ("channelId", "draftId", "parkedBy", "parkedAt") WHERE "kind" = \'parked_takeover\' AND "approvedBy" IS NOT NULL',
       ]);
       await new TallyPosParkedTakeover1792100000000().up(runner);
       await new TallyPosClosureCountNote1792000000000().down(runner);
@@ -82,8 +83,8 @@ describe('the TallyPos migration', () => {
       await new TallyPosReceiptEmail1791400000000().up(runner);
       await new TallyPosRegisterApproval1791300000000().down(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query)).toEqual([
-        'CREATE TABLE "tally_register_approval" ("id" character varying NOT NULL, "channelId" character varying NOT NULL, "kind" character varying NOT NULL DEFAULT \'variance\', "tokenHash" character varying, "sessionId" character varying, "variance" text, "draftId" character varying, "parkedBy" character varying, "takenBy" character varying, "approvedBy" character varying, "approvedByName" character varying, "requestedBy" character varying NOT NULL, "targetIdentifier" character varying NOT NULL, "expiresAt" TIMESTAMP WITH TIME ZONE, "usedAt" TIMESTAMP WITH TIME ZONE, "usedByCommandId" character varying, "closureId" character varying, "createdAt" TIMESTAMP NOT NULL DEFAULT now(), CONSTRAINT "UQ_11d965948dc768c2038aadd10c0" UNIQUE ("tokenHash"), CONSTRAINT "PK_b86921a4047f233675e72bb1067" PRIMARY KEY ("id"))',
-        'CREATE UNIQUE INDEX "IDX_tally_register_approval_takeover" ON "tally_register_approval" ("channelId", "draftId", "parkedBy") WHERE "kind" = \'parked_takeover\' AND "approvedBy" IS NOT NULL',
+        'CREATE TABLE "tally_register_approval" ("id" character varying NOT NULL, "channelId" character varying NOT NULL, "kind" character varying NOT NULL DEFAULT \'variance\', "tokenHash" character varying, "sessionId" character varying, "variance" text, "draftId" character varying, "parkedBy" character varying, "parkedAt" character varying, "takenBy" character varying, "approvedBy" character varying, "approvedByName" character varying, "requestedBy" character varying NOT NULL, "targetIdentifier" character varying NOT NULL, "expiresAt" TIMESTAMP WITH TIME ZONE, "usedAt" TIMESTAMP WITH TIME ZONE, "usedByCommandId" character varying, "closureId" character varying, "createdAt" TIMESTAMP NOT NULL DEFAULT now(), CONSTRAINT "UQ_11d965948dc768c2038aadd10c0" UNIQUE ("tokenHash"), CONSTRAINT "PK_b86921a4047f233675e72bb1067" PRIMARY KEY ("id"))',
+        'CREATE UNIQUE INDEX "IDX_tally_register_approval_takeover" ON "tally_register_approval" ("channelId", "draftId", "parkedBy", "parkedAt") WHERE "kind" = \'parked_takeover\' AND "approvedBy" IS NOT NULL',
         'ALTER TABLE "tally_register_closure" ADD "approvalId" character varying',
       ]);
       await new TallyPosRegisterApproval1791300000000().up(runner);
@@ -195,7 +196,7 @@ describe('the TallyPos migration', () => {
         'CREATE INDEX "IDX_fe22f74cac6e8b89d66ac363a3" ON public.tally_receipt_email_window USING btree ("expiresAt")',
         'CREATE INDEX "IDX_tally_order_register_id" ON public."order" USING btree ("customFieldsTallyregisterid")',
         'CREATE INDEX "IDX_tally_order_session_id" ON public."order" USING btree ("customFieldsTallysessionid")',
-        'CREATE UNIQUE INDEX "IDX_tally_register_approval_takeover" ON public.tally_register_approval USING btree ("channelId", "draftId", "parkedBy") WHERE (((kind)::text = \'parked_takeover\'::text) AND ("approvedBy" IS NOT NULL))',
+        'CREATE UNIQUE INDEX "IDX_tally_register_approval_takeover" ON public.tally_register_approval USING btree ("channelId", "draftId", "parkedBy", "parkedAt") WHERE (((kind)::text = \'parked_takeover\'::text) AND ("approvedBy" IS NOT NULL))',
         'CREATE UNIQUE INDEX "PK_111e3d817dfccf5aef7998e28a5" ON public.tally_cashier_check USING btree (id)',
         'CREATE UNIQUE INDEX "PK_1d7f964f3713e76074220a57b4c" ON public.tally_display USING btree (id)',
         'CREATE UNIQUE INDEX "PK_330cffe5f4469e0c7f55994b786" ON public.tally_register USING btree ("channelId", id)',
