@@ -406,6 +406,22 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
       expect(await refundedOf(order.id)).toBe(paid);
     });
 
+    it('V14 (#1036): an emptying refund split across two legs marks only the first Refund', async () => {
+      const session = await openSession();
+      const { order, a, b } = await sellRounded([{ unitPriceMinor: 600 }, { unitPriceMinor: 402 }], -2, 0, 500);
+      const command = refundFor(order, session, [{ line: a }, { line: b }], 1000, 2, -2);
+      command.payload.destination = 'cash';
+      const result = await post(command);
+      expect(result).toMatchObject({ id: command.id, status: 'applied', refund: { totalMinor: 1000 } });
+      const { payments } = await readOrder(order.id);
+      const byPayment = payments.map(payment => payment.refunds.filter(refund => refund.metadata.tallyClientRefundId === command.payload.clientRefundId));
+      expect(byPayment.map(refunds => refunds.length)).toEqual([1, 1]);
+      const [first, second] = result.refund!.refunds.map(leg => byPayment.flat().find(refund => refund.id === leg.id)!);
+      expect(first.metadata).toMatchObject({ tallyRoundingMinor: -2, tallyCashRoundingMinor: -2 });
+      expect(second.metadata).not.toHaveProperty('tallyRoundingMinor');
+      expect(second.metadata).not.toHaveProperty('tallyCashRoundingMinor');
+    });
+
     it('V13: resending the same envelope replays the result without a second Refund', async () => {
       const session = await openSession();
       const { order, paid, a } = await sellRounded([{ unitPriceMinor: 1002 }], -2);
