@@ -344,3 +344,8 @@ it("the till screen's count sentences read their English form by count", () => {
   expect(englishT('vendurepos.till_screen.orders_attention', { count: 1 })).toBe('1 order needs attention');
   expect(englishT('vendurepos.till_screen.orders_attention', { count: 3 })).toBe('3 orders need attention');
 });
+
+it('#1008: the till store-precision refusal tells the cashier to sign in again', () => {
+  expect(englishT('vendurepos.till_screen.store_precision', { currency: 'JPY', precision: 2, digits: 0 }))
+    .toBe("This store keeps JPY to 2 decimal places, but JPY uses 0. No sales until the store's money precision is set to 0. Then sign out and sign in again.");
+});
