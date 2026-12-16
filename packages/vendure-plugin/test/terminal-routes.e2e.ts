@@ -267,11 +267,51 @@ describe('the till’s Stripe Terminal routes', () => {
       status: 502, body: { code: 'stripe_refused', stripeCode: 'parameter_invalid', paymentIntentId: 'pi_route1' },
     });
 
+    fake.processPaymentIntent.mockRejectedValueOnce(new StripeRequestError('busy', 400, 'terminal_reader_busy', false));
+    fake.retrieveReader.mockResolvedValueOnce(reader).mockResolvedValueOnce(action('in_progress', 'pi_other'));
+    expect(await post('collect', leg())).toMatchObject({
+      status: 409, body: { code: 'reader_busy', paymentIntentId: 'pi_route1' },
+    });
+
+    fake.retrievePaymentIntent.mockRejectedValueOnce(new StripeRequestError('invalid', 400, 'parameter_invalid', false));
+    expect(await post('collect', leg())).toMatchObject({
+      status: 502, body: { code: 'stripe_refused', stripeCode: 'parameter_invalid', paymentIntentId: 'pi_route1' },
+    });
+
+    fake.retrieveReader.mockRejectedValueOnce(new StripeRequestError('invalid', 400, 'parameter_invalid', false));
+    expect(await post('collect', leg())).toMatchObject({
+      status: 502, body: { code: 'stripe_refused', paymentIntentId: 'pi_route1' },
+    });
+
+    fake.retrieveReader.mockRejectedValueOnce(new StripeRequestError('offline', 400, 'terminal_reader_offline', false));
+    expect(await post('collect', leg())).toMatchObject({
+      status: 409, body: { code: 'reader_offline', paymentIntentId: 'pi_route1' },
+    });
+
+    const clientFor = service.clientFor;
+    service.clientFor = () => { throw new StripeConfigurationError('Stripe secret key must start with sk_ or rk_'); };
+    try {
+      expect(await post('collect', { ...leg(), paymentIntentId: 'pi_route1' })).toMatchObject({
+        status: 409, body: { code: 'store_configuration', paymentIntentId: 'pi_route1' },
+      });
+    } finally { service.clientFor = clientFor; }
+
     mockIntent();
     fake.retrieveReader.mockRejectedValueOnce(new StripeRequestError('busy', 400, 'terminal_reader_busy', false));
     expect(await ask('status')).toMatchObject({
       status: 409, body: { code: 'reader_busy', paymentIntentId: 'pi_route1' },
     });
+  });
+
+  it('answers stripe_refused without an id only when the create itself is refused', async () => {
+    fake.createPaymentIntent.mockRejectedValueOnce(new StripeRequestError('invalid', 400, 'parameter_invalid', false));
+    const { status, body } = await post('collect', leg());
+    expect(status).toBe(502);
+    expect(body.code).toBe('stripe_refused');
+    expect(body).not.toHaveProperty('paymentIntentId');
+    expect(fake.retrievePaymentIntent).not.toHaveBeenCalled();
+    expect(fake.retrieveReader).not.toHaveBeenCalled();
+    expect(fake.processPaymentIntent).not.toHaveBeenCalled();
   });
 
   it("answers uncertain when Stripe's answer is lost, and the retry converges", async () => {
@@ -610,7 +650,7 @@ describe('the till’s Stripe Terminal routes', () => {
       [new StripeRequestError('lost', undefined, undefined, true), 'requires_payment_method',
         { status: 503, body: { code: 'stripe_uncertain', retryable: true, paymentIntentId: 'pi_route1' } }],
       [new StripeRequestError('invalid', 400, 'parameter_invalid', false), 'requires_payment_method',
-        { status: 502, body: { code: 'stripe_refused', stripeCode: 'parameter_invalid' } }],
+        { status: 502, body: { code: 'stripe_refused', stripeCode: 'parameter_invalid', paymentIntentId: 'pi_route1' } }],
     ] as const) {
       fake.cancelPaymentIntent.mockRejectedValueOnce(error);
       fake.retrievePaymentIntent.mockResolvedValueOnce(intent).mockResolvedValueOnce({ ...intent, status: reread });
