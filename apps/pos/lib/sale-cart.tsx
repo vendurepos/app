@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import {
   Button, CartColumnHeads, CartLine, CartPanel, ChargeForm, DiscountChips, DiscountForm, HStack, LinePopover, PickStepper, PriceForm, Text, VStack,
-  useShortcut, type TenderPicker,
+  saleErrorText, useShortcut, useT, type TenderPicker,
 } from '@tallyui/components';
 import { capturedMinor, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, TAX_EXEMPT_REASON_NOT_EXEMPT,
   TAX_EXEMPT_REASON_UNAVAILABLE, useCurrencyFormatter, type useSale } from '@tallyui/pos';
@@ -67,6 +67,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
   picker?: TenderPicker;
 }) {
   const t = useAppT();
+  const tc = useT();
   const format = useCurrencyFormatter();
   const { order } = sale;
   const printBill = useSaleBillPrint(sale.order, store);
@@ -224,10 +225,10 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
       footer={
         <VStack space="none" className="gap-1.5 py-1">
           {discard && ('refusal' in discard
-            ? <Text testID="cart-discard-pay-back-refused" className="px-3 text-sm text-destructive">{discard.refusal}</Text>
+            ? <Text testID="cart-discard-pay-back-refused" className="px-3 text-sm text-destructive">{saleErrorText(tc, discard.refusal)}</Text>
             // This app has its own cart; the discard-and-pay-back button belongs to TallyUI's TenderPane.
             : <Text testID="cart-discard-pay-back-hint" className="px-3 text-sm text-muted-foreground">{t('vendurepos.reopen.discard_pay_back_hint')}</Text>)}
-          {removeError || sale.error || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{removeError || sale.error || payError}</Text> : null}
+          {removeError || sale.error || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{removeError || sale.error ? saleErrorText(tc, (removeError || sale.error)!) : payError}</Text> : null}
           {reasonAlert && sale.taxExemptReasonMissing ? <>
             <Text accessibilityRole="alert" testID="cart-tax-exempt-reason-alert" className="text-sm text-destructive">{t('vendurepos.cart.tax_exempt_reason_alert')}</Text>
             <Button testID="cart-tax-exempt-reason-open" variant="outline" size="sm" className="self-start" onPress={() => openDetails(true)}><Text>{t('vendurepos.cart.order_details')}</Text></Button>
