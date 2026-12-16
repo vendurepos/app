@@ -9,6 +9,7 @@ import type { RegisterEnvelope } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
 import type { CommandResult, RegisterCommandType } from '../src/vendored/commands';
 import { TallyRegisterSession, TallyRegisterSessionAlias } from '../src/entities/register.entities';
+import { attemptIdentifier } from '../src/service/attempt-identifier';
 import { MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER } from '../src/service/constants';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -133,7 +134,7 @@ describe('register approval (contract 3)', () => {
       expiresAt: expect.any(String) });
     expect(Date.parse(body.expiresAt) - Date.now()).toBeGreaterThan(14 * 60_000);
     const row = await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) });
-    expect(row).toMatchObject({ sessionId: s, variance: { cash: 600 }, approvedBy: manager.userId, targetIdentifier: manager.email, usedAt: null });
+    expect(row).toMatchObject({ sessionId: s, variance: { cash: 600 }, approvedBy: manager.userId, targetIdentifier: attemptIdentifier(manager.email), usedAt: null });
     expect(JSON.stringify(row)).not.toContain(body.approval);
   });
 
@@ -149,6 +150,15 @@ describe('register approval (contract 3)', () => {
     const headers = (h: Headers) => [...h.entries()].filter(([name]) => name !== 'date');
     expect(headers(unknown.headers)).toEqual(headers(wrong.headers));
     expect(await approvals().countBy({ sessionId: s, tokenHash: IsNull() })).toBe(2);
+  });
+
+  it('2b. a password typed as the username is not stored', async () => {
+    const { s } = await session();
+    const username = `pw-${uuid()}`;
+    expect((await approve(request(s, { username }), await cashier())).status).toBe(401);
+    const row = await approvals().findOneOrFail({ where: { targetIdentifier: attemptIdentifier(username) }, order: { createdAt: 'DESC' } });
+    expect(row.targetIdentifier).toBe(attemptIdentifier(username));
+    expect(JSON.stringify(row)).not.toContain(username);
   });
 
   it('3. the 6th failure from one cashier, and the 11th for one username from cashiers under their own limit, answer 429', async () => {
@@ -177,7 +187,7 @@ describe('register approval (contract 3)', () => {
         await runner.query(`SET TIME ZONE '${zone}'`);
         for (let attempt = 0; attempt < MAX_APPROVAL_FAILURES_PER_IDENTIFIER; attempt++) {
           await runner.query(`INSERT INTO tally_register_approval (id, "channelId", "requestedBy", "targetIdentifier", "approvedBy", "createdAt")
-            VALUES ($1, $2, $3, $4, NULL, ${createdAt})`, [uuid(), decode(channelId), uuid(), email.trim().toLowerCase()]);
+            VALUES ($1, $2, $3, $4, NULL, ${createdAt})`, [uuid(), decode(channelId), uuid(), attemptIdentifier(email)]);
         }
       } finally {
         await runner.query('RESET TIME ZONE');

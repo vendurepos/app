@@ -4,6 +4,7 @@ import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POS_TILL_PERMISSIONS } from '../src/config/pos-till-role';
 import { TallyCashierCheck } from '../src/entities/cashier-check.entity';
+import { attemptIdentifier } from '../src/service/attempt-identifier';
 import { verifyCashierCheck } from '../src/service/cashier-attribution';
 import type { CommandResult, OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
@@ -200,7 +201,7 @@ describe('order.create cashier attribution', () => {
 
   it('treats a failed password check as unknown', async () => {
     expect((await check({ username: cashier.username, password: 'wrong-password' })).status).toBe(401);
-    const row = await checks().findOneOrFail({ where: { targetIdentifier: cashier.username }, order: { createdAt: 'DESC' } });
+    const row = await checks().findOneOrFail({ where: { targetIdentifier: attemptIdentifier(cashier.username) }, order: { createdAt: 'DESC' } });
     expect(row.verifiedAt).toBeNull();
     await expectRefused(row.id, 'unknown');
   });

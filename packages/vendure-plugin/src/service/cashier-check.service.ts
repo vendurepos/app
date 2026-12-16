@@ -4,6 +4,7 @@ import { Administrator, API_KEY_AUTH_STRATEGY_NAME, type AuthenticationStrategy,
   RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { tallyPosSell } from '../config/permissions';
 import { TallyCashierCheck } from '../entities/cashier-check.entity';
+import { attemptIdentifier } from './attempt-identifier';
 import { channelPermissions } from './channel-permissions';
 import { CASHIER_CHECK_FAILURE_WINDOW_MS, MAX_CASHIER_CHECK_FAILURES_PER_ACTOR, MAX_CASHIER_CHECK_FAILURES_PER_IDENTIFIER, REGISTER_LOCK_NAMESPACE } from './constants';
 
@@ -36,7 +37,7 @@ export class CashierCheckService {
     }
 
     const requestedBy = String(ctx.activeUserId);
-    const targetIdentifier = body.username.trim().toLowerCase();
+    const targetIdentifier = attemptIdentifier(body.username);
     const admitted = await this.connection.withTransaction(ctx, async tx => {
       const repo = this.connection.getRepository(tx, TallyCashierCheck);
       for (const key of [`cashier-actor:${requestedBy}`, `cashier-identifier:${targetIdentifier}`]) {
