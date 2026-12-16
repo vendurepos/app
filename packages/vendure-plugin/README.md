@@ -439,6 +439,15 @@ At server startup, each finer-precision channel with legacy sessions gets one er
 `POST /tally/v1/terminal/collect` `amountMinor` is always hundredths (Stripe minor = ISO minor = Vendure raw): the plugin refuses card collection on any store whose precision is not 2 or whose currency is not two-decimal, so the till sends it unconverted.
 Vendure also assigns every order to the default channel, so on a default channel the line's POS-order count includes every channel's POS orders.
 
+### Known difference: tax-inclusive prices on an exact half-cent net
+
+On a tax-inclusive channel using `per_line_items`, a line's exact net can fall halfway between two minor units. At 12 %, a gross of 14 gives an exact net of 14 / 1.12 = 12.5.
+Vendure's `netPriceOf` uses floating-point division and gets 12.499999999999998, which rounds to net 12 and leaves tax 2. The till rounds the exact half up to net 13, leaving tax 1.
+
+For each such line at quantity 1, Vendure shows one minor unit more tax and one less net than the till. The total is the same, so the plugin adds no rounding bridge. Of the gross prices from 1 to 5000, 136 differ at 12 %; none differ at 7, 10, 19, 20 or 25 %.
+
+The receipt keeps the till's net and tax; the dashboard shows Vendure's. One such line gives only `figures_mismatch`. Two or more at the same rate usually also give `tax_rate_mismatch`. Either way, the order is applied and the sale appears under "Needs attention" on the till. Whether to change this is undecided (vendurepos/app#533).
+
 ### Store epoch: GET /tally/v1/info storeEpoch
 
 `storeEpoch` is a UUID shared by all tills for this store. Vendure keeps it under the settings store key `tallyPos.storeEpoch`.
