@@ -133,8 +133,21 @@ it.each([[502, { code: 'ECONNRESET', message: 'upstream reset' }], [504, { code:
 
 it.each([401, 403] as const)('c6: maps %i with a foreign code to unauthorized', async (status) => {
   const { client, fetch } = setup();
+  fetch.mockResolvedValueOnce(response(status, { statusCode: status, message: 'FORBIDDEN: You are not currently authorized to perform this action',
+    timestamp: '2026-12-16T00:00:00.000Z', path: '/tally/v1/terminal/collect' }));
+  expect(await client.collect(request)).toStrictEqual({ ok: false, code: 'unauthorized' });
+});
+
+it.each([401, 403] as const)('c6: maps %i with a code the plugin never sends to unauthorized', async (status) => {
+  const { client, fetch } = setup();
   fetch.mockResolvedValueOnce(response(status, { code: 'FORBIDDEN', message: 'Forbidden' }));
   expect(await client.collect(request)).toStrictEqual({ ok: false, code: 'unauthorized' });
+});
+
+it.each([401, 403] as const)('c6: a plugin refusal code on %i stays that refusal, not unauthorized', async (status) => {
+  const { client, fetch } = setup();
+  fetch.mockResolvedValueOnce(response(status, { code: 'payment_recorded', message: 'Recorded', paymentIntentId: 'pi_1' }));
+  expect(await client.collect(request)).toStrictEqual({ ok: false, code: 'payment_recorded', message: 'Recorded', paymentIntentId: 'pi_1' });
 });
 
 it.each(['invalid_payload', 'unknown_payment', 'unknown_reader', 'store_configuration', 'stripe_uncertain',
