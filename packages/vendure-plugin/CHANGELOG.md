@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- A Failed refund whose `tallyFailedObservedAt` is empty or not a string is no longer marked-failed, matching TallyUI’s connector (#1024). Previously its lines stayed refunded and a sales report including it could fail on the timestamp cast. No migration.
+
 ## 0.12.0 (2026-12-16)
 
 **Rounding refunded once per order, and safer Stripe Terminal holds.**

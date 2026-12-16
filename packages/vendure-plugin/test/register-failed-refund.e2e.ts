@@ -85,7 +85,7 @@ describe('GET /tally/v1/registers/:id lists marked-failed refunds (ADR 0010 d3)'
   async function fail(refundId: string, observedAt?: string) {
     const repo = server.app.get(TransactionalConnection).rawConnection.getRepository(Refund);
     const original = await repo.findOneByOrFail({ id: environment.decode(refundId) });
-    const metadata = { ...original.metadata, ...(observedAt ? { tallyFailedObservedAt: observedAt } : {}) };
+    const metadata = { ...original.metadata, ...(observedAt !== undefined ? { tallyFailedObservedAt: observedAt } : {}) };
     await repo.createQueryBuilder().update().set({ state: 'Failed', metadata: () => ':metadata' })
       .whereInIds(original.id).setParameter('metadata', JSON.stringify(metadata)).execute();
   }
@@ -131,6 +131,14 @@ describe('GET /tally/v1/registers/:id lists marked-failed refunds (ADR 0010 d3)'
       await fail(refundId, observedAt);
       expect((await get(session)).session.failedRefunds).toEqual(rows);
       expect((await get(other)).session.failedRefunds).toEqual([{ refundId, method: 'external', amountMinor: 600, observedAt, orderCode }]);
+    });
+    it('g2b: excludes a failure with an empty marker', async () => {
+      const { refundId } = await sellAndRefund(session, 400);
+      const before = (await get(session)).session.expected;
+      await fail(refundId, '');
+      const after = (await get(session)).session;
+      expect(after.expected.external).toBe(before.external + 400);
+      expect(after.failedRefunds).toEqual(rows);
     });
     it('g3: shows blind callers the same failures but no expected figures', async () => {
       const read = (await get(session, blind)).session;
