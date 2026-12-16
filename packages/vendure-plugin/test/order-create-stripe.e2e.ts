@@ -284,13 +284,24 @@ describe('order.create on Stripe Terminal tenders', () => {
     const leg = card();
     const command = sale(leg);
     const intent = intents.get(leg.reference)!;
-    fake.retrievePaymentIntent.mockResolvedValueOnce({ ...intent });
+    fake.retrievePaymentIntent.mockResolvedValueOnce({ ...intent }).mockResolvedValueOnce({ ...intent });
     intent.status = 'canceled';
     await transient(command);
     const result = await post(command);
     expect(result).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified' } });
     expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
     expect(await post(command)).toEqual(result);
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("(t1019) refuses and stores a PaymentIntent cancelled between the precheck's read and its lock", async () => {
+    const leg = card();
+    const command = sale(leg);
+    const intent = intents.get(leg.reference)!;
+    fake.retrievePaymentIntent.mockResolvedValueOnce({ ...intent });
+    intent.status = 'canceled';
+    expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified' } });
+    expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
     expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
   });
 
@@ -314,6 +325,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     const leg = card();
     const command = sale(leg);
     const intent = intents.get(leg.reference)!;
+    fake.retrievePaymentIntent.mockResolvedValueOnce({ ...intent });
     fake.retrievePaymentIntent.mockResolvedValueOnce({ ...intent });
     fake.retrievePaymentIntent.mockRejectedValueOnce(new StripeRequestError('Invalid API Key provided', 401, 'invalid_key', false, undefined, 'req_c14b'));
     const warn = vi.spyOn(Logger, 'warn');
