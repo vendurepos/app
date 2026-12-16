@@ -532,9 +532,9 @@ export class DemoStore {
     const summary = this.orderSummaries()[Number(id) - 1];
     const info = this.info();
     const listedCodes: string[] = 'paymentMethods' in info ? info.paymentMethods.map(listed => listed.code) : [];
-    const surcharges = (payload.fees ?? []).map(fee => {
+    const surcharges = (payload.fees ?? []).map((fee, index) => {
       const gross = payload.pricesIncludeTax ? fee.amountMinor : fee.amountMinor + fee.taxMinor;
-      return { description: fee.name, sku: '', price: gross - fee.taxMinor, priceWithTax: gross };
+      return { id: `${id}-fee-${index}`, description: fee.name, sku: '', price: gross - fee.taxMinor, priceWithTax: gross };
     });
     const shippingLines = (payload.shipping ?? []).map(entry => {
       const gross = payload.pricesIncludeTax ? entry.amountMinor : entry.amountMinor + entry.taxMinor;
