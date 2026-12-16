@@ -1,6 +1,10 @@
-import { Column, CreateDateColumn, Entity, PrimaryColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryColumn } from 'typeorm';
 
 @Entity('tally_cashier_check')
+// #974: the rate-limit window and the prune read failures only.
+@Index('IDX_tally_cashier_check_actor_failures', ['requestedBy', 'createdAt'], { where: `"verifiedAt" IS NULL` })
+@Index('IDX_tally_cashier_check_identifier_failures', ['targetIdentifier', 'createdAt'], { where: `"verifiedAt" IS NULL` })
+@Index('IDX_tally_cashier_check_failures_created', ['createdAt'], { where: `"verifiedAt" IS NULL` })
 export class TallyCashierCheck {
   @PrimaryColumn('varchar')
   id: string;

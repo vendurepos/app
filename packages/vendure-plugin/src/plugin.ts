@@ -21,6 +21,7 @@ import { TallyStockEditController } from './api/stock-edit.controller';
 import { TallyTerminalController } from './api/terminal.controller';
 import { orderCustomFields, orderLineCustomFields, registerOrderIndexes } from './config/custom-fields';
 import { tallyReconcilePendingRefundsTask } from './config/pending-refund-task';
+import { tallyPruneAttemptsTask } from './config/attempt-prune-task';
 import { tallyPosSell, tallyPosApproveVariance, tallyPosPairDisplay, tallyPosRefund, tallyPosResetDisplayDevice, tallyPosTaxExempt } from './config/permissions';
 import {
   TallyPriceStrategy, TallyStockLocationStrategy, tallyPaymentChecker, tallyPaymentHandler,
@@ -154,7 +155,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
     };
     config.customFields.Order = withMissing(config.customFields.Order, orderCustomFields, byName);
     config.customFields.OrderLine = withMissing(config.customFields.OrderLine, orderLineCustomFields, byName);
-    config.schedulerOptions.tasks = withMissing(config.schedulerOptions.tasks ?? [], [tallyReconcilePendingRefundsTask], (a, b) => a.id === b.id);
+    config.schedulerOptions.tasks = withMissing(config.schedulerOptions.tasks ?? [], [tallyReconcilePendingRefundsTask, tallyPruneAttemptsTask], (a, b) => a.id === b.id);
     config.authOptions.customPermissions = withMissing(config.authOptions.customPermissions, [tallyPosSell, tallyPosApproveVariance, tallyPosRefund, tallyPosPairDisplay, tallyPosResetDisplayDevice, tallyPosTaxExempt], (a, b) => a.Permission === b.Permission);
     registerOrderIndexes();
     const { orderOptions } = config;
