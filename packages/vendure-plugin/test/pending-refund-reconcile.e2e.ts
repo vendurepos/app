@@ -1707,6 +1707,36 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(await stored(pendingId)).toMatchObject({ state: 'Pending', metadata: { tallyUnmatchedAt, tallyCheckedAt: NOW.toISOString() } });
   });
 
+  it('(z2) the handler refuses the refund when a first-time unmatched note is followed by a sibling that fails', async () => {
+    const createdAt = new Date(NOW.getTime() - 2 * 3_600_000);
+    const { ids, pi, orderId, paymentId } = await cardPayment([
+      { transactionId: '', total: 500, createdAt, metadata: { tallyRefundKey: 'k-z2a', stripeRefundStatus: 'uncertain' } },
+      { transactionId: '', total: 500, createdAt, metadata: { tallyRefundKey: 'k-z2b', stripeRefundStatus: 'uncertain' } },
+    ]);
+    answerKey(pi, 're_z2a', 'succeeded', 'k-z2a', 400);
+    answerKey(pi, 're_z2b', 'pending', 'k-z2b');
+    handlerFake.createRefund.mockClear();
+    const order = await server.app.get(OrderService).findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    const spy = vi.spyOn(reconciler as unknown as { overdue(refund: Refund): boolean }, 'overdue').mockImplementation(refund => {
+      if (String(refund.id) === String(ids[1])) throw new Error('boom');
+      return false;
+    });
+    try {
+      await expect(connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'z2' }, 300, order!, payment, method.handler.args, method)))
+        .rejects.toThrow(/^convergence_incomplete: .*boom.*; payment .* was not refunded, retry the refund$/);
+      expect(handlerFake.createRefund).not.toHaveBeenCalled();
+      const first = await stored(ids[0]);
+      expect(first.state).toBe('Pending');
+      expect(first.metadata).not.toHaveProperty('tallyUnmatchedAt');
+      const second = await stored(ids[1]);
+      expect(second.state).toBe('Pending');
+      expect(second.metadata).not.toHaveProperty('stripeRefundId');
+      expect(await notes(orderId)).toEqual([]);
+    } finally { spy.mockRestore(); }
+  });
+
   it('(w3) does not adopt an already recorded refund onto a never-reached row', async () => {
     const { ids: [, failedId], pi, orderId, paymentId } = await cardPayment([
       { transactionId: 're_w3', state: 'Settled', metadata: { stripeRefundId: 're_w3' } }, neverReached('k-w3'),
