@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Payment, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { In } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import { STRIPE_INTENT_LOCK_NAMESPACE } from '../src/service/constants';
 import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
 import { StripeRequestError, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
 import type { CommandResult } from '../src/vendored/commands';
@@ -317,5 +319,47 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toMatchObject([{ state: 'Settled', transactionId: stripe[0].id }]);
     expect(fake.createRefund).toHaveBeenCalledTimes(1);
     expect(stripe).toHaveLength(1);
+  });
+
+  it('(s16) a split of two Stripe legs locks their PaymentIntents in sorted order (#1046)', async () => {
+    const sale = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]);
+    sale.payload.payments = [
+      { clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: 500 },
+      { clientPaymentId: randomUUID(), method: 'external', reference: 'card-2', amountMinor: sale.payload.totalMinor - 500 },
+    ];
+    const result = await post(sale);
+    expect(result).toMatchObject({ status: 'applied' });
+    const order = await readOrder(result.serverRefs!.orderId);
+    const rows = await payments().find({ where: { id: In(order.payments.map(row => decode(row.id))) }, order: { id: 'ASC' } });
+    const [lo, hi] = [randomUUID(), randomUUID()].map(id => 'pi_' + id.replaceAll('-', '')).sort((left, right) => left < right ? -1 : 1);
+    for (const [index, pi] of [hi, lo].entries()) {
+      const payment = rows[index];
+      const metadata: Payment['metadata'] = { ...payment.metadata, tender: { ...payment.metadata.tender, reference: pi },
+        stripe: { paymentIntentId: pi, brand: 'visa', last4: '4242' } };
+      await payments().update(payment.id, { method: 'stripe-terminal', transactionId: pi, metadata });
+    }
+
+    const refund = await refundFor(order);
+    const holder = connection.rawConnection.createQueryRunner();
+    let posted: Promise<unknown> | undefined;
+    await holder.startTransaction();
+    try {
+      await holder.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, lo]);
+      posted = post(refund).catch(error => ({ error }));
+      let waiting = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const [{ n }] = await holder.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted");
+        if (n >= 1) { waiting = true; break; }
+        await delay(50);
+      }
+      expect(waiting).toBe(true);
+      await holder.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, hi]);
+    } finally {
+      await holder.rollbackTransaction();
+      await holder.release();
+      await posted;
+    }
+    expect(await posted).toMatchObject({ status: 'applied', refund: { refunds: [{ state: 'Settled' }, { state: 'Settled' }] } });
+    expect(fake.createRefund.mock.calls.map(([pi]) => pi)).toEqual([hi, lo]);
   });
 });
