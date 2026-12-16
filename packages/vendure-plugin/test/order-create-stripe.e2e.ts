@@ -37,7 +37,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     retrievePaymentIntent: vi.fn(async (id: string) => intents.get(id)!),
     capturePaymentIntent: vi.fn(async (id: string, amount: number, _key: string) =>
       Object.assign(intents.get(id)!, { status: 'succeeded', amount_received: amount, amount_capturable: 0 })),
-    cancelPaymentIntent: vi.fn(async (id: string) => Object.assign(intents.get(id)!, { status: 'canceled', amount_capturable: 0 })),
+    cancelPaymentIntent: vi.fn(async (id: string, _key: string) => Object.assign(intents.get(id)!, { status: 'canceled', amount_capturable: 0 })),
     listRefunds: vi.fn<StripeTerminalClient['listRefunds']>(), createRefund: vi.fn<StripeTerminalClient['createRefund']>(),
   };
   const clientFor = vi.fn(() => fake as unknown as StripeTerminalClient);
@@ -469,7 +469,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect(intents.get(leg.reference)?.status).toBe('requires_capture');
     expect(await route('cancel', body)).toMatchObject({ status: 200, body: { state: 'cancelled', paymentIntentId: leg.reference } });
     expect(fake.cancelPaymentIntent.mock.calls).toEqual([
-      [leg.reference, `tally-release-${leg.reference}`],
+      [leg.reference, expect.stringMatching(new RegExp(`^tally-release-${leg.reference}-[0-9a-f-]{36}$`))],
       [leg.reference, expect.stringMatching(/^tally-cancel-/)],
     ]);
   });
@@ -1285,10 +1285,65 @@ describe('order.create on Stripe Terminal tenders', () => {
       await reject();
       expect(intents.get(pi)?.status).toBe('canceled');
       expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
-      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, `tally-cancel-${pi}-${id}`);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, expect.stringMatching(new RegExp(`^tally-cancel-${pi}-${id}-[0-9a-f-]{36}$`)));
       expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Cancelled' }] });
       expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
+  });
+
+  it('(e1r) rejects on retry after Stripe saved the first cancel failure', async () => {
+    const leg = card(), pi = leg.reference;
+    const real = fake.cancelPaymentIntent.getMockImplementation()!;
+    try {
+      makeCaptureUncertain();
+      const { result, command, reject } = await adminSale(leg);
+      const id = await errorLeg(leg, 'release_failed');
+      const failed = new Set<string>();
+      fake.cancelPaymentIntent.mockImplementation(async (intentId, key) => {
+        if (!failed.size || failed.has(key)) {
+          failed.add(key);
+          throw new StripeRequestError('declined', 400, 'payment_intent_unexpected_state', false);
+        }
+        return real(intentId, key);
+      });
+      await expect(reject()).rejects.toThrow('was not released');
+      await reject();
+      const keys = fake.cancelPaymentIntent.mock.calls.map(([, key]) => key);
+      const matcher = expect.stringMatching(new RegExp(`^tally-cancel-${pi}-${id}-[0-9a-f-]{36}$`));
+      expect(keys).toEqual([matcher, matcher]);
+      expect(keys[1]).not.toBe(keys[0]);
+      expect(intents.get(pi)?.status).toBe('canceled');
+      expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Cancelled' }] });
+      expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockImplementation(real); }
+  });
+
+  it('(e1s) releases on a second settle after Stripe saved the first release failure', async () => {
+    const leg = await tillLeg(1000), pi = leg.reference;
+    const real = fake.cancelPaymentIntent.getMockImplementation()!;
+    try {
+      fake.capturePaymentIntent.mockRejectedValue(new StripeRequestError('declined', 402, 'card_declined', false));
+      const failed = new Set<string>();
+      fake.cancelPaymentIntent.mockImplementation(async (intentId, key) => {
+        if (!failed.size || failed.has(key)) {
+          failed.add(key);
+          throw new StripeRequestError('declined', 400, 'payment_intent_unexpected_state', false);
+        }
+        return real(intentId, key);
+      });
+      const result = await post(sale(leg));
+      expect(result).toMatchObject({ status: 'applied', warnings: [{ code: 'payment_capture_failed', holdReleased: false }] });
+      expect(intents.get(pi)?.status).toBe('requires_capture');
+      const order = await orderOf(result);
+      await adminClient.query(parse('mutation Settle($id: ID!) { settlePayment(id: $id) { __typename } }'),
+        { id: environment.encode(order.payments[0].id) });
+      const keys = fake.cancelPaymentIntent.mock.calls.map(([, key]) => key);
+      expect(keys).toHaveLength(2);
+      expect(keys[1]).not.toBe(keys[0]);
+      const matcher = expect.stringMatching(new RegExp(`^tally-release-${pi}-[0-9a-f-]{36}$`));
+      expect(keys).toEqual([matcher, matcher]);
+      expect(intents.get(pi)?.status).toBe('canceled');
+    } finally { fake.capturePaymentIntent.mockReset(); fake.cancelPaymentIntent.mockImplementation(real); }
   });
 
   it('(e2) refuses rejection when the Error payment still has a live hold', async () => {
@@ -1494,7 +1549,7 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(intents.get(leg.reference)?.status).toBe('requires_capture');
       await reject();
       expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
-      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(leg.reference, `tally-cancel-${leg.reference}-${id}`);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(leg.reference, expect.stringMatching(new RegExp(`^tally-cancel-${leg.reference}-${id}-[0-9a-f-]{36}$`)));
       expect(intents.get(leg.reference)?.status).toBe('canceled');
       expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Cancelled' }] });
       expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
@@ -1536,7 +1591,7 @@ describe('order.create on Stripe Terminal tenders', () => {
       Object.assign(intents.get(pi)!, { status: 'canceled', amount_capturable: 0 });
       await reject();
       expect(fake.cancelPaymentIntent).toHaveBeenCalledTimes(1);
-      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, `tally-cancel-${pi}-${id}`);
+      expect(fake.cancelPaymentIntent).toHaveBeenCalledWith(pi, expect.stringMatching(new RegExp(`^tally-cancel-${pi}-${id}-[0-9a-f-]{36}$`)));
       expect(await orderOf(result)).toMatchObject({ state: 'Cancelled', payments: [{ state: 'Cancelled' }] });
       expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }

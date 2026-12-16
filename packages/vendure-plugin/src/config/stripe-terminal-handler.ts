@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ConfigService, LanguageCode, Logger, Payment, PaymentMethodHandler, Refund, TransactionalConnection } from '@vendure/core';
 import type { ID, Order, PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
 import { In, Not } from 'typeorm';
@@ -144,7 +145,8 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         let stripeHold: 'released' | 'release_failed' | undefined;
         if (pi.status === 'requires_capture') {
           try {
-            const release = await client.cancelPaymentIntent(id, `tally-release-${id}`);
+            // #702: a fresh key per attempt; Stripe replays a saved failure for 24 h, and a second cancel is harmless.
+            const release = await client.cancelPaymentIntent(id, `tally-release-${id}-${randomUUID()}`);
             stripeHold = release.status === 'canceled' ? 'released' : 'release_failed';
           } catch { stripeHold = 'release_failed'; }
           if (stripeHold === 'release_failed') message += `; the card hold was not released, cancel PaymentIntent ${id} in Stripe`;
@@ -180,7 +182,8 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       const hit = await paymentIntentHeldElsewhere(ctx, id, order.id);
       if (hit) return refused(`PaymentIntent ${id} is held by order ${hit.orderCode} (payment ${hit.paymentId}); it was not cancelled`, 'cancel_held_elsewhere: ');
       try {
-        pi = await client.cancelPaymentIntent(id, `tally-cancel-${id}-${payment.id}`);
+        // #702: a fresh key per attempt; Stripe replays a saved failure for 24 h, and a second cancel is harmless.
+        pi = await client.cancelPaymentIntent(id, `tally-cancel-${id}-${payment.id}-${randomUUID()}`);
       } catch (error) {
         if (!(error instanceof StripeRequestError)) throw error;
         refusal = error.message;

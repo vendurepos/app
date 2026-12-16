@@ -1,3 +1,4 @@
+import { vendureRegisterReadToIso, type VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { recordRegisterFact, type Actor, type CashMovement } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { printLines } from './print-lines';
@@ -6,7 +7,7 @@ import { xReportLines } from './x-report';
 
 // The X print waits at most this long for the store, then prints without the list.
 export const FAILED_REFUNDS_READ_TIMEOUT_MS = 3000;
-export type FailedRefund = { refundId: string; method: string; amountMinor: number; observedAt: string };
+export type FailedRefund = { refundId: string; method: string; amountMinor: number; observedAt: string; orderCode?: string };
 
 /** One movement of the plugin's live session (packages/vendure-plugin/src/api/registers.controller.ts). */
 export type MovementRead = {
@@ -23,8 +24,9 @@ export type RemoteXReport = { lines: string[]; sessionId: string } | { notice: s
  * If the ids differ (e.g. a resume, ADR-078), the live session must be open on this device and must not be one
  * this till holds locally (its previous session while that closure waits to be sent).
  */
-export async function failedRefundsAtPrint(session: Session, registerId: string, sessionId: string, deviceId: string,
+export async function failedRefundsAtPrint(session: Session, registerId: string, sessionId: string, deviceId: string, units: VendureMoneyUnits | null,
   heldLocally: (id: string) => Promise<boolean>): Promise<FailedRefund[] | 'unchecked'> {
+  if (!units) return 'unchecked';
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FAILED_REFUNDS_READ_TIMEOUT_MS);
   try {
@@ -32,7 +34,7 @@ export async function failedRefundsAtPrint(session: Session, registerId: string,
       headers: sessionContext(session).headers, signal: controller.signal,
     });
     if (!response.ok) return 'unchecked';
-    const { session: live }: { session: LiveSessionRead | null } = await response.json();
+    const { session: live }: { session: LiveSessionRead | null } = vendureRegisterReadToIso(await response.json(), units);
     if (!live) return 'unchecked';
     if (live.id !== sessionId && (typeof live.deviceId !== 'string' || live.deviceId !== deviceId ||
       live.status !== 'open' || await heldLocally(live.id))) return 'unchecked';
@@ -68,17 +70,21 @@ export function xReportOffered(registerId: string, { ownRegisterId, status, prin
 }
 
 /** Reads the register's live session again and builds its X report, or the notice to show instead. */
-export async function remoteXReport(session: Session, registerId: string, { store, currency, timezone, locale, blind, printedAt, t }: {
-  store: string; currency: string; timezone: string; locale: string; blind: boolean; printedAt: string; t: AppT;
+export async function remoteXReport(session: Session, registerId: string, { store, currency, timezone, locale, blind, printedAt, t, units }: {
+  store: string; currency: string; timezone: string; locale: string; blind: boolean; printedAt: string; t: AppT; units: VendureMoneyUnits | null;
 }): Promise<RemoteXReport> {
   const unreachable = { notice: t('vendurepos.x_report_notice.store_unreachable'), retry: true, refresh: false }, closed = { notice: t('vendurepos.x_report_notice.register_closed'), retry: false, refresh: true };
+  if (!units) return unreachable;
   const response = await fetch(`${session.url}/tally/v1/registers/${encodeURIComponent(registerId)}?take=1`, { headers: sessionContext(session).headers })
     .catch(() => null);
   if (!response) return unreachable;
   if (response.status === 401 || response.status === 403) return { notice: t('vendurepos.catalogue_notice.session_ended'), retry: false, refresh: false };
   if (response.status === 404) return closed;
   if (!response.ok) return unreachable;
-  const { session: live }: { session: LiveSessionRead | null } = await response.json();
+  const body: { session: LiveSessionRead | null } = await response.json();
+  let live: LiveSessionRead | null;
+  try { live = vendureRegisterReadToIso(body, units).session; }
+  catch { return unreachable; }
   if (!live) return closed;
   if (live.status !== 'open' || !Array.isArray(live.movements)) return { notice: null, retry: false, refresh: true };
   const lines = xReportLines({

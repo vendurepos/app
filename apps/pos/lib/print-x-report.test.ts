@@ -27,7 +27,7 @@ const storeSession: Session = {
   stock: { trackInventory: true, outOfStockThreshold: 0 },
 };
 const held = new Set<string>();
-const context = { store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', locale: 'en', actor, deviceId: 'till-device-1', t: englishT,
+const context = { units: { precision: 2, currency: 'EUR', capabilities: undefined }, store: storeSession.url, storeSession, currency: 'EUR', timezone: 'UTC', locale: 'en', actor, deviceId: 'till-device-1', t: englishT,
   sessions: { findOne: (id: string) => ({ exec: async () => (held.has(id) ? { id } : null) }) } as unknown as RegisterSessionCollection };
 const fetchMock = vi.fn<typeof fetch>();
 const printedLines = () => vi.mocked(printLines).mock.lastCall![1];
@@ -100,12 +100,12 @@ it('prints and records nothing without an open session', async () => {
 });
 
 it.each([false, true])('prints a matching failed refund and records dispatch (blind: %s)', async (blind) => {
-  fetchMock.mockResolvedValueOnce(Response.json({ session: { id: session.id, failedRefunds: [failedRefund] } }));
+  fetchMock.mockResolvedValueOnce(Response.json({ session: { id: session.id, failedRefunds: [{ ...failedRefund, orderCode: 'T7Q2KD' }] } }));
   await printXReport(register({ blind }), context);
   expect(fetchMock).toHaveBeenCalledOnce();
   expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:3200/tally/v1/registers/drawer-1?take=1');
   expect(fetchMock.mock.calls[0][1]?.headers).toEqual(sessionContext(storeSession).headers);
-  expect(printedLines().at(-1)).toBe('Card refund €4.52 failed (observed Sep 30, 2026, 09:15); retry it or pay it out another way');
+  expect(printedLines().at(-1)).toBe('Card refund €4.52 for order T7Q2KD failed (observed Sep 30, 2026, 09:15); retry it or pay it out another way');
   expect(recordRegisterFact).toHaveBeenCalledWith({ kind: 'x-report-dispatched', sessionId: session.id, registerId: session.register_id, actor });
 });
 

@@ -1,3 +1,4 @@
+import type { VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { useEffect, useState } from 'react';
 import type { SalesFilters } from '@tallyui/components';
 import { comparisonRange, orderFiltersQuery, type DayRange } from '@tallyui/pos';
@@ -14,8 +15,8 @@ const isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== 
  * a 404) for the range and again for its comparison range. The route has no sync status, so the status filter is not
  * sent. `refreshKey` refetches when it changes (a sale or refund reaching the store).
  */
-export function useStoreSales({ session, filters, timezone, refreshKey }: {
-  session: Session | null; filters: SalesFilters; timezone: string; refreshKey: string;
+export function useStoreSales({ session, filters, timezone, refreshKey, units }: {
+  session: Session | null; filters: SalesFilters; timezone: string; refreshKey: string; units: VendureMoneyUnits | null;
 }): StoreSales {
   const [online, setOnline] = useState(isOnline);
   // The state with the query (null unless ok) and the session it answered, so a stale answer is never shown.
@@ -29,7 +30,7 @@ export function useStoreSales({ session, filters, timezone, refreshKey }: {
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
   }, []);
   const { range, preset, compare: mode, registerId, cashierId } = filters;
-  const key = JSON.stringify([range.from, range.to, preset, mode, registerId, cashierId, timezone]);
+  const key = JSON.stringify([range.from, range.to, preset, mode, registerId, cashierId, timezone, units?.precision, units?.currency, units?.capabilities?.moneyUnits]);
   // The stored answer's query, unless it came under another session: then it answered nothing asked now.
   const okKeyNow = (current: typeof store) => (current.session === session ? current.key : null);
   useEffect(() => {
@@ -45,7 +46,7 @@ export function useStoreSales({ session, filters, timezone, refreshKey }: {
     const fetchRange = (r: DayRange) => {
       const { after, before } = orderFiltersQuery({ dateRange: r }, timezone).dateRange ?? {};
       return fetchSalesReport(session, { from: after ?? '', to: before ?? '', timezone,
-        registerId: registerId || undefined, cashierId: cashierId || undefined }, { signal: controller.signal });
+        registerId: registerId || undefined, cashierId: cashierId || undefined }, units, { signal: controller.signal });
     };
     Promise.all([fetchRange(day), fetchRange(compare)]).then(([a, b]) => {
       if (controller.signal.aborted) return; // answered after the filters moved on
@@ -54,9 +55,9 @@ export function useStoreSales({ session, filters, timezone, refreshKey }: {
       if ((error as { name?: unknown })?.name !== 'AbortError') settle({ status: 'error' });
     });
     return () => controller.abort();
-    // filters is read only through the fields listed, so a new object with the same fields does not refetch.
+    // Filters and units are read through the listed fields; equal-field objects do not refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, online, range.from, range.to, preset, mode, registerId, cashierId, timezone, refreshKey]);
+  }, [session, online, range.from, range.to, preset, mode, registerId, cashierId, timezone, refreshKey, units?.precision, units?.currency, units?.capabilities?.moneyUnits]);
   // On the render where the filters or the session change, before the effect runs, the old figures are not shown.
   return shownStore(store.value, okKeyNow(store), key);
 }

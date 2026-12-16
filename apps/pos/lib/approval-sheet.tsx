@@ -1,3 +1,4 @@
+import type { VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, DialogContent, DialogTitle, Input, InputField, Label, Text } from '@tallyui/components';
 import type { ServerCapabilities } from '@tallyui/core';
@@ -14,8 +15,8 @@ type Sheet = { kind: 'typed' } | { kind: 'manager'; sessionId: string; variance:
   result: (signed: Signed) => unknown };
 
 /** #332: a count over the store's limit asks a manager to sign in (the store checks it); otherwise a typed name, as before. */
-export function useApprovalSheet({ session, register, capabilities }: {
-  session: Session; register: ReturnType<typeof useRegisterSession>; capabilities: ServerCapabilities | undefined;
+export function useApprovalSheet({ session, register, capabilities, units }: {
+  session: Session; units: VendureMoneyUnits | null; register: ReturnType<typeof useRegisterSession>; capabilities: ServerCapabilities | undefined;
 }): {
   approve: (input: { counted: Record<string, number> }) => Promise<Approved | null>;
   reapprove: (needed: ApprovalNeeded) => Promise<{ approvedBy: string; approval: string } | null>;
@@ -63,8 +64,8 @@ export function useApprovalSheet({ session, register, capabilities }: {
     setBusy(true);
     setError(null);
     const signIn = { sessionId: manager.sessionId, variance: manager.variance, username: username.trim(), password };
-    const result = manager.closureId !== undefined ? await requestReapproval(session, { ...signIn, closureId: manager.closureId })
-      : await requestManagerApproval(session, signIn);
+    const result = manager.closureId !== undefined ? await requestReapproval(session, { ...signIn, closureId: manager.closureId }, units)
+      : await requestManagerApproval(session, signIn, units);
     if (resolve.current !== pending) return; // cancelled, or another sheet opened, while the store answered
     if (result.ok) return answer(manager.result(result));
     setError(result.code);
