@@ -7,10 +7,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { RegisterService, TallyCommand, TallyPosPlugin, TallyRegisterApproval, TallyRegisterClosure } from '../src';
 import type { RegisterEnvelope } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
-import type { RegisterCommandType } from '../src/vendored/commands';
+import type { CommandResult, RegisterCommandType } from '../src/vendored/commands';
 import { TallyRegisterSession, TallyRegisterSessionAlias } from '../src/entities/register.entities';
 import { MAX_APPROVAL_FAILURES_PER_ACTOR } from '../src/service/constants';
 import { createPluginTestEnvironment } from './env';
+import { orderCommand } from './payloads';
 
 const NOW = Date.parse('2026-10-01T00:00:00.000Z');
 const AT = '2026-09-30T10:00:00.000Z';
@@ -444,12 +445,21 @@ describe('register approval (contract 3)', () => {
     const { s } = await session();
     const valid = request(s);
     const without = (field: string) => Object.fromEntries(Object.entries(valid).filter(([key]) => key !== field));
+    const counted = { ...without('variance'), counted: { cash: 10600 } };
+    const draftId = uuid();
     // One case per approvalBody branch, each a valid body (open session, variance, a manager's credentials) with one fault.
     const cases: Record<string, unknown> = {
       'not an object': [valid], 'unknown field': { ...valid, extra: 1 },
       'no sessionId': without('sessionId'), 'numeric sessionId': { ...valid, sessionId: 1 },
       'unknown tender': { ...valid, variance: { card: 600 } }, 'non-integer': { ...valid, variance: { cash: 1.5 } },
       'unsafe integer': { ...valid, variance: { cash: 2 ** 53 } }, 'no username': without('username'), 'no password': without('password'),
+      // #1012: the counted form.
+      'counted not an object': { ...counted, counted: 10600 }, 'counted an array': { ...counted, counted: [10600] },
+      'counted unknown tender': { ...counted, counted: { card: 10600 } }, 'counted negative': { ...counted, counted: { cash: -1 } },
+      'counted fractional': { ...counted, counted: { cash: 1.5 } }, 'counted unsafe': { ...counted, counted: { cash: 2 ** 53 } },
+      'counted with variance': { ...valid, counted: { cash: 10600 } }, 'counted with closureId': { ...counted, closureId: uuid() },
+      'counted with parkedSale': { ...without('sessionId'), variance: undefined, counted: { cash: 10600 }, takenBy: 'cashier-b',
+        parkedSale: { draftId, parkedBy: 'cashier-a', parkedAt: new Date().toISOString() } },
     };
     for (const [label, body] of Object.entries(cases)) {
       const answer = await approve(body);
@@ -458,6 +468,7 @@ describe('register approval (contract 3)', () => {
       expect.soft(JSON.stringify(answer.body), label).not.toContain('secret-password');
     }
     expect(await approvals().countBy({ sessionId: s })).toBe(0);
+    expect(await approvals().countBy({ draftId })).toBe(0);
   });
 
   it('30. a caller without the till permission is refused 403 and counts no attempt', async () => {
@@ -523,9 +534,112 @@ describe('register approval (contract 3)', () => {
     const elsewhere = decode(await channel('approval-d'));
     await connection.rawConnection.getRepository(TallyCommand).update({ id: command.id }, { channelId: String(elsewhere) });
     expect(await ask({ closureId })).toMatchObject(UNKNOWN);
-    const BOTH = { status: 400, body: { code: 'invalid_payload', message: 'Expected exactly one of variance, closureId or parkedSale' } };
+    const BOTH = { status: 400, body: { code: 'invalid_payload', message: 'Expected exactly one of variance, closureId, counted or parkedSale' } };
     expect(await ask({ closureId, variance: { cash: 600 } })).toMatchObject(BOTH);
     expect(await ask({})).toMatchObject(BOTH);
+  });
+
+  // #1012: the counted form. The store computes the variance from counted and its own live expected, by the close's formula.
+  async function countedProof(sessionId: string, auth = superAdmin()) {
+    const { status, body } = await approve({ sessionId, counted: { cash: 10600 }, username: manager.email, password: 'secret-password' }, auth);
+    expect(status).toBe(200);
+    return body.approval as string;
+  }
+  const paidIn = (s: string, movementId: string) => envelope('register.movement.record', 3,
+    { movementId, sessionId: s, type: 'paid_in', amountMinor: 20, reason: 'float', createdAt: AT });
+
+  it('34. a blind cashier gets a proof from its counted figures: no figure in the answer, the close variance stored, and the closure applies', async () => {
+    const { s, r } = await session();
+    const auth = await cashier();
+    const { status, body } = await approve({ sessionId: s, counted: { cash: 10600 }, username: manager.email, password: 'secret-password' }, auth);
+    expect(status).toBe(200);
+    expect(body).toEqual({ approval: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), approvedBy: manager.userId, approvedByName: 'Mia Manager',
+      expiresAt: expect.any(String) });
+    expect(JSON.stringify(body)).not.toMatch(/"(variance|expected|counted|tillExpected)"/);
+    expect(await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) })).toMatchObject({ sessionId: s, kind: 'variance', variance: { cash: 600 } });
+    const command = closure(s, r, 10600, { approval: body.approval });
+    expect(await post(auth, command)).toMatchObject({ status: 'applied' });
+    expect(await closureRead(r)).toMatchObject({ closureId: command.payload.closureId, approvedBy: manager.userId, approvalVerified: true });
+  });
+
+  it('35. a counted proof is refused variance_mismatch when a movement lands between the approval and the close', async () => {
+    const { s, r } = await session();
+    const proof = await countedProof(s);
+    const movementId = uuid();
+    expect(await send(paidIn(s, movementId))).toMatchObject({ status: 'applied' });
+    await invalid(closure(s, r, 10600, { approval: proof, movementIds: [movementId] }), 'variance_mismatch');
+  });
+
+  it("35b. a counted proof reads the session's live movements: a closure that leaves one out is refused variance_mismatch", async () => {
+    const { s, r } = await session();
+    expect(await send(paidIn(s, uuid()))).toMatchObject({ status: 'applied' });
+    const proof = await countedProof(s);
+    expect((await approvals().findOneByOrFail({ tokenHash: sha256(proof) })).variance).toEqual({ cash: 580 });
+    await invalid(closure(s, r, 10600, { approval: proof, movementIds: [] }), 'variance_mismatch');
+  });
+
+  it('36. a counted proof is refused session_mismatch on another session, applies on its own, then is refused used', async () => {
+    const a = await session();
+    const b = await session();
+    const proof = await countedProof(a.s);
+    await invalid(closure(b.s, b.r, 10600, { approval: proof }), 'session_mismatch');
+    expect(await send(closure(a.s, a.r, 10600, { approval: proof }))).toMatchObject({ status: 'applied', register: { closure: { approvalVerified: true } } });
+    const c = await session();
+    await invalid(closure(c.s, c.r, 10600, { approval: proof }), 'used');
+  });
+
+  it('37. the counted form: a wrong password is 401 and counts a failure; an unknown session is 404 and a closed one 409', async () => {
+    const { s, r } = await session();
+    const auth = await cashier();
+    // A manager of its own, so this failure never pushes manager's username toward the per-identifier limit (T10).
+    const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
+    const ask = (extra: Record<string, unknown> = {}) =>
+      approve({ sessionId: s, counted: { cash: 10600 }, username: own.email, password: 'secret-password', ...extra }, auth);
+    const failures = () => approvals().countBy({ sessionId: s, approvedBy: IsNull() });
+    const before = await failures();
+    expect(await ask({ password: 'not-the-password' })).toMatchObject({ status: 401, body: INVALID });
+    expect(await failures()).toBe(before + 1);
+    expect(await ask({ sessionId: uuid() })).toMatchObject({ status: 404, body: { code: 'approval_session_unknown' } });
+    expect(await send(closure(s, r, 10000))).toMatchObject({ status: 'applied' });
+    expect(await ask()).toMatchObject({ status: 409, body: { code: 'approval_session_closed' } });
+  });
+
+  it("38. a counted proof over a session with a cash sale and its cash refund: the store's figures agree and the closure applies", async () => {
+    const { s, r } = await session();
+    async function applied(command: unknown): Promise<CommandResult> {
+      const response = await fetch(`${base}/tally/v1/commands`, { method: 'POST', body: JSON.stringify({ commands: [command] }),
+        headers: { 'Content-Type': 'application/json', Authorization: superAdmin(), 'X-Tally-Protocol': '1' } });
+      expect(response.status).toBe(200);
+      const result = (await response.json()).results[0];
+      expect(result, JSON.stringify(result.error)).toMatchObject({ status: 'applied' });
+      return result;
+    }
+    const sale = orderCommand([{ variantId: environment.variantIds.mug[0], unitPriceMinor: 1000, quantity: 1, taxInclusive: true }],
+      [{ method: 'cash', amountMinor: 1000 }]);
+    Object.assign(sale.payload, { sessionId: s, registerId: r, createdAt: AT });
+    const { clientOrderId } = sale.payload;
+    const result = await applied({ ...sale, createdAt: AT, version: 10 });
+    const orderId = result.serverRefs!.orderId;
+    const { order } = await adminClient.query<{ order: { lines: Array<{ id: string; quantity: number }> } }>(
+      parse(`query Order($id: ID!) { order(id: $id) { lines { id quantity } } }`), { id: orderId });
+    const refund = await applied({ id: uuid(), type: 'order.refund', version: 1, createdAt: AT, deviceId: 'till-1', attempt: 1,
+      payload: { clientRefundId: uuid(), orderId, sessionId: s, registerId: r, createdAt: AT,
+        lines: order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity, restock: true })),
+        shippingMinor: 0, adjustmentMinor: 0, destination: 'original_method', reason: 'Returned at till', totalMinor: 1000 } });
+    expect(refund.refund?.byMethod).toEqual({ cash: 1000 });
+    const proof = await countedProof(s);
+    expect((await approvals().findOneByOrFail({ tokenHash: sha256(proof) })).variance).toEqual({ cash: 600 });
+    expect(await send(closure(s, r, 10600, { approval: proof, orderIds: [clientOrderId] }))).toMatchObject({ status: 'applied' });
+    expect(await closureRead(r)).toMatchObject({ approvalVerified: true });
+  });
+
+  it('39. a counted proof with no cash key: the store still binds cash from its own expected', async () => {
+    const { s, r } = await session();
+    const counted = { external: 0 };
+    const { status, body } = await approve({ sessionId: s, counted, username: manager.email, password: 'secret-password' }, superAdmin());
+    expect(status).toBe(200);
+    expect((await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) })).variance).toEqual({ external: 0, cash: -10000 });
+    expect(await send(closure(s, r, 0, { approval: body.approval, counted, tillExpected: { cash: 10000 } }))).toMatchObject({ status: 'applied' });
   });
 
   // #515 S5: the closure lookup casts the result of every rejected row in the channel, so one stored lone-surrogate escape
@@ -658,7 +772,7 @@ describe('register approval (contract 3)', () => {
       const sale = subject();
       const valid = takeover(sale);
       const cases: Array<[unknown, string]> = [
-        [{ ...valid, variance: { cash: 600 } }, 'Expected exactly one of variance, closureId or parkedSale'],
+        [{ ...valid, variance: { cash: 600 } }, 'Expected exactly one of variance, closureId, counted or parkedSale'],
         [{ ...valid, sessionId: uuid() }, 'sessionId: not allowed with parkedSale'],
         [request(uuid(), { takenBy: sale.takenBy }), 'takenBy: allowed only with parkedSale'],
         [{ ...valid, takenBy: sale.parkedBy }, 'takenBy: expected a cashier other than parkedBy'],

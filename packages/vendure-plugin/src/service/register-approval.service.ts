@@ -15,15 +15,17 @@ import { jsonbOf } from './sql-json';
 export const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
 /** 4.3d: a variance the till computed, or the closure the store refused, whose stored variance a blind till never sees. */
+/** #1012: or the till's counted figures, from which the store computes the variance against its own expected. */
 /** #970: a parked sale handed from `parkedBy` to `takenBy`; no session and no proof. */
 export type ApprovalBody = ({ sessionId: string; username: string; password: string; parkedSale?: never; takenBy?: never }
-  & ({ variance: Record<string, number>; closureId?: never } | { closureId: string; variance?: never }))
-  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never };
+  & ({ variance: Record<string, number>; closureId?: never; counted?: never } | { closureId: string; variance?: never; counted?: never }
+    | { counted: Record<string, number>; variance?: never; closureId?: never }))
+  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never };
 export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
 const TENDERS = ['cash', 'external'];
-const FIELDS = ['sessionId', 'variance', 'closureId', 'parkedSale', 'takenBy', 'username', 'password'];
-const ONE_OF = 'Expected exactly one of variance, closureId or parkedSale';
+const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'username', 'password'];
+const ONE_OF = 'Expected exactly one of variance, closureId, counted or parkedSale';
 const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\u0000');
 
 /** The route's body, or the 400 message; the message never quotes a value, so the password is never echoed. */
@@ -34,7 +36,7 @@ export function approvalBody(body: unknown): ApprovalBody | string {
   if (unknown !== undefined) return 'unknown field in the body';
   if (body.parkedSale !== undefined) {
     const sale = body.parkedSale;
-    if (body.variance !== undefined || body.closureId !== undefined) return ONE_OF;
+    if (body.variance !== undefined || body.closureId !== undefined || body.counted !== undefined) return ONE_OF;
     if (body.sessionId !== undefined) return 'sessionId: not allowed with parkedSale';
     if (!object(sale) || Object.keys(sale).length !== 3 || !('draftId' in sale) || !('parkedBy' in sale) || !('parkedAt' in sale)) return 'parkedSale: expected { draftId, parkedBy, parkedAt }';
     if (!text(sale.draftId, 64)) return 'parkedSale.draftId: expected a non-empty string of at most 64 characters';
@@ -46,9 +48,13 @@ export function approvalBody(body: unknown): ApprovalBody | string {
   } else {
     if (body.takenBy !== undefined) return 'takenBy: allowed only with parkedSale';
     if (!text(body.sessionId, 64)) return 'sessionId: expected a non-empty string of at most 64 characters';
-    if ((body.variance === undefined) === (body.closureId === undefined)) return ONE_OF;
+    if ([body.variance, body.closureId, body.counted].filter(value => value !== undefined).length !== 1) return ONE_OF;
     if (body.closureId !== undefined) {
       if (!text(body.closureId, 64)) return 'closureId: expected a non-empty string of at most 64 characters';
+    } else if (body.counted !== undefined) {
+      if (!object(body.counted) || Object.entries(body.counted).some(([key, value]) => !TENDERS.includes(key) || !Number.isSafeInteger(value) || (value as number) < 0)) {
+        return 'counted: expected tender keys (cash, external) with non-negative safe integer values';
+      }
     } else if (!object(body.variance) || Object.entries(body.variance).some(([key, value]) => !TENDERS.includes(key) || !Number.isSafeInteger(value))) {
       return 'variance: expected tender keys (cash, external) with safe integer values';
     }
@@ -108,6 +114,8 @@ export class RegisterApprovalService {
         if (!data?.variance) return answer(404, 'approval_request_unknown', 'The store has no refused closure to approve for this session.');
         variance = data.variance;
       }
+      // #1012: the counted form's variance is the store's, from its live expected by the close's own formula.
+      if (body.counted !== undefined) variance = await this.registers.countedApprovalVariance(tx, session, body.counted);
       await this.lock(repo, limits);
       return this.admit(repo, { channelId, kind: 'variance', sessionId: session.id, variance, requestedBy, targetIdentifier });
     });
