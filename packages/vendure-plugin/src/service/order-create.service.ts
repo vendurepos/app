@@ -8,6 +8,7 @@ import {
 import type { CurrencyCode, Payment } from '@vendure/core';
 import { In, IsNull } from 'typeorm';
 import { tallyPosTaxExempt } from '../config/permissions';
+import { lockStripePaymentIntent, stripePaymentIntentHeldElsewhere } from '../config/stripe-terminal-handler';
 import {
   TALLY_PAYMENT_METHOD_CODE, TALLY_SHIPPING_METHOD_CODE, isTallyRoute, markTallyRoute, tallyPaymentChecker, tallyPaymentHandler,
   tallyShippingChecker,
@@ -40,7 +41,7 @@ import type { MethodFallback, TenderPayment } from './payment-methods.service';
 import { StoreSetupService } from './store-setup.service';
 import { strictShapeErrors } from './strict-shape';
 import { isTallyStripePayment } from './stripe-marker';
-import { StripeTerminalClient } from './stripe-terminal-client';
+import { StripeConfigurationError, StripeTerminalClient } from './stripe-terminal-client';
 import { resolveTaxCategory } from './tax-class';
 import { taxExemptPayloadErrors, taxExemptReasonErrors } from './tax-exempt';
 import { type CashierCheckRefused, cashierCheckRefusedNote, verifyCashierCheck } from './cashier-attribution';
@@ -347,8 +348,11 @@ export class OrderCreateService {
       }
       // Either resolution takes back the top-up the failed take-back left, exactly where it was made
       // (the admin's channel may have another default location), in the resolution's transaction.
-      if (row.topUps?.length) await this.lockStock(txCtx, [...new Set(row.topUps.map(topUp => topUp.variantId))]);
-      for (const topUp of row.topUps ?? []) await this.adjustStock(txCtx, topUp.variantId, topUp.stockLocationId, -topUp.quantity);
+      const takeBackTopUps = async () => {
+        if (row.topUps?.length) await this.lockStock(txCtx, [...new Set(row.topUps.map(topUp => topUp.variantId))]);
+        for (const topUp of row.topUps ?? []) await this.adjustStock(txCtx, topUp.variantId, topUp.stockLocationId, -topUp.quantity);
+      };
+      if (resolution === 'applied') await takeBackTopUps();
       let tillCashRefundedMinor = 0;
       if (resolution === 'rejected') {
         // Rulings 4, N4 and re-ruling 1: a rejected row never keeps a live order. The top-up, the settled
@@ -376,6 +380,22 @@ export class OrderCreateService {
         const stripe = payments.some(isTallyStripePayment) ? await this.tenderMethods.stripeTerminalMethods(txCtx) : undefined;
         const blockers: string[] = [];
         const toCancel: Payment[] = [];
+        // #704: under each PaymentIntent's lock, find another order's live payment on the same PaymentIntent (a resent Error leg).
+        const guarded = payments.filter(payment => isTallyStripePayment(payment)
+          && ((payment.state === 'Error' && payment.metadata?.stripeHold !== 'released') || payment.state === 'Authorized'));
+        const intentIds = [...new Set(guarded.map(payment => payment.transactionId))].sort();
+        for (const intentId of intentIds) {
+          try { await lockStripePaymentIntent(this.connection, txCtx, intentId); }
+          catch (error) { throw error instanceof StripeConfigurationError ? refuse(error.message) : error; }
+        }
+        // #704 review: order.create locks the PaymentIntent (createPayment, step 6) before stock (the recipe's lockStock), so a rejection takes its PaymentIntent locks before any stock lock.
+        await takeBackTopUps();
+        const heldElsewhere = new Map<string, NonNullable<Awaited<ReturnType<typeof stripePaymentIntentHeldElsewhere>>>>();
+        for (const intentId of intentIds) {
+          const hit = await stripePaymentIntentHeldElsewhere(this.connection, txCtx, intentId, orderId);
+          if (hit) for (const payment of guarded) if (payment.transactionId === intentId) heldElsewhere.set(String(payment.id), hit);
+        }
+        const skipped: Payment[] = [];
         for (const payment of payments) {
           const marked = isTallyStripePayment(payment);
           if (marked && payment.state === 'Settled') {
@@ -386,6 +406,12 @@ export class OrderCreateService {
           }
           const stripeError = marked && payment.state === 'Error' && payment.metadata?.stripeHold !== 'released';
           if (!stripeError && payment.state !== (marked ? 'Authorized' : 'Settled')) continue;
+          const hit = heldElsewhere.get(String(payment.id));
+          if (hit && stripeError) { skipped.push(payment); continue; }
+          if (hit && marked && payment.state === 'Authorized') {
+            blockers.push(`payment ${payment.id}: PaymentIntent ${payment.transactionId} is also recorded on order ${hit.orderCode} (payment ${hit.paymentId}); resolve that order's payment first, then reject again`);
+            continue;
+          }
           const methods = marked ? stripe! : tally;
           const label = marked ? 'Stripe Terminal' : 'Tally POS';
           // 3.2a-2 review: Vendure cancels a Payment only under the one enabled method with its code.
@@ -416,6 +442,9 @@ export class OrderCreateService {
           const cancelledPayment = await this.payments.cancelPayment(txCtx, payment.id);
           if (isGraphQlErrorResult(cancelledPayment) || cancelledPayment.state !== 'Cancelled') {
             if (isTallyStripePayment(payment)) {
+              if (!isGraphQlErrorResult(cancelledPayment) && cancelledPayment.errorMessage?.startsWith('cancel_held_elsewhere:')) {
+                throw refuse(`payment ${payment.id}: ${cancelledPayment.errorMessage.slice('cancel_held_elsewhere: '.length)}; resolve that order's payment first, then reject again`);
+              }
               if (!isGraphQlErrorResult(cancelledPayment) && cancelledPayment.errorMessage?.startsWith('cancel_refused:')) {
                 if (payment.state === 'Error') throw refuse(`payment ${payment.id}: the card was charged on PaymentIntent ${payment.transactionId}; refund it in Stripe, then reject again`);
                 throw refuse(`payment ${payment.id} was captured by Stripe Terminal (PaymentIntent ${payment.transactionId}); settle payment ${payment.id}, refund it in full from the order, then reject again`);
@@ -427,6 +456,12 @@ export class OrderCreateService {
           }
         }
         await this.orders.addNoteToOrder(txCtx, { id: orderId, note: `Rejected by an admin: ${note}`, isPublic: false });
+        for (const payment of skipped) {
+          const hit = heldElsewhere.get(String(payment.id))!;
+          const text = `Payment ${payment.id} was not released: its PaymentIntent ${payment.transactionId} is held by order ${hit.orderCode} (payment ${hit.paymentId}).`;
+          await this.orders.addNoteToOrder(txCtx, { id: orderId, note: text, isPublic: false });
+          Logger.warn(text, loggerCtx);
+        }
         // Idempotent: an order an admin already cancelled is left as it is. Vendure refuses an empty line selection.
         const cancelled = order.state === 'Cancelled' ? order : order.lines.length
           ? await this.orders.cancelOrder(txCtx, { orderId, reason: SHOP_CANCEL_REASON, cancelShipping: true })

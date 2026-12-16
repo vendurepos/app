@@ -7,6 +7,15 @@ export const REFUND_DISCOUNT_UNLINKED_MESSAGE =
 // #469, desk ruling 2026-11-26 (direction b): the order's negative rounding is more than what is left; refused, never spread.
 export const REFUND_ROUNDING_EXCEEDS_MESSAGE =
   "This order's rounding is more than what is left to refund on it, so the rest can't be refunded at the till. Refund the rest in Vendure admin, by amount.";
+// #578, desk ruling 2026-12-16: an order's rounding goes back once.
+export const REFUND_ROUNDING_RETURNED_MESSAGE = "This order's cash rounding went back with an earlier refund.";
+
+/** #578: an earlier Refund of the order that is not Failed already returned its rounding (metadata.tallyRoundingMinor, or
+ * metadata.tallyCashRoundingMinor on a Refund made before tallyRoundingMinor existed). A marked-failed Refund never paid it out. */
+export function roundingReturned(refunds: Array<{ state: string; metadata?: Record<string, unknown> | null }>): boolean {
+  return refunds.some(({ state, metadata }) => state !== 'Failed' && [metadata?.tallyRoundingMinor, metadata?.tallyCashRoundingMinor]
+    .some(minor => typeof minor === 'number' && minor !== 0));
+}
 
 type RefundLine = { id: ID; quantity: number; proratedLinePriceWithTax: number };
 type RefundOrder<L> = {
@@ -54,19 +63,19 @@ function takesEverythingLeft<L extends RefundLine>(order: Pick<RefundOrder<L>, '
 }
 
 /** Money P2 #2: the order's TALLY_ROUNDING_SKU bridge and TALLY_CASH_ROUNDING_SKU cash rounding both go with the refund that takes
- * everything left on its lines (TallyUI ADR-094, desk ruling 1, 2026-11-26); else 0. */
+ * everything left on its lines unless already returned (TallyUI ADR-094, #578); else 0. */
 export function roundingForRefund<L extends RefundLine>(order: Pick<RefundOrder<L>, 'lines' | 'surcharges'>,
-  payloadLines: Array<{ line: L; quantity: number }>, refundedOf: (line: L) => number): number {
-  if (!takesEverythingLeft(order, payloadLines, refundedOf)) return 0;
+  payloadLines: Array<{ line: L; quantity: number }>, refundedOf: (line: L) => number, returned: boolean): number {
+  if (returned || !takesEverythingLeft(order, payloadLines, refundedOf)) return 0;
   return order.surcharges.filter(surcharge => surcharge.sku === TALLY_ROUNDING_SKU || surcharge.sku === TALLY_CASH_ROUNDING_SKU)
     .reduce((sum, surcharge) => sum + surcharge.priceWithTax, 0);
 }
 
 /** TallyUI ADR-094: the cash rounding part of roundingForRefund alone (never the TALLY_ROUNDING_SKU bridge), which the refund
- * records as metadata.tallyCashRoundingMinor for the v4 sales report; else 0. */
+ * records as metadata.tallyCashRoundingMinor for the v4 sales report; 0 if already returned. */
 export function cashRoundingForRefund<L extends RefundLine>(order: Pick<RefundOrder<L>, 'lines' | 'surcharges'>,
-  payloadLines: Array<{ line: L; quantity: number }>, refundedOf: (line: L) => number): number {
-  if (!takesEverythingLeft(order, payloadLines, refundedOf)) return 0;
+  payloadLines: Array<{ line: L; quantity: number }>, refundedOf: (line: L) => number, returned: boolean): number {
+  if (returned || !takesEverythingLeft(order, payloadLines, refundedOf)) return 0;
   return saleCashRoundingMinor(order);
 }
 
@@ -77,10 +86,11 @@ export function saleCashRoundingMinor(order: Pick<RefundOrder<RefundLine>, 'surc
 
 /** order.refund v2 (TallyUI ADR-080 amendment 4, ADR 0009 item 6): why the till's cashRoundingMinor is refused, else undefined.
  * saleMinor is saleCashRoundingMinor(order); refundMinor is what cashRoundingForRefund gives this refund. */
-export function cashRoundingRefusal(requestedMinor: number, saleMinor: number, refundMinor: number):
+export function cashRoundingRefusal(requestedMinor: number, saleMinor: number, refundMinor: number, returned = false):
   { message: string; expectedRoundingMinor: number } | undefined {
   if (requestedMinor === refundMinor) return undefined;
   if (saleMinor === 0) return { message: 'This sale took no cash rounding to hand back.', expectedRoundingMinor: 0 };
+  if (refundMinor === 0 && returned) return { message: REFUND_ROUNDING_RETURNED_MESSAGE, expectedRoundingMinor: 0 };
   if (refundMinor === 0) return {
     message: "The cash rounding goes back only on the refund that takes every line's remaining quantity.", expectedRoundingMinor: 0,
   };

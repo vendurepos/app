@@ -14,7 +14,7 @@ import type { AppT } from './app-strings';
 import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
-  refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, sendTillRefund,
+  refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, roundingReturned, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
   type TillOrder,
 } from './till-refund';
@@ -377,6 +377,39 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
     ] as const) {
       expect(refundAnswer(envelope, attempt, 'EUR', englishT)).toEqual({ correction: null, message: refundMessage(attempt, 'EUR', englishT) });
     }
+  });
+});
+
+describe('#578: the rounding goes back once per order', () => {
+  const cash = { description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
+  const bridge = { description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
+  const quantities = { L1: 2, L2: 3 };
+  const v2 = (source: TillOrder) => buildRefundEnvelope(source, { ...draft, quantities }, till, 2, ids, refundVersion({ orderCreate: 1, orderRefund: 2 }));
+
+  it.each([{ tallyRoundingMinor: -3 }, { tallyCashRoundingMinor: -2 }])('T1: an earlier settled marker %j keeps both roundings out', metadata => {
+    const earlier = { ...refundOf('L9', 1), metadata };
+    const sale = { ...order([earlier]), surcharges: [bridge, cash] };
+    expect(roundingReturned(sale)).toBe(true);
+    expect(refundTotalMinor(sale, quantities, 2)).toBe(2904);
+    const { payload } = v2(sale);
+    expect(payload.totalMinor).toBe(2904);
+    expect(payload).not.toHaveProperty('cashRoundingMinor');
+  });
+
+  it.each([
+    { state: 'Failed', metadata: { tallyRoundingMinor: -3 } },
+    ...[{}, null, { tallyRoundingMinor: 0 }, { tallyRoundingMinor: '-3' }].map(metadata => ({ state: 'Settled', metadata })),
+  ])('T2: an earlier $state refund with metadata $metadata leaves rounding available', ({ state, metadata }) => {
+    const earlier = { ...refundOf('L9', 1), state, metadata };
+    const sale = { ...order([earlier]), surcharges: [bridge, cash] };
+    expect(roundingReturned(sale)).toBe(false);
+    expect(refundTotalMinor(sale, quantities, 2)).toBe(2904 - 3);
+    expect(v2(sale).payload.cashRoundingMinor).toBe(-2);
+  });
+
+  it('T3: no refunds or no payments means rounding was not returned', () => {
+    expect(roundingReturned(order())).toBe(false);
+    expect(roundingReturned({ ...order(), payments: undefined })).toBe(false);
   });
 });
 
