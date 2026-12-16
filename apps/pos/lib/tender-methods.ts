@@ -12,6 +12,8 @@ const KINDS = ['cash', 'card', 'other'];
 // The plugin's MAX_CASH_ROUNDING_INCREMENT_MINOR; an increment of 1 rounds nothing.
 const MAX_ROUNDING_INCREMENT = 100_000;
 const ROUNDING_MODES = ['nearest', 'up', 'down'];
+// The till can't read this store's money units, so it can't convert the cash increment (#1041).
+export const UNITS_UNKNOWN_MESSAGE = "This cash method can't round until the till reads the store's money settings.";
 
 /** One of /tally/v1/info's paymentMethods entries, as the plugin lists them (payment-methods.service.ts). */
 export type ListedTenderMethod = {
@@ -46,6 +48,7 @@ const usable = (entry: unknown): entry is ListedTenderMethod => {
  * count), and a repeated code keeps its first entry. A cash entry's valid rounding becomes its `defaults.rounding`, which
  * TallyUI reads; an invalid one is ignored (logged as a count), and a rounding on any other kind is ignored.
  * With store units, the connector converts valid cash increments to ISO minor units; an increment of one rounds nothing.
+ * Null means unknown store units and makes a rounding cash method unavailable; undefined uses the raw increment for callers that know no conversion is needed.
  * A precision error marks only that method `unavailable`, with the connector's message.
  */
 export function parseTenderMethods(body: unknown, orderCreate: number, units?: VendureMoneyUnits | null): PaymentMethodDescriptor[] | undefined {
@@ -63,12 +66,16 @@ export function parseTenderMethods(body: unknown, orderCreate: number, units?: V
     }
     const rounding = entry.kind === 'cash' ? entry.rounding : undefined;
     if (validRounding(rounding)) {
-      try {
-        const { incrementMinor, mode } = units ? vendurePaymentMethodToIso({ code: entry.code, rounding }, units).rounding : rounding;
-        if (incrementMinor >= 2) descriptor.defaults.rounding = { incrementMinor, mode };
-      } catch (error) {
-        if (!(error instanceof VendureRegisterPrecisionError)) throw error;
-        descriptor.unavailable = { message: error.message };
+      if (units === null) {
+        descriptor.unavailable = { message: UNITS_UNKNOWN_MESSAGE };
+      } else {
+        try {
+          const { incrementMinor, mode } = units ? vendurePaymentMethodToIso({ code: entry.code, rounding }, units).rounding : rounding;
+          if (incrementMinor >= 2) descriptor.defaults.rounding = { incrementMinor, mode };
+        } catch (error) {
+          if (!(error instanceof VendureRegisterPrecisionError)) throw error;
+          descriptor.unavailable = { message: error.message };
+        }
       }
     } else if (rounding !== undefined) unrounded++;
     methods.push({ ...descriptor, id: entry.code, title: entry.name, kind: entry.kind });

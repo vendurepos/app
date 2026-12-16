@@ -1,7 +1,7 @@
 import { paymentMethodOf, wireMethodOf } from '@tallyui/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEMO_INFO } from './demo/store';
-import { cardReaderMethodIds, MIN_ORDER_CREATE_METHOD_ID, parseTenderMethods, tenderMethodsLogger } from './tender-methods';
+import { cardReaderMethodIds, MIN_ORDER_CREATE_METHOD_ID, parseTenderMethods, tenderMethodsLogger, UNITS_UNKNOWN_MESSAGE } from './tender-methods';
 
 let warn: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
@@ -99,11 +99,37 @@ describe('parseTenderMethods', () => {
   const card = { code: 'card', name: 'Card', kind: 'card' };
   const rounding = { incrementMinor: 5, mode: 'nearest' };
 
-  it('P1: omitted, null and unadvertised store units give the same descriptors', () => {
+  it('P1: omitted units and unadvertised EUR p2 units give the same descriptors', () => {
     const body = { paymentMethods: [{ ...cash, rounding }, card] };
     const methods = parseTenderMethods(body, 10);
-    expect(parseTenderMethods(body, 10, null)).toEqual(methods);
     expect(parseTenderMethods(body, 10, { ...eur, capabilities: {} })).toEqual(methods);
+  });
+
+  it('N1: unknown units make only the rounding cash method unavailable', () => {
+    const body = { paymentMethods: [{ ...cash, rounding: { ...rounding, incrementMinor: 500 } }, card, { ...cash, code: 'cash2' }] };
+    const methods = parseTenderMethods(body, 10, null)!;
+    expect(methods.map(({ id }) => id)).toEqual(['cash', 'card', 'cash2']);
+    expect(methods[0].unavailable).toEqual({ message: UNITS_UNKNOWN_MESSAGE });
+    expect(methods[0].defaults.rounding).toEqual(paymentMethodOf('cash').defaults.rounding);
+    expect(methods.slice(1)).toEqual(parseTenderMethods(body, 10)!.slice(1));
+    expect('unavailable' in methods[1]).toBe(false);
+    expect('unavailable' in methods[2]).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 100_001])('N2: unknown units still log and ignore invalid cash increment %i', (incrementMinor) => {
+    const [method] = parseTenderMethods({ paymentMethods: [{ ...cash, rounding: { ...rounding, incrementMinor } }] }, 10, null)!;
+    expect('unavailable' in method).toBe(false);
+    expect(method.defaults.rounding).toEqual(paymentMethodOf('cash').defaults.rounding);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Ignored 1 of the store's cash roundings that the till cannot apply");
+  });
+
+  it.each(['card', 'other'])('N3: unknown units still ignore rounding on a %s method', (kind) => {
+    const [method] = parseTenderMethods({ paymentMethods: [{ ...card, kind, rounding: { ...rounding, incrementMinor: 500 } }] }, 10, null)!;
+    expect('unavailable' in method).toBe(false);
+    expect(method.defaults.rounding).toEqual(paymentMethodOf('external').defaults.rounding);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('P2: an EUR p2 store increment is already in ISO cents', () => {
