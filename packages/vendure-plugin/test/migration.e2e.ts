@@ -29,6 +29,22 @@ describe('the TallyPos migration', () => {
         'ALTER TABLE "order" ADD "customFieldsTallycashiercheckid" character varying(64)',
       ];
       await new TallyPosApprovalCreatedAtTz1792200000000().down(runner);
+      await runner.query(`SET TIME ZONE 'Etc/GMT-14'`);
+      try {
+        await runner.query(`INSERT INTO "tally_register_approval" ("id", "channelId", "requestedBy", "targetIdentifier", "createdAt")
+          VALUES ('tz-974-row', '1', 'tz-974', 'tz-974', '2026-01-01 12:00:00')`);
+        await new TallyPosApprovalCreatedAtTz1792200000000().up(runner);
+        const converted = await runner.query(`SELECT to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS utc
+          FROM "tally_register_approval" WHERE "id" = 'tz-974-row'`);
+        expect(converted[0].utc).toBe('2025-12-31 22:00:00');
+        await new TallyPosApprovalCreatedAtTz1792200000000().down(runner);
+        const restored = await runner.query(`SELECT to_char("createdAt", 'YYYY-MM-DD HH24:MI:SS') AS wall
+          FROM "tally_register_approval" WHERE "id" = 'tz-974-row'`);
+        expect(restored[0].wall).toBe('2026-01-01 12:00:00');
+        await runner.query(`DELETE FROM "tally_register_approval" WHERE "id" = 'tz-974-row'`);
+      } finally {
+        await runner.query('RESET TIME ZONE');
+      }
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([
         'ALTER TABLE "tally_register_approval" ADD "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()',
         'ALTER TABLE "tally_register_approval" DROP COLUMN "createdAt"',
