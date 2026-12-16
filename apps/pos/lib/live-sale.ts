@@ -1,12 +1,13 @@
 import { useLayoutEffect } from 'react';
-import type { useSale } from '@tallyui/pos';
+import type { UseRegisterSessionOptions, useSale } from '@tallyui/pos';
 
 type Live = ReturnType<typeof useSale>;
 export type LiveSale = Pick<Live, 'registerView' | 'park' | 'order'>;
 export type LiveSaleRef = { current: LiveSale | null };
+export type LiveSaleView = ReturnType<NonNullable<UseRegisterSessionOptions['liveSale']>>;
 
-/** What the register counts of the sale on screen; nothing when no sale is mounted. */
-export function liveSaleView(ref: LiveSaleRef): ReturnType<LiveSale['registerView']> {
+/** What the register counts of the sale on screen, its id included (TallyUI counts a sale once); nothing when no sale is mounted. */
+export function liveSaleView(ref: LiveSaleRef): LiveSaleView {
   return ref.current?.registerView() ?? { takenLegs: [], saving: false, cashRoundings: [] };
 }
 

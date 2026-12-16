@@ -313,6 +313,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   // The sale on screen, published by Sale (lib/live-sale.ts): its taken legs and parked sales' count on the session's Z.
   const liveSale = useRef<LiveSale | null>(null);
   // The one register session hook for this store: the sale, the panel and the count share it.
+  // currency (TallyUI #2475): a parked sale in another currency stays off this session's tender sums.
   const register = useRegisterSession({
     sessions: registerStore?.sessions ?? null, movements: registerStore?.movements ?? null, closures: registerStore?.closures ?? null,
     commands: registerStore?.commands ?? null, orders: outbox.orders, register: registerStore?.sessions ?? null,
@@ -322,7 +323,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     enabled: (readSettingsCapabilities?.register ?? 0) >= MIN_REGISTER, actor, timezone: TIMEZONE, softwareVersion: APP_VERSION, tenderInProgress,
     varianceThreshold: loadVarianceLimitMinor(),
     expectedCloseTime: loadCloseBy(boundRegisterId), blind,
-    drafts, liveSale: () => liveSaleView(liveSale),
+    currency, drafts, liveSale: () => liveSaleView(liveSale),
   });
   // #332: the "approval needed again" card's button, only where the store has the approval route.
   const approvalSheet = useApprovalSheet({ session, register, capabilities: readSettingsCapabilities, units: storeUnits });
