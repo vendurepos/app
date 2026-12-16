@@ -70,21 +70,58 @@ const postHeaders = { ...headers, 'Content-Type': 'application/x-www-form-urlenc
 const declined = { amount: payment.amount, state: 'Declined', errorMessage: expect.stringMatching(/^payment_unverified: /) };
 
 it('createPayment authorizes a matching PaymentIntent', async () => {
-  const run = fixture(response(intent));
+  const run = fixture(response(intent), response(intent));
   expect(await run.create()).toEqual({ amount: 1250, method: 'tally-stripe-terminal', state: 'Authorized',
     transactionId: intent.id, metadata: { tender, stripe: { paymentIntentId: intent.id, brand: 'visa', last4: '1234' } } });
   expect(run.transactionIdInUse).toHaveBeenCalledWith(run.ctx, intent.id);
   expect(run.lockPaymentIntent.mock.calls).toEqual([[run.ctx, intent.id]]);
   expect(run.lockPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(run.transactionIdInUse.mock.invocationCallOrder[0]);
-  expect(run.fetch).toHaveBeenCalledTimes(1);
+  expect(run.fetch).toHaveBeenCalledTimes(2);
   const [url, init] = run.fetch.mock.calls[0];
   expect(decodeURIComponent(url)).toBe(`${piPath}?expand[]=latest_charge`);
   expect(init).toEqual({ method: 'GET', headers, body: undefined });
 
   for (const latest_charge of [null, 'ch_1', { payment_method_details: { card_present: { brand: null } } }]) {
-    const result = await fixture(response({ ...intent, latest_charge })).create();
+    const result = await fixture(response({ ...intent, latest_charge }), response({ ...intent, latest_charge })).create();
     expect(result.metadata.stripe).toStrictEqual({ paymentIntentId: intent.id });
   }
+});
+
+it('(t1019) R1 declines a PaymentIntent cancelled before the lock', async () => {
+  const run = fixture(response(intent), response({ ...intent, status: 'canceled' }));
+  expect(await run.create()).toMatchObject({ state: 'Declined', errorMessage: 'payment_unverified: PaymentIntent pi_A123 is canceled' });
+  expect(run.lockPaymentIntent).toHaveBeenCalledTimes(1);
+  expect(run.transactionIdInUse).not.toHaveBeenCalled();
+  expect(run.fetch).toHaveBeenCalledTimes(2);
+  expect(run.lockPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(run.fetch.mock.invocationCallOrder[1]);
+});
+
+it('(t1019) R2 reports an uncertain second read', async () => {
+  const run = fixture(response(intent), new Error('connection lost'));
+  expect(await run.create()).toMatchObject({ state: 'Error', errorMessage: expect.stringMatching(/^payment_uncertain: /) });
+  expect(run.transactionIdInUse).not.toHaveBeenCalled();
+});
+
+it('(t1019) R3 declines a changed capturable amount', async () => {
+  const run = fixture(response(intent), response({ ...intent, amount_capturable: 1000 }));
+  expect(await run.create()).toMatchObject({ state: 'Declined', errorMessage: 'payment_unverified: PaymentIntent pi_A123 has 1000 capturable, expected 1250' });
+});
+
+it('(t1019) R4 reads under the lock and records the fresh card details', async () => {
+  const latest_charge = { payment_method_details: { card_present: { brand: 'mastercard', last4: '9999' } } };
+  const run = fixture(response(intent), response({ ...intent, latest_charge }));
+  const result = await run.create();
+  expect(run.fetch).toHaveBeenCalledTimes(2);
+  const [first, second] = run.fetch.mock.calls;
+  expect(decodeURIComponent(first[0])).toBe(`${piPath}?expand[]=latest_charge`);
+  expect(first[1]).toEqual({ method: 'GET', headers, body: undefined });
+  expect(second).toEqual(first);
+  const [firstRead, secondRead] = run.fetch.mock.invocationCallOrder;
+  const [lock] = run.lockPaymentIntent.mock.invocationCallOrder;
+  expect(firstRead).toBeLessThan(lock);
+  expect(lock).toBeLessThan(secondRead);
+  expect(secondRead).toBeLessThan(run.transactionIdInUse.mock.invocationCallOrder[0]);
+  expect(result).toMatchObject({ state: 'Authorized', metadata: { stripe: { brand: 'mastercard', last4: '9999' } } });
 });
 
 it('createPayment does not take the lock before Stripe verifies the PaymentIntent', async () => {
@@ -187,12 +224,12 @@ it('createPayment declines a PaymentIntent that is not awaiting capture', async 
 });
 
 it('(s2) createPayment settles a PaymentIntent this till payment already captured', async () => {
-  const run = fixture(response(captured));
+  const run = fixture(response(captured), response(captured));
   expect(await run.create()).toEqual({ amount: 1250, method: 'tally-stripe-terminal', state: 'Settled',
     transactionId: 'pi_A123', metadata: { tender, stripe: { paymentIntentId: 'pi_A123', brand: 'visa', last4: '1234' } } });
   expect(run.lockPaymentIntent.mock.calls).toEqual([[run.ctx, 'pi_A123']]);
   expect(run.transactionIdInUse.mock.calls).toEqual([[run.ctx, 'pi_A123']]);
-  expect(run.fetch.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+  expect(run.fetch.mock.calls.map(([, init]) => init.method)).toEqual(['GET', 'GET']);
 });
 
 it('(s3) createPayment declines a captured PaymentIntent that is short, for another payment, in another currency or already recorded', async () => {
@@ -202,7 +239,7 @@ it('(s3) createPayment declines a captured PaymentIntent that is short, for anot
     [{ ...captured, currency: 'eur' }, false, 'has currency eur, expected USD'],
     [captured, true, 'is already recorded'],
   ] as const) {
-    const run = fixture(response(pi));
+    const run = recorded ? fixture(response(pi), response(pi)) : fixture(response(pi));
     run.transactionIdInUse.mockResolvedValue(recorded);
     expect(await run.create()).toMatchObject({ ...declined, errorMessage: `payment_unverified: PaymentIntent pi_A123 ${reason}` });
   }
@@ -213,7 +250,7 @@ it('createPayment declines an amount mismatch', async () => {
 });
 
 it('createPayment compares currency case-insensitively and declines a mismatch', async () => {
-  expect((await fixture(response(intent)).create()).state).toBe('Authorized');
+  expect((await fixture(response(intent), response(intent)).create()).state).toBe('Authorized');
   expect(await fixture(response({ ...intent, currency: 'eur' })).create()).toMatchObject(declined);
 });
 
@@ -224,10 +261,10 @@ it('createPayment declines a PaymentIntent made for another payment', async () =
 });
 
 it('createPayment declines a PaymentIntent already recorded', async () => {
-  const run = fixture(response(intent));
+  const run = fixture(response(intent), response(intent));
   run.transactionIdInUse.mockResolvedValue(true);
   expect(await run.create()).toMatchObject(declined);
-  expect(run.fetch).toHaveBeenCalledTimes(1);
+  expect(run.fetch).toHaveBeenCalledTimes(2);
 });
 
 it('createPayment separates a definite Stripe refusal from an uncertain one', async () => {
@@ -863,7 +900,7 @@ it("the default money precision reads Vendure's money strategy", async () => {
       expect(fetch).not.toHaveBeenCalled();
     } else {
       expect(result.state).toBe('Authorized');
-      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
     }
   }
 });
