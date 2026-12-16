@@ -21,16 +21,16 @@ describe('12 % inclusive prices with per_line_items', () => {
   });
   afterAll(() => server.destroy());
 
-  function sale(grossPerLine: number, taxMinor: number) {
-    const command = orderCommand(variantIds.beans.map(variantId => ({
+  function sale(grossPerLine: number, taxMinor: number, lineCount = 2) {
+    const command = orderCommand(variantIds.beans.slice(0, lineCount).map(variantId => ({
       variantId, quantity: 1, unitPriceMinor: grossPerLine, ratePpm: 120000,
     })), undefined, undefined, { pricesIncludeTax: true });
     command.version = 4;
     const { payload } = command;
-    payload.subtotalMinor = 26;
+    payload.subtotalMinor = payload.totalMinor - taxMinor;
     payload.taxMinor = taxMinor;
     payload.display!.taxMinor = taxMinor;
-    payload.taxByRate = [{ ratePpm: 120000, netMinor: 26, taxMinor, grossMinor: payload.totalMinor }];
+    payload.taxByRate = [{ ratePpm: 120000, netMinor: payload.subtotalMinor, taxMinor, grossMinor: payload.totalMinor }];
     return command;
   }
 
@@ -45,10 +45,21 @@ describe('12 % inclusive prices with per_line_items', () => {
     expect(result.warnings).toContainEqual({ code: 'tax_rate_mismatch', ratePpm: 120000, expectedMinor: 2, serverMinor: 4 });
 
     const { order } = await adminClient.query(parse(`query Order($id: ID!) {
-      order(id: $id) { totalWithTax subTotal taxSummary { taxRate taxBase taxTotal } }
+      order(id: $id) { totalWithTax subTotal taxSummary { taxRate taxBase taxTotal } surcharges { sku } }
     }`), { id: result.serverRefs!.orderId });
     expect(order).toMatchObject({ totalWithTax: 28, subTotal: 24 });
+    expect(order.surcharges).toEqual([]);
     expect(order.taxSummary).toContainEqual({ taxRate: 12, taxBase: 24, taxTotal: 4 });
+  });
+
+  it('one line at gross 14: warns about figures but not the tax rate', async () => {
+    const result = await run(sale(14, 1, 1));
+    expect(result, JSON.stringify(result)).toMatchObject({ status: 'applied' });
+    expect(result.warnings).toContainEqual({ code: 'figures_mismatch', fields: [
+      { field: 'subtotalMinor', tillMinor: 13, serverMinor: 12 },
+      { field: 'taxMinor', tillMinor: 1, serverMinor: 2 },
+    ] });
+    expect(result.warnings).not.toContainEqual(expect.objectContaining({ code: 'tax_rate_mismatch' }));
   });
 
   it('gross 15: the till and Vendure agree on net and tax', async () => {

@@ -442,9 +442,9 @@ Vendure also assigns every order to the default channel, so on a default channel
 On a tax-inclusive channel using `per_line_items`, a line's exact net can fall halfway between two minor units. At 12 %, a gross of 14 gives an exact net of 14 / 1.12 = 12.5.
 Vendure's `netPriceOf` uses floating-point division and gets 12.499999999999998, which rounds to net 12 and leaves tax 2. The till rounds the exact half up to net 13, leaving tax 1.
 
-For each such line, Vendure shows one minor unit more tax and one less net than the till. The total is the same, so the plugin adds no rounding bridge. Of the gross prices from 1 to 5000, 136 differ at 12 %; none differ at 7, 10, 19, 20 or 25 %.
+For each such line at quantity 1, Vendure shows one minor unit more tax and one less net than the till. The total is the same, so the plugin adds no rounding bridge. Of the gross prices from 1 to 5000, 136 differ at 12 %; none differ at 7, 10, 19, 20 or 25 %.
 
-The receipt keeps the till's net and tax; the dashboard shows Vendure's. The order is applied with `figures_mismatch`, and also `tax_rate_mismatch` when the difference at that rate exceeds its tolerance. Whether to change this is undecided (vendurepos/app#533).
+The receipt keeps the till's net and tax; the dashboard shows Vendure's. One such line gives only `figures_mismatch`. Two or more at the same rate usually also give `tax_rate_mismatch`. Either way, the order is applied and the sale appears under "Needs attention" on the till. Whether to change this is undecided (vendurepos/app#533).
 
 ### Store epoch: GET /tally/v1/info storeEpoch
 
