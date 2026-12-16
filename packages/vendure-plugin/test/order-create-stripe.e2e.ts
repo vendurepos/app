@@ -890,8 +890,7 @@ describe('order.create on Stripe Terminal tenders', () => {
   });
 
   it('(c41) names only the captured leg when a released second card refuses the resend', async () => {
-    const first = card(400, 'a'), second = card(600, 'z'), command = sale(first, second), recipe = server.app.get(OrderCreateService);
-    // Captures run in PaymentIntent id order (#1030): the prefixes keep the first leg first.
+    const first = card(400), second = card(600), command = sale(first, second), recipe = server.app.get(OrderCreateService);
     fake.capturePaymentIntent.mockImplementationOnce(fake.capturePaymentIntent.getMockImplementation()!)
       .mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
     recipe.testHooks.afterCaptures = async id => {
