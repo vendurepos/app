@@ -112,8 +112,9 @@ Vendure 3.7.3 behaves as follows:
    - Vendure's `createdAt` is a `timestamp without time zone` that the database fills with its own `now()`, in the database session's timezone. Node reads it back in the server process's timezone.
    - When the two differ, `createdAt` is off by the difference. On the Mac mini dev store (Node in Europe/Madrid, Postgres in UTC) a new row reads an hour old, which would cut the grace to nothing.
    - `tallyUncertainAt` is written and read by the plugin's own clock, so it has no such offset. A row recorded before it existed has none and falls back to `createdAt`.
-   - The task's database filter for Failed rows still uses `createdAt`, widened by 14 hours (`CREATED_AT_SKEW_MS`), and the exact 24 hours are checked on the loaded rows.
-   - The skew is Node's offset minus the database session's. With the session in UTC, as Postgres defaults, 14 hours covers every Node timezone. With a session in another zone it can reach 26 hours. The task then misses a landing near the end of the 24 hours, and the next refund command's handler pass still adopts it.
+   - The task's database filter for Failed rows reads `createdAt` in the database session's own time zone (`createdAt AT TIME ZONE current_setting('TimeZone')`, as the reports do) and compares it with an exact instant, so it holds whatever the session's and Node's time zones are.
+   - It reaches back the 24 hours plus one hour (`UNCERTAIN_STAMP_LAG_MS`), because Vendure saves the row before the handler runs and the handler stamps `tallyUncertainAt` after its lock and its Stripe calls. The exact 24 hours are then checked on the loaded rows against `tallyUncertainAt`. A row stamped more than an hour after it was saved is left to the next refund command's handler pass.
+   - The rows are written and read by sessions with the same time zone, since Vendure's server and worker share one `dbConnectionOptions`.
 
    **Landing late.** A refund that appears with the key after the row went Failed is still adopted, once.
    - A row still waiting for this is Failed, has `tallyRefundKey`, has no `stripeRefundId`, and its `stripeRefundError` starts `never_reached:`. The reconciler locks these rows beside the Pending ones and matches them by key, as above; an amount mismatch is not adopted.
