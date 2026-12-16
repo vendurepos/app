@@ -1716,6 +1716,8 @@ describe('order.create on Stripe Terminal tenders', () => {
       const variantId = String(decode(variantIds.mug[0]));
       const [{ stockLocationId }] = await connection.rawConnection.query('SELECT "stockLocationId" FROM stock_level WHERE "productVariantId" = $1 ORDER BY "stockLocationId" LIMIT 1', [variantId]);
       await connection.rawConnection.getRepository(TallyCommand).update(a.command.id, { topUps: [{ variantId, stockLocationId: String(stockLocationId), quantity: 1 }] });
+      const onHand = async () => (await connection.rawConnection.query('SELECT "stockOnHand" FROM stock_level WHERE "productVariantId" = $1 AND "stockLocationId" = $2', [variantId, stockLocationId]))[0].stockOnHand as number;
+      const before = await onHand();
       const holder = connection.rawConnection.createQueryRunner();
       let rejection: Promise<unknown>, ok: boolean;
       await holder.startTransaction();
@@ -1728,6 +1730,8 @@ describe('order.create on Stripe Terminal tenders', () => {
       const outcome = await Promise.race([rejection, delay(10_000, 'rejection timed out', { ref: false })]);
       expect(ok).toBe(false);
       expect(outcome).toHaveProperty('result');
+      // #1020 review: the rejection takes the top-up back out of stock (a dropped takeBackTopUps leaves it in).
+      expect(await onHand()).toBe(before - 1);
       expect(intents.get(pi)?.status).toBe('requires_capture');
       await expectSkipped(a, id, b, 'Authorized');
     } finally { fake.capturePaymentIntent.mockReset(); fake.retrievePaymentIntent.mockReset(); }
