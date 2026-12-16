@@ -130,6 +130,7 @@ The work is app work on the TallyUI 6.27.0 pieces that already exist (`SwitchKin
 | (b) | Password till: the saved-cashier list on this device (emails, names, times, never tokens) and the switch sheet with its warnings. |
 | (c) | The plugin route of §2. It is security work: a pool Opus re-derive attacks it before READY, on the list under Consequences. |
 | (d) | The device-key cashier layer on that route. |
+| (g) | A manager takes over another cashier's parked sale (#970), Amendment 2. |
 
 Out of scope: a PIN, an idle lock, a "require a cashier" setting, offline switching, and any migration.
 
@@ -255,3 +256,39 @@ Two smaller changes go with it:
   - (e) plugin: the check row column, `checkId`, cashierCheck v2, order.create v15 (merged as v14 in app#981, renumbered to 15 before any release) and order.refund v3 checks, the custom fields, the warnings and the migration, with a test for each row of point 3 and each refusal reason;
   - (f) app: send `cashierCheckId` on both commands once the TallyUI pin carries order.create v15 and order.refund v3, with an e2e proving a verified sale and a fallback.
 - **Combination table:** order.create and order.refund are money-path commands, so slice (e)'s spec carries the combination table (verified / each refusal × create / refund × old / new version). Each row is proven to accept the command.
+
+## Amendment 2: a manager takes over another cashier's parked sale (#970)
+
+- **Date:** 2026-12-17
+- **Status:** Accepted for slice (g). The plugin half merged as app#1055 (desk ruling of 2026-12-16 on the take-over key).
+
+### Context
+
+Since slice (b), a parked sale on a till with the cashier layer is shown only to the cashier who parked it (§5). When that cashier never comes back, nobody else can resume or discard it. That includes a sale that holds a payment, which the Z still counts through its draft.
+
+Sales parked before app#971 under a mixed-case email are stranded the same way. They were stamped with the email as typed (`Ann@Example.com`), and `parkedFor` compares the lower-cased identity, so the sale matches no one.
+
+The plugin (app#1055) records a take-over on `POST /tally/v1/register-approvals` with the body `{ parkedSale: { draftId, parkedBy, parkedAt }, takenBy, username, password }`. A manager's password and the store's approve-variance permission are checked. `/tally/v1/info` advertises `parkedTakeover: { v: 1 }`.
+
+### Decision
+
+- **Who sees what.** The Parked sheet stays `parkedFor(parked, cashierRef)`. Next to the Parked button, the till shows **Other cashiers (N)** when some parked sales are stamped for another `parkedBy`.
+  - Every stamped draft that is not the current cashier's counts, so the mixed-case stamps are listed too.
+  - The button is shown only where §5 filters parked sales by cashier.
+- **The sheet.** It lists each such sale: who parked it (the stamp as stored), when, items, total, and whether it holds a payment. Each row offers **Take over**.
+- **Take over.**
+  1. The till reads `/tally/v1/info` fresh. Without `parkedTakeover` v1 it refuses, with a line saying the store's plugin must be updated.
+  2. A manager signs in on the sheet.
+  3. The till posts the draft's triple with `takenBy` set to the current `cashierRef`.
+- **Re-stamp only from a matching 200 (desk addendum, 2026-12-16).** The till re-stamps the draft only from a 200 whose `takeover.takenBy` is the current `cashierRef` and whose `draftId`, `parkedBy` and `parkedAt` equal the draft in hand. The draft must still hold that same triple when the till writes.
+  - The re-stamp sets `parkedBy` to the current `cashierRef` and a fresh `parkedAt`, so a later take-over of the same draft is a new park instance and needs a new approval. That covers the A→B, B→A, A→B cycle.
+  - The draft's data and payments are not otherwise touched.
+- **A 409 is read-only.** A `takeover_recorded` answer shows who took it over and which manager approved it. The till re-stamps nothing.
+- **A sale that holds a payment** is taken over like any other. The new cashier resumes it and finishes or voids the payment there. Discarding it stays refused (`discardParkedSale`). Discard with approval waits for its own row (TallyUI 6.41.0 `discardWithApproval`).
+- **Offline** there is no take-over. The request fails and the sheet says the store could not be reached, as approvals do.
+
+### Consequences
+
+- The take-over is recorded at the store; the re-stamp is local to this till's drafts (`order_drafts` is a local collection, never replicated).
+- The till trusts its own `cashierRef` for `takenBy`, as §7 already does for sales. The store proves the manager, not the taker.
+- Slice (g) is one-way (auth). The plugin release notes owe the `parkedTakeover` flag.
