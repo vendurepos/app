@@ -4509,6 +4509,78 @@ test('#566 R3: by items, voiding the zero-rounding Coffee leg re-derives the Mug
   });
 });
 
+test('#566 R4: a later cash leg whose pick is masked by a write-off still blocks voiding the earlier pick leg (#1018)', async ({ page }) => {
+  await withRoundingCash(page, async (methodName) => {
+    const admin = await superadmin(page);
+    const { createPaymentMethod } = await admin('mutation ($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }', { input: {
+      code: `e2e-card-${Date.now()}`, enabled: true, translations: [{ languageCode: 'en', name: 'Card (e2e)', description: '' }],
+      handler: { code: 'tally-pos', arguments: [{ name: 'tender', value: 'card' }] },
+    } });
+    try {
+      const { tender, legId, pickItem, shows, rounding, finish } = await cashVoidSale(page, methodName, 2, '€32.95');
+      const entry = tender.getByTestId('tender-entry-amount');
+      await pickItem('TALLY-MUG', '€9.52');
+      await expect(entry).toHaveText('€9.50');
+      await takePayment(page);
+      const first = await legId(0);
+      await expect(rounding(first)).toContainText('-€0.02');
+      await shows('€9.50', '€23.42', '€23.45');
+      await pickItem('TALLY-MUG', '€9.52');
+      await expect(entry).toHaveText('€9.55');
+      await takePayment(page);
+      const second = await legId(1);
+      await expect(rounding(second)).toHaveText('Rounding€0.03');
+      await shows('€19.05', '€13.90', '€13.90');
+      await tender.getByTestId(/^tender-method-/).filter({ hasText: 'Card (e2e)' }).click();
+      await typeAmount(page, '13.87');
+      await takePayment(page);
+      const remaining = page.getByTestId('cart').getByTestId('cart-remaining');
+      await expect(remaining).toHaveText('€0.03');
+      await tender.getByTestId(/^tender-method-/).filter({ hasText: methodName }).click();
+      await expect(entry).toHaveText('€0.00');
+      await takePayment(page);
+      await expect(remaining).toHaveText('€0.00');
+      await expect(rounding(second)).toHaveCount(0);
+      await tender.getByTestId(`tender-leg-${first}-void`).click();
+      await expect(tender.getByRole('alert')).toHaveText('Void the later cash payment first.');
+      await expect(tender.getByTestId(`tender-leg-${first}-status`)).toHaveText('Captured');
+      await expect(tender.getByTestId(`tender-leg-${second}-status`)).toHaveText('Captured');
+      await shows('€32.92', '€0.00', '€0.00');
+      await finish([950, 955, 1387], [{ leg: 0, minor: -2 }], 3292);
+    } finally {
+      const { deletePaymentMethod } = await admin('mutation ($id: ID!) { deletePaymentMethod(id: $id, force: true) { result message } }', { id: createPaymentMethod.id });
+      expect(deletePaymentMethod.result).toBe('DELETED');
+    }
+  });
+});
+
+test('#566 R5: after the refusal, voiding the later settle leg first lets the pick leg void, and the sale settles at +1 (#1018)', async ({ page }) => {
+  await withRoundingCash(page, async (methodName) => {
+    const { tender, legId, pickItem, shows, rounding, finish } = await cashVoidSale(page, methodName, 2, '€32.95');
+    await pickItem('TALLY-MUG', '€9.52');
+    await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€9.50');
+    await takePayment(page);
+    const first = await legId(0);
+    await expect(rounding(first)).toContainText('-€0.02');
+    await shows('€9.50', '€23.42', '€23.45');
+    await takePayment(page);
+    const second = await legId(1);
+    await expect(rounding(second)).toHaveText('Rounding€0.03');
+    await shows('€32.95', '€0.00', '€0.00');
+    await tender.getByTestId(`tender-leg-${second}-void`).click();
+    await expect(tender.getByTestId(`tender-leg-${second}-status`)).toHaveText('Cancelled');
+    await expect(tender.getByTestId(`tender-leg-${first}-status`)).toHaveText('Captured');
+    await shows('€9.50', '€23.42', '€23.45');
+    await tender.getByTestId(`tender-leg-${first}-void`).click();
+    await expect(tender.getByTestId(`tender-leg-${first}-status`)).toHaveText('Cancelled');
+    await shows('€0.00', '€32.94', '€32.95');
+    await takePayment(page);
+    const third = await legId(2);
+    await expect(rounding(third)).toHaveText('Rounding€0.01');
+    await finish([3295], [{ leg: 0, minor: 1 }], 3295);
+  });
+});
+
 type StoreVariant = {
   id: string; price: number; priceWithTax: number; useGlobalOutOfStockThreshold: boolean; outOfStockThreshold: number;
   stockLevels: { stockLocationId: string; stockOnHand: number; stockAllocated: number }[];
