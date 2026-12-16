@@ -257,12 +257,12 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         const match = live.find(refund => refund.metadata?.tally_refund_key === key && refund.amount === amount);
         if (match && recorded.has(match.id)) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_already_recorded: Stripe refund ${match.id} for ${match.amount} is already recorded in Vendure; reload the order before refunding again` } };
-        // ADR 0010 decision 7, one Stripe refund, one row: a stale read rebuilds the key of a row that has since failed; Stripe would replay that row's answer.
+        if (match) return mapRefund(match);
+        // ADR 0010 decision 7, one Stripe refund, one row: a stale read rebuilds the key of a row that has since failed, and a POST under it gets Stripe's first answer again. A live refund under the key was adopted above (#604).
         const keyed = fresh.find(refund => refund.metadata?.tallyRefundKey === key
           || list.data.some(entry => entry.metadata?.tally_refund_key === key && entry.id === (refund.metadata?.stripeRefundId ?? refund.transactionId)));
         if (keyed) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_key_used: a ${keyed.state} refund on ${payment.transactionId} already carries this refund's key; reload the order before refunding again` } };
-        if (match) return mapRefund(match);
         const unrecorded = live.find(refund => !recorded.has(refund.id));
         if (unrecorded) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_mismatch: Stripe refund ${unrecorded.id} for ${unrecorded.amount} is not recorded in Vendure; reconcile in Stripe before refunding` } };
