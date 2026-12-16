@@ -278,9 +278,11 @@ export class TallyRegisterClosure {
   receivedAt: Date;
 }
 
-/** One `POST /tally/v1/register-approvals` request (medusapos ADR 0023): pending while `tokenHash` is null, which counts
- * as a failure towards the rate limits; issued with the proof's sha256, used once by a v3 closure of `sessionId`. */
+/** One `POST /tally/v1/register-approvals` request (medusapos ADR 0023): pending while `approvedBy` is null, which counts
+ * as a failure towards the rate limits; issued with the proof's sha256, used once by a v3 closure of `sessionId`.
+ * #970: a `parked_takeover` row records a manager's hand-over of a parked sale; it has no session, variance or proof. */
 @Entity()
+@Index('IDX_tally_register_approval_takeover', ['channelId', 'draftId', 'parkedBy', 'parkedAt'], { unique: true, where: `"kind" = 'parked_takeover' AND "approvedBy" IS NOT NULL` })
 export class TallyRegisterApproval {
   @PrimaryColumn('varchar')
   id: string;
@@ -288,14 +290,30 @@ export class TallyRegisterApproval {
   @Column('varchar')
   channelId: string;
 
+  @Column('varchar', { default: 'variance' })
+  kind: 'variance' | 'parked_takeover';
+
   @Column('varchar', { nullable: true, unique: true })
   tokenHash: string | null;
 
-  @Column('varchar')
-  sessionId: string;
+  @Column('varchar', { nullable: true })
+  sessionId: string | null;
 
-  @Column('simple-json')
-  variance: Record<string, number>;
+  @Column('simple-json', { nullable: true })
+  variance: Record<string, number> | null;
+
+  @Column('varchar', { nullable: true })
+  draftId: string | null;
+
+  @Column('varchar', { nullable: true })
+  parkedBy: string | null;
+
+  /** The client's exact toISOString() string, kept verbatim because it is part of the key. */
+  @Column({ type: 'varchar', nullable: true })
+  parkedAt: string | null;
+
+  @Column('varchar', { nullable: true })
+  takenBy: string | null;
 
   @Column('varchar', { nullable: true })
   approvedBy: string | null;

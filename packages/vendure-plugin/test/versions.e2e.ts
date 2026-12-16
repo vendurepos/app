@@ -27,6 +27,7 @@ describe('the order.create versions are the plugin\'s own, not the vendored list
       taxZone: { byAddress: false, countries: ['DK'], strategy: 'default' },
       maxShippingLines: 1, lineTax: { none: true, classes: true }, customerDisplay: { v: 1, snapshot: 1 }, paymentMethods: [], cashRounding: { v: 1 }, chargeTaxMode: { v: 1 },
       productEdit: { v: 1 },
+      parkedTakeover: { v: 1 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false,
       permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']),
       cashierCheck: { v: 2 }, moneyUnits: 'store',

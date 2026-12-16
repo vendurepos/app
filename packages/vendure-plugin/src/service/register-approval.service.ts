@@ -4,6 +4,7 @@ import { ModuleRef } from '@nestjs/core';
 import { Administrator, ConfigService, Injector, NativeAuthenticationStrategy, Permission, RequestContext, RequestContextService, TransactionalConnection,
   idsAreEqual } from '@vendure/core';
 import { getUserChannelsPermissions } from '@vendure/core/dist/service/helpers/utils/get-user-channels-permissions';
+import { IsNull, Not, type Repository } from 'typeorm';
 import { tallyPosApproveVariance } from '../config/permissions';
 import { TallyRegisterApproval } from '../entities/register.entities';
 import { TallyCommand } from '../entities/tally-command.entity';
@@ -14,12 +15,15 @@ import { jsonbOf } from './sql-json';
 export const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
 /** 4.3d: a variance the till computed, or the closure the store refused, whose stored variance a blind till never sees. */
-export type ApprovalBody = { sessionId: string; username: string; password: string }
-  & ({ variance: Record<string, number>; closureId?: never } | { closureId: string; variance?: never });
+/** #970: a parked sale handed from `parkedBy` to `takenBy`; no session and no proof. */
+export type ApprovalBody = ({ sessionId: string; username: string; password: string; parkedSale?: never; takenBy?: never }
+  & ({ variance: Record<string, number>; closureId?: never } | { closureId: string; variance?: never }))
+  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never };
 export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
 const TENDERS = ['cash', 'external'];
-const FIELDS = ['sessionId', 'variance', 'closureId', 'username', 'password'];
+const FIELDS = ['sessionId', 'variance', 'closureId', 'parkedSale', 'takenBy', 'username', 'password'];
+const ONE_OF = 'Expected exactly one of variance, closureId or parkedSale';
 const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\u0000');
 
 /** The route's body, or the 400 message; the message never quotes a value, so the password is never echoed. */
@@ -28,12 +32,26 @@ export function approvalBody(body: unknown): ApprovalBody | string {
   if (!object(body)) return 'Expected a body of { sessionId, variance, username, password }';
   const unknown = Object.keys(body).find(key => !FIELDS.includes(key));
   if (unknown !== undefined) return 'unknown field in the body';
-  if (!text(body.sessionId, 64)) return 'sessionId: expected a non-empty string of at most 64 characters';
-  if ((body.variance === undefined) === (body.closureId === undefined)) return 'Expected exactly one of variance or closureId';
-  if (body.closureId !== undefined) {
-    if (!text(body.closureId, 64)) return 'closureId: expected a non-empty string of at most 64 characters';
-  } else if (!object(body.variance) || Object.entries(body.variance).some(([key, value]) => !TENDERS.includes(key) || !Number.isSafeInteger(value))) {
-    return 'variance: expected tender keys (cash, external) with safe integer values';
+  if (body.parkedSale !== undefined) {
+    const sale = body.parkedSale;
+    if (body.variance !== undefined || body.closureId !== undefined) return ONE_OF;
+    if (body.sessionId !== undefined) return 'sessionId: not allowed with parkedSale';
+    if (!object(sale) || Object.keys(sale).length !== 3 || !('draftId' in sale) || !('parkedBy' in sale) || !('parkedAt' in sale)) return 'parkedSale: expected { draftId, parkedBy, parkedAt }';
+    if (!text(sale.draftId, 64)) return 'parkedSale.draftId: expected a non-empty string of at most 64 characters';
+    if (!text(sale.parkedBy, 255)) return 'parkedSale.parkedBy: expected a non-empty string of at most 255 characters';
+    if (typeof sale.parkedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(sale.parkedAt)
+      || Number.isNaN(Date.parse(sale.parkedAt)) || new Date(sale.parkedAt).toISOString() !== sale.parkedAt) return 'parkedSale.parkedAt: expected an ISO 8601 UTC timestamp';
+    if (!text(body.takenBy, 255)) return 'takenBy: expected a non-empty string of at most 255 characters';
+    if (body.takenBy === sale.parkedBy) return 'takenBy: expected a cashier other than parkedBy';
+  } else {
+    if (body.takenBy !== undefined) return 'takenBy: allowed only with parkedSale';
+    if (!text(body.sessionId, 64)) return 'sessionId: expected a non-empty string of at most 64 characters';
+    if ((body.variance === undefined) === (body.closureId === undefined)) return ONE_OF;
+    if (body.closureId !== undefined) {
+      if (!text(body.closureId, 64)) return 'closureId: expected a non-empty string of at most 64 characters';
+    } else if (!object(body.variance) || Object.entries(body.variance).some(([key, value]) => !TENDERS.includes(key) || !Number.isSafeInteger(value))) {
+      return 'variance: expected tender keys (cash, external) with safe integer values';
+    }
   }
   if (!text(body.username, 255)) return 'username: expected a non-empty string';
   if (!text(body.password, 1024)) return 'password: expected a non-empty string';
@@ -41,6 +59,9 @@ export function approvalBody(body: unknown): ApprovalBody | string {
 }
 
 const answer = (status: number, code: string, message: string): ApprovalAnswer => ({ status, body: { code, message } });
+const takeoverAnswer = ({ draftId, parkedBy, parkedAt, takenBy, approvedBy, approvedByName, usedAt }:
+  Pick<TallyRegisterApproval, 'draftId' | 'parkedBy' | 'parkedAt' | 'takenBy' | 'approvedBy' | 'approvedByName' | 'usedAt'>): ApprovalAnswer =>
+  ({ status: 200, body: { takeover: { draftId, parkedBy, parkedAt, takenBy, approvedBy, approvedByName, takenAt: usedAt!.toISOString() } } });
 
 /**
  * `POST /tally/v1/register-approvals` (#332, medusapos ADR 0023): a manager's username and password, checked without a
@@ -59,8 +80,17 @@ export class RegisterApprovalService {
     const channelId = String(ctx.channelId);
     const requestedBy = String(ctx.activeUserId);
     const targetIdentifier = body.username.trim().toLowerCase();
+    const limits = [`approval-actor:${requestedBy}`, `approval-identifier:${targetIdentifier}`];
+    // #970: one lock per take-over subject, so two managers can't both record the same hand-over.
+    const takeover = body.parkedSale && `approval-takeover:${channelId}:${body.parkedSale.draftId}:${body.parkedSale.parkedBy}:${body.parkedSale.parkedAt}`;
     // 1. Admit and 2. rate-limit, in one transaction: the pending row counts as a failure until it is issued.
     const admitted = await this.connection.withTransaction(ctx, async tx => {
+      const repo = this.connection.getRepository(tx, TallyRegisterApproval);
+      if (body.parkedSale !== undefined) {
+        await this.lock(repo, [...limits, takeover!]);
+        return await this.recorded(repo, channelId, body.parkedSale, body.takenBy) ?? this.admit(repo, { channelId, kind: 'parked_takeover', sessionId: null,
+          variance: null, ...body.parkedSale, takenBy: body.takenBy, requestedBy, targetIdentifier });
+      }
       const session = await this.registers.approvalSession(tx, body.sessionId);
       if (session === 'unknown') return answer(404, 'approval_session_unknown', 'This register session is not known to the store.');
       if (session === 'closed') return answer(409, 'approval_session_closed', 'This register session is already closed.');
@@ -78,19 +108,8 @@ export class RegisterApprovalService {
         if (!data?.variance) return answer(404, 'approval_request_unknown', 'The store has no refused closure to approve for this session.');
         variance = data.variance;
       }
-      const repo = this.connection.getRepository(tx, TallyRegisterApproval);
-      for (const key of [`approval-actor:${requestedBy}`, `approval-identifier:${targetIdentifier}`]) {
-        await repo.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [REGISTER_LOCK_NAMESPACE, key]);
-      }
-      const failures = (column: string, value: string) => repo.createQueryBuilder('a').where(`a."tokenHash" IS NULL AND a."${column}" = :value
-        AND a."createdAt" > now() - (:ms * interval '1 millisecond')`, { value, ms: APPROVAL_FAILURE_WINDOW_MS }).getCount();
-      if (await failures('requestedBy', requestedBy) >= MAX_APPROVAL_FAILURES_PER_ACTOR
-        || await failures('targetIdentifier', targetIdentifier) >= MAX_APPROVAL_FAILURES_PER_IDENTIFIER) {
-        return answer(429, 'approval_rate_limited', 'Too many failed approvals. Try again in a few minutes.');
-      }
-      const id = randomUUID();
-      await repo.insert({ id, channelId, sessionId: session.id, variance, requestedBy, targetIdentifier });
-      return id;
+      await this.lock(repo, limits);
+      return this.admit(repo, { channelId, kind: 'variance', sessionId: session.id, variance, requestedBy, targetIdentifier });
     });
     if (typeof admitted !== 'string') return admitted;
     // 3. The manager, through an admin context: the route's custom one would look only at customers. No session is created.
@@ -100,17 +119,55 @@ export class RegisterApprovalService {
     if (!user) return answer(401, 'approval_invalid_credentials', 'The username or password is wrong.');
     const permissions = getUserChannelsPermissions(user).find(channel => idsAreEqual(channel.id, ctx.channelId))?.permissions ?? [];
     if (!permissions.includes(Permission.SuperAdmin) && !permissions.includes(tallyPosApproveVariance.Permission as Permission)) {
-      return answer(403, 'approval_forbidden', "This user can't approve register variances.");
+      return answer(403, 'approval_forbidden', body.parkedSale ? "This user can't approve taking over a parked sale." : "This user can't approve register variances.");
     }
-    // 4. Issue: only the proof's hash is stored.
-    const proof = randomBytes(32).toString('base64url');
     const admin = await this.connection.getRepository(ctx, Administrator).findOneBy({ user: { id: user.id } });
     const approvedBy = String(user.id);
     const approvedByName = `${admin?.firstName ?? ''} ${admin?.lastName ?? ''}`.trim() || user.identifier;
+    if (body.parkedSale !== undefined) {
+      // 4. #970: record the take-over. No proof, so this row can never approve a closure.
+      const { parkedSale: sale, takenBy } = body;
+      return this.connection.withTransaction(ctx, async tx => {
+        const repo = this.connection.getRepository(tx, TallyRegisterApproval);
+        await this.lock(repo, [takeover!]);
+        const recorded = await this.recorded(repo, channelId, sale, takenBy);
+        if (recorded) return repo.delete(admitted).then(() => recorded); // a late duplicate: nothing stays stored
+        const usedAt = new Date();
+        await repo.update(admitted, { approvedBy, approvedByName, usedAt });
+        return takeoverAnswer({ ...sale, takenBy, approvedBy, approvedByName, usedAt });
+      });
+    }
+    // 4. Issue: only the proof's hash is stored.
+    const proof = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + APPROVAL_TTL_MS);
     await this.connection.withTransaction(ctx, tx => this.connection.getRepository(tx, TallyRegisterApproval)
       .update(admitted, { tokenHash: sha256(proof), approvedBy, approvedByName, expiresAt }));
     return { status: 200, body: { approval: proof, approvedBy, approvedByName, expiresAt: expiresAt.toISOString() } };
+  }
+
+  /** 2. The rate limits, then the pending row. A row never issued is a failure: issuing sets approvedBy on every form. */
+  private async admit(repo: Repository<TallyRegisterApproval>, row: Partial<TallyRegisterApproval> & { requestedBy: string; targetIdentifier: string }) {
+    const failures = (column: string, value: string) => repo.createQueryBuilder('a').where(`a."approvedBy" IS NULL AND a."${column}" = :value
+      AND a."createdAt" > now() - (:ms * interval '1 millisecond')`, { value, ms: APPROVAL_FAILURE_WINDOW_MS }).getCount();
+    if (await failures('requestedBy', row.requestedBy) >= MAX_APPROVAL_FAILURES_PER_ACTOR
+      || await failures('targetIdentifier', row.targetIdentifier) >= MAX_APPROVAL_FAILURES_PER_IDENTIFIER) {
+      return answer(429, 'approval_rate_limited', 'Too many failed approvals. Try again in a few minutes.');
+    }
+    const id = randomUUID();
+    await repo.insert({ ...row, id });
+    return id;
+  }
+
+  private async lock(repo: Repository<TallyRegisterApproval>, keys: string[]) {
+    for (const key of keys) await repo.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [REGISTER_LOCK_NAMESPACE, key]);
+  }
+
+  private async recorded(repo: Repository<TallyRegisterApproval>, channelId: string, sale: NonNullable<ApprovalBody['parkedSale']>, takenBy: string) {
+    const row = await repo.findOneBy({ channelId, kind: 'parked_takeover', ...sale, approvedBy: Not(IsNull()) });
+    if (!row) return undefined;
+    if (row.takenBy === takenBy) return takeoverAnswer(row);
+    return { status: 409, body: { code: 'takeover_recorded', message: 'This parked sale was already taken over.',
+      data: { takenBy: row.takenBy, approvedByName: row.approvedByName, takenAt: row.usedAt?.toISOString() } } };
   }
 
   // Vendure's own initialised strategy when the store keeps it, else one of our own: authenticate never logs the user in.
