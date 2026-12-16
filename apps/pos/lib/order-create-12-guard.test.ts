@@ -1,16 +1,16 @@
 // vendurepos/app#563: packages/vendure-plugin/test/order-create-v13.e2e.ts row V1 refuses the three v12 fields.
 // Before relaxing a guard, the plugin must accept that field and its refusal test must be updated.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createVendureConnector } from '@tallyui/connector-vendure';
 import type { StoreSettings } from '@tallyui/core';
-import { addEntryToCart, catalogueEntries, createOrderBuilder, finalizeOrder, TaxProvider, taxProviderProps, toOrderCreateEnvelope, useTax, type TaxContext, type TaxProviderProps } from '@tallyui/pos';
+import { addEntryToCart, catalogueEntries, createOrderBuilder, finalizeOrder, TaxProvider, taxProviderProps, toOrderCreateEnvelope, useTax, type OrderBuilder, type TaxContext, type TaxProviderProps } from '@tallyui/pos';
 import { createElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
 import { renderToString } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { loadDefaultCustomer, saveDefaultCustomer } from './default-customer';
+import { DEFAULT_CUSTOMER_KEY, loadDefaultCustomer } from './default-customer';
 import type { KeyValueStore } from './session';
 
 function sources(dir: string): string[] {
@@ -27,10 +27,19 @@ it('G1: no till source reaches an editor for a refused v12 field', () => {
   for (const pattern of [
     /\bsetTaxIds\b/, /\bsetMeta\b/, /\btaxIds\b/, /\bLineRecordEditor\b/,
     /\bimport\s*(?:[\w$]+\s*,\s*)?\{(?:[^}]*,)?\s*Cart\b[^}]*\}\s*from\s*['"]@tallyui\/components['"]/,
-    /updateLine\([^)]*sku/s,
+    /\bimport\s*\*\s*as\s+[\w$]+\s+from\s*['"]@tallyui\/components['"]/,
+    /\bimport\s*\(\s*['"]@tallyui\/components['"]\s*\)/,
+    /\bexport\s*\{[^}]*\bCart\b[^}]*\}\s*from\s*['"]@tallyui\/components['"]/,
+    /\bupdateLine\b/,
   ]) {
     expect(files.filter((file) => pattern.test(file.text)).map((file) => file.path), `#563: ${pattern}`).toEqual([]);
   }
+  // If a later pin maps customer tax ids, storeOrderCustomer carries them onto a reopened store order; re-judge this guard.
+  const src = join(realpathSync(join(root, 'node_modules/@tallyui/connector-vendure')), 'src');
+  expect(existsSync(src)).toBe(true);
+  const connectorFiles = readdirSync(src, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+  expect(connectorFiles.some((entry) => entry.name.endsWith('.ts'))).toBe(true);
+  expect(connectorFiles.map((entry) => join(entry.parentPath, entry.name)).filter((file) => readFileSync(file, 'utf8').includes('taxIds'))).toEqual([]);
 });
 
 const settings: StoreSettings = {
@@ -46,16 +55,20 @@ function saleTaxContext(): TaxContext {
   return context!;
 }
 
-function envelope(editSku = false) {
+function envelope(edit?: (builder: OrderBuilder, lineId: string) => void) {
   const items = new Map<string, string>();
   const store: KeyValueStore = { getItem: (key) => items.get(key) ?? null, setItem: (key, value) => { items.set(key, value); }, removeItem: (key) => { items.delete(key); } };
   const session = { url: 'https://store.example', channelToken: 'default' };
-  saveDefaultCustomer(session, { id: 'C1', name: 'Ada Lovelace', email: 'ada@example.com' }, store);
+  store.setItem(`${DEFAULT_CUSTOMER_KEY}:${session.url}|${session.channelToken}`, JSON.stringify({
+    id: 'C1', name: 'Ada Lovelace', email: 'ada@example.com', taxIds: [{ id: 'VAT', value: 'DE123' }],
+  }));
   const traits = createVendureConnector({ pricesIncludeTax: false }).traits.product;
   const builder = createOrderBuilder({ currency: 'EUR', taxContext: saleTaxContext() });
   const lineId = addEntryToCart(builder, catalogueEntries(products, traits)[0], traits, 'EUR');
-  builder.setCustomer(loadDefaultCustomer(session, store));
-  if (editSku) builder.updateLine(lineId, { sku: 'EDITED' });
+  const customer = loadDefaultCustomer(session, store);
+  expect(customer).not.toHaveProperty('taxIds');
+  builder.setCustomer(customer);
+  edit?.(builder, lineId);
   builder.addPayment({ method: 'cash', amountMinor: builder.getSnapshot().totalMinor });
   const order = finalizeOrder(builder.getSnapshot(), { registerId: 'register-1', cashierRef: 'cashier', capabilities: { orderCreate: 15, register: 3 } });
   return toOrderCreateEnvelope(order, 'device-1', 1, { maxVersion: 15 });
@@ -71,5 +84,16 @@ it('G2: a till sale at cap 15 sends none of the refused v12 fields', () => {
 });
 
 it('G3: editing the catalogue SKU puts it on the wire at cap 15', () => {
-  expect(envelope(true).payload.lines[0].sku).toBe('EDITED');
+  expect(envelope((builder, lineId) => builder.updateLine(lineId, { sku: 'EDITED' })).payload.lines[0].sku).toBe('EDITED');
+});
+
+it('G4: setting customer tax ids and order meta puts both on the wire at cap 15', () => {
+  const taxIds = [{ type: 'VAT', value: 'DE123' }];
+  const meta = [{ key: 'reference', value: 'ABC' }];
+  const { payload } = envelope((builder) => {
+    builder.setCustomer({ id: 'C1', name: 'Ada Lovelace', taxIds });
+    builder.setMeta(meta);
+  });
+  expect(payload.customer).toHaveProperty('taxIds', taxIds);
+  expect(payload.meta).toEqual(meta);
 });
