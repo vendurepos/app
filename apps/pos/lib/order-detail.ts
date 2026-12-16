@@ -22,6 +22,15 @@ export function isoOrder<T extends VendureOrderSummary | VendureOrder>(order: T,
   }
 }
 
+/** The order sheet's form: any order it can't convert shows the unreadable notice instead of crashing the route (#1061); the lists keep isoOrder, whose rethrow lands in their load error. */
+export function readableIsoOrder<T extends VendureOrderSummary | VendureOrder>(order: T, moneyPrecision: number): T | null {
+  try {
+    return isoOrder(order, moneyPrecision);
+  } catch {
+    return null;
+  }
+}
+
 /** The order sheet's customer line: the customer's name, or the guest label without one or for the plugin's walk-in. */
 export function orderCustomerName(order: Pick<VendureOrder, 'customer'>, t: AppT): string {
   if (!order.customer || isWalkIn(order.customer)) return t('vendurepos.order_detail.guest');

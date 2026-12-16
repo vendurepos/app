@@ -51,6 +51,60 @@ const EXCLUSIVE: Line = { quantity: 2, linePrice: 1600, linePriceWithTax: 1904, 
 const EXEMPT: Line = { quantity: 2, linePrice: 1600, linePriceWithTax: 1600, proratedLinePrice: 1600, proratedLinePriceWithTax: 1600 };
 
 describe('storedReceiptData', () => {
+  const config = { storeName: 'Store', pricesIncludeTax: false, moneyPrecision: 2 };
+
+  it('#1061 JPY p2: tallyPayments tenders, change and cap are in ISO yen', () => {
+    const sale = order({ line: EXEMPT, total: 1600, totalWithTax: 1600, tallyPayments: JSON.stringify([
+      { method: 'cash', amountMinor: 1600, tenderedMinor: 2000, changeMinor: 400 },
+    ]) });
+    const receipt = storedReceiptData({ ...sale, currencyCode: 'JPY',
+      customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 1600 }) },
+    }, config);
+    expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 20 }]);
+    expect(receipt.changeDueMinor).toBe(4);
+    expect(receipt.totals.totalMinor).toBe(receipt.payments[0].amountMinor - receipt.changeDueMinor);
+  });
+
+  it('#1061 JPY p2: the cap compares ISO tenders with the ISO snapshot total', () => {
+    const sale = order({ line: EXEMPT, total: 1600, totalWithTax: 1600, tallyPayments: JSON.stringify([
+      { method: 'cash', amountMinor: 600 }, { method: 'external', amountMinor: 800 }, { method: 'cash', amountMinor: 200 },
+    ]) });
+    const receipt = storedReceiptData({ ...sale, currencyCode: 'JPY',
+      customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 1400 }) },
+    }, config);
+    expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 6 }, { method: 'external', amountMinor: 8 }]);
+  });
+
+  it('#1061 JPY p2: the fallback cap is the ISO order total', () => {
+    const sale = order({ line: EXEMPT, total: 1600, totalWithTax: 1600, tallyPayments: JSON.stringify([
+      { method: 'cash', amountMinor: 1000 }, { method: 'external', amountMinor: 1000 },
+    ]) });
+    const receipt = storedReceiptData({ ...sale, currencyCode: 'JPY' }, config);
+    expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 10 }, { method: 'external', amountMinor: 6 }]);
+  });
+
+  it('#1061 JPY p2: a store payment prints in ISO yen', () => {
+    const sale = order({ line: EXEMPT, total: 1600, totalWithTax: 1600, payments: [payment(1600)] });
+    expect(storedReceiptData({ ...sale, currencyCode: 'JPY' }, config).payments).toEqual([{ method: 'cash', amountMinor: 16 }]);
+  });
+
+  it('#1061 USD p3: tenders round to cents like the order', () => {
+    const line = { quantity: 1, linePrice: 12340, linePriceWithTax: 12340, proratedLinePrice: 12340, proratedLinePriceWithTax: 12340 };
+    const sale = order({ line, total: 12340, totalWithTax: 12340, tallyPayments: JSON.stringify([{ method: 'cash', amountMinor: 12340, tenderedMinor: 12340 }]) });
+    const receipt = storedReceiptData({ ...sale, currencyCode: 'USD',
+      customFields: { ...sale.customFields!, tallySnapshot: JSON.stringify({ totalMinor: 12340 }) },
+    }, { ...config, moneyPrecision: 3 });
+    expect(receipt.payments).toEqual([{ method: 'cash', amountMinor: 1234 }]);
+    expect(receipt.totals.totalMinor).toBe(1234);
+  });
+
+  it("#1061 a tender figure that isn't a safe integer makes tallyPayments unreadable", () => {
+    const sale = order({ line: EXEMPT, total: 1600, totalWithTax: 1600, payments: [payment(1600)], tallyPayments: JSON.stringify([
+      { method: 'external', amountMinor: 1600, tenderedMinor: Number.MAX_SAFE_INTEGER + 1 },
+    ]) });
+    expect(storedReceiptData({ ...sale, currencyCode: 'USD' }, config).payments).toEqual([{ method: 'cash', amountMinor: 1600 }]);
+  });
+
   it('reads a JPY order total using the supplied store precision', () => {
     const line = { quantity: 1, linePrice: 1200, linePriceWithTax: 1200, proratedLinePrice: 1200, proratedLinePriceWithTax: 1200 };
     const sale = { ...order({ line, total: 1200, totalWithTax: 1200 }), currencyCode: 'JPY' };

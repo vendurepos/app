@@ -5,7 +5,7 @@ import { ConnectorUnauthorizedError, formatMoney } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import {
-  isoOrder, orderCustomerName, orderHeaderMeta, orderDetailNotice, orderDetailTarget, orderDetailView, toOrderStatus,
+  isoOrder, readableIsoOrder, orderCustomerName, orderHeaderMeta, orderDetailNotice, orderDetailTarget, orderDetailView, toOrderStatus,
 } from './order-detail';
 
 const historyRow: OrderHistoryRow = {
@@ -133,6 +133,15 @@ it('refuses invalid precision and rethrows unrelated errors', () => {
   expect(isoOrder(order, 9)).toBeNull();
   expect(isoOrder(order, -1)).toBeNull();
   expect(() => isoOrder({ ...order, get currencyCode(): string { throw new Error('boom'); } }, 2)).toThrow('boom');
+});
+
+it('#1061 readableIsoOrder returns null on any conversion error', () => {
+  const unreadable = { ...order, get currencyCode(): string { throw new Error('boom'); } };
+  expect(() => isoOrder(unreadable, 2)).toThrow('boom');
+  expect(readableIsoOrder(unreadable, 2)).toBeNull();
+  expect(readableIsoOrder(order, 2)).toBe(order);
+  const yen = { ...order, currencyCode: 'JPY', lines: order.lines.map(line => ({ ...line, discounts: [] })), taxSummary: [], discounts: [] };
+  expect(readableIsoOrder(yen, 2)).toMatchObject({ total: 24, totalWithTax: 29 });
 });
 
 it("shows a Vendure order's lines, totals, payments and refunds as text", () => {
