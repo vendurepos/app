@@ -13,7 +13,7 @@ export const PENDING_REFUND_ATTENTION_DAYS = 45;
 export const UNCERTAIN_REFUND_GRACE_MS = 3_600_000;
 /** ADR 0010 decision 7: the task and the admin mutation look for a late landing this long after the row was created, Stripe's idempotency-key lifetime (docs.stripe.com/api/idempotent_requests, read 2026-12-05). A refund command's handler pass looks at any age. */
 export const LATE_ADOPTION_WINDOW_MS = 24 * 3_600_000;
-/** ADR 0010 decision 7, "Which clock": Vendure saves a refund row before the handler runs, and the handler stamps tallyUncertainAt after its payment-intent lock and its Stripe calls (each bounded in seconds), so the task's database filter reaches this much further back than the 24 hours. */
+/** ADR 0010 decision 7, "Which clock": refund.createdAt is the start of the refund mutation's transaction, which begins before the handler runs (Vendure saves the row after it returns), and the handler stamps tallyUncertainAt after its payment-intent lock and its Stripe calls, so the task's database filter reaches this much further back than the 24 hours. A margin, not a bound: the lock waits for its holder; a row stamped later is left to the handler pass and the admin mutation. */
 export const UNCERTAIN_STAMP_LAG_MS = 3_600_000;
 /** ADR 0010 decision 7, "Which clock": when the plugin recorded the uncertain answer; rows from before the stamp fall back to createdAt. */
 function uncertainSince(refund: Pick<Refund, 'createdAt' | 'metadata'>): number {

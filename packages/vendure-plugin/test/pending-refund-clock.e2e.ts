@@ -59,6 +59,7 @@ describe('pending refund late-adoption clock', () => {
   }
   const stored = (id: ID) => connection.rawConnection.getRepository(Refund).findOneByOrFail({ id });
 
+  // (z1)/(z2) pass under any Node time zone. As detectors of a return to a Node-local compare they depend on Node's zone: in UTC (CI) the old 14-hour widening fails (z2); at UTC+1 it happens to equal the exact cutoff.
   it('uses a UTC−12 database session', async () => {
     expect(await connection.rawConnection.query("SELECT current_setting('TimeZone') AS zone")).toEqual([{ zone: 'Etc/GMT+12' }]);
   });
