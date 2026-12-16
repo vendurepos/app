@@ -11,6 +11,7 @@ import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
+import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
   refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, sendTillRefund,
@@ -376,6 +377,43 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
     ] as const) {
       expect(refundAnswer(envelope, attempt, 'EUR', englishT)).toEqual({ correction: null, message: refundMessage(attempt, 'EUR', englishT) });
     }
+  });
+});
+
+describe('off-grid store rounding (#1004)', () => {
+  const session = {
+    url: 'http://127.0.0.1:3200/', email: 'cashier@example.com', token: 'test-token',
+    settings: { currency: 'JPY', pricesIncludeTax: false, taxRatesPpm: { default: 190000 } },
+    stock: { trackInventory: true, outOfStockThreshold: 2 },
+  };
+  const sale = { ...order(), currencyCode: 'JPY', lines: [line('L1', 2, 190400)] };
+  const envelope = buildRefundEnvelope(sale, draft, till, 2, ids, refundVersion({ orderCreate: 1, orderRefund: 2 }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    { expectedRoundingMinor: 150, offGrid: true, action: 'shows the rejection without a correction' },
+    { expectedRoundingMinor: 100, offGrid: false, action: 'offers a one-yen correction without sending it' },
+  ])('$action for store rounding $expectedRoundingMinor', async ({ expectedRoundingMinor, offGrid }) => {
+    const results = [{ id: envelope.id, status: 'rejected', error: { code: 'amount_mismatch', message: 'Different rounding',
+      data: { expectedMinor: 95200, serverMinor: 95300, expectedRoundingMinor } } }];
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ results }), { status: 200 })));
+    const attempt = await sendTillRefund(refunds, storeRefundTransport(session, { currency: 'JPY', precision: 2 }), envelope);
+    const { message, correction } = refundAnswer(envelope, attempt, 'JPY', englishT);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    if (offGrid) {
+      expect(correction).toBeNull();
+      expect(message).toMatchObject({ text: REFUND_AMOUNT_MISMATCH_TEXT, sendAgain: false, done: false });
+      const record = (await refunds.findOne(ids.clientRefundId).exec())?.toJSON();
+      expect(record?.error?.data).toMatchObject({ expectedRoundingOffGrid: true });
+      expect(record?.error?.data).not.toHaveProperty('expectedRoundingMinor');
+    } else {
+      expect(correction?.envelope.payload.cashRoundingMinor).toBe(1);
+    }
+  });
+
+  it('ignores a numeric correction when the off-grid flag is set', () => {
+    expect(correctedRefund(envelope, { kind: 'rejected', error: { code: 'amount_mismatch', message: 'x',
+      data: { expectedRoundingOffGrid: true, expectedRoundingMinor: 5 } } })).toBeNull();
   });
 });
 
