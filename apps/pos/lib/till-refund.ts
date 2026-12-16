@@ -11,7 +11,7 @@ export type RefundTill = { sessionId: string; registerId: string; deviceId: stri
 export type RefundDraft = { quantities: Readonly<Record<string, number>>; reason: string; restock: boolean };
 
 export type RefundDiscount = { id: string; priceWithTax: number };
-/** getVendureOrder's order with its TALLY-DISCOUNT surcharges' ids (fetchTillDiscounts), which the connector leaves out. */
+/** fetchTillDiscounts reads the ids of the order's TALLY-DISCOUNT surcharges. */
 export type TillOrder = VendureOrder & { tallyDiscounts?: RefundDiscount[] };
 // The plugin's TALLY_DISCOUNT_SKU (packages/vendure-plugin/src/service/constants.ts): the surcharge of a till line discount.
 export const TALLY_DISCOUNT_SKU = 'TALLY-DISCOUNT';
