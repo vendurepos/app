@@ -88,6 +88,19 @@ export function takesEverythingLeft(order: TillOrder, quantities: RefundDraft['q
     && vendureRefundable(order).lines.every(line => (quantities[line.orderLineId] ?? 0) === line.refundableQuantity);
 }
 
+/** #578 (desk 2026-12-16): an earlier Refund of the order that is not Failed already returned its rounding
+ * (metadata.tallyRoundingMinor, or tallyCashRoundingMinor on refunds made before it), as the plugin's roundingReturned. */
+export function roundingReturned(order: TillOrder): boolean {
+  return (order.payments ?? []).flatMap(payment => payment.refunds ?? []).some(refund => {
+    const metadata = refund.metadata as Record<string, unknown> | null | undefined;
+    return refund.state !== 'Failed' && [metadata?.tallyRoundingMinor, metadata?.tallyCashRoundingMinor].some(minor => typeof minor === 'number' && minor !== 0);
+  });
+}
+
+function roundingGoes(order: TillOrder, quantities: RefundDraft['quantities']): boolean {
+  return takesEverythingLeft(order, quantities) && !roundingReturned(order);
+}
+
 /** Sum the order's cash rounding surcharges in ISO minor units. */
 export function saleCashRoundingMinor(order: TillOrder, precision: number): number {
   const money = refundMoney(order, precision);
@@ -107,8 +120,8 @@ export function refundTotalMinor(order: TillOrder, quantities: RefundDraft['quan
     // The plugin's own line-share rule, so partial refunds add up to the line and never trip amount_mismatch.
     if (quantity > 0) total += vendureLineRefundWithTax({ ...line, lineTotalWithTax: totals[line.orderLineId] }, quantity);
   }
-  // The plugin's roundingForRefund adds the bridge and the cash rounding only when this refund takes everything left on the lines.
-  if (takesEverythingLeft(order, quantities)) {
+  // The plugin's roundingForRefund adds the bridge and the cash rounding only when this refund takes everything left on the lines, unless an earlier refund already returned it (#578).
+  if (roundingGoes(order, quantities)) {
     const money = refundMoney(order, precision);
     total += order.surcharges.reduce((sum, surcharge, index) => sum + (surcharge.sku === TALLY_ROUNDING_SKU || surcharge.sku === TALLY_CASH_ROUNDING_SKU
       ? money.surcharges[index] : 0), 0);
@@ -123,7 +136,7 @@ export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: 
   const clientRefundId = ids?.clientRefundId ?? mintUuid();
   const now = ids?.now ?? new Date().toISOString();
   const clientOrderId = order.customFields?.tallyClientOrderId;
-  const cashRoundingMinor = version === 2 && takesEverythingLeft(order, draft.quantities) ? saleCashRoundingMinor(order, precision) : 0;
+  const cashRoundingMinor = version === 2 && roundingGoes(order, draft.quantities) ? saleCashRoundingMinor(order, precision) : 0;
   const payload: OrderRefundPayload = {
     clientRefundId, orderId: order.id,
     // Left out, never undefined or null, for an order without one: the plugin checks it against the order's when sent.
