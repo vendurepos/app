@@ -38,6 +38,8 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   chargeTaxMode: { v: 1 }; taxExempt: boolean; taxExemptReason?: 'required'; taxExemptCoupons: boolean; receiptEmail?: { v: 1 };
   /** #332: only when the plugin's `registerApproval` option is set. */
   registerApproval?: { thresholdMinor: number };
+  /** #970: POST /tally/v1/register-approvals records a manager's take-over of a parked sale; a till offers one only with this. */
+  parkedTakeover?: { v: 1 };
   cashierCheck?: { v: 2 };
   moneyUnits?: 'store';
   /** #487: the caller's own permissions on the active channel (a device-key till cannot read Admin `me`). */
@@ -88,6 +90,7 @@ export class TallyInfoController {
       paymentMethods: [...await this.paymentMethods.listed(ctx), ...await this.paymentMethods.listedStripeTerminal(ctx)],
       cashRounding: { v: 1 }, chargeTaxMode: { v: 1 },
       productEdit: { v: 1 },
+      parkedTakeover: { v: 1 }, // #970: whatever the registerApproval option says
       // Match the exemption gate for this channel and session (#542).
       taxExempt, ...(taxExempt && TAX_EXEMPT_SUPPORT.taxExemptReason ? { taxExemptReason: TAX_EXEMPT_SUPPORT.taxExemptReason } : {}),
       taxExemptCoupons: TAX_EXEMPT_SUPPORT.taxExemptCoupons, permissions: sessionChannelPermissions(ctx),

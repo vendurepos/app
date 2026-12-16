@@ -1,6 +1,6 @@
 import { RequestContextService, TransactionalConnection, runMigrations } from '@vendure/core';
 import { TestServer } from '@vendure/testing';
-import { TallyPosCashierAttribution1791900000000, TallyPosCashierCheck1791800000000, TallyPosClosureCountNote1792000000000 } from '../src';
+import { TallyPosCashierAttribution1791900000000, TallyPosCashierCheck1791800000000, TallyPosClosureCountNote1792000000000, TallyPosParkedTakeover1792100000000 } from '../src';
 import { describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, RegisterService, TallyPos1790648006022, TallyPosRegister1790800000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000, TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosV51790900000000, TallyPosVp2a1790720000000 } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
@@ -39,6 +39,17 @@ describe('the TallyPos migration', () => {
       ]);
       await new TallyPosCashierCheck1791800000000().up(runner);
       await new TallyPosCashierAttribution1791900000000().up(runner);
+      await new TallyPosParkedTakeover1792100000000().down(runner);
+      expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([
+        'ALTER TABLE "tally_register_approval" ADD "draftId" character varying',
+        'ALTER TABLE "tally_register_approval" ADD "kind" character varying NOT NULL DEFAULT \'variance\'',
+        'ALTER TABLE "tally_register_approval" ADD "parkedBy" character varying',
+        'ALTER TABLE "tally_register_approval" ADD "takenBy" character varying',
+        'ALTER TABLE "tally_register_approval" ALTER COLUMN "sessionId" DROP NOT NULL',
+        'ALTER TABLE "tally_register_approval" ALTER COLUMN "variance" DROP NOT NULL',
+        'CREATE UNIQUE INDEX "IDX_tally_register_approval_takeover" ON "tally_register_approval" ("channelId", "draftId", "parkedBy") WHERE "kind" = \'parked_takeover\' AND "approvedBy" IS NOT NULL',
+      ]);
+      await new TallyPosParkedTakeover1792100000000().up(runner);
       await new TallyPosClosureCountNote1792000000000().down(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query)).toEqual([
         'ALTER TABLE "tally_register_closure" ADD "countNote" text',
@@ -71,10 +82,12 @@ describe('the TallyPos migration', () => {
       await new TallyPosReceiptEmail1791400000000().up(runner);
       await new TallyPosRegisterApproval1791300000000().down(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query)).toEqual([
-        'CREATE TABLE "tally_register_approval" ("id" character varying NOT NULL, "channelId" character varying NOT NULL, "tokenHash" character varying, "sessionId" character varying NOT NULL, "variance" text NOT NULL, "approvedBy" character varying, "approvedByName" character varying, "requestedBy" character varying NOT NULL, "targetIdentifier" character varying NOT NULL, "expiresAt" TIMESTAMP WITH TIME ZONE, "usedAt" TIMESTAMP WITH TIME ZONE, "usedByCommandId" character varying, "closureId" character varying, "createdAt" TIMESTAMP NOT NULL DEFAULT now(), CONSTRAINT "UQ_11d965948dc768c2038aadd10c0" UNIQUE ("tokenHash"), CONSTRAINT "PK_b86921a4047f233675e72bb1067" PRIMARY KEY ("id"))',
+        'CREATE TABLE "tally_register_approval" ("id" character varying NOT NULL, "channelId" character varying NOT NULL, "kind" character varying NOT NULL DEFAULT \'variance\', "tokenHash" character varying, "sessionId" character varying, "variance" text, "draftId" character varying, "parkedBy" character varying, "takenBy" character varying, "approvedBy" character varying, "approvedByName" character varying, "requestedBy" character varying NOT NULL, "targetIdentifier" character varying NOT NULL, "expiresAt" TIMESTAMP WITH TIME ZONE, "usedAt" TIMESTAMP WITH TIME ZONE, "usedByCommandId" character varying, "closureId" character varying, "createdAt" TIMESTAMP NOT NULL DEFAULT now(), CONSTRAINT "UQ_11d965948dc768c2038aadd10c0" UNIQUE ("tokenHash"), CONSTRAINT "PK_b86921a4047f233675e72bb1067" PRIMARY KEY ("id"))',
+        'CREATE UNIQUE INDEX "IDX_tally_register_approval_takeover" ON "tally_register_approval" ("channelId", "draftId", "parkedBy") WHERE "kind" = \'parked_takeover\' AND "approvedBy" IS NOT NULL',
         'ALTER TABLE "tally_register_closure" ADD "approvalId" character varying',
       ]);
       await new TallyPosRegisterApproval1791300000000().up(runner);
+      await new TallyPosParkedTakeover1792100000000().up(runner);
       await new TallyPosDisplay1791200000000().down(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query)).toEqual([
         'CREATE TABLE "tally_display_code" ("code" character varying NOT NULL, "channelId" character varying NOT NULL, "deviceId" character varying NOT NULL, "expiresAt" TIMESTAMP WITH TIME ZONE NOT NULL, "spent" boolean NOT NULL DEFAULT false, CONSTRAINT "PK_54ea19feab97dc0c5371030ff54" PRIMARY KEY ("code"))',
@@ -137,15 +150,15 @@ describe('the TallyPos migration', () => {
     const config = pluginTestConfig({ dbConnectionOptions: {
       ...dbConnectionOptions, database, synchronize: false,
       migrations: [TallyPos1790648006022, TallyPosVp2a1790720000000, TallyPosRegister1790800000000, TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
-        TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000],
+        TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000, TallyPosParkedTakeover1792100000000],
     } });
     // runMigrations prints "Your database schema does not match…" when the schema diff is not empty.
     const printed = vi.spyOn(console, 'log');
     try {
       expect(await runMigrations(config)).toEqual(['TallyPos1790648006022', 'TallyPosVp2a1790720000000', 'TallyPosRegister1790800000000', 'TallyPosV51790900000000', 'TallyPosRegisterV21791000000000', 'TallyPosRegisterOpenVersion1791100000000',
-        'TallyPosDisplay1791200000000', 'TallyPosRegisterApproval1791300000000', 'TallyPosReceiptEmail1791400000000', 'TallyPosDisplayDevice1791500000000', 'TallyPosTaxExemptReason1791600000000', 'TallyPosClosureOpeningFloat1791700000000', 'TallyPosCashierCheck1791800000000', 'TallyPosCashierAttribution1791900000000', 'TallyPosClosureCountNote1792000000000']);
+        'TallyPosDisplay1791200000000', 'TallyPosRegisterApproval1791300000000', 'TallyPosReceiptEmail1791400000000', 'TallyPosDisplayDevice1791500000000', 'TallyPosTaxExemptReason1791600000000', 'TallyPosClosureOpeningFloat1791700000000', 'TallyPosCashierCheck1791800000000', 'TallyPosCashierAttribution1791900000000', 'TallyPosClosureCountNote1792000000000', 'TallyPosParkedTakeover1792100000000']);
       const output = printed.mock.calls.flat().join('\n');
-      expect(output).toMatch(/Successfully ran migration: TallyPos1790648006022[\s\S]*Successfully ran migration: TallyPosVp2a1790720000000[\s\S]*Successfully ran migration: TallyPosRegister1790800000000[\s\S]*Successfully ran migration: TallyPosV51790900000000[\s\S]*Successfully ran migration: TallyPosRegisterV21791000000000[\s\S]*Successfully ran migration: TallyPosRegisterOpenVersion1791100000000[\s\S]*Successfully ran migration: TallyPosDisplay1791200000000[\s\S]*Successfully ran migration: TallyPosRegisterApproval1791300000000[\s\S]*Successfully ran migration: TallyPosReceiptEmail1791400000000[\s\S]*Successfully ran migration: TallyPosDisplayDevice1791500000000[\s\S]*Successfully ran migration: TallyPosTaxExemptReason1791600000000[\s\S]*Successfully ran migration: TallyPosClosureOpeningFloat1791700000000[\s\S]*Successfully ran migration: TallyPosCashierCheck1791800000000[\s\S]*Successfully ran migration: TallyPosCashierAttribution1791900000000[\s\S]*Successfully ran migration: TallyPosClosureCountNote1792000000000/);
+      expect(output).toMatch(/Successfully ran migration: TallyPos1790648006022[\s\S]*Successfully ran migration: TallyPosVp2a1790720000000[\s\S]*Successfully ran migration: TallyPosRegister1790800000000[\s\S]*Successfully ran migration: TallyPosV51790900000000[\s\S]*Successfully ran migration: TallyPosRegisterV21791000000000[\s\S]*Successfully ran migration: TallyPosRegisterOpenVersion1791100000000[\s\S]*Successfully ran migration: TallyPosDisplay1791200000000[\s\S]*Successfully ran migration: TallyPosRegisterApproval1791300000000[\s\S]*Successfully ran migration: TallyPosReceiptEmail1791400000000[\s\S]*Successfully ran migration: TallyPosDisplayDevice1791500000000[\s\S]*Successfully ran migration: TallyPosTaxExemptReason1791600000000[\s\S]*Successfully ran migration: TallyPosClosureOpeningFloat1791700000000[\s\S]*Successfully ran migration: TallyPosCashierCheck1791800000000[\s\S]*Successfully ran migration: TallyPosCashierAttribution1791900000000[\s\S]*Successfully ran migration: TallyPosClosureCountNote1792000000000[\s\S]*Successfully ran migration: TallyPosParkedTakeover1792100000000/);
       expect(output).not.toMatch(/does not match/);
     } finally {
       printed.mockRestore();
@@ -182,6 +195,7 @@ describe('the TallyPos migration', () => {
         'CREATE INDEX "IDX_fe22f74cac6e8b89d66ac363a3" ON public.tally_receipt_email_window USING btree ("expiresAt")',
         'CREATE INDEX "IDX_tally_order_register_id" ON public."order" USING btree ("customFieldsTallyregisterid")',
         'CREATE INDEX "IDX_tally_order_session_id" ON public."order" USING btree ("customFieldsTallysessionid")',
+        'CREATE UNIQUE INDEX "IDX_tally_register_approval_takeover" ON public.tally_register_approval USING btree ("channelId", "draftId", "parkedBy") WHERE (((kind)::text = \'parked_takeover\'::text) AND ("approvedBy" IS NOT NULL))',
         'CREATE UNIQUE INDEX "PK_111e3d817dfccf5aef7998e28a5" ON public.tally_cashier_check USING btree (id)',
         'CREATE UNIQUE INDEX "PK_1d7f964f3713e76074220a57b4c" ON public.tally_display USING btree (id)',
         'CREATE UNIQUE INDEX "PK_330cffe5f4469e0c7f55994b786" ON public.tally_register USING btree ("channelId", id)',

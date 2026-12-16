@@ -9,6 +9,7 @@ import type { RegisterEnvelope } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
 import type { RegisterCommandType } from '../src/vendored/commands';
 import { TallyRegisterSession, TallyRegisterSessionAlias } from '../src/entities/register.entities';
+import { MAX_APPROVAL_FAILURES_PER_ACTOR } from '../src/service/constants';
 import { createPluginTestEnvironment } from './env';
 
 const NOW = Date.parse('2026-10-01T00:00:00.000Z');
@@ -521,7 +522,7 @@ describe('register approval (contract 3)', () => {
     const elsewhere = decode(await channel('approval-d'));
     await connection.rawConnection.getRepository(TallyCommand).update({ id: command.id }, { channelId: String(elsewhere) });
     expect(await ask({ closureId })).toMatchObject(UNKNOWN);
-    const BOTH = { status: 400, body: { code: 'invalid_payload', message: 'Expected exactly one of variance or closureId' } };
+    const BOTH = { status: 400, body: { code: 'invalid_payload', message: 'Expected exactly one of variance, closureId or parkedSale' } };
     expect(await ask({ closureId, variance: { cash: 600 } })).toMatchObject(BOTH);
     expect(await ask({})).toMatchObject(BOTH);
   });
@@ -549,5 +550,116 @@ describe('register approval (contract 3)', () => {
     const later = await ask();
     expect(shape(later)).toEqual(shape(earlier));
     expect((await approvals().findOneByOrFail({ tokenHash: sha256(later.body.approval) })).variance).toEqual({ cash: 600 });
+  });
+
+  // #970: the same route records a manager's take-over of a parked sale; no proof, so it can never approve a closure.
+  describe('parked-sale take-over (#970)', () => {
+    type Subject = { draftId: string; parkedBy: string; takenBy: string };
+    const stamp = () => `cashier-${uuid()}`;
+    const subject = (): Subject => ({ draftId: uuid(), parkedBy: stamp(), takenBy: stamp() });
+    const takeover = ({ draftId, parkedBy, takenBy }: Subject, extra: Record<string, unknown> = {}) =>
+      ({ parkedSale: { draftId, parkedBy }, takenBy, username: manager.email, password: 'secret-password', ...extra });
+    async function whoAmI(auth: string) {
+      const response = await fetch(`${base}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth },
+        body: JSON.stringify({ query: 'query { me { id } }' }) });
+      return decode((await response.json()).data.me.id);
+    }
+    const issued = async (draftId: string) => (await approvals().findBy({ draftId })).filter(row => row.approvedBy !== null);
+    let first: Subject & { takenAt: string };
+
+    it('T1. a manager with ApproveTallyPosVariance records the take-over: approver, time, draft, stamp and taker, and no proof', async () => {
+      const auth = await cashier();
+      const sale = subject();
+      const { status, body } = await approve(takeover(sale), auth);
+      expect(status).toBe(200);
+      expect(body).toEqual({ takeover: { ...sale, approvedBy: manager.userId, approvedByName: 'Mia Manager', takenAt: expect.any(String) } });
+      const row = await approvals().findOneByOrFail({ draftId: sale.draftId });
+      expect(row).toMatchObject({ kind: 'parked_takeover', ...sale, approvedBy: manager.userId, approvedByName: 'Mia Manager',
+        usedAt: expect.any(Date), tokenHash: null, expiresAt: null, sessionId: null, variance: null, requestedBy: await whoAmI(auth) });
+      expect(row.usedAt!.toISOString()).toBe(body.takeover.takenAt);
+      first = { ...sale, takenAt: body.takeover.takenAt };
+    });
+
+    it('T2. a wrong password answers 401, and the row stays unissued, a failure for the rate limit', async () => {
+      const sale = subject();
+      expect(await approve(takeover(sale, { password: 'not-the-password' }), await cashier())).toMatchObject({ status: 401, body: INVALID });
+      expect(await approvals().findOneByOrFail({ draftId: sale.draftId })).toMatchObject({ kind: 'parked_takeover', approvedBy: null });
+    });
+
+    it('T3. an administrator without ApproveTallyPosVariance gets 403 with the take-over message', async () => {
+      const clerk = await admin(['ReadOrder']);
+      expect(await approve(takeover(subject(), { username: clerk.email }), await cashier())).toEqual({ status: 403, headers: expect.anything(),
+        body: { code: 'approval_forbidden', message: "This user can't approve taking over a parked sale." } });
+    });
+
+    it("T4. T1's draft and stamp again answer 409 takeover_recorded with the first take-over, before any credential check; nothing is stored", async () => {
+      expect(first).toBeDefined();
+      const auth = await cashier();
+      const before = await approvals().countBy({ draftId: first.draftId });
+      const RECORDED = { status: 409, body: { code: 'takeover_recorded', message: 'This parked sale was already taken over from this cashier.',
+        data: { takenBy: first.takenBy, approvedByName: 'Mia Manager', takenAt: first.takenAt } } };
+      const again = { ...first, takenBy: stamp() };
+      expect(await approve(takeover(again), auth)).toMatchObject(RECORDED);
+      expect(await approve(takeover(again, { password: 'not-the-password' }), auth)).toMatchObject(RECORDED);
+      expect(await approvals().countBy({ draftId: first.draftId })).toBe(before);
+      expect(await issued(first.draftId)).toHaveLength(1);
+    });
+
+    it("T5. the same draft re-parked by T1's taker is taken over again, a second issued row", async () => {
+      expect(first).toBeDefined();
+      const sale = { draftId: first.draftId, parkedBy: first.takenBy, takenBy: stamp() };
+      expect(await approve(takeover(sale), await cashier())).toMatchObject({ status: 200, body: { takeover: sale } });
+      expect((await issued(first.draftId)).map(row => [row.parkedBy, row.takenBy]).sort())
+        .toEqual([[first.parkedBy, first.takenBy], [sale.parkedBy, sale.takenBy]].sort());
+    });
+
+    it('T6. no string a take-over answers with approves a closure: each is refused register_approval_invalid unknown', async () => {
+      const { s, r } = await session();
+      const command = closure(s, r, 10600);
+      expect(await send(command)).toMatchObject({ status: 'rejected', error: { code: 'register_approval_required' } });
+      const { status, body } = await approve(takeover(subject()), await cashier());
+      expect(status).toBe(200);
+      expect(body).not.toHaveProperty('approval');
+      const strings = Object.values(body.takeover as Record<string, unknown>).filter((value): value is string => typeof value === 'string');
+      expect(strings).toEqual(expect.arrayContaining([body.takeover.draftId, body.takeover.takenAt]));
+      for (const value of strings) {
+        expect(await send(resend(command, value)), value).toMatchObject({ status: 'rejected',
+          error: { code: 'register_approval_invalid', data: { reason: 'unknown' } } });
+      }
+    });
+
+    it('T7. failed take-overs and failed variance approvals share one rate limit', async () => {
+      const { s } = await session();
+      const auth = await cashier();
+      for (let i = 0; i < MAX_APPROVAL_FAILURES_PER_ACTOR - 2; i++) {
+        expect((await approve(takeover(subject(), { password: 'not-the-password' }), auth)).status).toBe(401);
+      }
+      for (let i = 0; i < 2; i++) expect((await approve(request(s, { password: 'not-the-password' }), auth)).status).toBe(401);
+      expect(await approve(request(s), auth)).toMatchObject({ status: 429, body: { code: 'approval_rate_limited' } });
+    });
+
+    it('T8. malformed take-over bodies are refused 400 invalid_payload with their messages, and nothing is stored', async () => {
+      const sale = subject();
+      const valid = takeover(sale);
+      const cases: Array<[unknown, string]> = [
+        [{ ...valid, variance: { cash: 600 } }, 'Expected exactly one of variance, closureId or parkedSale'],
+        [{ ...valid, sessionId: uuid() }, 'sessionId: not allowed with parkedSale'],
+        [request(uuid(), { takenBy: sale.takenBy }), 'takenBy: allowed only with parkedSale'],
+        [{ ...valid, takenBy: sale.parkedBy }, 'takenBy: expected a cashier other than parkedBy'],
+        [{ ...valid, parkedSale: { ...valid.parkedSale, extra: 1 } }, 'parkedSale: expected { draftId, parkedBy }'],
+        [{ ...valid, parkedSale: { ...valid.parkedSale, draftId: 'd'.repeat(65) } }, 'parkedSale.draftId: expected a non-empty string of at most 64 characters'],
+      ];
+      for (const [body, message] of cases) {
+        const answer = await approve(body);
+        expect.soft({ status: answer.status, body: answer.body }, message).toEqual({ status: 400, body: { code: 'invalid_payload', message } });
+      }
+      expect(await approvals().countBy({ draftId: sale.draftId })).toBe(0);
+    });
+
+    it('T9. GET /tally/v1/info advertises parkedTakeover: { v: 1 }', async () => {
+      const response = await fetch(`${base}/tally/v1/info`, { headers: { Authorization: superAdmin() } });
+      expect(response.status).toBe(200);
+      expect((await response.json()).parkedTakeover).toEqual({ v: 1 });
+    });
   });
 });
