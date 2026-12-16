@@ -153,6 +153,19 @@ describe.each([
       expect(result.status).toBe('applied');
       expect(result.warnings).toContainEqual(expect.objectContaining({ code: 'total_mismatch', bridgeMinor: 20 }));
     });
+
+    it('p3 refuses a bridge one raw unit past the scaled bound', async () => {
+      // U = 799: server tax 200, server total 999; till total 1020 gives a bridge of 21.
+      const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 799 }]);
+      const { payload } = command;
+      const display = payload.display!;
+      payload.subtotalMinor = payload.taxByRate![0].netMinor = display.subtotalMinor = display.lines[0].amountMinor = 820;
+      payload.totalMinor = payload.taxByRate![0].grossMinor = display.totalMinor = payload.payments[0].amountMinor = 1020;
+      displayAtIso(payload, precision);
+      expect(await run(command)).toMatchObject({
+        status: 'rejected', error: { code: 'total_mismatch', data: { bridgeMinor: 21, boundMinor: 20 } },
+      });
+    });
   }
 
   if (currency === 'JPY') {
@@ -197,6 +210,58 @@ describe.each([
       const result = await run(shiftedSale(200));
       expect(result.status).toBe('applied');
       expect(result.warnings).toContainEqual(expect.objectContaining({ code: 'total_mismatch', bridgeMinor: 200 }));
+    });
+
+    it('JPY p2 refuses a bridge one raw unit past the scaled bound', async () => {
+      // U = 799: server tax 200, server total 999; till total 1200 gives a bridge of 201.
+      const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 799 }]);
+      const { payload } = command;
+      const display = payload.display!;
+      display.currency = payload.currency = 'JPY';
+      display.exponent = 0;
+      payload.subtotalMinor = payload.taxByRate![0].netMinor = display.subtotalMinor = display.lines[0].amountMinor = 1000;
+      payload.totalMinor = payload.taxByRate![0].grossMinor = display.totalMinor = payload.payments[0].amountMinor = 1200;
+      displayAtIso(payload, precision);
+      expect(await run(command)).toMatchObject({
+        status: 'rejected', error: { code: 'total_mismatch', data: { bridgeMinor: 201, boundMinor: 200 } },
+      });
+    });
+
+    it('JPY p2 warns one raw unit past the scaled tax slack', async () => {
+      // U = 396: server tax 99, server total 495; till total 500 gives a silent bridge of 5.
+      // Till tax 200 differs by 101 for both the order and its only rate; the subtotal differs by just 96.
+      const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 396 }]);
+      command.version = newestVersion;
+      const { payload } = command;
+      const display = payload.display!;
+      display.currency = payload.currency = 'JPY';
+      display.exponent = 0;
+      payload.subtotalMinor = payload.taxByRate![0].netMinor = display.subtotalMinor = display.lines[0].amountMinor = 300;
+      payload.taxMinor = payload.taxByRate![0].taxMinor = display.taxMinor = 200;
+      payload.totalMinor = payload.taxByRate![0].grossMinor = display.totalMinor = payload.payments[0].amountMinor = 500;
+      displayAtIso(payload, precision);
+      const result = await run(command);
+      expect(result.status, JSON.stringify(result)).toBe('applied');
+      expect(result.warnings).toEqual([
+        { code: 'figures_mismatch', fields: [{ field: 'taxMinor', tillMinor: 200, serverMinor: 99 }] },
+        { code: 'tax_rate_mismatch', ratePpm: 250000, expectedMinor: 200, serverMinor: 99 },
+      ]);
+    });
+
+    it('JPY p2 refuses an off-grid cash rounding without storing the order', async () => {
+      const command = shiftedSale(0);
+      const { payload } = command;
+      // The unrounded goods total is 1000 (display 10 JPY); the cash leg takes off 5 raw units.
+      payload.totalMinor = payload.payments[0].amountMinor = 995;
+      Object.assign(payload, { cashRoundings: [{ paymentId: payload.payments[0].clientPaymentId, minor: -5 }] });
+      const count = parse('query { orders { totalItems } }');
+      const before = await adminClient.query(count);
+      expect(await run(command)).toMatchObject({
+        status: 'rejected', error: { code: 'invalid_payload',
+          message: expect.stringContaining("cashRoundings[0].minor: expected a whole ISO minor unit at the store's precision") },
+      });
+      const after = await adminClient.query(count);
+      expect(after.orders.totalItems).toBe(before.orders.totalItems);
     });
 
     it('JPY p2 figures at the scaled slack edge do not warn', async () => {
