@@ -4,7 +4,7 @@ import { Button, HStack, OrderDetail, RecordTabs, Text, VStack, type OrderHistor
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { PosOrder, PosRefund } from '@tallyui/pos';
 import { useDateLocale } from './language-setting';
-import { isoOrder, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
+import { readableIsoOrder, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
 import { noteLabel, useOrderNotes } from './order-notes';
 import { fetchRegisters, type ListedRegister } from './register-choice';
 import { canReopen, reopenRefusedText } from './reopen-refused';
@@ -36,7 +36,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
   const { order, notice, loading, reload } = useOrderDetail(session, 'orderId' in target ? target.orderId : null, t);
   const notes = useOrderNotes(session, 'orderId' in target ? target.orderId : null);
   const [showReceipt, setShowReceipt] = useState(false);
-  const iso = useMemo(() => order ? isoOrder(order, sessionMoneyPrecision(session)) : null, [order, session]);
+  const iso = useMemo(() => order ? readableIsoOrder(order, sessionMoneyPrecision(session)) : null, [order, session]);
   const view = iso ? orderDetailView(iso, t) : null;
   const refused = 'syncStatus' in row && row.syncStatus === 'rejected' ? row : null;
   const resend = refused && onRetry ? canSendAgain(refused) ? 'send-again' : canSendWithoutAddress(refused) ? 'send-without-address' : null : null;
