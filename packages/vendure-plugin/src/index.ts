@@ -4,6 +4,7 @@ export { TallyPosPlugin } from './plugin';
 export type { TallyPosPluginOptions } from './plugin';
 export { TallyReceiptEmailEvent } from './events/receipt-email.event';
 export { RECONCILE_TASK_MAX_PAYMENTS, RECONCILE_TASK_TIMEOUT_MS, tallyReconcilePendingRefundsTask } from './config/pending-refund-task';
+export { tallyPruneAttemptsTask } from './config/attempt-prune-task';
 export { tallyPosApproveVariance, tallyPosPairDisplay, tallyPosRefund, tallyPosResetDisplayDevice, tallyPosSell, tallyPosTaxExempt } from './config/permissions';
 export { POS_TILL_ROLE_CODE, POS_TILL_PERMISSIONS } from './config/pos-till-role';
 export { TallyPriceStrategy } from './config/strategies';
@@ -39,3 +40,4 @@ export { TallyPosCashierAttribution1791900000000 } from './migrations/1791900000
 export { TallyPosClosureCountNote1792000000000 } from './migrations/1792000000000-TallyPosClosureCountNote';
 export { TallyPosParkedTakeover1792100000000 } from './migrations/1792100000000-TallyPosParkedTakeover';
 export { TallyPosApprovalCreatedAtTz1792200000000 } from './migrations/1792200000000-TallyPosApprovalCreatedAtTz';
+export { TallyPosAttemptIndexes1792300000000 } from './migrations/1792300000000-TallyPosAttemptIndexes';
