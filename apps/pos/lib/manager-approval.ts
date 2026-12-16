@@ -1,8 +1,12 @@
-import { vendureRegisterApprovalToStore, type VendureMoneyUnits } from '@tallyui/connector-vendure';
-import type { ServerCapabilities } from '@tallyui/core';
+import { vendureRecountCountedToStore, vendureRegisterApprovalToStore, type VendureMoneyUnits } from '@tallyui/connector-vendure';
+import { minorUnitDigits, type ServerCapabilities } from '@tallyui/core';
 import { closureVariance } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { sessionContext, type Session } from './session';
+
+// #1012: the count screen waits on the info read before any sheet opens, so a stalled store is given up on after this long
+// (the same bound as READ_TIMEOUT_MS in use-sale-settings.ts).
+export const APPROVAL_INFO_TIMEOUT_MS = 10_000;
 
 /** The store checks a manager's sign-in (#332): contract 3, the store's registerApproval, and a session the store holds. */
 export function usesStoreApproval(capabilities: ServerCapabilities | undefined, liveAtStore: boolean): boolean {
@@ -13,9 +17,55 @@ export function usesStoreApproval(capabilities: ServerCapabilities | undefined, 
 export function approvalVariance(counted: Record<string, number>, expected: Record<string, number>): Record<string, number> {
   // The route takes only cash and external, and the close's closureVariance must equal what it approved. The plugin's
   // strict shape refuses any other counted or tillExpected key on a closure, so on a real close nothing is dropped.
-  return Object.fromEntries(Object.entries(closureVariance(counted, expected)).filter(([key]) => key === 'cash' || key === 'external'));
+  return approvalTenders(closureVariance(counted, expected));
+}
+function approvalTenders(values: Record<string, number>) {
+  return Object.fromEntries(Object.entries(values).filter(([key]) => key === 'cash' || key === 'external'));
 }
 
+/** #1012: /tally/v1/info advertises the counted approval form (`registerApprovalCounted: { v }`, v an integer of at least 1). */
+export function approvalCountedAdvertised(info: unknown): boolean {
+  const flag = info && typeof info === 'object' && 'registerApprovalCounted' in info && info.registerApprovalCounted;
+  return !!flag && typeof flag === 'object' && !Array.isArray(flag) && 'v' in flag && typeof flag.v === 'number' && Number.isInteger(flag.v) && flag.v >= 1;
+}
+/** One GET /tally/v1/info: true or false only from a 2xx JSON object, null otherwise. */
+export async function readApprovalCountedAdvertised(session: Session, signal?: AbortSignal): Promise<boolean | null> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const aborted = new Promise<null>((resolve) => controller.signal.addEventListener('abort', () => resolve(null), { once: true }));
+  signal?.addEventListener('abort', abort);
+  if (signal?.aborted) abort();
+  const timer = setTimeout(abort, APPROVAL_INFO_TIMEOUT_MS);
+  try {
+    const read = fetch(`${session.url}/tally/v1/info`, { headers: sessionContext(session).headers, signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        const body = await response.json().catch(() => undefined);
+        return body !== null && typeof body === 'object' && !Array.isArray(body) ? approvalCountedAdvertised(body) : null;
+      });
+    return await Promise.race([aborted, read]);
+  } catch { return null; }
+  finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+}
+/** The store keeps money in units other than its currency's, or cannot name its currency. */
+export function storeScalesMoney(units: VendureMoneyUnits | null): boolean {
+  return units?.capabilities?.moneyUnits === 'store' && (typeof units.currency !== 'string' || !/^[A-Z]{3}$/.test(units.currency) || units.currency === 'XXX' || units.precision !== minorUnitDigits(units.currency));
+}
+export type ApprovalFigure = { variance: Record<string, number> } | { counted: Record<string, number> };
+export type ApprovalOpening = { kind: 'typed' } | { kind: 'refused' } | { kind: 'unreachable' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure: ApprovalFigure };
+/** #1012: Advertised, either scale: send counted in store units.
+ * Absent or unreadable, same scale: send variance.
+ * Different scale: refuse when absent; report the store as unreachable when unreadable. */
+export async function approvalOpening({ session, capabilities, liveAtStore, sessionId, units, counted, expected }: {
+  session: Session; capabilities: ServerCapabilities | undefined; liveAtStore: boolean; sessionId: string | undefined;
+  units: VendureMoneyUnits | null; counted: Record<string, number>; expected: Record<string, number>;
+}, read: (session: Session) => Promise<boolean | null> = readApprovalCountedAdvertised): Promise<ApprovalOpening> {
+  if (!usesStoreApproval(capabilities, liveAtStore) || !sessionId) return { kind: 'typed' };
+  const variance = approvalVariance(counted, expected);
+  const advertised = await read(session);
+  if (advertised === true) return { kind: 'manager', sessionId, variance, figure: { counted: approvalTenders(counted) } };
+  return storeScalesMoney(units) ? { kind: advertised === null ? 'unreachable' : 'refused' } : { kind: 'manager', sessionId, variance, figure: { variance } };
+}
 export type ApprovalFailureCode = 'invalid_credentials' | 'forbidden' | 'rate_limited' | 'session_gone' | 'request_unknown'
   | 'session_ended' | 'store_unreachable' | 'failed';
 
@@ -45,8 +95,8 @@ const STORE_CODES: Record<string, ApprovalFailureCode> = {
 };
 
 type Credentials = { sessionId: string; username: string; password: string };
-/** 4.3d: a first close posts the variance the till computed; a refused closure posts its id, so a blind till sends no figure. */
-export type ApprovalInput = Credentials & ({ variance: Record<string, number> } | { closureId: string });
+/** A first close posts counted or variance; a refused closure posts its id, so a blind till sends no figure. */
+export type ApprovalInput = Credentials & (ApprovalFigure | { closureId: string });
 
 /** POST /tally/v1/register-approvals. The password goes only into this request's body; nothing here logs or keeps it. */
 export async function requestManagerApproval(session: Session, input: ApprovalInput, units: VendureMoneyUnits | null): Promise<ManagerApproval> {
@@ -66,9 +116,11 @@ export async function requestReapproval(session: Session, input: Credentials & {
 async function postApproval(session: Session, input: ApprovalInput, units: VendureMoneyUnits | null): Promise<{ result: ManagerApproval; legacy?: boolean }> {
   if (!units) return { result: { ok: false, code: 'failed' } };
   const { sessionId, username, password } = input;
-  const figure = 'closureId' in input ? { closureId: input.closureId } : { variance: input.variance };
   let payload: ApprovalInput;
-  try { payload = vendureRegisterApprovalToStore({ sessionId, ...figure, username, password }, units); }
+  try {
+    payload = 'counted' in input ? { sessionId, counted: vendureRecountCountedToStore(approvalTenders(input.counted), units), username, password }
+      : vendureRegisterApprovalToStore({ sessionId, ...('closureId' in input ? { closureId: input.closureId } : { variance: input.variance }), username, password }, units);
+  }
   catch { return { result: { ok: false, code: 'failed' } }; }
   const response = await fetch(`${session.url}/tally/v1/register-approvals`, {
     method: 'POST',
