@@ -1,7 +1,7 @@
-import { Administrator, idsAreEqual, Permission, type RequestContext, type TransactionalConnection } from '@vendure/core';
-import { getUserChannelsPermissions } from '@vendure/core/dist/service/helpers/utils/get-user-channels-permissions';
+import { Administrator, Permission, type RequestContext, type TransactionalConnection } from '@vendure/core';
 import { tallyPosSell } from '../config/permissions';
 import { TallyCashierCheck } from '../entities/cashier-check.entity';
+import { channelPermissions } from './channel-permissions';
 import { CASHIER_CHECK_ATTRIBUTION_MS, CASHIER_CHECK_SKEW_MS } from './constants';
 
 export type CashierCheckRefusal = 'unknown' | 'other_key' | 'other_channel' | 'administrator_gone' | 'cashier_mismatch' | 'expired';
@@ -18,7 +18,7 @@ export async function verifyCashierCheck(connection: TransactionalConnection, ct
   const admin = await connection.getRepository(ctx, Administrator).findOne({ where: { id: row.administratorId },
     relations: { user: { roles: { channels: true } } } });
   if (!admin || admin.deletedAt || !admin.user || admin.user.deletedAt) return { refused: 'administrator_gone' };
-  const permissions = getUserChannelsPermissions(admin.user).find(channel => idsAreEqual(channel.id, ctx.channelId))?.permissions;
+  const permissions = channelPermissions(admin.user, ctx.channelId);
   if (!permissions?.some(permission => permission === Permission.SuperAdmin || permission === tallyPosSell.Permission || permission === Permission.CreateOrder)) {
     return { refused: 'administrator_gone' };
   }

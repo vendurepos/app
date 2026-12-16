@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { Administrator, API_KEY_AUTH_STRATEGY_NAME, type AuthenticationStrategy, ConfigService, idsAreEqual, NativeAuthenticationStrategy, Permission,
+import { Administrator, API_KEY_AUTH_STRATEGY_NAME, type AuthenticationStrategy, ConfigService, NativeAuthenticationStrategy, Permission,
   RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
-import { getUserChannelsPermissions } from '@vendure/core/dist/service/helpers/utils/get-user-channels-permissions';
 import { tallyPosSell } from '../config/permissions';
 import { TallyCashierCheck } from '../entities/cashier-check.entity';
+import { channelPermissions } from './channel-permissions';
 import { CASHIER_CHECK_FAILURE_WINDOW_MS, MAX_CASHIER_CHECK_FAILURES_PER_ACTOR, MAX_CASHIER_CHECK_FAILURES_PER_IDENTIFIER, REGISTER_LOCK_NAMESPACE } from './constants';
 
 export type CashierCheckBody = { username: string; password: string };
@@ -55,7 +55,7 @@ export class CashierCheckService {
     const adminCtx = await this.contexts.create({ apiType: 'admin', channelOrToken: ctx.channel });
     const user = await strategy.authenticate(adminCtx, { username: body.username, password: body.password });
     if (!user || user.verified === false) return REFUSED;
-    const permissions = getUserChannelsPermissions(user).find(channel => idsAreEqual(channel.id, ctx.channelId))?.permissions;
+    const permissions = channelPermissions(user, ctx.channelId);
     if (!permissions?.some(permission => permission === Permission.SuperAdmin || permission === tallyPosSell.Permission || permission === Permission.CreateOrder)) return REFUSED;
     const admin = await this.connection.getRepository(ctx, Administrator).findOneBy({ user: { id: user.id } });
     if (!admin || admin.deletedAt) return REFUSED;
