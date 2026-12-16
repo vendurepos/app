@@ -1921,6 +1921,37 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect(handlerFake.createRefund).not.toHaveBeenCalled();
   });
 
+  it('(y1b) a stale click is refused when a failed row written before 41636b98 carries the Stripe refund only as its transactionId', async () => {
+    const { pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_y1b', state: 'Failed', metadata: {
+      stripeRefundStatus: 'failed', tallyFailedObservedAt: new Date(NOW.getTime() - 30 * 60_000).toISOString() } }]);
+    const key = `tally-refund-${pi}-${paymentId}-0-500`;
+    answerKey(pi, 're_y1b', 'failed', key);
+    const order = await server.app.get(OrderService).findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    payment.refunds = [];
+    handlerFake.createRefund.mockClear();
+    const result = await connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 500, order!, payment, method.handler.args, method));
+    expect(result).toMatchObject({ state: 'Failed', metadata: { stripeRefundError: expect.stringMatching(/^refund_key_used: a Failed refund on pi_/) } });
+    expect(handlerFake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it("(y1c) a fresh read after a failed row's Stripe refund carries the key moves the key on and reaches Stripe once", async () => {
+    const { pi, orderId, paymentId } = await cardPayment([{ transactionId: 're_y1c', state: 'Failed', metadata: {
+      stripeRefundId: 're_y1c', stripeRefundStatus: 'failed', tallyFailedObservedAt: new Date(NOW.getTime() - 30 * 60_000).toISOString() } }]);
+    const key = `tally-refund-${pi}-${paymentId}-0-500`;
+    answerKey(pi, 're_y1c', 'failed', key);
+    const order = await server.app.get(OrderService).findOne(ctx, orderId);
+    const payment = await connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    const method = await connection.getRepository(ctx, PaymentMethod).findOneByOrFail({ code: payment.method, channels: { id: ctx.channelId } });
+    handlerFake.createRefund.mockClear();
+    handlerFake.createRefund.mockResolvedValueOnce({ object: 'refund', id: 're_y1c2', payment_intent: pi, amount: 500, status: 'succeeded' });
+    const result = await connection.withTransaction(ctx, tx => handler.createRefund(tx, { paymentId, lines: [], reason: 'test' }, 500, order!, payment, method.handler.args, method));
+    expect(handlerFake.createRefund).toHaveBeenCalledTimes(1);
+    expect(handlerFake.createRefund).toHaveBeenCalledWith(pi, 500, `${key}-failed1`);
+    expect(result).toMatchObject({ state: 'Settled', transactionId: 're_y1c2' });
+  });
+
   it('(y2) a stale click is refused when a never-reached row carries its key', async () => {
     const { ids: [id], pi, orderId, paymentId } = await cardPayment([neverReached('k-y2')]);
     const key = `tally-refund-${pi}-${paymentId}-0-500`;
