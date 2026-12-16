@@ -1403,15 +1403,22 @@ describe('pending Stripe Terminal refund reconciliation', () => {
   });
 
   it('(u3) does not adopt a key match with a different amount', async () => {
-    const { paymentId, pi, ids } = await cardPayment([{ transactionId: '', total: 500, metadata: { tallyRefundKey: 'k-u3', stripeRefundStatus: 'uncertain' } }]);
+    const { paymentId, pi, ids, orderId } = await cardPayment([{ transactionId: '', total: 500, metadata: { tallyRefundKey: 'k-u3', stripeRefundStatus: 'uncertain' } }]);
     answerKey(pi, 're_u3', 'succeeded', 'k-u3', 400);
     const warn = vi.spyOn(Logger, 'warn');
     try {
       expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([{ id: ids[0], state: 'Pending', checked: false, needsAttention: false }]);
       const row = await stored(ids[0]);
       expect(row).toMatchObject({ state: 'Pending', transactionId: '', metadata: { tallyCheckedAt: NOW.toISOString() } });
+      expect(row.metadata.tallyUnmatchedAt).toBe(NOW.toISOString());
       expect(row.metadata).not.toHaveProperty('stripeRefundId');
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('not adopting it'), expect.any(String));
+      expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
+        note: `Card refund of 5.00 EUR stays pending: Stripe's refund re_u3 under its key (k-u3) refunds 4.00 EUR, not 5.00 EUR, so the POS does not match it to this refund. This refund still counts as paid out. Check it in Stripe. Do not pay the customer again until you have.`,
+      } }]);
+      await reconciler.reconcilePayment(ctx, paymentId);
+      expect(await notes(orderId)).toHaveLength(1);
+      expect((await stored(ids[0])).state).toBe('Pending');
     } finally { warn.mockRestore(); }
   });
 
@@ -1677,9 +1684,27 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       expect(pending.metadata).not.toHaveProperty('stripeRefundId');
       expect(pending.metadata).not.toHaveProperty('tallyFailedObservedAt');
       expect(await stored(settledId)).toMatchObject({ state: 'Settled', transactionId: 're_w2', metadata: { stripeRefundId: 're_w2' } });
-      expect(await notes(orderId)).toEqual([]);
+      expect(pending.metadata.tallyUnmatchedAt).toBe(NOW.toISOString());
+      expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
+        note: `Card refund of 5.00 EUR stays pending: Stripe's refund re_w2 under its key (k-w2) is already recorded on another refund of this payment, so the POS does not record it twice. This refund still counts as paid out. Check the order's refunds in Stripe. Do not pay the customer again until you have.`,
+      } }]);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('already recorded on another refund of this payment'), expect.any(String));
+      await reconciler.reconcilePayment(ctx, paymentId);
+      expect(await notes(orderId)).toHaveLength(1);
+      expect((await stored(pendingId)).state).toBe('Pending');
     } finally { warn.mockRestore(); }
+  });
+
+  it('(z1) preserves an existing unmatched stamp without adding a note for an already recorded refund', async () => {
+    const tallyUnmatchedAt = '2026-01-01T00:00:00.000Z';
+    const { ids: [, pendingId], pi, orderId, paymentId } = await cardPayment([
+      { transactionId: 're_z1', state: 'Settled', metadata: { stripeRefundId: 're_z1' } },
+      { transactionId: '', metadata: { tallyRefundKey: 'k-z1', stripeRefundStatus: 'uncertain', tallyUnmatchedAt }, createdAt: new Date(NOW.getTime() - 2 * 3_600_000) },
+    ]);
+    answerKey(pi, 're_z1', 'succeeded', 'k-z1');
+    await reconciler.reconcilePayment(ctx, paymentId);
+    expect(await notes(orderId)).toEqual([]);
+    expect(await stored(pendingId)).toMatchObject({ state: 'Pending', metadata: { tallyUnmatchedAt, tallyCheckedAt: NOW.toISOString() } });
   });
 
   it('(w3) does not adopt an already recorded refund onto a never-reached row', async () => {
@@ -1700,7 +1725,7 @@ describe('pending Stripe Terminal refund reconciliation', () => {
   });
 
   it('(w4) adopts a Stripe refund only on the first of two Pending rows with the same key', async () => {
-    const { ids: [firstId, secondId], pi, paymentId } = await cardPayment([
+    const { ids: [firstId, secondId], pi, paymentId, orderId } = await cardPayment([
       { transactionId: '', metadata: { tallyRefundKey: 'k-w4', stripeRefundStatus: 'uncertain' } },
       { transactionId: '', metadata: { tallyRefundKey: 'k-w4', stripeRefundStatus: 'uncertain' } },
     ]);
@@ -1709,9 +1734,14 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     try {
       await reconciler.reconcilePayment(ctx, paymentId);
       expect(await stored(firstId)).toMatchObject({ state: 'Settled', transactionId: 're_w4' });
+      expect((await stored(firstId)).metadata).not.toHaveProperty('tallyUnmatchedAt');
       const second = await stored(secondId);
       expect(second.state).toBe('Pending');
       expect(second.metadata).not.toHaveProperty('stripeRefundId');
+      expect(second.metadata.tallyUnmatchedAt).toBe(NOW.toISOString());
+      expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
+        note: expect.stringMatching(/re_w4.*already recorded on another refund of this payment/),
+      } }]);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('already recorded on another refund of this payment'), expect.any(String));
     } finally { warn.mockRestore(); }
   });
