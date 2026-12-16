@@ -1,3 +1,4 @@
+import { vendureRegisterApprovalToStore, type VendureMoneyUnits } from '@tallyui/connector-vendure';
 import type { ServerCapabilities } from '@tallyui/core';
 import { closureVariance } from '@tallyui/pos';
 import type { AppT } from './app-strings';
@@ -48,27 +49,31 @@ type Credentials = { sessionId: string; username: string; password: string };
 export type ApprovalInput = Credentials & ({ variance: Record<string, number> } | { closureId: string });
 
 /** POST /tally/v1/register-approvals. The password goes only into this request's body; nothing here logs or keeps it. */
-export async function requestManagerApproval(session: Session, input: ApprovalInput): Promise<ManagerApproval> {
-  return (await postApproval(session, input)).result;
+export async function requestManagerApproval(session: Session, input: ApprovalInput, units: VendureMoneyUnits | null): Promise<ManagerApproval> {
+  return (await postApproval(session, input, units)).result;
 }
 
 /**
  * A refused closure's approval: by closure id, else (a plugin from before 4.3d, which answers 400 invalid_payload to a
  * closureId and still sends the refusal's variance) once more with the variance TallyUI read from the refusal.
  */
-export async function requestReapproval(session: Session, input: Credentials & { closureId: string; variance: Record<string, number> }): Promise<ManagerApproval> {
+export async function requestReapproval(session: Session, input: Credentials & { closureId: string; variance: Record<string, number> }, units: VendureMoneyUnits | null): Promise<ManagerApproval> {
   const { closureId, variance, ...credentials } = input;
-  const first = await postApproval(session, { ...credentials, closureId });
-  return first.legacy ? requestManagerApproval(session, { ...credentials, variance }) : first.result;
+  const first = await postApproval(session, { ...credentials, closureId }, units);
+  return first.legacy ? requestManagerApproval(session, { ...credentials, variance }, units) : first.result;
 }
 
-async function postApproval(session: Session, input: ApprovalInput): Promise<{ result: ManagerApproval; legacy?: boolean }> {
+async function postApproval(session: Session, input: ApprovalInput, units: VendureMoneyUnits | null): Promise<{ result: ManagerApproval; legacy?: boolean }> {
+  if (!units) return { result: { ok: false, code: 'failed' } };
   const { sessionId, username, password } = input;
   const figure = 'closureId' in input ? { closureId: input.closureId } : { variance: input.variance };
+  let payload: ApprovalInput;
+  try { payload = vendureRegisterApprovalToStore({ sessionId, ...figure, username, password }, units); }
+  catch { return { result: { ok: false, code: 'failed' } }; }
   const response = await fetch(`${session.url}/tally/v1/register-approvals`, {
     method: 'POST',
     headers: { ...sessionContext(session).headers, 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId, ...figure, username, password }),
+    body: JSON.stringify(payload),
   }).catch(() => null);
   if (!response) return { result: { ok: false, code: 'store_unreachable' } };
   const body: unknown = await response.json().catch(() => null);

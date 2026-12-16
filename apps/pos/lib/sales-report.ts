@@ -1,3 +1,4 @@
+import { vendureSalesReportToIso, type VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { sessionContext, type Session } from './session';
 
 /**
@@ -54,24 +55,25 @@ export type SalesReportOutcome =
 type Init = { signal?: AbortSignal };
 
 /** GET /tally/v1/reports/sales/v2: the store's figures for a range, optionally for one register or cashier. */
-export const fetchSalesReportV2 = (session: Session, query: SalesReportQuery, init?: Init) => fetchReport('v2', session, query, init);
+export const fetchSalesReportV2 = (session: Session, query: SalesReportQuery, units: VendureMoneyUnits | null, init?: Init) => fetchReport('v2', session, query, units, init);
 
 /**
  * v6 first; a plugin older than v6 (404) answers v5, and so on down to v2; one older than v2 is unsupported, as v2 alone
  * answers. Any other answer (a refusal, an error) is final: it never falls back.
  */
-export async function fetchSalesReport(session: Session, query: SalesReportQuery, init?: Init): Promise<SalesReportOutcome> {
-  const v6 = await fetchReport('v6', session, query, init);
+export async function fetchSalesReport(session: Session, query: SalesReportQuery, units: VendureMoneyUnits | null, init?: Init): Promise<SalesReportOutcome> {
+  const v6 = await fetchReport('v6', session, query, units, init);
   if (v6.status !== 'unsupported') return v6;
-  const v5 = await fetchReport('v5', session, query, init);
+  const v5 = await fetchReport('v5', session, query, units, init);
   if (v5.status !== 'unsupported') return v5;
-  const v4 = await fetchReport('v4', session, query, init);
+  const v4 = await fetchReport('v4', session, query, units, init);
   if (v4.status !== 'unsupported') return v4;
-  const v3 = await fetchReport('v3', session, query, init);
-  return v3.status === 'unsupported' ? fetchSalesReportV2(session, query, init) : v3;
+  const v3 = await fetchReport('v3', session, query, units, init);
+  return v3.status === 'unsupported' ? fetchSalesReportV2(session, query, units, init) : v3;
 }
 
-async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6', session: Session, query: SalesReportQuery, init?: Init): Promise<SalesReportOutcome> {
+async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6', session: Session, query: SalesReportQuery, units: VendureMoneyUnits | null, init?: Init): Promise<SalesReportOutcome> {
+  if (!units) return { status: 'error', message: 'The store money has not been read' };
   const params = new URLSearchParams({ from: query.from, to: query.to, timezone: query.timezone });
   if (query.registerId !== undefined) params.set('registerId', query.registerId);
   if (query.cashierId !== undefined) params.set('cashierId', query.cashierId);
@@ -82,7 +84,7 @@ async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6', session: S
     if (response.status === 404) return { status: 'unsupported' };
     if (response.status === 403) return { status: 'forbidden' };
     const body: unknown = await response.json().catch(() => null);
-    if (response.ok && body && typeof body === 'object') return { status: 'ok', report: body as SalesReport };
+    if (response.ok && body && typeof body === 'object') return { status: 'ok', report: vendureSalesReportToIso(body as SalesReport, units) };
     const message = (body as { message?: unknown } | null)?.message;
     return { status: 'error', message: typeof message === 'string' ? message : `Sales report failed (HTTP ${response.status})` };
   } catch (error) {

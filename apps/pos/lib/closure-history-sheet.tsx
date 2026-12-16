@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import type { VendureMoneyUnits } from '@tallyui/connector-vendure';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { Button, DateRangeMenu, Dialog, DialogContent, DialogTitle, Tabs, TabsList, TabsTrigger, Text } from '@tallyui/components';
 import { formatClosureDate, presetRange, watchFresh, type Actor, type Closure, type ClosureCollection, type DatePreset, type DayRange, type RegisterSession, type useRegisterSession } from '@tallyui/pos';
@@ -43,8 +44,8 @@ function FilterSelect({ id, value, options, onChange }: {
   );
 }
 
-export function ClosureList({ closures, session, registerId, storeKey, store, currency, timezone, blind, active: open, view = 'list', actor, ownSession }: {
-  closures: ClosureCollection | null; session: Session | null; registerId: string;
+export function ClosureList({ closures, session, units, registerId, storeKey, store, currency, timezone, blind, active: open, view = 'list', actor, ownSession }: {
+  closures: ClosureCollection | null; units: VendureMoneyUnits | null; session: Session | null; registerId: string;
   storeKey: string; store: string; currency: string; timezone: string; blind: boolean; active: boolean; view?: 'list' | 'table'; actor?: Actor;
   ownSession?: RegisterSession | null;
 }) {
@@ -64,14 +65,16 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   const [period, setPeriod] = useState<{ preset: DatePreset | 'custom'; range: DayRange }>(() => ({ preset: 'today', range: presetRange('today', new Date(), timezone) }));
   const [cashier, setCashier] = useState('all');
   const [register, setRegister] = useState('all');
+  const unitsRef = useRef(units);
+  unitsRef.current = units;
   // Every register's closures from the server, once per open; a late answer after the dialog closed is dropped.
   useEffect(() => {
     setRemote(NO_REMOTE); setRemoteError(false);
     if (!open || !session) return;
     let cancelled = false;
-    fetchChannelClosures(session, storeKey).then((answer) => { if (!cancelled) setRemote(answer); }, () => { if (!cancelled) setRemoteError(true); });
+    fetchChannelClosures(session, storeKey, unitsRef.current).then((answer) => { if (!cancelled) setRemote(answer); }, () => { if (!cancelled) setRemoteError(true); });
     return () => { cancelled = true; };
-  }, [open, session, storeKey, reload]);
+  }, [open, session, storeKey, reload, units?.precision, units?.currency, units?.capabilities?.moneyUnits]);
   useEffect(() => {
     setFound([]);
     if (!open || !closures || !registerId) return;
@@ -116,7 +119,7 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   const printRemoteX = async (target: { registerId: string }) => {
     setError(''); setXNotice(null);
     if (!session) return;
-    const answer = await remoteXReport(session, target.registerId, { store, currency, timezone, locale, blind, printedAt: new Date().toISOString(), t });
+    const answer = await remoteXReport(session, target.registerId, { units, store, currency, timezone, locale, blind, printedAt: new Date().toISOString(), t });
     if ('notice' in answer) { setXNotice({ registerId: target.registerId, text: answer.notice, retry: answer.retry }); if (answer.refresh) setReload((count) => count + 1); return; }
     try { await printRemoteXReport(answer, target.registerId, actor, t); } catch (e) { setError(e instanceof Error ? e.message : String(e)); return; }
   };
@@ -254,8 +257,8 @@ export function ClosureList({ closures, session, registerId, storeKey, store, cu
   );
 }
 
-export function ClosureHistory({ closures, session, register, registerId, storeKey, store, currency, timezone, open, onOpenChange }: {
-  closures: ClosureCollection | null; session: Session | null; register: ReturnType<typeof useRegisterSession>; registerId: string | null | undefined;
+export function ClosureHistory({ closures, session, units, register, registerId, storeKey, store, currency, timezone, open, onOpenChange }: {
+  closures: ClosureCollection | null; units: VendureMoneyUnits | null; session: Session | null; register: ReturnType<typeof useRegisterSession>; registerId: string | null | undefined;
   storeKey: string; store: string; currency: string; timezone: string; open: boolean; onOpenChange: (open: boolean) => void;
 }) {
   const t = useAppT();
@@ -267,7 +270,7 @@ export function ClosureHistory({ closures, session, register, registerId, storeK
         <Dialog open onOpenChange={onOpenChange}>
           <DialogContent testID="closure-history">
             <DialogTitle>{t('vendurepos.closure_history.title')}</DialogTitle>
-            <ClosureList closures={closures} session={session} registerId={registerId} storeKey={storeKey} store={store} currency={currency} timezone={timezone} blind={register.blind} active={open} ownSession={register.session} />
+            <ClosureList units={units} closures={closures} session={session} registerId={registerId} storeKey={storeKey} store={store} currency={currency} timezone={timezone} blind={register.blind} active={open} ownSession={register.session} />
             <Button testID="closure-history-close" onPress={() => onOpenChange(false)}><Text>{t('vendurepos.closure_history.close')}</Text></Button>
           </DialogContent>
         </Dialog>
