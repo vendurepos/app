@@ -13,7 +13,7 @@ import type { CommandEnvelope } from '../src/vendored/commands';
 import { fiscalFiguresErrors } from '../src/vendored/fiscal-figures';
 import { payloadShapeErrors } from '../src/vendored/payload-shape';
 import { createPluginTestEnvironment } from './env';
-import { orderCommand } from './payloads';
+import { displayAtIso, orderCommand } from './payloads';
 
 // The trigger for a refused transition with sufficient payments: a test order process that
 // refuses one target state while `refuseTo` names it, as a merchant's own process could.
@@ -372,6 +372,36 @@ describe('error classes (ADR 0002 §2)', () => {
     const afterApplied = await counts();
     expect(await run(input)).toEqual({ ...result, status: 'duplicate' });
     expect(await counts()).toEqual(afterApplied);
+  });
+
+  it('#1003: a JPY sale on an EUR channel that also offers JPY (different ISO digits) is unsupported_currency, not stored', async () => {
+    const { activeChannel } = await adminClient.query<{ activeChannel: {
+      id: string; defaultCurrencyCode: string; availableCurrencyCodes: string[];
+    } }>(parse('query { activeChannel { id defaultCurrencyCode availableCurrencyCodes } }'));
+    const { id, defaultCurrencyCode, availableCurrencyCodes } = activeChannel;
+    expect(defaultCurrencyCode).toBe('EUR');
+    const currencies = parse(`mutation Currencies($id: ID!, $codes: [CurrencyCode!]!) {
+      updateChannel(input: { id: $id, availableCurrencyCodes: $codes }) { ... on Channel { id } }
+    }`);
+    try {
+      await adminClient.query(currencies, { id, codes: [...availableCurrencyCodes, 'JPY'] });
+      const input = orderCommand([{ ...mug(), unitPriceMinor: 15600 }]);
+      const { payload } = input;
+      payload.currency = 'JPY';
+      payload.display!.currency = 'JPY';
+      payload.display!.exponent = 0;
+      expect(payload.totalMinor % 100).toBe(0);
+      expect(payload.taxMinor % 100).toBe(0);
+      displayAtIso(payload, 2);
+      const before = await counts();
+      expect(await run(input)).toEqual({ id: input.id, status: 'rejected', error: {
+        code: 'unsupported_currency', message: 'The channel takes POS sales in EUR only, not JPY',
+      } });
+      expect(await counts()).toEqual(before);
+      expect(await ledgerFor(input)).toBeNull();
+    } finally {
+      await adminClient.query(currencies, { id, codes: availableCurrencyCodes });
+    }
   });
 
   it('per-rate T is ⌈(payload lines + fees + shipping + discounted lines) / 2⌉', () => {
