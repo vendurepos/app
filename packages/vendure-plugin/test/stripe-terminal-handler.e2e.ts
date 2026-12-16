@@ -602,9 +602,10 @@ it('createRefund keys an admin refund by the amount already refunded', async () 
 });
 
 it('createRefund fails on a definite Stripe refusal', async () => {
-  for (const [answer, message] of [[refusal(400), 'refused 400'], [response(refundBody('re_123', 'failed')), 'failed'],
-    [response(refundBody('re_123', 'canceled')), 'canceled']] as const) {
-    expect(await fixture(refundList(), answer).refund()).toEqual({ state: 'Failed', metadata: { stripeRefundError: message } });
+  expect(await fixture(refundList(), refusal(400)).refund()).toEqual({ state: 'Failed', metadata: { stripeRefundError: 'refused 400' } });
+  for (const status of ['failed', 'canceled']) {
+    expect(await fixture(refundList(), response(refundBody('re_123', status))).refund()).toEqual({ state: 'Failed', metadata: {
+      stripeRefundError: status, tallyRefundKey: 'tally-refund-pi_A123-37-0-450', stripeRefundId: 're_123' } });
   }
 });
 

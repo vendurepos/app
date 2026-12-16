@@ -242,7 +242,9 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         const current = (payment.refunds ?? []).map(refund => ({ refund, state: now.get(String(refund.id)) ?? refund.state }));
         // Use the prior non-failed total so an operator's retry of the same refund reproduces the key.
         const refundedSoFar = current.reduce((sum, { refund, state }) => sum + (state === 'Failed' ? 0 : refund.total), 0);
-        const failed = current.filter(({ refund, state }) => state === 'Failed' && (isMarkedFailed(refund) || now.has(String(refund.id)))).length;
+        // app#1088: a refund Stripe failed or canceled in the create answer names its Stripe refund; a retry needs a new key, or Stripe replays that answer for 24 h.
+        const failed = current.filter(({ refund, state }) => state === 'Failed' && (isMarkedFailed(refund) || now.has(String(refund.id))
+          || (typeof refund.metadata?.stripeRefundId === 'string' && refund.metadata.stripeRefundId.length > 0))).length;
         // ADR 0010 decision 7: Vendure's refundable check ran before this pass; a late landing adopted here may leave less to refund.
         if (refundedSoFar + amount > payment.amount) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_exceeds_payment: refund ${amount} on ${payment.transactionId} would take its refunds to ${refundedSoFar + amount}, above the payment's ${payment.amount}; reload the order` } };
@@ -276,7 +278,9 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
             tallyUncertainAt: new Date().toISOString(),
             stripeRefundError: `refund_uncertain: ${redacted}; the outcome at Stripe is unknown. The POS records it from Stripe's refund list, or marks it as not reached if Stripe shows no refund with its key an hour after the request. Do not refund it again while it is pending.` } };
         }
-        return mapRefund(refund);
+        const mapped = mapRefund(refund);
+        if (mapped.state === 'Failed') return { ...mapped, metadata: { ...mapped.metadata, tallyRefundKey: key, stripeRefundId: refund.id } };
+        return mapped;
       } catch (error) {
         if (!(error instanceof StripeRequestError)) throw error;
         const message = error.message.replaceAll(args.secretKey, '[redacted]');

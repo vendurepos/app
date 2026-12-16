@@ -12,6 +12,7 @@
 - The pending-refund task now finds a late Stripe landing on an uncertain admin refund whatever the database session's time zone (#738). Its filter assumed the session was within 14 hours of the server's time zone and could miss a landing near the end of the 24 hours otherwise.
 - A Stripe Terminal admin refund is refused with `refund_key_used` when another refund of the payment already carries its idempotency key and Stripe holds no live refund under that key to adopt, as a second click that read the refunds before the first one's row existed would. Before, once that row had failed, Stripe replayed its answer and a second row could record the same Stripe refund (#738).
 - **A Pending card refund the POS cannot match gets one order note (#738).** When Stripe's refund under a Pending row's key is already recorded on another refund of the payment, or refunds a different amount, the row stays pending and counted as before, and the order now gets one private note saying so the first time (stamped `tallyUnmatchedAt`). No migration.
+- A Stripe Terminal admin refund that Stripe fails or cancels in its create answer can be retried at once (app#1088). Its Failed row now records its idempotency key and Stripe's refund id, and a retry of the same amount posts under a new key. Before, the retry reused the key and Stripe replayed the failure for 24 hours. Rows from before this version keep the old behaviour. No migration.
 
 ## 0.12.0 (2026-12-16)
 
