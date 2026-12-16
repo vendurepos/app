@@ -24,19 +24,23 @@ describe('goneLineText', () => {
 
 describe('openSaleRefusalText', () => {
   it.each([SALE_SAVING, REGISTER_CLOSING, SALE_PARTLY_PAID, PAYMENT_IN_MOTION, SALE_IN_TENDER])('explains that the sale is parked for %s', refusal => {
-    const text = openSaleRefusalText(refusal, englishT);
+    const text = openSaleRefusalText(refusal, englishT, (r) => r);
     expect(text.endsWith(' The sale is waiting in Parked.')).toBe(true);
     expect(text).not.toMatch(/[^.!?] The sale is waiting/);
   });
   it('does not say a missing sale is parked', () => {
-    expect(openSaleRefusalText('That parked sale is no longer there', englishT)).toBe('That parked sale is no longer there.');
+    expect(openSaleRefusalText('That parked sale is no longer there', englishT, (r) => r)).toBe('That parked sale is no longer there.');
   });
   it('does not double an existing period', () => {
-    expect(openSaleRefusalText(SALE_PARTLY_PAID, englishT)).not.toContain('..');
+    expect(openSaleRefusalText(SALE_PARTLY_PAID, englishT, (r) => r)).not.toContain('..');
   });
   it('puts the store\'s refusal before the parked sentence', () => {
     const sentence = SALE_PARTLY_PAID.endsWith('.') ? SALE_PARTLY_PAID : `${SALE_PARTLY_PAID}.`;
-    expect(openSaleRefusalText(SALE_PARTLY_PAID, englishT)).toBe(sentence + ' The sale is waiting in Parked.');
+    expect(openSaleRefusalText(SALE_PARTLY_PAID, englishT, (r) => r)).toBe(sentence + ' The sale is waiting in Parked.');
+  });
+  it('keeps the parked sentence after a translated refusal', () => {
+    const saleText = (r: string) => r === SALE_PARTLY_PAID ? 'Teilweise bezahlt' : r;
+    expect(openSaleRefusalText(SALE_PARTLY_PAID, englishT, saleText)).toBe('Teilweise bezahlt. The sale is waiting in Parked.');
   });
 });
 

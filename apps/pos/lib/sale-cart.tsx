@@ -259,14 +259,17 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
         </VStack>
       }
     />
-    <OrderDetailsSheet open={detailsOpen} onOpenChange={openDetails} onVoid={() => sale.closeSale()}
+    <OrderDetailsSheet open={detailsOpen} onOpenChange={openDetails} onVoid={() => {
+      const refusal = sale.closeSale();
+      return refusal ? saleErrorText(tc, refusal) : null;
+    }}
       taxExempt={sale.taxExemptAvailable || sale.taxExempt ? {
         checked: sale.taxExempt, onCheckedChange: (on) => setTaxExemptRefused(sale.setTaxExempt(on) === false),
-        error: taxExemptRefused && sale.error ? sale.error : null,
+        error: taxExemptRefused && sale.error ? saleErrorText(tc, sale.error) : null,
       } : undefined} taxExemptReason={sale.taxExemptReasonMode !== null ? {
         ...reasonDraft,
         error: taxExemptReasonRefused && sale.error && [TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT,
-          TAX_EXEMPT_REASON_NOT_EXEMPT, TAX_EXEMPT_REASON_UNAVAILABLE].includes(sale.error) ? sale.error : null,
+          TAX_EXEMPT_REASON_NOT_EXEMPT, TAX_EXEMPT_REASON_UNAVAILABLE].includes(sale.error) ? saleErrorText(tc, sale.error) : null,
         onChange: (next) => {
           setReasonDraft(next);
           sale.setTaxExemptReason(null);
