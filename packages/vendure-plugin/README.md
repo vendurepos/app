@@ -422,6 +422,8 @@ Version 5 is version 4 with one addition: `register.closure.submit` may carry `c
 
 ### Money units per channel
 
+A POS channel sells only its default currency: `order.create` refuses a sale in any other currency, even one the channel offers, with `unsupported_currency`. Every money unit and register figure below is therefore the default currency's.
+
 Register contract 6 has version 5's exact fields. Every money figure is in the store's units: for example, at precision 2 a float of ¥10,000 is sent and stored as `1000000`. The plugin does not convert it.
 
 `GET /tally/v1/info` adds `moneyUnits: 'store'` and lists register versions 1–6 when the store precision equals the channel currency's ISO digits. All six versions then use identical numbers. When the precision is finer, the channel advertises only if it has no session (open or closed) whose `openVersion` is null or below 6. Otherwise, or when the precision is coarser or the digits cannot be determined, `/info` omits `moneyUnits` and lists versions 1–5.
