@@ -91,7 +91,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
         <Text testID="order-sheet-loading" className="px-4 py-2 text-sm text-muted-foreground">{t('vendurepos.order_sheet.loading')}</Text>
       ) : null}
       {order && !iso ? (
-        <Text testID="order-sheet-unreadable" className="px-4 py-2 text-sm text-muted-foreground">{t('vendurepos.order_detail.unreadable')}</Text>
+        <Text testID="order-sheet-unreadable" className="px-4 py-2 text-sm text-muted-foreground">{t('vendurepos.order_sheet.unreadable')}</Text>
       ) : null}
       {notice ? (
         <HStack className="items-center border-b border-border px-4 py-2" space="sm">
