@@ -133,12 +133,17 @@ jobs:
   # Accepted risk: a build error inside rxdb-premium would print a code frame
   # of it to this public log; a healthy build never does.
   web-smoke:
-    name: Web smoke (Vendure dev store + Playwright)
+    name: Web smoke (Vendure dev store + Playwright) (shard ${{ matrix.shard }}/2)
     # Fork PRs get no RXDB_PREMIUM secret, so the licensed install cannot run there.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    # The suite passes in about 11.7 min (Dec 2026); 12 cancelled it before Playwright printed failures (#627).
-    timeout-minutes: 18
+    # The suite took about 15.5 min in one job (Dec 2026, #627), so it runs as two shards, as demo-e2e does.
+    # --fully-parallel lets --shard split the one spec file, and each shard has its own fresh dev store.
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -166,10 +171,27 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm --filter @vendurepos/pos exec playwright install chromium
       - name: Web smoke
-        run: pnpm smoke:web
+        run: pnpm smoke:web --fully-parallel --shard=${{ matrix.shard }}/2
       - name: Vendure log on failure
         if: failure()
         run: tail -n 150 dev/vendure-store/.run/vendure.log || true
+
+  # Skipped on fork PRs; elsewhere a failed or cancelled shard fails the required Web smoke check.
+  web-smoke-gate:
+    name: Web smoke (Vendure dev store + Playwright)
+    needs: web-smoke
+    if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every smoke shard to pass
+        env:
+          SMOKE_RESULT: ${{ needs.web-smoke.result }}
+        run: |
+          if [ "$SMOKE_RESULT" != "success" ]; then
+            echo "web smoke shards result: $SMOKE_RESULT (expected success)" >&2
+            exit 1
+          fi
 
   # Plan VA6/VA7, not a required check: the plugin packed and installed into a fresh store, then 25 sales, 20 offline.
   # The web smoke's secret and artifact rules apply; scripts/e2e.sh prints the Vendure log on failure (its store is temporary).
