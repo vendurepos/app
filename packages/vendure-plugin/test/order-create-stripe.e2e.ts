@@ -1853,7 +1853,7 @@ describe('order.create on Stripe Terminal tenders', () => {
   });
 
   it('(u1030) takes split-sale locks without deadlocking against a rejection', async () => {
-    const [lo, hi] = [card(800), card(800)].sort((left, right) => left.reference < right.reference ? -1 : 1);
+    const [lo, hi] = [card(), card()].sort((left, right) => left.reference < right.reference ? -1 : 1);
     const holder = connection.rawConnection.createQueryRunner();
     let posted: Promise<unknown> | undefined;
     await holder.startTransaction();
@@ -1877,14 +1877,14 @@ describe('order.create on Stripe Terminal tenders', () => {
   });
 
   it('(u1030) reads split-sale PaymentIntents in reference order', async () => {
-    const [lo, hi] = [card(800), card(800)].sort((left, right) => left.reference < right.reference ? -1 : 1);
+    const [lo, hi] = [card(), card()].sort((left, right) => left.reference < right.reference ? -1 : 1);
     expect(await post(saleWithQuantity(2, hi, lo))).toMatchObject({ status: 'applied' });
     const reads = fake.retrievePaymentIntent.mock.calls.map(([id]) => id);
     expect([...new Set(reads)]).toEqual([lo.reference, hi.reference]);
   });
 
   it('(u1030) checks refused legs in reference order but reports holds in payload order', async () => {
-    const [lo, mid, hi] = [card(800), card(800), card(800)].sort((left, right) => left.reference < right.reference ? -1 : 1);
+    const [lo, mid, hi] = [card(), card(), card()].sort((left, right) => left.reference < right.reference ? -1 : 1);
     intents.get(mid.reference)!.status = 'canceled';
     const result = await post(saleWithQuantity(3, hi, mid, lo));
     expect(result).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified', data: {
@@ -1899,7 +1899,7 @@ describe('order.create on Stripe Terminal tenders', () => {
   });
 
   it('(u1030) reports the sorted-first canceled leg at its payload path', async () => {
-    const [lo, hi] = [card(800), card(800)].sort((left, right) => left.reference < right.reference ? -1 : 1);
+    const [lo, hi] = [card(), card()].sort((left, right) => left.reference < right.reference ? -1 : 1);
     intents.get(lo.reference)!.status = 'canceled';
     intents.get(hi.reference)!.status = 'canceled';
     expect(await post(saleWithQuantity(2, hi, lo))).toMatchObject({ status: 'rejected',
