@@ -1,4 +1,5 @@
-FROM node:22-bookworm-slim AS build
+# Docker Hub's mirror on Google: anonymous Docker Hub pulls from runners hit 429 (app#1092).
+FROM mirror.gcr.io/library/node:22-bookworm-slim AS build
 WORKDIR /packages/vendure-plugin
 COPY packages/vendure-plugin/ ./
 RUN mkdir -p /pack && npm ci --no-audit --no-fund && npm run build && npm pack --pack-destination /pack
@@ -8,7 +9,7 @@ COPY dev/vendure-store/src/ ./src/
 COPY dev/vendure-store/package.json dev/vendure-store/package-lock.json dev/vendure-store/tsconfig.json dev/vendure-store/.npmrc ./
 RUN npm ci --no-audit --no-fund && npm install --no-audit --no-fund /pack/vendurepos-plugin-*.tgz
 
-FROM node:22-bookworm-slim
+FROM mirror.gcr.io/library/node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client tini curl && rm -rf /var/lib/apt/lists/*
 COPY --from=build --chown=node:node /app/store /app/store
 COPY deploy/demo-backend/*.sh /app/deploy/demo-backend/
