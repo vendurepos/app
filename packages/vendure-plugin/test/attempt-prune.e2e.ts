@@ -26,6 +26,7 @@ describe('attempt pruning', () => {
     await raw.query(`INSERT INTO tally_register_approval (id, "channelId", "requestedBy", "targetIdentifier", "approvedBy", "usedAt",
       kind, "tokenHash", "draftId", "parkedBy", "parkedAt", "takenBy", "createdAt") VALUES
       ('prune-974-a-old-issued', '1', 'actor', 'manager', '1', now(), DEFAULT, 'prune-974-hash', NULL, NULL, NULL, NULL, now() - (86400000 * interval '1 millisecond')),
+      ('prune-974-a-old-issued-unused', '1', 'actor', 'manager', '1', NULL, DEFAULT, 'prune-974-hash-unused', NULL, NULL, NULL, NULL, now() - (86400000 * interval '1 millisecond')),
       ('prune-974-a-old-takeover', '1', 'actor', 'manager', '1', now(), 'parked_takeover', NULL, 'prune-974-draft', '2', '2026-12-15T12:00:00.000Z', '1', now() - (86400000 * interval '1 millisecond'))`);
     await raw.query(`INSERT INTO tally_cashier_check (id, "channelId", "requestedBy", "targetIdentifier", "verifiedAt", "administratorId", "createdAt") VALUES
       ('prune-974-c-old-failed', '1', 'actor', 'cashier', NULL, NULL, now() - ($1 * interval '1 millisecond')),
@@ -39,7 +40,7 @@ describe('attempt pruning', () => {
   const remaining = async () => (await connection.rawConnection.query<Array<{ id: string }>>(`
     SELECT id FROM tally_register_approval WHERE id LIKE 'prune-974-%'
     UNION ALL SELECT id FROM tally_cashier_check WHERE id LIKE 'prune-974-%' ORDER BY id`)).map(row => row.id);
-  const kept = ['prune-974-a-fresh-failed', 'prune-974-a-old-issued', 'prune-974-a-old-takeover', 'prune-974-c-fresh-failed', 'prune-974-c-old-verified'];
+  const kept = ['prune-974-a-fresh-failed', 'prune-974-a-old-issued', 'prune-974-a-old-issued-unused', 'prune-974-a-old-takeover', 'prune-974-c-fresh-failed', 'prune-974-c-old-verified'];
 
   it('prunes old failed attempts and keeps fresh failures, issued approvals, takeovers and verified checks', async () => {
     const counts = await run();
