@@ -48,12 +48,13 @@ function deadlineFixture(deadlineMs?: number, ...answers: (Awaited<ReturnType<Fe
   const ctx = markTallyRoute(context());
   const lockPaymentIntent = vi.fn(async (_ctx: RequestContext, _id: string) => {});
   const transactionIdInUse = vi.fn(async (_ctx: RequestContext, _id: string) => false);
+  const paymentIntentHeldElsewhere = vi.fn<StripeTerminalDeps['paymentIntentHeldElsewhere']>(async () => undefined);
   const moneyPrecision = vi.fn(() => 2);
   const convergePendingRefunds = vi.fn<StripeTerminalDeps['convergePendingRefunds']>(async () => {});
   const recordedRefunds = vi.fn<StripeTerminalDeps['recordedRefunds']>(async (_ctx: RequestContext, payment: Payment) => payment.refunds ?? []);
-  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch, deadlineMs), lockPaymentIntent, transactionIdInUse, convergePendingRefunds, recordedRefunds, moneyPrecision });
+  const handler = createStripeTerminalHandler({ clientFor: key => new StripeTerminalClient(key, fetch, deadlineMs), lockPaymentIntent, transactionIdInUse, paymentIntentHeldElsewhere, convergePendingRefunds, recordedRefunds, moneyPrecision });
   return {
-    fetch, ctx, lockPaymentIntent, transactionIdInUse, convergePendingRefunds, recordedRefunds, moneyPrecision,
+    fetch, ctx, lockPaymentIntent, transactionIdInUse, paymentIntentHeldElsewhere, convergePendingRefunds, recordedRefunds, moneyPrecision,
     create: (metadata: { tender: Partial<typeof tender> } = { tender }, route = ctx, orderFor = order) =>
       handler.createPayment(route, orderFor, payment.amount, args, metadata, method),
     settle: (paymentFor = payment) => handler.settlePayment(ctx, order, paymentFor, args, method),
@@ -131,6 +132,17 @@ it("createRefund refuses when Vendure's money precision is not 2", async () => {
     expect(run.fetch).not.toHaveBeenCalled();
     expect(run.lockPaymentIntent).not.toHaveBeenCalled();
   }
+});
+
+it('(h704) cancelPayment refuses without calling Stripe when another order holds the PaymentIntent', async () => {
+  const run = fixture();
+  run.paymentIntentHeldElsewhere.mockResolvedValueOnce({ paymentId: 9, orderId: 2, orderCode: 'B2' });
+  expect(await run.cancel()).toEqual({ success: false, state: payment.state,
+    errorMessage: `cancel_held_elsewhere: PaymentIntent ${intent.id} is held by order B2 (payment 9); it was not cancelled` });
+  expect(run.fetch).not.toHaveBeenCalled();
+  expect(run.lockPaymentIntent.mock.calls).toEqual([[run.ctx, intent.id]]);
+  expect(run.paymentIntentHeldElsewhere.mock.calls).toEqual([[run.ctx, intent.id, order.id]]);
+  expect(run.lockPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(run.paymentIntentHeldElsewhere.mock.invocationCallOrder[0]);
 });
 
 it('cancelPayment releases a hold at any money precision', async () => {

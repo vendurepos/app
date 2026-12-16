@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { TALLY_DISCOUNT_SKU, TALLY_FEE_SKU, TALLY_ROUNDING_SKU } from '../src/service/constants';
-import { lineTotalsForRefund, roundingForRefund } from '../src/service/refund-line-totals';
+import { TALLY_CASH_ROUNDING_SKU, TALLY_DISCOUNT_SKU, TALLY_FEE_SKU, TALLY_ROUNDING_SKU } from '../src/service/constants';
+import { REFUND_ROUNDING_RETURNED_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, roundingReturned } from '../src/service/refund-line-totals';
 
 // #460: a pure unit test (no Postgres), kept under test/ like classification.e2e.ts so vitest's include finds it.
 describe('lineTotalsForRefund (#460)', () => {
@@ -33,18 +33,18 @@ describe('lineTotalsForRefund (#460)', () => {
     const bridge = { id: 11, sku: TALLY_ROUNDING_SKU, priceWithTax: -2 };
     const order = { lines: [a, b], surcharges: [bridge] };
     const whole = [{ line: a, quantity: 2 }, { line: b, quantity: 1 }];
-    expect(roundingForRefund(order, whole, none)).toBe(-2);
-    expect(roundingForRefund(order, [{ line: a, quantity: 1 }], none)).toBe(0);
-    expect(roundingForRefund(order, [], none)).toBe(0);
-    expect(roundingForRefund(order, [{ line: a, quantity: 1 }, { line: b, quantity: 1 }], line => line.id === a.id ? 1 : 0)).toBe(-2);
-    expect(roundingForRefund({ ...order, surcharges: [{ ...bridge, priceWithTax: 3 }] }, whole, none)).toBe(3);
-    expect(roundingForRefund({ ...order, surcharges: [discount, fee] }, whole, none)).toBe(0);
+    expect(roundingForRefund(order, whole, none, false)).toBe(-2);
+    expect(roundingForRefund(order, [{ line: a, quantity: 1 }], none, false)).toBe(0);
+    expect(roundingForRefund(order, [], none, false)).toBe(0);
+    expect(roundingForRefund(order, [{ line: a, quantity: 1 }, { line: b, quantity: 1 }], line => line.id === a.id ? 1 : 0, false)).toBe(-2);
+    expect(roundingForRefund({ ...order, surcharges: [{ ...bridge, priceWithTax: 3 }] }, whole, none, false)).toBe(3);
+    expect(roundingForRefund({ ...order, surcharges: [discount, fee] }, whole, none, false)).toBe(0);
   });
 
   it('a line cancelled below what was refunded counts as nothing left, as the till counts it', () => {
     const bridge = { id: 11, sku: TALLY_ROUNDING_SKU, priceWithTax: -2 };
     const order = { lines: [a, b], surcharges: [bridge] };
-    expect(roundingForRefund(order, [{ line: b, quantity: 1 }], line => line.id === a.id ? a.quantity + 1 : 0)).toBe(-2);
+    expect(roundingForRefund(order, [{ line: b, quantity: 1 }], line => line.id === a.id ? a.quantity + 1 : 0, false)).toBe(-2);
   });
 
   it('an empty link map leaves every line at its prorated total', () => {
@@ -78,5 +78,38 @@ describe('lineTotalsForRefund (#460)', () => {
 
   it('refuses unparsable snapshot JSON when the order has discounts', () => {
     expect(run([a, b], [discount], '{not json', [[a, 1]])).toEqual({ refuse: true });
+  });
+
+  describe('#578: the rounding goes back once per order', () => {
+    it('U1: roundingReturned counts a non-failed Refund that carried rounding, old or new key', () => {
+      expect(roundingReturned([])).toBe(false);
+      expect(roundingReturned([{ state: 'Settled', metadata: {} }])).toBe(false);
+      expect(roundingReturned([{ state: 'Settled', metadata: { tallyRoundingMinor: 0 } }])).toBe(false);
+      expect(roundingReturned([{ state: 'Failed', metadata: { tallyRoundingMinor: -3, tallyCashRoundingMinor: -2 } }])).toBe(false);
+      expect(roundingReturned([{ state: 'Failed', metadata: { tallyRoundingMinor: -3, tallyFailedObservedAt: '2026-12-01T00:00:00Z' } }])).toBe(false);
+      expect(roundingReturned([{ state: 'Settled', metadata: null }])).toBe(false);
+      expect(roundingReturned([{ state: 'Settled', metadata: { tallyRoundingMinor: -1 } }])).toBe(true);
+      expect(roundingReturned([{ state: 'Pending', metadata: { tallyCashRoundingMinor: -2 } }])).toBe(true);
+      expect(roundingReturned([{ state: 'Settled', metadata: { tallyCashRoundingMinor: 2 } }])).toBe(true);
+    });
+
+    it('U2: once returned, the emptying refund takes neither the bridge nor the cash rounding', () => {
+      const bridge = { id: 11, sku: TALLY_ROUNDING_SKU, priceWithTax: -1 };
+      const cash = { id: 12, sku: TALLY_CASH_ROUNDING_SKU, priceWithTax: -2 };
+      const order = { lines: [a, b], surcharges: [bridge, cash] };
+      const whole = [{ line: a, quantity: 2 }, { line: b, quantity: 1 }];
+      expect(roundingForRefund(order, whole, none, false)).toBe(-3);
+      expect(roundingForRefund(order, whole, none, true)).toBe(0);
+      expect(cashRoundingForRefund(order, whole, none, false)).toBe(-2);
+      expect(cashRoundingForRefund(order, whole, none, true)).toBe(0);
+    });
+
+    it('U3: a till that still sends the returned cash rounding is told it went back, and offered 0', () => {
+      expect(cashRoundingRefusal(-2, -2, 0, true)).toEqual({ message: REFUND_ROUNDING_RETURNED_MESSAGE, expectedRoundingMinor: 0 });
+      expect(cashRoundingRefusal(0, -2, 0, true)).toBeUndefined();
+      expect(cashRoundingRefusal(-2, -2, 0)).toEqual({
+        message: "The cash rounding goes back only on the refund that takes every line's remaining quantity.", expectedRoundingMinor: 0,
+      });
+    });
   });
 });

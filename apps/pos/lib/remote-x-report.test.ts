@@ -94,12 +94,12 @@ it.each([
 it('reads failed refunds in yen for a local X print', async () => {
   const refund = { refundId: 'ref', method: 'card', amountMinor: 120000, observedAt: live.openedAt };
   vi.stubGlobal('fetch', answer(200, { session: { ...live, failedRefunds: [refund] } }));
-  expect(await failedRefundsAtPrint(session, 'drawer-2', live.id, 'device-2', JPY_P2, vi.fn())).toEqual([{ ...refund, amountMinor: 1200 }]);
+  expect(await failedRefundsAtPrint(session, 'drawer-2', live.id, null, JPY_P2)).toEqual([{ ...refund, amountMinor: 1200 }]);
 });
 
 it('refuses both register reads without units', async () => {
   vi.stubGlobal('fetch', vi.fn());
-  expect(await failedRefundsAtPrint(session, 'drawer-2', live.id, 'device-2', null, vi.fn())).toBe('unchecked');
+  expect(await failedRefundsAtPrint(session, 'drawer-2', live.id, null, null)).toBe('unchecked');
   expect(await remoteXReport(session, 'drawer-2', { ...context, units: null })).toEqual({ notice: "Couldn't reach the store.", retry: true, refresh: false });
   expect(fetch).not.toHaveBeenCalled();
 });
