@@ -81,9 +81,16 @@ it("exports v2's closures CSV of this till's closures", () => {
     .split('\r\n').filter(Boolean);
   expect(lines).toHaveLength(2);
   expect(lines[0]).toBe('"Business day","Closure","Register","Store","Opened","Closed","Closed by","Expected (cash)","Counted (cash)",'
-    + '"Variance (cash)","Expected (external)","Counted (external)","Variance (external)","Status"');
+    + '"Variance (cash)","Expected (external)","Counted (external)","Variance (external)","Status","Note"');
   expect(lines[1].startsWith('"2026-09-30","3","This device","Demo store",')).toBe(true);
   expect(lines[1]).toContain('"104.52","104.52","0.00 Exact"');
+  expect(lines[1].endsWith(',""')).toBe(true);
+});
+
+it("exports a closure's count note in the CSV's Note column", () => {
+  const lines = closureHistoryCsv([{ ...closure, breakdowns: { ...closure.breakdowns, variance_note: '  Float miscounted at open  ' } } as Closure],
+    { ...options, store: 'Demo store' }).split('\r\n').filter(Boolean);
+  expect(lines[1].endsWith(',"Float miscounted at open"')).toBe(true);
 });
 
 it("names the closures CSV by the listed closures' dates", () => {
@@ -327,6 +334,6 @@ it("the closures list's day labels, variance words, sessions note and CSV words 
   expect(closureSummary([closure], { ...options, t: keyT, open: 1 }).sessionsNote).toBe('vendurepos.closure_list.sessions_note');
   const csv = closureHistoryCsv([older, previous, closure], { ...options, t: keyT, store: 'Demo store' });
   for (const key of ['csv_business_day', 'csv_closure', 'csv_register', 'csv_store', 'csv_opened', 'csv_closed', 'csv_closed_by',
-    'csv_unknown_cashier', 'csv_expected', 'csv_counted', 'csv_variance', 'csv_status', 'csv_unsynced', 'csv_corrected',
+    'csv_unknown_cashier', 'csv_expected', 'csv_counted', 'csv_variance', 'csv_status', 'csv_unsynced', 'csv_corrected', 'csv_note',
     'variance_exact', 'variance_short', 'variance_over']) expect(csv).toContain(`vendurepos.closure_list.${key}`);
 });
