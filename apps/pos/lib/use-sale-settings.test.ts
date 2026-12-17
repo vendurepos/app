@@ -2,7 +2,7 @@ import type { ServerCapabilities, TallyConnector } from '@tallyui/core';
 import { useEffect, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionContext, type Session } from './session';
-import { readStoreMoney, StorePrecisionError } from './store-money';
+import { readStoreMoney, StorePrecisionError, type StoreMoney } from './store-money';
 import { storeCapabilities as convertCapabilities } from './store-wire';
 // Renamed so the hook can run outside a component here, where React's hooks are mocked.
 import { MIN_ORDER_CREATE, MIN_REGISTER, READ_TIMEOUT_MS, readCapabilities, refreshSaleCapabilities, retryDelayMs, useSaleSettings as saleSettingsHook, type MoneyHold, type MoneyRecheck, type SaleSettingsState } from './use-sale-settings';
@@ -185,6 +185,21 @@ describe('useSaleSettings', () => {
       const calls = capabilities.mock.calls.length;
       await vi.advanceTimersByTimeAsync(Math.max(retryDelayMs(1), retryDelayMs(2)));
       expect(capabilities.mock.calls.length).toBe(calls + 1);
+    });
+
+    it('H8 answers false and arms no cadence when a hold lands during an on-demand recheck', async () => {
+      let pass!: (value: StoreMoney) => void;
+      vi.mocked(readStoreMoney).mockReturnValueOnce(new Promise((resolve) => { pass = resolve; }));
+      const answer = recheck.current!();
+      await vi.advanceTimersByTimeAsync(0);
+      capabilities.mockResolvedValue({ ...advertised, register: 5 });
+      hold.current!(yenRefusal);
+      pass(yen);
+      expect(await answer).toBe(false);
+      // Only the hold's attempt(2) retry remains; a cadence would be a second timer.
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(retryDelayMs(1));
+      expect(states.at(-1)).toMatchObject({ status: 'store_money', reason: 'precision', attempt: 2 });
     });
   });
 
@@ -833,6 +848,31 @@ describe('refreshSaleCapabilities', () => {
     expect(hold).not.toHaveBeenCalled();
     expect(capabilities.current).toEqual(convertCapabilities(answer, yen));
     expect(units.current).toBe(yen);
+  });
+
+  it('R5 drops an answer read under another session key when no money is held', async () => {
+    const capabilities = { current: storeCapabilities };
+    let key = 'A';
+    const read = async () => { key = 'B'; return answer; };
+    await refreshSaleCapabilities({ recheck: undefined, read, money: { current: undefined }, capabilities, startedKey: key, currentKey: () => key });
+    expect(capabilities.current).toBe(storeCapabilities);
+  });
+
+  it('R6 drops a stale answer that would fail the store-units guard, without holding', async () => {
+    const units = { current: yen }, capabilities = { current: storeCapabilities };
+    const hold = vi.fn();
+    let key = 'A';
+    const read = async () => { key = 'B'; return { ...answer, moneyUnits: undefined }; };
+    await refreshSaleCapabilities({ recheck: undefined, hold: { current: hold }, read, money: units, capabilities, startedKey: key, currentKey: () => key });
+    expect(hold).not.toHaveBeenCalled();
+    expect(units.current).toBe(yen);
+    expect(capabilities.current).toBe(storeCapabilities);
+  });
+
+  it('R7 writes the answer when the session key is unchanged', async () => {
+    const capabilities = { current: storeCapabilities };
+    await refreshSaleCapabilities({ recheck: undefined, read: async () => answer, money: { current: undefined }, capabilities, startedKey: 'A', currentKey: () => 'A' });
+    expect(capabilities.current).toBe(answer);
   });
 });
 
