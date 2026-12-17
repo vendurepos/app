@@ -117,7 +117,7 @@ import { tenderTyped } from '../lib/till-tender';
 import { useCatalogue } from '../lib/use-catalogue';
 import { useCatalogueView } from '../lib/use-catalogue-view';
 import { useCatalogueFilters } from '../lib/use-catalogue-filters';
-import { MIN_REGISTER, readCapabilities, refreshSaleCapabilities, useSaleSettings, type MoneyRecheck } from '../lib/use-sale-settings';
+import { MIN_REGISTER, readCapabilities, refreshSaleCapabilities, useSaleSettings, type MoneyHold, type MoneyRecheck } from '../lib/use-sale-settings';
 import { cardReaderMethodIds } from '../lib/tender-methods';
 import { useTenderMethods } from '../lib/use-tender-methods';
 import { usePaymentDrivers } from '../lib/payment-drivers';
@@ -179,7 +179,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const shownTraits = usePublicCollectionTraits(session, connector.traits.product, collections);
   const storeMoney = useRef<StoreMoney | undefined>(undefined);
   const recheckMoney = useRef<MoneyRecheck | undefined>(undefined);
-  const saleSettings = useSaleSettings(session, connector, recheckMoney);
+  const holdMoney = useRef<MoneyHold | undefined>(undefined);
+  const saleSettings = useSaleSettings(session, connector, recheckMoney, holdMoney);
   const storeUnits = useMemo(() => tillStoreUnits(session, saleSettings), [session, saleSettings]);
   useEffect(() => setMoneyHeld(saleSettings.status === 'store_money'), [saleSettings.status]);
   storeMoney.current = saleSettings.status === 'ready' ? saleSettings.money : undefined;
@@ -232,6 +233,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     refreshCapabilities: () => refreshSaleCapabilities({
       // Timed out like the sale's own read, so a hung /info can't hold the outbox's send.
       read: async () => connector.capabilities && await readCapabilities(session, connector),
+      hold: holdMoney.current,
       recheck: recheckMoney.current, money: storeMoney, capabilities,
     }),
   });

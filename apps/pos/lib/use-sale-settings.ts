@@ -6,6 +6,8 @@ import { storeCapabilities } from './store-wire';
 
 export type SaleSettings = { settings: StoreSettings; capabilities?: ServerCapabilities };
 export type MoneyRecheck = () => Promise<boolean>;
+/** Holds a ready till as `store_money` (`precision`) when a later capabilities read fails the store-units guard. */
+export type MoneyHold = (error: StorePrecisionError) => void;
 export type SaleSettingsState =
   | { status: 'resolving' | 'retrying' | 'plugin'; attempt: number; lastError?: unknown; capabilities?: ServerCapabilities }
   | { status: 'store_money'; reason: 'precision' | 'changed'; attempt: number; money?: StoreMoney; lastError?: unknown; capabilities?: ServerCapabilities }
@@ -49,8 +51,9 @@ export function readCapabilities(session: Session, connector: TallyConnector, un
   return readWithTimeout((signal) => connector.capabilities!({ ...sessionContext(session), signal }), unmount);
 }
 
-export async function refreshSaleCapabilities({ recheck, read, money, capabilities }: {
+export async function refreshSaleCapabilities({ recheck, hold, read, money, capabilities }: {
   recheck: MoneyRecheck | undefined;
+  hold?: MoneyHold;
   read: () => Promise<ServerCapabilities | undefined>;
   money: { current: StoreMoney | undefined };
   capabilities: { current: ServerCapabilities | undefined };
@@ -65,6 +68,7 @@ export async function refreshSaleCapabilities({ recheck, read, money, capabiliti
     try { checkStoreMoney(money.current, answer); } catch (error) {
       if (!(error instanceof StorePrecisionError)) throw error;
       money.current = undefined;
+      hold?.(error);
       return;
     }
     capabilities.current = storeCapabilities(answer, money.current);
@@ -79,8 +83,9 @@ export async function refreshSaleCapabilities({ recheck, read, money, capabiliti
  * backoff, so no sale runs on guessed rounding. A store whose plugin is below MIN_ORDER_CREATE or MIN_REGISTER waits the
  * same way, as `plugin`. Only a connector with no `capabilities` read gets default rounding. Once ready, each sign-in to the same store, and each new catalogue connector for it (a changed Product search, 1.11), swaps capabilities in place only after a successful re-read.
  * Each attempt also checks that the live precision matches the currency's digits and neither value has changed since sign-in.
+ * A refresh whose read fails the store-units guard holds the till through `hold` the same way, and the read is retried until it passes.
  */
-export function useSaleSettings(session: Session, connector: TallyConnector, recheck?: { current: MoneyRecheck | undefined }): SaleSettingsState {
+export function useSaleSettings(session: Session, connector: TallyConnector, recheck?: { current: MoneyRecheck | undefined }, hold?: { current: MoneyHold | undefined }): SaleSettingsState {
   const [state, setState] = useState<SaleSettingsState>({ status: 'resolving', attempt: 1 });
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -175,8 +180,18 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
       if (!keep || waiting.status === 'store_money') setState(waiting);
       timer = setTimeout(() => void attempt(count + 1), retryDelayMs(count));
     };
+    const holdMoney: MoneyHold = (error) => {
+      if (unmount.signal.aborted || refused) return;
+      refused = true;
+      readyRef.current = false;
+      clearTimeout(cadence); clearTimeout(timer);
+      const { precision, currency } = error;
+      setState({ status: 'store_money', reason: 'precision', attempt: 1, money: { precision, currency }, lastError: error });
+      timer = setTimeout(() => void attempt(2), retryDelayMs(1));
+    };
+    if (hold) hold.current = holdMoney;
     void attempt(1);
-    return () => { unmount.abort(); clearTimeout(timer); clearTimeout(cadence); if (recheck) recheck.current = undefined; };
-  }, [key, connector, session, recheck]);
+    return () => { unmount.abort(); clearTimeout(timer); clearTimeout(cadence); if (recheck) recheck.current = undefined; if (hold) hold.current = undefined; };
+  }, [key, connector, session, recheck, hold]);
   return state;
 }
