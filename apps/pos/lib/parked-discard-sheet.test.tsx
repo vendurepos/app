@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ReactNode } from 'react';
+import { act, createElement, Fragment, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
 import type { RxCollection } from 'rxdb';
@@ -13,7 +13,10 @@ import type { Session } from './session';
 const fields: Record<string, (value: string) => void> = {};
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('@tallyui/components', () => ({
-  Dialog: ({ open, children }: { open: boolean; children: ReactNode }) => open ? children : null,
+  Dialog: ({ open, onOpenChange, children }: { open: boolean; onOpenChange(next: boolean): void; children: ReactNode }) =>
+    open ? createElement(Fragment, null, children,
+      createElement('button', { 'data-testid': 'dialog-dismiss', onClick: () => onOpenChange(false) }),
+    ) : null,
   DialogContent: ({ children }: { children: ReactNode }) => children,
   DialogTitle: ({ children }: { children: ReactNode }) => children,
   Input: ({ children }: { children: ReactNode }) => children,
@@ -289,5 +292,22 @@ it('C5: Close after stamping another till’s approval reports the discard witho
   vi.mocked(requestParkedDiscard).mockResolvedValue({ ok: true, discard: stored });
   await submit();
   expectDoneUntilClosed();
+  expect(element('discard-close-warning')).toBeNull();
+});
+
+it('C6: dismissing the dialog after a failed stamp asks first, and a fresh sheet dismisses at once', async () => {
+  discardWithApproval.mockRejectedValueOnce(new Error('write failed'));
+  await submit();
+  act(() => element('dialog-dismiss')!.click());
+  expect(element('discard-close-warning')).not.toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  act(() => element('discard-close-anyway')!.click());
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it('C7: dismissing a fresh sheet closes immediately without a warning', () => {
+  expect(element('discard-close-warning')).toBeNull();
+  act(() => element('dialog-dismiss')!.click());
+  expect(onClose).toHaveBeenCalledTimes(1);
   expect(element('discard-close-warning')).toBeNull();
 });
