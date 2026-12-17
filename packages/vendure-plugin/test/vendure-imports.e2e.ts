@@ -6,9 +6,12 @@ import { expect, it } from 'vitest';
 it("(i1) the plugin imports nothing at runtime from Vendure's dist paths (#1077)", () => {
   const src = join(__dirname, '../src');
   const violations: string[] = [];
+  let scanned = 0;
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
-    if (!file.endsWith('.ts') || /^vendored[\\/]/.test(file)) continue;
-    const source = ts.createSourceFile(file, readFileSync(join(src, file), 'utf8'), ts.ScriptTarget.Latest);
+    if (!/\.tsx?$/.test(file) || /^vendored[\\/]/.test(file)) continue;
+    const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const source = ts.createSourceFile(file, readFileSync(join(src, file), 'utf8'), ts.ScriptTarget.Latest, false, kind);
+    scanned++;
     function visit(node: ts.Node) {
       let target: ts.Node | undefined;
       if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) target = node.moduleSpecifier;
@@ -26,5 +29,6 @@ it("(i1) the plugin imports nothing at runtime from Vendure's dist paths (#1077)
     }
     visit(source);
   }
+  expect(scanned).toBeGreaterThan(10);
   expect(violations).toEqual([]);
 });
