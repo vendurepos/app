@@ -238,3 +238,56 @@ it('clears a kept approval when the target changes', async () => {
   expect(element('discard-finish')).toBeNull();
   expect(element('discard-error')).toBeNull();
 });
+
+it('C1: closing after a failed stamp asks before dropping the approval', async () => {
+  discardWithApproval.mockRejectedValueOnce(new Error('write failed'));
+  await submit();
+  act(() => element('discard-close')!.click());
+  expect(element('discard-close-warning')?.textContent).toBe('The store has approved this discard, but this till hasn’t finished it. If you close now, finishing it needs a manager to sign in again.');
+  expect(element('discard-close-keep')?.textContent).toBe('Keep open');
+  expect(element('discard-close-anyway')?.textContent).toBe('Close anyway');
+  expect(onClose).not.toHaveBeenCalled();
+  expect(onDiscarded).not.toHaveBeenCalled();
+  expect(element('discard-finish')).toBeNull();
+  expect(element('discard-close')).toBeNull();
+});
+
+it('C2: Keep open lets Finish stamp with the same approval without a new request', async () => {
+  discardWithApproval.mockRejectedValueOnce(new Error('write failed'));
+  await submit();
+  act(() => element('discard-close')!.click());
+  act(() => element('discard-close-keep')!.click());
+  expect(element('discard-close-warning')).toBeNull();
+  expect(element('discard-finish')).not.toBeNull();
+  await act(async () => { element('discard-finish')!.click(); });
+  expect(discardWithApproval).toHaveBeenCalledTimes(2);
+  expect(discardWithApproval).toHaveBeenLastCalledWith('draft-1', { sessionId: 'session-b', approvedBy: 'manager-1', approvedByName: 'Mia Manager' });
+  expect(requestParkedDiscard).toHaveBeenCalledTimes(1);
+  expect(onDiscarded).toHaveBeenCalledTimes(1);
+});
+
+it('C3: Close anyway closes and drops the approval', async () => {
+  discardWithApproval.mockRejectedValueOnce(new Error('write failed'));
+  await submit();
+  act(() => element('discard-close')!.click());
+  act(() => element('discard-close-anyway')!.click());
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onDiscarded).not.toHaveBeenCalled();
+  act(() => render(target));
+  expect(element('discard-confirm')).not.toBeNull();
+  expect(element('discard-close-warning')).toBeNull();
+});
+
+it('C4: Close on a fresh sheet closes immediately without a warning', () => {
+  expect(element('discard-close-warning')).toBeNull();
+  act(() => element('discard-close')!.click());
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(element('discard-close-warning')).toBeNull();
+});
+
+it('C5: Close after stamping another till’s approval reports the discard without a warning', async () => {
+  vi.mocked(requestParkedDiscard).mockResolvedValue({ ok: true, discard: stored });
+  await submit();
+  expectDoneUntilClosed();
+  expect(element('discard-close-warning')).toBeNull();
+});
