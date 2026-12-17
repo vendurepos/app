@@ -162,6 +162,8 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       if (payment.metadata?.stripeCapture === 'uncertain') {
         const pi = await client.retrievePaymentIntent(id).catch(() => undefined);
         if (pi && settled(pi)) return { success: true };
+        // #1068: a marked payment Stripe already captured for another amount is definite; capturing again would replay the saved 5xx for 24 h.
+        if (pi?.status === 'succeeded') return failed(pi, `PaymentIntent ${id} is ${pi.status}, received ${pi.amount_received} of ${payment.amount}`);
         if (pi?.status === 'requires_capture') key += `-${randomUUID()}`;
       }
       try {

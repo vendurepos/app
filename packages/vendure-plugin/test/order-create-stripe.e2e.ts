@@ -239,7 +239,8 @@ describe('order.create on Stripe Terminal tenders', () => {
     const result = await post(sale(leg));
     expect(result.status).toBe('applied');
     expect(result.warnings).toEqual([{ code: 'payment_capture_uncertain', clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference }]);
-    expect(await orderOf(result)).toMatchObject({ state: 'PaymentAuthorized', fulfillments: [], payments: [{ state: 'Authorized' }] });
+    expect(await orderOf(result)).toMatchObject({ state: 'PaymentAuthorized', fulfillments: [],
+      payments: [{ state: 'Authorized', metadata: expect.objectContaining({ stripeCapture: 'uncertain' }) }] });
     expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
   });
 

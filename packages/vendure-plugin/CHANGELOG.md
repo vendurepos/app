@@ -14,6 +14,7 @@
 - **A Pending card refund the POS cannot match gets one order note (#738).** When Stripe's refund under a Pending row's key is already recorded on another refund of the payment, or refunds a different amount, the row stays pending and counted as before, and the order now gets one private note saying so the first time (stamped `tallyUnmatchedAt`). No migration.
 - A Stripe Terminal admin refund that Stripe fails or cancels in its create answer can be retried at once (app#1088). Its Failed row now records its idempotency key and Stripe's refund id, and a retry of the same amount posts under a new key. Before, the retry reused the key and Stripe replayed the failure for 24 hours. Rows from before this version keep the old behaviour. No migration.
 - A Stripe Terminal till route whose Stripe call is refused with HTTP 401 or 403 (a revoked, wrong or restricted secret key) now answers `409 store_configuration` with the store-setup message, instead of `502 stripe_refused`. The server warning still names Stripe's status, code and request id. Other Stripe refusals are unchanged.
+- A Stripe Terminal payment whose capture was uncertain, and which Stripe then shows captured for a different amount (for example, a partial capture made in the Stripe Dashboard), now fails its settle at once as `capture_failed` instead of answering `capture_uncertain` on every retry for 24 hours (#1068).
 
 ## 0.12.0 (2026-12-16)
 
