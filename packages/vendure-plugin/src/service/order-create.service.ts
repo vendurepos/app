@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  DefaultTaxLineCalculationStrategy,
   Allocation, ConfigService, Country, Customer, CustomerService, ID, Logger, Order, OrderCalculator, OrderLine, OrderModifier, OrderService, PaymentMethod, PaymentService,
   ProductVariant, ProductVariantService, RequestContext, ShippingLine, ShippingMethod, StockLevel, StockLevelService,
   StockLocationService, StockMovementService, Surcharge, TaxCategory, TaxRate, TaxRateService, TransactionalConnection, ZoneService,
@@ -1078,6 +1079,11 @@ export class OrderCreateService {
     if (exempt && order.totalWithTax !== order.total) {
       throw new StoreConfigurationRefusal(`Tax-exempt order ${payload.clientOrderId} would carry tax ${order.totalWithTax - order.total}: the "${TALLY_NO_TAX_CATEGORY}" tax category has a rate in this zone`);
     }
+    // #495: the default tax line strategy ignores the address. This probe does not cover
+    // a promotion condition that reads the address; the bridge bound holds the total.
+    if ((billing || shippingAddress) && this.config.taxOptions.taxLineCalculationStrategy.constructor !== DefaultTaxLineCalculationStrategy) {
+      await this.probeAddressTaxLines(ctx, command, order);
+    }
     const totalWarnings: TotalWarning[] = [];
     const serverMinor = order.totalWithTax;
     // TallyUI ADR-094: the bridge reaches the goods total; the cash rounding is its own surcharge, saved below.
@@ -1308,6 +1314,34 @@ export class OrderCreateService {
         error instanceof Error ? error.stack : undefined);
     }
     return { result, needsAdmin: !!compensation, compensationError: compensation?.error };
+  }
+
+  private async probeAddressTaxLines(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, order: Order) {
+    const { taxZoneStrategy, taxLineCalculationStrategy } = this.config.taxOptions;
+    const zone = await taxZoneStrategy.determineTaxZone(ctx, await this.zoneService.getAllWithMembers(ctx), ctx.channel, order);
+    const emptied: Order = Object.assign(Object.create(order), { shippingAddress: {}, billingAddress: {} });
+    for (const line of order.lines) {
+      const applicableTaxRate = await this.taxRateService.getApplicableTaxRate(ctx, zone!, line.taxCategoryId);
+      const args = { ctx, order, orderLine: line, applicableTaxRate };
+      const withAddress = (await taxLineCalculationStrategy.calculate(args)).map(row => row.taxRate).sort((left, right) => left - right);
+      let emptiedLines: Awaited<ReturnType<typeof taxLineCalculationStrategy.calculate>> | undefined;
+      let error: string | undefined;
+      try {
+        emptiedLines = await taxLineCalculationStrategy.calculate({ ...args, order: emptied });
+      } catch (thrown) {
+        error = thrown instanceof Error ? thrown.message : String(thrown);
+      }
+      const withoutAddress = emptiedLines?.map(row => row.taxRate).sort((left, right) => left - right);
+      if (withoutAddress && withAddress.length === withoutAddress.length && withAddress.every((rate, index) => rate === withoutAddress[index])) continue;
+      const clientLineId = line.customFields.tallyClientLineId;
+      const data = { tillZone: zone?.name ?? null, addressZone: zone?.name ?? null, cause: 'tax_lines' };
+      Logger.warn(`order.create ${command.id} refused tax_zone_mismatch: ${JSON.stringify({
+        clientOrderId: command.payload.clientOrderId, version: command.version, ...data, clientLineId, withAddress,
+        ...(withoutAddress ? { withoutAddress } : { error }),
+      })}`, loggerCtx);
+      throw new SetupRefusal(refuse(command.id, 'tax_zone_mismatch',
+        `The sale's address changes the tax the store's tax line strategy gives line ${clientLineId} in tax zone ${zone?.name ?? 'none'}`, data));
+    }
   }
 
   // Locks every stock_level row of the sale's variants, in one order, so overlapping sales cannot deadlock on them.

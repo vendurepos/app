@@ -1,4 +1,5 @@
 import { AddressBasedTaxZoneStrategy, DefaultSearchPlugin, Order, TransactionalConnection } from '@vendure/core';
+import type { CalculateTaxLinesArgs, TaxLineCalculationStrategy } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TallyCommand, TallyPosPlugin } from '../src';
@@ -254,5 +255,66 @@ describe('order.create v11, AddressBasedTaxZoneStrategy', () => {
     expect(order.taxSummary.map(row => row.taxRate)).toEqual([25, 0]);
     expect(order.billingAddress).toEqual(stored(DE));
     expect(order.shippingAddress).toEqual(EMPTY);
+  });
+});
+
+describe('order.create v11, a TaxLineCalculationStrategy that reads the postcode (#495)', () => {
+  class PostcodeTaxLineStrategy implements TaxLineCalculationStrategy {
+    throwWithoutPostcode = false;
+    calculate({ order, applicableTaxRate }: CalculateTaxLinesArgs) {
+      const postcode = order.shippingAddress?.postalCode ?? order.billingAddress?.postalCode;
+      if (this.throwWithoutPostcode && !postcode) throw new Error('postcode required');
+      return [{ description: applicableTaxRate.name, taxRate: postcode === '2100' ? 10 : applicableTaxRate.value }];
+    }
+  }
+  const strategy = new PostcodeTaxLineStrategy();
+  const environment = createPluginTestEnvironment({ taxOptions: { taxLineCalculationStrategy: strategy } },
+    [TallyPosPlugin, DefaultSearchPlugin.init({})]);
+  beforeAll(() => environment.init());
+  afterAll(() => environment.server.destroy());
+  const { sale, send, counts, readOrder } = setup(environment);
+  const DK2100 = { ...DK, postcode: '2100' };
+  const refusal = { status: 'rejected', error: { code: 'tax_zone_mismatch',
+    data: { tillZone: 'Denmark', addressZone: 'Denmark', cause: 'tax_lines' } } };
+
+  it('(o) unchanged rates allow the sale and its shipping address to be stored', async () => {
+    const result = await send(sale(11, { email: 'o@example.com', shipping: DK }));
+    expect(result.status, JSON.stringify(result)).toBe('applied');
+    const order = await readOrder(result.serverRefs!.orderId);
+    expect(order.totalWithTax).toBe(1000);
+    expect(order.taxSummary.map(row => row.taxRate)).toEqual([25, 0]);
+    expect(order.shippingAddress).toEqual(stored(DK));
+  });
+
+  it('(p) a changed shipping rate refuses both attempts, but the same lines sell without an address', async () => {
+    const lines = [{ variantId: environment.variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }];
+    const command = sale(11, { email: 'p@example.com', shipping: DK2100 }, lines);
+    const before = await counts(command.id);
+    for (const attempt of [1, 2]) {
+      expect(await send(command, attempt)).toMatchObject(refusal);
+      expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+    }
+    const result = await send(sale(11, { email: 'p@example.com' }, lines));
+    expect(result.status, JSON.stringify(result)).toBe('applied');
+    expect((await readOrder(result.serverRefs!.orderId)).totalWithTax).toBe(1000);
+  });
+
+  it('(q) a billing-only postcode that changes the rate refuses the sale, unstored', async () => {
+    const command = sale(11, { email: 'q@example.com', billing: DK2100 });
+    const before = await counts(command.id);
+    expect(await send(command)).toMatchObject(refusal);
+    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+  });
+
+  it('(r) a strategy that throws without the postcode refuses the sale, unstored', async () => {
+    strategy.throwWithoutPostcode = true;
+    try {
+      const command = sale(11, { email: 'r@example.com', shipping: DK });
+      const before = await counts(command.id);
+      expect(await send(command)).toMatchObject(refusal);
+      expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+    } finally {
+      strategy.throwWithoutPostcode = false;
+    }
   });
 });
