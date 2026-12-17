@@ -109,15 +109,22 @@ it('reads its lines from the catalogue', async () => {
 
 const A = { address1: '1 Way', country: 'GB' }, A2 = { address1: '2 Way', country: 'GB' }, B = { address1: '3 Road', country: 'GB' };
 it.each([
-  ['the billing Remove of a billing+shipping default', [address('a1', true, true)], { billing: A }, {}, false, { confirm: 'a1' }],
-  ['the billing Remove with a separate shipping default', [address('a1', true, false), address('a2', false, true)], { billing: A, shipping: B }, { shipping: B }, false, { confirm: 'a1' }],
-  ['the shipping-only Remove (#491 path 2)', [address('a2', false, true)], { shipping: B }, {}, false, { confirm: 'a2' }],
-  ['clearing shipping to same as billing', [address('a1', true, false), address('a2', false, true)], { billing: A, shipping: B }, { billing: A }, false, 'apply'],
-  ['adding billing to a shipping-only customer', [address('a2', false, true)], { shipping: B }, { billing: { country: 'GB' }, shipping: B }, false, 'apply'],
-  ['a Remove with no permission or no answered read', [], { billing: A }, {}, false, 'apply'],
-  ['an edit', [address('a1', true, true)], { billing: A }, { billing: A2 }, false, 'apply'],
-  ['an edit during a remove (#491 path 3)', [address('a1', true, true)], { billing: A }, { billing: A2 }, true, 'ignore'],
-  ['a Remove during a remove', [address('a1', true, true)], { billing: A }, {}, true, 'ignore'],
-] as const)('routes %s', (_, removable, current, next, removing, expected) => {
-  expect(addressEditorChange([...removable], current, next, removing)).toEqual(expected);
+  ['the billing Remove of a billing+shipping default', [address('a1', true, true)], { billing: A }, { billing: A }, {}, false, { confirm: 'a1' }],
+  ['the billing Remove with a separate shipping default', [address('a1', true, false), address('a2', false, true)], { billing: A, shipping: B }, { billing: A, shipping: B }, { shipping: B }, false, { confirm: 'a1' }],
+  ['the shipping-only Remove (#491 path 2)', [address('a2', false, true)], { shipping: B }, { shipping: B }, {}, false, { confirm: 'a2' }],
+  ['clearing shipping to same as billing', [address('a1', true, false), address('a2', false, true)], { billing: A, shipping: B }, { billing: A, shipping: B }, { billing: A }, false, { apply: { billing: A } }],
+  ['adding billing to a shipping-only customer', [address('a2', false, true)], { shipping: B }, { shipping: B }, { billing: { country: 'GB' }, shipping: B }, false, { apply: { billing: { country: 'GB' }, shipping: B } }],
+  ['a Remove with no permission', [], { billing: A }, { billing: A }, {}, false, { apply: {} }],
+  ['a Remove with no answered read', null, { billing: A }, { billing: A }, {}, false, 'unread'],
+  ['a shipping-only Remove with no answered read', null, { shipping: B }, { shipping: B }, {}, false, 'unread'],
+  ['an edit with no answered read', null, { billing: A }, { billing: A }, { billing: A2 }, false, { apply: { billing: A2 } }],
+  ['adding billing with no answered read', null, { shipping: B }, { shipping: B }, { billing: { country: 'GB' }, shipping: B }, false, { apply: { billing: { country: 'GB' }, shipping: B } }],
+  ['adding then removing billing with stored shipping', [address('a2', false, true)], { shipping: B }, { billing: A }, {}, false, { apply: { shipping: B } }],
+  ['adding then removing billing with no answered read', null, { shipping: B }, { billing: A }, {}, false, { apply: { shipping: B } }],
+  ['adding then removing billing with nothing stored', [], {}, { billing: A }, {}, false, { apply: {} }],
+  ['an edit', [address('a1', true, true)], { billing: A }, { billing: A }, { billing: A2 }, false, { apply: { billing: A2 } }],
+  ['an edit during a remove (#491 path 3)', [address('a1', true, true)], { billing: A }, { billing: A }, { billing: A2 }, true, 'ignore'],
+  ['a Remove during a remove', [address('a1', true, true)], { billing: A }, { billing: A }, {}, true, 'ignore'],
+] as const)('routes %s', (_, removable, stored, current, next, removing, expected) => {
+  expect(addressEditorChange(removable ? [...removable] : null, stored, current, next, removing)).toStrictEqual(expected);
 });

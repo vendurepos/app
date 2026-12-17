@@ -32,12 +32,20 @@ export function removableAddresses(all: SavedAddress[]): SavedAddress[] {
 }
 
 /** What a change from TallyUI's address editor does on the customer sheet (#490, #491): its per-row Remove on a saved default opens our confirm, and nothing is taken while a remove is in flight, since the re-read after it would drop the edit. */
-export function addressEditorChange(removable: SavedAddress[], current: AddressEditorValue, next: AddressEditorValue, removing: boolean): 'apply' | 'ignore' | { confirm: string } {
+export function addressEditorChange(removable: SavedAddress[] | null, stored: AddressEditorValue, current: AddressEditorValue, next: AddressEditorValue, removing: boolean): 'ignore' | 'unread' | { confirm: string } | { apply: AddressEditorValue } {
   if (removing) return 'ignore';
-  const billing = removable.find(address => address.billing), shipping = removable.find(address => address.shipping);
-  if (current.billing !== undefined && next.billing === undefined && billing) return { confirm: billing.id };
-  if (current.billing === undefined && next.billing === undefined && current.shipping !== undefined && next.shipping === undefined && shipping) return { confirm: shipping.id };
-  return 'apply';
+  const clearsBilling = current.billing !== undefined && next.billing === undefined;
+  const clearsShippingOnly = current.billing === undefined && next.billing === undefined && current.shipping !== undefined && next.shipping === undefined;
+  if (clearsBilling && stored.billing === undefined) {
+    const { shipping = stored.shipping, ...rest } = next;
+    return { apply: { ...rest, ...(shipping === undefined ? {} : { shipping }) } };
+  }
+  if (removable === null && ((clearsBilling && stored.billing !== undefined) || (clearsShippingOnly && stored.shipping !== undefined))) return 'unread';
+  const defaults = removable ?? [];
+  const billing = defaults.find(address => address.billing), shipping = defaults.find(address => address.shipping);
+  if (clearsBilling && billing) return { confirm: billing.id };
+  if (clearsShippingOnly && shipping) return { confirm: shipping.id };
+  return { apply: next };
 }
 
 export function savedAddressName(address: SavedAddress): string {
