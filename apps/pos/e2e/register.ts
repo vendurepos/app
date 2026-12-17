@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 // The till's WIDE_MIN_WIDTH (app/index.tsx): below it the catalogue and the cart are tabs.
 const WIDE_MIN_WIDTH = 768;
@@ -9,6 +9,7 @@ const SETTLE_INTERVAL_MS = 150;
 // A sale needs an open register session: opens this till's drawer with a float. On a narrow screen the open card is
 // on the Cart tab, where the catalogue is hidden; on a wide one the catalogue is beside it, so it leaves the category
 // tiles for All products.
+// On a narrow screen it waits for the hidden catalogue's first sync, so a later tile press does not land while pages arrive (#776).
 export async function openRegister(page: Page, float = '100.00') {
   const card = page.getByTestId('open-register-card');
   await card.getByTestId('open-register-amount').fill(float);
@@ -16,6 +17,7 @@ export async function openRegister(page: Page, float = '100.00') {
   await expect(card).toHaveCount(0);
   await expect(page.getByTestId('register-open-panel')).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) >= WIDE_MIN_WIDTH) await openAllProducts(page);
+  else await waitForCatalogueSynced(page);
 }
 
 /**
@@ -28,10 +30,18 @@ export async function openAllProducts(page: Page) {
   await expect(all.or(product).first()).toBeVisible();
   if (await all.isVisible()) await all.click();
   await expect(product).toBeVisible();
+  await waitForCatalogueSynced(page);
   await waitForProductGridSettled(page);
 }
 
-/** Wait for the product tile order and positions to settle before the first press (#928). */
+// The catalogue fills page by page while it syncs, and a press while a page lands splits or hits a detached tile (Z9, #776).
+// Call it once the catalogue is mounted (shown or hidden): with no status row in the DOM it passes at once.
+export async function waitForCatalogueSynced(page: Page) {
+  // Stay under the 60 s per-test timeout (playwright.config.ts) so this wait fails with its own assertion.
+  await expect(page.getByTestId('catalogue-status-row').getByText('Syncing catalogue…', { exact: true })).toHaveCount(0, { timeout: 45_000 });
+}
+
+/** After the catalogue has synced, wait for the product tile order and positions to settle before the first press (#928). */
 export async function waitForProductGridSettled(page: Page) {
   const tiles = page.locator('[data-testid^="product-tile-"]');
   let previous: string[] = [];
@@ -53,15 +63,14 @@ export async function waitForProductGridSettled(page: Page) {
     .toBe(3);
 }
 
-/** Press Orders' "This till" scope once its box has stopped moving, and check it took (#928: a press during layout went to orders-panel). */
-export async function chooseTillOrders(page: Page) {
-  const scope = page.getByTestId('orders-scope-till');
-  await expect(scope).toBeVisible();
+/** Wait until the target's box stays the same for three reads SETTLE_INTERVAL_MS apart, then return so a press does not land while layout moves it (#928). */
+export async function waitForBoxSettled(target: Locator, message: string) {
+  await expect(target).toBeVisible();
   let previous = '';
   let consecutive = 0;
   await expect
     .poll(async () => {
-      const box = await scope.boundingBox();
+      const box = await target.boundingBox();
       const current = box ? `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)},${Math.round(box.height)}` : '';
       consecutive = current === '' ? 0 : current === previous ? consecutive + 1 : 1;
       previous = current;
@@ -69,9 +78,15 @@ export async function chooseTillOrders(page: Page) {
     }, {
       intervals: [SETTLE_INTERVAL_MS],
       timeout: 10_000,
-      message: "Expected Orders' This till scope to keep the same box for three consecutive reads",
+      message,
     })
     .toBe(3);
+}
+
+/** Press Orders' "This till" scope once its box has stopped moving, and check it took (#928: a press during layout went to orders-panel). */
+export async function chooseTillOrders(page: Page) {
+  const scope = page.getByTestId('orders-scope-till');
+  await waitForBoxSettled(scope, "Expected Orders' This till scope to keep the same box for three consecutive reads");
   await scope.click();
   await expect(scope).toHaveAttribute('aria-pressed', 'true');
 }

@@ -4,7 +4,7 @@ import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister } from './register';
+import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, waitForBoxSettled } from './register';
 import { wedgeScan } from './wedge';
 
 declare global {
@@ -1363,7 +1363,9 @@ test.describe('on a narrow screen', () => {
     await cartTab.click();
     await openRegister(page);
     await page.getByTestId('register-open-panel').click();
-    await panel.getByTestId('register-panel-paid-in').click();
+    const paidIn = panel.getByTestId('register-panel-paid-in');
+    await waitForBoxSettled(paidIn, "Expected the register panel's Paid in to keep the same box for three consecutive reads");
+    await paidIn.click();
     await expect(sheet).toBeVisible();
     // Into the reason field the keys are the field's: nothing is added.
     await sheet.getByTestId('movement-reason').click();
@@ -3820,7 +3822,9 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
       });
       await expect(c.getByTestId('register-conflict')).toHaveCount(0);
       await c.getByTestId('register-open-panel').click();
-      await c.getByTestId('register-panel').getByTestId('register-panel-paid-in').click();
+      const paidIn = c.getByTestId('register-panel').getByTestId('register-panel-paid-in');
+      await waitForBoxSettled(paidIn, "Expected the register panel's Paid in to keep the same box for three consecutive reads");
+      await paidIn.click();
       const sheet = c.getByTestId('movement-sheet');
       await sheet.getByTestId('movement-amount').fill('5.00');
       await sheet.getByTestId('movement-reason').fill('Resume check');
@@ -3871,7 +3875,9 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
       const takenId = takenOpen()!.register!.session!.id;
       expect(takenId).not.toBe(liveId);
       await a.getByTestId('register-open-panel').click();
-      await a.getByTestId('register-panel').getByTestId('register-panel-paid-in').click();
+      const paidIn = a.getByTestId('register-panel').getByTestId('register-panel-paid-in');
+      await waitForBoxSettled(paidIn, "Expected the register panel's Paid in to keep the same box for three consecutive reads");
+      await paidIn.click();
       const sheet = a.getByTestId('movement-sheet');
       await sheet.getByTestId('movement-amount').fill('5.00');
       await sheet.getByTestId('movement-reason').fill('After take-over');
