@@ -1569,18 +1569,62 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     expect((await stored(id)).metadata).toEqual(refund.metadata);
   });
 
-  it('(v4) does not adopt a late key match with a different amount', async () => {
+  it('(y1a) notes a late key match with a different amount once, without adopting it', async () => {
     const { ids: [id], pi, orderId, paymentId } = await cardPayment([neverReached('k-v4')]);
     answerKey(pi, 're_v4', 'succeeded', 'k-v4', 400);
     const warn = vi.spyOn(Logger, 'warn');
     try {
       expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([]);
       const refund = await stored(id);
-      expect(refund).toMatchObject({ state: 'Failed', metadata: { stripeRefundError: expect.stringMatching(/^never_reached:/), tallyCheckedAt: NOW.toISOString() } });
+      expect(refund).toMatchObject({ state: 'Failed', metadata: { stripeRefundError: expect.stringMatching(/^never_reached:/), tallyCheckedAt: NOW.toISOString(), tallyUnmatchedAt: NOW.toISOString() } });
       expect(refund.metadata).not.toHaveProperty('stripeRefundId');
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('not adopting it'), expect.any(String));
-      expect(await notes(orderId)).toEqual([]);
-    } finally { warn.mockRestore(); }
+      expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
+        note: `Card refund of 5.00 EUR was marked as not reached, but Stripe's refund re_v4 under its key (k-v4) refunds 4.00 EUR, not 5.00 EUR, so the POS does not match it to this refund. Stripe may have paid the customer 4.00 EUR. Check it in Stripe before you retry the refund or pay the customer another way.`,
+      } }]);
+
+      const later = new Date(NOW.getTime() + 10 * 60_000);
+      reconciler.now = () => later;
+      expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([]);
+      expect(await notes(orderId)).toHaveLength(1);
+      expect(await stored(id)).toMatchObject({ state: 'Failed', metadata: { tallyUnmatchedAt: NOW.toISOString(), tallyCheckedAt: later.toISOString() } });
+    } finally {
+      reconciler.now = () => NOW;
+      warn.mockRestore();
+    }
+  });
+
+  it("(y1b) formats the refund at the store's precision and Stripe's amount in hundredths", async () => {
+    const originalPrecision = reconciler.moneyPrecision;
+    reconciler.moneyPrecision = () => 3;
+    try {
+      const { pi, orderId, paymentId } = await cardPayment([neverReached('k-y1b', 500)]);
+      answerKey(pi, 're_y1b', 'succeeded', 'k-y1b', 400);
+      await reconciler.reconcilePayment(ctx, paymentId);
+      expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
+        note: `Card refund of 0.500 EUR was marked as not reached, but Stripe's refund re_y1b under its key (k-y1b) refunds 4.00 EUR, not 0.500 EUR, so the POS does not match it to this refund. Stripe may have paid the customer 4.00 EUR. Check it in Stripe before you retry the refund or pay the customer another way.`,
+      } }]);
+    } finally { reconciler.moneyPrecision = originalPrecision; }
+  });
+
+  it('(y1c) shows the Stripe amount in hundredths for a late HUF mismatch on a Failed refund', async () => {
+    const { pi, orderId, paymentId } = await cardPayment([neverReached('k-y1c')]);
+    await connection.rawConnection.getRepository(Order).update(orderId, { currencyCode: 'HUF' as never });
+    answerKey(pi, 're_y1c', 'succeeded', 'k-y1c', 400);
+    await reconciler.reconcilePayment(ctx, paymentId);
+    expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
+      note: `Card refund of 5.00 HUF was marked as not reached, but Stripe's refund re_y1c under its key (k-y1c) refunds 4.00 HUF, not 5.00 HUF, so the POS does not match it to this refund. Stripe may have paid the customer 4.00 HUF. Check it in Stripe before you retry the refund or pay the customer another way.`,
+    } }]);
+  });
+
+  it('(y1d) shows the Stripe amount in hundredths for a HUF mismatch on a Pending refund', async () => {
+    const { pi, orderId, paymentId } = await cardPayment([{ transactionId: '', total: 500, metadata: { tallyRefundKey: 'k-y1d', stripeRefundStatus: 'uncertain' } }]);
+    await connection.rawConnection.getRepository(Order).update(orderId, { currencyCode: 'HUF' as never });
+    answerKey(pi, 're_y1d', 'succeeded', 'k-y1d', 400);
+    await reconciler.reconcilePayment(ctx, paymentId);
+    expect(await notes(orderId)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
+      note: `Card refund of 5.00 HUF stays pending: Stripe's refund re_y1d under its key (k-y1d) refunds 4.00 HUF, not 5.00 HUF, so the POS does not match it to this refund. This refund still counts as paid out. Check it in Stripe. Do not pay the customer again until you have.`,
+    } }]);
   });
 
   it('(v5) refuses an admin settleRefund on a never-reached Failed refund', async () => {
