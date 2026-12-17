@@ -26,6 +26,15 @@ export class TallyTerminalController {
     return answer.body;
   }
 
+  @Post('terminal/find')
+  @HttpCode(200)
+  @Allow(tallyPosSell.Permission, Permission.CreateOrder)
+  async find(@Ctx() ctx: RequestContext, @Body() body: unknown, @Res({ passthrough: true }) res: { status(code: number): unknown }) {
+    const answer = await this.service.find(ctx, body);
+    res.status(answer.status);
+    return answer.body;
+  }
+
   @Post('terminal/status')
   @HttpCode(200)
   @Allow(tallyPosSell.Permission, Permission.CreateOrder)

@@ -92,6 +92,7 @@ second copy on the other.
      TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000,
      TallyPosHashedAttemptIdentifiers1792400000000, TallyPosParkedIndexBothKinds1792500000000,
      TallyPosDroppedCommands1792600000000,
+     TallyPosTerminalLeg1792700000000,
    } from '@vendurepos/plugin';
 
    export const config: VendureConfig = {
@@ -108,6 +109,7 @@ second copy on the other.
          TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000,
          TallyPosHashedAttemptIdentifiers1792400000000, TallyPosParkedIndexBothKinds1792500000000,
          TallyPosDroppedCommands1792600000000,
+         TallyPosTerminalLeg1792700000000,
          /* your own migrations */
        ],
        // …
@@ -133,6 +135,7 @@ second copy on the other.
    Upgrading to `TallyPosHashedAttemptIdentifiers1792400000000`: run the migration before starting the new version. It replaces the username on every manager-approval and cashier-check attempt row with its SHA-256 digest and cannot be undone; a rollback leaves the digests, so the older version counts failures per name from zero for one 15-minute window.
    Upgrading to `TallyPosParkedIndexBothKinds1792500000000`: run the migration before starting the new version. It replaces the take-over-only unique index on issued parked-sale approvals with one that covers take-overs and discards, so the database holds at most one issued approval per parked sale. The plugin never writes a second one; if the migration fails on a duplicate, a row was edited by hand. The failed migration is rolled back and the old take-over-only index stays in place, so remove the hand-edited duplicate and run the migration again. A rollback restores the take-over-only index.
    Upgrading to `TallyPosDroppedCommands1792600000000`: run the migration before starting the new version. It adds two nullable columns and a unique partial index to `tally_register_approval`, for the records of till updates a manager dropped. A rollback can leave them in place; the old version ignores them. Running its `down` deletes every dropped-till-updates record, and with it the only copy of those updates.
+   Upgrading to `TallyPosTerminalLeg1792700000000`: run the migration before starting the new version, with no card payment in progress at any till. A leg collected by the old version has no ledger row: `find` answers `unknown_payment`, its uncaptured hold lapses at Stripe, and the till asks for payment again. A rollback can leave the table in place; the old version ignores it. Run `down` only with no card payment in progress: it deletes every leg record, including the closes that prevent a released leg from being charged later.
    A replay is matched on the channel and the set of command ids alone: the same ids with different payloads return the record first stored, so a till never re-sends changed payloads under command ids it has already sent.
 
 2. POS orders send no order-confirmation email. If you use `@vendure/email-plugin` (an
@@ -218,6 +221,8 @@ recorded under it, even from older tills. Orders taken before then stay under `t
 Reports count both.
 
 A **Stripe Terminal** payment method (handler `tally-stripe-terminal`) is listed after the Tally methods when it is enabled on the channel, keeps its code to itself, and has no checker or the "Tally POS orders" checker. Its entry is `{ code, name, kind: 'card', capture: { mode: 'server', provider: 'stripe_terminal', hardware: { discovery: 'server', readers: [], defaultReader: null, lockToDefault: false } } }`. `/info` never calls Stripe, so `readers` is always empty; the till lists the location's readers through the terminal routes. The secret key and location id never reach `/info`. A till that cannot take a card through the plugin drops the entry and keeps its other tiles (VendurePOS since app#689; TallyUI#1741).
+
+`POST /tally/v1/terminal/find` takes `{ clientPaymentId }`. For a recorded PaymentIntent it returns the same live state and amount from Stripe as `terminal/status` (pending, authorized, captured, cancelled or declined). If Stripe cannot find the recorded PaymentIntent or its leg metadata does not match, the answer is `409 store_configuration`, not proof of absence. If no PaymentIntent was recorded, `find` closes the leg and returns `404 unknown_payment`; a later collect cannot send that leg to a reader. A till must not call `find` unless `/info` advertises `terminalFind: { v: 1 }`.
 
 ### Cash rounding
 

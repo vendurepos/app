@@ -29,6 +29,7 @@ describe('the order.create versions are the plugin\'s own, not the vendored list
       productEdit: { v: 1 },
       parkedTakeover: { v: 1 },
       parkedDiscard: { v: 1 },
+      terminalFind: { v: 1 },
       registerApprovalCounted: { v: 1 },
       droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false,

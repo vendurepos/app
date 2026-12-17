@@ -44,3 +44,4 @@ export { TallyPosAttemptIndexes1792300000000 } from './migrations/1792300000000-
 export { TallyPosHashedAttemptIdentifiers1792400000000 } from './migrations/1792400000000-TallyPosHashedAttemptIdentifiers';
 export { TallyPosParkedIndexBothKinds1792500000000 } from './migrations/1792500000000-TallyPosParkedIndexBothKinds';
 export { TallyPosDroppedCommands1792600000000 } from './migrations/1792600000000-TallyPosDroppedCommands';
+export { TallyPosTerminalLeg1792700000000 } from './migrations/1792700000000-TallyPosTerminalLeg';

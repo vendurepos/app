@@ -231,7 +231,8 @@ describe('the till’s Stripe Terminal routes', () => {
     fake.retrieveReader.mockResolvedValueOnce(action('failed', 'pi_route1'));
     fake.retrievePaymentIntent.mockImplementationOnce(async () => ({ ...intent, last_payment_error: { code: 'card_declined' } }));
     expect(await post('collect', input)).toMatchObject({ status: 200, body: pending });
-    expect(fake.createPaymentIntent.mock.calls.map(([, key]) => key)).toEqual(Array(2).fill(`tally-collect-${input.clientPaymentId}`));
+    // TallyUI#2466: retries reuse the leg's recorded PaymentIntent.
+    expect(fake.createPaymentIntent.mock.calls.map(([, key]) => key)).toEqual([`tally-collect-${input.clientPaymentId}`]);
     const sends = fake.processPaymentIntent.mock.calls;
     expect(sends.map(([, id]) => id)).toEqual(['pi_route1', 'pi_route1']);
     expect(sends[1][2]).not.toBe(sends[0][2]);
@@ -339,7 +340,8 @@ describe('the till’s Stripe Terminal routes', () => {
     expect(send.body).toEqual({ ...uncertain, paymentIntentId: 'pi_route1' });
     fake.retrieveReader.mockResolvedValueOnce(action('in_progress', 'pi_route1'));
     expect(await post('collect', input)).toMatchObject({ status: 200, body: pending });
-    expect(fake.createPaymentIntent.mock.calls.map(([, key]) => key)).toEqual(Array(3).fill(`tally-collect-${input.clientPaymentId}`));
+    // TallyUI#2466: retries reuse the leg's recorded PaymentIntent.
+    expect(fake.createPaymentIntent.mock.calls.map(([, key]) => key)).toEqual(Array(2).fill(`tally-collect-${input.clientPaymentId}`));
     expect(fake.processPaymentIntent).toHaveBeenCalledTimes(1);
   });
 
