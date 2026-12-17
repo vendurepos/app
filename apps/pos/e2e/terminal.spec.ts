@@ -129,7 +129,7 @@ async function reopenedHold(page: Page) {
   await panel.getByTestId(`store-health-attention-reopen-${orderId}`).click();
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
-  // A live sale is not kept across a reload, only a parked one, so park it first.
+  // Park it first: this row resumes a parked sale on a fresh driver (a live one would come back by itself since TallyUI 6.42.0).
   await page.getByTestId('parked-open').click();
   await page.getByTestId('parked-sales-park').click();
   await expect(page.getByTestId(`parked-resume-${orderId}`)).toBeVisible();
@@ -652,5 +652,65 @@ describe('live Stripe Terminal at the till', () => {
         if (passed) throw error;
       }
     }
+  });
+
+  test('c18 a held card leg comes back after a reload as held, not a restart leg; Cancel payment cancels it in Stripe and the sale completes in cash (#1016)', async ({ page }) => {
+    const { total, pi, leg } = await heldLeg(page);
+    // The live-draft write is async; let it land before the reload.
+    await page.waitForTimeout(1500);
+    await page.reload();
+    const cart = page.getByTestId('cart');
+    await expect(cart.getByTestId('cart-restored')).toBeVisible();
+    if (!await page.getByTestId('tender-pane').isVisible()) await cart.getByTestId('checkout').click();
+    const heldVoid = page.getByTestId(`tender-leg-${leg}-held-void`);
+    await expect(heldVoid).toBeVisible({ timeout });
+    await expect(page.getByTestId('cart-restart-legs')).toHaveCount(0);
+    expect((await intent(pi)).status).not.toBe('canceled');
+    await heldVoid.click();
+    await expect.poll(async () => (await intent(pi)).status, { timeout }).toBe('canceled');
+    await expect(page.getByTestId('tender-take')).toBeEnabled();
+    await page.getByTestId('tender-method-cash').click();
+    await takePayment(page);
+    const payload = await complete(page);
+    expect(payload.payments).toMatchObject([{ method: 'cash', amountMinor: minor(total) }]);
+    expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
+  });
+
+  test('c19 a captured split card leg comes back after a reload to be checked; Check payment confirms it and cash pays the rest (#1016)', async ({ page }) => {
+    const total = await sale(page, true);
+    await page.getByTestId('tender-split-chip').click();
+    const mug = page.getByTestId('cart-line-TALLY-MUG');
+    await mug.getByTestId(/-pick-plus$/).click();
+    await expect(mug.getByTestId(/-pick-units$/)).toHaveText('1 of 1');
+    const formattedAmount = await mug.getByTestId(/-pick-amount$/).innerText();
+    const amount = minor(formattedAmount);
+    const approved = await collect(page);
+    await present();
+    await expect(page.getByTestId(`tender-leg-${approved.leg}-status`)).toHaveText('Captured', { timeout });
+    // The live-draft write is async; let it land before the reload.
+    await page.waitForTimeout(1500);
+    await page.reload();
+    const cart = page.getByTestId('cart');
+    await expect(cart.getByTestId('cart-restored')).toBeVisible();
+    const restart = cart.getByTestId('cart-restart-legs');
+    await expect(restart).toBeVisible();
+    const line = restart.getByTestId(`cart-restart-recheck-${approved.leg}`);
+    await expect(line).toBeVisible();
+    await expect(line).toContainText(formattedAmount);
+    if (!await page.getByTestId('tender-pane').isVisible()) await cart.getByTestId('checkout').click();
+    const recheck = page.getByTestId(`tender-leg-${approved.leg}-restart-recheck`);
+    await expect(recheck).toBeVisible();
+    await page.getByTestId(`tender-leg-${approved.leg}-restart-check`).click();
+    await expect(recheck).toHaveCount(0, { timeout });
+    await expect(restart).toHaveCount(0);
+    await page.getByTestId('tender-method-cash').click();
+    await takePayment(page);
+    const payload = await complete(page);
+    expect(payload.payments).toMatchObject([{ ...card, reference: approved.pi, amountMinor: amount },
+      { method: 'cash', amountMinor: minor(total) - amount }]);
+    expect(await intent(approved.pi)).toMatchObject({ status: 'succeeded', amount_received: amount });
+    expect(collects).toHaveLength(1);
+    await expect.poll(async () => (await ordersFor(approved.pi)).map(payments => payments.sort((left, right) => left.method.localeCompare(right.method))), { timeout })
+      .toMatchObject([[{ method: 'cash', state: 'Settled' }, { ...settledCard, transactionId: approved.pi }]]);
   });
 });

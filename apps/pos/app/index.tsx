@@ -850,8 +850,6 @@ function Sale({
     onSaleCompleted: session.url === DEMO_STORE_ORIGIN ? withDemoSaleEvent(outbox.record) : outbox.record,
     isStored: outbox.isStored, drafts: drafts ?? undefined, orders: outbox.orders ?? undefined,
     variantGone,
-    // TallyUI 6.42.0 live-draft autosave stays off until SaleCart shows the restored notice (#1016 follow-up).
-    autosave: false,
   });
   usePublishLiveSale(liveSale, sale);
   // The store name only: a display never shows the cashier or the register (Front desk ruling 4, 2026-11-18).
