@@ -2103,7 +2103,7 @@ test('on a phone, a sale brought back after a reload opens on the Cart tab with 
 
   // The cashier still picks the tab after that.
   await page.getByTestId('tab-products').click();
-  await expect(page.getByTestId('product-tile-Tally Fixture Mug')).toBeVisible();
+  await expect(page.getByTestId('till-catalogue')).toBeVisible();
   await page.getByTestId('tab-cart').click();
   await cart.getByTestId('cart-restored-dismiss').click();
   await expect(cart.getByTestId('cart-restored')).toHaveCount(0);
