@@ -665,9 +665,8 @@ describe('live Stripe Terminal at the till', () => {
     const heldVoid = page.getByTestId(`tender-leg-${leg}-held-void`);
     await expect(heldVoid).toBeVisible({ timeout });
     await expect(page.getByTestId('cart-restart-legs')).toHaveCount(0);
+    expect((await intent(pi)).status).not.toBe('canceled');
     await heldVoid.click();
-    const confirm = page.getByTestId('tender-leg-void-dialog-confirm');
-    if (await confirm.isVisible()) await confirm.click();
     await expect.poll(async () => (await intent(pi)).status, { timeout }).toBe('canceled');
     await expect(page.getByTestId('tender-take')).toBeEnabled();
     await page.getByTestId('tender-method-cash').click();
@@ -677,7 +676,7 @@ describe('live Stripe Terminal at the till', () => {
     expect(payload.payments.map(payment => payment.reference)).not.toContain(pi);
   });
 
-  test('c19 a captured split card leg comes back after a reload to be checked; complete waits for Check payment, which confirms it, and cash pays the rest (#1016)', async ({ page }) => {
+  test('c19 a captured split card leg comes back after a reload to be checked; Check payment confirms it and cash pays the rest (#1016)', async ({ page }) => {
     const total = await sale(page, true);
     await page.getByTestId('tender-split-chip').click();
     const mug = page.getByTestId('cart-line-TALLY-MUG');
@@ -710,5 +709,8 @@ describe('live Stripe Terminal at the till', () => {
     expect(payload.payments).toMatchObject([{ ...card, reference: approved.pi, amountMinor: amount },
       { method: 'cash', amountMinor: minor(total) - amount }]);
     expect(await intent(approved.pi)).toMatchObject({ status: 'succeeded', amount_received: amount });
+    expect(collects).toHaveLength(1);
+    await expect.poll(async () => (await ordersFor(approved.pi)).map(payments => payments.sort((left, right) => left.method.localeCompare(right.method))), { timeout })
+      .toMatchObject([[{ method: 'cash', state: 'Settled' }, { ...settledCard, transactionId: approved.pi }]]);
   });
 });
