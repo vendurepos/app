@@ -1,6 +1,6 @@
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import { createTallyDatabase } from '@tallyui/database';
-import { closeSession, closureCommand, createOrderBuilder, finalizeOrder, markAttentionHandled, openSession, reconcileRegisterCommands, sessionOpenCommand, writeClosure, type PosRefund } from '@tallyui/pos';
+import { closeSession, closureCommand, createOrderBuilder, finalizeOrder, markAttentionHandled, openSession, reconcileRegisterCommands, sessionOpenCommand, stampDiscarded, writeClosure, type PosRefund } from '@tallyui/pos';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { appStorage } from './app-storage';
@@ -394,4 +394,68 @@ it('a failed removal rejects and keeps the old epoch', async () => {
   vi.spyOn(ordersDb, 'removeOrderStore').mockRejectedValueOnce(failure);
   await expect(settle('new')).rejects.toBe(failure);
   expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});
+
+// U11 (desk condition 4): a discarded parked sale is kept until the closures of its discard session and of every session
+// holding its legs are stored at the store. Session A took the leg, session B recorded the discard, both on drawer-1.
+async function discardedFixture(stored: { a: boolean; b: boolean }, data = (a: string) => JSON.stringify({ parkedBy: 'ann@example.com',
+  payments: [{ method: 'cash', amountMinor: 500, status: 'captured', takenAt: '2026-09-30T10:00:00.000Z', sessionId: a }] })) {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  const register = ordersDb.registerCollections(store.orders)!;
+  const storeKey = ordersDb.ordersDatabaseName(session);
+  // As in the contract test above: a first reconcile marks where this register's commands start.
+  await reconcileRegisterCommands({ ...register, host: register.sessions, storeKey, registerId: 'drawer-1' });
+  const closureOf = async () => {
+    const row = await registerSession(store);
+    const closed = await closeSession(register.sessions, row.id, { counted: { cash: 10000 }, closedBy: session.email });
+    return writeClosure({ closures: register.closures, register: register.sessions, storeKey, session: closed,
+      counted: 10000, otherTenders: {}, movements: [], orders: [], softwareVersion: 'test' });
+  };
+  const a = await closureOf();
+  const b = await closureOf();
+  await reconcileRegisterCommands({ ...register, host: register.sessions, storeKey, registerId: 'drawer-1' });
+  // Every command is applied except a submit whose closure the case leaves unsent.
+  const pending = new Set([...(stored.a ? [] : [closureCommand(a).key]), ...(stored.b ? [] : [closureCommand(b).key])]);
+  for (const command of await register.commands.find().exec()) {
+    if (!pending.has(command.key)) await command.incrementalPatch({ syncStatus: 'applied' });
+  }
+  const record = { at: '2026-09-30T12:00:00.000Z', sessionId: b.session_id, approvedBy: 'manager-1', approvedByName: 'Mia Manager' };
+  await store.orders.database.collections.order_drafts.insert({ id: 'draft-1', data: stampDiscarded(data(a.session_id), record) });
+  await store.close();
+  return { a, b };
+}
+async function draftKept() {
+  const again = await open();
+  const found = await again.orders.database.collections.order_drafts.findOne('draft-1').exec();
+  await again.close();
+  return found !== null;
+}
+
+it('E1: waits while the closure of the session holding the leg is not stored, and keeps the draft', async () => {
+  await discardedFixture({ a: false, b: true });
+  // The draft and A's pending submit command.
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 2 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+  expect(await draftKept()).toBe(true);
+});
+
+it('E2: waits while the closure of the discard session is not stored, and keeps the draft', async () => {
+  await discardedFixture({ a: true, b: false });
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 2 });
+  expect(await draftKept()).toBe(true);
+});
+
+it('E3: clears once every closure is stored', async () => {
+  await discardedFixture({ a: true, b: true });
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(kv.getItem(storeEpochKey(session))).toBe('new');
+  expect(await draftKept()).toBe(false);
+});
+
+it('E4: waits for the discard session of a stamped unreadable draft', async () => {
+  // A raw stamp has no legs: only B, the discard session, is needed, and its submit is pending.
+  await discardedFixture({ a: true, b: false }, () => '{not json');
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 2 });
+  expect(await draftKept()).toBe(true);
 });

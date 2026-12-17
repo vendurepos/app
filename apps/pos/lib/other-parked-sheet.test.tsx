@@ -236,3 +236,12 @@ it('aborts the POST and drops its answer after closing, even when the same sale 
   expect(element('takeover-password')?.value).toBe('new password');
   expect(element('takeover-error')).toBeNull();
 });
+
+it('T-D2: reports a sale discarded with a manager’s approval and does not restamp it', async () => {
+  vi.mocked(requestParkedTakeover).mockResolvedValue({ ok: false, code: 'discarded' });
+  await submit();
+  expect(element('takeover-error')?.textContent).toBe("This parked sale was discarded with a manager's approval, so it can't be taken over.");
+  expect(element('takeover-password')?.value).toBe('');
+  expect(restampTakenOver).not.toHaveBeenCalled();
+  expect(onTakenOver).not.toHaveBeenCalled();
+});

@@ -12,6 +12,8 @@ export const closureWords = (t: AppT) => ({
   paid_out: t('vendurepos.closure_words.paid_out'),
   no_sale: t('vendurepos.closure_words.no_sale'),
   void: t('vendurepos.closure_words.void'),
+  discarded_parked_sale: t('vendurepos.closure_words.discarded_parked_sale'),
+  discarded_unreadable: t('vendurepos.closure_words.discarded_unreadable'),
 });
 
 // The document carries decimal strings; an absent figure stays blank.
@@ -71,6 +73,14 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
     ...frozenLine(closure.perpetual_refunds_total_minor, t('vendurepos.z_report.perpetual_refunds', { amount: String(z.perpetual_refunds_total_display) })),
     ...(typeof breakdowns.approved_by_name === 'string' && breakdowns.approved_by_name !== ''
       ? [t('vendurepos.z_report.approved_by', { name: breakdowns.approved_by_name })] : []),
+    // U11: each parked sale discarded with a manager's approval, named for information only; its legs are already in the tenders.
+    // TallyUI leaves the amount blank when this session only discarded the sale and its legs are in other sessions.
+    ...(z.discarded_parked_sales ?? []).flatMap((sale) => [
+      sale.amount_display === ''
+        ? t('vendurepos.z_report.discarded_parked_sale_no_amount', { name: sale.name, approver: sale.approved_by_name, datetime: sale.discarded_at.datetime })
+        : t('vendurepos.z_report.discarded_parked_sale', { name: sale.name, amount: sale.amount_display, approver: sale.approved_by_name, datetime: sale.discarded_at.datetime }),
+      ...(sale.note ? [`  ${t('vendurepos.z_report.discarded_note', { note: sale.note })}`] : []),
+    ]),
     ...(closure.unsynced_count > 0 ? [unsyncedNote(closure.unsynced_count, t)] : []),
     ...(z.tax_rounding_note ? [z.tax_rounding_note] : []),
   ];

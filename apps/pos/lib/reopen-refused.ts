@@ -30,6 +30,7 @@ export function reopenRefusedText(error: unknown, t: AppT): string {
   if (error.reason === 'paid_back') return t('vendurepos.reopen.paid_back');
   if (error.reason === 'not_found') return t('vendurepos.reopen.not_found');
   if (error.reason === 'store_order' || error.reason === 'not_rejected' || error.reason === 'code_not_reopenable') return t('vendurepos.reopen.changed');
+  if (error.reason === 'discarded_draft') return t('vendurepos.reopen.discarded');
   return t('vendurepos.reopen.failed');
 }
 

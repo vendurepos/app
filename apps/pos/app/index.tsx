@@ -12,7 +12,7 @@ import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, 
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
-  useOrderOutbox, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type TillDisplayService, type UseOrderOutboxResult,
+  useOrderOutbox, useParkedSales, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type TillDisplayService, type UseOrderOutboxResult,
 } from '@tallyui/pos';
 import { Portal } from '@tallyui/primitives';
 import type { RxCollection } from 'rxdb';
@@ -49,8 +49,10 @@ import { cashierHolds, CashierPermissionsContext } from '../lib/cashier-permissi
 import { clearDeviceCashier, deviceCashierPlace, loadDeviceCashier, saveDeviceCashier } from '../lib/device-cashier';
 import { forgetCashier, recordCheckedCashier, savedCashiers } from '../lib/saved-cashiers';
 import { handToRows, parkedByAnother, parkForSwitch, switchCashier, type HandToRow } from '../lib/switch-cashier';
-import { parkedLists } from '../lib/parked-takeover';
+import { parkedLists, type ParkedTriple } from '../lib/parked-takeover';
 import { OtherParkedSheet } from '../lib/other-parked-sheet';
+import { ParkedDiscardSheet } from '../lib/parked-discard-sheet';
+import { usesStoreApproval } from '../lib/manager-approval';
 import { useCashierCheckAdvertised } from '../lib/use-cashier-check';
 import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef } from '../lib/live-sale';
 import { subscribeLogEntries, unreadErrorCount } from '../lib/log-buffer';
@@ -866,6 +868,8 @@ function Sale({
   // A device-key till without the cashier layer shows all parked sales, as before M7.
   const { mine, others } = useMemo(() => parkedLists(parked, identity, parkedByCashier, canTakeOver), [parked, identity, parkedByCashier, canTakeOver]);
   const [othersOpen, setOthersOpen] = useState(false);
+  const { discardWithApproval } = useParkedSales(drafts ?? undefined);
+  const [discardTarget, setDiscardTarget] = useState<{ triple: ParkedTriple; sessionId: string } | null>(null);
   const paidMinor = capturedMinor(sale.order.payments);
   useEffect(() => onHolds({ parkedSales: mine.length, paidMinor }), [mine.length, paidMinor, onHolds]);
   // A refused switch (partly paid, payment in motion, tender) says why under the strip, like ParkedSales' resume.
@@ -1175,11 +1179,20 @@ function Sale({
       </View>
       {approvalSheet.dialog}
       <ParkedSales sale={sale} parked={mine}
-        // Refused while the draft holds a payment: the Z counts a parked payment through the draft.
-        onDiscard={(id) => discardParkedSale(drafts!, id, t)}
+        // U11: a draft holding a session payment needs a manager's approval recorded at the store (the sheet below); its
+        // legs stay in the tenders of the sessions that took them. Any other payment, or no open session, is refused.
+        onDiscard={async (id) => {
+          const step = await discardParkedSale(drafts!, id, t, {
+            sessionId: register.session?.status === 'open' || register.session?.status === 'counting' ? register.session.id : null,
+            storeApproval: usesStoreApproval(capabilities, register.liveAtStore),
+          });
+          if (step.kind === 'approve') { setDiscardTarget({ triple: step.triple, sessionId: register.session!.id }); setParkedOpen(false); }
+        }}
         currency={session.settings.currency} open={parkedOpen} onOpenChange={setParkedOpen} />
       {drafts ? <OtherParkedSheet session={session} drafts={drafts} others={others} cashierRef={identity} currency={session.settings.currency}
         open={othersOpen} onOpenChange={setOthersOpen} onTakenOver={() => { setOthersOpen(false); setParkedOpen(true); }} /> : null}
+      {drafts ? <ParkedDiscardSheet session={session} drafts={drafts} target={discardTarget} cashierRef={identity} discardWithApproval={discardWithApproval}
+        onClose={() => setDiscardTarget(null)} onDiscarded={() => { setDiscardTarget(null); setParkedOpen(true); }} /> : null}
       {/* A line removed meanwhile shows nothing. */}
       <AddToast name={sale.order.lineItems.find((line) => line.id === toast.lineId)?.name ?? null} />
       <AddToast name={saleDone.lineId} title={t('vendurepos.till_screen.sale_complete')} testID="sale-complete-toast" />

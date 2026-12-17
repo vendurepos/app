@@ -1,6 +1,6 @@
 import type { ServerCapabilities } from '@tallyui/core';
-import { countFresh, needsAttention, readFresh, reconcileRegisterCommands, type RegisterCommand } from '@tallyui/pos';
-import { removeRxDatabase } from 'rxdb';
+import { countFresh, discardedRecord, needsAttention, readFresh, reconcileRegisterCommands, type RegisterCommand } from '@tallyui/pos';
+import { removeRxDatabase, type RxCollection } from 'rxdb';
 import { appStorage } from './app-storage';
 import { databaseName } from './catalogue';
 import { displayStoreId } from './customer-display';
@@ -44,6 +44,37 @@ export function storeEpochChanged(store: OrderStore, served: string | undefined,
   return stored !== null && stored !== served;
 }
 
+/**
+ * U11: a parked sale discarded with a manager's approval keeps its legs in the tenders of the sessions that took them,
+ * so it is kept until the closure of its discard session and of every session a leg names are stored at the store
+ * (their submit commands applied). Any leg naming a session counts, a superset of TallyUI's sessionTakenLegs: waiting
+ * longer is safe, clearing early loses money. Unreadable data or a `raw` stamp has no legs; only the discard session counts.
+ */
+export async function discardedDraftSettled(data: unknown, closures: RxCollection, commands: RxCollection): Promise<boolean> {
+  const record = discardedRecord(data);
+  if (!record) return false;
+  const sessions = new Set([record.sessionId]);
+  let parsed: unknown;
+  try { parsed = JSON.parse(String(data)); } catch { parsed = undefined; }
+  const payments = parsed !== null && typeof parsed === 'object' ? (parsed as { payments?: unknown }).payments : undefined;
+  if (Array.isArray(payments)) {
+    for (const leg of payments) {
+      const sessionId = leg !== null && typeof leg === 'object' ? (leg as { sessionId?: unknown }).sessionId : undefined;
+      if (typeof sessionId === 'string') sessions.add(sessionId);
+    }
+  }
+  for (const sessionId of sessions) {
+    const rows = await readFresh<{ id: string; session_id: string }>(closures, { selector: { session_id: sessionId } });
+    let stored = false;
+    for (const closure of rows) {
+      const [submit] = await readFresh<RegisterCommand>(commands, { selector: { key: `closure.submit:${closure.id}` } });
+      if (submit?.syncStatus === 'applied') stored = true;
+    }
+    if (!stored) return false;
+  }
+  return true;
+}
+
 /** Counts everything a cashier can still act on. Reconcile first because register facts can precede their command rows. */
 export async function countUnsent(store: Session, { platform, kv = defaultStore(), readCapabilities, reconcile = reconcileRegisterCommands }: EpochDeps): Promise<number> {
   const registerId = kv.getItem(BOUND_REGISTER_ID_KEY);
@@ -54,7 +85,7 @@ export async function countUnsent(store: Session, { platform, kv = defaultStore(
   let unresolved = registerId && !capabilities ? 1 : 0;
   const { orders, close } = await openOrderStore(ordersDatabaseName(store), platform);
   try {
-    const { register_commands, pos_refunds, order_drafts: drafts } = orders.database.collections;
+    const { register_commands, pos_refunds, order_drafts: drafts, closures } = orders.database.collections;
     if (registerId && capabilities?.register !== undefined && capabilities.register >= 1) {
       const register = registerCollections(orders)!;
       try {
@@ -68,7 +99,10 @@ export async function countUnsent(store: Session, { platform, kv = defaultStore(
     const attention = needsAttention(await readFresh(orders, { selector: {} })).filter(row => row.syncStatus === 'rejected').length;
     // Use a find because no refund index answers this count.
     const refunds = await readFresh(pos_refunds, { selector: { status: { $in: ['pending', 'unsent'] } } }).then((found) => found.length);
-    const parked = (await readFresh<{ data: string }>(drafts, { selector: {} })).filter((draft) => draftHoldsMoney(draft.data)).length;
+    let parked = 0;
+    for (const draft of await readFresh<{ data: string }>(drafts, { selector: {} })) {
+      if (discardedRecord(draft.data) ? !await discardedDraftSettled(draft.data, closures, register_commands) : draftHoldsMoney(draft.data)) parked++;
+    }
     return unresolved + sales + commands + refused + refunds + attention + parked;
   } finally {
     await close();

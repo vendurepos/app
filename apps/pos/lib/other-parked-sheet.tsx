@@ -72,6 +72,8 @@ export function OtherParkedSheet({ session, drafts, others, cashierRef, currency
       } else if (result.code === 'recorded') {
         if (!result.recorded.takenBy.trim() || !result.recorded.approvedByName.trim()) setError(t('vendurepos.parked_takeover.mismatch'));
         else setRecorded(t('vendurepos.parked_takeover.recorded', result.recorded));
+      } else if (result.code === 'discarded') {
+        setError(t('vendurepos.parked_takeover.discarded'));
       } else if (result.code === 'forbidden') {
         setError(t('vendurepos.parked_takeover.forbidden'));
       } else if (result.code === 'failed' || result.code === 'session_gone' || result.code === 'request_unknown') {
