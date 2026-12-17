@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { SUPER_ADMIN_ROLE_CODE } from '@vendure/common/lib/shared-constants';
 import { Logger, NativeAuthenticationStrategy, RequestContextService, Role, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
-import { IsNull } from 'typeorm';
+import { In, IsNull, Not } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { RegisterService, TallyCommand, TallyPosPlugin, TallyRegisterApproval, TallyRegisterClosure } from '../src';
 import type { RegisterEnvelope } from '../src';
@@ -10,7 +10,7 @@ import { markTallyRoute } from '../src/config/strategies';
 import type { CommandResult, RegisterCommandType } from '../src/vendored/commands';
 import { TallyRegisterSession, TallyRegisterSessionAlias } from '../src/entities/register.entities';
 import { attemptIdentifier } from '../src/service/attempt-identifier';
-import { MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER } from '../src/service/constants';
+import { MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS_BYTES } from '../src/service/constants';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
@@ -59,9 +59,10 @@ describe('register approval (contract 3)', () => {
   }
   const superAdmin = () => `Bearer ${adminClient.getAuthToken()}`;
   // A null auth sends no Authorization header at all (test 30's anonymous caller).
-  async function approve(body: unknown, auth: string | null = superAdmin()) {
+  async function approve(body: unknown, auth: string | null = superAdmin(), channelToken?: string) {
     const response = await fetch(`${base}/tally/v1/register-approvals`, { method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(auth === null ? {} : { Authorization: auth }) }, body: JSON.stringify(body) });
+      headers: { 'Content-Type': 'application/json', ...(auth === null ? {} : { Authorization: auth }),
+        ...(channelToken === undefined ? {} : { 'vendure-token': channelToken }) }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json(), headers: response.headers };
   }
   const request = (sessionId: string, extra: Record<string, unknown> = {}) =>
@@ -1097,6 +1098,264 @@ describe('register approval (contract 3)', () => {
       } finally {
         await connection.rawConnection.query(`DELETE FROM "tally_register_approval" WHERE "id" LIKE $1`, [`${prefix}%`]);
       }
+    });
+  });
+
+  describe('dropped till updates (#1102)', () => {
+    const item = (overrides: Record<string, unknown> = {}) => ({ commandId: uuid(), registerId: 'reg-1102', type: 'register.movement.record',
+      seq: 3, createdAt: AT, code: 'register_session_unknown', payload: { amountMinor: 1250, type: 'paid_out', reason: 'stamps' }, ...overrides });
+    const drop = (list: unknown[], extra: Record<string, unknown> = {}) => ({ droppedCommands: list, droppedBy: 'cashier-1102',
+      username: manager.email, password: 'secret-password', ...extra });
+    const rows = () => connection.getRepository(TallyRegisterApproval);
+    const keyOf = (list: { commandId: string }[]) => sha256(JSON.stringify(list.map(command => command.commandId).sort()));
+
+    it('X1. a manager records both updates in sent order with their full payloads and no proof', async () => {
+      const auth = await cashier();
+      const list = [item(), item({ code: null, payload: { nested: [{ amountMinor: 25 }, null] } })];
+      const { status, body } = await approve(drop(list), auth);
+      expect(status).toBe(200);
+      const row = await rows().findOneByOrFail({ droppedKey: keyOf(list) });
+      expect(body).toEqual({ drop: { id: row.id, commandIds: list.map(command => command.commandId), droppedBy: 'cashier-1102',
+        approvedBy: manager.userId, approvedByName: 'Mia Manager', droppedAt: row.usedAt!.toISOString() } });
+      expect(body).not.toHaveProperty('approval');
+      expect(row).toMatchObject({ kind: 'dropped_commands', tokenHash: null, expiresAt: null, sessionId: null, variance: null,
+        takenBy: 'cashier-1102', approvedBy: manager.userId, droppedKey: keyOf(list) });
+      expect(row.droppedCommands).toEqual(list);
+    });
+
+    it('X2. a wrong password leaves only the pending attempt, without its payloads', async () => {
+      const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
+      const list = [item()];
+      expect(await approve(drop(list, { username: own.email, password: 'wrong' }), await cashier())).toMatchObject({ status: 401, body: INVALID });
+      const records = await rows().findBy({ droppedKey: keyOf(list) });
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({ approvedBy: null, droppedCommands: null });
+    });
+
+    it('X3. an administrator without variance approval permission cannot approve a drop', async () => {
+      const clerk = await admin(['ReadOrder']);
+      const list = [item()];
+      const { status, body } = await approve(drop(list, { username: clerk.email }), await cashier());
+      expect({ status, body }).toEqual({ status: 403, body: { code: 'approval_forbidden', message: "This user can't approve dropping till updates." } });
+      expect(await rows().countBy({ droppedKey: keyOf(list), approvedBy: Not(IsNull()) })).toBe(0);
+    });
+
+    it('X4. replays return the original record before credentials, regardless of order or asking cashier', async () => {
+      const auth = await cashier();
+      const list = [item(), item()];
+      const first = await approve(drop(list), auth);
+      expect(first.status).toBe(200);
+      const spy = vi.spyOn(NativeAuthenticationStrategy.prototype, 'authenticate');
+      try {
+        for (const extra of [{ password: 'wrong' }, { droppedBy: 'another-cashier', username: 'unknown', password: 'wrong' }]) {
+          const replay = await approve(drop([...list].reverse(), extra), auth);
+          expect(replay.status).toBe(200);
+          expect(replay.body).toEqual(first.body);
+        }
+        expect(spy).not.toHaveBeenCalled();
+        expect(await rows().countBy({ droppedKey: keyOf(list) })).toBe(1);
+      } finally { spy.mockRestore(); }
+    });
+
+    it('X5. a list extended by one id gets its own issued record', async () => {
+      const auth = await cashier();
+      const list = [item(), item()];
+      const extended = [...list, item()];
+      const first = await approve(drop(list), auth);
+      const second = await approve(drop(extended), auth);
+      expect([first.status, second.status]).toEqual([200, 200]);
+      expect(second.body.drop.id).not.toBe(first.body.drop.id);
+      expect(await rows().countBy({ droppedKey: In([keyOf(list), keyOf(extended)]), approvedBy: Not(IsNull()) })).toBe(2);
+    });
+
+    it('X6. a list one byte too large writes no attempt; exactly the cap is stored whole', async () => {
+      const auth = await cashier();
+      const requestedBy = await whoAmI(auth);
+      const before = await rows().countBy({ requestedBy });
+      const list = [{ ...item(), payload: { pad: 'é' } }];
+      const size = () => Buffer.byteLength(JSON.stringify(list));
+      list[0].payload.pad += 'x'.repeat(MAX_DROPPED_COMMANDS_BYTES + 1 - size());
+      expect(size()).toBe(MAX_DROPPED_COMMANDS_BYTES + 1);
+      const { status, body } = await approve(drop(list), auth);
+      expect({ status, body }).toEqual({ status: 413, body: { code: 'drop_too_large', message: 'These till updates are too large to record in one approval.' } });
+      expect(await rows().countBy({ droppedKey: keyOf(list) })).toBe(0);
+      expect(await rows().countBy({ requestedBy })).toBe(before);
+      list[0].payload.pad = list[0].payload.pad.slice(0, -1);
+      expect(size()).toBe(MAX_DROPPED_COMMANDS_BYTES);
+      expect((await approve(drop(list), auth)).status).toBe(200);
+      expect((await rows().findOneByOrFail({ droppedKey: keyOf(list) })).droppedCommands).toEqual(list);
+    });
+
+    it('X7. malformed drops return their exact validation message without storing an attempt', async () => {
+      const auth = await cashier();
+      const requestedBy = await whoAmI(auth);
+      const before = await rows().countBy({ requestedBy });
+      const sample = item();
+      const count = 'droppedCommands: expected 1 to 50 till updates';
+      const shape = 'droppedCommands: expected { commandId, registerId, type, seq, createdAt, code, payload } for each till update';
+      const seq = 'droppedCommands.seq: expected a non-negative safe integer';
+      const cases: Array<[unknown, string]> = [
+        [drop([]), count], [drop(Array.from({ length: 51 }, () => item())), count],
+        [drop([item({ code: undefined })]), shape], [drop([item({ extra: 1 })]), shape],
+        [drop([item({ commandId: '' })]), 'droppedCommands.commandId: expected a non-empty string of at most 64 characters'],
+        [drop([item({ seq: -1 })]), seq], [drop([item({ seq: 1.5 })]), seq],
+        [drop([item({ code: 7 })]), 'droppedCommands.code: expected null or a non-empty string of at most 64 characters'],
+        [drop([item({ payload: [] })]), 'droppedCommands.payload: expected an object'],
+        [drop([sample, sample]), 'droppedCommands: each commandId at most once'],
+        [drop([sample], { droppedBy: undefined }), 'droppedBy: expected a non-empty string of at most 255 characters'],
+        [drop([sample], { sessionId: uuid() }), 'droppedCommands: not allowed with sessionId, variance, closureId, counted, parkedSale or parkedDiscard'],
+        [request(uuid(), { droppedBy: 'cashier-1102' }), 'droppedBy: allowed only with droppedCommands'],
+      ];
+      for (const [invalid, message] of cases) {
+        const { status, body } = await approve(invalid, auth);
+        expect({ status, body }).toEqual({ status: 400, body: { code: 'invalid_payload', message } });
+      }
+      expect(await rows().countBy({ requestedBy })).toBe(before);
+    });
+
+    it('X8. no string returned by a drop approves a closure', async () => {
+      const { s, r } = await session();
+      const command = closure(s, r, 10600);
+      expect(await send(command)).toMatchObject({ status: 'rejected', error: { code: 'register_approval_required' } });
+      const { status, body } = await approve(drop([item(), item()]), await cashier());
+      expect(status).toBe(200);
+      expect(body).not.toHaveProperty('approval');
+      for (const value of Object.values(body.drop).flat()) {
+        if (typeof value === 'string') expect(await send(resend(command, value))).toMatchObject({ status: 'rejected',
+          error: { code: 'register_approval_invalid', data: { reason: 'unknown' } } });
+      }
+    });
+
+    it('X9. failed drops count against the actor limit for variance proofs', async () => {
+      const auth = await cashier();
+      const { s } = await session();
+      const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
+      for (let count = 0; count < MAX_APPROVAL_FAILURES_PER_ACTOR; count++) {
+        expect((await approve(drop([item()], { username: own.email, password: 'wrong' }), auth)).status).toBe(401);
+      }
+      expect(await approve(request(s, { username: own.email }), auth)).toMatchObject({ status: 429, body: { code: 'approval_rate_limited' } });
+    });
+
+    it('X10. GET /tally/v1/info advertises the drop limits', async () => {
+      const response = await fetch(`${base}/tally/v1/info`, { headers: { Authorization: await cashier() } });
+      expect(response.status).toBe(200);
+      expect((await response.json()).droppedCommands).toEqual({ v: 1, maxCommands: 50, maxBytes: 65536 });
+    });
+
+    it('X11. two admitted drops of one set of ids return the same record and leave just one row', async () => {
+      const auth = await cashier();
+      const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
+      const list = [item(), item()];
+      let arrivals = 0;
+      let release!: () => void;
+      const bothAdmitted = new Promise<void>(resolve => { release = resolve; });
+      const real = NativeAuthenticationStrategy.prototype.authenticate;
+      const spy = vi.spyOn(NativeAuthenticationStrategy.prototype, 'authenticate').mockImplementation(async function (this: NativeAuthenticationStrategy, ...args: Parameters<typeof real>) {
+        if (++arrivals === 2) release();
+        let timer: ReturnType<typeof setTimeout>;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('X11 barrier: the second drop never reached the credential check')), 10_000);
+        });
+        await Promise.race([bothAdmitted, timeout]).finally(() => clearTimeout(timer));
+        return real.apply(this, args);
+      });
+      try {
+        const [first, second] = await Promise.all([list, [...list].reverse()].map(commands => approve(drop(commands, { username: own.email }), auth)));
+        expect([first.status, second.status]).toEqual([200, 200]);
+        const records = await rows().findBy({ droppedKey: keyOf(list) });
+        expect(records).toHaveLength(1);
+        expect([first.body.drop.id, second.body.drop.id]).toEqual([records[0].id, records[0].id]);
+        expect(spy).toHaveBeenCalledTimes(2);
+      } finally { spy.mockRestore(); }
+    });
+
+    it('X12. the index rejects a second issued drop only in the same channel', async () => {
+      const requestedBy = await whoAmI(await cashier());
+      const prefix = `x12-${uuid()}-`;
+      const droppedKey = keyOf([item()]);
+      const insert = (channel: string, approvedBy: string | null) => connection.rawConnection.query(`INSERT INTO "tally_register_approval"
+        ("id", "channelId", "kind", "droppedKey", "requestedBy", "targetIdentifier", "approvedBy")
+        VALUES ($1, $2, 'dropped_commands', $3, $4, 'x12', $5) RETURNING "id"`, [prefix + uuid(), channel, droppedKey, requestedBy, approvedBy])
+        .catch(error => { throw error.driverError ?? error; });
+      try {
+        await expect(insert(channelId, '1')).resolves.toHaveLength(1);
+        await expect(insert(channelId, '1')).rejects.toMatchObject({ code: '23505', constraint: 'IDX_tally_register_approval_dropped' });
+        await expect(insert(channelId, null)).resolves.toHaveLength(1);
+        await expect(insert(channelId, null)).resolves.toHaveLength(1);
+        await expect(insert(`${channelId}-other`, '1')).resolves.toHaveLength(1);
+      } finally {
+        await connection.rawConnection.query(`DELETE FROM "tally_register_approval" WHERE "id" LIKE $1`, [`${prefix}%`]);
+      }
+    });
+
+    it('X13. no Logger call carries a password or payload while approving and failing', async () => {
+      const auth = await cashier();
+      const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
+      const marker = `marker-1102-${uuid()}`;
+      const spies = (['error', 'warn', 'info', 'verbose', 'debug'] as const).map(level => vi.spyOn(Logger, level));
+      try {
+        expect((await approve(drop([item({ payload: { marker } })], { username: own.email }), auth)).status).toBe(200);
+        expect((await approve(drop([item({ payload: { marker } })], { username: own.email, password: 'wrong-secret' }), auth)).status).toBe(401);
+        const logged = JSON.stringify(spies.flatMap(spy => spy.mock.calls));
+        for (const secret of ['secret-password', 'wrong-secret', marker]) expect(logged).not.toContain(secret);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    });
+
+    it('X14. a replay is scoped to its channel: the same ids in another channel need credentials and get their own record', async () => {
+      const code = `drop-b-${uuid().slice(0, 8)}`;
+      const channelB = await channel(code);
+      const channelToken = `${code}-token`;
+      async function cashierInB() {
+        const { email } = await admin(['TallyPosSell'], 'Till', 'User', [channelB]);
+        const response = await fetch(`${base}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'vendure-token': channelToken },
+          body: JSON.stringify({ query: `mutation { login(username: "${email}", password: "secret-password") { ... on CurrentUser { id } } }` }) });
+        const token = response.headers.get('vendure-auth-token');
+        expect(token).toBeTruthy();
+        return `Bearer ${token}`;
+      }
+      const auth = await cashierInB();
+      const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager', [channelB]);
+      const list = [item(), item()];
+      const first = await approve(drop(list), await cashier());
+      expect(first.status).toBe(200);
+      expect(await approve(drop(list, { username: own.email, password: 'wrong' }), auth, channelToken)).toMatchObject({ status: 401, body: INVALID });
+      const second = await approve(drop(list, { username: own.email }), auth, channelToken);
+      expect(second.status).toBe(200);
+      expect(second.body.drop.id).not.toBe(first.body.drop.id);
+      const records = await rows().findBy({ droppedKey: keyOf(list), approvedBy: Not(IsNull()) });
+      expect(records).toHaveLength(2);
+      expect(records[0].channelId).not.toBe(records[1].channelId);
+    });
+
+    it("X15. after the actor's failure limit a fresh drop answers 429 and stores nothing, while a recorded set still replays", async () => {
+      const auth = await cashier();
+      const recorded = [item()];
+      const first = await approve(drop(recorded), auth);
+      expect(first.status).toBe(200);
+      for (let count = 0; count < MAX_APPROVAL_FAILURES_PER_ACTOR; count++) {
+        expect((await approve(drop([item()], { username: `${uuid()}@nobody.example`, password: 'wrong' }), auth)).status).toBe(401);
+      }
+      const list = [item()];
+      expect(await approve(drop(list), auth)).toMatchObject({ status: 429, body: { code: 'approval_rate_limited' } });
+      expect(await rows().countBy({ droppedKey: keyOf(list) })).toBe(0);
+      const replay = await approve(drop(recorded), auth);
+      expect(replay.status).toBe(200);
+      expect(replay.body).toEqual(first.body);
+    });
+
+    it("X16. after the username's failure limit, a fresh drop from a new till answers 429 and stores nothing", async () => {
+      const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
+      for (let till = 0; till < MAX_APPROVAL_FAILURES_PER_IDENTIFIER / MAX_APPROVAL_FAILURES_PER_ACTOR; till++) {
+        const auth = await cashier();
+        for (let count = 0; count < MAX_APPROVAL_FAILURES_PER_ACTOR; count++) {
+          expect((await approve(drop([item()], { username: own.email, password: 'wrong' }), auth)).status).toBe(401);
+        }
+      }
+      const list = [item()];
+      expect(await approve(drop(list, { username: own.email }), await cashier())).toMatchObject({ status: 429, body: { code: 'approval_rate_limited' } });
+      expect(await rows().countBy({ droppedKey: keyOf(list) })).toBe(0);
     });
   });
 });

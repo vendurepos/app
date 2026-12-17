@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, PrimaryGeneratedColumn, Unique } from 'typeorm';
+import type { DroppedCommand } from '../service/register-approval.service';
 
 /**
  * The register tables (ADR 0003): write-once, every row scoped by the channel the command ran in, each id unique per
@@ -281,7 +282,8 @@ export class TallyRegisterClosure {
 /** One `POST /tally/v1/register-approvals` request (medusapos ADR 0023): pending while `approvedBy` is null, which counts
  * as a failure towards the rate limits; issued with the proof's sha256, used once by a v3 closure of `sessionId`.
  * #970: a `parked_takeover` row records a manager's hand-over of a parked sale; it has no session, variance or proof.
- * A `parked_discard` row records a manager's approval to discard a parked sale that holds payments; `takenBy` holds the asking cashier (`discardedBy`) and `sessionId` the till's session as sent. */
+ * A `parked_discard` row records a manager's approval to discard a parked sale that holds payments; `takenBy` holds the asking cashier (`discardedBy`) and `sessionId` the till's session as sent.
+ * A `dropped_commands` row records a manager's approval to drop till updates that will never reach the store; `takenBy` holds the asking cashier (`droppedBy`) and `droppedCommands` the full list. */
 @Entity()
 // #974: the rate-limit window and the prune read failures only.
 @Index('IDX_tally_register_approval_actor_failures', ['requestedBy', 'createdAt'], { where: `"approvedBy" IS NULL` })
@@ -289,6 +291,8 @@ export class TallyRegisterClosure {
 @Index('IDX_tally_register_approval_failures_created', ['createdAt'], { where: `"approvedBy" IS NULL` })
 // #1098: one issued parked row per parked sale, either kind; the advisory lock in RegisterApprovalService stays the primary guard.
 @Index('IDX_tally_register_approval_parked', ['channelId', 'draftId', 'parkedBy', 'parkedAt'], { unique: true, where: `"kind" IN ('parked_takeover', 'parked_discard') AND "approvedBy" IS NOT NULL` })
+// #1102: one issued dropped-commands record per set of command ids; the advisory lock stays the primary guard.
+@Index('IDX_tally_register_approval_dropped', ['channelId', 'droppedKey'], { unique: true, where: `"kind" = 'dropped_commands' AND "approvedBy" IS NOT NULL` })
 export class TallyRegisterApproval {
   @PrimaryColumn('varchar')
   id: string;
@@ -297,7 +301,7 @@ export class TallyRegisterApproval {
   channelId: string;
 
   @Column('varchar', { default: 'variance' })
-  kind: 'variance' | 'parked_takeover' | 'parked_discard';
+  kind: 'variance' | 'parked_takeover' | 'parked_discard' | 'dropped_commands';
 
   @Column('varchar', { nullable: true, unique: true })
   tokenHash: string | null;
@@ -344,6 +348,14 @@ export class TallyRegisterApproval {
 
   @Column('varchar', { nullable: true })
   closureId: string | null;
+
+  /** #1102: sha256 of the sorted command ids, as JSON; the replay key of a dropped-commands record. */
+  @Column('varchar', { nullable: true })
+  droppedKey: string | null;
+
+  /** #1102: the dropped till updates as parsed from the till's JSON (numbers past 2^53 lose precision; duplicate keys keep the last), set when the manager's approval is recorded. */
+  @Column('simple-json', { nullable: true })
+  droppedCommands: DroppedCommand[] | null;
 
   @CreateDateColumn({ type: 'timestamp with time zone' })
   createdAt: Date;

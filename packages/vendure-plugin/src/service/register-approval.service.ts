@@ -8,24 +8,27 @@ import { TallyRegisterApproval } from '../entities/register.entities';
 import { TallyCommand } from '../entities/tally-command.entity';
 import { attemptIdentifier } from './attempt-identifier';
 import { channelPermissions } from './channel-permissions';
-import { APPROVAL_FAILURE_WINDOW_MS, APPROVAL_TTL_MS, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, REGISTER_LOCK_NAMESPACE } from './constants';
+import { APPROVAL_FAILURE_WINDOW_MS, APPROVAL_TTL_MS, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS, MAX_DROPPED_COMMANDS_BYTES, REGISTER_LOCK_NAMESPACE } from './constants';
 import { RegisterService } from './register.service';
 import { jsonbOf } from './sql-json';
 
 export const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
+export type DroppedCommand = { commandId: string; registerId: string; type: string; seq: number; createdAt: string; code: string | null; payload: Record<string, unknown> };
+
 /** 4.3d: a variance the till computed, or the closure the store refused, whose stored variance a blind till never sees. */
 /** #1012: or the till's counted figures, from which the store computes the variance against its own expected. */
 /** #970: a parked sale handed from `parkedBy` to `takenBy`; no session and no proof. */
-export type ApprovalBody = ({ sessionId: string; username: string; password: string; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never }
+export type ApprovalBody = ({ sessionId: string; username: string; password: string; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never }
   & ({ variance: Record<string, number>; closureId?: never; counted?: never } | { closureId: string; variance?: never; counted?: never }
     | { counted: Record<string, number>; variance?: never; closureId?: never }))
-  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedDiscard?: never; discardedBy?: never }
-  | { parkedDiscard: { draftId: string; parkedBy: string; parkedAt: string }; sessionId: string; discardedBy: string; username: string; password: string; parkedSale?: never; takenBy?: never; variance?: never; closureId?: never; counted?: never };
+  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never }
+  | { parkedDiscard: { draftId: string; parkedBy: string; parkedAt: string }; sessionId: string; discardedBy: string; username: string; password: string; parkedSale?: never; takenBy?: never; variance?: never; closureId?: never; counted?: never; droppedCommands?: never; droppedBy?: never }
+  | { droppedCommands: DroppedCommand[]; droppedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never };
 export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
 const TENDERS = ['cash', 'external'];
-const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'username', 'password'];
+const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'username', 'password'];
 const ONE_OF = 'Expected exactly one of variance, closureId, counted, parkedSale or parkedDiscard';
 const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\u0000');
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -44,8 +47,25 @@ export function approvalBody(body: unknown): ApprovalBody | string {
   if (!object(body)) return 'Expected a body of { sessionId, variance, username, password }';
   const unknown = Object.keys(body).find(key => !FIELDS.includes(key));
   if (unknown !== undefined) return 'unknown field in the body';
-  if (body.discardedBy !== undefined && body.parkedDiscard === undefined) return 'discardedBy: allowed only with parkedDiscard';
-  if (body.parkedSale !== undefined) {
+  if (body.droppedBy !== undefined && body.droppedCommands === undefined) return 'droppedBy: allowed only with droppedCommands';
+  if (body.discardedBy !== undefined && body.parkedDiscard === undefined && body.droppedCommands === undefined) return 'discardedBy: allowed only with parkedDiscard';
+  if (body.droppedCommands !== undefined) {
+    if (['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy'].some(key => body[key] !== undefined)) return 'droppedCommands: not allowed with sessionId, variance, closureId, counted, parkedSale or parkedDiscard';
+    if (!Array.isArray(body.droppedCommands) || !body.droppedCommands.length || body.droppedCommands.length > MAX_DROPPED_COMMANDS) return `droppedCommands: expected 1 to ${MAX_DROPPED_COMMANDS} till updates`;
+    const ids = new Set<string>();
+    for (const item of body.droppedCommands) {
+      if (!object(item) || Object.keys(item).length !== 7 || !['commandId', 'registerId', 'type', 'seq', 'createdAt', 'code', 'payload'].every(key => Object.hasOwn(item, key))) return 'droppedCommands: expected { commandId, registerId, type, seq, createdAt, code, payload } for each till update';
+      for (const key of ['commandId', 'registerId', 'type', 'createdAt']) {
+        if (!text(item[key], 64)) return `droppedCommands.${key}: expected a non-empty string of at most 64 characters`;
+      }
+      if (!Number.isSafeInteger(item.seq) || (item.seq as number) < 0) return 'droppedCommands.seq: expected a non-negative safe integer';
+      if (item.code !== null && !text(item.code, 64)) return 'droppedCommands.code: expected null or a non-empty string of at most 64 characters';
+      if (!object(item.payload)) return 'droppedCommands.payload: expected an object';
+      ids.add(item.commandId as string);
+    }
+    if (ids.size !== body.droppedCommands.length) return 'droppedCommands: each commandId at most once';
+    if (!text(body.droppedBy, 255)) return 'droppedBy: expected a non-empty string of at most 255 characters';
+  } else if (body.parkedSale !== undefined) {
     if (body.variance !== undefined || body.closureId !== undefined || body.counted !== undefined || body.parkedDiscard !== undefined) return ONE_OF;
     if (body.sessionId !== undefined) return 'sessionId: not allowed with parkedSale';
     const sale = parkedTriple(body.parkedSale, 'parkedSale');
@@ -79,6 +99,9 @@ export function approvalBody(body: unknown): ApprovalBody | string {
 }
 
 const answer = (status: number, code: string, message: string): ApprovalAnswer => ({ status, body: { code, message } });
+const droppedAnswer = (row: TallyRegisterApproval): ApprovalAnswer => ({ status: 200, body: { drop: { id: row.id,
+  commandIds: row.droppedCommands!.map(command => command.commandId), droppedBy: row.takenBy, approvedBy: row.approvedBy,
+  approvedByName: row.approvedByName, droppedAt: row.usedAt!.toISOString() } } });
 const takeoverAnswer = ({ draftId, parkedBy, parkedAt, takenBy, approvedBy, approvedByName, usedAt }:
   Pick<TallyRegisterApproval, 'draftId' | 'parkedBy' | 'parkedAt' | 'takenBy' | 'approvedBy' | 'approvedByName' | 'usedAt'>): ApprovalAnswer =>
   ({ status: 200, body: { takeover: { draftId, parkedBy, parkedAt, takenBy, approvedBy, approvedByName, takenAt: usedAt!.toISOString() } } });
@@ -103,11 +126,22 @@ export class RegisterApprovalService {
     const requestedBy = String(ctx.activeUserId);
     const targetIdentifier = attemptIdentifier(body.username);
     const limits = [`approval-actor:${requestedBy}`, `approval-identifier:${targetIdentifier}`];
+    if (body.droppedCommands !== undefined && Buffer.byteLength(JSON.stringify(body.droppedCommands), 'utf8') > MAX_DROPPED_COMMANDS_BYTES) {
+      return answer(413, 'drop_too_large', 'These till updates are too large to record in one approval.');
+    }
+    const droppedKey = body.droppedCommands && sha256(JSON.stringify(body.droppedCommands.map(command => command.commandId).sort()));
+    const droppedLock = `approval-dropped:${channelId}:${droppedKey}`;
     const sale = body.parkedSale ?? body.parkedDiscard;
     const parkedLock = sale && `approval-takeover:${channelId}:${sale.draftId}:${sale.parkedBy}:${sale.parkedAt}`;
     // 1. Admit and 2. rate-limit, in one transaction: the pending row counts as a failure until it is issued.
     const admitted = await this.connection.withTransaction(ctx, async tx => {
       const repo = this.connection.getRepository(tx, TallyRegisterApproval);
+      if (body.droppedCommands !== undefined) {
+        await this.lock(repo, [...limits, droppedLock]);
+        const recorded = await this.droppedRecorded(repo, channelId, droppedKey!);
+        if (recorded) return recorded;
+        return this.admit(repo, { channelId, kind: 'dropped_commands', sessionId: null, variance: null, droppedKey, takenBy: body.droppedBy, requestedBy, targetIdentifier });
+      }
       if (sale) {
         await this.lock(repo, [...limits, parkedLock!]);
         const recorded = await this.recorded(repo, channelId, sale, body.takenBy);
@@ -149,12 +183,24 @@ export class RegisterApprovalService {
     if (!user) return answer(401, 'approval_invalid_credentials', 'The username or password is wrong.');
     const permissions = channelPermissions(user, ctx.channelId);
     if (!permissions.includes(Permission.SuperAdmin) && !permissions.includes(tallyPosApproveVariance.Permission as Permission)) {
-      return answer(403, 'approval_forbidden', body.parkedDiscard ? "This user can't approve discarding a parked sale."
+      return answer(403, 'approval_forbidden', body.droppedCommands ? "This user can't approve dropping till updates."
+        : body.parkedDiscard ? "This user can't approve discarding a parked sale."
         : body.parkedSale ? "This user can't approve taking over a parked sale." : "This user can't approve register variances.");
     }
     const admin = await this.connection.getRepository(ctx, Administrator).findOneBy({ user: { id: user.id } });
     const approvedBy = String(user.id);
     const approvedByName = `${admin?.firstName ?? ''} ${admin?.lastName ?? ''}`.trim() || user.identifier;
+    if (body.droppedCommands !== undefined) {
+      return this.connection.withTransaction(ctx, async tx => {
+        const repo = this.connection.getRepository(tx, TallyRegisterApproval);
+        await this.lock(repo, [droppedLock]);
+        const recorded = await this.droppedRecorded(repo, channelId, droppedKey!);
+        if (recorded) return repo.delete(admitted).then(() => recorded);
+        await repo.update(admitted, { approvedBy, approvedByName, usedAt: new Date(),
+          droppedCommands: body.droppedCommands as Parameters<typeof repo.update>[1]['droppedCommands'] });
+        return droppedAnswer(await repo.findOneByOrFail({ id: admitted }));
+      });
+    }
     if (sale) {
       return this.connection.withTransaction(ctx, async tx => {
         const repo = this.connection.getRepository(tx, TallyRegisterApproval);
@@ -176,7 +222,7 @@ export class RegisterApprovalService {
   }
 
   /** 2. The rate limits, then the pending row. A row never issued is a failure: issuing sets approvedBy on every form. */
-  private async admit(repo: Repository<TallyRegisterApproval>, row: Partial<TallyRegisterApproval> & { requestedBy: string; targetIdentifier: string }) {
+  private async admit(repo: Repository<TallyRegisterApproval>, row: Partial<Omit<TallyRegisterApproval, 'droppedCommands'>> & { requestedBy: string; targetIdentifier: string }) {
     const failures = (column: string, value: string) => repo.createQueryBuilder('a').where(`a."approvedBy" IS NULL AND a."${column}" = :value
       AND a."createdAt" > now() - (:ms * interval '1 millisecond')`, { value, ms: APPROVAL_FAILURE_WINDOW_MS }).getCount();
     if (await failures('requestedBy', row.requestedBy) >= MAX_APPROVAL_FAILURES_PER_ACTOR
@@ -190,6 +236,11 @@ export class RegisterApprovalService {
 
   private async lock(repo: Repository<TallyRegisterApproval>, keys: string[]) {
     for (const key of keys) await repo.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [REGISTER_LOCK_NAMESPACE, key]);
+  }
+
+  private async droppedRecorded(repo: Repository<TallyRegisterApproval>, channelId: string, droppedKey: string) {
+    const row = await repo.findOneBy({ channelId, kind: 'dropped_commands', droppedKey, approvedBy: Not(IsNull()) });
+    return row ? droppedAnswer(row) : undefined;
   }
 
   private async recorded(repo: Repository<TallyRegisterApproval>, channelId: string, sale: NonNullable<ApprovalBody['parkedSale']>, takenBy?: string) {

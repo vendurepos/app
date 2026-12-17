@@ -75,7 +75,8 @@ export class TallyRegistersController {
   constructor(private registers: RegisterService, private approvals: RegisterApprovalService) {}
 
   /** #332: a manager's approval proof for one session and its variance; #970: or a recorded take-over of a parked sale, with no
-   * proof, or a recorded discard of a parked sale that holds payments (U11). Every answer goes through the response. */
+   * proof, or a recorded discard of a parked sale that holds payments (U11). Every answer goes through the response.
+   * #1102: or a recorded drop of till updates, with their payloads stored and no proof. */
   @Post('register-approvals')
   @HttpCode(200)
   @Allow(tallyPosSell.Permission, Permission.CreateOrder)

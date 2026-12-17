@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A manager's record of dropped till updates (#1102).** `POST /tally/v1/register-approvals` accepts `{ droppedCommands, droppedBy, username, password }`: a manager with `ApproveTallyPosVariance` (or SuperAdmin) approves dropping up to 50 refused or stuck till updates, and the store keeps each one's full payload in the approval row before the till removes anything. The answer is the record (`drop`), never a proof. The same command ids sent again return the stored record; a list over 64 KiB is refused whole with 413 `drop_too_large`. Failed attempts share the approval rate limits. `/tally/v1/info` advertises `droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536 }`. Migration `TallyPosDroppedCommands1792600000000` adds the columns and a unique partial index on issued records per (channel, sorted command ids).
+
 ## 0.13.0 (2026-12-17)
 
 **A manager's take-over and discard of parked sales, tighter Stripe Terminal locking, and a hardened approval table.**

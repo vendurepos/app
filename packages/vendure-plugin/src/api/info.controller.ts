@@ -6,7 +6,7 @@ import { TALLY_RECEIPT_EMAIL } from './receipt-email.controller';
 import type { ReceiptEmailCaps } from './receipt-email.controller';
 import { DisplaySignallingService } from '../service/display-signalling.service';
 import type { IceServer } from '../service/display-signalling.service';
-import { ADVERTISED_ORDER_CREATE_VERSIONS, MAX_SHIPPING_LINES, ORDER_REFUND_VERSIONS, REGISTER_VERSIONS, TAX_EXEMPT_SUPPORT } from '../service/constants';
+import { ADVERTISED_ORDER_CREATE_VERSIONS, MAX_DROPPED_COMMANDS, MAX_DROPPED_COMMANDS_BYTES, MAX_SHIPPING_LINES, ORDER_REFUND_VERSIONS, REGISTER_VERSIONS, TAX_EXEMPT_SUPPORT } from '../service/constants';
 import { PaymentMethodsService } from '../service/payment-methods.service';
 import { MoneyUnitsService } from '../service/money-units.service';
 import type { StripeTenderMethod, TenderMethod } from '../service/payment-methods.service';
@@ -43,6 +43,8 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   parkedDiscard?: { v: 1 };
   /** #1012: POST /tally/v1/register-approvals accepts { sessionId, counted }; the store computes the variance. */
   registerApprovalCounted?: { v: 1 };
+  /** #1102: register-approvals records { droppedCommands, droppedBy }; a till drops locally only on its 2xx record. */
+  droppedCommands?: { v: 1; maxCommands: number; maxBytes: number };
   cashierCheck?: { v: 2 };
   moneyUnits?: 'store';
   /** #487: the caller's own permissions on the active channel (a device-key till cannot read Admin `me`). */
@@ -96,6 +98,7 @@ export class TallyInfoController {
       parkedTakeover: { v: 1 }, // #970: whatever the registerApproval option says
       parkedDiscard: { v: 1 }, // U11: register-approvals records { parkedDiscard, sessionId, discardedBy }; whatever the registerApproval option says
       registerApprovalCounted: { v: 1 }, // #1012: register-approvals accepts { sessionId, counted }; the store computes the variance
+      droppedCommands: { v: 1, maxCommands: MAX_DROPPED_COMMANDS, maxBytes: MAX_DROPPED_COMMANDS_BYTES }, // #1102: whatever the registerApproval option says
       // Match the exemption gate for this channel and session (#542).
       taxExempt, ...(taxExempt && TAX_EXEMPT_SUPPORT.taxExemptReason ? { taxExemptReason: TAX_EXEMPT_SUPPORT.taxExemptReason } : {}),
       taxExemptCoupons: TAX_EXEMPT_SUPPORT.taxExemptCoupons, permissions: sessionChannelPermissions(ctx),

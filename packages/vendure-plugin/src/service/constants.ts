@@ -52,6 +52,10 @@ export const APPROVAL_FAILURE_WINDOW_MS = 15 * 60_000;
 export const MAX_APPROVAL_FAILURES_PER_ACTOR = 5;
 // medusapos ADR 0023: failed approvals per manager username in the window, across cashiers.
 export const MAX_APPROVAL_FAILURES_PER_IDENTIFIER = 10;
+// #1102: at most this many till updates in one dropped-commands approval: the command route's batch size.
+export const MAX_DROPPED_COMMANDS = 50;
+// #1102: the dropped list, as UTF-8 JSON, fits this many bytes; with the credentials it stays under Vendure's 100 kB body parser.
+export const MAX_DROPPED_COMMANDS_BYTES = 65_536;
 // ADR 0014 §2: the same window as approvals; cashier-check failures have their own counters.
 export const CASHIER_CHECK_FAILURE_WINDOW_MS = APPROVAL_FAILURE_WINDOW_MS;
 // TallyUI core's bound for cashierCheckId (front desk 2026-12-15): a longer, empty or non-string id is invalid_payload; any other unknown id warns unknown, so a bad check id never costs a sale.
