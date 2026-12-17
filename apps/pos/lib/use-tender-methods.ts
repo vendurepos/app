@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PaymentMethodDescriptor, ServerCapabilities } from '@tallyui/core';
 import { defaultStore, sessionContext, sessionKey, type Session } from './session';
 import { parseTenderMethods } from './tender-methods';
+import { useAppT } from './use-app-t';
 
 // Device storage for the store's last good /info paymentMethods (raw JSON), one per session key, so an offline start
 // shows the same tiles. Never RxDB: nothing replicates it.
@@ -33,6 +34,7 @@ function listOf(json: string | null): unknown[] | undefined {
  * (tender-methods-mid-tender.test.ts pins it); the stable array is hygiene.
  */
 export function useTenderMethods(session: Session, capabilities?: ServerCapabilities, units?: VendureMoneyUnits | null): PaymentMethodDescriptor[] | undefined {
+  const t = useAppT();
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const storageKey = `${TENDER_METHODS_KEY}:${sessionKey(session)}`;
@@ -59,6 +61,6 @@ export function useTenderMethods(session: Session, capabilities?: ServerCapabili
   const orderCreate = capabilities?.orderCreate ?? 0;
   return useMemo(() => {
     const list = listOf(json);
-    return list ? parseTenderMethods({ paymentMethods: list }, orderCreate, units) : undefined;
-  }, [json, orderCreate, units?.precision, units?.currency, units?.capabilities?.moneyUnits]);
+    return list ? parseTenderMethods({ paymentMethods: list }, orderCreate, units, t) : undefined;
+  }, [json, orderCreate, units?.precision, units?.currency, units?.capabilities?.moneyUnits, t]);
 }

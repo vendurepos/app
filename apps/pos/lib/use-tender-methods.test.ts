@@ -7,8 +7,13 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEMO_INFO } from './demo/store';
 import { defaultStore, sessionContext, sessionKey, type Session } from './session';
-import { UNITS_UNKNOWN_MESSAGE } from './tender-methods';
 import { TENDER_METHODS_KEY, useTenderMethods } from './use-tender-methods';
+
+// One translator for every render, as useAppT's useCallback gives, so the hook's memo keeps its array.
+vi.mock('./use-app-t', () => {
+  const t = (key: string) => 't:' + key;
+  return { useAppT: () => t };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -68,7 +73,7 @@ describe('useTenderMethods', () => {
     await render(units.capabilities, units);
     expect(last()![0].unavailable).toEqual({ message: "This cash method's rounding cannot be paid in JPY; fix it in the store." });
     await render(units.capabilities, null);
-    expect(last()![0].unavailable).toEqual({ message: UNITS_UNKNOWN_MESSAGE });
+    expect(last()![0].unavailable).toEqual({ message: 't:vendurepos.tender_methods.units_unknown' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
