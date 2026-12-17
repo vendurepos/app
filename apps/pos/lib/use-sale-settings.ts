@@ -51,15 +51,20 @@ export function readCapabilities(session: Session, connector: TallyConnector, un
   return readWithTimeout((signal) => connector.capabilities!({ ...sessionContext(session), signal }), unmount);
 }
 
-export async function refreshSaleCapabilities({ recheck, hold, read, money, capabilities }: {
+export async function refreshSaleCapabilities({ recheck, hold, read, money, capabilities, startedKey, currentKey }: {
   recheck: MoneyRecheck | undefined;
   hold?: { current: MoneyHold | undefined };
   read: () => Promise<ServerCapabilities | undefined>;
   money: { current: StoreMoney | undefined };
   capabilities: { current: ServerCapabilities | undefined };
+  /** The session key the refresh started under; with `currentKey`, an answer read under another session is dropped. */
+  startedKey?: string;
+  currentKey?: () => string;
 }): Promise<void> {
   if (recheck && !await recheck()) { money.current = undefined; return; }
   const answer = await read();
+  // A store switch during /info must not write the old store's answer; the next refresh reads again.
+  if (startedKey !== undefined && currentKey && currentKey() !== startedKey) return;
   // Never below MIN_ORDER_CREATE: the outbox would re-send a refused order lower, without the net-discount rule;
   // kept at 4, such an order stays rejected and needs attention instead.
   if (answer && answer.orderCreate >= MIN_ORDER_CREATE) {
@@ -186,6 +191,8 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
     // Only an attempt started after the hold, by that same run, clears it, by reaching ready. An attempt started before
     // the hold may change nothing: it cannot set state, `refused`, `readyRef` or `timer`. The refresh looks the hold up
     // when it refuses, not when it starts.
+    // An in-flight checkMoney can still refuse as 'changed', which only strengthens the refusal; it never re-arms
+    // the cadence because readyRef is false after a hold.
     const holdMoney: MoneyHold = (error) => {
       if (unmount.signal.aborted || refused) return;
       refused = true;

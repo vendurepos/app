@@ -92,7 +92,7 @@ import { addressBlocked, beginCheckout, liveSaleAddresses, retryOrders, useSaleA
 import { AddressZoneGate, SaleCustomer } from '../lib/sale-customer';
 import { SaleReceipt } from '../lib/sale-receipt';
 import { loadCameraPanelHeight, saveCameraPanelHeight } from '../lib/scanner-settings';
-import { defaultStore, sessionContext, tillIdentity, type Session } from '../lib/session';
+import { defaultStore, sessionContext, sessionKey, tillIdentity, type Session } from '../lib/session';
 import { withSessionEpoch } from '../lib/session-epochs';
 import { useSession } from '../lib/session-context';
 import { SignInAgain } from '../lib/sign-in-again';
@@ -235,6 +235,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       read: async () => connector.capabilities && await readCapabilities(session, connector),
       hold: holdMoney,
       recheck: recheckMoney.current, money: storeMoney, capabilities,
+      startedKey: sessionKey(sessionRef.current), currentKey: () => sessionKey(sessionRef.current),
     }),
   });
   const notice = outboxNotice(outbox.state, t);
