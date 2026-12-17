@@ -63,6 +63,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
     if ('confirm' in action) { setConfirming(action.confirm); setRemoveError(null); return; }
     setAddressValue(action.apply); setError(null); setConfirming(null);
   };
+  useEffect(() => { if (saved) setError(current => current === t('vendurepos.customer_address_remove.unread') ? null : current); }, [saved, t]);
   const [note, setNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);

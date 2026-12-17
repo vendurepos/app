@@ -122,6 +122,8 @@ it.each([
   ['adding then removing billing with stored shipping', [address('a2', false, true)], { shipping: B }, { billing: A }, {}, false, { apply: { shipping: B } }],
   ['adding then removing billing with no answered read', null, { shipping: B }, { billing: A }, {}, false, { apply: { shipping: B } }],
   ['adding then removing billing with nothing stored', [], {}, { billing: A }, {}, false, { apply: {} }],
+  ['adding then removing shipping with nothing stored and no answered read', null, {}, { shipping: B }, {}, false, { apply: {} }],
+  ['adding then removing billing keeps an edited shipping', [address('a2', false, true)], { shipping: B }, { billing: A, shipping: A2 }, { shipping: A2 }, false, { apply: { shipping: A2 } }],
   ['an edit', [address('a1', true, true)], { billing: A }, { billing: A }, { billing: A2 }, false, { apply: { billing: A2 } }],
   ['an edit during a remove (#491 path 3)', [address('a1', true, true)], { billing: A }, { billing: A }, { billing: A2 }, true, 'ignore'],
   ['a Remove during a remove', [address('a1', true, true)], { billing: A }, { billing: A }, {}, true, 'ignore'],
