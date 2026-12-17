@@ -90,6 +90,7 @@ const SOURCES = {
   'vendurepos.closure_copy.': './closure-history.ts',
   'vendurepos.closure_list.': './closure-history.ts',
   'vendurepos.approval_sheet.': './approval-sheet.tsx',
+  'vendurepos.parked_takeover.': ['./other-parked-sheet.tsx', '../app/index.tsx'],
   'vendurepos.manager_approval.': './manager-approval.ts',
   'vendurepos.sales_csv.': './sales-csv.ts',
   'vendurepos.closure_words.': './z-report.ts',
