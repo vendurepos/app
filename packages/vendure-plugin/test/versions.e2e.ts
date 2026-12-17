@@ -30,6 +30,7 @@ describe('the order.create versions are the plugin\'s own, not the vendored list
       parkedTakeover: { v: 1 },
       parkedDiscard: { v: 1 },
       registerApprovalCounted: { v: 1 },
+      droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false,
       permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']),
       cashierCheck: { v: 2 }, moneyUnits: 'store',
