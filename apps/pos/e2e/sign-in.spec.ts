@@ -153,8 +153,7 @@ test('signs in to the dev store', async ({ page }) => {
     data: { query: '{ activeAdministrator { id } }' },
   });
   expect((await beforeSignOut.json()).data.activeAdministrator.id).not.toBeNull();
-  await page.getByTestId('register-bar-cashier').click();
-  await page.getByTestId('sign-out').click();
+  await signOutOfTill(page);
   await expect(page.getByTestId('sign-in-submit')).toBeVisible();
   // signOut() clears the stored session before the sign-in screen renders (lib/session.ts SESSION_KEY).
   expect(await page.evaluate(() => localStorage.getItem('vendurepos.session'))).toBeNull();
@@ -290,8 +289,7 @@ test('the cart waits for the store tax settings, totals a sale with them, takes 
   await expect(cart.getByTestId(/^cart-line-/)).toHaveCount(0);
   await expect(cart.getByTestId('cart-total')).toHaveText('€0.00');
   // Sign-out removes the catalogue database; the stored order is in its own database and must still be there.
-  await page.getByTestId('register-bar-cashier').click();
-  await page.getByTestId('sign-out').click();
+  await signOutOfTill(page);
   await expect(page.getByTestId('sign-in-submit')).toBeVisible();
   await page.getByTestId('sign-in-url').fill(STORE_URL);
   await page.getByTestId('sign-in-email').fill(USERNAME);
@@ -350,8 +348,7 @@ test('a session revoked on the store stops the catalogue with a notice', async (
   await pull;
   // TallyUI's notice$ (#261), never a stale catalogue that looks synced.
   await expect(page.getByText(APP_EN['vendurepos.catalogue_notice.session_ended'], { exact: true })).toBeVisible();
-  await page.getByTestId('register-bar-cashier').click();
-  await page.getByTestId('sign-out').click();
+  await signOutOfTill(page);
   await expect(page.getByTestId('sign-in-submit')).toBeVisible();
   await page.getByTestId('sign-in-url').fill(STORE_URL);
   await page.getByTestId('sign-in-email').fill(USERNAME);
@@ -1890,6 +1887,17 @@ async function expectNothingWaiting(page: Page) {
   await expect(page.getByTestId('store-health-panel')).toHaveCount(0);
 }
 
+/** #699: a press that lands while `sign-out` is briefly disabled (the till's lock flips as the Sale mounts) is dropped by RN-web; press again only until the till shows it is signing out. */
+async function signOutOfTill(page: Page) {
+  await page.getByTestId('register-bar-cashier').click();
+  const signOut = page.getByTestId('sign-out');
+  await expect(signOut).toBeEnabled();
+  await expect(async () => {
+    if (await signOut.isVisible()) await signOut.click({ timeout: 2_000 });
+    await expect(page.getByTestId('signing-out').or(page.getByTestId('sign-in-submit'))).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+}
+
 async function signInAfterSignOut(page: Page) {
   await page.getByTestId('sign-in-url').fill(STORE_URL);
   await page.getByTestId('sign-in-email').fill(USERNAME);
@@ -2264,8 +2272,7 @@ test("a till signs in clean after the store's epoch changes: its old orders are 
   const notice = page.getByTestId('store-epoch-notice');
   await expect(notice).toHaveCount(0);
 
-  await page.getByTestId('register-bar-cashier').click();
-  await page.getByTestId('sign-out').click();
+  await signOutOfTill(page);
   setEpoch('e2e-epoch-2');
   await signInAfterSignOut(page);
   await expect(notice).toHaveText('The store changed since this till last signed in, so the till refreshed its copy of the store.');
@@ -2311,8 +2318,7 @@ test('with a sale waiting to send, a changed epoch signs in with the count and k
   await expect.poll(() => sent.length).toBeGreaterThan(0);
   const orderId = sent[0].payload.clientOrderId;
 
-  await page.getByTestId('register-bar-cashier').click();
-  await page.getByTestId('sign-out').click();
+  await signOutOfTill(page);
   setEpoch('e2e-epoch-2');
   await signInAfterSignOut(page);
   const notice = page.getByTestId('store-epoch-notice');
@@ -2336,8 +2342,7 @@ test('with a sale waiting to send, a changed epoch signs in with the count and k
   });
   expect((await created.json()).data.orders.items).toHaveLength(1);
 
-  await page.getByTestId('register-bar-cashier').click();
-  await page.getByTestId('sign-out').click();
+  await signOutOfTill(page);
   await signInAfterSignOut(page);
   await expect(notice).toHaveText('The store changed since this till last signed in, so the till refreshed its copy of the store.');
   await page.getByTestId('orders-open').click();
@@ -2367,8 +2372,7 @@ test('signing in again in place on a changed store epoch is refused; signing out
   await page.getByTestId('sign-in-again-submit').click();
   await expect(page.getByTestId('sign-in-again-error')).toHaveText('The store changed since this till signed in. Sign out, then sign in again; anything still needing sending or attention stays on this till.');
   await expect(signInAgain).toBeVisible();
-  await page.getByTestId('register-bar-cashier').click();
-  await page.getByTestId('sign-out').click();
+  await signOutOfTill(page);
   await signInAfterSignOut(page);
   await expect(page.getByTestId('store-epoch-notice')).toHaveText('The store changed since this till last signed in, so the till refreshed its copy of the store.');
   await expect(signInAgain).toHaveCount(0);
@@ -2700,8 +2704,9 @@ test('a till signs in with a device key, sells, and asks for a new key once the 
   page.on('request', (request) => {
     if (request.url().endsWith('/admin-api') && (request.postData() ?? '').includes('logout')) logouts.push(request.postData()!);
   });
-  await page.getByTestId('register-bar-cashier').click();
-  await page.getByTestId('sign-out').click();
+  // #699: the Sale mounts after sign-in-again; let it settle before the cashier sheet opens.
+  await expect(page.getByTestId('cart')).toBeVisible();
+  await signOutOfTill(page);
   await expect(page.getByTestId('sign-in-submit')).toBeVisible();
   expect(logouts).toEqual([]);
   violations.push(...await cspViolations(page));
