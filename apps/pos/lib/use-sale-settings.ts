@@ -59,7 +59,16 @@ export async function refreshSaleCapabilities({ recheck, read, money, capabiliti
   const answer = await read();
   // Never below MIN_ORDER_CREATE: the outbox would re-send a refused order lower, without the net-discount rule;
   // kept at 4, such an order stays rejected and needs attention instead.
-  if (answer && answer.orderCreate >= MIN_ORDER_CREATE) capabilities.current = money.current ? storeCapabilities(answer, money.current) : answer;
+  if (answer && answer.orderCreate >= MIN_ORDER_CREATE) {
+    if (!money.current) { capabilities.current = answer; return; }
+    // At k ≠ 0 the register wire converts only while the store advertises store units (step D).
+    try { checkStoreMoney(money.current, answer); } catch (error) {
+      if (!(error instanceof StorePrecisionError)) throw error;
+      money.current = undefined;
+      return;
+    }
+    capabilities.current = storeCapabilities(answer, money.current);
+  }
 }
 
 /**

@@ -669,7 +669,7 @@ describe('money re-check after ready', () => {
 });
 
 describe('refreshSaleCapabilities', () => {
-  const answer: ServerCapabilities = { ...storeCapabilities, orderCreate: 6, moneyUnits: 'store', registerApproval: { thresholdMinor: 5000 } };
+  const answer: ServerCapabilities = { ...storeCapabilities, orderCreate: 6, moneyUnits: 'store', register: 6, registerApproval: { thresholdMinor: 5000 } };
   const yen = { precision: 2, currency: 'JPY' };
 
   it('clears money on mismatch without reading or replacing capabilities', async () => {
@@ -699,6 +699,37 @@ describe('refreshSaleCapabilities', () => {
     const capabilities = { current: storeCapabilities };
     await refreshSaleCapabilities({ recheck: async () => true, read: async () => answer, money: { current: undefined }, capabilities });
     expect(capabilities.current).toBe(answer);
+  });
+
+  it('R1 clears yen money and keeps capabilities when store units are no longer advertised', async () => {
+    const units = { current: yen }, capabilities = { current: storeCapabilities };
+    const read = async () => ({ ...answer, moneyUnits: undefined });
+    await refreshSaleCapabilities({ recheck: async () => true, read, money: units, capabilities });
+    expect(units.current).toBeUndefined();
+    expect(capabilities.current).toBe(storeCapabilities);
+  });
+
+  it('R2 clears yen money and keeps capabilities when the register drops to 5', async () => {
+    const units = { current: yen }, capabilities = { current: storeCapabilities };
+    const read = async () => ({ ...answer, register: 5 });
+    await refreshSaleCapabilities({ recheck: async () => true, read, money: units, capabilities });
+    expect(units.current).toBeUndefined();
+    expect(capabilities.current).toBe(storeCapabilities);
+  });
+
+  it('R3 refreshes capabilities at k = 0 without advertised store units', async () => {
+    const units = { current: money }, capabilities = { current: storeCapabilities };
+    const answerWithoutUnits = { ...answer, moneyUnits: undefined };
+    await refreshSaleCapabilities({ recheck: async () => true, read: async () => answerWithoutUnits, money: units, capabilities });
+    expect(capabilities.current).toEqual(convertCapabilities(answerWithoutUnits, money));
+    expect(units.current).toBe(money);
+  });
+
+  it('R4 keeps yen money and refreshes capabilities at register 6 with store units', async () => {
+    const units = { current: yen }, capabilities = { current: storeCapabilities };
+    await refreshSaleCapabilities({ recheck: async () => true, read: async () => answer, money: units, capabilities });
+    expect(capabilities.current).toEqual(convertCapabilities(answer, yen));
+    expect(units.current).toBe(yen);
   });
 });
 
