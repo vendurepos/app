@@ -170,6 +170,22 @@ describe('useSaleSettings', () => {
       await vi.advanceTimersByTimeAsync(retryDelayMs(1));
       expect(capabilities.mock.calls.length).toBe(calls + 1);
     });
+
+    it('H7 ignores a failing pre-hold attempt and runs only the hold retry', async () => {
+      let reject!: (error: Error) => void;
+      capabilities.mockReturnValueOnce(new Promise((_, no) => { reject = no; }));
+      render({ ...yenSession, token: 'token-B' }, { capabilities }, recheck, hold);
+      await vi.advanceTimersByTimeAsync(0);
+      hold.current!(yenRefusal);
+      expect(states.at(-1)).toMatchObject({ status: 'store_money' });
+      reject(new Error('Failed to fetch'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(states.at(-1)).toMatchObject({ status: 'store_money', reason: 'precision', attempt: 1 });
+      capabilities.mockResolvedValue({ ...advertised, register: 5 });
+      const calls = capabilities.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(Math.max(retryDelayMs(1), retryDelayMs(2)));
+      expect(capabilities.mock.calls.length).toBe(calls + 1);
+    });
   });
 
   it.each([2, undefined])('readies a restored EUR session with saved precision %s', async (moneyPrecision) => {
