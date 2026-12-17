@@ -91,7 +91,12 @@ export class TallyTerminalService {
     if (error.type === 'idempotency_error') return refusal(409, 'client_payment_id_reused', MESSAGES.client_payment_id_reused, extra);
     if (error.code === 'terminal_reader_busy') return refusal(409, 'reader_busy', MESSAGES.reader_busy, extra);
     if (error.code === 'terminal_reader_offline') return refusal(409, 'reader_offline', MESSAGES.reader_offline, extra);
-    // #1081: a refused Stripe call (a revoked or restricted key answers 401/403) is logged with its cause; the till's answer is unchanged.
+    // Y2b (desk ruling 2026-12-17): Stripe answers 401/403 for a revoked, wrong or restricted key, a store setup fault.
+    if (error.status === 401 || error.status === 403) {
+      Logger.warn(`Stripe Terminal refused store_configuration${pi}: Stripe answered ${error.status}, code ${error.code ?? 'none'} (Stripe request ${error.requestId ?? 'unknown'}): ${error.message}`, loggerCtx);
+      return refusal(409, 'store_configuration', MESSAGES.store_configuration, extra);
+    }
+    // #1081: a refused Stripe call is logged with its cause; the till's answer is unchanged.
     Logger.warn(`Stripe Terminal refused stripe_refused${pi}: Stripe answered ${error.status ?? 'no status'}, code ${error.code ?? 'none'} (Stripe request ${error.requestId ?? 'unknown'}): ${error.message}`, loggerCtx);
     return refusal(502, 'stripe_refused', MESSAGES.stripe_refused, { stripeCode: error.code ?? null, ...extra });
   }
