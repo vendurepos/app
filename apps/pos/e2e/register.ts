@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 // The till's WIDE_MIN_WIDTH (app/index.tsx): below it the catalogue and the cart are tabs.
 const WIDE_MIN_WIDTH = 768;
@@ -28,10 +28,16 @@ export async function openAllProducts(page: Page) {
   await expect(all.or(product).first()).toBeVisible();
   if (await all.isVisible()) await all.click();
   await expect(product).toBeVisible();
+  await waitForCatalogueSynced(page);
   await waitForProductGridSettled(page);
 }
 
-/** Wait for the product tile order and positions to settle before the first press (#928). */
+// The catalogue fills page by page while it syncs; a press while a page lands splits or hits a detached tile (Z9, #776).
+export async function waitForCatalogueSynced(page: Page) {
+  await expect(page.getByTestId('catalogue-status-row').getByText('Syncing catalogue…', { exact: true })).toHaveCount(0, { timeout: 60_000 });
+}
+
+/** After the catalogue has synced, wait for the product tile order and positions to settle before the first press (#928). */
 export async function waitForProductGridSettled(page: Page) {
   const tiles = page.locator('[data-testid^="product-tile-"]');
   let previous: string[] = [];
@@ -53,15 +59,13 @@ export async function waitForProductGridSettled(page: Page) {
     .toBe(3);
 }
 
-/** Press Orders' "This till" scope once its box has stopped moving, and check it took (#928: a press during layout went to orders-panel). */
-export async function chooseTillOrders(page: Page) {
-  const scope = page.getByTestId('orders-scope-till');
-  await expect(scope).toBeVisible();
+export async function waitForBoxSettled(target: Locator, message: string) {
+  await expect(target).toBeVisible();
   let previous = '';
   let consecutive = 0;
   await expect
     .poll(async () => {
-      const box = await scope.boundingBox();
+      const box = await target.boundingBox();
       const current = box ? `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)},${Math.round(box.height)}` : '';
       consecutive = current === '' ? 0 : current === previous ? consecutive + 1 : 1;
       previous = current;
@@ -69,9 +73,15 @@ export async function chooseTillOrders(page: Page) {
     }, {
       intervals: [SETTLE_INTERVAL_MS],
       timeout: 10_000,
-      message: "Expected Orders' This till scope to keep the same box for three consecutive reads",
+      message,
     })
     .toBe(3);
+}
+
+/** Press Orders' "This till" scope once its box has stopped moving, and check it took (#928: a press during layout went to orders-panel). */
+export async function chooseTillOrders(page: Page) {
+  const scope = page.getByTestId('orders-scope-till');
+  await waitForBoxSettled(scope, "Expected Orders' This till scope to keep the same box for three consecutive reads");
   await scope.click();
   await expect(scope).toHaveAttribute('aria-pressed', 'true');
 }
