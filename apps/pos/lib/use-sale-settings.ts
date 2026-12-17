@@ -53,7 +53,7 @@ export function readCapabilities(session: Session, connector: TallyConnector, un
 
 export async function refreshSaleCapabilities({ recheck, hold, read, money, capabilities }: {
   recheck: MoneyRecheck | undefined;
-  hold?: MoneyHold;
+  hold?: { current: MoneyHold | undefined };
   read: () => Promise<ServerCapabilities | undefined>;
   money: { current: StoreMoney | undefined };
   capabilities: { current: ServerCapabilities | undefined };
@@ -68,7 +68,7 @@ export async function refreshSaleCapabilities({ recheck, hold, read, money, capa
     try { checkStoreMoney(money.current, answer); } catch (error) {
       if (!(error instanceof StorePrecisionError)) throw error;
       money.current = undefined;
-      hold?.(error);
+      hold?.current?.(error);
       return;
     }
     capabilities.current = storeCapabilities(answer, money.current);
@@ -102,6 +102,7 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
     let cadence: ReturnType<typeof setTimeout> | undefined;
     let nextCount = 1;
     let refused = false;
+    let generation = 0;
     const readMoney = async (count: number): Promise<StoreMoney | Extract<SaleSettingsState, { status: 'store_money' }>> => {
       const money = await readWithTimeout((signal) => readStoreMoney({ ...sessionContext(sessionRef.current), signal }), unmount.signal);
       if (sessionMoneyPrecision(sessionRef.current) !== money.precision ||
@@ -137,13 +138,14 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
     };
     if (recheck) recheck.current = checkMoney;
     const attempt = async (count: number) => {
+      const started = generation;
       let waiting: Extract<SaleSettingsState, { attempt: number }>;
       try {
         const [money, read] = await Promise.all([
           readMoney(count),
           connector.capabilities ? readCapabilities(sessionRef.current, connector, unmount.signal) : undefined,
         ]);
-        if (unmount.signal.aborted) return;
+        if (unmount.signal.aborted || started !== generation) return;
         if (connector.capabilities && read === undefined) throw new Error("The store's capabilities read was inconclusive");
         if ('status' in money) {
           waiting = money;
@@ -171,7 +173,7 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
           waiting = { status: 'store_money', reason: 'precision', attempt: count, money: { precision, currency }, lastError: error };
         } else waiting = { status: 'retrying', attempt: count, lastError: error };
       }
-      if (unmount.signal.aborted) return;
+      if (unmount.signal.aborted || started !== generation) return;
       console.warn("Could not read the store's sale settings; retrying", waiting.status === 'plugin' ? waiting.capabilities : waiting.lastError ?? waiting);
       if (waiting.status === 'store_money') {
         refused = true;
@@ -180,9 +182,14 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
       if (!keep || waiting.status === 'store_money') setState(waiting);
       timer = setTimeout(() => void attempt(count + 1), retryDelayMs(count));
     };
+    // The hold belongs to the effect run that is current when the refusal happens. Only that run's `holdMoney` sets it.
+    // Only an attempt started after the hold, by that same run, clears it, by reaching ready. An attempt started before
+    // the hold may change nothing: it cannot set state, `refused`, `readyRef` or `timer`. The refresh looks the hold up
+    // when it refuses, not when it starts.
     const holdMoney: MoneyHold = (error) => {
       if (unmount.signal.aborted || refused) return;
       refused = true;
+      generation += 1;
       readyRef.current = false;
       clearTimeout(cadence); clearTimeout(timer);
       const { precision, currency } = error;

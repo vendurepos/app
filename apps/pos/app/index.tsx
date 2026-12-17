@@ -233,7 +233,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     refreshCapabilities: () => refreshSaleCapabilities({
       // Timed out like the sale's own read, so a hung /info can't hold the outbox's send.
       read: async () => connector.capabilities && await readCapabilities(session, connector),
-      hold: holdMoney.current,
+      hold: holdMoney,
       recheck: recheckMoney.current, money: storeMoney, capabilities,
     }),
   });
