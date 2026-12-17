@@ -428,6 +428,18 @@ it('(U4) settlePayment keeps the fixed key when the first read fails or shows a 
   }
 });
 
+it('(U6) settlePayment fails a marked payment Stripe captured for another amount without capturing again', async () => {
+  for (const amount_received of [payment.amount - 250, payment.amount + 250]) {
+    const run = fixture(response({ ...captured, amount_received }));
+    expect(await run.settle(uncertainPayment)).toEqual({ success: false, state: 'Error',
+      errorMessage: `capture_failed: PaymentIntent ${intent.id} is succeeded, received ${amount_received} of ${payment.amount}`,
+      metadata: { stripeCapture: 'failed' } });
+    expect(run.fetch.mock.calls.map(([url, init]) => [init.method, decodeURIComponent(url)])).toEqual([
+      ['GET', `${piPath}?expand[]=latest_charge`],
+    ]);
+  }
+});
+
 it('(U5) settlePayment reads first only for an uncertain mark and money precision 2', async () => {
   const failed = fixture(response(captured));
   const failedPayment = new Payment({ ...payment });
