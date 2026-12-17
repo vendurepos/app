@@ -2097,7 +2097,7 @@ test('on a phone, a sale brought back after a reload opens on the Cart tab with 
   // A phone opens the till on the Products tab; the restored sale switches it to the Cart tab.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await expectSignedIn(page);
+  // Not expectSignedIn: it waits on the Products tab, which the restore hides.
   await expect(cart.getByTestId('cart-restored')).toBeVisible();
   await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
 

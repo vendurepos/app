@@ -929,7 +929,8 @@ function Sale({
   const format = useCurrencyFormatter();
   // Narrow only. The cashier picks the tab: an add, a scan or a tender never switches it (but for a scan that closes a
   // panel, and a sale brought back after a restart, which opens the Cart tab so its notice is seen: #1114), and the Cart
-  // tab shows whatever stage the sale is at.
+  // tab shows whatever stage the sale is at. A restore on a wide layout sets the tab unseen, so a later narrowing shows
+  // the Cart.
   const [tab, setTab] = useState<'products' | 'cart'>('products');
   const restoredAt = sale.restored?.at;
   useEffect(() => { if (restoredAt) setTab('cart'); }, [restoredAt]);
