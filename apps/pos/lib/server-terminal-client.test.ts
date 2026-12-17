@@ -24,12 +24,34 @@ function setup(overrides: Partial<ServerTerminalClientOptions> = {}) {
 }
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it('f1: finds by leg id and preserves the store amount or unknown_payment refusal', async () => {
+  const { client, fetch, sent } = setup({ find: true });
+  fetch.mockResolvedValueOnce(response(200, { ...authorized, amountMinor: 950, currency: 'EUR' }))
+    .mockResolvedValueOnce(response(404, { code: 'unknown_payment' }));
+  expect(await client.find!('leg-1')).toStrictEqual({ ok: true, ...authorized, failureReason: null, amountMinor: 950 });
+  expect(sent(0)).toStrictEqual({ url: `${baseUrl}/tally/v1/terminal/find`, body: { clientPaymentId: 'leg-1' } });
+  expect(fetch.mock.calls[0][1]?.method).toBe('POST');
+  expect(await client.find!('leg-1')).toStrictEqual({ ok: false, code: 'unknown_payment' });
+});
+
+it('f2: omits the find property unless enabled', () => {
+  expect('find' in setup().client).toBe(false);
+  expect('find' in setup({ find: false }).client).toBe(false);
+});
+
+it.each([1.5, -1, '950', Number.MAX_SAFE_INTEGER + 1, 0])('f3: status only carries safe nonnegative minor units: %s', async amountMinor => {
+  const { client, fetch } = setup();
+  fetch.mockResolvedValueOnce(response(200, authorized)).mockResolvedValueOnce(response(200, { ...authorized, amountMinor }));
+  await client.collect(request);
+  expect(await client.status(ref)).toStrictEqual({ ok: true, ...authorized, failureReason: null, ...(amountMinor === 0 && { amountMinor: 0 }) });
+});
+
 it('c1: posts the exact collect for a new leg and includes the known intent on a later collect', async () => {
   const { client, fetch, sent } = setup();
   const pending = { ...authorized, state: 'pending' };
   fetch.mockResolvedValueOnce(response(200, { ...authorized, amountMinor: 1250, currency: 'USD' }))
     .mockResolvedValueOnce(response(200, pending));
-  expect(await client.collect(request)).toStrictEqual({ ok: true, ...authorized, failureReason: null });
+  expect(await client.collect(request)).toStrictEqual({ ok: true, ...authorized, failureReason: null, amountMinor: 1250 });
   const body = { ...request, methodId: 'stripe-terminal', clientOrderId: 'order-1' };
   expect(sent(0)).toStrictEqual({ url: `${baseUrl}/tally/v1/terminal/collect`, body });
   expect(fetch.mock.calls[0][1]).toMatchObject({ method: 'POST', signal: expect.any(AbortSignal) });

@@ -121,6 +121,7 @@ import { MIN_REGISTER, readCapabilities, refreshSaleCapabilities, useSaleSetting
 import { cardReaderMethodIds } from '../lib/tender-methods';
 import { useTenderMethods } from '../lib/use-tender-methods';
 import { usePaymentDrivers } from '../lib/payment-drivers';
+import { useTerminalFind } from '../lib/terminal-find';
 import { ReaderUnknownNotice } from '../lib/reader-unknown-notice';
 import { useCardReaderConnection } from '../lib/card-readers';
 import { useWedgeScanner } from '../lib/use-wedge-scanner';
@@ -846,14 +847,20 @@ function Sale({
   const saleRegisterId = tenderDrawer ?? boundRegisterId;
   // TallyUI 6.18.0 (#1899): a reopened sale's gone line loses its mark once the loaded catalogue sells it again.
   const variantGone = useMemo(() => saleVariantGone(catalogue.loadedProducts), [catalogue.loadedProducts]);
+  const saleOrder = useRef<ReturnType<typeof useSale>['order'] | undefined>(undefined);
+  const terminalFind = useTerminalFind(session, capabilities);
+  const drivers = usePaymentDrivers(session, () => saleOrder.current, terminalFind);
   // The session's orders go to its own store's outbox, each stamped with the register session it was taken in.
   const sale = useSale(session.settings, {
     registerId: saleRegisterId, cashierRef: identity, capabilities, session: register.saleSession,
     paymentMethods: tenderMethods,
+    // TallyUI#2466: check restored card legs with the store.
+    restartLookup: tenderMethods ? { drivers, methods: tenderMethods } : undefined,
     onSaleCompleted: session.url === DEMO_STORE_ORIGIN ? withDemoSaleEvent(outbox.record) : outbox.record,
     isStored: outbox.isStored, drafts: drafts ?? undefined, orders: outbox.orders ?? undefined,
     variantGone,
   });
+  saleOrder.current = sale.order;
   usePublishLiveSale(liveSale, sale);
   // The store name only: a display never shows the cashier or the register (Front desk ruling 4, 2026-11-18).
   useSaleDisplay(customerDisplay, { order: sale.order, stage: sale.stage }, { receipt: { storeName: storeLabel(session), paymentMethods: tenderMethods }, methodTitle, declinedMessage: t('vendurepos.till_screen.payment_declined') });
@@ -911,7 +918,6 @@ function Sale({
   useEffect(() => { if (stage.kind === 'cart' && tenderDrawer !== null) setTenderDrawer(null); }, [stage.kind, tenderDrawer]);
   // TallyUI's one tender reducer, read by the scanner too; its `picker` puts the per-unit steppers in the locked cart.
   const tender = useTender(sale, tenderMethods);
-  const drivers = usePaymentDrivers(session, sale);
   useCardReaderConnection(drivers, session);
   const currency = session.settings.currency;
   const configuredFloatMinor = loadOpeningFloatMinor(boundRegisterId);
