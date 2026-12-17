@@ -30,8 +30,8 @@ export function othersParked<T extends { parkedBy?: string }>(parked: readonly T
   return parked.filter(draft => !!draft.parkedBy && draft.parkedBy !== cashierRef);
 }
 
-export function parkedLists(parked: readonly ParkedOrderSummary[], identity: string, parkedByCashier: boolean): { mine: ParkedOrderSummary[]; others: ParkedOrderSummary[] } {
-  return parkedByCashier ? { mine: parkedFor(parked, identity), others: othersParked(parked, identity) } : { mine: [...parked], others: [] };
+export function parkedLists(parked: readonly ParkedOrderSummary[], identity: string, parkedByCashier: boolean, canTakeOver: boolean): { mine: ParkedOrderSummary[]; others: ParkedOrderSummary[] } {
+  return parkedByCashier ? { mine: parkedFor(parked, identity), others: canTakeOver ? othersParked(parked, identity) : [] } : { mine: [...parked], others: [] };
 }
 
 export async function requestParkedTakeover(session: Session, input: ParkedTriple & { takenBy: string; username: string; password: string }, signal?: AbortSignal): Promise<TakeoverResult> {

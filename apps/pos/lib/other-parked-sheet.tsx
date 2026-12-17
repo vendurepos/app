@@ -41,7 +41,7 @@ export function OtherParkedSheet({ session, drafts, others, cashierRef, currency
     return () => { activeRequest.current = null; controller.current?.abort(); };
   }, [open, cashierRef, reset]);
   const changeOpen = (next: boolean) => {
-    if (!next) { reset(); setNotice(''); }
+    if (!next) reset();
     onOpenChange(next);
   };
   const confirm = async () => {
@@ -78,7 +78,7 @@ export function OtherParkedSheet({ session, drafts, others, cashierRef, currency
         setError(t('vendurepos.parked_takeover.failed'));
       } else setError(approvalFailureText(result.code, t));
     } catch {
-      if (pending === activeRequest.current) setError(t('vendurepos.parked_takeover.failed'));
+      if (pending === activeRequest.current) setError(t('vendurepos.parked_takeover.restamp_failed'));
     } finally {
       if (pending === activeRequest.current) { setPassword(''); setBusy(false); }
     }

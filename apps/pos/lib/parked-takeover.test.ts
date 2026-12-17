@@ -39,10 +39,15 @@ describe('parkedLists', () => {
   const mixedCase = { ...summary, id: 'mixed', parkedBy: 'bob@example.com' };
   const parked = [own, other, unstamped, mixedCase];
   it('splits by exact cashier identity, keeping unstamped sales with mine', () => {
-    expect(parkedLists(parked, cashierRef, true)).toEqual({ mine: [own, unstamped], others: [other, mixedCase] });
+    expect(parkedLists(parked, cashierRef, true, true)).toEqual({ mine: [own, unstamped], others: [other, mixedCase] });
+  });
+  it('hides other cashiers’ sales without changing mine when take-over is unavailable', () => {
+    const lists = parkedLists(parked, cashierRef, true, false);
+    expect(lists.others).toEqual([]);
+    expect(lists.mine).toEqual(parkedLists(parked, cashierRef, true, true).mine);
   });
   it('returns all sales in order and no others with cashier parking off', () => {
-    const lists = parkedLists(parked, cashierRef, false);
+    const lists = parkedLists(parked, cashierRef, false, true);
     expect(lists).toEqual({ mine: parked, others: [] });
     expect(lists.mine).not.toBe(parked);
   });

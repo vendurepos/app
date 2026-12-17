@@ -865,6 +865,7 @@ export const APP_EN = {
   'vendurepos.parked_takeover.close': 'Close',
   'vendurepos.parked_takeover.forbidden': "This user can't approve taking over a parked sale.",
   'vendurepos.parked_takeover.failed': "The store couldn't record the take-over. Try again.",
+  'vendurepos.parked_takeover.restamp_failed': "The store recorded the take-over, but this till couldn't move the sale. Try again.",
   'vendurepos.parked_takeover.plugin_old': "The store's VendurePOS plugin needs updating before a manager can hand over a parked sale.",
   'vendurepos.parked_takeover.recorded': 'This sale was already taken over by {takenBy}, approved by {approvedByName}. Nothing changed on this till.',
   'vendurepos.parked_takeover.mismatch': 'The store recorded a different take-over. Nothing changed on this till.',

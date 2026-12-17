@@ -126,10 +126,18 @@ it.each(['gone', 'changed'] as const)('returns to the list with a %s notice unti
   expect(element('other-parked-notice')).toBeNull();
 });
 
+it('clears a gone notice when the signed-in cashier changes', async () => {
+  vi.mocked(restampTakenOver).mockResolvedValue('gone');
+  await submit();
+  expect(element('other-parked-notice')?.textContent).toBe(englishT('vendurepos.parked_takeover.gone'));
+  act(() => render(true, 'Next cashier'));
+  expect(element('other-parked-notice')).toBeNull();
+});
+
 it('reports a rejected restamp and allows another confirm with a fresh password', async () => {
   vi.mocked(restampTakenOver).mockRejectedValueOnce(new Error('write failed'));
   await submit();
-  expect(element('takeover-error')?.textContent).toBe(englishT('vendurepos.parked_takeover.failed'));
+  expect(element('takeover-error')?.textContent).toBe(englishT('vendurepos.parked_takeover.restamp_failed'));
   expect(element('takeover-password')?.value).toBe('');
   act(() => fields['takeover-password']('new password'));
   expect(element('takeover-confirm')?.disabled).toBe(false);
@@ -197,6 +205,15 @@ it('clears the selection and password when the signed-in cashier changes', () =>
   expect(element('takeover-password')).toBeNull();
   choose();
   expect(element('takeover-password')?.value).toBe('');
+});
+
+it('aborts the pending take-over request when the sheet unmounts', async () => {
+  vi.mocked(requestParkedTakeover).mockReturnValueOnce(new Promise(() => undefined));
+  await submit();
+  const signal = vi.mocked(requestParkedTakeover).mock.calls[0][2];
+  expect(signal?.aborted).toBe(false);
+  act(() => root.unmount());
+  expect(signal?.aborted).toBe(true);
 });
 
 it('aborts the POST and drops its answer after closing, even when the same sale is selected again', async () => {

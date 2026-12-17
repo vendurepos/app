@@ -681,7 +681,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           {saleSettings.status === 'ready' ? (
             <CurrencyProvider currencyCode={saleSettings.settings.currency}>
               <TaxProvider {...taxProviderProps(saleSettings.settings)}>
-                <Sale units={storeUnits} session={session} identity={identity} parkedByCashier={passwordTill || deviceSwitching || chosenCashier !== null || (session.kind === 'api-key' && cashierCheck === null)} capabilities={saleSettings.capabilities} catalogue={catalogue}
+                <Sale units={storeUnits} session={session} identity={identity} canTakeOver={passwordTill || chosenCashier !== null} parkedByCashier={passwordTill || deviceSwitching || chosenCashier !== null || (session.kind === 'api-key' && cashierCheck === null)} capabilities={saleSettings.capabilities} catalogue={catalogue}
                   tenderMethods={tenderMethods}
                   collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
@@ -775,13 +775,13 @@ function outboxNotice({ authRequired, refused }: OutboxState, t: AppT): string |
 }
 
 function Sale({
-  countRegisterName, identity, parkedByCashier,
+  countRegisterName, identity, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
   onSettingsCard, onCardReaderSettings, tenderMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
 }: {
   session: Session; units: VendureMoneyUnits | null; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
-  identity: string; parkedByCashier: boolean;
+  identity: string; parkedByCashier: boolean; canTakeOver: boolean;
   /** The store's tender methods, shared with the Card readers section. */
   tenderMethods: PaymentMethodDescriptor[] | undefined;
   /** Opens Settings at Card readers from the tender's reader line. */
@@ -864,7 +864,7 @@ function Sale({
   }, [drafts]);
   // ADR 0014 §5: show the current cashier's parked sales and unstamped ones (the device name's and unstamped ones when no cashier is chosen).
   // A device-key till without the cashier layer shows all parked sales, as before M7.
-  const { mine, others } = useMemo(() => parkedLists(parked, identity, parkedByCashier), [parked, identity, parkedByCashier]);
+  const { mine, others } = useMemo(() => parkedLists(parked, identity, parkedByCashier, canTakeOver), [parked, identity, parkedByCashier, canTakeOver]);
   const [othersOpen, setOthersOpen] = useState(false);
   const paidMinor = capturedMinor(sale.order.payments);
   useEffect(() => onHolds({ parkedSales: mine.length, paidMinor }), [mine.length, paidMinor, onHolds]);
