@@ -33,9 +33,17 @@ jobs:
           package-manager-cache: false
       # rxdb-premium's postinstall decrypts the licensed plugins with this token
       # and echoes it as `accessToken: …`, so the whole install output is
-      # filtered. `shell: bash` runs with pipefail, so a failed install still fails.
+      # filtered. `shell: bash` runs with pipefail, so the filter cannot mask a failed attempt.
       - name: Install (licence token filtered)
-        run: '{ pnpm install --frozen-lockfile; } 2>&1 | grep -vi accessToken'
+        # One bounded retry: the rxdb-premium postinstall sometimes gets an HTML page from its licence
+        # server (#591). Every attempt's whole output stays filtered.
+        run: |
+          for attempt in 1 2; do
+            if { pnpm install --frozen-lockfile; } 2>&1 | grep -vi accessToken; then exit 0; fi
+            echo "Install attempt $attempt failed" >&2
+            if [ "$attempt" -lt 2 ]; then sleep 20; fi
+          done
+          exit 1
         shell: bash
         env:
           RXDB_PREMIUM: ${{ secrets.RXDB_PREMIUM }}
@@ -155,7 +163,15 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - name: Install (licence token filtered)
-        run: '{ pnpm install --frozen-lockfile; } 2>&1 | grep -vi accessToken'
+        # One bounded retry: the rxdb-premium postinstall sometimes gets an HTML page from its licence
+        # server (#591). Every attempt's whole output stays filtered.
+        run: |
+          for attempt in 1 2; do
+            if { pnpm install --frozen-lockfile; } 2>&1 | grep -vi accessToken; then exit 0; fi
+            echo "Install attempt $attempt failed" >&2
+            if [ "$attempt" -lt 2 ]; then sleep 20; fi
+          done
+          exit 1
         shell: bash
         env:
           RXDB_PREMIUM: ${{ secrets.RXDB_PREMIUM }}
@@ -211,7 +227,15 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - name: Install (licence token filtered)
-        run: '{ pnpm install --frozen-lockfile; } 2>&1 | grep -vi accessToken'
+        # One bounded retry: the rxdb-premium postinstall sometimes gets an HTML page from its licence
+        # server (#591). Every attempt's whole output stays filtered.
+        run: |
+          for attempt in 1 2; do
+            if { pnpm install --frozen-lockfile; } 2>&1 | grep -vi accessToken; then exit 0; fi
+            echo "Install attempt $attempt failed" >&2
+            if [ "$attempt" -lt 2 ]; then sleep 20; fi
+          done
+          exit 1
         shell: bash
         env:
           RXDB_PREMIUM: ${{ secrets.RXDB_PREMIUM }}
@@ -258,7 +282,15 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - name: Install (licence token filtered)
-        run: '{ pnpm install --frozen-lockfile; } 2>&1 | grep -vi accessToken'
+        # One bounded retry: the rxdb-premium postinstall sometimes gets an HTML page from its licence
+        # server (#591). Every attempt's whole output stays filtered.
+        run: |
+          for attempt in 1 2; do
+            if { pnpm install --frozen-lockfile; } 2>&1 | grep -vi accessToken; then exit 0; fi
+            echo "Install attempt $attempt failed" >&2
+            if [ "$attempt" -lt 2 ]; then sleep 20; fi
+          done
+          exit 1
         shell: bash
         env:
           RXDB_PREMIUM: ${{ secrets.RXDB_PREMIUM }}
