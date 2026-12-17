@@ -687,6 +687,14 @@ test('an in-tender sale with a cash leg taken comes back after a reload, with th
   await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
   await cart.getByTestId('cart-restored-dismiss').click();
   await expect(cart.getByTestId('cart-restored')).toHaveCount(0);
+  // Mid-sale the restored €5.00 is in the live sale and in its live draft: expected cash counts it once.
+  // The restore removes the live draft and autosave writes it again, async; let that land so both hold the leg.
+  await page.waitForTimeout(1500);
+  await page.getByTestId('register-open-panel').click();
+  const openPanel = page.getByTestId('register-panel');
+  await expect(openPanel.getByTestId('register-panel-expected')).toContainText('€105.00');
+  await openPanel.getByTestId('register-panel-dismiss').click();
+  await expect(openPanel).toHaveCount(0);
   if (!await tender.isVisible()) await checkout(page);
   await expect(cashLeg).toContainText('€5.00');
   await expectBalanceAsEntry(page, '€4.52');
@@ -694,6 +702,12 @@ test('an in-tender sale with a cash leg taken comes back after a reload, with th
   await takePayment(page);
   await tender.getByTestId('tender-complete').click();
   await expect(page.getByTestId('receipt-total')).toHaveText('€9.52');
+  // €100.00 float + €5.00 taken before the reload + €4.52 after: the restored leg counts once.
+  await page.getByTestId('new-sale').click();
+  await page.getByTestId('register-open-panel').click();
+  const panel = page.getByTestId('register-panel');
+  await expect(panel.getByTestId('register-panel-session-sales')).toContainText('€9.52 · 1 sale');
+  await expect(panel.getByTestId('register-panel-expected')).toContainText('€109.52');
 });
 
 type SentCommand = { id: string; type: string; payload: Record<string, unknown> };
