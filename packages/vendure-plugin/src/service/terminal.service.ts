@@ -81,8 +81,8 @@ export class TallyTerminalService {
   }
 
   stripeFailure(error: unknown, extra: Record<string, unknown> = {}): Answer {
+    const pi = typeof extra.paymentIntentId === 'string' ? ` (PaymentIntent ${extra.paymentIntentId})` : '';
     if (error instanceof StripeConfigurationError) {
-      const pi = typeof extra.paymentIntentId === 'string' ? ` (PaymentIntent ${extra.paymentIntentId})` : '';
       Logger.warn(`Stripe Terminal refused store_configuration${pi}: ${error.message}`, loggerCtx);
       return refusal(409, 'store_configuration', MESSAGES.store_configuration, extra);
     }
@@ -91,6 +91,8 @@ export class TallyTerminalService {
     if (error.type === 'idempotency_error') return refusal(409, 'client_payment_id_reused', MESSAGES.client_payment_id_reused, extra);
     if (error.code === 'terminal_reader_busy') return refusal(409, 'reader_busy', MESSAGES.reader_busy, extra);
     if (error.code === 'terminal_reader_offline') return refusal(409, 'reader_offline', MESSAGES.reader_offline, extra);
+    // #1081: a refused Stripe call (a revoked or restricted key answers 401/403) is logged with its cause; the till's answer is unchanged.
+    Logger.warn(`Stripe Terminal refused stripe_refused${pi}: Stripe answered ${error.status ?? 'no status'}, code ${error.code ?? 'none'} (Stripe request ${error.requestId ?? 'unknown'}): ${error.message}`, loggerCtx);
     return refusal(502, 'stripe_refused', MESSAGES.stripe_refused, { stripeCode: error.code ?? null, ...extra });
   }
 
