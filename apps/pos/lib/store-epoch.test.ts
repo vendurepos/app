@@ -177,6 +177,32 @@ it.each([
   if (unsent === 0) expect(kv.getItem(sessionEpochsKey(session))).toBeNull();
 });
 
+it.each([
+  ['Z1c-10', 'pending'],
+  ['Z1c-11', 'rejected'],
+] as const)('%s', async (_name, status) => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  const register = ordersDb.registerCollections(store.orders)!;
+  const command = await registerCommand(store);
+  const id = command.payload.sessionId as string;
+  await closeSession(register.sessions, id, { counted: { cash: 10000 }, closedBy: session.email });
+  await reconcileRegisterCommands({ ...register, host: register.sessions, storeKey: ordersDb.ordersDatabaseName(session), registerId: 'drawer-1' });
+  const pending = await register.commands.find({ selector: { syncStatus: 'pending' } }).exec();
+  expect(pending.map(row => row.payload.sessionId)).toEqual([id, id]);
+  await command.incrementalPatch({ syncStatus: 'rejected', error: { code: 'invalid_payload', message: 'sessionId: unknown session' } });
+  kv.setItem(sessionEpochsKey(session), JSON.stringify({ [id]: 'old' }));
+  const second = await registerCommand(store);
+  const secondId = second.payload.sessionId as string;
+  expect(secondId).not.toBe(id);
+  const nowPending = await register.commands.find({ selector: { syncStatus: 'pending' } }).exec();
+  expect(nowPending.map(row => row.payload.sessionId)).toContain(secondId);
+  if (status === 'rejected') await second.incrementalPatch({ syncStatus: 'rejected', error: { code: 'register_approval_required', message: 'approval' } });
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});
+
 it('S-1', async () => {
   await settle('e1');
   expect(kv.getItem(servedEpochKey(session))).toBe('e1');
