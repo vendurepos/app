@@ -41,7 +41,7 @@ const SOURCES = {
   'vendurepos.order_receipt.': './order-receipt.tsx',
   'vendurepos.order_list.': './order-list.ts',
   'vendurepos.order_sheet.': './order-sheet.tsx',
-  'vendurepos.parked_discard.': './discard-parked.ts',
+  'vendurepos.parked_discard.': ['./discard-parked.ts', './parked-discard-sheet.tsx'],
   'vendurepos.pay_gate.': './pay-gate.ts',
   'vendurepos.products.': './products-panel.tsx',
   'vendurepos.product_edit.': './product-edit.ts',

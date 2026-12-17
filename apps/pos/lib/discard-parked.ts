@@ -1,6 +1,8 @@
+import { discardedRecord, draftHoldsPaymentInMotion, draftNeedsDiscardApproval } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { holdsPayment, type HeldLeg } from './held-payment';
 import type { AppT } from './app-strings';
+import type { ParkedTriple } from './parked-takeover';
 
 /** The draft's payment legs, or null when its data can't be read; no `payments` is a draft with none. */
 function draftPayments(data: unknown): HeldLeg[] | null {
@@ -19,19 +21,33 @@ export function draftHoldsMoney(data: unknown): boolean {
   return payments === null || holdsPayment(payments);
 }
 
+/** The open register session the discard is recorded against, and whether the store can check a manager's sign-in. */
+export type DiscardGate = { sessionId: string | null; storeApproval: boolean };
+export type DiscardStep = { kind: 'done' } | { kind: 'approve'; triple: ParkedTriple };
+
 /**
- * Removes a parked sale, unless it holds a payment: the register's Z counts a parked sale's payment through its draft,
- * so removing the draft would take money already taken off the Z. A reopened sale's locked store legs don't stop it, as
- * in closeSale.
+ * Removes a parked sale that holds no payment. One whose legs were taken in a register session (U11) is never removed
+ * here: it needs a manager's approval recorded at the store, so this returns the park instance for the sheet to ask
+ * about, and the sheet stamps the draft discarded only from the store's matching answer. The Z keeps counting its legs.
+ * Money with no session leg (an older build's) stays refused, as before U11.
  * The refusal is worded with t (9.3bq): ParkedSales shows the error's message as it is.
  */
-export async function discardParkedSale(drafts: RxCollection, id: string, t: AppT): Promise<void> {
+export async function discardParkedSale(drafts: RxCollection, id: string, t: AppT, gate: DiscardGate): Promise<DiscardStep> {
   const doc = await drafts.findOne(id).exec();
-  if (!doc) return;
-  const payments = draftPayments(doc.get('data'));
+  if (!doc) return { kind: 'done' };
+  const data: unknown = doc.get('data');
+  if (discardedRecord(data)) return { kind: 'done' };
+  const payments = draftPayments(data);
   if (!payments) throw new Error(t('vendurepos.parked_discard.unreadable'));
-  if (holdsPayment(payments)) {
-    throw new Error(t('vendurepos.parked_discard.holds_payment'));
+  if (!holdsPayment(payments)) {
+    await doc.remove();
+    return { kind: 'done' };
   }
-  await doc.remove();
+  if (draftHoldsPaymentInMotion(data)) throw new Error(t('vendurepos.parked_discard.in_motion'));
+  if (!draftNeedsDiscardApproval(data)) throw new Error(t('vendurepos.parked_discard.holds_payment'));
+  const { parkedBy } = JSON.parse(String(data)) as { parkedBy?: unknown };
+  if (typeof parkedBy !== 'string' || parkedBy === '') throw new Error(t('vendurepos.parked_discard.no_cashier'));
+  if (!gate.storeApproval) throw new Error(t('vendurepos.parked_discard.store_approval_off'));
+  if (!gate.sessionId) throw new Error(t('vendurepos.parked_discard.no_session'));
+  return { kind: 'approve', triple: { draftId: id, parkedBy, parkedAt: doc.get('parkedAt') } };
 }

@@ -1,12 +1,17 @@
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import type { RxCollection } from 'rxdb';
+import { stampDiscarded } from '@tallyui/pos';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { discardParkedSale } from './discard-parked';
+import { discardParkedSale, type DiscardGate } from './discard-parked';
 import { englishT } from './__fixtures__/app-t-en';
 import { openOrderStore, orderDrafts } from './orders-db';
 
 const PARKED_HOLDS_PAYMENT = englishT('vendurepos.parked_discard.holds_payment');
 const PARKED_UNREADABLE = englishT('vendurepos.parked_discard.unreadable');
+const IN_MOTION = englishT('vendurepos.parked_discard.in_motion');
+const NO_CASHIER = englishT('vendurepos.parked_discard.no_cashier');
+// Ruling 2026-12-17: every existing call passes an open session with store approval on.
+const GATE: DiscardGate = { sessionId: 's-open', storeApproval: true };
 
 // Memory storage stands in for SQLite, as in orders-db.test.ts.
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
@@ -31,14 +36,14 @@ const snapshot = (payments?: unknown) =>
 const leg = (extra: Record<string, unknown>) => ({ id: `leg-${JSON.stringify(extra)}`, method: 'cash', amountMinor: 500, ...extra });
 const taken = { takenAt: '2026-11-25T10:00:00.000Z', sessionId: 'session-1' };
 
-async function expectRefused(data: string, message: string) {
+async function expectRefused(data: string, message: string, gate: DiscardGate = GATE) {
   const id = await park(data);
-  await expect(discardParkedSale(drafts, id, englishT)).rejects.toThrow(message);
+  await expect(discardParkedSale(drafts, id, englishT, gate)).rejects.toThrow(message);
   expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
 }
 async function expectDiscarded(data: string) {
   const id = await park(data);
-  await discardParkedSale(drafts, id, englishT);
+  await expect(discardParkedSale(drafts, id, englishT, GATE)).resolves.toEqual({ kind: 'done' });
   expect(await drafts.findOne(id).exec()).toBeNull();
 }
 
@@ -47,7 +52,7 @@ it('discards a parked sale with no payments', async () => {
 });
 
 it('refuses a captured leg, status absent counting as captured', async () => {
-  await expectRefused(snapshot([leg({ ...taken })]), PARKED_HOLDS_PAYMENT);
+  await expectRefused(snapshot([leg({ ...taken })]), NO_CASHIER);
 });
 
 it('refuses a captured leg an older build wrote with no takenAt and no sessionId', async () => {
@@ -55,7 +60,7 @@ it('refuses a captured leg an older build wrote with no takenAt and no sessionId
 });
 
 it.each(['pending', 'authorized'])('refuses a leg that is %s', async (status) => {
-  await expectRefused(snapshot([leg({ status, ...taken })]), PARKED_HOLDS_PAYMENT);
+  await expectRefused(snapshot([leg({ status, ...taken })]), IN_MOTION);
 });
 
 it.each(['voided', 'failed', 'cancelled'])('discards a sale whose only leg is %s', async (status) => {
@@ -70,7 +75,7 @@ it.each([
   ['a voided and a captured leg', [leg({ status: 'voided', ...taken }), leg({ status: 'captured', ...taken, method: 'card' })]],
   ['a locked and a captured leg', [leg({ locked: true }), leg({ status: 'captured', ...taken, method: 'card' })]],
 ])('refuses %s', async (_, payments) => {
-  await expectRefused(snapshot(payments), PARKED_HOLDS_PAYMENT);
+  await expectRefused(snapshot(payments), NO_CASHIER);
 });
 
 it('refuses a captured, unlocked leg marked reopened', async () => {
@@ -94,11 +99,57 @@ it('discards a draft with no payments field', async () => {
 
 it('resolves and removes nothing when the draft is no longer there', async () => {
   await park(snapshot([]));
-  await expect(discardParkedSale(drafts, 'gone', englishT)).resolves.toBeUndefined();
+  await expect(discardParkedSale(drafts, 'gone', englishT, GATE)).resolves.toEqual({ kind: 'done' });
   expect(await drafts.count().exec()).toBe(1);
 });
 
 it('words both refusals exactly as before 9.3bq', () => {
   expect(PARKED_HOLDS_PAYMENT).toBe('This parked sale holds a payment, so it can’t be discarded. Resume it to finish the sale or cancel the payment.');
   expect(PARKED_UNREADABLE).toBe('This parked sale can’t be read, so it can’t be checked for payments and can’t be discarded.');
+});
+
+// U11: a draft whose captured leg names a session needs a manager's approval recorded at the store.
+const sessionLeg = { parkedBy: 'cashier-1', payments: [leg({ status: 'captured', ...taken })] };
+const withSessionLeg = (extra: Record<string, unknown> = {}) => JSON.stringify({ ...JSON.parse(snapshot()), ...sessionLeg, ...extra });
+
+it('A1: returns the parked triple for approval and leaves the draft as it was', async () => {
+  const data = withSessionLeg();
+  const id = await park(data);
+  await expect(discardParkedSale(drafts, id, englishT, GATE)).resolves.toEqual({
+    kind: 'approve', triple: { draftId: 'draft-1', parkedBy: 'cashier-1', parkedAt: '2026-11-25T10:00:00.000Z' },
+  });
+  const doc = await drafts.findOne(id).exec();
+  expect(doc?.get('data')).toBe(data);
+  expect(doc?.get('parkedAt')).toBe('2026-11-25T10:00:00.000Z');
+  expect(await drafts.count().exec()).toBe(1);
+});
+
+it('A1: the existing captured-with-session fixture plus parkedBy returns approve', async () => {
+  const data = JSON.stringify({ ...JSON.parse(snapshot([leg({ ...taken })])), parkedBy: 'cashier-1' });
+  const id = await park(data);
+  expect((await discardParkedSale(drafts, id, englishT, GATE)).kind).toBe('approve');
+  expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
+});
+
+it('A2: refuses a session leg in motion even with a cashier, and opens no sheet', async () => {
+  await expectRefused(withSessionLeg({ payments: [leg({ status: 'authorized', ...taken })] }), IN_MOTION);
+});
+
+it('A3: refuses a session leg with no cashier recorded', async () => {
+  await expectRefused(withSessionLeg({ parkedBy: '' }), NO_CASHIER);
+});
+
+it('A4: refuses when the store cannot take an approval', async () => {
+  await expectRefused(withSessionLeg(), englishT('vendurepos.parked_discard.store_approval_off'), { sessionId: 's-open', storeApproval: false });
+});
+
+it('A5: refuses with no open register session', async () => {
+  await expectRefused(withSessionLeg(), englishT('vendurepos.parked_discard.no_session'), { sessionId: null, storeApproval: true });
+});
+
+it('A6: resolves and changes nothing for a draft already stamped discarded', async () => {
+  const data = stampDiscarded(withSessionLeg(), { at: '2026-11-25T11:00:00.000Z', sessionId: 's-open', approvedBy: 'manager-1' });
+  const id = await park(data);
+  await expect(discardParkedSale(drafts, id, englishT, GATE)).resolves.toEqual({ kind: 'done' });
+  expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
 });

@@ -81,12 +81,14 @@ it('prints a voided movement in English, marked voided', () => {
 it('reads the closure words TallyUI prints from the catalogue', () => {
   expect(closureWords(englishT)).toEqual({
     over: 'over', short: 'short', exact: 'exact', paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No sale', void: 'Void',
+    discarded_parked_sale: 'Discarded parked sale', discarded_unreadable: 'Recorded at park, payments unreadable',
   });
   const keyT = ((key: string) => key) as AppT;
   expect(closureWords(keyT)).toEqual({
     over: 'vendurepos.closure_words.over', short: 'vendurepos.closure_words.short', exact: 'vendurepos.closure_words.exact',
     paid_in: 'vendurepos.closure_words.paid_in', paid_out: 'vendurepos.closure_words.paid_out',
     no_sale: 'vendurepos.closure_words.no_sale', void: 'vendurepos.closure_words.void',
+    discarded_parked_sale: 'vendurepos.closure_words.discarded_parked_sale', discarded_unreadable: 'vendurepos.closure_words.discarded_unreadable',
   });
   const words = { ...closure, breakdowns: { ...closure.breakdowns, movements: [
     { ...(closure.breakdowns.movements as Record<string, unknown>[])[0], type: 'paid_in', reason: 'Change' },

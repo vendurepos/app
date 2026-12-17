@@ -2,7 +2,11 @@ import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openOrderStore, orderDrafts } from './orders-db';
-import { othersParked, parkedLists, parkedTakeoverAdvertised, readParkedTakeoverAdvertised, requestParkedTakeover, restampTakenOver } from './parked-takeover';
+import { stampDiscarded } from '@tallyui/pos';
+import {
+  discardMatches, othersParked, parkedDiscardAdvertised, parkedInstance, parkedLists, parkedTakeoverAdvertised, readParkedDiscardAdvertised,
+  readParkedTakeoverAdvertised, requestParkedDiscard, requestParkedTakeover, restampTakenOver,
+} from './parked-takeover';
 import { sessionContext, type Session } from './session';
 
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
@@ -164,5 +168,99 @@ describe('restampTakenOver', () => {
     await drafts.insert(draft);
     expect(await restampTakenOver(drafts, expected, takeover, cashierRef, new Date(time))).toBe('restamped');
     expect((await drafts.findOne(draft.id).exec())!.get('parkedAt')).toBe('2026-12-17T10:00:00.001Z');
+  });
+});
+
+describe('parkedDiscardAdvertised', () => {
+  it.each([1, 2])('accepts version %s', version => {
+    expect(parkedDiscardAdvertised({ parkedDiscard: { v: version } })).toBe(true);
+  });
+  it.each([{ v: 0 }, { v: '1' }, { v: 1.5 }, [], true].map(flag => ({ parkedDiscard: flag })))('refuses %j', info => {
+    expect(parkedDiscardAdvertised(info)).toBe(false);
+  });
+  it('refuses a missing flag, the take-over flag alone, or non-object info', () => {
+    for (const info of [{}, { parkedTakeover: { v: 1 } }, null, []]) expect(parkedDiscardAdvertised(info)).toBe(false);
+  });
+});
+
+describe('discard store client', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  beforeEach(() => { vi.stubGlobal('fetch', fetchMock.mockReset()); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const discardInput = { ...expected, sessionId: 'session-b', discardedBy: cashierRef, ...credentials };
+  const discard = { ...expected, sessionId: 'session-b', discardedBy: cashierRef, approvedBy: 'manager-id', approvedByName: 'Manager', discardedAt: '2026-12-17T11:00:00.000Z' };
+
+  it.each([
+    [200, { parkedDiscard: { v: 1 } }, true], [200, { parkedTakeover: { v: 1 } }, false], [500, {}, null],
+  ] as const)('reads the flag from %i %j', async (status, body, result) => {
+    fetchMock.mockResolvedValue(Response.json(body, { status }));
+    expect(await readParkedDiscardAdvertised(session)).toBe(result);
+  });
+  it('posts the exact parked sale, session, cashier and credentials, and returns the recorded discard', async () => {
+    fetchMock.mockResolvedValue(Response.json({ discard: { ...discard, extra: true } }));
+    expect(await requestParkedDiscard(session, discardInput)).toEqual({ ok: true, discard });
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${session.url}/tally/v1/register-approvals`);
+    expect(options?.method).toBe('POST');
+    expect(options?.headers).toEqual({ ...sessionContext(session).headers, 'content-type': 'application/json' });
+    expect(JSON.parse(options?.body as string)).toEqual({ parkedDiscard: expected, sessionId: 'session-b', discardedBy: cashierRef, ...credentials });
+  });
+  it.each(Object.keys({ ...expected, sessionId: '', discardedBy: '', approvedBy: '', approvedByName: '', discardedAt: '' }))(
+    'answers failed for a 200 missing %s', async (field) => {
+      fetchMock.mockResolvedValue(Response.json({ discard: { ...discard, [field]: undefined } }));
+      expect(await requestParkedDiscard(session, discardInput)).toEqual({ ok: false, code: 'failed' });
+    });
+  it.each([
+    [409, 'takeover_recorded', 'taken_over'], [401, 'approval_invalid_credentials', 'invalid_credentials'], [403, 'approval_forbidden', 'forbidden'],
+    [429, 'approval_rate_limited', 'rate_limited'], [401, undefined, 'session_ended'], [400, 'takeover_recorded', 'failed'],
+  ] as const)('maps %i %s to %s', async (status, code, result) => {
+    fetchMock.mockResolvedValue(Response.json({ code }, { status }));
+    expect(await requestParkedDiscard(session, discardInput)).toEqual({ ok: false, code: result });
+  });
+  it('reports an unreachable discard request', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+    expect(await requestParkedDiscard(session, discardInput)).toEqual({ ok: false, code: 'store_unreachable' });
+  });
+  it('T-D1: a take-over answered 409 discard_recorded is discarded', async () => {
+    fetchMock.mockResolvedValue(Response.json({ code: 'discard_recorded' }, { status: 409 }));
+    expect(await requestParkedTakeover(session, input)).toEqual({ ok: false, code: 'discarded' });
+  });
+
+  it('matches only the same park instance with an approver and a session', () => {
+    expect(discardMatches(expected, discard)).toBe(true);
+    for (const change of [{ draftId: 'draft-2' }, { parkedBy: 'ann@example.com' }, { parkedAt: discard.discardedAt }, { approvedBy: '' }, { sessionId: '' }]) {
+      expect(discardMatches(expected, { ...discard, ...change })).toBe(false);
+    }
+  });
+});
+
+describe('parkedInstance', () => {
+  const snapshot = { parkedBy: expected.parkedBy, payments: [{ method: 'cash', amountMinor: 500, sessionId: 'session-a' }] };
+  const draft = { id: expected.draftId, data: JSON.stringify(snapshot), parkedAt: expected.parkedAt, customerName: '', itemCount: 1, total: 500 };
+  let store: Awaited<ReturnType<typeof openOrderStore>>;
+  let drafts: RxCollection;
+  let index = 0;
+  beforeEach(async () => {
+    store = await openOrderStore(`parked_instance_${index++}`, 'web');
+    drafts = orderDrafts(store.orders)!;
+  });
+  afterEach(async () => { await store.close(); });
+
+  it('reports the same park instance', async () => {
+    await drafts.insert(draft);
+    expect(await parkedInstance(drafts, expected)).toBe('same');
+  });
+  it('reports a missing draft', async () => {
+    expect(await parkedInstance(drafts, expected)).toBe('gone');
+  });
+  it('reports a draft already stamped discarded', async () => {
+    await drafts.insert({ ...draft, data: stampDiscarded(draft.data, { at: '2026-12-17T11:00:00.000Z', sessionId: 'session-b', approvedBy: 'manager-id' }) });
+    expect(await parkedInstance(drafts, expected)).toBe('discarded');
+  });
+  it.each([
+    { parkedAt: '2026-12-17T10:00:00.001Z' }, { data: JSON.stringify({ ...snapshot, parkedBy: 'ann@example.com' }) }, { data: 'invalid' }, { data: 'null' },
+  ])('reports a re-parked or unreadable draft as changed: %j', async change => {
+    await drafts.insert({ ...draft, ...change });
+    expect(await parkedInstance(drafts, expected)).toBe('changed');
   });
 });
