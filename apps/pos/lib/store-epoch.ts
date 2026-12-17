@@ -10,6 +10,7 @@ import { openOrderStore, ordersDatabaseName, registerCollections, removeOrderSto
 import { clearSavedCashiers } from './saved-cashiers';
 import { loadSearchFields } from './search-fields';
 import { defaultStore, type KeyValueStore, type Session } from './session';
+import { readSessionEpochs, servedEpochKey, sessionEpochsKey } from './session-epochs';
 import { TERMINAL_LEGS_KEY } from './terminal-legs';
 import { BOUND_REGISTER_ID_KEY, DISPLAY_DEVICE_KEY_KEY } from './till-ids';
 
@@ -17,7 +18,7 @@ export const STORE_EPOCH_KEY = 'vendurepos.store_epoch';
 // The plugin mints a UUID; anything longer, padded or empty is treated as absent.
 export const MAX_STORE_EPOCH_LENGTH = 200;
 export type StoreEpochOutcome = { kind: 'unchanged' } | { kind: 'cleared' } | { kind: 'waiting'; unsent: number };
-type EpochDeps = { platform: string; kv?: KeyValueStore; readCapabilities: (session: Session) => Promise<ServerCapabilities | undefined>; reconcile?: typeof reconcileRegisterCommands };
+type EpochDeps = { platform: string; kv?: KeyValueStore; readCapabilities: (session: Session) => Promise<ServerCapabilities | undefined>; reconcile?: typeof reconcileRegisterCommands; epochs?: { stored: string; served: string } };
 // Desk ruling 2026-12-11 (app#842): fail closed. A refused register command counts as unsent unless TallyUI never
 // rewrites its code; a missing or unknown code waits, so a code added later is never cleared uncounted.
 const FINAL_REFUSALS = new Set([
@@ -55,7 +56,7 @@ export function storeEpochChanged(store: OrderStore, served: string | undefined,
  * Any leg naming a session counts, a superset of TallyUI's sessionTakenLegs: waiting
  * longer is safe, clearing early loses money. Unreadable data or a `raw` stamp has no legs; only the discard session counts.
  */
-export async function discardedDraftSettled(data: unknown, collections: { sessions: RxCollection; closures: RxCollection; commands: RxCollection }): Promise<boolean> {
+export async function discardedDraftSettled(data: unknown, collections: { sessions: RxCollection; closures: RxCollection; commands: RxCollection }, forgotten: ReadonlySet<string> = new Set()): Promise<boolean> {
   const record = discardedRecord(data);
   if (!record) return false;
   const sessions = new Set([record.sessionId]);
@@ -71,6 +72,7 @@ export async function discardedDraftSettled(data: unknown, collections: { sessio
   const { closures, commands } = collections;
   const rejected = await readFresh<RegisterCommand>(commands, { selector: { syncStatus: 'rejected' } });
   for (const sessionId of sessions) {
+    if (forgotten.has(sessionId)) continue;
     const [session] = await readFresh<{ id: string; status: string }>(collections.sessions, { selector: { id: sessionId } });
     if (session && SETTLED_SESSION_STATUSES.has(session.status)) continue;
     if (rejected.some(row => row.payload.sessionId === sessionId && SESSION_GONE_REFUSALS.has(row.error?.code ?? ''))) continue;
@@ -85,8 +87,20 @@ export async function discardedDraftSettled(data: unknown, collections: { sessio
   return true;
 }
 
+// Desk ruling 2026-12-17 (#1102 case 1): both a settled-epoch entry and an invalid_payload refusal are needed.
+// An entry equal to or newer than the served epoch waits.
+function forgottenSessions(entries: Record<string, string>, epochs: EpochDeps['epochs'], rejected: RegisterCommand[]): Set<string> {
+  const forgotten = new Set<string>();
+  if (!epochs || epochs.stored === epochs.served) return forgotten;
+  for (const row of rejected) {
+    const id = row.payload.sessionId;
+    if (row.error?.code === 'invalid_payload' && typeof id === 'string' && entries[id] === epochs.stored) forgotten.add(id);
+  }
+  return forgotten;
+}
+
 /** Counts everything a cashier can still act on. Reconcile first because register facts can precede their command rows. */
-export async function countUnsent(store: Session, { platform, kv = defaultStore(), readCapabilities, reconcile = reconcileRegisterCommands }: EpochDeps): Promise<number> {
+export async function countUnsent(store: Session, { platform, kv = defaultStore(), readCapabilities, reconcile = reconcileRegisterCommands, epochs }: EpochDeps): Promise<number> {
   const registerId = kv.getItem(BOUND_REGISTER_ID_KEY);
   let capabilities: ServerCapabilities | undefined;
   if (registerId) {
@@ -104,14 +118,17 @@ export async function countUnsent(store: Session, { platform, kv = defaultStore(
       } catch { unresolved++; }
     }
     const sales = await countFresh(orders, { syncStatus: 'pending' });
-    const commands = await countFresh(register_commands, { syncStatus: 'pending' });
-    const refused = (await readFresh<RegisterCommand>(register_commands, { selector: { syncStatus: 'rejected' } })).filter(row => !FINAL_REFUSALS.has(row.error?.code ?? '')).length;
+    const pending = await readFresh<RegisterCommand>(register_commands, { selector: { syncStatus: 'pending' } });
+    const rejected = await readFresh<RegisterCommand>(register_commands, { selector: { syncStatus: 'rejected' } });
+    const forgotten = forgottenSessions(readSessionEpochs(store, kv), epochs, rejected);
+    const commands = pending.filter(row => !forgotten.has(row.payload.sessionId as string)).length;
+    const refused = rejected.filter(row => !FINAL_REFUSALS.has(row.error?.code ?? '') && !forgotten.has(row.payload.sessionId as string)).length;
     const attention = needsAttention(await readFresh(orders, { selector: {} })).filter(row => row.syncStatus === 'rejected').length;
     // Use a find because no refund index answers this count.
     const refunds = await readFresh(pos_refunds, { selector: { status: { $in: ['pending', 'unsent'] } } }).then((found) => found.length);
     let parked = 0;
     for (const draft of await readFresh<{ data: string }>(drafts, { selector: {} })) {
-      if (discardedRecord(draft.data) ? !await discardedDraftSettled(draft.data, { sessions: register_sessions, closures, commands: register_commands }) : draftHoldsMoney(draft.data)) parked++;
+      if (discardedRecord(draft.data) ? !await discardedDraftSettled(draft.data, { sessions: register_sessions, closures, commands: register_commands }, forgotten) : draftHoldsMoney(draft.data)) parked++;
     }
     return unresolved + sales + commands + refused + refunds + attention + parked;
   } finally {
@@ -127,6 +144,7 @@ export async function clearStoreData(session: Session, kv: KeyValueStore = defau
   kv.removeItem(`${DEFAULT_CUSTOMER_KEY}:${scope}`);
   kv.removeItem(`${TERMINAL_LEGS_KEY}:${scope}`);
   kv.removeItem(`${DISPLAY_DEVICE_KEY_KEY}:${displayStoreId(session)}`);
+  kv.removeItem(sessionEpochsKey(session));
   clearSavedCashiers({ url: session.url, channelToken: session.channelToken }, kv);
 }
 
@@ -134,6 +152,8 @@ export async function clearStoreData(session: Session, kv: KeyValueStore = defau
 export async function settleStoreEpoch(session: Session, served: string | undefined, deps: EpochDeps): Promise<StoreEpochOutcome> {
   if (served === undefined) return { kind: 'unchanged' };
   const kv = deps.kv ?? defaultStore();
+  try { if (kv.getItem(servedEpochKey(session)) !== served) kv.setItem(servedEpochKey(session), served); }
+  catch { try { kv.removeItem(servedEpochKey(session)); } catch { /* the next open just records nothing */ } }
   const key = storeEpochKey(session);
   const stored = kv.getItem(key);
   if (stored === null) {
@@ -141,7 +161,7 @@ export async function settleStoreEpoch(session: Session, served: string | undefi
     return { kind: 'unchanged' };
   }
   if (stored === served) return { kind: 'unchanged' };
-  const unsent = await countUnsent(session, { ...deps, kv });
+  const unsent = await countUnsent(session, { ...deps, kv, epochs: { stored, served } });
   if (unsent > 0) return { kind: 'waiting', unsent };
   await clearStoreData(session, kv);
   kv.setItem(key, served);

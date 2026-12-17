@@ -12,6 +12,7 @@ import * as ordersDb from './orders-db';
 import { recordCheckedCashier, savedCashiers } from './saved-cashiers';
 import { loadSearchFields, saveSearchFields } from './search-fields';
 import type { KeyValueStore, Session } from './session';
+import { servedEpochKey, sessionEpochsKey } from './session-epochs';
 import { parseStoreEpoch, settleStoreEpoch, storeEpochChanged, storeEpochKey } from './store-epoch';
 import { TERMINAL_LEGS_KEY } from './terminal-legs';
 import { BOUND_REGISTER_ID_KEY, DEVICE_ID_KEY, DISPLAY_DEVICE_KEY_KEY, OWN_REGISTER_ID_KEY } from './till-ids';
@@ -106,6 +107,7 @@ it('records the first epoch it sees and clears nothing', async () => {
 
 it('does nothing when the epoch is unchanged', async () => {
   kv.setItem(storeEpochKey(session), 'old');
+  kv.setItem(servedEpochKey(session), 'old');
   const opened = vi.spyOn(ordersDb, 'openOrderStore');
   const set = vi.spyOn(kv, 'setItem');
   expect(storeEpochChanged(session, undefined, kv)).toBe(false);
@@ -114,6 +116,15 @@ it('does nothing when the epoch is unchanged', async () => {
   expect(await settle('old')).toEqual({ kind: 'unchanged' });
   expect(opened).not.toHaveBeenCalled();
   expect(set).not.toHaveBeenCalled();
+});
+
+it('S-5: a till with no served key records it on an unchanged epoch and clears nothing', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const opened = vi.spyOn(ordersDb, 'openOrderStore');
+  expect(await settle('old')).toEqual({ kind: 'unchanged' });
+  expect(kv.getItem(servedEpochKey(session))).toBe('old');
+  expect(opened).not.toHaveBeenCalled();
+  expect(kv.getItem(storeEpochKey(session))).toBe('old');
 });
 
 it('waits while a sale is unsent, keeps it and the old epoch', async () => {
@@ -135,6 +146,67 @@ it('waits while a register command is unsent', async () => {
   await store.close();
   expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
   expect(kv.getItem(storeEpochKey(session))).toBe('old');
+});
+
+it.each([
+  ['Z1c-1', 'old', 'invalid_payload', 0],
+  ['Z1c-2', null, 'invalid_payload', 2],
+  ['Z1c-3', 'new', 'invalid_payload', 2],
+  ['Z1c-4', 'other', 'invalid_payload', 2],
+  ['Z1c-5', 'old', null, 2],
+  ['Z1c-6', 'old', 'register_approval_required', 2],
+  ['Z1c-7', 'not json', 'invalid_payload', 2],
+  ['Z1c-8', 'old', 'register_session_unknown', 2],
+  ['Z1c-9', 'old', 'invalid_payload', 1],
+] as const)('%s', async (name, epoch, code, unsent) => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  const register = ordersDb.registerCollections(store.orders)!;
+  const command = await registerCommand(store);
+  const id = command.payload.sessionId as string;
+  await closeSession(register.sessions, id, { counted: { cash: 10000 }, closedBy: session.email });
+  await reconcileRegisterCommands({ ...register, host: register.sessions, storeKey: ordersDb.ordersDatabaseName(session), registerId: 'drawer-1' });
+  const pending = await register.commands.find({ selector: { syncStatus: 'pending' } }).exec();
+  expect(pending.map(row => row.payload.sessionId)).toEqual([id, id]);
+  if (code) await command.incrementalPatch({ syncStatus: 'rejected', error: { code, message: 'sessionId: unknown session' } });
+  if (epoch !== null) kv.setItem(sessionEpochsKey(session), epoch === 'not json' ? epoch : JSON.stringify({ [id]: epoch }));
+  if (name === 'Z1c-9') await store.orders.insert(cashSale());
+  await store.close();
+  expect(await settle('new')).toEqual(unsent === 0 ? { kind: 'cleared' } : { kind: 'waiting', unsent });
+  expect(kv.getItem(storeEpochKey(session))).toBe(unsent === 0 ? 'new' : 'old');
+  if (unsent === 0) expect(kv.getItem(sessionEpochsKey(session))).toBeNull();
+});
+
+it('S-1', async () => {
+  await settle('e1');
+  expect(kv.getItem(servedEpochKey(session))).toBe('e1');
+});
+
+it('S-2', async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  const store = await open();
+  await store.orders.insert(cashSale());
+  await store.close();
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(kv.getItem(servedEpochKey(session))).toBe('new');
+});
+
+it('S-3', async () => {
+  kv.setItem(servedEpochKey(session), 'x');
+  expect(await settle(undefined)).toEqual({ kind: 'unchanged' });
+  expect(kv.getItem(servedEpochKey(session))).toBe('x');
+});
+
+it('S-4', async () => {
+  const key = servedEpochKey(session);
+  kv.setItem(key, 'old');
+  const { setItem } = kv;
+  kv.setItem = (name, value) => {
+    if (name === key) throw new Error('write failed');
+    setItem(name, value);
+  };
+  expect(await settle('e1')).toEqual({ kind: 'unchanged' });
+  expect(kv.getItem(key)).toBeNull();
 });
 
 it('reconciles register facts before counting', async () => {
@@ -510,6 +582,16 @@ it.each([
       await transitions.find(command => command.payload.sessionId === sessionId)!.incrementalPatch(refusal);
     }
     await (await commands.findOne(`closure.submit:${sessionId}`).exec(true)).incrementalPatch(refusal);
+  } });
+  expect(await settle('new')).toEqual(unsent === 0 ? { kind: 'cleared' } : { kind: 'waiting', unsent });
+  expect(await draftKept()).toBe(unsent !== 0);
+});
+
+it.each([['Z-17c', 'old', 0], ['Z-17d', 'new', 2]] as const)('%s', async (_name, epoch, unsent) => {
+  await discardedFixture({ a: true, b: true, shape: async ({ commands }, sessionId) => {
+    const code = 'invalid_payload';
+    await (await commands.findOne(`closure.submit:${sessionId}`).exec(true)).incrementalPatch({ syncStatus: 'rejected', error: { code, message: code } });
+    kv.setItem(sessionEpochsKey(session), JSON.stringify({ [sessionId]: epoch }));
   } });
   expect(await settle('new')).toEqual(unsent === 0 ? { kind: 'cleared' } : { kind: 'waiting', unsent });
   expect(await draftKept()).toBe(unsent !== 0);

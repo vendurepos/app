@@ -93,6 +93,7 @@ import { AddressZoneGate, SaleCustomer } from '../lib/sale-customer';
 import { SaleReceipt } from '../lib/sale-receipt';
 import { loadCameraPanelHeight, saveCameraPanelHeight } from '../lib/scanner-settings';
 import { defaultStore, sessionContext, tillIdentity, type Session } from '../lib/session';
+import { withSessionEpoch } from '../lib/session-epochs';
 import { useSession } from '../lib/session-context';
 import { SignInAgain } from '../lib/sign-in-again';
 import { signOutLockReason } from '../lib/sign-out-lock';
@@ -318,7 +319,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const liveSale = useRef<LiveSale | null>(null);
   // The one register session hook for this store: the sale, the panel and the count share it.
   // currency (TallyUI #2475): a parked sale in another currency stays off this session's tender sums.
-  const register = useRegisterSession({
+  const registerHook = useRegisterSession({
     sessions: registerStore?.sessions ?? null, movements: registerStore?.movements ?? null, closures: registerStore?.closures ?? null,
     commands: registerStore?.commands ?? null, orders: outbox.orders, register: registerStore?.sessions ?? null,
     refunds: registerStore?.refunds ?? null,
@@ -329,6 +330,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     expectedCloseTime: loadCloseBy(boundRegisterId), blind,
     currency, drafts, liveSale: () => liveSaleView(liveSale),
   });
+  // #1102: remember which store epoch served each session this till opens.
+  const register = useMemo(() => withSessionEpoch(registerHook, session), [registerHook, session]);
   // #332: the "approval needed again" card's button, only where the store has the approval route.
   const approvalSheet = useApprovalSheet({ session, register, capabilities: readSettingsCapabilities, units: storeUnits });
   const storeApproves = (readSettingsCapabilities?.register ?? 0) >= 3 && readSettingsCapabilities?.registerApproval !== undefined;

@@ -2182,6 +2182,19 @@ test('a cashier who signs back in with their email in another case still finds t
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
 });
 
+test('#1102: opening the register records its session under the store epoch the till was served', async ({ page }) => {
+  await serveStoreEpoch(page, 'e2e-epoch-1');
+  await signIn(page);
+  await openRegister(page);
+  const maps = await page.evaluate(() => Object.keys(localStorage)
+    .filter(key => key.startsWith('vendurepos.session_epochs:'))
+    .map(key => Object.entries(JSON.parse(localStorage.getItem(key)!))));
+  expect(maps).toHaveLength(1);
+  expect(maps[0]).toEqual([[expect.stringMatching(/.+/), 'e2e-epoch-1']]);
+  expect(await cspViolations(page)).toEqual([]);
+  expect(cspConsole).toEqual([]);
+});
+
 test("a till signs in clean after the store's epoch changes: its old orders are gone and one line says the till refreshed", async ({ page }) => {
   const setEpoch = await serveStoreEpoch(page, 'e2e-epoch-1');
   await signIn(page);
