@@ -71,8 +71,9 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('password sign-in refuses JPY at precision 2 without saving a session or sending commands', async ({ page }) => {
-  await setCurrency('JPY');
+// KWD has 3 ISO digits against the store's precision 2: k = 2 - 3 = -1, which the plugin never advertises in store units.
+test('password sign-in refuses KWD at precision 2 (k < 0) without saving a session or sending commands', async ({ page }) => {
+  await setCurrency('KWD');
   try {
     await signIn(page);
     await expect(page.getByTestId('sign-in-error')).toContainText('decimal places');
@@ -84,6 +85,31 @@ test('password sign-in refuses JPY at precision 2 without saving a session or se
   }
 });
 
+// A fresh store at JPY p2 advertises moneyUnits 'store' (no legacy register sessions); without it the till still refuses.
+test('password sign-in refuses JPY at precision 2 when /info does not advertise store units (#1041)', async ({ page }) => {
+  // What the store itself answered, so the refusal is shown to come from the deleted field.
+  const advertised: unknown[] = [];
+  await page.route('**/tally/v1/info', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    advertised.push(body.moneyUnits);
+    delete body.moneyUnits;
+    await route.fulfill({ response, json: body });
+  });
+  await setCurrency('JPY');
+  try {
+    await signIn(page);
+    await expect(page.getByTestId('sign-in-error')).toContainText('decimal places');
+    await expect(page.getByTestId('signed-in-store')).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('vendurepos.session'))).toBeNull();
+    expect(commands).toBe(0);
+    expect(advertised).toContain('store');
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await setCurrency(original.defaultCurrencyCode);
+  }
+});
+
 test('a restored till waits without a cart or command POSTs after the store switches to JPY', async ({ page }) => {
   await signIn(page);
   await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
@@ -91,7 +117,8 @@ test('a restored till waits without a cart or command POSTs after the store swit
     await setCurrency('JPY');
     commands = 0;
     await page.reload();
-    await expect(page.getByTestId('sale-settings-store-money')).toContainText('decimal places');
+    // The till signed in at EUR, so a JPY store is a changed currency, whatever it advertises.
+    await expect(page.getByTestId('sale-settings-store-money')).toContainText('currency or money precision changed');
     await expect(page.getByTestId('cart')).toHaveCount(0);
     await page.waitForTimeout(5000);
     expect(commands).toBe(0);
@@ -129,9 +156,9 @@ test('a till signed in to EUR stops its money reads when the store switches to J
   try {
     await setCurrency('JPY');
     commands = 0;
-    await expect(page.getByTestId('panel-store-money')).toContainText('decimal places', { timeout: 45_000 });
+    await expect(page.getByTestId('panel-store-money')).toContainText('currency or money precision changed', { timeout: 45_000 });
     await expect(page.getByTestId('orders-panel')).toHaveCount(0);
-    await expect(page.getByTestId('sale-settings-store-money')).toContainText('decimal places');
+    await expect(page.getByTestId('sale-settings-store-money')).toContainText('currency or money precision changed');
     for (const panel of ['orders-open', 'customers-open', 'reports-open']) {
       await expect(page.getByTestId(panel)).toHaveCount(0);
     }

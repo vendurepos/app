@@ -1,0 +1,351 @@
+import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
+import { lineAction } from './cart-line';
+import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
+import { chooseTillOrders, expectClosureCash, openRegister } from './register';
+
+// #1004 step D, part 2: the whole money path on a store that keeps JPY at precision 2, so k = 2 - 0 = +2 and the store
+// keeps yen in hundredths (raw 100 = ¥1). The till shows ISO yen; the store and the register wire carry raw. A fresh
+// e2e store has no register sessions, so its /info advertises moneyUnits 'store' at register 6.
+test.describe.configure({ mode: 'serial' });
+
+const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
+const CHANNEL_TOKEN = 'vendurepos-dev-pos';
+const USERNAME = 'superadmin';
+const PASSWORD = 'superadmin';
+const ROUNDING_CASH = 'Cash (¥5)';
+// Once a store lists its own payment methods the till offers only those, so plain cash is a method of its own too.
+const EXACT_CASH = 'Cash (exact)';
+
+type SentCommand = { id: string; type: string; payload: Record<string, unknown> };
+type CommandResult = { id: string; status: string };
+type StoreOrder = {
+  id: string; totalWithTax: number; lines: { id: string; productVariant: { sku: string } }[];
+  surcharges: { sku: string; priceWithTax: number }[]; payments: { amount: number; refunds: { total: number; state: string }[] }[];
+};
+const ORDER = `query ($id: String!) { orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items {
+  id totalWithTax lines { id productVariant { sku } } surcharges { sku priceWithTax } payments { amount refunds { total state } } } } }`;
+
+let request: APIRequestContext;
+let original: { id: string; defaultCurrencyCode: string; availableCurrencyCodes: string[] };
+const methodIds: string[] = [];
+const variants: { id: string; sku: string; price: number }[] = [];
+let yenPrices = false;
+
+// Copied from store-precision.spec.ts: a fresh admin login for each use.
+async function adminSession() {
+  const login = await request.post(`${STORE_URL}/admin-api`, {
+    headers: { 'vendure-token': CHANNEL_TOKEN },
+    data: {
+      query: 'mutation($username: String!, $password: String!) { login(username: $username, password: $password) { __typename } }',
+      variables: { username: USERNAME, password: PASSWORD },
+    },
+  });
+  expect(login.ok()).toBe(true);
+  expect((await login.json()).errors).toBeUndefined();
+  const token = login.headers()['vendure-auth-token'];
+  expect(token).toBeTruthy();
+  return async (query: string, variables?: Record<string, unknown>) => {
+    const response = await request.post(`${STORE_URL}/admin-api`, {
+      headers: { 'vendure-token': CHANNEL_TOKEN, Authorization: `Bearer ${token}` },
+      data: { query, variables },
+    });
+    expect(response.ok()).toBe(true);
+    const body = await response.json();
+    expect(body.errors).toBeUndefined();
+    return body.data;
+  };
+}
+
+async function setCurrency(code: string, availableCurrencyCodes = [...new Set([...original.availableCurrencyCodes, code])]) {
+  const admin = await adminSession();
+  const { updateChannel } = await admin(`mutation($input: UpdateChannelInput!) { updateChannel(input: $input) {
+    ... on Channel { defaultCurrencyCode } } }`, { input: { id: original.id, defaultCurrencyCode: code, availableCurrencyCodes } });
+  expect(updateChannel.defaultCurrencyCode).toBe(code);
+}
+
+// Changing a channel's default currency relabels its price rows, so the yen prices are put back to the original raw
+// figures while still on JPY, and then relabel back to the original currency.
+async function restoreCurrency() {
+  if (yenPrices) {
+    const admin = await adminSession();
+    await admin('mutation($input: [UpdateProductVariantInput!]!) { updateProductVariants(input: $input) { id } }', {
+      input: variants.map(({ id, price }) => ({ id, prices: [{ currencyCode: 'JPY', price }] })),
+    });
+    yenPrices = false;
+  }
+  await setCurrency(original.defaultCurrencyCode, original.availableCurrencyCodes);
+}
+
+async function storeOrder(clientOrderId: string): Promise<StoreOrder> {
+  const admin = await adminSession();
+  const { orders } = await admin(ORDER, { id: clientOrderId });
+  expect(orders.items).toHaveLength(1);
+  return orders.items[0];
+}
+
+test.beforeAll(async ({ playwright }) => {
+  request = await playwright.request.newContext();
+  const admin = await adminSession();
+  original = (await admin('{ activeChannel { id defaultCurrencyCode availableCurrencyCodes } }')).activeChannel;
+  // Every variant's EUR raw price, read while the channel is still on EUR.
+  for (;;) {
+    const { productVariants } = await admin(`query($skip: Int!) { productVariants(options: { skip: $skip, take: 100, sort: { id: ASC } }) {
+      totalItems items { id sku price } } }`, { skip: variants.length });
+    variants.push(...productVariants.items);
+    if (variants.length >= productVariants.totalItems) break;
+  }
+  await setCurrency('JPY');
+  yenPrices = true;
+  // JPY raw = EUR raw × 100 (the mug's 800 cents become raw 80000, ¥800), except Filter Coffee at raw 130000: ¥1,300 net,
+  // and 7 % of 1,300 is 91, so ¥1,391 gross, a whole yen (EUR's 1299 × 100 would gross up to ¥1,389.93).
+  await admin('mutation($input: [UpdateProductVariantInput!]!) { updateProductVariants(input: $input) { id } }', {
+    input: variants.map(({ id, sku, price }) => ({ id, prices: [{ currencyCode: 'JPY', price: sku === 'FIL-500' ? 130000 : price * 100 }] })),
+  });
+  // A cash method rounding to ¥5: roundingIncrement is in raw store units, 500 = ¥5 (as sign-in.spec.ts withRoundingCash).
+  // Beside it, plain cash with no rounding.
+  for (const [name, rounding] of [[ROUNDING_CASH, [{ name: 'roundingIncrement', value: '500' }, { name: 'roundingMode', value: 'nearest' }]], [EXACT_CASH, []]] as const) {
+    methodIds.push((await admin('mutation ($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }', { input: {
+      code: `e2e-cash-yen-${methodIds.length}-${Date.now()}`, enabled: true, translations: [{ languageCode: 'en', name, description: '' }],
+      handler: { code: 'tally-pos', arguments: [{ name: 'tender', value: 'cash' }, ...rounding] },
+    } })).createPaymentMethod.id);
+  }
+});
+
+test.afterAll(async () => {
+  try {
+    await till?.context.close();
+    for (const id of methodIds) {
+      const admin = await adminSession();
+      const { deletePaymentMethod } = await admin('mutation ($id: ID!) { deletePaymentMethod(id: $id, force: true) { result } }', { id });
+      expect(deletePaymentMethod.result).toBe('DELETED');
+    }
+    if (original) await restoreCurrency();
+  } finally {
+    await request.dispose();
+  }
+});
+
+async function signIn(page: Page) {
+  await page.goto('/');
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(USERNAME);
+  await page.getByTestId('sign-in-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-submit').click();
+}
+
+// Every command the till sends, as on the wire, and the store's answer to it (sign-in.spec.ts's register day).
+function captureCommands(page: Page) {
+  const commands: SentCommand[] = [];
+  const results = new Map<string, CommandResult & Record<string, unknown>>();
+  page.on('request', (sent) => {
+    if (sent.method() === 'POST' && sent.url().endsWith('/tally/v1/commands')) commands.push(...sent.postDataJSON().commands);
+  });
+  page.on('response', async (response) => {
+    if (response.request().method() !== 'POST' || !response.url().endsWith('/tally/v1/commands')) return;
+    for (const result of ((await response.json().catch(() => ({}))).results ?? []) as CommandResult[]) results.set(result.id, result);
+  });
+  return { commands, results };
+}
+
+// u1 to u5 run on one till and one register session, so the page outlives each test.
+let till: { context: BrowserContext; page: Page; commands: SentCommand[]; results: Map<string, CommandResult & Record<string, unknown>> };
+let u1OrderId: string;
+let u2OrderId: string;
+
+async function openTillOrder(page: Page, total: string) {
+  await page.getByTestId('orders-open').click();
+  await chooseTillOrders(page);
+  const panel = page.getByTestId('orders-panel');
+  const row = panel.getByTestId(/^order-row-/).filter({ hasText: total });
+  await expect(row).toHaveText(/· Synced$/, { timeout: 30_000 });
+  const id = (await row.getAttribute('data-testid'))!.slice('order-row-'.length);
+  await panel.getByTestId(`order-open-${id}`).click();
+  await expect(page.getByTestId('order-sheet')).toContainText(total);
+}
+
+async function refund(page: Page, quantities: Record<string, string>, total: string) {
+  const sheet = page.getByTestId('refund-sheet');
+  await sheet.getByTestId('refund-start').click();
+  for (const [lineId, quantity] of Object.entries(quantities)) await sheet.getByTestId(`refund-qty-${lineId}`).fill(quantity);
+  await sheet.getByTestId('refund-reason').fill('Damaged');
+  await expect(sheet.getByTestId('refund-total')).toHaveText(`Refund ${total}`);
+  await sheet.getByTestId('refund-submit').click();
+  await expect(sheet.getByTestId('refund-message')).toHaveText(`Refunded ${total} to the original payment.`);
+  const sent = till.commands.filter(({ type }) => type === 'order.refund').at(-1)!;
+  await expect.poll(() => till.results.get(sent.id)?.status).toBe('applied');
+}
+
+test('u1 sale: a JPY-p2 till signs in, opens with ¥10,000, sells ¥2,343 for ¥2,345 cash and the store keeps it raw', async ({ browser }) => {
+  test.setTimeout(3 * 60_000);
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  till = { context, page, ...captureCommands(page) };
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  await expect(page.getByTestId('sign-in-error')).toHaveCount(0);
+  await expect(page.getByTestId('sale-settings-store-money')).toHaveCount(0);
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!).moneyPrecision).toBe(2);
+
+  await openRegister(page, '10000');
+  const open = till.commands.find(({ type }) => type === 'register.session.open')!;
+  // ¥10,000 is raw 10000 × 100 = 1000000 on the register wire.
+  expect(open.payload.countedFloatMinor).toBe(1000000);
+  await expect.poll(() => till.results.get(open.id)?.status).toBe('applied');
+
+  // Mug ¥800 + 19 % (152) = ¥952; Filter Coffee ¥1,300 + 7 % (91) = ¥1,391; together ¥2,343.
+  const cart = page.getByTestId('cart');
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await page.getByTestId('product-tile-Filter Coffee').click();
+  await expect(cart.getByTestId('cart-total')).toHaveText('¥2,343');
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  await tender.getByTestId(/^tender-method-/).filter({ hasText: ROUNDING_CASH }).click();
+  // Nearest ¥5: 2,343 → 2,345, a ¥2 cash rounding.
+  await expect(tender.getByTestId('tender-entry-amount')).toHaveText('¥2,345');
+  await typeAmount(page, '2345');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt.getByTestId('receipt-total')).toHaveText('¥2,345');
+  expect(await receipt.innerText()).not.toMatch(/¥[\d,]*\.\d/);
+
+  await expect.poll(() => till.commands.filter(({ type }) => type === 'order.create').length).toBe(1);
+  u1OrderId = till.commands.find(({ type }) => type === 'order.create')!.payload.clientOrderId as string;
+  await expect.poll(async () => (await (await adminSession())(ORDER, { id: u1OrderId })).orders.items.length, { timeout: 30_000 }).toBe(1);
+  const order = await storeOrder(u1OrderId);
+  // ¥2,345 = raw 234500; the ¥2 rounding = raw 200.
+  expect(order.totalWithTax).toBe(234500);
+  expect(order.surcharges.filter(({ sku }) => sku === 'TALLY-ROUNDING')).toHaveLength(0);
+  expect(order.surcharges.filter(({ sku }) => sku === 'TALLY-CASH-ROUNDING').reduce((sum, row) => sum + row.priceWithTax, 0)).toBe(200);
+  expect(order.payments.reduce((sum, { amount }) => sum + amount, 0)).toBe(234500);
+  await receipt.getByTestId('new-sale').click();
+});
+
+test('u2 linked-discount partial refund: two mugs less ¥200 net, ¥1,666 cash, one mug refunded at ¥833', async () => {
+  test.setTimeout(3 * 60_000);
+  const { page } = till;
+  const cart = page.getByTestId('cart');
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  // TallyUI's DiscountForm on the mug line, as sign-in.spec.ts's BUG 3 test: Amount, ¥200 net (before tax), Apply.
+  await lineAction(page, 'TALLY-MUG', 'discount');
+  const group = cart.getByRole('group', { name: 'Discount on Tally Fixture Mug' });
+  await group.getByRole('button', { name: 'Amount' }).click();
+  await group.getByLabel('Discount value').fill('200');
+  await group.getByRole('button', { name: 'Apply' }).click();
+  await expect(group).toHaveCount(0);
+  // 2 × ¥800 = ¥1,600, less ¥200 = ¥1,400 net, 19 % tax ¥266 (exact): ¥1,666.
+  await expect(cart.getByTestId('cart-total')).toHaveText('¥1,666');
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  await tender.getByTestId(/^tender-method-/).filter({ hasText: EXACT_CASH }).click();
+  await expectBalanceAsEntry(page, '¥1,666');
+  await typeAmount(page, '1666');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt').getByTestId('receipt-total')).toHaveText('¥1,666');
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+  await expect.poll(() => till.commands.filter(({ type }) => type === 'order.create').length).toBe(2);
+  u2OrderId = till.commands.filter(({ type }) => type === 'order.create')[1].payload.clientOrderId as string;
+
+  await openTillOrder(page, '¥1,666');
+  const { lines } = await storeOrder(u2OrderId);
+  // The store's line for a refund: proratedLinePriceWithTax 2 × 95200 = 190400, less the TALLY-DISCOUNT net −20000 grossed
+  // up by 19 %, −23800: 166600. One mug of two, sign-in.spec.ts's share rule round(1 × 166600 / 2) = 83300, ¥833
+  // = (¥800 − ¥100) × 1.19.
+  await refund(page, { [lines[0].id]: '1' }, '¥833');
+  const order = await storeOrder(u2OrderId);
+  expect(order.totalWithTax).toBe(166600);
+  expect(order.payments.flatMap(({ refunds }) => refunds)).toEqual([{ total: 83300, state: 'Settled' }]);
+  await page.getByTestId('orders-open').click();
+});
+
+test('u3 everything-left refund with rounding: the u1 mug at ¥952, then the coffee with the ¥2 rounding at ¥1,393', async () => {
+  test.setTimeout(3 * 60_000);
+  const { page } = till;
+  await openTillOrder(page, '¥2,345');
+  const { lines } = await storeOrder(u1OrderId);
+  const mug = lines.find(({ productVariant }) => productVariant.sku === 'TALLY-MUG')!.id;
+  const coffee = lines.find(({ productVariant }) => productVariant.sku === 'FIL-500')!.id;
+  await refund(page, { [mug]: '1' }, '¥952');
+  // The emptying refund carries the sale's ¥2 cash rounding back (sign-in.spec.ts order.refund v2): ¥1,391 + ¥2 = ¥1,393.
+  await refund(page, { [coffee]: '1' }, '¥1,393');
+  const order = await storeOrder(u1OrderId);
+  // 95200 + 139300 = 234500, the whole sale.
+  expect(order.payments.flatMap(({ refunds }) => refunds)).toEqual([{ total: 95200, state: 'Settled' }, { total: 139300, state: 'Settled' }]);
+  expect(order.payments.flatMap(({ refunds }) => refunds).reduce((sum, { total }) => sum + total, 0)).toBe(234500);
+  await page.getByTestId('orders-open').click();
+});
+
+test('u4 close with count: the register closes on ¥10,833 counted, raw on the wire, and the Z report reads the same', async () => {
+  test.setTimeout(3 * 60_000);
+  const { page } = till;
+  // One register session for u1–u3, every leg cash and every refund back to its cash payment:
+  // ¥10,000 float + ¥2,345 (u1) + ¥1,666 (u2) − ¥833 (u2 refund) − ¥952 − ¥1,393 (u3 refunds, ¥2,345) = ¥10,833.
+  await page.getByTestId('register-open-panel').click();
+  const panel = page.getByTestId('register-panel');
+  await expect(panel.getByTestId('register-panel-expected')).toContainText('¥10,833');
+  await panel.getByTestId('register-panel-close').click();
+  const count = page.getByTestId('register-count');
+  await count.getByTestId('count-amount').fill('10833');
+  await count.getByTestId('count-close').click();
+  const sheet = page.getByTestId('closure-sheet');
+  await expectClosureCash(page, 'Expected', '¥10,833');
+  await expectClosureCash(page, 'Counted', '¥10,833');
+  await sheet.getByTestId('closure-print').click();
+  const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
+  expect(printed).toEqual(expect.arrayContaining(['Cash expected ¥10,833', 'Cash counted ¥10,833', 'Cash variance ¥0']));
+  await expect.poll(() => till.commands.some(({ type }) => type === 'register.closure.submit'), { timeout: 30_000 }).toBe(true);
+  const closure = till.commands.find(({ type }) => type === 'register.closure.submit')!;
+  // ¥10,833 = raw 1083300.
+  expect(closure.payload).toMatchObject({ counted: { cash: 1083300 }, tillExpected: { cash: 1083300 } });
+  await expect.poll(() => till.results.get(closure.id)?.status, { timeout: 30_000 }).toBe('applied');
+  await sheet.getByTestId('closure-done').click();
+  await expect(sheet).toHaveCount(0);
+});
+
+test('u5 reads in ISO: Orders › This till lists the u1 order at ¥2,345 and the u2 order at ¥1,666, with no raw figure', async () => {
+  const { page } = till;
+  await page.getByTestId('orders-open').click();
+  await chooseTillOrders(page);
+  const rows = page.getByTestId('orders-panel').getByTestId(/^order-row-/);
+  await expect(rows.filter({ hasText: '¥2,345' })).toHaveCount(1);
+  await expect(rows.filter({ hasText: '¥1,666' })).toHaveCount(1);
+  for (const text of await rows.allInnerTexts()) {
+    expect(text).not.toMatch(/234,?500|166,?600/);
+  }
+});
+
+test('u6 EUR control (k = 0): €100.00 float and a €9.52 mug go on the wire as ISO minor', async ({ browser }) => {
+  test.setTimeout(3 * 60_000);
+  await till?.context.close();
+  await restoreCurrency();
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    const { commands, results } = captureCommands(page);
+    await signIn(page);
+    await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+    await openRegister(page, '100.00');
+    const open = commands.find(({ type }) => type === 'register.session.open')!;
+    expect(open.payload.countedFloatMinor).toBe(10000);
+    await expect.poll(() => results.get(open.id)?.status).toBe('applied');
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await checkout(page);
+    const tender = page.getByTestId('tender-pane');
+    await tender.getByTestId(/^tender-method-/).filter({ hasText: EXACT_CASH }).click();
+    // €8.00 + 19 % = €9.52.
+    await expectBalanceAsEntry(page, '€9.52');
+    await typeAmount(page, '9.52');
+    await takePayment(page);
+    await tender.getByTestId('tender-complete').click();
+    await expect(page.getByTestId('receipt').getByTestId('receipt-total')).toHaveText('€9.52');
+    await expect.poll(() => commands.filter(({ type }) => type === 'order.create').length).toBe(1);
+    const clientOrderId = commands.find(({ type }) => type === 'order.create')!.payload.clientOrderId as string;
+    await expect.poll(async () => (await (await adminSession())(ORDER, { id: clientOrderId })).orders.items.length, { timeout: 30_000 }).toBe(1);
+    expect((await storeOrder(clientOrderId)).totalWithTax).toBe(952);
+  } finally {
+    await context.close();
+  }
+});
