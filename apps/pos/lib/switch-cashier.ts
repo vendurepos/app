@@ -1,6 +1,14 @@
 import { openCartCounts, type ParkedOrderSummary, type Order } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import { saveHandOverPrefill, type HandOverPrefill, type SavedCashier } from './saved-cashiers';
 import { defaultStore, type KeyValueStore } from './session';
+
+/** #1072: a Forget button's accessible name; the email is added whenever the shown name is not the email, so two cashiers with one name differ. */
+export function forgetCashierLabel(t: AppT, name: string, email: string): string {
+  return name.trim().toLowerCase() !== email.trim().toLowerCase()
+    ? t('vendurepos.till_frame.forget_cashier_email', { name, email })
+    : t('vendurepos.till_frame.forget_cashier', { name });
+}
 
 export interface HandToRow { email: string; name: string; openCarts: number }
 export function handToRows(saved: readonly SavedCashier[], currentEmail: string, parked: readonly Pick<ParkedOrderSummary, 'parkedBy'>[]): HandToRow[] {

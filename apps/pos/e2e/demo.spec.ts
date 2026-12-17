@@ -4274,7 +4274,7 @@ test('Forget removes a saved cashier from Hand the till to, and it stays gone', 
   await expect(page.getByTestId('hand-to-0')).toContainText('Ann Lee');
   await expect(page.getByTestId('hand-to-1')).toContainText('Bo Park');
   const forget = page.getByTestId('hand-to-0-forget');
-  await expect(forget).toHaveAccessibleName('Forget Ann Lee on this device');
+  await expect(forget).toHaveAccessibleName('Forget Ann Lee (ann@demo.vendurepos.com) on this device');
   await forget.click();
   await expect(page.getByTestId('hand-to-0')).toContainText('Bo Park');
   await expect(page.getByTestId('hand-to-1')).toHaveCount(0);
@@ -4283,6 +4283,53 @@ test('Forget removes a saved cashier from Hand the till to, and it stays gone', 
   await page.getByTestId('register-bar-cashier').click();
   await expect(page.getByTestId('hand-to-0')).toContainText('Bo Park');
   await expect(page.getByTestId('hand-to-1')).toHaveCount(0);
+  const emails = await page.evaluate(key => JSON.parse(localStorage.getItem('vendurepos.cashiers')!)[key].map((row: { email: string }) => row.email), place);
+  expect(emails).not.toContain(ann);
+  expect(emails).toContain(bo);
+});
+
+test("Settings › Register lists this store's saved cashiers and Forget removes one with the register closed (#1072)", async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await expect(page.getByTestId('open-register-card')).toBeVisible();
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('cashier-sheet')).toBeVisible();
+  await expect(page.getByTestId('hand-to')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  const ann = 'ann@demo.vendurepos.com', bo = 'bo@demo.vendurepos.com';
+  const { place, demoEmails } = await page.evaluate(({ ann, bo }) => {
+    const places = JSON.parse(localStorage.getItem('vendurepos.cashiers')!);
+    const [key] = Object.keys(places);
+    const demoEmails: string[] = places[key].map((row: { email: string }) => row.email);
+    const now = Date.now();
+    places[key].push({ email: ann, name: 'Ann Lee', lastSignedInAt: new Date(now).toISOString() },
+      { email: bo, name: 'Bo Park', lastSignedInAt: new Date(now - 3_600_000).toISOString() });
+    localStorage.setItem('vendurepos.cashiers', JSON.stringify(places));
+    return { place: key, demoEmails };
+  }, { ann, bo });
+
+  await openSettings(page, 'register');
+  const list = page.getByTestId('saved-cashiers');
+  const annRow = list.getByTestId('saved-cashier-0');
+  const rows = list.getByTestId(/^saved-cashier-\d+$/);
+  const boRow = rows.filter({ hasText: 'Bo Park' });
+  await expect(annRow).toContainText('Ann Lee');
+  await expect(annRow).toContainText(ann);
+  await expect(boRow).toBeVisible();
+  for (const email of demoEmails) await expect(rows.filter({ hasText: email })).toBeVisible();
+  await list.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath('12-settings-saved-cashiers-vendurepos.png') });
+  const forget = annRow.getByTestId('saved-cashier-0-forget');
+  await expect(forget).toHaveAccessibleName('Forget Ann Lee (ann@demo.vendurepos.com) on this device');
+  await forget.click();
+  await expect(rows.filter({ hasText: 'Ann Lee' })).toHaveCount(0);
+  await expect(boRow).toBeVisible();
+  await page.reload();
+  await openSettings(page, 'register');
+  await expect(boRow).toBeVisible();
+  await expect(rows.filter({ hasText: 'Ann Lee' })).toHaveCount(0);
   const emails = await page.evaluate(key => JSON.parse(localStorage.getItem('vendurepos.cashiers')!)[key].map((row: { email: string }) => row.email), place);
   expect(emails).not.toContain(ann);
   expect(emails).toContain(bo);

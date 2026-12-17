@@ -11,7 +11,7 @@ import { BellIcon, CashIcon, CustomersIcon, HealthIcon, OrdersIcon, PosIcon, Pro
 import type { TillNavEntry, TillNavId } from './till-nav';
 import { useDateLocale } from './language-setting';
 import { openSince } from './open-since';
-import type { HandToRow } from './switch-cashier';
+import { forgetCashierLabel, type HandToRow } from './switch-cashier';
 import { useFreshList } from './use-fresh-list';
 import { cashierSalesToday } from './till-reports';
 import { useAppT } from './use-app-t';
@@ -74,7 +74,7 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
                   {row.openCarts > 0 ? <Text testID={`hand-to-${index}-open-carts`} className="text-xs text-muted-foreground">{t('vendurepos.till_frame.open_carts', { count: row.openCarts })}</Text> : null}
                 </VStack>
               </Button>
-              <Button testID={`hand-to-${index}-forget`} variant="ghost" size="sm" accessibilityLabel={t('vendurepos.till_frame.forget_cashier', { name: row.name })} onPress={() => handTo.onForget(row)}>
+              <Button testID={`hand-to-${index}-forget`} variant="ghost" size="sm" accessibilityLabel={forgetCashierLabel(t, row.name, row.email)} onPress={() => handTo.onForget(row)}>
                 <Text className="text-sm text-muted-foreground">{t('vendurepos.till_frame.forget')}</Text>
               </Button>
             </HStack>)}

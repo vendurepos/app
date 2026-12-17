@@ -1,7 +1,8 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { englishT } from './__fixtures__/app-t-en';
 import { loadHandOverPrefill } from './saved-cashiers';
 import type { KeyValueStore } from './session';
-import { handToRows, parkedByAnother, parkForSwitch, saleToPark, switchCashier } from './switch-cashier';
+import { forgetCashierLabel, handToRows, parkedByAnother, parkForSwitch, saleToPark, switchCashier } from './switch-cashier';
 
 const memory = new Map<string, string>();
 const store: KeyValueStore = {
@@ -11,6 +12,21 @@ const store: KeyValueStore = {
 };
 const prefill = { url: 'https://shop.example', channelToken: 'shop', email: 'bob@x' };
 beforeEach(() => memory.clear());
+
+describe('forgetCashierLabel (#1072)', () => {
+  it.each([
+    ['Ann Lee', 'ann@x.test', 'Forget Ann Lee (ann@x.test) on this device'],
+    ['ann@x.test', 'ann@x.test', 'Forget ann@x.test on this device'],
+    ['ANN@x.test ', 'ann@x.test', 'Forget ANN@x.test  on this device'],
+  ])('labels the row for %s / %s', (name, email, expected) => {
+    expect(forgetCashierLabel(englishT, name, email)).toBe(expected);
+  });
+
+  it('distinguishes two cashiers named Sam', () => {
+    expect(forgetCashierLabel(englishT, 'Sam', 'a@x.test')).toBe('Forget Sam (a@x.test) on this device');
+    expect(forgetCashierLabel(englishT, 'Sam', 'b@x.test')).toBe('Forget Sam (b@x.test) on this device');
+  });
+});
 
 it('keeps saved order, omits the current cashier and counts only matching stamped carts', () => {
   const lastSignedInAt = new Date(0).toISOString();
