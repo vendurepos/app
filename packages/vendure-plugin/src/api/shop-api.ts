@@ -1,6 +1,6 @@
 import { Parent, ResolveField, Resolver } from '@nestjs/graphql';
-import { Ctx, Payment, Refund, RequestContext, TransactionalConnection } from '@vendure/core';
-import { OrderHistoryEntry } from '@vendure/core/dist/entity/history-entry/order-history-entry.entity';
+import { Ctx, ID, Payment, Refund, RequestContext, TransactionalConnection } from '@vendure/core';
+import type { Type } from '@vendure/core';
 import { SHOP_REFUND_REASON, SHOP_CANCEL_REASON } from '../service/constants';
 
 export { SHOP_REFUND_REASON, SHOP_CANCEL_REASON } from '../service/constants';
@@ -53,14 +53,20 @@ export class TallyShopRefundResolver {
   }
 }
 
+// #1077: @vendure/core exports no history entity from its root (checked on 3.7.3), so the repository is found by its TypeORM entity name.
+// The class is resolved from TypeORM metadata so Vendure's entity access control still wraps the repository.
+const ORDER_HISTORY_ENTRY = 'OrderHistoryEntry';
+type OrderHistoryRow = { id: ID; type: string; data: Record<string, any>; order?: { customFields?: unknown } };
+
 @Resolver('HistoryEntry')
 export class TallyShopHistoryEntryResolver {
   constructor(private readonly connection: TransactionalConnection) {}
 
   @ResolveField()
-  async data(@Ctx() ctx: RequestContext, @Parent() entry: OrderHistoryEntry) {
+  async data(@Ctx() ctx: RequestContext, @Parent() entry: OrderHistoryRow) {
     if (shopHistoryData(entry.type, entry.data, { posOrder: true, tillRefund: false }) === entry.data) return entry.data;
-    const history = await this.connection.getRepository(ctx, OrderHistoryEntry).findOne({ where: { id: entry.id }, relations: ['order'] });
+    const historyEntity = this.connection.rawConnection.getMetadata(ORDER_HISTORY_ENTRY).target as Type<OrderHistoryRow>;
+    const history = await this.connection.getRepository(ctx, historyEntity).findOne({ where: { id: entry.id }, relations: ['order'] });
     if (!history) return shopHistoryData(entry.type, entry.data, { posOrder: true, tillRefund: false });
     const posOrder = isPosOrder(history.order?.customFields as Parameters<typeof isPosOrder>[0]);
     let tillRefund = false;
