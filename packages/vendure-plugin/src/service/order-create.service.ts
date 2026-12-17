@@ -1319,7 +1319,11 @@ export class OrderCreateService {
   private async probeAddressTaxLines(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, order: Order) {
     const { taxZoneStrategy, taxLineCalculationStrategy } = this.config.taxOptions;
     const zone = await taxZoneStrategy.determineTaxZone(ctx, await this.zoneService.getAllWithMembers(ctx), ctx.channel, order);
-    const emptied: Order = Object.assign(Object.create(order), { shippingAddress: {}, billingAddress: {} });
+    const emptied: Order = Object.defineProperties(Object.create(Object.getPrototypeOf(order)), {
+      ...Object.getOwnPropertyDescriptors(order),
+      shippingAddress: { value: {}, enumerable: true, writable: true, configurable: true },
+      billingAddress: { value: {}, enumerable: true, writable: true, configurable: true },
+    });
     for (const line of order.lines) {
       const applicableTaxRate = await this.taxRateService.getApplicableTaxRate(ctx, zone!, line.taxCategoryId);
       const args = { ctx, order, orderLine: line, applicableTaxRate };

@@ -1,4 +1,4 @@
-import { AddressBasedTaxZoneStrategy, DefaultSearchPlugin, Order, TransactionalConnection } from '@vendure/core';
+import { AddressBasedTaxZoneStrategy, DefaultSearchPlugin, DefaultTaxLineCalculationStrategy, Order, TransactionalConnection } from '@vendure/core';
 import type { CalculateTaxLinesArgs, TaxLineCalculationStrategy } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -261,7 +261,12 @@ describe('order.create v11, AddressBasedTaxZoneStrategy', () => {
 describe('order.create v11, a TaxLineCalculationStrategy that reads the postcode (#495)', () => {
   class PostcodeTaxLineStrategy implements TaxLineCalculationStrategy {
     throwWithoutPostcode = false;
+    spreadOrder = false;
     calculate({ order, applicableTaxRate }: CalculateTaxLinesArgs) {
+      if (this.spreadOrder) {
+        const copy = { ...order };
+        if (!Array.isArray(copy.lines) || copy.code !== order.code) throw new Error('order copy lost its fields');
+      }
       const postcode = order.shippingAddress?.postalCode ?? order.billingAddress?.postalCode;
       if (this.throwWithoutPostcode && !postcode) throw new Error('postcode required');
       return [{ description: applicableTaxRate.name, taxRate: postcode === '2100' ? 10 : applicableTaxRate.value }];
@@ -291,7 +296,9 @@ describe('order.create v11, a TaxLineCalculationStrategy that reads the postcode
     const command = sale(11, { email: 'p@example.com', shipping: DK2100 }, lines);
     const before = await counts(command.id);
     for (const attempt of [1, 2]) {
-      expect(await send(command, attempt)).toMatchObject(refusal);
+      const result = await send(command, attempt);
+      expect(result).toMatchObject(refusal);
+      if (attempt === 1) expect(result.error!.message).toContain(command.payload.lines[0].clientLineId);
       expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
     }
     const result = await send(sale(11, { email: 'p@example.com' }, lines));
@@ -316,5 +323,41 @@ describe('order.create v11, a TaxLineCalculationStrategy that reads the postcode
     } finally {
       strategy.throwWithoutPostcode = false;
     }
+  });
+
+  it('(s) a strategy that copies the order and ignores the address still sells an addressed sale', async () => {
+    strategy.spreadOrder = true;
+    try {
+      const result = await send(sale(11, { email: 's@example.com', shipping: DK }));
+      expect(result.status, JSON.stringify(result)).toBe('applied');
+      expect((await readOrder(result.serverRefs!.orderId)).totalWithTax).toBe(1000);
+    } finally {
+      strategy.spreadOrder = false;
+    }
+  });
+});
+
+describe('order.create v11, a subclass of the default TaxLineCalculationStrategy that reads the postcode (#495)', () => {
+  class PostcodeDefaultSubclass extends DefaultTaxLineCalculationStrategy {
+    calculate(args: CalculateTaxLinesArgs) {
+      if (args.order.shippingAddress?.postalCode === '2100' || args.order.billingAddress?.postalCode === '2100') {
+        return [{ description: args.applicableTaxRate.name, taxRate: 10 }];
+      }
+      return super.calculate(args);
+    }
+  }
+  const environment = createPluginTestEnvironment({ taxOptions: { taxLineCalculationStrategy: new PostcodeDefaultSubclass() } },
+    [TallyPosPlugin, DefaultSearchPlugin.init({})]);
+  beforeAll(() => environment.init());
+  afterAll(() => environment.server.destroy());
+  const { sale, send, counts } = setup(environment);
+  const refusal = { status: 'rejected', error: { code: 'tax_zone_mismatch',
+    data: { tillZone: 'Denmark', addressZone: 'Denmark', cause: 'tax_lines' } } };
+
+  it('(t) a subclass of the default strategy is probed: a changed rate refuses the sale, unstored', async () => {
+    const command = sale(11, { email: 't@example.com', shipping: { ...DK, postcode: '2100' } });
+    const before = await counts(command.id);
+    expect(await send(command)).toMatchObject(refusal);
+    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
   });
 });
