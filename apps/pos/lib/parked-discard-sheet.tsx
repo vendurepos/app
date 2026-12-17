@@ -30,6 +30,7 @@ export function ParkedDiscardSheet({ session, drafts, target, cashierRef, discar
   const [approved, setApproved] = useState<ParkedDiscard | null>(null);
   // Another till's or session's stored discard: stamped, but the sheet stays open so the cashier can read who did it.
   const [done, setDone] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const [busy, setBusy] = useState(false);
   const activeRequest = useRef<symbol | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -44,6 +45,7 @@ export function ParkedDiscardSheet({ session, drafts, target, cashierRef, discar
     setRecorded('');
     setApproved(null);
     setDone(false);
+    setConfirmClose(false);
     setBusy(false);
   }, []);
   useLayoutEffect(() => {
@@ -54,6 +56,10 @@ export function ParkedDiscardSheet({ session, drafts, target, cashierRef, discar
     reset();
     if (done) onDiscarded();
     else onClose();
+  };
+  const requestClose = () => {
+    if (approved && !done) setConfirmClose(true);
+    else close();
   };
   // Stamps with the 200's values only; never sends a request.
   const finish = async (current: DiscardTarget, discard: ParkedDiscard, pending: symbol) => {
@@ -70,6 +76,7 @@ export function ParkedDiscardSheet({ session, drafts, target, cashierRef, discar
       if (instance === 'discarded') return discarded();
       if (instance !== 'same') {
         setApproved(null);
+        setConfirmClose(false);
         return setNotice(instance === 'gone' ? t('vendurepos.parked_discard.gone') : t('vendurepos.parked_discard.changed'));
       }
       await discardWithApproval(current.triple.draftId, { sessionId: discard.sessionId, approvedBy: discard.approvedBy, approvedByName: discard.approvedByName });
@@ -122,7 +129,7 @@ export function ParkedDiscardSheet({ session, drafts, target, cashierRef, discar
       if (pending === activeRequest.current) setBusy(false);
     }
   };
-  return <Dialog open={target !== null} onOpenChange={(next) => { if (!next) close(); }}>
+  return <Dialog open={target !== null} onOpenChange={(next) => { if (!next) requestClose(); }}>
     <DialogContent>
       <DialogTitle>{t('vendurepos.parked_discard.title')}</DialogTitle>
       <Text>{t('vendurepos.parked_discard.manager_intro')}</Text>
@@ -134,11 +141,17 @@ export function ParkedDiscardSheet({ session, drafts, target, cashierRef, discar
         accessibilityLabel={t('vendurepos.approval_sheet.password')} accessibilityLabelledBy="discard-password-label" /></Input>
       {recorded ? <Text testID="discard-recorded-by">{recorded}</Text> : null}
       {notice ? <Text testID="discard-notice">{notice}</Text> : null}
-      {error ? <Text testID="discard-error" role="alert" className="text-destructive">{error}</Text> : null}
-      {done ? null : approved
-        ? <Button testID="discard-finish" disabled={busy} onPress={() => void finishAgain()}><Text>{t('vendurepos.parked_discard.finish')}</Text></Button>
-        : <Button testID="discard-confirm" disabled={busy || !username.trim() || !password} onPress={() => void confirm()}><Text>{t('vendurepos.parked_discard.confirm')}</Text></Button>}
-      <Button testID="discard-close" onPress={close}><Text>{t('vendurepos.parked_discard.close')}</Text></Button>
+      {error && !confirmClose ? <Text testID="discard-error" role="alert" className="text-destructive">{error}</Text> : null}
+      {confirmClose && !done ? <>
+        <Text testID="discard-close-warning">{t('vendurepos.parked_discard.close_owed')}</Text>
+        <Button testID="discard-close-keep" onPress={() => setConfirmClose(false)}><Text>{t('vendurepos.parked_discard.close_keep')}</Text></Button>
+        <Button testID="discard-close-anyway" onPress={close}><Text>{t('vendurepos.parked_discard.close_anyway')}</Text></Button>
+      </> : <>
+        {done ? null : approved
+          ? <Button testID="discard-finish" disabled={busy} onPress={() => void finishAgain()}><Text>{t('vendurepos.parked_discard.finish')}</Text></Button>
+          : <Button testID="discard-confirm" disabled={busy || !username.trim() || !password} onPress={() => void confirm()}><Text>{t('vendurepos.parked_discard.confirm')}</Text></Button>}
+        <Button testID="discard-close" onPress={requestClose}><Text>{t('vendurepos.parked_discard.close')}</Text></Button>
+      </>}
     </DialogContent>
   </Dialog>;
 }
