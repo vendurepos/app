@@ -1,0 +1,80 @@
+// @vitest-environment happy-dom
+import type { useSale } from '@tallyui/pos';
+import { act, createElement, type ReactNode } from 'react';
+// @ts-expect-error The app has react-dom but not @types/react-dom.
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { SaleRestoreNotices } from './sale-restore-notices';
+
+vi.mock('@tallyui/components', () => ({
+  Notice: ({ testID, title, children, actions }: {
+    testID: string; title: string; children: ReactNode; actions?: { testID: string; label: string; onPress(): void }[];
+  }) => createElement('div', { 'data-testid': testID }, title, children, actions?.map((action) =>
+    createElement('button', { key: action.testID, 'data-testid': action.testID, onClick: action.onPress }, action.label))),
+  Text: ({ testID, children }: { testID?: string; children: ReactNode }) => createElement('span', { 'data-testid': testID }, children),
+  useT: () => (key: string, params?: { amount: string }) => params ? `${key} ${params.amount}` : key,
+}));
+vi.mock('@tallyui/pos', () => ({
+  useCurrencyFormatter: () => ({ amount }: { amount: number }) => `€${(amount / 100).toFixed(2)}`,
+}));
+
+let container: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+const dismissRestored = vi.fn();
+function render({ restored = false, unknown = [], recheck = [] }: { restored?: boolean; unknown?: string[]; recheck?: string[] } = {}) {
+  const sale = {
+    restored: restored ? { at: '2026-12-17T10:00:00Z' } : null, dismissRestored, restartLegs: { unknown, recheck },
+    order: { currency: 'EUR', payments: [{ id: 'p1', amountMinor: 500 }, { id: 'p2', amountMinor: 300 }] },
+  } as unknown as ReturnType<typeof useSale>;
+  act(() => root.render(createElement(SaleRestoreNotices, { sale })));
+}
+const element = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  dismissRestored.mockClear();
+  container = document.createElement('div');
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+it('renders nothing without a restore or restart legs', () => {
+  render();
+  expect(container.childNodes.length).toBe(0);
+});
+
+it('shows the restored notice and dismisses it on press', () => {
+  render({ restored: true });
+  expect(element('cart-restored')?.textContent).toContain('pos_cart.restored_body');
+  act(() => element('cart-restored-dismiss')!.click());
+  expect(dismissRestored).toHaveBeenCalledTimes(1);
+});
+
+it('shows only the listed unknown payment and its amount', () => {
+  render({ unknown: ['p1'] });
+  expect(element('cart-restart-unknown-p1')?.textContent).toBe('pos_cart.restart_unknown_line €5.00');
+  expect(element('cart-restart-unknown-p2')).toBeNull();
+  expect(container.querySelector('[data-testid^="cart-restart-recheck-"]')).toBeNull();
+});
+
+it('shows only the listed recheck payment and its amount', () => {
+  render({ recheck: ['p2'] });
+  expect(element('cart-restart-recheck-p2')?.textContent).toBe('pos_cart.restart_recheck_line €3.00');
+  expect(element('cart-restart-recheck-p1')).toBeNull();
+  expect(container.querySelector('[data-testid^="cart-restart-unknown-"]')).toBeNull();
+});
+
+it('lists unknown legs before recheck legs regardless of payment order', () => {
+  render({ unknown: ['p2'], recheck: ['p1'] });
+  const lines = element('cart-restart-legs')!.querySelectorAll('[data-testid]');
+  expect(Array.from(lines, (line) => line.getAttribute('data-testid'))).toEqual(['cart-restart-unknown-p2', 'cart-restart-recheck-p1']);
+});
+
+it('shows the restart warning without the restored notice when restored is false', () => {
+  render({ restored: false, recheck: ['p2'] });
+  expect(element('cart-restart-legs')?.textContent).toContain('pos_cart.restart_title');
+  expect(element('cart-restored')).toBeNull();
+});

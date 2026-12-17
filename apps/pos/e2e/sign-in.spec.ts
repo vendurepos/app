@@ -663,6 +663,39 @@ test('Print receipt prints the receipt alone through the browser', async ({ page
   await expect(page.getByTestId('nav-rail')).toBeVisible();
 });
 
+test('an in-tender sale with a cash leg taken comes back after a reload, with the cash, and completes (#1016)', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(USERNAME);
+  await page.getByTestId('sign-in-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-submit').click();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  const cashLeg = tender.getByTestId('tender-ledger').getByTestId(/^tender-leg-/).filter({ hasText: 'Cash' });
+  await typeAmount(page, '5.00');
+  await takePayment(page);
+  await expect(cashLeg).toContainText('€5.00');
+  // The live-draft write is async; let it finish before reloading the till.
+  await page.waitForTimeout(1500);
+  await page.reload();
+
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('cart-restored')).toBeVisible();
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await cart.getByTestId('cart-restored-dismiss').click();
+  await expect(cart.getByTestId('cart-restored')).toHaveCount(0);
+  if (!await tender.isVisible()) await checkout(page);
+  await expect(cashLeg).toContainText('€5.00');
+  await expectBalanceAsEntry(page, '€4.52');
+  await typeAmount(page, '4.52');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt-total')).toHaveText('€9.52');
+});
+
 type SentCommand = { id: string; type: string; payload: Record<string, unknown> };
 type CommandResult = { id: string; status: string; register?: { closure?: { number: number; expected?: Record<string, number>; variance?: Record<string, number> } } };
 

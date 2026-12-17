@@ -129,7 +129,7 @@ async function reopenedHold(page: Page) {
   await panel.getByTestId(`store-health-attention-reopen-${orderId}`).click();
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
-  // A live sale is not kept across a reload, only a parked one, so park it first.
+  // Park it first: this row resumes a parked sale on a fresh driver (a live one would come back by itself since TallyUI 6.42.0).
   await page.getByTestId('parked-open').click();
   await page.getByTestId('parked-sales-park').click();
   await expect(page.getByTestId(`parked-resume-${orderId}`)).toBeVisible();

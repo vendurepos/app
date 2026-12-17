@@ -12,6 +12,7 @@ import { cartTotals } from './cart-totals';
 import { OrderDetailsSheet } from './order-details-sheet';
 import { goneLineText } from './reopen-refused';
 import { useSaleBillPrint } from './sale-receipt';
+import { SaleRestoreNotices } from './sale-restore-notices';
 import { useAppT } from './use-app-t';
 import { MIN_ORDER_CREATE_CHARGES, MIN_ORDER_CREATE_NOTE } from './use-sale-settings';
 import { loadQuickDiscounts } from './quick-discounts-setting';
@@ -224,6 +225,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
       )}
       footer={
         <VStack space="none" className="gap-1.5 py-1">
+          <SaleRestoreNotices sale={sale} />
           {discard && ('refusal' in discard
             ? <Text testID="cart-discard-pay-back-refused" className="px-3 text-sm text-destructive">{saleErrorText(tc, discard.refusal)}</Text>
             // This app has its own cart; the discard-and-pay-back button belongs to TallyUI's TenderPane.
