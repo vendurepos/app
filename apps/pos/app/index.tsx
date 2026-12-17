@@ -10,7 +10,7 @@ import {
 } from '@tallyui/components';
 import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
-  capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedFor, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
+  capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
   useOrderOutbox, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type TillDisplayService, type UseOrderOutboxResult,
 } from '@tallyui/pos';
@@ -49,6 +49,8 @@ import { cashierHolds, CashierPermissionsContext } from '../lib/cashier-permissi
 import { clearDeviceCashier, deviceCashierPlace, loadDeviceCashier, saveDeviceCashier } from '../lib/device-cashier';
 import { forgetCashier, recordCheckedCashier, savedCashiers } from '../lib/saved-cashiers';
 import { handToRows, parkedByAnother, parkForSwitch, switchCashier, type HandToRow } from '../lib/switch-cashier';
+import { parkedLists } from '../lib/parked-takeover';
+import { OtherParkedSheet } from '../lib/other-parked-sheet';
 import { useCashierCheckAdvertised } from '../lib/use-cashier-check';
 import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef } from '../lib/live-sale';
 import { subscribeLogEntries, unreadErrorCount } from '../lib/log-buffer';
@@ -679,7 +681,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           {saleSettings.status === 'ready' ? (
             <CurrencyProvider currencyCode={saleSettings.settings.currency}>
               <TaxProvider {...taxProviderProps(saleSettings.settings)}>
-                <Sale units={storeUnits} session={session} identity={identity} parkedByCashier={passwordTill || deviceSwitching || chosenCashier !== null || (session.kind === 'api-key' && cashierCheck === null)} capabilities={saleSettings.capabilities} catalogue={catalogue}
+                <Sale units={storeUnits} session={session} identity={identity} canTakeOver={passwordTill || chosenCashier !== null} parkedByCashier={passwordTill || deviceSwitching || chosenCashier !== null || (session.kind === 'api-key' && cashierCheck === null)} capabilities={saleSettings.capabilities} catalogue={catalogue}
                   tenderMethods={tenderMethods}
                   collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
@@ -773,13 +775,13 @@ function outboxNotice({ authRequired, refused }: OutboxState, t: AppT): string |
 }
 
 function Sale({
-  countRegisterName, identity, parkedByCashier,
+  countRegisterName, identity, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
   onSettingsCard, onCardReaderSettings, tenderMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
 }: {
   session: Session; units: VendureMoneyUnits | null; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
-  identity: string; parkedByCashier: boolean;
+  identity: string; parkedByCashier: boolean; canTakeOver: boolean;
   /** The store's tender methods, shared with the Card readers section. */
   tenderMethods: PaymentMethodDescriptor[] | undefined;
   /** Opens Settings at Card readers from the tender's reader line. */
@@ -862,7 +864,8 @@ function Sale({
   }, [drafts]);
   // ADR 0014 §5: show the current cashier's parked sales and unstamped ones (the device name's and unstamped ones when no cashier is chosen).
   // A device-key till without the cashier layer shows all parked sales, as before M7.
-  const mine = useMemo(() => parkedByCashier ? parkedFor(parked, identity) : parked, [parked, identity, parkedByCashier]);
+  const { mine, others } = useMemo(() => parkedLists(parked, identity, parkedByCashier, canTakeOver), [parked, identity, parkedByCashier, canTakeOver]);
+  const [othersOpen, setOthersOpen] = useState(false);
   const paidMinor = capturedMinor(sale.order.payments);
   useEffect(() => onHolds({ parkedSales: mine.length, paidMinor }), [mine.length, paidMinor, onHolds]);
   // A refused switch (partly paid, payment in motion, tender) says why under the strip, like ParkedSales' resume.
@@ -992,11 +995,14 @@ function Sale({
   const cart = (payGate?: ReactNode) => (
     <>
       {openOrdersPosition === 'top' ? openSaleTabs : null}
-      {drafts ? (
+      {drafts ? (<>
         <Button testID="parked-open" variant="secondary" onPress={() => setParkedOpen(true)}>
           <Text>{mine.length > 0 ? t('vendurepos.till_screen.parked', { number: mine.length }) : t('vendurepos.till_screen.park')}</Text>
         </Button>
-      ) : null}
+        {others.length > 0 ? <Button testID="parked-others-open" variant="secondary" onPress={() => setOthersOpen(true)}>
+          <Text>{t('vendurepos.parked_takeover.open', { number: others.length })}</Text>
+        </Button> : null}
+      </>) : null}
       <SaleCustomer sale={sale} connector={connector} session={session} onSettings={() => onSettingsCard('cart')} orderCreate={capabilities?.orderCreate} taxZone={taxZone} />
       {/* Narrow, on the Products tab, the cart is mounted but hidden: its chords stay off, so none acts on a sale out of sight. */}
       <SaleCart sale={sale} taxClasses={taxClasses} canEditPrice={loadPriceEditAllowed()} onCheckout={() => void checkout()} payGate={payGate ?? (addressBlock ? <AddressZoneGate sale={sale} /> : undefined)} payError={payError}
@@ -1172,6 +1178,8 @@ function Sale({
         // Refused while the draft holds a payment: the Z counts a parked payment through the draft.
         onDiscard={(id) => discardParkedSale(drafts!, id, t)}
         currency={session.settings.currency} open={parkedOpen} onOpenChange={setParkedOpen} />
+      {drafts ? <OtherParkedSheet session={session} drafts={drafts} others={others} cashierRef={identity} currency={session.settings.currency}
+        open={othersOpen} onOpenChange={setOthersOpen} onTakenOver={() => { setOthersOpen(false); setParkedOpen(true); }} /> : null}
       {/* A line removed meanwhile shows nothing. */}
       <AddToast name={sale.order.lineItems.find((line) => line.id === toast.lineId)?.name ?? null} />
       <AddToast name={saleDone.lineId} title={t('vendurepos.till_screen.sale_complete')} testID="sale-complete-toast" />

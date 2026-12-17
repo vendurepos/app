@@ -2005,6 +2005,145 @@ test('a sale parked on a hand-over waits for the cashier who parked it: the next
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
 });
 
+test("a manager hands another cashier's parked sale to the cashier signed in", async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const admin = await superadmin(page);
+  const { activeChannel } = await admin('query { activeChannel { id } }');
+  const suffix = Date.now();
+  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: {
+      code: `e2e-second-cashier-${suffix}`, description: 'E2E second cashier',
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
+    },
+  });
+  const email = `second-cashier-${suffix}@e2e.example`;
+  const password = 'second-cashier-password';
+  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
+    input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
+  });
+
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+
+  await expect(page.getByTestId('sign-in-url')).toHaveValue(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(email);
+  await page.getByTestId('sign-in-password').fill(password);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await expect(page.getByTestId('parked-others-open')).toHaveText('Other cashiers (1)');
+  await page.getByTestId('parked-others-open').click();
+  await expect(page.getByTestId(/^other-parked-.*-by$/)).toContainText(USERNAME);
+  await page.getByTestId(/^other-parked-.*-take-over$/).click();
+  await page.getByTestId('takeover-username').fill(email);
+  await page.getByTestId('takeover-password').fill(password);
+  await page.getByTestId('takeover-confirm').click();
+  await expect(page.getByTestId('takeover-error')).toHaveText("This user can't approve taking over a parked sale.");
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await page.getByTestId('takeover-username').fill(USERNAME);
+  await page.getByTestId('takeover-password').fill(PASSWORD);
+  await page.getByTestId('takeover-confirm').click();
+  await expect(page.getByTestId('parked-sales')).toBeVisible();
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+  await expect(page.getByTestId('parked-others-open')).toHaveCount(0);
+});
+
+test('a take-over the store already recorded for someone else changes nothing on this till', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const admin = await superadmin(page);
+  const { activeChannel } = await admin('query { activeChannel { id } }');
+  const suffix = Date.now();
+  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: {
+      code: `e2e-second-cashier-${suffix}`, description: 'E2E second cashier',
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
+    },
+  });
+  const email = `second-cashier-${suffix}@e2e.example`;
+  const password = 'second-cashier-password';
+  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
+    input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
+  });
+
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+
+  await expect(page.getByTestId('sign-in-url')).toHaveValue(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(email);
+  await page.getByTestId('sign-in-password').fill(password);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await page.getByTestId('parked-others-open').click();
+  await page.getByTestId(/^other-parked-.*-take-over$/).click();
+  await page.route('**/tally/v1/register-approvals', route => route.fulfill({ status: 409, json: {
+    code: 'takeover_recorded', message: 'x', data: { takenBy: 'someone@e2e.example', approvedByName: 'Other Manager', takenAt: '2026-12-17T10:00:00.000Z' },
+  } }));
+  await page.getByTestId('takeover-username').fill(USERNAME);
+  await page.getByTestId('takeover-password').fill(PASSWORD);
+  await page.getByTestId('takeover-confirm').click();
+  await expect(page.getByTestId('takeover-recorded')).toContainText('someone@e2e.example');
+  await expect(page.getByTestId('takeover-recorded')).toContainText('Other Manager');
+  await page.getByTestId('other-parked-close').click();
+  await expect(page.getByTestId('parked-others-open')).toHaveText('Other cashiers (1)');
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+});
+
+test('a 200 for another taker does not move the sale', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const admin = await superadmin(page);
+  const { activeChannel } = await admin('query { activeChannel { id } }');
+  const suffix = Date.now();
+  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: {
+      code: `e2e-second-cashier-${suffix}`, description: 'E2E second cashier',
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
+    },
+  });
+  const email = `second-cashier-${suffix}@e2e.example`;
+  const password = 'second-cashier-password';
+  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
+    input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
+  });
+
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('hand-over').click();
+  await page.getByTestId('switch-confirm-confirm').click();
+
+  await expect(page.getByTestId('sign-in-url')).toHaveValue(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(email);
+  await page.getByTestId('sign-in-password').fill(password);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await page.getByTestId('parked-others-open').click();
+  await page.getByTestId(/^other-parked-.*-take-over$/).click();
+  await page.route('**/tally/v1/register-approvals', route => route.fulfill({ status: 200, json: { takeover: {
+    ...route.request().postDataJSON().parkedSale, takenBy: 'someone@e2e.example', approvedBy: '1', approvedByName: 'Super Admin', takenAt: new Date().toISOString(),
+  } } }));
+  await page.getByTestId('takeover-username').fill(USERNAME);
+  await page.getByTestId('takeover-password').fill(PASSWORD);
+  await page.getByTestId('takeover-confirm').click();
+  await expect(page.getByTestId('takeover-error')).toHaveText('The store recorded a different take-over. Nothing changed on this till.');
+  await page.getByTestId('other-parked-close').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+});
+
 test('a cashier who signs back in with their email in another case still finds the sale they parked', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const admin = await superadmin(page);

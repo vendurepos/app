@@ -30,6 +30,10 @@ export function approvalCountedAdvertised(info: unknown): boolean {
 }
 /** One GET /tally/v1/info: true or false only from a 2xx JSON object, null otherwise. */
 export async function readApprovalCountedAdvertised(session: Session, signal?: AbortSignal): Promise<boolean | null> {
+  const body = await readInfoBody(session, signal);
+  return body === null ? null : approvalCountedAdvertised(body);
+}
+export async function readInfoBody(session: Session, signal?: AbortSignal): Promise<Record<string, unknown> | null> {
   const controller = new AbortController();
   const abort = () => controller.abort();
   const aborted = new Promise<null>((resolve) => controller.signal.addEventListener('abort', () => resolve(null), { once: true }));
@@ -41,7 +45,7 @@ export async function readApprovalCountedAdvertised(session: Session, signal?: A
       .then(async (response) => {
         if (!response.ok) return null;
         const body = await response.json().catch(() => undefined);
-        return body !== null && typeof body === 'object' && !Array.isArray(body) ? approvalCountedAdvertised(body) : null;
+        return body !== null && typeof body === 'object' && !Array.isArray(body) ? body : null;
       });
     return await Promise.race([aborted, read]);
   } catch { return null; }
@@ -85,7 +89,7 @@ export function approvalFailureText(code: ApprovalFailureCode, t: AppT): string 
   }
 }
 
-const STORE_CODES: Record<string, ApprovalFailureCode> = {
+export const STORE_CODES: Record<string, ApprovalFailureCode> = {
   approval_invalid_credentials: 'invalid_credentials',
   approval_forbidden: 'forbidden',
   approval_rate_limited: 'rate_limited',
