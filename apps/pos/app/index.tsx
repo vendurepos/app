@@ -928,8 +928,11 @@ function Sale({
   }
   const format = useCurrencyFormatter();
   // Narrow only. The cashier picks the tab: an add, a scan or a tender never switches it (but for a scan that closes a
-  // panel), and the Cart tab shows whatever stage the sale is at.
+  // panel, and a sale brought back after a restart, which opens the Cart tab so its notice is seen: #1114), and the Cart
+  // tab shows whatever stage the sale is at.
   const [tab, setTab] = useState<'products' | 'cart'>('products');
+  const restoredAt = sale.restored?.at;
+  useEffect(() => { if (restoredAt) setTab('cart'); }, [restoredAt]);
   // The Cart tab, or the SKU of the cart line an add just landed on.
   const [highlight, setHighlight] = useState<'tab' | { sku: string | undefined } | null>(null);
   // A scanned code no product has, or a scan while this sale is being paid or the register closed: shown on either tab

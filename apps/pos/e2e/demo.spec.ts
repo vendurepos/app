@@ -2079,6 +2079,38 @@ test("the Orders register filter lists the store's registers by name, as v2's or
   await expect(page.getByTestId('orders-row-1')).toHaveCount(0);
 });
 
+test('on a phone, a sale brought back after a reload opens on the Cart tab with its notice (#1114)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  await typeAmount(page, '5.00');
+  await takePayment(page);
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('cart-paid')).toHaveText('€5.00');
+  // The live-draft write is async; let it finish before reloading the till.
+  await page.waitForTimeout(1500);
+
+  // A phone opens the till on the Products tab; the restored sale switches it to the Cart tab.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expectSignedIn(page);
+  await expect(cart.getByTestId('cart-restored')).toBeVisible();
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await expect(cart.getByTestId('cart-paid')).toHaveText('€5.00');
+
+  // The cashier still picks the tab after that.
+  await page.getByTestId('tab-products').click();
+  await expect(page.getByTestId('product-tile-Tally Fixture Mug')).toBeVisible();
+  await page.getByTestId('tab-cart').click();
+  await cart.getByTestId('cart-restored-dismiss').click();
+  await expect(cart.getByTestId('cart-restored')).toHaveCount(0);
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+});
+
 test("a till sale is stamped with the till's drawer, and the Orders register filter finds it", async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
