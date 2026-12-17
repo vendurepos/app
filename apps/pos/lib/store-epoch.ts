@@ -26,7 +26,8 @@ const FINAL_REFUSALS = new Set([
 ]);
 // #1099 (desk ruling (a), table in the PR): a session no closure can ever be stored for, with nothing else counted for it.
 const SETTLED_SESSION_STATUSES = new Set(['superseded', 'abandoned']);
-const SESSION_GONE_REFUSALS = new Set(['register_session_superseded', 'register_session_abandoned']);
+// app#1104 review: an abandoned refusal alone never settles: TallyUI's finishAbandon writes it before the abandoned status, and in between Take over is still allowed. Status 'abandoned' settles it (rule (a)).
+const SESSION_GONE_REFUSALS = new Set(['register_session_superseded']);
 
 /** Keeps the last settled epoch beside the identity of this store's orders database. */
 export function storeEpochKey(store: OrderStore): string {
@@ -50,7 +51,7 @@ export function storeEpochChanged(store: OrderStore, served: string | undefined,
 /**
  * U11: a parked sale discarded with a manager's approval keeps its legs in the tenders of the sessions that took them,
  * so its discard session and every session a leg names must settle: a superseded/abandoned status, a command refused as
- * superseded/abandoned, or a closure submit applied/refused as already stored settles it; everything else keeps waiting (fail closed).
+ * superseded, or a closure submit applied/refused as already stored settles it; everything else keeps waiting (fail closed).
  * Any leg naming a session counts, a superset of TallyUI's sessionTakenLegs: waiting
  * longer is safe, clearing early loses money. Unreadable data or a `raw` stamp has no legs; only the discard session counts.
  */

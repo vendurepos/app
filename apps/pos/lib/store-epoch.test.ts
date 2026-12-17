@@ -533,6 +533,33 @@ it('Z-9: clears an abandoned session whose open was refused as abandoned', async
   expect(await draftKept()).toBe(false);
 });
 
+it('Z-9a: clears an abandoned session with no refusal', async () => {
+  await discardedFixture({ a: 'open', b: true, shape: async ({ sessions }, sessionId) => {
+    await (await sessions.findOne(sessionId).exec(true)).incrementalPatch({ status: 'abandoned' });
+  } });
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(await draftKept()).toBe(false);
+});
+
+it('Z-9b: waits for a conflicting session whose open was refused as abandoned (abandon not finished)', async () => {
+  await discardedFixture({ a: 'open', b: true, shape: async ({ sessions, commands }, sessionId) => {
+    await (await sessions.findOne(sessionId).exec(true)).incrementalPatch({ status: 'conflict' });
+    const code = 'register_session_abandoned';
+    await (await commands.findOne(`session.open:${sessionId}`).exec(true)).incrementalPatch({ syncStatus: 'rejected', error: { code, message: code } });
+  } });
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(await draftKept()).toBe(true);
+});
+
+it('Z-7b: clears an open session whose open command was refused as superseded', async () => {
+  await discardedFixture({ a: 'open', b: true, shape: async ({ commands }, sessionId) => {
+    const code = 'register_session_superseded';
+    await (await commands.findOne(`session.open:${sessionId}`).exec(true)).incrementalPatch({ syncStatus: 'rejected', error: { code, message: code } });
+  } });
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(await draftKept()).toBe(false);
+});
+
 it('Z-10: waits for a conflicting session whose open was refused as already open', async () => {
   await discardedFixture({ a: 'open', b: true, shape: async ({ sessions, commands }, sessionId) => {
     await (await sessions.findOne(sessionId).exec(true)).incrementalPatch({ status: 'conflict' });
