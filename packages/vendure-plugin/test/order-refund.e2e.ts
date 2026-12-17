@@ -8,6 +8,8 @@ import { tallyPaymentHandler, tallyPendingRefundProcess } from '../src/config/st
 import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE } from '../src/service/refund-line-totals';
 import { RegisterService } from '../src/service/register.service';
+import * as strictShape from '../src/service/strict-shape';
+import { refundEnvelopeStrictErrors } from '../src/service/strict-shape';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -203,6 +205,32 @@ describe('order.refund v1', () => {
     expect(stored.metadata.tallyLines).toEqual([{ orderLineId: String(environment.decode(line.id)), quantity: 1 }]);
     expect(after.lines[0].productVariant.stockOnHand).toBe(line.productVariant.stockOnHand + 1);
     expect(await post(command)).toEqual({ ...result, status: 'duplicate' });
+    expect(await readOrder(order.id)).toEqual(after);
+  });
+
+  it('#1059: a stored refund wins over the strict check; the same id resent answers as recorded, a new id is refused unstored', async () => {
+    const session = await openSession();
+    const { order } = await sell(2);
+    const line = order.lines[0];
+    const command = { ...refundFor(order, session, { lines: [{ orderLineId: line.id, quantity: 1, restock: true }] }), unexpectedField: 1 };
+    expect(refundEnvelopeStrictErrors(command as unknown as Record<string, unknown>, command.version)).not.toEqual([]);
+    const strict = vi.spyOn(strictShape, 'refundEnvelopeStrictErrors').mockReturnValue([]);
+    let applied: CommandResult;
+    try {
+      applied = await post(command);
+      expect(applied).toMatchObject({ id: command.id, status: 'applied' });
+    } finally {
+      strict.mockRestore();
+    }
+    const after = await readOrder(order.id);
+
+    expect(await post(structuredClone(command))).toEqual({ ...applied, status: 'duplicate' });
+    expect(await readOrder(order.id)).toEqual(after);
+
+    const fresh = { ...structuredClone(command), id: randomUUID(), payload: { ...structuredClone(command.payload), clientRefundId: randomUUID() } };
+    const answer = await post(fresh);
+    expect(answer).toMatchObject({ id: fresh.id, status: 'rejected', error: { code: 'invalid_payload', message: expect.stringContaining('envelope.unexpectedField') } });
+    expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: fresh.id })).toBeNull();
     expect(await readOrder(order.id)).toEqual(after);
   });
 
