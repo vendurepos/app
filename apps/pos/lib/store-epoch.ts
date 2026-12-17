@@ -24,6 +24,9 @@ const FINAL_REFUSALS = new Set([
   'register_session_superseded', 'register_session_abandoned', 'register_session_already_open', 'register_closure_exists',
   'register_session_closed', 'register_supersede_forbidden', 'idempotency_mismatch',
 ]);
+// #1099 (desk ruling (a), table in the PR): a session no closure can ever be stored for, with nothing else counted for it.
+const SETTLED_SESSION_STATUSES = new Set(['superseded', 'abandoned']);
+const SESSION_GONE_REFUSALS = new Set(['register_session_superseded', 'register_session_abandoned']);
 
 /** Keeps the last settled epoch beside the identity of this store's orders database. */
 export function storeEpochKey(store: OrderStore): string {
@@ -46,11 +49,12 @@ export function storeEpochChanged(store: OrderStore, served: string | undefined,
 
 /**
  * U11: a parked sale discarded with a manager's approval keeps its legs in the tenders of the sessions that took them,
- * so it is kept until the closure of its discard session and of every session a leg names are stored at the store
- * (their submit commands applied). Any leg naming a session counts, a superset of TallyUI's sessionTakenLegs: waiting
+ * so its discard session and every session a leg names must settle: a superseded/abandoned status, a command refused as
+ * superseded/abandoned, or a closure submit applied/refused as already stored settles it; everything else keeps waiting (fail closed).
+ * Any leg naming a session counts, a superset of TallyUI's sessionTakenLegs: waiting
  * longer is safe, clearing early loses money. Unreadable data or a `raw` stamp has no legs; only the discard session counts.
  */
-export async function discardedDraftSettled(data: unknown, closures: RxCollection, commands: RxCollection): Promise<boolean> {
+export async function discardedDraftSettled(data: unknown, collections: { sessions: RxCollection; closures: RxCollection; commands: RxCollection }): Promise<boolean> {
   const record = discardedRecord(data);
   if (!record) return false;
   const sessions = new Set([record.sessionId]);
@@ -63,12 +67,17 @@ export async function discardedDraftSettled(data: unknown, closures: RxCollectio
       if (typeof sessionId === 'string') sessions.add(sessionId);
     }
   }
+  const { closures, commands } = collections;
+  const rejected = await readFresh<RegisterCommand>(commands, { selector: { syncStatus: 'rejected' } });
   for (const sessionId of sessions) {
+    const [session] = await readFresh<{ id: string; status: string }>(collections.sessions, { selector: { id: sessionId } });
+    if (session && SETTLED_SESSION_STATUSES.has(session.status)) continue;
+    if (rejected.some(row => row.payload.sessionId === sessionId && SESSION_GONE_REFUSALS.has(row.error?.code ?? ''))) continue;
     const rows = await readFresh<{ id: string; session_id: string }>(closures, { selector: { session_id: sessionId } });
     let stored = false;
     for (const closure of rows) {
       const [submit] = await readFresh<RegisterCommand>(commands, { selector: { key: `closure.submit:${closure.id}` } });
-      if (submit?.syncStatus === 'applied') stored = true;
+      if (submit?.syncStatus === 'applied' || (submit?.syncStatus === 'rejected' && submit.error?.code === 'register_closure_exists')) stored = true;
     }
     if (!stored) return false;
   }
@@ -85,7 +94,7 @@ export async function countUnsent(store: Session, { platform, kv = defaultStore(
   let unresolved = registerId && !capabilities ? 1 : 0;
   const { orders, close } = await openOrderStore(ordersDatabaseName(store), platform);
   try {
-    const { register_commands, pos_refunds, order_drafts: drafts, closures } = orders.database.collections;
+    const { register_sessions, register_commands, pos_refunds, order_drafts: drafts, closures } = orders.database.collections;
     if (registerId && capabilities?.register !== undefined && capabilities.register >= 1) {
       const register = registerCollections(orders)!;
       try {
@@ -101,7 +110,7 @@ export async function countUnsent(store: Session, { platform, kv = defaultStore(
     const refunds = await readFresh(pos_refunds, { selector: { status: { $in: ['pending', 'unsent'] } } }).then((found) => found.length);
     let parked = 0;
     for (const draft of await readFresh<{ data: string }>(drafts, { selector: {} })) {
-      if (discardedRecord(draft.data) ? !await discardedDraftSettled(draft.data, closures, register_commands) : draftHoldsMoney(draft.data)) parked++;
+      if (discardedRecord(draft.data) ? !await discardedDraftSettled(draft.data, { sessions: register_sessions, closures, commands: register_commands }) : draftHoldsMoney(draft.data)) parked++;
     }
     return unresolved + sales + commands + refused + refunds + attention + parked;
   } finally {

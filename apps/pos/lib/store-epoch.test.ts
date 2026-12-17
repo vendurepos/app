@@ -398,7 +398,8 @@ it('a failed removal rejects and keeps the old epoch', async () => {
 
 // U11 (desk condition 4): a discarded parked sale is kept until the closures of its discard session and of every session
 // holding its legs are stored at the store. Session A took the leg, session B recorded the discard, both on drawer-1.
-async function discardedFixture(stored: { a: boolean; b: boolean }, data = (a: string) => JSON.stringify({ parkedBy: 'ann@example.com',
+async function discardedFixture(stored: { a: boolean | 'open' | 'unwritten'; b: boolean;
+  shape?: (register: ordersDb.RegisterCollections, sessionId: string) => Promise<void> }, data = (a: string) => JSON.stringify({ parkedBy: 'ann@example.com',
   payments: [{ method: 'cash', amountMinor: 500, status: 'captured', takenAt: '2026-09-30T10:00:00.000Z', sessionId: a }] })) {
   kv.setItem(storeEpochKey(session), 'old');
   const store = await open();
@@ -412,16 +413,19 @@ async function discardedFixture(stored: { a: boolean; b: boolean }, data = (a: s
     return writeClosure({ closures: register.closures, register: register.sessions, storeKey, session: closed,
       counted: 10000, otherTenders: {}, movements: [], orders: [], softwareVersion: 'test' });
   };
-  const a = await closureOf();
+  const a = typeof stored.a === 'boolean' ? await closureOf() : undefined;
   const b = await closureOf();
+  const legSession = a?.session_id ?? (await registerSession(store)).id;
+  if (stored.a === 'unwritten') await closeSession(register.sessions, legSession, { counted: { cash: 10000 }, closedBy: session.email });
   await reconcileRegisterCommands({ ...register, host: register.sessions, storeKey, registerId: 'drawer-1' });
   // Every command is applied except a submit whose closure the case leaves unsent.
-  const pending = new Set([...(stored.a ? [] : [closureCommand(a).key]), ...(stored.b ? [] : [closureCommand(b).key])]);
+  const pending = new Set([...(a && !stored.a ? [closureCommand(a).key] : []), ...(stored.b ? [] : [closureCommand(b).key])]);
   for (const command of await register.commands.find().exec()) {
     if (!pending.has(command.key)) await command.incrementalPatch({ syncStatus: 'applied' });
   }
+  await stored.shape?.(register, legSession);
   const record = { at: '2026-09-30T12:00:00.000Z', sessionId: b.session_id, approvedBy: 'manager-1', approvedByName: 'Mia Manager' };
-  await store.orders.database.collections.order_drafts.insert({ id: 'draft-1', data: stampDiscarded(data(a.session_id), record) });
+  await store.orders.database.collections.order_drafts.insert({ id: 'draft-1', data: stampDiscarded(data(legSession), record) });
   await store.close();
   return { a, b };
 }
@@ -457,5 +461,98 @@ it('E4: waits for the discard session of a stamped unreadable draft', async () =
   // A raw stamp has no legs: only B, the discard session, is needed, and its submit is pending.
   await discardedFixture({ a: true, b: false }, () => '{not json');
   expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 2 });
+  expect(await draftKept()).toBe(true);
+});
+
+it('Z-1: waits for an open session without a closure', async () => {
+  await discardedFixture({ a: 'open', b: true });
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(await draftKept()).toBe(true);
+});
+
+it('Z-2: waits for a counting session without a closure', async () => {
+  await discardedFixture({ a: 'open', b: true, shape: async ({ sessions }, sessionId) => {
+    await (await sessions.findOne(sessionId).exec(true)).incrementalPatch({ status: 'counting' });
+  } });
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(await draftKept()).toBe(true);
+});
+
+it('Z-3: waits for a closed session with an unwritten closure', async () => {
+  await discardedFixture({ a: 'unwritten', b: true });
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(await draftKept()).toBe(true);
+});
+
+it('Z-4: waits for a written closure without a submit command', async () => {
+  await discardedFixture({ a: true, b: true, shape: async ({ commands }, sessionId) => {
+    await (await commands.findOne(`closure.submit:${sessionId}`).exec(true)).remove();
+  } });
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(await draftKept()).toBe(true);
+});
+
+it.each([
+  ['Z-7', 'register_session_superseded', 0],
+  ['Z-11', 'register_closure_exists', 0],
+  ['Z-12', 'register_session_closed', 1],
+  ['Z-13', 'register_supersede_forbidden', 1],
+  ['Z-14', 'idempotency_mismatch', 1],
+  ['Z-15', 'register_closure_number_invalid', 2],
+  ['Z-16a', 'register_approval_required', 2],
+  ['Z-16b', 'register_approval_invalid', 2],
+  ['Z-17', 'invalid_payload', 2],
+] as const)('%s: submit rejected with %s leaves %i unsent', async (_row, code, unsent) => {
+  await discardedFixture({ a: true, b: true, shape: async ({ commands }, sessionId) => {
+    const refusal = { syncStatus: 'rejected' as const, error: { code, message: code } };
+    if (code === 'register_session_superseded') {
+      const transitions = await commands.find({ selector: { type: 'register.session.transition' } }).exec();
+      await transitions.find(command => command.payload.sessionId === sessionId)!.incrementalPatch(refusal);
+    }
+    await (await commands.findOne(`closure.submit:${sessionId}`).exec(true)).incrementalPatch(refusal);
+  } });
+  expect(await settle('new')).toEqual(unsent === 0 ? { kind: 'cleared' } : { kind: 'waiting', unsent });
+  expect(await draftKept()).toBe(unsent !== 0);
+});
+
+it('Z-8: clears a superseded session without a closure', async () => {
+  await discardedFixture({ a: 'open', b: true, shape: async ({ sessions }, sessionId) => {
+    await (await sessions.findOne(sessionId).exec(true)).incrementalPatch({ status: 'superseded' });
+  } });
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(await draftKept()).toBe(false);
+});
+
+it('Z-9: clears an abandoned session whose open was refused as abandoned', async () => {
+  await discardedFixture({ a: 'open', b: true, shape: async ({ sessions, commands }, sessionId) => {
+    await (await sessions.findOne(sessionId).exec(true)).incrementalPatch({ status: 'abandoned' });
+    const code = 'register_session_abandoned';
+    await (await commands.findOne(`session.open:${sessionId}`).exec(true)).incrementalPatch({ syncStatus: 'rejected', error: { code, message: code } });
+  } });
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(await draftKept()).toBe(false);
+});
+
+it('Z-10: waits for a conflicting session whose open was refused as already open', async () => {
+  await discardedFixture({ a: 'open', b: true, shape: async ({ sessions, commands }, sessionId) => {
+    await (await sessions.findOne(sessionId).exec(true)).incrementalPatch({ status: 'conflict' });
+    const code = 'register_session_already_open';
+    await (await commands.findOne(`session.open:${sessionId}`).exec(true)).incrementalPatch({ syncStatus: 'rejected', error: { code, message: code } });
+  } });
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(await draftKept()).toBe(true);
+});
+
+it('Z-18: waits for an unknown session status', async () => {
+  await discardedFixture({ a: 'open', b: true, shape: async ({ sessions }, sessionId) => {
+    await (await sessions.database.collections.register_sessions.findOne(sessionId).exec(true)).incrementalPatch({ status: 'paused' });
+  } });
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
+  expect(await draftKept()).toBe(true);
+});
+
+it('Z-19: waits for a leg naming a session with no local row', async () => {
+  await discardedFixture({ a: true, b: true }, () => JSON.stringify({ payments: [{ sessionId: 'other-device-session' }] }));
+  expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
   expect(await draftKept()).toBe(true);
 });
