@@ -5897,8 +5897,8 @@ test('a demo cashier parks a sale, sells another, then resumes the parked one', 
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
 });
 
-// The parked-sale discard refusal as the app catalogue words it (9.3bq).
-const PARKED_HOLDS_PAYMENT = APP_EN['vendurepos.parked_discard.holds_payment'];
+// The parked-sale discard is refused for want of a store approval: the demo has no store to record a manager's approval.
+const PARKED_STORE_APPROVAL_OFF = APP_EN['vendurepos.parked_discard.store_approval_off'];
 
 type HeldInfo = { holdInfo: boolean; heldInfo: (() => void)[] };
 
@@ -5986,14 +5986,14 @@ test('a parked sale holding a payment is counted by the register and cannot be d
   };
   await otherTenders('€5.00');
 
-  // 4. Its discard is refused: the row stays on its question, and the register still counts the €5.00.
+  // 4. Its discard is refused because the demo has no store to record a manager's approval: the row stays on its question, and the register still counts the €5.00.
   await page.getByTestId('parked-open').click();
   const row = page.locator('[data-testid^="parked-row-"]');
   await expect(row).toHaveCount(1);
   const id = (await row.getAttribute('data-testid'))!.slice('parked-row-'.length);
   await page.getByTestId(`parked-discard-${id}`).click();
   await page.getByTestId(`parked-discard-confirm-${id}`).click();
-  await expect(page.getByTestId('parked-sales-error')).toHaveText(PARKED_HOLDS_PAYMENT);
+  await expect(page.getByTestId('parked-sales-error')).toHaveText(PARKED_STORE_APPROVAL_OFF);
   await expect(row).toHaveCount(1);
   await expect(page.getByTestId(`parked-discard-cancel-${id}`)).toBeVisible();
   await page.getByTestId(`parked-discard-cancel-${id}`).click();
