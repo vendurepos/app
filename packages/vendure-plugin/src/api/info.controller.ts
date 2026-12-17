@@ -41,6 +41,7 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   /** #970: POST /tally/v1/register-approvals records a manager's take-over of a parked sale; a till offers one only with this. */
   parkedTakeover?: { v: 1 };
   parkedDiscard?: { v: 1 };
+  terminalFind?: { v: 1 };
   /** #1012: POST /tally/v1/register-approvals accepts { sessionId, counted }; the store computes the variance. */
   registerApprovalCounted?: { v: 1 };
   /** #1102: register-approvals records { droppedCommands, droppedBy }; a till drops locally only on its 2xx record. */
@@ -97,6 +98,7 @@ export class TallyInfoController {
       productEdit: { v: 1 },
       parkedTakeover: { v: 1 }, // #970: whatever the registerApproval option says
       parkedDiscard: { v: 1 }, // U11: register-approvals records { parkedDiscard, sessionId, discardedBy }; whatever the registerApproval option says
+      terminalFind: { v: 1 }, // TallyUI#2466: POST terminal/find
       registerApprovalCounted: { v: 1 }, // #1012: register-approvals accepts { sessionId, counted }; the store computes the variance
       droppedCommands: { v: 1, maxCommands: MAX_DROPPED_COMMANDS, maxBytes: MAX_DROPPED_COMMANDS_BYTES }, // #1102: whatever the registerApproval option says
       // Match the exemption gate for this channel and session (#542).

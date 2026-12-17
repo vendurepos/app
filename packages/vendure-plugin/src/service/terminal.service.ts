@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService, type CurrencyCode, Logger, Payment, type RequestContext, TransactionalConnection } from '@vendure/core';
+import { In, IsNull } from 'typeorm';
 import { lockStripePaymentIntent, STRIPE_NON_TWO_DECIMAL_CURRENCIES, stripePaymentIntentRecorded } from '../config/stripe-terminal-handler';
+import { TallyTerminalLeg } from '../entities/terminal-leg.entity';
 import { STRIPE_TERMINAL_SETUP_REFUSAL } from './constants';
 import { loggerCtx, transientKind } from './errors';
 import { PaymentMethodsService } from './payment-methods.service';
@@ -114,9 +116,7 @@ export class TallyTerminalService {
     } catch (error) { return this.stripeFailure(error); }
   }
 
-  // Without paymentIntentId, a retry after Stripe's 24-hour idempotency window creates a second PaymentIntent.
-  // The till sends the id from its first answer to avoid this. If that answer was lost and the retry comes after
-  // 24 hours, a second PaymentIntent is still possible; the first one's uncaptured hold lapses at Stripe (#685).
+  // #685: once recorded, the leg's PaymentIntent is reused even without a body id after Stripe's 24-hour window.
   async collect(ctx: RequestContext, body: unknown): Promise<Answer> {
     const invalid = invalidPayload(body, ['methodId', 'readerId', 'amountMinor', 'currency', 'clientOrderId', 'clientPaymentId'], ['paymentIntentId']);
     if (invalid) return refusal(400, 'invalid_payload', invalid);
@@ -131,9 +131,25 @@ export class TallyTerminalService {
       return refusal(409, 'store_configuration', MESSAGES.store_configuration);
     }
     let paymentIntentId = (body as { paymentIntentId?: string }).paymentIntentId;
+    const legs = this.connection.getRepository(ctx, TallyTerminalLeg), key = { channelId: String(ctx.channelId), clientPaymentId };
+    await legs.createQueryBuilder().insert().values({ ...key, id: randomUUID(), state: 'creating', paymentIntentId: null,
+      methodId, readerId, amountMinor, currency, clientOrderId }).orIgnore().updateEntity(false).execute();
+    let row: TallyTerminalLeg;
+    for (;;) {
+      row = await legs.findOneByOrFail(key);
+      if (row.state === 'closed') return refusal(409, 'payment_cancelled', MESSAGES.payment_cancelled);
+      if (row.methodId !== methodId || row.amountMinor !== amountMinor || row.currency !== currency)
+        return refusal(409, 'client_payment_id_reused', MESSAGES.client_payment_id_reused, row.paymentIntentId ? { paymentIntentId: row.paymentIntentId } : undefined);
+      const where = { channelId: key.channelId, id: row.id };
+      if (row.readerId !== readerId && !(await legs.update({ ...where, state: row.state }, { readerId })).affected) continue;
+      if (paymentIntentId && row.paymentIntentId && paymentIntentId !== row.paymentIntentId) return refusal(404, 'unknown_payment', MESSAGES.unknown_payment);
+      paymentIntentId ??= row.paymentIntentId ?? undefined;
+      if (paymentIntentId || (await legs.update({ ...where, state: In(['creating', 'refused']), paymentIntentId: IsNull() }, { state: 'creating' })).affected) break;
+    }
+    const where = { channelId: key.channelId, id: row.id };
     try {
       const client = this.clientFor(method.secretKey);
-      let pi: StripePaymentIntent, live: StripePaymentIntent;
+      let pi: StripePaymentIntent;
       if (paymentIntentId) {
         try { pi = await client.retrievePaymentIntent(paymentIntentId); } catch (error) {
           if (error instanceof StripeRequestError && error.code === 'resource_missing') return refusal(404, 'unknown_payment', MESSAGES.unknown_payment);
@@ -141,15 +157,22 @@ export class TallyTerminalService {
         }
         if (pi.metadata?.tally_client_payment_id !== clientPaymentId) return refusal(404, 'unknown_payment', MESSAGES.unknown_payment);
         if (pi.amount !== amountMinor || pi.currency !== currency.toLowerCase()) return refusal(409, 'client_payment_id_reused', MESSAGES.client_payment_id_reused, { paymentIntentId });
-        if (await stripePaymentIntentRecorded(this.connection, ctx, pi.id)) return refusal(409, 'payment_recorded', MESSAGES.payment_recorded, { paymentIntentId });
-        live = pi;
       } else {
         pi = await client.createPaymentIntent({ amount: amountMinor, currency,
           metadata: { tally_client_payment_id: clientPaymentId, tally_client_order_id: clientOrderId } }, `tally-collect-${clientPaymentId}`);
-        paymentIntentId = pi.id;
-        // The fixed collect key can replay the original create response, not the current authorisation.
-        live = await client.retrievePaymentIntent(pi.id);
       }
+      const retrieved = !!paymentIntentId;
+      if (!row.paymentIntentId && !(await legs.update({ ...where, state: In(['creating', 'refused']), paymentIntentId: IsNull() }, { state: 'created', paymentIntentId: pi.id })).affected) {
+        const now = await legs.findOneByOrFail(where);
+        if (now.paymentIntentId !== pi.id) {
+          if (!retrieved) await client.cancelPaymentIntent(pi.id, `tally-cancel-${pi.id}-${randomUUID()}`).catch(() => undefined);
+          if (now.paymentIntentId) return this.find(ctx, { clientPaymentId });
+          return refusal(409, 'payment_cancelled', MESSAGES.payment_cancelled, { paymentIntentId: pi.id });
+        }
+      }
+      paymentIntentId = pi.id;
+      if (retrieved && await stripePaymentIntentRecorded(this.connection, ctx, pi.id)) return refusal(409, 'payment_recorded', MESSAGES.payment_recorded, { paymentIntentId });
+      const live = retrieved ? pi : await client.retrievePaymentIntent(pi.id);
       const pending = { status: 200, body: { paymentIntentId, state: 'pending' } };
       if (live.status === 'requires_capture') return { status: 200, body: { paymentIntentId, state: 'authorized' } };
       if (live.status === 'succeeded') return refusal(409, 'already_captured', MESSAGES.already_captured, { paymentIntentId });
@@ -170,7 +193,12 @@ export class TallyTerminalService {
         if (status !== 'in_progress' && status !== 'succeeded') return refusal(409, 'reader_busy', MESSAGES.reader_busy, { paymentIntentId });
       }
       return pending;
-    } catch (error) { return this.stripeFailure(error, paymentIntentId === undefined ? {} : { paymentIntentId }); }
+    } catch (error) {
+      if (!paymentIntentId && (error instanceof StripeConfigurationError || (error instanceof StripeRequestError && !error.uncertain))) {
+        await legs.update({ ...where, state: 'creating' }, { state: 'refused' });
+      }
+      return this.stripeFailure(error, paymentIntentId === undefined ? {} : { paymentIntentId });
+    }
   }
 
   private async owned(ctx: RequestContext, body: unknown) {
@@ -195,7 +223,30 @@ export class TallyTerminalService {
   async status(ctx: RequestContext, body: unknown): Promise<Answer> {
     const owned = await this.owned(ctx, body);
     if ('status' in owned) return owned;
-    const { client, pi, readerId, locationId } = owned;
+    return this.mapStatus(owned);
+  }
+  async find(ctx: RequestContext, body: unknown): Promise<Answer> {
+    const invalid = invalidPayload(body, ['clientPaymentId']);
+    if (invalid) return refusal(400, 'invalid_payload', invalid);
+    const key = { channelId: String(ctx.channelId), clientPaymentId: (body as { clientPaymentId: string }).clientPaymentId };
+    const legs = this.connection.getRepository(ctx, TallyTerminalLeg);
+    await legs.createQueryBuilder().insert().values({ ...key, id: randomUUID(), state: 'closed' }).orIgnore().updateEntity(false).execute();
+    let row = await legs.findOneByOrFail(key);
+    if (!row.paymentIntentId && row.state !== 'closed' && !(await legs.update({ id: row.id, ...key, state: In(['creating', 'refused']), paymentIntentId: IsNull() }, { state: 'closed' })).affected)
+      row = await legs.findOneByOrFail(key);
+    const paymentIntentId = row.paymentIntentId;
+    if (!paymentIntentId) return refusal(404, 'unknown_payment', MESSAGES.unknown_payment);
+    const method = await this.resolve(ctx, row.methodId!);
+    if ('status' in method) return method;
+    try {
+      const client = this.clientFor(method.secretKey), pi = await client.retrievePaymentIntent(paymentIntentId);
+      if (pi.metadata?.tally_client_payment_id !== key.clientPaymentId) throw new StripeConfigurationError('PaymentIntent metadata does not match the recorded leg');
+      return this.mapStatus({ client, pi, readerId: row.readerId!, locationId: method.locationId });
+    } catch (error) {
+      return this.stripeFailure(error instanceof StripeRequestError && error.code === 'resource_missing' ? new StripeConfigurationError(error.message) : error, { paymentIntentId });
+    }
+  }
+  private async mapStatus({ client, pi, readerId, locationId }: { client: StripeTerminalClient; pi: StripePaymentIntent; readerId: string; locationId: string }): Promise<Answer> {
     const answer = (state: string, amountMinor = pi.amount, extra = {}) => ({ status: 200, body: { paymentIntentId: pi.id, state, amountMinor, currency: pi.currency.toUpperCase(), ...extra } });
     if (pi.status === 'requires_capture') {
       const card = typeof pi.latest_charge === 'object' ? pi.latest_charge?.payment_method_details?.card_present : undefined;

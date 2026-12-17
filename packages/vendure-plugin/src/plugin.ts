@@ -31,6 +31,7 @@ import {
 import { tallyStripeTerminalHandler } from './config/stripe-terminal-handler';
 import { DISPLAY_ENTITIES } from './entities/display.entities';
 import { TallyCashierCheck } from './entities/cashier-check.entity';
+import { TallyTerminalLeg } from './entities/terminal-leg.entity';
 import { TallyReceiptEmailWindow } from './entities/receipt-email.entities';
 import { REGISTER_ENTITIES } from './entities/register.entities';
 import { TallyCommand } from './entities/tally-command.entity';
@@ -126,7 +127,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   // The Dashboard's Vite plugin resolves this next to compiled dist/plugin.js, so the build copies src/dashboard/ there.
   dashboard: './dashboard/index.tsx',
   imports: [PluginCommonModule],
-  entities: [TallyCommand, ...REGISTER_ENTITIES, ...DISPLAY_ENTITIES, TallyReceiptEmailWindow, TallyCashierCheck],
+  entities: [TallyCommand, ...REGISTER_ENTITIES, ...DISPLAY_ENTITIES, TallyReceiptEmailWindow, TallyCashierCheck, TallyTerminalLeg],
   controllers: [TallyInfoController, TallyCommandsController, TallyRegistersController, TallyReportsController, TallyDisplaysController, TallyReceiptEmailController,
     TallyStockEditController, TallyProductEditController, TallyCouponsController, TallyTerminalController, CashierCheckController],
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, MoneyUnitsService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
