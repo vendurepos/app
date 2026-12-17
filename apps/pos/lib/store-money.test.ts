@@ -1,5 +1,11 @@
-import { expect, it } from 'vitest';
-import { checkStoreMoney, sessionMoneyPrecision, StorePrecisionError, tillStoreUnits } from './store-money';
+import { vendureChannelCurrency, vendureMoneyPrecision } from '@tallyui/connector-vendure';
+import { minorUnitDigits } from '@tallyui/core';
+import { expect, it, vi } from 'vitest';
+import { checkStoreMoney, readStoreMoney, sessionMoneyPrecision, StorePrecisionError, tillStoreUnits } from './store-money';
+
+vi.mock('@tallyui/connector-vendure', async (importActual) => ({
+  ...await importActual<typeof import('@tallyui/connector-vendure')>(), vendureChannelCurrency: vi.fn(), vendureMoneyPrecision: vi.fn(),
+}));
 
 const settings = { currency: 'EUR', pricesIncludeTax: true, taxRatesPpm: { default: 0 } };
 
@@ -39,10 +45,29 @@ it.each([['EUR', 2], ['JPY', 0], ['KWD', 3]] as const)('uses %s currency digits 
   expect(sessionMoneyPrecision({ settings: { ...settings, currency } })).toBe(digits);
 });
 
-it.each([[2, 'EUR'], [0, 'JPY'], [3, 'KWD']] as const)('accepts precision %i for %s', (precision, currency) => {
-  expect(checkStoreMoney(precision, currency)).toEqual({ precision, currency });
+it.each([
+  [2, 'EUR', undefined, 'accepts'],
+  [0, 'JPY', undefined, 'accepts'],
+  [2, 'JPY', { moneyUnits: 'store', register: 6 }, 'accepts'],
+  [2, 'JPY', { moneyUnits: 'store', register: 7 }, 'accepts'],
+  [2, 'JPY', { moneyUnits: 'store', register: 5 }, 'refuses'],
+  [2, 'JPY', { moneyUnits: 'store' }, 'refuses'],
+  [2, 'JPY', { register: 6 }, 'refuses'],
+  [2, 'JPY', undefined, 'refuses'],
+  [3, 'EUR', { register: 6 }, 'refuses'],
+  [0, 'EUR', undefined, 'refuses'],
+] as const)('precision %i for %s with capabilities %j: %s', (precision, currency, capabilities, verdict) => {
+  const money = { precision, currency };
+  if (verdict === 'accepts') return expect(checkStoreMoney(money, capabilities)).toBe(money);
+  expect(() => checkStoreMoney(money, capabilities)).toThrow(StorePrecisionError);
+  expect(() => checkStoreMoney(money, capabilities)).toThrow(new StorePrecisionError(precision, currency, minorUnitDigits(currency)).message);
 });
 
-it.each([[2, 'JPY'], [0, 'EUR']] as const)('refuses precision %i for %s', (precision, currency) => {
-  expect(() => checkStoreMoney(precision, currency)).toThrow(StorePrecisionError);
+it('reads a precision-2 JPY store without refusing it', async () => {
+  vi.mocked(vendureMoneyPrecision).mockResolvedValue(2);
+  vi.mocked(vendureChannelCurrency).mockResolvedValue('JPY');
+  const context = { connectorId: 'vendure', baseUrl: 'https://shop.example.com', headers: {} };
+  await expect(readStoreMoney(context)).resolves.toEqual({ precision: 2, currency: 'JPY' });
+  expect(vendureMoneyPrecision).toHaveBeenCalledExactlyOnceWith(context);
+  expect(vendureChannelCurrency).toHaveBeenCalledExactlyOnceWith(context);
 });

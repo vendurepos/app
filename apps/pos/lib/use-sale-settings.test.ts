@@ -5,7 +5,7 @@ import { sessionContext, type Session } from './session';
 import { readStoreMoney, StorePrecisionError } from './store-money';
 import { storeCapabilities as convertCapabilities } from './store-wire';
 // Renamed so the hook can run outside a component here, where React's hooks are mocked.
-import { MIN_ORDER_CREATE, MIN_REGISTER, READ_TIMEOUT_MS, readCapabilities, refreshSaleCapabilities, retryDelayMs, useSaleSettings as saleSettingsHook, type MoneyRecheck, type SaleSettingsState } from './use-sale-settings';
+import { MIN_ORDER_CREATE, MIN_REGISTER, READ_TIMEOUT_MS, readCapabilities, refreshSaleCapabilities, retryDelayMs, useSaleSettings as saleSettingsHook, type MoneyHold, type MoneyRecheck, type SaleSettingsState } from './use-sale-settings';
 
 vi.mock('react', async (importActual) => ({
   ...await importActual<typeof import('react')>(),
@@ -33,10 +33,10 @@ let effects: { deps?: readonly unknown[]; cleanup?: () => void }[];
 let cursor: number, effectCursor: number;
 let current: { session: Session; connector: Partial<TallyConnector> };
 
-function render(nextSession: Session, connector: Partial<TallyConnector>, recheck?: { current: MoneyRecheck | undefined }) {
+function render(nextSession: Session, connector: Partial<TallyConnector>, recheck?: { current: MoneyRecheck | undefined }, hold?: { current: MoneyHold | undefined }) {
   current = { session: nextSession, connector };
   cursor = effectCursor = 0;
-  return saleSettingsHook(nextSession, connector as TallyConnector, recheck);
+  return saleSettingsHook(nextSession, connector as TallyConnector, recheck, hold);
 }
 
 function mount(connector: Partial<TallyConnector>) {
@@ -89,6 +89,104 @@ describe('useSaleSettings', () => {
   const tokenB = { ...session, token: 'token-B' };
   const keyB = { ...keyed, apiKey: 'key-B' };
   const settings = { ...session.settings, taxRounding: storeCapabilities.taxRounding };
+  // A k = +2 store: JPY kept to 2 places, signed in at that precision.
+  const yen = { precision: 2, currency: 'JPY' };
+  const yenSession = { ...session, settings: { ...session.settings, currency: 'JPY' }, moneyPrecision: 2 };
+  const yenRefusal = new StorePrecisionError(2, 'JPY', 0);
+  const advertised = { ...storeCapabilities, register: 6, moneyUnits: 'store' as const };
+
+  describe('useSaleSettings hold', () => {
+    const recheck: { current: MoneyRecheck | undefined } = { current: undefined };
+    const hold: { current: MoneyHold | undefined } = { current: undefined };
+    const capabilities = vi.fn();
+
+    beforeEach(async () => {
+      vi.mocked(readStoreMoney).mockResolvedValue(yen);
+      capabilities.mockResolvedValue(advertised);
+      render(yenSession, { capabilities }, recheck, hold);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(states.at(-1)).toMatchObject({ status: 'ready', money: yen });
+    });
+
+    it('H1 refuses rechecks and stays held when the retry reads register 5', async () => {
+      hold.current!(yenRefusal);
+      expect(states.at(-1)).toEqual({ status: 'store_money', reason: 'precision', attempt: 1, money: yen, lastError: yenRefusal });
+      expect(await recheck.current!()).toBe(false);
+      capabilities.mockResolvedValue({ ...advertised, register: 5 });
+      await vi.advanceTimersByTimeAsync(retryDelayMs(1));
+      expect(states.at(-1)).toMatchObject({ status: 'store_money', reason: 'precision', attempt: 2 });
+    });
+
+    it('H2 readies the till and allows rechecks when store units return', async () => {
+      hold.current!(yenRefusal);
+      await vi.advanceTimersByTimeAsync(retryDelayMs(1));
+      expect(states.at(-1)).toMatchObject({ status: 'ready', money: yen });
+      expect(await recheck.current!()).toBe(true);
+    });
+
+    it('H3 clears the hold ref and ignores a captured hold after unmount', () => {
+      const holdMoney = hold.current!;
+      unmount();
+      expect(hold.current).toBeUndefined();
+      const count = states.length;
+      holdMoney(yenRefusal);
+      expect(states).toHaveLength(count);
+    });
+
+    it('H4 enters store_money only once when held twice', async () => {
+      hold.current!(yenRefusal);
+      hold.current!(yenRefusal);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(states.filter((state) => state.status === 'store_money')).toHaveLength(1);
+    });
+
+    it('H5 holds the current run when a refresh refuses after a same-store sign-in', async () => {
+      let answer!: (value: ServerCapabilities) => void;
+      const read = () => new Promise<ServerCapabilities>((resolve) => { answer = resolve; });
+      const refreshing = refreshSaleCapabilities({ recheck: recheck.current, hold, read, money: { current: yen }, capabilities: { current: advertised } });
+      await vi.advanceTimersByTimeAsync(0);
+      capabilities.mockRejectedValue(new Error('Failed to fetch'));
+      render({ ...yenSession, token: 'token-B' }, { capabilities }, recheck, hold);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(states.at(-1)).toMatchObject({ status: 'ready' });
+      answer({ ...advertised, moneyUnits: undefined });
+      await refreshing;
+      expect(states.at(-1)).toEqual({ status: 'store_money', reason: 'precision', attempt: 1, money: yen, lastError: expect.any(StorePrecisionError) });
+    });
+
+    it('H6 ignores a passing pre-hold attempt and runs only the hold retry', async () => {
+      let reread!: (value: ServerCapabilities) => void;
+      capabilities.mockReturnValueOnce(new Promise((resolve) => { reread = resolve; }));
+      render({ ...yenSession, token: 'token-B' }, { capabilities }, recheck, hold);
+      await vi.advanceTimersByTimeAsync(0);
+      hold.current!(yenRefusal);
+      expect(states.at(-1)).toMatchObject({ status: 'store_money' });
+      reread(advertised);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(states.at(-1)).toMatchObject({ status: 'store_money', reason: 'precision' });
+      expect(await recheck.current!()).toBe(false);
+      capabilities.mockResolvedValue({ ...advertised, register: 5 });
+      const calls = capabilities.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(retryDelayMs(1));
+      expect(capabilities.mock.calls.length).toBe(calls + 1);
+    });
+
+    it('H7 ignores a failing pre-hold attempt and runs only the hold retry', async () => {
+      let reject!: (error: Error) => void;
+      capabilities.mockReturnValueOnce(new Promise((_, no) => { reject = no; }));
+      render({ ...yenSession, token: 'token-B' }, { capabilities }, recheck, hold);
+      await vi.advanceTimersByTimeAsync(0);
+      hold.current!(yenRefusal);
+      expect(states.at(-1)).toMatchObject({ status: 'store_money' });
+      reject(new Error('Failed to fetch'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(states.at(-1)).toMatchObject({ status: 'store_money', reason: 'precision', attempt: 1 });
+      capabilities.mockResolvedValue({ ...advertised, register: 5 });
+      const calls = capabilities.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(Math.max(retryDelayMs(1), retryDelayMs(2)));
+      expect(capabilities.mock.calls.length).toBe(calls + 1);
+    });
+  });
 
   it.each([2, undefined])('readies a restored EUR session with saved precision %s', async (moneyPrecision) => {
     render({ ...session, moneyPrecision }, { capabilities: vi.fn().mockResolvedValue(storeCapabilities) });
@@ -104,15 +202,30 @@ describe('useSaleSettings', () => {
   });
 
   it('refuses JPY at precision 2 before the plugin verdict and rechecks with backoff', async () => {
-    vi.mocked(readStoreMoney).mockRejectedValue(new StorePrecisionError(2, 'JPY', 0));
-    mount({ capabilities: vi.fn().mockResolvedValue({ orderCreate: 1 }) });
+    vi.mocked(readStoreMoney).mockResolvedValue(yen);
+    render(yenSession, { capabilities: vi.fn().mockResolvedValue({ orderCreate: 1 }) });
     await vi.advanceTimersByTimeAsync(0);
     for (const attempt of [1, 2, 3]) {
-      expect(states.at(-1)).toMatchObject({ status: 'store_money', reason: 'precision', attempt, money: { precision: 2, currency: 'JPY' } });
+      expect(states.at(-1)).toEqual({ status: 'store_money', reason: 'precision', attempt, money: yen, lastError: yenRefusal });
       await vi.advanceTimersByTimeAsync(retryDelayMs(attempt) - 1);
       expect(readStoreMoney).toHaveBeenCalledTimes(attempt);
       await vi.advanceTimersByTimeAsync(1);
     }
+    expect(ready()).toEqual([]);
+  });
+
+  it('readies JPY at precision 2 when the store advertises store units at register 6', async () => {
+    vi.mocked(readStoreMoney).mockResolvedValue(yen);
+    render(yenSession, { capabilities: vi.fn().mockResolvedValue(advertised) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toMatchObject({ status: 'ready', money: yen, capabilities: { moneyUnits: 'store', register: 6 } });
+  });
+
+  it('refuses JPY at precision 2 when the store advertises store units only at register 5', async () => {
+    vi.mocked(readStoreMoney).mockResolvedValue(yen);
+    render(yenSession, { capabilities: vi.fn().mockResolvedValue({ ...advertised, register: 5 }) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toEqual({ status: 'store_money', reason: 'precision', attempt: 1, money: yen, lastError: yenRefusal });
     expect(ready()).toEqual([]);
   });
 
@@ -129,8 +242,8 @@ describe('useSaleSettings', () => {
 
   it('retries a capabilities failure before reporting a precision refusal', async () => {
     const error = new Error('Failed to fetch');
-    vi.mocked(readStoreMoney).mockRejectedValue(new StorePrecisionError(2, 'JPY', 0));
-    mount({ capabilities: vi.fn().mockRejectedValue(error) });
+    vi.mocked(readStoreMoney).mockResolvedValue(yen);
+    render(yenSession, { capabilities: vi.fn().mockRejectedValue(error) });
     await vi.advanceTimersByTimeAsync(0);
     expect(states.at(-1)).toEqual({ status: 'retrying', attempt: 1, lastError: error });
   });
@@ -148,7 +261,7 @@ describe('useSaleSettings', () => {
     expect(states.at(-1)).toMatchObject({ status: 'ready', money });
   });
 
-  it.each([new Error('Failed to fetch'), new StorePrecisionError(2, 'JPY', 0)])('retries a later money error, showing only a precision refusal: %s', async (error) => {
+  it.each([new Error('Failed to fetch')])('retries a later money error without showing it: %s', async (error) => {
     mount({ capabilities: vi.fn().mockResolvedValue(storeCapabilities) });
     await vi.advanceTimersByTimeAsync(0);
     const count = states.length;
@@ -156,12 +269,27 @@ describe('useSaleSettings', () => {
     render(tokenB, current.connector);
     await vi.advanceTimersByTimeAsync(0);
     expect(console.warn).toHaveBeenCalledWith(expect.any(String), error);
-    const refusal = error instanceof StorePrecisionError ? [{ status: 'store_money', reason: 'precision', attempt: 1,
-      money: { precision: 2, currency: 'JPY' }, lastError: error }] : [];
-    expect(states.slice(count)).toEqual(refusal);
-    expect(states.at(-1)).toMatchObject(refusal[0] ?? { status: 'ready', money });
+    expect(states.slice(count)).toEqual([]);
+    expect(states.at(-1)).toMatchObject({ status: 'ready', money });
     await vi.advanceTimersByTimeAsync(retryDelayMs(1));
-    expect(states.slice(count)).toMatchObject([...refusal, { status: 'ready', money }]);
+    expect(states.slice(count)).toMatchObject([{ status: 'ready', money }]);
+  });
+
+  it('shows a precision refusal when a JPY p2 re-read stops advertising store units, and readies when it advertises again', async () => {
+    vi.mocked(readStoreMoney).mockResolvedValue(yen);
+    const capabilities = vi.fn().mockResolvedValueOnce(advertised).mockResolvedValueOnce(storeCapabilities).mockResolvedValue(advertised);
+    render(yenSession, { capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toMatchObject({ status: 'ready', money: yen });
+    const count = states.length;
+    render({ ...yenSession, token: 'token-B' }, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(console.warn).toHaveBeenCalledWith(expect.any(String), yenRefusal);
+    const refusal = { status: 'store_money', reason: 'precision', attempt: 1, money: yen, lastError: yenRefusal };
+    expect(states.slice(count)).toEqual([refusal]);
+    await vi.advanceTimersByTimeAsync(retryDelayMs(1));
+    expect(capabilities).toHaveBeenCalledTimes(3);
+    expect(states.slice(count)).toMatchObject([refusal, { status: 'ready', money: yen }]);
   });
 
   it.each([
@@ -445,16 +573,16 @@ describe('money re-check after ready', () => {
     expect(states).toEqual(initial);
   });
 
-  it.each(['precision', 'changed'] as const)('reports a %s mismatch and stops reading', async (reason) => {
-    start();
+  it.each([
+    ['a live precision change', signedIn, { ...money, precision: 3 }],
+    ['a live currency change', signedIn, usd],
+    ['a live precision change to a session saved without its precision', session, { ...money, precision: 3 }],
+  ] as const)('reports %s as changed and stops reading', async (_, signedInAs, live) => {
+    render(signedInAs, { capabilities }, ref);
     await vi.advanceTimersByTimeAsync(0);
-    const error = new StorePrecisionError(3, 'EUR', 2);
-    if (reason === 'precision') vi.mocked(readStoreMoney).mockRejectedValueOnce(error);
-    else vi.mocked(readStoreMoney).mockResolvedValueOnce(usd);
-    const mismatch = { status: 'store_money', attempt: 1, reason,
-      ...(reason === 'precision' ? { money: { ...money, precision: 3 }, lastError: error } : { money: usd }) };
+    vi.mocked(readStoreMoney).mockResolvedValueOnce(live);
+    const mismatch = { status: 'store_money', attempt: 1, reason: 'changed', money: live };
     await vi.advanceTimersByTimeAsync(retryDelayMs(1));
-    expect(states.at(-1)).toMatchObject(mismatch);
     expect(states).toEqual([...initial, mismatch]);
     await vi.advanceTimersByTimeAsync(300_000);
     expect(states).toEqual([...initial, mismatch]);
@@ -634,7 +762,7 @@ describe('money re-check after ready', () => {
 });
 
 describe('refreshSaleCapabilities', () => {
-  const answer: ServerCapabilities = { ...storeCapabilities, orderCreate: 6, moneyUnits: 'store', registerApproval: { thresholdMinor: 5000 } };
+  const answer: ServerCapabilities = { ...storeCapabilities, orderCreate: 6, moneyUnits: 'store', register: 6, registerApproval: { thresholdMinor: 5000 } };
   const yen = { precision: 2, currency: 'JPY' };
 
   it('clears money on mismatch without reading or replacing capabilities', async () => {
@@ -664,6 +792,47 @@ describe('refreshSaleCapabilities', () => {
     const capabilities = { current: storeCapabilities };
     await refreshSaleCapabilities({ recheck: async () => true, read: async () => answer, money: { current: undefined }, capabilities });
     expect(capabilities.current).toBe(answer);
+  });
+
+  it('R1 clears yen money and keeps capabilities when store units are no longer advertised', async () => {
+    const units = { current: yen }, capabilities = { current: storeCapabilities };
+    const read = async () => ({ ...answer, moneyUnits: undefined });
+    const hold = vi.fn();
+    await refreshSaleCapabilities({ recheck: async () => true, hold: { current: hold }, read, money: units, capabilities });
+    expect(hold).toHaveBeenCalledExactlyOnceWith(expect.any(StorePrecisionError));
+    expect(hold.mock.calls[0][0]).toMatchObject(yen);
+    expect(units.current).toBeUndefined();
+    expect(capabilities.current).toBe(storeCapabilities);
+  });
+
+  it('R2 clears yen money and keeps capabilities when the register drops to 5', async () => {
+    const units = { current: yen }, capabilities = { current: storeCapabilities };
+    const read = async () => ({ ...answer, register: 5 });
+    const hold = vi.fn();
+    await refreshSaleCapabilities({ recheck: async () => true, hold: { current: hold }, read, money: units, capabilities });
+    expect(hold).toHaveBeenCalledExactlyOnceWith(expect.any(StorePrecisionError));
+    expect(hold.mock.calls[0][0]).toMatchObject(yen);
+    expect(units.current).toBeUndefined();
+    expect(capabilities.current).toBe(storeCapabilities);
+  });
+
+  it('R3 refreshes capabilities at k = 0 without advertised store units', async () => {
+    const units = { current: money }, capabilities = { current: storeCapabilities };
+    const answerWithoutUnits = { ...answer, moneyUnits: undefined };
+    const hold = vi.fn();
+    await refreshSaleCapabilities({ recheck: async () => true, hold: { current: hold }, read: async () => answerWithoutUnits, money: units, capabilities });
+    expect(hold).not.toHaveBeenCalled();
+    expect(capabilities.current).toEqual(convertCapabilities(answerWithoutUnits, money));
+    expect(units.current).toBe(money);
+  });
+
+  it('R4 keeps yen money and refreshes capabilities at register 6 with store units', async () => {
+    const units = { current: yen }, capabilities = { current: storeCapabilities };
+    const hold = vi.fn();
+    await refreshSaleCapabilities({ recheck: async () => true, hold: { current: hold }, read: async () => answer, money: units, capabilities });
+    expect(hold).not.toHaveBeenCalled();
+    expect(capabilities.current).toEqual(convertCapabilities(answer, yen));
+    expect(units.current).toBe(yen);
   });
 });
 

@@ -1,14 +1,15 @@
 import {
+  vendureConnector,
   vendureSignIn, vendureStoreSettings, vendureGlobalStockSettings,
 } from '@tallyui/connector-vendure';
-import { SignInError } from '@tallyui/core';
+import { minorUnitDigits, SignInError } from '@tallyui/core';
 import { APP_EN, type AppT } from './app-strings';
 import { checkBarcodeField, isFieldName } from './barcode-field';
 import { logout } from './logout';
 import { MERCHANT_TEXT_MAX, merchantTextProblem } from './merchant-text';
 import { DEVICE_KEY_FALLBACK_NAME, sessionContext, type Session } from './session';
 import { parseStoreEpoch } from './store-epoch';
-import { readStoreMoney, StorePrecisionError, type StoreMoney } from './store-money';
+import { checkStoreMoney, readStoreMoney, StorePrecisionError, type StoreMoney } from './store-money';
 import { normalizeStoreUrl } from './store-url';
 
 export type SignInOutcome = { ok: true; session: Session; storeEpoch?: string } | { ok: false; error: string };
@@ -94,6 +95,7 @@ async function readStore(
 ): Promise<{ ok: true; settings: Session['settings']; stock: Session['stock']; money: StoreMoney } | { ok: false; error: string }> {
   try {
     const [settings, stock, money] = await Promise.all([vendureStoreSettings(context), vendureGlobalStockSettings(context), readStoreMoney(context)]);
+    if (money.precision !== minorUnitDigits(money.currency)) checkStoreMoney(money, await vendureConnector.capabilities!(context));
     if (barcodeField) {
       const check = await checkBarcodeField(context, barcodeField);
       if (check !== 'ok') return { ok: false, error: check === 'missing'

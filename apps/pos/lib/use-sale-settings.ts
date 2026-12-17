@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ServerCapabilities, StoreSettings, TallyConnector } from '@tallyui/core';
 import { sessionContext, sessionKey, type Session } from './session';
-import { readStoreMoney, StorePrecisionError, type StoreMoney } from './store-money';
+import { checkStoreMoney, readStoreMoney, sessionMoneyPrecision, StorePrecisionError, type StoreMoney } from './store-money';
 import { storeCapabilities } from './store-wire';
 
 export type SaleSettings = { settings: StoreSettings; capabilities?: ServerCapabilities };
 export type MoneyRecheck = () => Promise<boolean>;
+/** Holds a ready till as `store_money` (`precision`) when a later capabilities read fails the store-units guard. */
+export type MoneyHold = (error: StorePrecisionError) => void;
 export type SaleSettingsState =
   | { status: 'resolving' | 'retrying' | 'plugin'; attempt: number; lastError?: unknown; capabilities?: ServerCapabilities }
   | { status: 'store_money'; reason: 'precision' | 'changed'; attempt: number; money?: StoreMoney; lastError?: unknown; capabilities?: ServerCapabilities }
@@ -49,8 +51,9 @@ export function readCapabilities(session: Session, connector: TallyConnector, un
   return readWithTimeout((signal) => connector.capabilities!({ ...sessionContext(session), signal }), unmount);
 }
 
-export async function refreshSaleCapabilities({ recheck, read, money, capabilities }: {
+export async function refreshSaleCapabilities({ recheck, hold, read, money, capabilities }: {
   recheck: MoneyRecheck | undefined;
+  hold?: { current: MoneyHold | undefined };
   read: () => Promise<ServerCapabilities | undefined>;
   money: { current: StoreMoney | undefined };
   capabilities: { current: ServerCapabilities | undefined };
@@ -59,7 +62,17 @@ export async function refreshSaleCapabilities({ recheck, read, money, capabiliti
   const answer = await read();
   // Never below MIN_ORDER_CREATE: the outbox would re-send a refused order lower, without the net-discount rule;
   // kept at 4, such an order stays rejected and needs attention instead.
-  if (answer && answer.orderCreate >= MIN_ORDER_CREATE) capabilities.current = money.current ? storeCapabilities(answer, money.current) : answer;
+  if (answer && answer.orderCreate >= MIN_ORDER_CREATE) {
+    if (!money.current) { capabilities.current = answer; return; }
+    // At k ≠ 0 the register wire converts only while the store advertises store units (step D).
+    try { checkStoreMoney(money.current, answer); } catch (error) {
+      if (!(error instanceof StorePrecisionError)) throw error;
+      money.current = undefined;
+      hold?.current?.(error);
+      return;
+    }
+    capabilities.current = storeCapabilities(answer, money.current);
+  }
 }
 
 /**
@@ -70,8 +83,9 @@ export async function refreshSaleCapabilities({ recheck, read, money, capabiliti
  * backoff, so no sale runs on guessed rounding. A store whose plugin is below MIN_ORDER_CREATE or MIN_REGISTER waits the
  * same way, as `plugin`. Only a connector with no `capabilities` read gets default rounding. Once ready, each sign-in to the same store, and each new catalogue connector for it (a changed Product search, 1.11), swaps capabilities in place only after a successful re-read.
  * Each attempt also checks that the live precision matches the currency's digits and neither value has changed since sign-in.
+ * A refresh whose read fails the store-units guard holds the till through `hold` the same way, and the read is retried until it passes.
  */
-export function useSaleSettings(session: Session, connector: TallyConnector, recheck?: { current: MoneyRecheck | undefined }): SaleSettingsState {
+export function useSaleSettings(session: Session, connector: TallyConnector, recheck?: { current: MoneyRecheck | undefined }, hold?: { current: MoneyHold | undefined }): SaleSettingsState {
   const [state, setState] = useState<SaleSettingsState>({ status: 'resolving', attempt: 1 });
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -88,17 +102,12 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
     let cadence: ReturnType<typeof setTimeout> | undefined;
     let nextCount = 1;
     let refused = false;
+    let generation = 0;
     const readMoney = async (count: number): Promise<StoreMoney | Extract<SaleSettingsState, { status: 'store_money' }>> => {
-      try {
-        const money = await readWithTimeout((signal) => readStoreMoney({ ...sessionContext(sessionRef.current), signal }), unmount.signal);
-        if ((sessionRef.current.moneyPrecision !== undefined && sessionRef.current.moneyPrecision !== money.precision) ||
-          sessionRef.current.settings.currency !== money.currency) return { status: 'store_money', reason: 'changed', attempt: count, money };
-        return money;
-      } catch (error) {
-        if (!(error instanceof StorePrecisionError)) throw error;
-        const { precision, currency } = error;
-        return { status: 'store_money', reason: 'precision', attempt: count, money: { precision, currency }, lastError: error };
-      }
+      const money = await readWithTimeout((signal) => readStoreMoney({ ...sessionContext(sessionRef.current), signal }), unmount.signal);
+      if (sessionMoneyPrecision(sessionRef.current) !== money.precision ||
+        sessionRef.current.settings.currency !== money.currency) return { status: 'store_money', reason: 'changed', attempt: count, money };
+      return money;
     };
     const schedule = () => {
       clearTimeout(cadence);
@@ -129,17 +138,19 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
     };
     if (recheck) recheck.current = checkMoney;
     const attempt = async (count: number) => {
+      const started = generation;
       let waiting: Extract<SaleSettingsState, { attempt: number }>;
       try {
         const [money, read] = await Promise.all([
           readMoney(count),
           connector.capabilities ? readCapabilities(sessionRef.current, connector, unmount.signal) : undefined,
         ]);
-        if (unmount.signal.aborted) return;
+        if (unmount.signal.aborted || started !== generation) return;
         if (connector.capabilities && read === undefined) throw new Error("The store's capabilities read was inconclusive");
         if ('status' in money) {
           waiting = money;
         } else {
+          checkStoreMoney(money, read);
           const capabilities = read && storeCapabilities(read, money);
           // Written so a missing or non-numeric orderCreate or register waits too.
           if (capabilities && (!(capabilities.orderCreate >= MIN_ORDER_CREATE) || !((capabilities.register ?? 0) >= MIN_REGISTER))) {
@@ -157,9 +168,12 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
           }
         }
       } catch (error) {
-        waiting = { status: 'retrying', attempt: count, lastError: error };
+        if (error instanceof StorePrecisionError) {
+          const { precision, currency } = error;
+          waiting = { status: 'store_money', reason: 'precision', attempt: count, money: { precision, currency }, lastError: error };
+        } else waiting = { status: 'retrying', attempt: count, lastError: error };
       }
-      if (unmount.signal.aborted) return;
+      if (unmount.signal.aborted || started !== generation) return;
       console.warn("Could not read the store's sale settings; retrying", waiting.status === 'plugin' ? waiting.capabilities : waiting.lastError ?? waiting);
       if (waiting.status === 'store_money') {
         refused = true;
@@ -168,8 +182,23 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
       if (!keep || waiting.status === 'store_money') setState(waiting);
       timer = setTimeout(() => void attempt(count + 1), retryDelayMs(count));
     };
+    // The hold belongs to the effect run that is current when the refusal happens. Only that run's `holdMoney` sets it.
+    // Only an attempt started after the hold, by that same run, clears it, by reaching ready. An attempt started before
+    // the hold may change nothing: it cannot set state, `refused`, `readyRef` or `timer`. The refresh looks the hold up
+    // when it refuses, not when it starts.
+    const holdMoney: MoneyHold = (error) => {
+      if (unmount.signal.aborted || refused) return;
+      refused = true;
+      generation += 1;
+      readyRef.current = false;
+      clearTimeout(cadence); clearTimeout(timer);
+      const { precision, currency } = error;
+      setState({ status: 'store_money', reason: 'precision', attempt: 1, money: { precision, currency }, lastError: error });
+      timer = setTimeout(() => void attempt(2), retryDelayMs(1));
+    };
+    if (hold) hold.current = holdMoney;
     void attempt(1);
-    return () => { unmount.abort(); clearTimeout(timer); clearTimeout(cadence); if (recheck) recheck.current = undefined; };
-  }, [key, connector, session, recheck]);
+    return () => { unmount.abort(); clearTimeout(timer); clearTimeout(cadence); if (recheck) recheck.current = undefined; if (hold) hold.current = undefined; };
+  }, [key, connector, session, recheck, hold]);
   return state;
 }
