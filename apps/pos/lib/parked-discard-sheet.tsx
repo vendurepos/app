@@ -141,7 +141,7 @@ export function ParkedDiscardSheet({ session, drafts, target, cashierRef, discar
         accessibilityLabel={t('vendurepos.approval_sheet.password')} accessibilityLabelledBy="discard-password-label" /></Input>
       {recorded ? <Text testID="discard-recorded-by">{recorded}</Text> : null}
       {notice ? <Text testID="discard-notice">{notice}</Text> : null}
-      {error ? <Text testID="discard-error" role="alert" className="text-destructive">{error}</Text> : null}
+      {error && !confirmClose ? <Text testID="discard-error" role="alert" className="text-destructive">{error}</Text> : null}
       {confirmClose && !done ? <>
         <Text testID="discard-close-warning">{t('vendurepos.parked_discard.close_owed')}</Text>
         <Button testID="discard-close-keep" onPress={() => setConfirmClose(false)}><Text>{t('vendurepos.parked_discard.close_keep')}</Text></Button>

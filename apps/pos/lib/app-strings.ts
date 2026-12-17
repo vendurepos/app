@@ -403,7 +403,7 @@ export const APP_EN = {
   'vendurepos.parked_discard.confirm': 'Discard',
   'vendurepos.parked_discard.finish': 'Finish discarding',
   'vendurepos.parked_discard.close': 'Close',
-  'vendurepos.parked_discard.close_owed': 'The store has approved this discard, but this till hasn’t finished it. If you close now, finishing it needs a manager to sign in again.',
+  'vendurepos.parked_discard.close_owed': 'The store has recorded this discard, but this till hasn’t finished it. If you close now, you’ll need to start the discard again to finish it.',
   'vendurepos.parked_discard.close_keep': 'Keep open',
   'vendurepos.parked_discard.close_anyway': 'Close anyway',
   'vendurepos.parked_discard.plugin_old': 'The store’s VendurePOS plugin needs updating before a manager can approve discarding a parked sale.',

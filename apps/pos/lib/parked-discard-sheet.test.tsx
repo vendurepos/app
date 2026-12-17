@@ -246,7 +246,8 @@ it('C1: closing after a failed stamp asks before dropping the approval', async (
   discardWithApproval.mockRejectedValueOnce(new Error('write failed'));
   await submit();
   act(() => element('discard-close')!.click());
-  expect(element('discard-close-warning')?.textContent).toBe('The store has approved this discard, but this till hasn’t finished it. If you close now, finishing it needs a manager to sign in again.');
+  expect(element('discard-close-warning')?.textContent).toBe('The store has recorded this discard, but this till hasn’t finished it. If you close now, you’ll need to start the discard again to finish it.');
+  expect(element('discard-error')).toBeNull();
   expect(element('discard-close-keep')?.textContent).toBe('Keep open');
   expect(element('discard-close-anyway')?.textContent).toBe('Close anyway');
   expect(onClose).not.toHaveBeenCalled();
@@ -261,6 +262,7 @@ it('C2: Keep open lets Finish stamp with the same approval without a new request
   act(() => element('discard-close')!.click());
   act(() => element('discard-close-keep')!.click());
   expect(element('discard-close-warning')).toBeNull();
+  expect(element('discard-error')?.textContent).toBe('The store recorded the discard, but this till couldn’t finish it. Press Finish discarding to try again.');
   expect(element('discard-finish')).not.toBeNull();
   await act(async () => { element('discard-finish')!.click(); });
   expect(discardWithApproval).toHaveBeenCalledTimes(2);
@@ -276,6 +278,7 @@ it('C3: Close anyway closes and drops the approval', async () => {
   act(() => element('discard-close-anyway')!.click());
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(onDiscarded).not.toHaveBeenCalled();
+  act(() => render(null));
   act(() => render(target));
   expect(element('discard-confirm')).not.toBeNull();
   expect(element('discard-close-warning')).toBeNull();
@@ -295,12 +298,15 @@ it('C5: Close after stamping another till’s approval reports the discard witho
   expect(element('discard-close-warning')).toBeNull();
 });
 
-it('C6: dismissing the dialog after a failed stamp asks first, and a fresh sheet dismisses at once', async () => {
+it('C6: dismissing the dialog after a failed stamp asks first and a second dismiss does not close', async () => {
   discardWithApproval.mockRejectedValueOnce(new Error('write failed'));
   await submit();
   act(() => element('dialog-dismiss')!.click());
   expect(element('discard-close-warning')).not.toBeNull();
   expect(onClose).not.toHaveBeenCalled();
+  act(() => element('dialog-dismiss')!.click());
+  expect(onClose).not.toHaveBeenCalled();
+  expect(element('discard-close-warning')).not.toBeNull();
   act(() => element('discard-close-anyway')!.click());
   expect(onClose).toHaveBeenCalledTimes(1);
 });
@@ -310,4 +316,32 @@ it('C7: dismissing a fresh sheet closes immediately without a warning', () => {
   act(() => element('dialog-dismiss')!.click());
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(element('discard-close-warning')).toBeNull();
+});
+
+it('C8: a draft going away during Finish clears the close warning', async () => {
+  discardWithApproval.mockRejectedValueOnce(new Error('write failed'));
+  await submit();
+  let settle!: (value: 'gone') => void;
+  vi.mocked(parkedInstance).mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+  await act(async () => { element('discard-finish')!.click(); });
+  act(() => element('discard-close')!.click());
+  expect(element('discard-close-warning')).not.toBeNull();
+  await act(async () => { settle('gone'); });
+  expect(element('discard-close-warning')).toBeNull();
+  expect(element('discard-notice')?.textContent).toBe('This parked sale is no longer on this till.');
+  expect(element('discard-confirm')).not.toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it('C9: a successful stamp under the close warning reports the discard', async () => {
+  discardWithApproval.mockRejectedValueOnce(new Error('write failed'));
+  await submit();
+  let stamp!: () => void;
+  discardWithApproval.mockReturnValueOnce(new Promise<void>((resolve) => { stamp = resolve; }));
+  await act(async () => { element('discard-finish')!.click(); });
+  act(() => element('discard-close')!.click());
+  expect(element('discard-close-warning')).not.toBeNull();
+  await act(async () => { stamp(); });
+  expect(onDiscarded).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
 });
