@@ -62,6 +62,10 @@ describe('the TallyPos migration', () => {
       await runner.query(`DELETE FROM tally_register_approval WHERE id IN ('hash-974-approval', 'hash-974-approval-done')`);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries).toEqual([]);
       await new TallyPosParkedIndexBothKinds1792500000000().down(runner);
+      expect(await runner.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'IDX_tally_register_approval_takeover'`)).toEqual([
+        { indexdef: 'CREATE UNIQUE INDEX "IDX_tally_register_approval_takeover" ON public.tally_register_approval USING btree ("channelId", "draftId", "parkedBy", "parkedAt") WHERE (((kind)::text = \'parked_takeover\'::text) AND ("approvedBy" IS NOT NULL))' },
+      ]);
+      expect(await runner.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'IDX_tally_register_approval_parked'`)).toEqual([]);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query)).toEqual([
         'DROP INDEX "public"."IDX_tally_register_approval_takeover"',
         'CREATE UNIQUE INDEX "IDX_tally_register_approval_parked" ON "tally_register_approval" ("channelId", "draftId", "parkedBy", "parkedAt") WHERE "kind" IN (\'parked_takeover\', \'parked_discard\') AND "approvedBy" IS NOT NULL',
@@ -112,9 +116,10 @@ describe('the TallyPos migration', () => {
       await new TallyPosAttemptIndexes1792300000000().up(runner);
       await new TallyPosParkedIndexBothKinds1792500000000().down(runner);
       await runner.query(`INSERT INTO "tally_register_approval" ("id", "channelId", "kind", "sessionId", "draftId", "parkedBy", "parkedAt", "requestedBy", "targetIdentifier", "variance", "approvedBy")
-        VALUES ('down-1098-discard', '1', 'parked_discard', 's-1098', 'draft-1098', 'cashier-1098', 'at-1098', 'down-1098', 'down-1098', NULL, '1')`);
+        VALUES ('down-1098-discard', '1', 'parked_discard', 's-1098', 'draft-1098', 'cashier-1098', 'at-1098', 'down-1098', 'down-1098', NULL, '1'),
+               ('down-1098-takeover', '1', 'parked_takeover', 's-1098', 'draft-1098', 'cashier-1098', 'at-1098-takeover', 'down-1098', 'down-1098', NULL, '1')`);
       await new TallyPosParkedTakeover1792100000000().down(runner);
-      expect(await runner.query(`SELECT count(*)::int AS n FROM "tally_register_approval" WHERE "id" = 'down-1098-discard'`)).toEqual([{ n: 0 }]);
+      expect(await runner.query(`SELECT count(*)::int AS n FROM "tally_register_approval" WHERE "id" IN ('down-1098-discard', 'down-1098-takeover')`)).toEqual([{ n: 0 }]);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([
         'ALTER TABLE "tally_register_approval" ADD "draftId" character varying',
         'ALTER TABLE "tally_register_approval" ADD "kind" character varying NOT NULL DEFAULT \'variance\'',
