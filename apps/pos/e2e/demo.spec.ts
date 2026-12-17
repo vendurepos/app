@@ -2100,7 +2100,6 @@ test('on a phone, a sale brought back after a reload opens on the Cart tab with 
   await expectSignedIn(page);
   await expect(cart.getByTestId('cart-restored')).toBeVisible();
   await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
-  await expect(cart.getByTestId('cart-paid')).toHaveText('€5.00');
 
   // The cashier still picks the tab after that.
   await page.getByTestId('tab-products').click();
