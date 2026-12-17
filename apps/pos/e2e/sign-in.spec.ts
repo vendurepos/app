@@ -688,6 +688,8 @@ test('an in-tender sale with a cash leg taken comes back after a reload, with th
   await cart.getByTestId('cart-restored-dismiss').click();
   await expect(cart.getByTestId('cart-restored')).toHaveCount(0);
   // Mid-sale the restored €5.00 is in the live sale and in its live draft: expected cash counts it once.
+  // The restore removes the live draft and autosave writes it again, async; let that land so both hold the leg.
+  await page.waitForTimeout(1500);
   await page.getByTestId('register-open-panel').click();
   const openPanel = page.getByTestId('register-panel');
   await expect(openPanel.getByTestId('register-panel-expected')).toContainText('€105.00');
