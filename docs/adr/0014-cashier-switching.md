@@ -291,4 +291,5 @@ The plugin (app#1055) records a take-over on `POST /tally/v1/register-approvals`
 
 - The take-over is recorded at the store; the re-stamp is local to this till's drafts (`order_drafts` is a local collection, never replicated).
 - The till trusts its own `cashierRef` for `takenBy`, as §7 already does for sales. The store proves the manager, not the taker.
+- Once the store has recorded a take-over, a retry needs no manager. The store answers the same triple from the same taker with 200 before it reads any password. This is how a till recovers from an answer it lost or dropped (the sheet was closed, the connection failed) and then re-stamps. It grants nothing new: the store has already approved that taker for that sale. Closing the sheet aborts the request, but an approval the store has already recorded stays recorded.
 - Slice (g) is one-way (auth). The plugin release notes owe the `parkedTakeover` flag.
