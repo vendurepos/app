@@ -59,9 +59,10 @@ describe('register approval (contract 3)', () => {
   }
   const superAdmin = () => `Bearer ${adminClient.getAuthToken()}`;
   // A null auth sends no Authorization header at all (test 30's anonymous caller).
-  async function approve(body: unknown, auth: string | null = superAdmin()) {
+  async function approve(body: unknown, auth: string | null = superAdmin(), channelToken?: string) {
     const response = await fetch(`${base}/tally/v1/register-approvals`, { method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(auth === null ? {} : { Authorization: auth }) }, body: JSON.stringify(body) });
+      headers: { 'Content-Type': 'application/json', ...(auth === null ? {} : { Authorization: auth }),
+        ...(channelToken === undefined ? {} : { 'vendure-token': channelToken }) }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json(), headers: response.headers };
   }
   const request = (sessionId: string, extra: Record<string, unknown> = {}) =>
@@ -1300,6 +1301,61 @@ describe('register approval (contract 3)', () => {
       } finally {
         for (const spy of spies) spy.mockRestore();
       }
+    });
+
+    it('X14. a replay is scoped to its channel: the same ids in another channel need credentials and get their own record', async () => {
+      const code = `drop-b-${uuid().slice(0, 8)}`;
+      const channelB = await channel(code);
+      const channelToken = `${code}-token`;
+      async function cashierInB() {
+        const { email } = await admin(['TallyPosSell'], 'Till', 'User', [channelB]);
+        const response = await fetch(`${base}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'vendure-token': channelToken },
+          body: JSON.stringify({ query: `mutation { login(username: "${email}", password: "secret-password") { ... on CurrentUser { id } } }` }) });
+        const token = response.headers.get('vendure-auth-token');
+        expect(token).toBeTruthy();
+        return `Bearer ${token}`;
+      }
+      const auth = await cashierInB();
+      const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager', [channelB]);
+      const list = [item(), item()];
+      const first = await approve(drop(list), await cashier());
+      expect(first.status).toBe(200);
+      expect(await approve(drop(list, { username: own.email, password: 'wrong' }), auth, channelToken)).toMatchObject({ status: 401, body: INVALID });
+      const second = await approve(drop(list, { username: own.email }), auth, channelToken);
+      expect(second.status).toBe(200);
+      expect(second.body.drop.id).not.toBe(first.body.drop.id);
+      const records = await rows().findBy({ droppedKey: keyOf(list), approvedBy: Not(IsNull()) });
+      expect(records).toHaveLength(2);
+      expect(records[0].channelId).not.toBe(records[1].channelId);
+    });
+
+    it("X15. after the actor's failure limit a fresh drop answers 429 and stores nothing, while a recorded set still replays", async () => {
+      const auth = await cashier();
+      const recorded = [item()];
+      const first = await approve(drop(recorded), auth);
+      expect(first.status).toBe(200);
+      for (let count = 0; count < MAX_APPROVAL_FAILURES_PER_ACTOR; count++) {
+        expect((await approve(drop([item()], { username: `${uuid()}@nobody.example`, password: 'wrong' }), auth)).status).toBe(401);
+      }
+      const list = [item()];
+      expect(await approve(drop(list), auth)).toMatchObject({ status: 429, body: { code: 'approval_rate_limited' } });
+      expect(await rows().countBy({ droppedKey: keyOf(list) })).toBe(0);
+      const replay = await approve(drop(recorded), auth);
+      expect(replay.status).toBe(200);
+      expect(replay.body).toEqual(first.body);
+    });
+
+    it("X16. after the username's failure limit, a fresh drop from a new till answers 429 and stores nothing", async () => {
+      const own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
+      for (let till = 0; till < MAX_APPROVAL_FAILURES_PER_IDENTIFIER / MAX_APPROVAL_FAILURES_PER_ACTOR; till++) {
+        const auth = await cashier();
+        for (let count = 0; count < MAX_APPROVAL_FAILURES_PER_ACTOR; count++) {
+          expect((await approve(drop([item()], { username: own.email, password: 'wrong' }), auth)).status).toBe(401);
+        }
+      }
+      const list = [item()];
+      expect(await approve(drop(list, { username: own.email }), await cashier())).toMatchObject({ status: 429, body: { code: 'approval_rate_limited' } });
+      expect(await rows().countBy({ droppedKey: keyOf(list) })).toBe(0);
     });
   });
 });

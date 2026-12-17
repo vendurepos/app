@@ -353,7 +353,7 @@ export class TallyRegisterApproval {
   @Column('varchar', { nullable: true })
   droppedKey: string | null;
 
-  /** #1102: the dropped till updates exactly as the till sent them, set when the manager's approval is recorded. */
+  /** #1102: the dropped till updates as parsed from the till's JSON (numbers past 2^53 lose precision; duplicate keys keep the last), set when the manager's approval is recorded. */
   @Column('simple-json', { nullable: true })
   droppedCommands: DroppedCommand[] | null;
 
