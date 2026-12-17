@@ -246,6 +246,78 @@ describe('finding a Stripe Terminal leg', () => {
     expect(fake.processPaymentIntent).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { name: 'N1a: a collect that loses to another recorded PaymentIntent answers from it (first-started loses)', firstLoses: true },
+    { name: 'N1b: the same, second-started loses', firstLoses: false },
+  ])('$name', async ({ firstLoses }) => {
+    const input = leg();
+    const piA: StripePaymentIntent = { object: 'payment_intent', id: 'pi_a', status: 'requires_payment_method', amount: input.amountMinor,
+      currency: cur.toLowerCase(), amount_capturable: 0, amount_received: 0, metadata: { tally_client_payment_id: input.clientPaymentId } };
+    const piB = { ...piA, id: 'pi_b' };
+    fake.retrievePaymentIntent.mockImplementation(async id => ({ ...piA, id }));
+    let releaseA!: (pi: StripePaymentIntent) => void, releaseB!: (pi: StripePaymentIntent) => void;
+    fake.createPaymentIntent.mockReturnValueOnce(new Promise(resolve => { releaseA = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { releaseB = resolve; }));
+    const collectA = post('collect', input);
+    let collectB: ReturnType<typeof post> | undefined;
+    const winner = firstLoses ? piB : piA, loser = firstLoses ? piA : piB;
+    const answer = { status: 200, body: { paymentIntentId: winner.id } };
+    try {
+      await vi.waitFor(() => expect(fake.createPaymentIntent).toHaveBeenCalledTimes(1));
+      collectB = post('collect', input);
+      await vi.waitFor(() => expect(fake.createPaymentIntent).toHaveBeenCalledTimes(2));
+      (firstLoses ? releaseB : releaseA)(winner);
+      expect(await (firstLoses ? collectB : collectA)).toMatchObject(answer);
+      (firstLoses ? releaseA : releaseB)(loser);
+      expect(await (firstLoses ? collectA : collectB)).toMatchObject(answer);
+    } finally {
+      releaseA(piA);
+      releaseB(piB);
+      await Promise.all([collectA, collectB]);
+    }
+    expect(fake.cancelPaymentIntent.mock.calls).toEqual([[loser.id, expect.stringMatching(new RegExp(`^tally-cancel-${loser.id}-`))]]);
+    expect(fake.processPaymentIntent.mock.calls.map(([, id]) => id)).not.toContain(loser.id);
+    expect(await rows(input.clientPaymentId)).toEqual([{ state: 'created', paymentIntentId: winner.id }]);
+  });
+
+  it('N2: a body-supplied PaymentIntent is never cancelled when find closed the leg', async () => {
+    const input = leg();
+    let release!: (pi: StripePaymentIntent) => void;
+    fake.retrievePaymentIntent.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    const collect = post('collect', { ...input, paymentIntentId: 'pi_old' });
+    try {
+      await vi.waitFor(() => expect(fake.retrievePaymentIntent).toHaveBeenCalledWith('pi_old'));
+      expect(await find(input)).toMatchObject(unknown);
+    } finally {
+      release({ object: 'payment_intent', id: 'pi_old', status: 'requires_payment_method', amount: input.amountMinor, currency: cur.toLowerCase(),
+        amount_capturable: 0, amount_received: 0, metadata: { tally_client_payment_id: input.clientPaymentId } });
+      await collect;
+    }
+    expect(await collect).toMatchObject({ status: 409, body: { code: 'payment_cancelled', paymentIntentId: 'pi_old' } });
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    expect(fake.processPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('N3: two concurrent collects given the same PaymentIntent both carry on', async () => {
+    const input = leg();
+    intent = { object: 'payment_intent', id: 'pi_same', status: 'requires_payment_method', amount: input.amountMinor, currency: cur.toLowerCase(),
+      amount_capturable: 0, amount_received: 0, metadata: { tally_client_payment_id: input.clientPaymentId } };
+    let releaseA!: (pi: StripePaymentIntent) => void, releaseB!: (pi: StripePaymentIntent) => void;
+    fake.createPaymentIntent.mockReturnValueOnce(new Promise(resolve => { releaseA = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { releaseB = resolve; }));
+    const collects = Promise.all([post('collect', input), post('collect', input)]);
+    try {
+      await vi.waitFor(() => expect(fake.createPaymentIntent).toHaveBeenCalledTimes(2));
+    } finally {
+      releaseA(intent);
+      releaseB(intent);
+      await collects;
+    }
+    for (const result of await collects) expect(result).toMatchObject({ status: 200, body: { paymentIntentId: 'pi_same' } });
+    expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
+    expect(await rows(input.clientPaymentId)).toEqual([{ state: 'created', paymentIntentId: 'pi_same' }]);
+  });
+
   it('never reports a missing or mismatched recorded PaymentIntent as an absent leg', async () => {
     const input = leg();
     expect((await post('collect', input)).status).toBe(200);

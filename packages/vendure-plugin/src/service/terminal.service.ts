@@ -161,12 +161,15 @@ export class TallyTerminalService {
         pi = await client.createPaymentIntent({ amount: amountMinor, currency,
           metadata: { tally_client_payment_id: clientPaymentId, tally_client_order_id: clientOrderId } }, `tally-collect-${clientPaymentId}`);
       }
-      if (!row.paymentIntentId && !(await legs.update({ ...where, state: In(['creating', 'refused']), paymentIntentId: IsNull() }, { state: 'created', paymentIntentId: pi.id })).affected
-        && (await legs.findOneByOrFail(where)).paymentIntentId !== pi.id) {
-        await client.cancelPaymentIntent(pi.id, `tally-cancel-${pi.id}-${randomUUID()}`).catch(() => undefined);
-        return refusal(409, 'payment_cancelled', MESSAGES.payment_cancelled, { paymentIntentId: pi.id });
-      }
       const retrieved = !!paymentIntentId;
+      if (!row.paymentIntentId && !(await legs.update({ ...where, state: In(['creating', 'refused']), paymentIntentId: IsNull() }, { state: 'created', paymentIntentId: pi.id })).affected) {
+        const now = await legs.findOneByOrFail(where);
+        if (now.paymentIntentId !== pi.id) {
+          if (!retrieved) await client.cancelPaymentIntent(pi.id, `tally-cancel-${pi.id}-${randomUUID()}`).catch(() => undefined);
+          if (now.paymentIntentId) return this.find(ctx, { clientPaymentId });
+          return refusal(409, 'payment_cancelled', MESSAGES.payment_cancelled, { paymentIntentId: pi.id });
+        }
+      }
       paymentIntentId = pi.id;
       if (retrieved && await stripePaymentIntentRecorded(this.connection, ctx, pi.id)) return refusal(409, 'payment_recorded', MESSAGES.payment_recorded, { paymentIntentId });
       const live = retrieved ? pi : await client.retrievePaymentIntent(pi.id);
