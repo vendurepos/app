@@ -9,6 +9,7 @@ const SETTLE_INTERVAL_MS = 150;
 // A sale needs an open register session: opens this till's drawer with a float. On a narrow screen the open card is
 // on the Cart tab, where the catalogue is hidden; on a wide one the catalogue is beside it, so it leaves the category
 // tiles for All products.
+// On a narrow screen it waits for the hidden catalogue's first sync, so a later tile press does not land while pages arrive (#776).
 export async function openRegister(page: Page, float = '100.00') {
   const card = page.getByTestId('open-register-card');
   await card.getByTestId('open-register-amount').fill(float);
@@ -16,6 +17,7 @@ export async function openRegister(page: Page, float = '100.00') {
   await expect(card).toHaveCount(0);
   await expect(page.getByTestId('register-open-panel')).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) >= WIDE_MIN_WIDTH) await openAllProducts(page);
+  else await waitForCatalogueSynced(page);
 }
 
 /**
@@ -32,9 +34,11 @@ export async function openAllProducts(page: Page) {
   await waitForProductGridSettled(page);
 }
 
-// The catalogue fills page by page while it syncs; a press while a page lands splits or hits a detached tile (Z9, #776).
+// The catalogue fills page by page while it syncs, and a press while a page lands splits or hits a detached tile (Z9, #776).
+// Call it once the catalogue is mounted (shown or hidden): with no status row in the DOM it passes at once.
 export async function waitForCatalogueSynced(page: Page) {
-  await expect(page.getByTestId('catalogue-status-row').getByText('Syncing catalogue…', { exact: true })).toHaveCount(0, { timeout: 60_000 });
+  // Stay under the 60 s per-test timeout (playwright.config.ts) so this wait fails with its own assertion.
+  await expect(page.getByTestId('catalogue-status-row').getByText('Syncing catalogue…', { exact: true })).toHaveCount(0, { timeout: 45_000 });
 }
 
 /** After the catalogue has synced, wait for the product tile order and positions to settle before the first press (#928). */
@@ -59,6 +63,7 @@ export async function waitForProductGridSettled(page: Page) {
     .toBe(3);
 }
 
+/** Wait until the target's box stays the same for three reads SETTLE_INTERVAL_MS apart, then return so a press does not land while layout moves it (#928). */
 export async function waitForBoxSettled(target: Locator, message: string) {
   await expect(target).toBeVisible();
   let previous = '';
