@@ -2142,6 +2142,116 @@ test('a register rebind mid-tender leaves the sale on the drawer its tender pinn
   expect(state!.sessions[sale.sessionId!].registerId).toBe(drawer);
 });
 
+test('a sale with cash taken, reloaded and then its register closed, is in no list until a session opens, then is in Unfinished with its cash and completes once (#1115)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  await typeAmount(page, '5.00');
+  await takePayment(page);
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('cart-paid')).toHaveText('€5.00');
+  // The live-draft write is async; let it finish before reloading the till.
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await expectSignedIn(page);
+  await expect(cart.getByTestId('cart-restored')).toBeVisible();
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await cart.getByTestId('cart-restored-dismiss').click();
+
+  // After a reload the sale is at the cart stage, so the register closes with only a warning.
+  await page.getByTestId('register-open-panel').click();
+  const panel = page.getByTestId('register-panel');
+  await expect(panel.getByTestId('register-panel-expected')).toContainText('€105.00');
+  await panel.getByTestId('register-panel-close').click();
+  await expect(page.getByTestId('close-warning-partlyPaidSale')).toBeVisible();
+  const count = page.getByTestId('register-count');
+  await count.getByTestId('count-amount').fill('105.00');
+  await count.getByTestId('count-close').click();
+  const sheet = page.getByTestId('closure-sheet');
+  await expectClosureCash(page, 'Expected', '€105.00');
+  await sheet.getByTestId('closure-done').click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByTestId('open-register-card')).toBeVisible();
+  // The live-draft write is async; let it finish before reloading the till.
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await expectSignedIn(page);
+  await expect(page.getByTestId('open-register-card')).toBeVisible();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
+
+  await openRegister(page);
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
+  await resumeAndCompleteUnfinishedMugSale(page);
+});
+
+test('a sale with cash taken, then rebound to another open drawer and reloaded, is in Unfinished at once with its cash and completes once (#1115)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  const drawer = await page.evaluate(() => localStorage.getItem('vendurepos.bound_register_id'));
+  expect(drawer).toBeTruthy();
+  expect(drawer).not.toBe('demo-front-counter');
+  await rebindTill(page, 'demo-front-counter');
+  await openRegister(page);
+  await rebindTill(page, drawer!);
+  await expect(page.getByTestId('open-register-card')).toHaveCount(0);
+
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  await typeAmount(page, '5.00');
+  await takePayment(page);
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('cart-paid')).toHaveText('€5.00');
+  await rebindTill(page, 'demo-front-counter');
+  // The live-draft write is async; let it finish before reloading the till.
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await expectSignedIn(page);
+  await expect(page.getByTestId('open-register-card')).toHaveCount(0);
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
+  await resumeAndCompleteUnfinishedMugSale(page);
+});
+
+async function rebindTill(page: Page, registerId: string) {
+  await page.evaluate(id => localStorage.setItem('vendurepos.bound_register_id', id), registerId);
+  await openSettings(page, 'general');
+  await page.getByTestId('settings-back').click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('vendurepos.bound_register_id'))).toBe(registerId);
+}
+
+async function resumeAndCompleteUnfinishedMugSale(page: Page) {
+  await page.getByTestId('parked-open').click();
+  const unfinished = page.locator('[data-testid^="parked-unfinished-"]');
+  await expect(unfinished).toHaveCount(1);
+  await expect(unfinished).toHaveText('Unfinished: the till stopped during this sale');
+  await page.locator('[data-testid^="parked-resume-"]').click();
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  const before = (await demoState(page))!.orders.length;
+  await checkout(page);
+  await expect(cart.getByTestId('cart-paid')).toHaveText('€5.00');
+  await expectBalanceAsEntry(page, '€4.52');
+  await typeAmount(page, '4.52');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expectSaleStored(page);
+  expect((await demoState(page))!.orders.length).toBe(before + 1);
+  expect(await newestOrderPaymentMethods(page)).toEqual(['cash', 'cash']);
+  expect(await newestOrderPaymentAmounts(page)).toEqual([500, 452]);
+  // Each leg counts in the session that took it: this session took only the €4.52.
+  await page.getByTestId('new-sale').click();
+  await page.getByTestId('register-open-panel').click();
+  await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€104.52');
+}
+
 test("the order sheet names the customer, and the sale's day, time and cashier, as v2's order detail", async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
@@ -6208,6 +6318,14 @@ async function newestOrderPaymentMethods(page: Page) {
   const store = new DemoStore({ getItem: (key) => values[keys.indexOf(key)] ?? null, setItem: () => {}, removeItem: () => {} });
   const count = (await demoState(page))?.orders.length ?? 0;
   return (store.order(String(count))?.payments as { method: string }[] | undefined)?.map((payment) => payment.method);
+}
+
+async function newestOrderPaymentAmounts(page: Page) {
+  const keys = [DEMO_STORAGE_KEY, DEMO_INFO_NO_METHODS_KEY];
+  const values = await page.evaluate((names) => names.map((name) => localStorage.getItem(name)), keys);
+  const store = new DemoStore({ getItem: (key) => values[keys.indexOf(key)] ?? null, setItem: () => {}, removeItem: () => {} });
+  const count = (await demoState(page))?.orders.length ?? 0;
+  return (store.order(String(count))?.payments as { amount: number }[] | undefined)?.map((payment) => payment.amount);
 }
 
 test("a demo cashier pays with the channel's Gift voucher tender tile, and the store records it under voucher", async ({ page }) => {
