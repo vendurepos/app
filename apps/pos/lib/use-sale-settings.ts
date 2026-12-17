@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ServerCapabilities, StoreSettings, TallyConnector } from '@tallyui/core';
 import { sessionContext, sessionKey, type Session } from './session';
-import { readStoreMoney, StorePrecisionError, type StoreMoney } from './store-money';
+import { checkStoreMoney, readStoreMoney, sessionMoneyPrecision, StorePrecisionError, type StoreMoney } from './store-money';
 import { storeCapabilities } from './store-wire';
 
 export type SaleSettings = { settings: StoreSettings; capabilities?: ServerCapabilities };
@@ -89,16 +89,10 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
     let nextCount = 1;
     let refused = false;
     const readMoney = async (count: number): Promise<StoreMoney | Extract<SaleSettingsState, { status: 'store_money' }>> => {
-      try {
-        const money = await readWithTimeout((signal) => readStoreMoney({ ...sessionContext(sessionRef.current), signal }), unmount.signal);
-        if ((sessionRef.current.moneyPrecision !== undefined && sessionRef.current.moneyPrecision !== money.precision) ||
-          sessionRef.current.settings.currency !== money.currency) return { status: 'store_money', reason: 'changed', attempt: count, money };
-        return money;
-      } catch (error) {
-        if (!(error instanceof StorePrecisionError)) throw error;
-        const { precision, currency } = error;
-        return { status: 'store_money', reason: 'precision', attempt: count, money: { precision, currency }, lastError: error };
-      }
+      const money = await readWithTimeout((signal) => readStoreMoney({ ...sessionContext(sessionRef.current), signal }), unmount.signal);
+      if (sessionMoneyPrecision(sessionRef.current) !== money.precision ||
+        sessionRef.current.settings.currency !== money.currency) return { status: 'store_money', reason: 'changed', attempt: count, money };
+      return money;
     };
     const schedule = () => {
       clearTimeout(cadence);
@@ -140,6 +134,7 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
         if ('status' in money) {
           waiting = money;
         } else {
+          checkStoreMoney(money, read);
           const capabilities = read && storeCapabilities(read, money);
           // Written so a missing or non-numeric orderCreate or register waits too.
           if (capabilities && (!(capabilities.orderCreate >= MIN_ORDER_CREATE) || !((capabilities.register ?? 0) >= MIN_REGISTER))) {
@@ -157,7 +152,10 @@ export function useSaleSettings(session: Session, connector: TallyConnector, rec
           }
         }
       } catch (error) {
-        waiting = { status: 'retrying', attempt: count, lastError: error };
+        if (error instanceof StorePrecisionError) {
+          const { precision, currency } = error;
+          waiting = { status: 'store_money', reason: 'precision', attempt: count, money: { precision, currency }, lastError: error };
+        } else waiting = { status: 'retrying', attempt: count, lastError: error };
       }
       if (unmount.signal.aborted) return;
       console.warn("Could not read the store's sale settings; retrying", waiting.status === 'plugin' ? waiting.capabilities : waiting.lastError ?? waiting);

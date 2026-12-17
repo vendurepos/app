@@ -1,5 +1,5 @@
 import { vendureChannelCurrency, vendureMoneyPrecision, type VendureMoneyUnits } from '@tallyui/connector-vendure';
-import { minorUnitDigits, type SyncContext } from '@tallyui/core';
+import { minorUnitDigits, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import type { Session } from './session';
 import type { SaleSettingsState } from './use-sale-settings';
 
@@ -29,15 +29,18 @@ export class StorePrecisionError extends Error {
   }
 }
 
-// Until A1b converts the remaining money reads and writes, refuse k ≠ 0.
-// Compare store precision with the channel currency's digits, never with /info.
-export function checkStoreMoney(precision: number, currency: string): StoreMoney {
+// Register contract 6 is where connector-vendure's register-wire.ts converts store units.
+const STORE_UNITS_REGISTER = 6;
+
+// At k ≠ 0 the connector's converters assume the store advertises store units.
+export function checkStoreMoney(money: StoreMoney, capabilities: Pick<ServerCapabilities, 'moneyUnits' | 'register'> | undefined): StoreMoney {
+  const { precision, currency } = money;
   const digits = minorUnitDigits(currency);
-  if (precision !== digits) throw new StorePrecisionError(precision, currency, digits);
-  return { precision, currency };
+  if (precision !== digits && !(capabilities?.moneyUnits === 'store' && (capabilities.register ?? 0) >= STORE_UNITS_REGISTER)) throw new StorePrecisionError(precision, currency, digits);
+  return money;
 }
 
 export async function readStoreMoney(context: SyncContext): Promise<StoreMoney> {
   const [precision, currency] = await Promise.all([vendureMoneyPrecision(context), vendureChannelCurrency(context)]);
-  return checkStoreMoney(precision, currency);
+  return { precision, currency };
 }
