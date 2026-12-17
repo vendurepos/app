@@ -10,7 +10,7 @@ import {
 } from '@tallyui/components';
 import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
-  capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedFor, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
+  capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
   useOrderOutbox, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type TillDisplayService, type UseOrderOutboxResult,
 } from '@tallyui/pos';
@@ -49,7 +49,7 @@ import { cashierHolds, CashierPermissionsContext } from '../lib/cashier-permissi
 import { clearDeviceCashier, deviceCashierPlace, loadDeviceCashier, saveDeviceCashier } from '../lib/device-cashier';
 import { forgetCashier, recordCheckedCashier, savedCashiers } from '../lib/saved-cashiers';
 import { handToRows, parkedByAnother, parkForSwitch, switchCashier, type HandToRow } from '../lib/switch-cashier';
-import { othersParked } from '../lib/parked-takeover';
+import { parkedLists } from '../lib/parked-takeover';
 import { OtherParkedSheet } from '../lib/other-parked-sheet';
 import { useCashierCheckAdvertised } from '../lib/use-cashier-check';
 import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef } from '../lib/live-sale';
@@ -864,8 +864,7 @@ function Sale({
   }, [drafts]);
   // ADR 0014 §5: show the current cashier's parked sales and unstamped ones (the device name's and unstamped ones when no cashier is chosen).
   // A device-key till without the cashier layer shows all parked sales, as before M7.
-  const mine = useMemo(() => parkedByCashier ? parkedFor(parked, identity) : parked, [parked, identity, parkedByCashier]);
-  const others = useMemo(() => parkedByCashier ? othersParked(parked, identity) : [], [parked, identity, parkedByCashier]);
+  const { mine, others } = useMemo(() => parkedLists(parked, identity, parkedByCashier), [parked, identity, parkedByCashier]);
   const [othersOpen, setOthersOpen] = useState(false);
   const paidMinor = capturedMinor(sale.order.payments);
   useEffect(() => onHolds({ parkedSales: mine.length, paidMinor }), [mine.length, paidMinor, onHolds]);

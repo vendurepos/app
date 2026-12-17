@@ -47,8 +47,8 @@ const onTakenOver = vi.fn();
 const onOpenChange = vi.fn((open: boolean) => render(open));
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-function render(open: boolean) {
-  root.render(createElement(OtherParkedSheet, { session, drafts, cashierRef, others, currency: 'EUR', open, onOpenChange, onTakenOver }));
+function render(open: boolean, cashier = cashierRef) {
+  root.render(createElement(OtherParkedSheet, { session, drafts, cashierRef: cashier, others, currency: 'EUR', open, onOpenChange, onTakenOver }));
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -89,7 +89,7 @@ it.each([
 ] as const)('does not send credentials when the fresh capability read returns %s', async (flag, message) => {
   vi.mocked(readParkedTakeoverAdvertised).mockResolvedValue(flag);
   await submit();
-  expect(readParkedTakeoverAdvertised).toHaveBeenCalledWith(session);
+  expect(readParkedTakeoverAdvertised).toHaveBeenCalledWith(session, expect.any(AbortSignal));
   expect(element('takeover-error')?.textContent).toBe(message);
   expect(element('takeover-password')?.value).toBe('');
   expect(requestParkedTakeover).not.toHaveBeenCalled();
@@ -98,7 +98,7 @@ it.each([
 it('requests the selected triple for this cashier and returns to the list after its matching restamp', async () => {
   vi.mocked(restampTakenOver).mockResolvedValue('restamped');
   await submit();
-  expect(requestParkedTakeover).toHaveBeenCalledWith(session, { ...expected, takenBy: cashierRef, username: 'manager', password: 'pw-secret' });
+  expect(requestParkedTakeover).toHaveBeenCalledWith(session, { ...expected, takenBy: cashierRef, username: 'manager', password: 'pw-secret' }, vi.mocked(readParkedTakeoverAdvertised).mock.calls[0][1]);
   expect(restampTakenOver).toHaveBeenCalledWith(drafts, expected, takeover, cashierRef);
   expect(onTakenOver).toHaveBeenCalledTimes(1);
   expect(element('takeover-confirm')).toBeNull();
@@ -106,12 +106,33 @@ it('requests the selected triple for this cashier and returns to the list after 
   expect(element('takeover-password')?.value).toBe('');
 });
 
-it.each(['mismatch', 'gone', 'changed'] as const)('reports %s without opening Parked', async outcome => {
-  vi.mocked(restampTakenOver).mockResolvedValue(outcome);
+it('reports mismatch without opening Parked', async () => {
+  vi.mocked(restampTakenOver).mockResolvedValue('mismatch');
   await submit();
-  expect(element('takeover-error')?.textContent).toBe(englishT(`vendurepos.parked_takeover.${outcome}`));
+  expect(element('takeover-error')?.textContent).toBe(englishT('vendurepos.parked_takeover.mismatch'));
   expect(element('takeover-password')?.value).toBe('');
   expect(onTakenOver).not.toHaveBeenCalled();
+});
+
+it.each(['gone', 'changed'] as const)('returns to the list with a %s notice until another selection', async outcome => {
+  vi.mocked(restampTakenOver).mockResolvedValue(outcome);
+  await submit();
+  expect(element('other-parked-notice')?.textContent).toBe(englishT(`vendurepos.parked_takeover.${outcome}`));
+  expect(element('takeover-confirm')).toBeNull();
+  expect(onTakenOver).not.toHaveBeenCalled();
+  choose();
+  expect(element('takeover-password')?.value).toBe('');
+  act(() => element('takeover-back')!.click());
+  expect(element('other-parked-notice')).toBeNull();
+});
+
+it('reports a rejected restamp and allows another confirm with a fresh password', async () => {
+  vi.mocked(restampTakenOver).mockRejectedValueOnce(new Error('write failed'));
+  await submit();
+  expect(element('takeover-error')?.textContent).toBe(englishT('vendurepos.parked_takeover.failed'));
+  expect(element('takeover-password')?.value).toBe('');
+  act(() => fields['takeover-password']('new password'));
+  expect(element('takeover-confirm')?.disabled).toBe(false);
 });
 
 it('shows who already took and approved the sale without writing or offering confirm again', async () => {
@@ -122,6 +143,15 @@ it('shows who already took and approved the sale without writing or offering con
   expect(restampTakenOver).not.toHaveBeenCalled();
   expect(element('takeover-confirm')).toBeNull();
   expect(element('takeover-password')?.value).toBe('');
+});
+
+it.each(['approvedByName', 'takenBy'] as const)('reports mismatch for a recorded answer with blank %s', async field => {
+  const recorded = { takenBy: cashierRef, approvedByName: 'Manager', takenAt: takeover.takenAt, [field]: '  ' };
+  vi.mocked(requestParkedTakeover).mockResolvedValue({ ok: false, code: 'recorded', recorded });
+  await submit();
+  expect(element('takeover-error')?.textContent).toBe(englishT('vendurepos.parked_takeover.mismatch'));
+  expect(element('takeover-recorded')).toBeNull();
+  expect(restampTakenOver).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -135,12 +165,49 @@ it.each([
   expect(restampTakenOver).not.toHaveBeenCalled();
 });
 
-it('drops an answer after closing, even when the same sale is selected again', async () => {
+it('aborts the capability read on close and ignores a late advertised flag', async () => {
+  let answer!: (advertised: boolean) => void;
+  vi.mocked(readParkedTakeoverAdvertised).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+  await submit();
+  const signal = vi.mocked(readParkedTakeoverAdvertised).mock.calls[0][1];
+  expect(signal?.aborted).toBe(false);
+  act(() => element('other-parked-close')!.click());
+  expect(signal?.aborted).toBe(true);
+  await act(async () => { answer(true); });
+  expect(requestParkedTakeover).not.toHaveBeenCalled();
+});
+
+it('ignores a late successful restamp after closing and reopening', async () => {
+  let answer!: (outcome: 'restamped') => void;
+  vi.mocked(restampTakenOver).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+  await submit();
+  act(() => element('other-parked-close')!.click());
+  act(() => render(true));
+  await act(async () => { answer('restamped'); });
+  expect(onTakenOver).not.toHaveBeenCalled();
+  expect(element('other-parked-notice')).toBeNull();
+  choose();
+  expect(element('takeover-error')).toBeNull();
+});
+
+it('clears the selection and password when the signed-in cashier changes', () => {
+  choose();
+  act(() => fields['takeover-password']('pw-secret'));
+  act(() => render(true, 'Next cashier'));
+  expect(element('takeover-password')).toBeNull();
+  choose();
+  expect(element('takeover-password')?.value).toBe('');
+});
+
+it('aborts the POST and drops its answer after closing, even when the same sale is selected again', async () => {
   let answer!: (result: TakeoverResult) => void;
   vi.mocked(requestParkedTakeover).mockImplementation(() => new Promise(resolve => { answer = resolve; }));
   await submit();
   expect(element('takeover-confirm')?.disabled).toBe(true);
+  const signal = vi.mocked(requestParkedTakeover).mock.calls[0][2];
+  expect(signal?.aborted).toBe(false);
   act(() => element('other-parked-close')!.click());
+  expect(signal?.aborted).toBe(true);
   expect(onOpenChange).toHaveBeenCalledWith(false);
   act(() => render(true));
   choose();

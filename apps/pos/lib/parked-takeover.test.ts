@@ -2,7 +2,7 @@ import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openOrderStore, orderDrafts } from './orders-db';
-import { othersParked, parkedTakeoverAdvertised, readParkedTakeoverAdvertised, requestParkedTakeover, restampTakenOver } from './parked-takeover';
+import { othersParked, parkedLists, parkedTakeoverAdvertised, readParkedTakeoverAdvertised, requestParkedTakeover, restampTakenOver } from './parked-takeover';
 import { sessionContext, type Session } from './session';
 
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
@@ -29,6 +29,23 @@ describe('parkedTakeoverAdvertised', () => {
 it('lists only other stamped drafts, in order and without folding case', () => {
   const parked = [{}, { parkedBy: '' }, { parkedBy: 'ann@example.com' }, { parkedBy: 'bob@example.com' }, { parkedBy: 'Ann@Example.com' }];
   expect(othersParked(parked, 'ann@example.com')).toEqual(parked.slice(3));
+});
+
+describe('parkedLists', () => {
+  const summary = { parkedAt: expected.parkedAt, source: 'local', itemCount: 1, totalMinor: 500 } as const;
+  const own = { ...summary, id: 'own', parkedBy: cashierRef };
+  const other = { ...summary, id: 'other', parkedBy: expected.parkedBy };
+  const unstamped = { ...summary, id: 'unstamped' };
+  const mixedCase = { ...summary, id: 'mixed', parkedBy: 'bob@example.com' };
+  const parked = [own, other, unstamped, mixedCase];
+  it('splits by exact cashier identity, keeping unstamped sales with mine', () => {
+    expect(parkedLists(parked, cashierRef, true)).toEqual({ mine: [own, unstamped], others: [other, mixedCase] });
+  });
+  it('returns all sales in order and no others with cashier parking off', () => {
+    const lists = parkedLists(parked, cashierRef, false);
+    expect(lists).toEqual({ mine: parked, others: [] });
+    expect(lists.mine).not.toBe(parked);
+  });
 });
 
 describe('takeover store client', () => {
@@ -59,11 +76,21 @@ describe('takeover store client', () => {
     fetchMock.mockResolvedValue(Response.json({ takeover: { ...takeover, approvedBy: undefined }, code: 'approval_forbidden' }));
     expect(await requestParkedTakeover(session, input)).toEqual({ ok: false, code: 'failed' });
   });
+  it('passes the supplied signal to the approval POST', async () => {
+    const { signal } = new AbortController();
+    fetchMock.mockResolvedValue(Response.json({ takeover }));
+    await requestParkedTakeover(session, input, signal);
+    expect(fetchMock.mock.calls[0][1]?.signal).toBe(signal);
+  });
   it('drops extra fields on a successful takeover', async () => {
     fetchMock.mockResolvedValue(Response.json({ takeover: { ...takeover, extra: true } }));
     expect(await requestParkedTakeover(session, input)).toEqual({ ok: true, takeover });
   });
   const recorded = { takenBy: 'other', approvedByName: 'Supervisor', takenAt: takeover.takenAt };
+  it('does not accept a recorded takeover from a 400', async () => {
+    fetchMock.mockResolvedValue(Response.json({ code: 'takeover_recorded', data: recorded }, { status: 400 }));
+    expect(await requestParkedTakeover(session, input)).toEqual({ ok: false, code: 'failed' });
+  });
   const empty = { takenBy: '', approvedByName: '', takenAt: '' };
   it.each([[recorded, recorded], [undefined, empty], ['invalid', empty], [{ takenBy: 'other', takenAt: 123 }, { ...empty, takenBy: 'other' }]] as const)(
     'reports a conflicting takeover with data %j', async (data, result) => {

@@ -1,3 +1,4 @@
+import { parkedFor, type ParkedOrderSummary } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { readInfoBody, STORE_CODES, type ApprovalFailureCode } from './manager-approval';
 import { sessionContext, type Session } from './session';
@@ -29,10 +30,14 @@ export function othersParked<T extends { parkedBy?: string }>(parked: readonly T
   return parked.filter(draft => !!draft.parkedBy && draft.parkedBy !== cashierRef);
 }
 
-export async function requestParkedTakeover(session: Session, input: ParkedTriple & { takenBy: string; username: string; password: string }): Promise<TakeoverResult> {
+export function parkedLists(parked: readonly ParkedOrderSummary[], identity: string, parkedByCashier: boolean): { mine: ParkedOrderSummary[]; others: ParkedOrderSummary[] } {
+  return parkedByCashier ? { mine: parkedFor(parked, identity), others: othersParked(parked, identity) } : { mine: [...parked], others: [] };
+}
+
+export async function requestParkedTakeover(session: Session, input: ParkedTriple & { takenBy: string; username: string; password: string }, signal?: AbortSignal): Promise<TakeoverResult> {
   const { draftId, parkedBy, parkedAt, takenBy, username, password } = input;
   const response = await fetch(`${session.url}/tally/v1/register-approvals`, {
-    method: 'POST', headers: { ...sessionContext(session).headers, 'content-type': 'application/json' },
+    method: 'POST', signal, headers: { ...sessionContext(session).headers, 'content-type': 'application/json' },
     body: JSON.stringify({ parkedSale: { draftId, parkedBy, parkedAt }, takenBy, username, password }),
   }).catch(() => null);
   if (!response) return { ok: false, code: 'store_unreachable' };

@@ -19,11 +19,15 @@ export function OtherParkedSheet({ session, drafts, others, cashierRef, currency
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [recorded, setRecorded] = useState('');
   const [busy, setBusy] = useState(false);
   const activeRequest = useRef<symbol | null>(null);
+  const controller = useRef<AbortController | null>(null);
   const reset = useCallback(() => {
     activeRequest.current = null;
+    controller.current?.abort();
+    controller.current = null;
     setRow(null);
     setUsername('');
     setPassword('');
@@ -33,25 +37,28 @@ export function OtherParkedSheet({ session, drafts, others, cashierRef, currency
   }, []);
   useLayoutEffect(() => {
     reset();
-    return () => { activeRequest.current = null; };
+    setNotice('');
+    return () => { activeRequest.current = null; controller.current?.abort(); };
   }, [open, cashierRef, reset]);
   const changeOpen = (next: boolean) => {
-    if (!next) reset();
+    if (!next) { reset(); setNotice(''); }
     onOpenChange(next);
   };
   const confirm = async () => {
     if (!row || busy || !username.trim() || !password) return;
     const pending = Symbol();
     activeRequest.current = pending;
+    controller.current = new AbortController();
+    const { signal } = controller.current;
     setBusy(true);
     setError('');
     try {
-      const advertised = await readParkedTakeoverAdvertised(session);
+      const advertised = await readParkedTakeoverAdvertised(session, signal);
       if (pending !== activeRequest.current) return;
       if (advertised === null) return setError(approvalFailureText('store_unreachable', t));
       if (!advertised) return setError(t('vendurepos.parked_takeover.plugin_old'));
       const expected = { draftId: row.id, parkedBy: row.parkedBy!, parkedAt: row.parkedAt };
-      const result = await requestParkedTakeover(session, { ...expected, takenBy: cashierRef, username: username.trim(), password });
+      const result = await requestParkedTakeover(session, { ...expected, takenBy: cashierRef, username: username.trim(), password }, signal);
       if (pending !== activeRequest.current) return;
       if (result.ok) {
         const outcome = await restampTakenOver(drafts, expected, result.takeover, cashierRef);
@@ -59,16 +66,19 @@ export function OtherParkedSheet({ session, drafts, others, cashierRef, currency
         switch (outcome) {
           case 'restamped': reset(); onTakenOver(); break;
           case 'mismatch': setError(t('vendurepos.parked_takeover.mismatch')); break;
-          case 'gone': setError(t('vendurepos.parked_takeover.gone')); break;
-          case 'changed': setError(t('vendurepos.parked_takeover.changed')); break;
+          case 'gone': reset(); setNotice(t('vendurepos.parked_takeover.gone')); break;
+          case 'changed': reset(); setNotice(t('vendurepos.parked_takeover.changed')); break;
         }
       } else if (result.code === 'recorded') {
-        setRecorded(t('vendurepos.parked_takeover.recorded', result.recorded));
+        if (!result.recorded.takenBy.trim() || !result.recorded.approvedByName.trim()) setError(t('vendurepos.parked_takeover.mismatch'));
+        else setRecorded(t('vendurepos.parked_takeover.recorded', result.recorded));
       } else if (result.code === 'forbidden') {
         setError(t('vendurepos.parked_takeover.forbidden'));
       } else if (result.code === 'failed' || result.code === 'session_gone' || result.code === 'request_unknown') {
         setError(t('vendurepos.parked_takeover.failed'));
       } else setError(approvalFailureText(result.code, t));
+    } catch {
+      if (pending === activeRequest.current) setError(t('vendurepos.parked_takeover.failed'));
     } finally {
       if (pending === activeRequest.current) { setPassword(''); setBusy(false); }
     }
@@ -99,10 +109,11 @@ export function OtherParkedSheet({ session, drafts, others, cashierRef, currency
         <Button testID="takeover-back" onPress={reset}><Text>{t('vendurepos.parked_takeover.back')}</Text></Button>
       </> : <>
         <Text>{t('vendurepos.parked_takeover.intro')}</Text>
+        {notice ? <Text testID="other-parked-notice">{notice}</Text> : null}
         {others.map(sale => <Fragment key={sale.id}>
           {summary(sale)}
           {(sale.paidMinor ?? 0) > 0 ? <Text testID={`other-parked-${sale.id}-payment`}>{t('vendurepos.parked_takeover.holds_payment')}</Text> : null}
-          <Button testID={`other-parked-${sale.id}-take-over`} onPress={() => setRow(sale)}><Text>{t('vendurepos.parked_takeover.take_over')}</Text></Button>
+          <Button testID={`other-parked-${sale.id}-take-over`} onPress={() => { setNotice(''); setRow(sale); }}><Text>{t('vendurepos.parked_takeover.take_over')}</Text></Button>
         </Fragment>)}
       </>}
       <Button testID="other-parked-close" onPress={() => changeOpen(false)}><Text>{t('vendurepos.parked_takeover.close')}</Text></Button>
