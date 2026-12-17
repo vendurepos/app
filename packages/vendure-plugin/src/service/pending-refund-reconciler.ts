@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { HistoryEntryType } from '@vendure/common/lib/generated-types';
-import { EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { ConfigService, EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { In, Like, Raw } from 'typeorm';
+import { currencyDecimals, minorToMajor } from '../vendored/money';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
 import { loggerCtx } from './errors';
 import { isTallyStripePayment } from './stripe-marker';
@@ -50,7 +51,13 @@ export class PendingRefundReconciler {
   now: () => Date = () => new Date();
   /** Replaced in tests. */
   deadlineMs = RECONCILE_STRIPE_DEADLINE_MS;
-  constructor(private connection: TransactionalConnection, private orderService: OrderService, private historyService: HistoryService, private contexts: RequestContextService) {}
+  /** Vendure raw units, plugin raw everywhere. */
+  moneyPrecision: () => number = () => this.configService.entityOptions.moneyStrategy.precision ?? 2;
+  constructor(private connection: TransactionalConnection, private orderService: OrderService, private historyService: HistoryService, private contexts: RequestContextService, private configService: ConfigService) {}
+
+  private formatMoney(minor: number, decimals: number, currency: string): string {
+    return `${minorToMajor(minor, decimals)} ${currency}`;
+  }
 
   private warn(message: string, secretKey: string) {
     Logger.warn(secretKey ? message.replaceAll(secretKey, '[redacted]') : message, loggerCtx);
@@ -146,8 +153,17 @@ export class PendingRefundReconciler {
         }
         if (match.amount !== refund.total) {
           this.warn(`Stripe refund ${match.id} carries key ${key} but refunds ${match.amount}, not ${refund.total}; not adopting it`, secretKey);
+          const first = !refund.metadata.tallyUnmatchedAt;
           refund.metadata.tallyCheckedAt = this.now().toISOString();
+          if (first) refund.metadata.tallyUnmatchedAt = refund.metadata.tallyCheckedAt;
           await refunds.save(refund);
+          if (first) {
+            published = true;
+            const money = this.formatMoney(refund.total, this.moneyPrecision(), order.currencyCode);
+            const stripeMoney = this.formatMoney(match.amount, currencyDecimals(order.currencyCode), order.currencyCode);
+            const note = `Card refund of ${money} was marked as not reached, but Stripe's refund ${match.id} under its key (${key}) refunds ${stripeMoney}, not ${money}, so the POS does not match it to this refund. Stripe may have paid the customer ${stripeMoney}. Check it in Stripe before you retry the refund or pay the customer another way.`;
+            await this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: 'ORDER_NOTE' as HistoryEntryType.ORDER_NOTE, data: { note } }, false);
+          }
           continue;
         }
         refund.transactionId = match.id;
@@ -164,7 +180,7 @@ export class PendingRefundReconciler {
         published = true;
         const result = await this.orderService.transitionRefundToState(ctx, refund.id, match.status === 'succeeded' ? 'Settled' : 'Pending', match.id);
         if (!('state' in result)) throw new Error(result.message);
-        const money = `${(refund.total / 100).toFixed(2)} ${order.currencyCode}`;
+        const money = this.formatMoney(refund.total, this.moneyPrecision(), order.currencyCode);
         const note = `Card refund ${match.id} of ${money} reached Stripe after it was marked as not reached; it is recorded as ${result.state} now. Do not pay the customer again.`;
         await this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: 'ORDER_NOTE' as HistoryEntryType.ORDER_NOTE, data: { note } }, false);
         rows.push({ id: refund.id, state: result.state, checked: true, needsAttention: false });
@@ -175,7 +191,7 @@ export class PendingRefundReconciler {
       const unadopted = typeof key === 'string' && !refund.metadata.stripeRefundId;
       const match = unadopted ? list.data.find(entry => entry.metadata?.tally_refund_key === key) : list.data.find(entry => entry.id === stripeId);
       if (unadopted && match) {
-        const money = `${(refund.total / 100).toFixed(2)} ${order.currencyCode}`;
+        const money = this.formatMoney(refund.total, this.moneyPrecision(), order.currencyCode);
         const saveUnmatched = async (note: string) => {
           const first = !refund.metadata.tallyUnmatchedAt;
           refund.metadata.tallyCheckedAt = this.now().toISOString();
@@ -194,7 +210,7 @@ export class PendingRefundReconciler {
         }
         if (match.amount !== refund.total) {
           this.warn(`Stripe refund ${match.id} carries key ${key} but refunds ${match.amount}, not ${refund.total}; not adopting it`, secretKey);
-          const stripeMoney = `${(match.amount / 100).toFixed(2)} ${order.currencyCode}`;
+          const stripeMoney = this.formatMoney(match.amount, currencyDecimals(order.currencyCode), order.currencyCode);
           await saveUnmatched(`Card refund of ${money} stays pending: Stripe's refund ${match.id} under its key (${key}) refunds ${stripeMoney}, not ${money}, so the POS does not match it to this refund. This refund still counts as paid out. Check it in Stripe. Do not pay the customer again until you have.`);
           rows.push({ id: refund.id, state: 'Pending', checked: false, needsAttention: this.overdue(refund) });
           continue;
@@ -206,7 +222,7 @@ export class PendingRefundReconciler {
       }
       let state: Refund['state'] = refund.state;
       let checked = true;
-      const money = `${(refund.total / 100).toFixed(2)} ${order.currencyCode}`;
+      const money = this.formatMoney(refund.total, this.moneyPrecision(), order.currencyCode);
       let note: string | undefined;
       if (unadopted && !match) {
         const now = this.now();
