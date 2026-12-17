@@ -569,7 +569,7 @@ describe('register approval (contract 3)', () => {
     const elsewhere = decode(await channel('approval-d'));
     await connection.rawConnection.getRepository(TallyCommand).update({ id: command.id }, { channelId: String(elsewhere) });
     expect(await ask({ closureId })).toMatchObject(UNKNOWN);
-    const BOTH = { status: 400, body: { code: 'invalid_payload', message: 'Expected exactly one of variance, closureId, counted or parkedSale' } };
+    const BOTH = { status: 400, body: { code: 'invalid_payload', message: 'Expected exactly one of variance, closureId, counted, parkedSale or parkedDiscard' } };
     expect(await ask({ closureId, variance: { cash: 600 } })).toMatchObject(BOTH);
     expect(await ask({})).toMatchObject(BOTH);
   });
@@ -702,19 +702,20 @@ describe('register approval (contract 3)', () => {
     expect((await approvals().findOneByOrFail({ tokenHash: sha256(later.body.approval) })).variance).toEqual({ cash: 600 });
   });
 
+  type Subject = { draftId: string; parkedBy: string; parkedAt: string; takenBy: string };
+  const stamp = () => `cashier-${uuid()}`;
+  const subject = (): Subject => ({ draftId: uuid(), parkedBy: stamp(), parkedAt: new Date(Date.now() + n++).toISOString(), takenBy: stamp() });
+  const takeover = ({ draftId, parkedBy, parkedAt, takenBy }: Subject, extra: Record<string, unknown> = {}) =>
+    ({ parkedSale: { draftId, parkedBy, parkedAt }, takenBy, username: manager.email, password: 'secret-password', ...extra });
+  async function whoAmI(auth: string) {
+    const response = await fetch(`${base}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth },
+      body: JSON.stringify({ query: 'query { me { id } }' }) });
+    return decode((await response.json()).data.me.id);
+  }
+  const issued = async (draftId: string) => (await approvals().findBy({ draftId })).filter(row => row.approvedBy !== null);
+
   // #970: the same route records a manager's take-over of a parked sale; no proof, so it can never approve a closure.
   describe('parked-sale take-over (#970)', () => {
-    type Subject = { draftId: string; parkedBy: string; parkedAt: string; takenBy: string };
-    const stamp = () => `cashier-${uuid()}`;
-    const subject = (): Subject => ({ draftId: uuid(), parkedBy: stamp(), parkedAt: new Date(Date.now() + n++).toISOString(), takenBy: stamp() });
-    const takeover = ({ draftId, parkedBy, parkedAt, takenBy }: Subject, extra: Record<string, unknown> = {}) =>
-      ({ parkedSale: { draftId, parkedBy, parkedAt }, takenBy, username: manager.email, password: 'secret-password', ...extra });
-    async function whoAmI(auth: string) {
-      const response = await fetch(`${base}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth },
-        body: JSON.stringify({ query: 'query { me { id } }' }) });
-      return decode((await response.json()).data.me.id);
-    }
-    const issued = async (draftId: string) => (await approvals().findBy({ draftId })).filter(row => row.approvedBy !== null);
     let first: Subject & { takenAt: string };
 
     it('T1. a manager with ApproveTallyPosVariance records the take-over: approver, time, draft, stamp and taker, and no proof', async () => {
@@ -807,7 +808,7 @@ describe('register approval (contract 3)', () => {
       const sale = subject();
       const valid = takeover(sale);
       const cases: Array<[unknown, string]> = [
-        [{ ...valid, variance: { cash: 600 } }, 'Expected exactly one of variance, closureId, counted or parkedSale'],
+        [{ ...valid, variance: { cash: 600 } }, 'Expected exactly one of variance, closureId, counted, parkedSale or parkedDiscard'],
         [{ ...valid, sessionId: uuid() }, 'sessionId: not allowed with parkedSale'],
         [request(uuid(), { takenBy: sale.takenBy }), 'takenBy: allowed only with parkedSale'],
         [{ ...valid, takenBy: sale.parkedBy }, 'takenBy: expected a cashier other than parkedBy'],
@@ -876,6 +877,201 @@ describe('register approval (contract 3)', () => {
       } finally {
         spy.mockRestore();
       }
+    });
+  });
+
+  describe('parked-sale discard (U11)', () => {
+    const discard = ({ draftId, parkedBy, parkedAt }: Subject, sessionId: string, discardedBy: string, extra: Record<string, unknown> = {}) =>
+      ({ parkedDiscard: { draftId, parkedBy, parkedAt }, sessionId, discardedBy, username: manager.email, password: 'secret-password', ...extra });
+    const first = subject();
+    let firstSession: string;
+    let firstBody: Record<string, unknown>;
+
+    it('D1. a manager records a discard by the parking cashier, with the session id as sent', async () => {
+      const auth = await cashier();
+      const { s, r } = await session(2);
+      firstSession = uuid();
+      expect(await send(open(firstSession, r, 2))).toMatchObject({ status: 'applied', register: { session: { id: s }, resumed: { fromSessionId: firstSession } } });
+      const payload = discard(first, firstSession, first.parkedBy);
+      const { status, body } = await approve(payload, auth);
+      expect(status).toBe(200);
+      expect(body).toEqual({ discard: { ...payload.parkedDiscard, sessionId: firstSession, discardedBy: first.parkedBy,
+        approvedBy: manager.userId, approvedByName: 'Mia Manager', discardedAt: expect.any(String) } });
+      const row = await approvals().findOneByOrFail({ draftId: first.draftId });
+      expect(row).toMatchObject({ kind: 'parked_discard', ...payload.parkedDiscard, sessionId: firstSession, takenBy: first.parkedBy,
+        approvedBy: manager.userId, approvedByName: 'Mia Manager', requestedBy: await whoAmI(auth), targetIdentifier: attemptIdentifier(manager.email),
+        variance: null, tokenHash: null, expiresAt: null });
+      expect(row.usedAt!.toISOString()).toBe(body.discard.discardedAt);
+      firstBody = body;
+    });
+
+    it('D2. a wrong password leaves an unissued row, not a replayable discard', async () => {
+      const auth = await cashier();
+      const own = await admin(['ApproveTallyPosVariance']);
+      const payload = discard(subject(), (await session()).s, stamp(), { username: own.email });
+      expect(await approve({ ...payload, password: 'wrong' }, auth)).toMatchObject({ status: 401, body: INVALID });
+      expect(await approvals().findOneByOrFail({ draftId: payload.parkedDiscard.draftId })).toMatchObject({ kind: 'parked_discard', approvedBy: null });
+      expect(await approve(payload, auth)).toMatchObject({ status: 200, body: { discard: { approvedBy: own.userId } } });
+    });
+
+    it('D3. a manager without approval permission gets the discard refusal', async () => {
+      const clerk = await admin(['ReadOrder']);
+      expect(await approve(discard(subject(), (await session()).s, stamp(), { username: clerk.email }), await cashier())).toMatchObject({ status: 403,
+        body: { code: 'approval_forbidden', message: "This user can't approve discarding a parked sale." } });
+    });
+
+    it('D4. every replay of D1 returns the stored manager, session, cashier and time', async () => {
+      const auth = await cashier();
+      const other = await admin(['ApproveTallyPosVariance'], 'Max', 'Other');
+      const original = discard(first, firstSession, first.parkedBy);
+      const before = await approvals().countBy({ draftId: first.draftId });
+      for (const payload of [discard(first, (await session()).s, stamp(), { password: 'wrong' }), { ...original, username: other.email }, original]) {
+        const { status, body } = await approve(payload, auth);
+        expect(status).toBe(200);
+        expect(body).toEqual(firstBody);
+      }
+      expect(await approvals().countBy({ draftId: first.draftId })).toBe(before);
+      expect(await issued(first.draftId)).toHaveLength(1);
+    });
+
+    it('D5. re-parking the same draft requires a new discard record', async () => {
+      const auth = await cashier();
+      const { s } = await session();
+      const sale = subject();
+      for (const parkedAt of [sale.parkedAt, new Date(Date.parse(sale.parkedAt) + 1).toISOString()]) {
+        expect(await approve(discard({ ...sale, parkedAt }, s, sale.parkedBy), auth)).toMatchObject({ status: 200, body: { discard: { parkedAt } } });
+      }
+      expect(await issued(sale.draftId)).toHaveLength(2);
+    });
+
+    it('D6. a take-over refuses a discard before credentials and stores nothing more', async () => {
+      const auth = await cashier();
+      const sale = subject();
+      const { s } = await session();
+      const { status, body } = await approve(takeover(sale), auth);
+      expect(status).toBe(200);
+      for (const password of ['secret-password', 'wrong']) {
+        expect(await approve(discard(sale, s, sale.takenBy, { password }), auth)).toEqual({ status: 409, headers: expect.anything(),
+          body: { code: 'takeover_recorded', message: 'This parked sale was already taken over.',
+            data: { takenBy: sale.takenBy, approvedByName: 'Mia Manager', takenAt: body.takeover.takenAt } } });
+      }
+      expect(await approvals().countBy({ draftId: sale.draftId })).toBe(1);
+    });
+
+    it('D7. a discard refuses a take-over before credentials and stores nothing more', async () => {
+      const auth = await cashier();
+      const sale = subject();
+      const { status, body } = await approve(discard(sale, (await session()).s, sale.parkedBy), auth);
+      expect(status).toBe(200);
+      for (const password of ['secret-password', 'wrong']) {
+        expect(await approve(takeover(sale, { password }), auth)).toEqual({ status: 409, headers: expect.anything(),
+          body: { code: 'discard_recorded', message: 'This parked sale was already discarded.',
+            data: { discardedBy: sale.parkedBy, approvedByName: 'Mia Manager', discardedAt: body.discard.discardedAt } } });
+      }
+      expect(await approvals().countBy({ draftId: sale.draftId })).toBe(1);
+    });
+
+    it('D8. a discard and a take-over both admitted before issue leave only the winner', async () => {
+      const own = await admin(['ApproveTallyPosVariance']);
+      const auth = await cashier();
+      const sale = subject();
+      const { s } = await session();
+      let arrivals = 0;
+      let release!: () => void;
+      const bothAdmitted = new Promise<void>(resolve => { release = resolve; });
+      const real = NativeAuthenticationStrategy.prototype.authenticate;
+      const spy = vi.spyOn(NativeAuthenticationStrategy.prototype, 'authenticate').mockImplementation(async function (this: NativeAuthenticationStrategy, ...args: Parameters<typeof real>) {
+        if (++arrivals === 2) release();
+        let timer: ReturnType<typeof setTimeout>;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('D8 barrier: the second request never reached the credential check')), 10_000);
+        });
+        await Promise.race([bothAdmitted, timeout]).finally(() => clearTimeout(timer));
+        return real.apply(this, args);
+      });
+      try {
+        const [take, drop] = await Promise.all([approve(takeover(sale, { username: own.email }), auth),
+          approve(discard(sale, s, sale.takenBy, { username: own.email }), auth)]);
+        expect([take.status, drop.status].sort()).toEqual([200, 409]);
+        if (drop.status === 200) expect(take.body.code).toBe('discard_recorded');
+        else expect(drop.body.code).toBe('takeover_recorded');
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect(await approvals().countBy({ draftId: sale.draftId })).toBe(1);
+        expect(await issued(sale.draftId)).toHaveLength(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('D9. session refusals precede credentials but follow a stored replay', async () => {
+      const auth = await cashier();
+      const { s, r } = await session();
+      const payload = discard(subject(), s, stamp());
+      const original = await approve(payload, auth);
+      expect(original.status).toBe(200);
+      expect(await send(closure(s, r, 10000))).toMatchObject({ status: 'applied' });
+      const replay = await approve({ ...payload, password: 'wrong' }, auth);
+      expect(replay.status).toBe(200);
+      expect(replay.body).toEqual(original.body);
+      for (const [id, status, code] of [[uuid(), 404, 'approval_session_unknown'], [s, 409, 'approval_session_closed']] as const) {
+        const sale = subject();
+        for (const password of ['secret-password', 'wrong']) {
+          expect(await approve(discard(sale, id, stamp(), { password }), auth)).toMatchObject({ status, body: { code } });
+        }
+        expect(await approvals().countBy({ draftId: sale.draftId })).toBe(0);
+      }
+    });
+
+    it('D10. no discard answer string can approve a closure', async () => {
+      const { s, r } = await session();
+      const command = closure(s, r, 10600);
+      expect(await send(command)).toMatchObject({ status: 'rejected', error: { code: 'register_approval_required' } });
+      const { status, body } = await approve(discard(subject(), s, stamp()), await cashier());
+      expect(status).toBe(200);
+      expect(body).not.toHaveProperty('approval');
+      for (const value of Object.values(body.discard)) {
+        if (typeof value === 'string') expect(await send(resend(command, value))).toMatchObject({ status: 'rejected',
+          error: { code: 'register_approval_invalid', data: { reason: 'unknown' } } });
+      }
+    });
+
+    it('D11. failed discards count against the same actor limit as failed proofs', async () => {
+      const auth = await cashier();
+      const { s } = await session();
+      const own = await admin(['ApproveTallyPosVariance']);
+      const wrong = { username: own.email, password: 'wrong' };
+      for (let count = 0; count < 3; count++) expect((await approve(discard(subject(), s, stamp(), wrong), auth)).status).toBe(401);
+      for (let count = 0; count < MAX_APPROVAL_FAILURES_PER_ACTOR - 3; count++) expect((await approve(request(s, wrong), auth)).status).toBe(401);
+      expect(await approve(request(s, { username: own.email }), auth)).toMatchObject({ status: 429, body: { code: 'approval_rate_limited' } });
+    });
+
+    it('D12. invalid discard shapes give their validation message and store no row', async () => {
+      const auth = await cashier();
+      const { s } = await session();
+      const sale = subject();
+      const valid = discard(sale, s, stamp());
+      const oneOf = 'Expected exactly one of variance, closureId, counted, parkedSale or parkedDiscard';
+      const cases: Array<[unknown, string]> = [
+        [{ ...valid, parkedSale: valid.parkedDiscard }, oneOf], [{ ...valid, variance: {} }, oneOf],
+        [{ ...valid, sessionId: undefined }, 'sessionId: expected a non-empty string of at most 64 characters'],
+        [{ ...valid, takenBy: stamp() }, 'takenBy: allowed only with parkedSale'],
+        [request(s, { discardedBy: stamp() }), 'discardedBy: allowed only with parkedDiscard'],
+        [takeover(sale, { discardedBy: stamp() }), 'discardedBy: allowed only with parkedDiscard'],
+        [{ ...valid, parkedDiscard: { ...valid.parkedDiscard, extra: 1 } }, 'parkedDiscard: expected { draftId, parkedBy, parkedAt }'],
+        [{ ...valid, parkedDiscard: { ...valid.parkedDiscard, parkedAt: '2026-12-17T10:00:00Z' } }, 'parkedDiscard.parkedAt: expected an ISO 8601 UTC timestamp'],
+      ];
+      const before = await approvals().count();
+      for (const [payload, message] of cases) {
+        const { status, body } = await approve(payload, auth);
+        expect({ status, body }).toEqual({ status: 400, body: { code: 'invalid_payload', message } });
+      }
+      expect(await approvals().count()).toBe(before);
+    });
+
+    it('D13. GET /tally/v1/info advertises parkedDiscard', async () => {
+      const response = await fetch(`${base}/tally/v1/info`, { headers: { Authorization: await cashier() } });
+      expect(response.status).toBe(200);
+      expect((await response.json()).parkedDiscard).toEqual({ v: 1 });
     });
   });
 });

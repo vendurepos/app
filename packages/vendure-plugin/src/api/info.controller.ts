@@ -40,6 +40,7 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   registerApproval?: { thresholdMinor: number };
   /** #970: POST /tally/v1/register-approvals records a manager's take-over of a parked sale; a till offers one only with this. */
   parkedTakeover?: { v: 1 };
+  parkedDiscard?: { v: 1 };
   /** #1012: POST /tally/v1/register-approvals accepts { sessionId, counted }; the store computes the variance. */
   registerApprovalCounted?: { v: 1 };
   cashierCheck?: { v: 2 };
@@ -93,6 +94,7 @@ export class TallyInfoController {
       cashRounding: { v: 1 }, chargeTaxMode: { v: 1 },
       productEdit: { v: 1 },
       parkedTakeover: { v: 1 }, // #970: whatever the registerApproval option says
+      parkedDiscard: { v: 1 }, // U11: register-approvals records { parkedDiscard, sessionId, discardedBy }; whatever the registerApproval option says
       registerApprovalCounted: { v: 1 }, // #1012: register-approvals accepts { sessionId, counted }; the store computes the variance
       // Match the exemption gate for this channel and session (#542).
       taxExempt, ...(taxExempt && TAX_EXEMPT_SUPPORT.taxExemptReason ? { taxExemptReason: TAX_EXEMPT_SUPPORT.taxExemptReason } : {}),
