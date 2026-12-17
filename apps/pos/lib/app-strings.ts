@@ -547,6 +547,7 @@ export const APP_EN = {
   'vendurepos.customer_address_remove.failed_retry': "The store didn't remove this address, so it is still saved. Try again.",
   'vendurepos.customer_address_remove.forbidden': "This till's role can't remove the store's customer addresses. Ask the store's admin to add the Delete customer permission.",
   'vendurepos.customer_address_remove.unsaved': 'Save or undo the address changes before removing an address.',
+  'vendurepos.customer_address_remove.unread': "The customer's saved addresses haven't loaded, so this address can't be removed yet. Close and reopen the customer to try again.",
   'vendurepos.customer_address_remove.unreached': 'The till lost the store before it answered, so this address may not be removed. Close and reopen the customer to check.',
   'vendurepos.customer_address_remove.role_billing_shipping': 'Billing and shipping',
   'vendurepos.customer_address_remove.role_billing': 'Billing',

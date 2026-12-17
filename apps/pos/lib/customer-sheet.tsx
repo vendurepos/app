@@ -55,12 +55,15 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   useEffect(() => { setAddressValue(source.stored ? addressEditorValue(source.stored) : {}); }, [source.stored]);
   const addressChange = source.stored ? addressPatch(source.stored, addressValue, t) : {};
   const changeAddresses = (next: AddressEditorValue) => {
-    // TallyUI's billing-row or shipping-only-row Remove on a saved default opens our confirm instead of an edit Save refuses; an edit during a remove is ignored.
-    const action = addressEditorChange(canRemoveAddress ? removable : [], addressValue, next, removing);
+    // A saved billing or shipping-only Remove needs confirmation, or a reason if unread (#491 path 1), not an edit Save refuses.
+    // Add-then-remove billing restores shipping; edits during a remove are ignored.
+    const action = addressEditorChange(canRemoveAddress ? (saved ? removable : null) : [], source.stored ?? {}, addressValue, next, removing);
     if (action === 'ignore') return;
-    if (action !== 'apply') { setConfirming(action.confirm); setRemoveError(null); return; }
-    setAddressValue(next); setError(null); setConfirming(null);
+    if (action === 'unread') { setError(t('vendurepos.customer_address_remove.unread')); return; }
+    if ('confirm' in action) { setConfirming(action.confirm); setRemoveError(null); return; }
+    setAddressValue(action.apply); setError(null); setConfirming(null);
   };
+  useEffect(() => { if (saved) setError(current => current === t('vendurepos.customer_address_remove.unread') ? null : current); }, [saved, t]);
   const [note, setNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
