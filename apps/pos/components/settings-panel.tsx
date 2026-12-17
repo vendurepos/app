@@ -22,6 +22,7 @@ import { PrinterSettings } from '../lib/printer-settings';
 import { formatQuickDiscounts, loadQuickDiscounts, parseQuickDiscounts, saveQuickDiscounts } from '../lib/quick-discounts-setting';
 import { formatVarianceLimit, loadVarianceLimitMinor, parseVarianceLimit, saveVarianceLimitMinor } from '../lib/register-approval';
 import { RegisterChoiceSettings } from '../lib/register-choice-settings';
+import { SavedCashierSettings } from '../lib/saved-cashier-settings';
 import { loadCloseBy, parseCloseBy, saveCloseBy } from '../lib/register-close-by';
 import { formatOpeningFloat, loadOpeningFloatMinor, parseOpeningFloat, saveOpeningFloatMinor } from '../lib/register-float';
 import { defaultStore, sessionContext, type Session } from '../lib/session';
@@ -178,7 +179,7 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
       </Card>
       <Text testID="settings-barcode-field">{t('vendurepos.settings_barcode.barcode_field', { field: session.barcodeField ?? t('vendurepos.settings_barcode.barcode_field_none') })}</Text>
       </>}
-      {section === 'register' && (
+      {section === 'register' && <>
       <Card className="w-full max-w-[420px]">
         <CardHeader><CardTitle aria-level={2}>{t('vendurepos.settings_register.title')}</CardTitle></CardHeader>
         <CardContent>
@@ -225,7 +226,8 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
           </VStack>
         </CardContent>
       </Card>
-      )}
+      <SavedCashierSettings session={session} />
+      </>}
       {section === 'general' && <>
       <RegisterChoiceSettings session={session} tillUpdatesPending={tillUpdatesPending} />
       <LanguageSettings />
