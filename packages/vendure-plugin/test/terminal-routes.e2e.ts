@@ -369,6 +369,31 @@ describe('the till’s Stripe Terminal routes', () => {
     } finally { warn.mockRestore(); service.clientFor = clientFor; }
   });
 
+  it('(#1081) logs the cause of a stripe_refused answer and leaves the answer unchanged', async () => {
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      fake.createPaymentIntent.mockRejectedValueOnce(new StripeRequestError('Invalid API Key provided: sk_test_****1081', 401, undefined, false, 'invalid_request_error', 'req_route1081a'));
+      const create = await post('collect', leg());
+      expect({ status: create.status, body: create.body }).toEqual({ status: 502, body: { code: 'stripe_refused', message: 'Stripe refused the request', stripeCode: null } });
+      expect(warn).toHaveBeenCalledTimes(1);
+      const createMessage = String(warn.mock.calls[0][0]);
+      for (const part of ['stripe_refused', 'Stripe answered 401', 'code none', 'req_route1081a', 'Invalid API Key provided']) expect(createMessage).toContain(part);
+      expect(createMessage).not.toContain('PaymentIntent');
+
+      fake.processPaymentIntent.mockRejectedValueOnce(new StripeRequestError('restricted key', 403, 'secret_key_required', false, 'invalid_request_error', 'req_route1081b'));
+      const process = await post('collect', leg());
+      expect({ status: process.status, body: process.body }).toEqual({ status: 502, body: { code: 'stripe_refused', message: 'Stripe refused the request', stripeCode: 'secret_key_required', paymentIntentId: 'pi_route1' } });
+      expect(warn).toHaveBeenCalledTimes(2);
+      const processMessage = String(warn.mock.calls[1][0]);
+      for (const part of ['stripe_refused', 'PaymentIntent pi_route1', 'Stripe answered 403', 'code secret_key_required', 'req_route1081b', 'restricted key']) expect(processMessage).toContain(part);
+
+      const beforeOffline = warn.mock.calls.length;
+      fake.processPaymentIntent.mockRejectedValueOnce(new StripeRequestError('offline', 400, 'terminal_reader_offline', false));
+      expect(await post('collect', leg())).toMatchObject({ status: 409, body: { code: 'reader_offline' } });
+      expect(warn.mock.calls.slice(beforeOffline).filter(([message]) => String(message).includes('stripe_refused'))).toHaveLength(0);
+    } finally { warn.mockRestore(); }
+  });
+
   it('(r1) reuses the named PaymentIntent and sends it to the reader', async () => {
     const input = { ...leg(), paymentIntentId: 'pi_route1' };
     mockIntent({ metadata: { tally_client_payment_id: input.clientPaymentId }, amount: input.amountMinor, currency: input.currency.toLowerCase() });
