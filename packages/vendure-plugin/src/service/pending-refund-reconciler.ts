@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { HistoryEntryType } from '@vendure/common/lib/generated-types';
 import { ConfigService, EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { In, Like, Raw } from 'typeorm';
-import { currencyDecimals, minorToMajor } from '../vendored/money';
+import { minorToMajor } from '../vendored/money';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
 import { loggerCtx } from './errors';
 import { isTallyStripePayment } from './stripe-marker';
@@ -30,6 +30,8 @@ export function isUnreachedFailed(refund: Pick<Refund, 'state' | 'metadata'>): b
 export const RECONCILE_LOCK_TIMEOUT = '5s';
 // The task's worst case in pending-refund-task.ts assumes each payment is bounded.
 const STAMP_LOCK_TIMEOUT = '2s';
+// Stripe amounts reach the plugin in hundredths only: the handler refuses every other currency (STRIPE_NON_TWO_DECIMAL_CURRENCIES), and ICU gives 0 for some it accepts, e.g. HUF (app#1103 F1).
+const STRIPE_AMOUNT_DECIMALS = 2;
 /** ADR 0010 decision 1: one Stripe deadline per payment for the task, shared across the order's payments for an order read (app#615 item 3). */
 export const RECONCILE_STRIPE_DEADLINE_MS = 10_000;
 
@@ -160,7 +162,7 @@ export class PendingRefundReconciler {
           if (first) {
             published = true;
             const money = this.formatMoney(refund.total, this.moneyPrecision(), order.currencyCode);
-            const stripeMoney = this.formatMoney(match.amount, currencyDecimals(order.currencyCode), order.currencyCode);
+            const stripeMoney = this.formatMoney(match.amount, STRIPE_AMOUNT_DECIMALS, order.currencyCode);
             const note = `Card refund of ${money} was marked as not reached, but Stripe's refund ${match.id} under its key (${key}) refunds ${stripeMoney}, not ${money}, so the POS does not match it to this refund. Stripe may have paid the customer ${stripeMoney}. Check it in Stripe before you retry the refund or pay the customer another way.`;
             await this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: 'ORDER_NOTE' as HistoryEntryType.ORDER_NOTE, data: { note } }, false);
           }
@@ -210,7 +212,7 @@ export class PendingRefundReconciler {
         }
         if (match.amount !== refund.total) {
           this.warn(`Stripe refund ${match.id} carries key ${key} but refunds ${match.amount}, not ${refund.total}; not adopting it`, secretKey);
-          const stripeMoney = this.formatMoney(match.amount, currencyDecimals(order.currencyCode), order.currencyCode);
+          const stripeMoney = this.formatMoney(match.amount, STRIPE_AMOUNT_DECIMALS, order.currencyCode);
           await saveUnmatched(`Card refund of ${money} stays pending: Stripe's refund ${match.id} under its key (${key}) refunds ${stripeMoney}, not ${money}, so the POS does not match it to this refund. This refund still counts as paid out. Check it in Stripe. Do not pay the customer again until you have.`);
           rows.push({ id: refund.id, state: 'Pending', checked: false, needsAttention: this.overdue(refund) });
           continue;
