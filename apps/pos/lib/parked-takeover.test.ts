@@ -1,0 +1,136 @@
+import type { RxCollection } from 'rxdb';
+import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openOrderStore, orderDrafts } from './orders-db';
+import { othersParked, parkedTakeoverAdvertised, readParkedTakeoverAdvertised, requestParkedTakeover, restampTakenOver } from './parked-takeover';
+import { sessionContext, type Session } from './session';
+
+vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
+
+const session = { url: 'https://shop.example.com', token: 'till-token', channelToken: 'chan' } as Session;
+const expected = { draftId: 'draft-1', parkedBy: 'Ann@Example.com', parkedAt: '2026-12-17T10:00:00.000Z' };
+const cashierRef = 'Bob@example.com';
+const takeover = { ...expected, takenBy: cashierRef, approvedBy: 'manager-id', approvedByName: 'Manager', takenAt: '2026-12-17T10:55:00.000Z' };
+const credentials = { username: ' manager ', password: ' test-password ' };
+const input = { ...expected, takenBy: cashierRef, ...credentials };
+
+describe('parkedTakeoverAdvertised', () => {
+  it.each([1, 2])('accepts version %s', version => {
+    expect(parkedTakeoverAdvertised({ parkedTakeover: { v: version } })).toBe(true);
+  });
+  it.each([{ v: 0 }, { v: '1' }, { v: 1.5 }, [], true].map(flag => ({ parkedTakeover: flag })))('refuses %j', info => {
+    expect(parkedTakeoverAdvertised(info)).toBe(false);
+  });
+  it('refuses a missing flag or non-object info', () => {
+    for (const info of [{}, null, []]) expect(parkedTakeoverAdvertised(info)).toBe(false);
+  });
+});
+
+it('lists only other stamped drafts, in order and without folding case', () => {
+  const parked = [{}, { parkedBy: '' }, { parkedBy: 'ann@example.com' }, { parkedBy: 'bob@example.com' }, { parkedBy: 'Ann@Example.com' }];
+  expect(othersParked(parked, 'ann@example.com')).toEqual(parked.slice(3));
+});
+
+describe('takeover store client', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  beforeEach(() => { vi.stubGlobal('fetch', fetchMock.mockReset()); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each([
+    [200, { parkedTakeover: { v: 1 } }, true], [200, {}, false], [500, {}, null],
+  ] as const)('reads the flag from %i %j', async (status, body, result) => {
+    fetchMock.mockResolvedValue(Response.json(body, { status }));
+    expect(await readParkedTakeoverAdvertised(session)).toBe(result);
+  });
+  it('reports an unreachable info read as unknown', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+    expect(await readParkedTakeoverAdvertised(session)).toBeNull();
+  });
+  it('posts the exact parked sale and credentials, and returns the approved takeover', async () => {
+    fetchMock.mockResolvedValue(Response.json({ takeover }));
+    expect(await requestParkedTakeover(session, input)).toEqual({ ok: true, takeover });
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${session.url}/tally/v1/register-approvals`);
+    expect(options?.method).toBe('POST');
+    expect(options?.headers).toEqual({ ...sessionContext(session).headers, 'content-type': 'application/json' });
+    expect(JSON.parse(options?.body as string)).toEqual({ parkedSale: expected, takenBy: cashierRef, ...credentials });
+  });
+  it('requires all seven fields even when a 200 contains a known error code', async () => {
+    fetchMock.mockResolvedValue(Response.json({ takeover: { ...takeover, approvedBy: undefined }, code: 'approval_forbidden' }));
+    expect(await requestParkedTakeover(session, input)).toEqual({ ok: false, code: 'failed' });
+  });
+  it('drops extra fields on a successful takeover', async () => {
+    fetchMock.mockResolvedValue(Response.json({ takeover: { ...takeover, extra: true } }));
+    expect(await requestParkedTakeover(session, input)).toEqual({ ok: true, takeover });
+  });
+  const recorded = { takenBy: 'other', approvedByName: 'Supervisor', takenAt: takeover.takenAt };
+  const empty = { takenBy: '', approvedByName: '', takenAt: '' };
+  it.each([[recorded, recorded], [undefined, empty], ['invalid', empty], [{ takenBy: 'other', takenAt: 123 }, { ...empty, takenBy: 'other' }]] as const)(
+    'reports a conflicting takeover with data %j', async (data, result) => {
+      fetchMock.mockResolvedValue(Response.json({ code: 'takeover_recorded', data }, { status: 409 }));
+      expect(await requestParkedTakeover(session, input)).toEqual({ ok: false, code: 'recorded', recorded: result });
+    });
+  it.each([
+    [401, 'approval_invalid_credentials', 'invalid_credentials'], [403, 'approval_forbidden', 'forbidden'],
+    [429, 'approval_rate_limited', 'rate_limited'], [401, undefined, 'session_ended'], [403, undefined, 'session_ended'],
+    [400, 'invalid_payload', 'failed'],
+  ] as const)('maps %i %s to %s', async (status, code, result) => {
+    fetchMock.mockResolvedValue(Response.json({ code }, { status }));
+    expect(await requestParkedTakeover(session, input)).toEqual({ ok: false, code: result });
+  });
+  it('refuses a non-JSON server error', async () => {
+    fetchMock.mockResolvedValue(new Response('not json', { status: 500 }));
+    expect(await requestParkedTakeover(session, input)).toEqual({ ok: false, code: 'failed' });
+  });
+  it('reports an unreachable approval request', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+    expect(await requestParkedTakeover(session, input)).toEqual({ ok: false, code: 'store_unreachable' });
+  });
+});
+
+describe('restampTakenOver', () => {
+  const now = new Date('2026-12-17T11:00:00.000Z');
+  const snapshot = { parkedBy: expected.parkedBy, payments: [{ method: 'cash', amountMinor: 500 }], lineItems: [{ id: 'mug', quantity: 1 }] };
+  const draft = { id: expected.draftId, data: JSON.stringify(snapshot), parkedAt: expected.parkedAt, customerName: 'Jane', itemCount: 1, total: 952 };
+  let store: Awaited<ReturnType<typeof openOrderStore>>;
+  let drafts: RxCollection;
+  let index = 0;
+  beforeEach(async () => {
+    store = await openOrderStore(`parked_takeover_${index++}`, 'web');
+    drafts = orderDrafts(store.orders)!;
+  });
+  afterEach(async () => { await store.close(); });
+
+  it('updates only the cashier and parked time for a matching approval', async () => {
+    await drafts.insert(draft);
+    expect(await restampTakenOver(drafts, expected, takeover, cashierRef, now)).toBe('restamped');
+    const saved = (await drafts.findOne(draft.id).exec())!.toJSON();
+    expect({ ...saved, data: JSON.parse(saved.data) }).toEqual({ ...draft, data: { ...snapshot, parkedBy: cashierRef }, parkedAt: now.toISOString() });
+  });
+  it.each([
+    { takenBy: 'bob@example.com' }, { draftId: 'draft-2' }, { parkedBy: 'ann@example.com' }, { parkedAt: now.toISOString() },
+  ])('refuses mismatched approval %j before reading the draft', async mismatch => {
+    const before = (await drafts.insert(draft)).toJSON(true);
+    const find = vi.spyOn(drafts, 'findOne');
+    expect(await restampTakenOver(drafts, expected, { ...takeover, ...mismatch }, cashierRef, now)).toBe('mismatch');
+    expect(find).not.toHaveBeenCalled();
+    find.mockRestore();
+    expect((await drafts.findOne(draft.id).exec())!.toJSON(true)).toEqual(before);
+  });
+  it('reports a missing draft', async () => {
+    expect(await restampTakenOver(drafts, expected, takeover, cashierRef, now)).toBe('gone');
+  });
+  it.each([
+    { parkedAt: now.toISOString() }, { data: JSON.stringify({ ...snapshot, parkedBy: 'ann@example.com' }) },
+    { data: 'invalid' }, { data: '[]' }, { data: 'null' },
+  ])('leaves a changed or unreadable draft untouched: %j', async change => {
+    const before = (await drafts.insert({ ...draft, ...change })).toJSON(true);
+    expect(await restampTakenOver(drafts, expected, takeover, cashierRef, now)).toBe('changed');
+    expect((await drafts.findOne(draft.id).exec())!.toJSON(true)).toEqual(before);
+  });
+  it.each([expected.parkedAt, '2026-12-17T09:00:00.000Z'])('advances the park instance even when the clock reads %s', async time => {
+    await drafts.insert(draft);
+    expect(await restampTakenOver(drafts, expected, takeover, cashierRef, new Date(time))).toBe('restamped');
+    expect((await drafts.findOne(draft.id).exec())!.get('parkedAt')).toBe('2026-12-17T10:00:00.001Z');
+  });
+});
