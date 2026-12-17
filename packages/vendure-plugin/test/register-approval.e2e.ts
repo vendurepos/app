@@ -1073,5 +1073,30 @@ describe('register approval (contract 3)', () => {
       expect(response.status).toBe(200);
       expect((await response.json()).parkedDiscard).toEqual({ v: 1 });
     });
+
+    it('D14. the database holds one issued parked row per sale, whatever its kind (#1098)', async () => {
+      const sale = subject();
+      const prefix = `d14-${uuid()}-`;
+      const insert = (kind: 'parked_discard' | 'parked_takeover' | 'variance', parked: Subject | null, approvedBy: string | null) =>
+        connection.rawConnection.query(`INSERT INTO "tally_register_approval"
+          ("id", "channelId", "kind", "draftId", "parkedBy", "parkedAt", "requestedBy", "targetIdentifier", "approvedBy")
+          VALUES ($1, '1', $2, $3, $4, $5, 'd14', 'd14', $6) RETURNING "id"`,
+        [prefix + uuid(), kind, parked?.draftId ?? null, parked?.parkedBy ?? null, parked?.parkedAt ?? null, approvedBy])
+          .catch(error => { throw error.driverError ?? error; });
+      const duplicate = expect.objectContaining({ code: '23505', constraint: 'IDX_tally_register_approval_parked' });
+      try {
+        await expect(insert('parked_discard', sale, '1')).resolves.toHaveLength(1);
+        await expect(insert('parked_discard', sale, '1')).rejects.toEqual(duplicate);
+        await expect(insert('parked_takeover', sale, '1')).rejects.toEqual(duplicate);
+        await expect(insert('parked_discard', sale, null)).resolves.toHaveLength(1);
+        await expect(insert('parked_takeover', sale, null)).resolves.toHaveLength(1);
+        const reparked = { ...subject(), draftId: sale.draftId, parkedBy: sale.parkedBy };
+        await expect(insert('parked_takeover', reparked, '1')).resolves.toHaveLength(1);
+        await expect(insert('variance', null, '1')).resolves.toHaveLength(1);
+        await expect(insert('variance', null, '1')).resolves.toHaveLength(1);
+      } finally {
+        await connection.rawConnection.query(`DELETE FROM "tally_register_approval" WHERE "id" LIKE $1`, [`${prefix}%`]);
+      }
+    });
   });
 });

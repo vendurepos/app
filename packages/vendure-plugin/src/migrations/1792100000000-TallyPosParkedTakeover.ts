@@ -17,7 +17,7 @@ export class TallyPosParkedTakeover1792100000000 implements MigrationInterface {
 
   public async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`DROP INDEX "public"."IDX_tally_register_approval_takeover"`);
-    await queryRunner.query(`DELETE FROM "tally_register_approval" WHERE "kind" = 'parked_takeover'`);
+    await queryRunner.query(`DELETE FROM "tally_register_approval" WHERE "kind" IN ('parked_takeover', 'parked_discard')`);
     await queryRunner.query(`ALTER TABLE "tally_register_approval" DROP COLUMN "takenBy"`);
     await queryRunner.query(`ALTER TABLE "tally_register_approval" DROP COLUMN "parkedAt"`);
     await queryRunner.query(`ALTER TABLE "tally_register_approval" DROP COLUMN "parkedBy"`);

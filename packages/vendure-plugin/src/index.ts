@@ -42,3 +42,4 @@ export { TallyPosParkedTakeover1792100000000 } from './migrations/1792100000000-
 export { TallyPosApprovalCreatedAtTz1792200000000 } from './migrations/1792200000000-TallyPosApprovalCreatedAtTz';
 export { TallyPosAttemptIndexes1792300000000 } from './migrations/1792300000000-TallyPosAttemptIndexes';
 export { TallyPosHashedAttemptIdentifiers1792400000000 } from './migrations/1792400000000-TallyPosHashedAttemptIdentifiers';
+export { TallyPosParkedIndexBothKinds1792500000000 } from './migrations/1792500000000-TallyPosParkedIndexBothKinds';

@@ -90,7 +90,7 @@ second copy on the other.
      TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000,
      TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000,
      TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000,
-     TallyPosHashedAttemptIdentifiers1792400000000,
+     TallyPosHashedAttemptIdentifiers1792400000000, TallyPosParkedIndexBothKinds1792500000000,
    } from '@vendurepos/plugin';
 
    export const config: VendureConfig = {
@@ -105,7 +105,7 @@ second copy on the other.
          TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000,
          TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000,
          TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000,
-         TallyPosHashedAttemptIdentifiers1792400000000,
+         TallyPosHashedAttemptIdentifiers1792400000000, TallyPosParkedIndexBothKinds1792500000000,
          /* your own migrations */
        ],
        // …
@@ -129,6 +129,7 @@ second copy on the other.
    Upgrading to `TallyPosClosureOpeningFloat1791700000000`: run the migration before starting the new version. It adds three nullable columns to `tally_register_closure`. A rollback can leave them in place; the old version ignores them. Running its `down` drops them and the opening float figures that register version 4 closures recorded.
    Upgrading to `TallyPosClosureCountNote1792000000000`: run the migration before starting the new version. It adds one nullable text column, `countNote`, to `tally_register_closure`. A rollback can leave it in place; the old version ignores it. Running its `down` drops it and every count note that register version 5 closures recorded.
    Upgrading to `TallyPosHashedAttemptIdentifiers1792400000000`: run the migration before starting the new version. It replaces the username on every manager-approval and cashier-check attempt row with its SHA-256 digest and cannot be undone; a rollback leaves the digests, so the older version counts failures per name from zero for one 15-minute window.
+   Upgrading to `TallyPosParkedIndexBothKinds1792500000000`: run the migration before starting the new version. It replaces the take-over-only unique index on issued parked-sale approvals with one that covers take-overs and discards, so the database holds at most one issued approval per parked sale. The plugin never writes a second one; if the migration fails on a duplicate, a row was edited by hand. A rollback restores the take-over-only index.
 
 2. POS orders send no order-confirmation email. If you use `@vendure/email-plugin` (an
    optional peer dependency), install `tallyOrderConfirmationHandler` from the

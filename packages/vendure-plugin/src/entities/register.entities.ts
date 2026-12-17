@@ -287,7 +287,8 @@ export class TallyRegisterClosure {
 @Index('IDX_tally_register_approval_actor_failures', ['requestedBy', 'createdAt'], { where: `"approvedBy" IS NULL` })
 @Index('IDX_tally_register_approval_identifier_failures', ['targetIdentifier', 'createdAt'], { where: `"approvedBy" IS NULL` })
 @Index('IDX_tally_register_approval_failures_created', ['createdAt'], { where: `"approvedBy" IS NULL` })
-@Index('IDX_tally_register_approval_takeover', ['channelId', 'draftId', 'parkedBy', 'parkedAt'], { unique: true, where: `"kind" = 'parked_takeover' AND "approvedBy" IS NOT NULL` })
+// #1098: one issued parked row per parked sale, either kind; the advisory lock in RegisterApprovalService stays the primary guard.
+@Index('IDX_tally_register_approval_parked', ['channelId', 'draftId', 'parkedBy', 'parkedAt'], { unique: true, where: `"kind" IN ('parked_takeover', 'parked_discard') AND "approvedBy" IS NOT NULL` })
 export class TallyRegisterApproval {
   @PrimaryColumn('varchar')
   id: string;
