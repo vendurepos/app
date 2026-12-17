@@ -99,7 +99,7 @@ it('clears the unread removal error when saved addresses arrive without opening 
   expect(element('customer-sheet-address-confirm')).toBeNull();
 });
 
-it('keeps a save error when saved addresses arrive', async () => {
+it('keeps a save error when saved addresses arrive: only the unread text is cleared', async () => {
   act(() => render());
   act(() => form.onChangeField('firstName', 'Anne'));
   const error = 'The store refused this save.';
@@ -117,5 +117,15 @@ it('opens confirmation without an error when billing is removed after saved addr
   act(() => render());
   removeBilling();
   expect(element('customer-sheet-address-confirm')).not.toBeNull();
+  expect(element('customer-sheet-error')).toBeNull();
+});
+
+it('clears the unread removal error when the saved-address read answers with no addresses', () => {
+  act(() => render());
+  removeBilling();
+  expect(element('customer-sheet-error')?.textContent).toBe(unread);
+
+  savedNow = [];
+  act(() => render());
   expect(element('customer-sheet-error')).toBeNull();
 });
