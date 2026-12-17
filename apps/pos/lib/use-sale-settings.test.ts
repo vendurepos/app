@@ -89,6 +89,11 @@ describe('useSaleSettings', () => {
   const tokenB = { ...session, token: 'token-B' };
   const keyB = { ...keyed, apiKey: 'key-B' };
   const settings = { ...session.settings, taxRounding: storeCapabilities.taxRounding };
+  // A k = +2 store: JPY kept to 2 places, signed in at that precision.
+  const yen = { precision: 2, currency: 'JPY' };
+  const yenSession = { ...session, settings: { ...session.settings, currency: 'JPY' }, moneyPrecision: 2 };
+  const yenRefusal = new StorePrecisionError(2, 'JPY', 0);
+  const advertised = { ...storeCapabilities, register: 6, moneyUnits: 'store' as const };
 
   it.each([2, undefined])('readies a restored EUR session with saved precision %s', async (moneyPrecision) => {
     render({ ...session, moneyPrecision }, { capabilities: vi.fn().mockResolvedValue(storeCapabilities) });
@@ -104,15 +109,30 @@ describe('useSaleSettings', () => {
   });
 
   it('refuses JPY at precision 2 before the plugin verdict and rechecks with backoff', async () => {
-    vi.mocked(readStoreMoney).mockRejectedValue(new StorePrecisionError(2, 'JPY', 0));
-    mount({ capabilities: vi.fn().mockResolvedValue({ orderCreate: 1 }) });
+    vi.mocked(readStoreMoney).mockResolvedValue(yen);
+    render(yenSession, { capabilities: vi.fn().mockResolvedValue({ orderCreate: 1 }) });
     await vi.advanceTimersByTimeAsync(0);
     for (const attempt of [1, 2, 3]) {
-      expect(states.at(-1)).toMatchObject({ status: 'store_money', reason: 'precision', attempt, money: { precision: 2, currency: 'JPY' } });
+      expect(states.at(-1)).toEqual({ status: 'store_money', reason: 'precision', attempt, money: yen, lastError: yenRefusal });
       await vi.advanceTimersByTimeAsync(retryDelayMs(attempt) - 1);
       expect(readStoreMoney).toHaveBeenCalledTimes(attempt);
       await vi.advanceTimersByTimeAsync(1);
     }
+    expect(ready()).toEqual([]);
+  });
+
+  it('readies JPY at precision 2 when the store advertises store units at register 6', async () => {
+    vi.mocked(readStoreMoney).mockResolvedValue(yen);
+    render(yenSession, { capabilities: vi.fn().mockResolvedValue(advertised) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toMatchObject({ status: 'ready', money: yen, capabilities: { moneyUnits: 'store', register: 6 } });
+  });
+
+  it('refuses JPY at precision 2 when the store advertises store units only at register 5', async () => {
+    vi.mocked(readStoreMoney).mockResolvedValue(yen);
+    render(yenSession, { capabilities: vi.fn().mockResolvedValue({ ...advertised, register: 5 }) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toEqual({ status: 'store_money', reason: 'precision', attempt: 1, money: yen, lastError: yenRefusal });
     expect(ready()).toEqual([]);
   });
 
@@ -129,8 +149,8 @@ describe('useSaleSettings', () => {
 
   it('retries a capabilities failure before reporting a precision refusal', async () => {
     const error = new Error('Failed to fetch');
-    vi.mocked(readStoreMoney).mockRejectedValue(new StorePrecisionError(2, 'JPY', 0));
-    mount({ capabilities: vi.fn().mockRejectedValue(error) });
+    vi.mocked(readStoreMoney).mockResolvedValue(yen);
+    render(yenSession, { capabilities: vi.fn().mockRejectedValue(error) });
     await vi.advanceTimersByTimeAsync(0);
     expect(states.at(-1)).toEqual({ status: 'retrying', attempt: 1, lastError: error });
   });
@@ -148,7 +168,7 @@ describe('useSaleSettings', () => {
     expect(states.at(-1)).toMatchObject({ status: 'ready', money });
   });
 
-  it.each([new Error('Failed to fetch'), new StorePrecisionError(2, 'JPY', 0)])('retries a later money error, showing only a precision refusal: %s', async (error) => {
+  it.each([new Error('Failed to fetch')])('retries a later money error without showing it: %s', async (error) => {
     mount({ capabilities: vi.fn().mockResolvedValue(storeCapabilities) });
     await vi.advanceTimersByTimeAsync(0);
     const count = states.length;
@@ -156,12 +176,27 @@ describe('useSaleSettings', () => {
     render(tokenB, current.connector);
     await vi.advanceTimersByTimeAsync(0);
     expect(console.warn).toHaveBeenCalledWith(expect.any(String), error);
-    const refusal = error instanceof StorePrecisionError ? [{ status: 'store_money', reason: 'precision', attempt: 1,
-      money: { precision: 2, currency: 'JPY' }, lastError: error }] : [];
-    expect(states.slice(count)).toEqual(refusal);
-    expect(states.at(-1)).toMatchObject(refusal[0] ?? { status: 'ready', money });
+    expect(states.slice(count)).toEqual([]);
+    expect(states.at(-1)).toMatchObject({ status: 'ready', money });
     await vi.advanceTimersByTimeAsync(retryDelayMs(1));
-    expect(states.slice(count)).toMatchObject([...refusal, { status: 'ready', money }]);
+    expect(states.slice(count)).toMatchObject([{ status: 'ready', money }]);
+  });
+
+  it('shows a precision refusal when a JPY p2 re-read stops advertising store units, and readies when it advertises again', async () => {
+    vi.mocked(readStoreMoney).mockResolvedValue(yen);
+    const capabilities = vi.fn().mockResolvedValueOnce(advertised).mockResolvedValueOnce(storeCapabilities).mockResolvedValue(advertised);
+    render(yenSession, { capabilities });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toMatchObject({ status: 'ready', money: yen });
+    const count = states.length;
+    render({ ...yenSession, token: 'token-B' }, current.connector);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(console.warn).toHaveBeenCalledWith(expect.any(String), yenRefusal);
+    const refusal = { status: 'store_money', reason: 'precision', attempt: 1, money: yen, lastError: yenRefusal };
+    expect(states.slice(count)).toEqual([refusal]);
+    await vi.advanceTimersByTimeAsync(retryDelayMs(1));
+    expect(capabilities).toHaveBeenCalledTimes(3);
+    expect(states.slice(count)).toMatchObject([refusal, { status: 'ready', money: yen }]);
   });
 
   it.each([
@@ -445,16 +480,16 @@ describe('money re-check after ready', () => {
     expect(states).toEqual(initial);
   });
 
-  it.each(['precision', 'changed'] as const)('reports a %s mismatch and stops reading', async (reason) => {
-    start();
+  it.each([
+    ['a live precision change', signedIn, { ...money, precision: 3 }],
+    ['a live currency change', signedIn, usd],
+    ['a live precision change to a session saved without its precision', session, { ...money, precision: 3 }],
+  ] as const)('reports %s as changed and stops reading', async (_, signedInAs, live) => {
+    render(signedInAs, { capabilities }, ref);
     await vi.advanceTimersByTimeAsync(0);
-    const error = new StorePrecisionError(3, 'EUR', 2);
-    if (reason === 'precision') vi.mocked(readStoreMoney).mockRejectedValueOnce(error);
-    else vi.mocked(readStoreMoney).mockResolvedValueOnce(usd);
-    const mismatch = { status: 'store_money', attempt: 1, reason,
-      ...(reason === 'precision' ? { money: { ...money, precision: 3 }, lastError: error } : { money: usd }) };
+    vi.mocked(readStoreMoney).mockResolvedValueOnce(live);
+    const mismatch = { status: 'store_money', attempt: 1, reason: 'changed', money: live };
     await vi.advanceTimersByTimeAsync(retryDelayMs(1));
-    expect(states.at(-1)).toMatchObject(mismatch);
     expect(states).toEqual([...initial, mismatch]);
     await vi.advanceTimersByTimeAsync(300_000);
     expect(states).toEqual([...initial, mismatch]);

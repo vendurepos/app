@@ -1,5 +1,5 @@
 import {
-  vendureSignIn, vendureStoreSettings, vendureGlobalStockSettings, vendureChannelCurrency, vendureMoneyPrecision,
+  vendureConnector, vendureSignIn, vendureStoreSettings, vendureGlobalStockSettings, vendureChannelCurrency, vendureMoneyPrecision,
 } from '@tallyui/connector-vendure';
 import { SignInError, StoreSettingsError } from '@tallyui/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,14 +13,18 @@ vi.mock('./barcode-field', async (importActual) => ({
   ...await importActual<typeof import('./barcode-field')>(), checkBarcodeField: vi.fn(),
 }));
 
-vi.mock('@tallyui/connector-vendure', async (importActual) => ({
-  ...await importActual<typeof import('@tallyui/connector-vendure')>(),
-  vendureSignIn: vi.fn(),
-  vendureStoreSettings: vi.fn(),
-  vendureGlobalStockSettings: vi.fn(),
-  vendureChannelCurrency: vi.fn(),
-  vendureMoneyPrecision: vi.fn(),
-}));
+vi.mock('@tallyui/connector-vendure', async (importActual) => {
+  const actual = await importActual<typeof import('@tallyui/connector-vendure')>();
+  return {
+    ...actual,
+    vendureConnector: { ...actual.vendureConnector, capabilities: vi.fn() },
+    vendureSignIn: vi.fn(),
+    vendureStoreSettings: vi.fn(),
+    vendureGlobalStockSettings: vi.fn(),
+    vendureChannelCurrency: vi.fn(),
+    vendureMoneyPrecision: vi.fn(),
+  };
+});
 
 const values = {
   url: ' https://shop.example.com/admin-api/ ', email: ' cashier@example.com ',
@@ -32,6 +36,10 @@ const settings = {
 };
 const stock = { trackInventory: true, outOfStockThreshold: 2 };
 const jpyRefusal = "This store keeps JPY to 2 decimal places, but JPY uses 0. This till can't sell here yet: ask the store owner to set the store's money precision to 0.";
+// A plugin at register 6 that does not advertise store units, and one that does.
+const notAdvertising = { orderCreate: 15, register: 6 };
+const advertising = { ...notAdvertising, moneyUnits: 'store' as const };
+const capabilities = vi.mocked(vendureConnector.capabilities!);
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -42,6 +50,7 @@ beforeEach(() => {
   vi.mocked(vendureChannelCurrency).mockResolvedValue('EUR');
   vi.mocked(vendureMoneyPrecision).mockResolvedValue(2);
   vi.mocked(checkBarcodeField).mockResolvedValue('ok');
+  capabilities.mockResolvedValue(notAdvertising);
 });
 
 describe('a device key', () => {
@@ -73,6 +82,7 @@ describe('a device key', () => {
     expect(vendureMoneyPrecision).toHaveBeenCalledExactlyOnceWith(context);
     expect(vendureSignIn).not.toHaveBeenCalled();
     expect(logout).not.toHaveBeenCalled();
+    expect(capabilities).not.toHaveBeenCalled();
   });
 
   it.each([{}, { device: { name: '  ' } }, { device: { name: 123 } }])('uses the fallback identity for %j', async (body) => {
@@ -117,6 +127,20 @@ describe('a device key', () => {
     vi.mocked(fetch).mockResolvedValue(Response.json({}));
     vi.mocked(vendureChannelCurrency).mockResolvedValue('JPY');
     expect(await signIn(keyValues, { t })).toEqual({ ok: false, error: jpyRefusal });
+    expect(logout).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['signs in to a precision-2 JPY channel that advertises store units', advertising, { ok: true, session: { moneyPrecision: 2 } }],
+    ['refuses a precision-2 JPY channel that does not advertise store units', notAdvertising, { ok: false, error: jpyRefusal }],
+  ] as const)('%s, reading capabilities with the key context', async (_, answer, outcome) => {
+    const signal = new AbortController().signal;
+    vi.mocked(fetch).mockResolvedValue(Response.json({}));
+    vi.mocked(vendureChannelCurrency).mockResolvedValue('JPY');
+    capabilities.mockResolvedValue(answer);
+    expect(await signIn(keyValues, { t, signal })).toMatchObject(outcome);
+    const headers = { 'vendure-api-key': 'test-device-key', 'vendure-token': 'channel-1' };
+    expect(capabilities).toHaveBeenCalledExactlyOnceWith({ connectorId: 'vendure', baseUrl: 'https://shop.example.com', headers, signal });
     expect(logout).not.toHaveBeenCalled();
   });
 
@@ -251,12 +275,36 @@ describe('signIn', () => {
     expect(logout).not.toHaveBeenCalled();
     expect(vendureChannelCurrency).toHaveBeenCalledExactlyOnceWith(context);
     expect(vendureMoneyPrecision).toHaveBeenCalledExactlyOnceWith(context);
+    expect(capabilities).not.toHaveBeenCalled();
   });
 
-  it('signs in to a precision-0 JPY channel and keeps its precision', async () => {
+  it('signs in to a precision-0 JPY channel and keeps its precision, reading no capabilities', async () => {
     vi.mocked(vendureChannelCurrency).mockResolvedValue('JPY');
     vi.mocked(vendureMoneyPrecision).mockResolvedValue(0);
     expect(await signIn(values, { t })).toMatchObject({ ok: true, session: { moneyPrecision: 0 } });
+    expect(capabilities).not.toHaveBeenCalled();
+  });
+
+  it('signs in to a precision-2 JPY channel that advertises store units at register 6, reading them with the token', async () => {
+    const signal = new AbortController().signal;
+    vi.mocked(vendureChannelCurrency).mockResolvedValue('JPY');
+    capabilities.mockResolvedValue(advertising);
+    expect(await signIn(values, { t, signal })).toMatchObject({ ok: true, session: { moneyPrecision: 2, token: 'test-token' } });
+    expect(capabilities).toHaveBeenCalledExactlyOnceWith({
+      connectorId: 'vendure', baseUrl: 'https://shop.example.com', signal,
+      headers: { Authorization: 'Bearer test-token', 'vendure-token': 'channel-1' },
+    });
+    expect(logout).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['does not advertise store units', notAdvertising],
+    ['answers inconclusively', undefined],
+  ])('refuses a precision-2 JPY channel whose plugin %s and logs the token out', async (_, answer) => {
+    vi.mocked(vendureChannelCurrency).mockResolvedValue('JPY');
+    capabilities.mockResolvedValue(answer);
+    expect(await signIn(values, { t })).toEqual({ ok: false, error: jpyRefusal });
+    expect(logout).toHaveBeenCalledExactlyOnceWith({ url: 'https://shop.example.com', token: 'test-token' });
   });
 
   it.each([
