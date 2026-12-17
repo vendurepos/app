@@ -374,28 +374,77 @@ describe('the till’s Stripe Terminal routes', () => {
     const warn = vi.spyOn(Logger, 'warn');
     const refusedWarnings = () => warn.mock.calls.filter(([message]) => String(message).includes('stripe_refused'));
     try {
-      fake.createPaymentIntent.mockRejectedValueOnce(new StripeRequestError('Invalid API Key provided: sk_test_****1081', 401, undefined, false, 'invalid_request_error', 'req_route1081a'));
+      fake.createPaymentIntent.mockRejectedValueOnce(new StripeRequestError('No such location: tml_x', 404, 'resource_missing', false, 'invalid_request_error', 'req_route1081a'));
       const create = await post('collect', leg());
-      expect({ status: create.status, body: create.body }).toEqual({ status: 502, body: { code: 'stripe_refused', message: 'Stripe refused the request', stripeCode: null } });
+      expect({ status: create.status, body: create.body }).toEqual({ status: 502, body: { code: 'stripe_refused', message: 'Stripe refused the request', stripeCode: 'resource_missing' } });
       expect(refusedWarnings()).toHaveLength(1);
       expect(refusedWarnings()[0][1]).toBe(loggerCtx);
       const createMessage = String(refusedWarnings()[0][0]);
-      for (const part of ['stripe_refused', 'Stripe answered 401', 'code none', 'req_route1081a', 'Invalid API Key provided']) expect(createMessage).toContain(part);
+      for (const part of ['stripe_refused', 'Stripe answered 404', 'code resource_missing', 'req_route1081a', 'No such location']) expect(createMessage).toContain(part);
       expect(createMessage).not.toContain('PaymentIntent');
 
-      fake.processPaymentIntent.mockRejectedValueOnce(new StripeRequestError('restricted key', 403, 'secret_key_required', false, 'invalid_request_error', 'req_route1081b'));
+      fake.processPaymentIntent.mockRejectedValueOnce(new StripeRequestError('Your card was declined.', 402, 'card_declined', false, 'card_error', 'req_route1081b'));
       const process = await post('collect', leg());
-      expect({ status: process.status, body: process.body }).toEqual({ status: 502, body: { code: 'stripe_refused', message: 'Stripe refused the request', stripeCode: 'secret_key_required', paymentIntentId: 'pi_route1' } });
+      expect({ status: process.status, body: process.body }).toEqual({ status: 502, body: { code: 'stripe_refused', message: 'Stripe refused the request', stripeCode: 'card_declined', paymentIntentId: 'pi_route1' } });
       expect(refusedWarnings()).toHaveLength(2);
       expect(refusedWarnings()[1][1]).toBe(loggerCtx);
       const processMessage = String(refusedWarnings()[1][0]);
-      for (const part of ['stripe_refused', 'PaymentIntent pi_route1', 'Stripe answered 403', 'code secret_key_required', 'req_route1081b', 'restricted key']) expect(processMessage).toContain(part);
+      for (const part of ['stripe_refused', 'PaymentIntent pi_route1', 'Stripe answered 402', 'code card_declined', 'req_route1081b', 'Your card was declined.']) expect(processMessage).toContain(part);
 
       const beforeOffline = refusedWarnings().length;
       fake.processPaymentIntent.mockRejectedValueOnce(new StripeRequestError('offline', 400, 'terminal_reader_offline', false));
       expect(await post('collect', leg())).toMatchObject({ status: 409, body: { code: 'reader_offline' } });
       expect(refusedWarnings()).toHaveLength(beforeOffline);
     } finally { warn.mockRestore(); }
+  });
+
+  it('(Y2b) answers 409 store_configuration when Stripe refuses the key with 401 or 403, on every route', async () => {
+    const setup = { code: 'store_configuration', message: STRIPE_TERMINAL_SETUP_REFUSAL };
+    const setupWithIntent = { ...setup, paymentIntentId: 'pi_route1' };
+    const invalidKey = 'Invalid API Key provided: sk_test_****y2b1';
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      mockIntent({ status: 'requires_payment_method' });
+      for (const [mock, request, stripeStatus, code, requestId, message, expectedBody] of [
+        [fake.listReaders, () => post('readers', { methodId }), 401, undefined, 'req_y2b_readers', invalidKey, setup],
+        [fake.createPaymentIntent, () => post('collect', leg()), 401, undefined, 'req_y2b_create', invalidKey, setup],
+        [fake.processPaymentIntent, () => post('collect', leg()), 403, 'secret_key_required', 'req_y2b_process', 'restricted key', setupWithIntent],
+        [fake.retrievePaymentIntent, () => ask('status'), 403, 'secret_key_required', 'req_y2b_status', 'restricted key', setupWithIntent],
+        [fake.cancelPaymentIntent, () => ask('cancel'), 401, undefined, 'req_y2b_cancel', invalidKey, setupWithIntent],
+      ] as const) {
+        warn.mockClear();
+        mock.mockRejectedValueOnce(new StripeRequestError(message, stripeStatus, code, false, 'invalid_request_error', requestId));
+        const { status, body, text } = await request();
+        expect({ status, body }).toEqual({ status: 409, body: expectedBody });
+        expect(text).not.toContain('sk_test');
+        expect(warn.mock.calls).toHaveLength(1);
+        const [warning, context] = warn.mock.calls[0];
+        expect(context).toBe(loggerCtx);
+        for (const part of ['store_configuration', `Stripe answered ${stripeStatus}`, `code ${code ?? 'none'}`, requestId, message]) expect(warning).toContain(part);
+        if ('paymentIntentId' in expectedBody) expect(warning).toContain('PaymentIntent pi_route1');
+        expect(warning).not.toContain('stripe_refused');
+      }
+    } finally { warn.mockRestore(); }
+  });
+
+  const stripeRefused = { code: 'stripe_refused', message: 'Stripe refused the request' };
+  const stripeUncertain = { status: 503, body: { code: 'stripe_uncertain', retryable: true,
+    message: "Stripe's answer was lost, so the payment may or may not have reached the reader; send the same request again" } };
+  it.each([
+    ['402 card_declined', fake.createPaymentIntent, 402, 'card_declined', false, { status: 502, body: { ...stripeRefused, stripeCode: 'card_declined' } }],
+    ['404 resource_missing', fake.createPaymentIntent, 404, 'resource_missing', false, { status: 502, body: { ...stripeRefused, stripeCode: 'resource_missing' } }],
+    ['400 without a code', fake.createPaymentIntent, 400, undefined, false, { status: 502, body: { ...stripeRefused, stripeCode: null } }],
+    ['429 rate_limit', fake.createPaymentIntent, 429, 'rate_limit', true, stripeUncertain],
+    ['500 without a code', fake.createPaymentIntent, 500, undefined, true, stripeUncertain],
+    ['no status, uncertain', fake.createPaymentIntent, undefined, undefined, true, stripeUncertain],
+    ['no status, not uncertain', fake.createPaymentIntent, undefined, undefined, false, { status: 502, body: { ...stripeRefused, stripeCode: null } }],
+    ['401 marked uncertain (precedence)', fake.createPaymentIntent, 401, undefined, true, stripeUncertain],
+    ['403 terminal_reader_offline', fake.processPaymentIntent, 403, 'terminal_reader_offline', false,
+      { status: 409, body: { code: 'reader_offline', message: 'The reader is offline', paymentIntentId: 'pi_route1' } }],
+  ] as const)('(Y2b) leaves every neighbouring Stripe answer unchanged: %s', async (label, mock, stripeStatus, code, uncertain, expected) => {
+    mock.mockRejectedValueOnce(new StripeRequestError(label, stripeStatus, code, uncertain));
+    const { status, body } = await post('collect', leg());
+    expect({ status, body }).toEqual(expected);
   });
 
   it('(r1) reuses the named PaymentIntent and sends it to the reader', async () => {
