@@ -694,6 +694,12 @@ test('an in-tender sale with a cash leg taken comes back after a reload, with th
   await takePayment(page);
   await tender.getByTestId('tender-complete').click();
   await expect(page.getByTestId('receipt-total')).toHaveText('€9.52');
+  // €100.00 float + €5.00 taken before the reload + €4.52 after: the restored leg counts once.
+  await page.getByTestId('new-sale').click();
+  await page.getByTestId('register-open-panel').click();
+  const panel = page.getByTestId('register-panel');
+  await expect(panel.getByTestId('register-panel-session-sales')).toContainText('€9.52 · 1 sale');
+  await expect(panel.getByTestId('register-panel-expected')).toContainText('€109.52');
 });
 
 type SentCommand = { id: string; type: string; payload: Record<string, unknown> };
