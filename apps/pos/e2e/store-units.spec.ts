@@ -278,42 +278,88 @@ test('u3 everything-left refund with rounding: the u1 mug at ¥952, then the cof
   await page.getByTestId('orders-open').click();
 });
 
-test('u4 close with count: the register closes on ¥10,833 counted, raw on the wire, and the Z report reads the same', async () => {
+test('u3b split tenders: ¥500 exact cash, then ¥891 on ¥5 cash rounds to ¥890; each leg whole yen, raw × 100 in Vendure, legs sum to the total', async () => {
   test.setTimeout(3 * 60_000);
   const { page } = till;
-  // One register session for u1–u3, every leg cash and every refund back to its cash payment:
-  // ¥10,000 float + ¥2,345 (u1) + ¥1,666 (u2) − ¥833 (u2 refund) − ¥952 − ¥1,393 (u3 refunds, ¥2,345) = ¥10,833.
+  const priorOrders = till.commands.filter(({ type }) => type === 'order.create').length;
+  await page.getByTestId('product-tile-Filter Coffee').click();
+  await expect(page.getByTestId('cart-total')).toHaveText('¥1,391');
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  await tender.getByTestId(/^tender-method-/).filter({ hasText: EXACT_CASH }).click();
+  await typeAmount(page, '500');
+  await takePayment(page);
+  await expect(tender.getByTestId('tender-complete')).toBeDisabled();
+  await tender.getByTestId(/^tender-method-/).filter({ hasText: ROUNDING_CASH }).click();
+  // Nearest ¥5 rounds the remaining ¥891 down by ¥1.
+  await expect(tender.getByTestId('tender-entry-amount')).toHaveText('¥890');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt.getByTestId('receipt-total')).toHaveText('¥1,390');
+  expect(await receipt.innerText()).not.toMatch(/¥[\d,]*\.\d/);
+
+  await expect.poll(() => till.commands.filter(({ type }) => type === 'order.create').length).toBe(priorOrders + 1);
+  const { payload } = till.commands.filter(({ type }) => type === 'order.create')[priorOrders];
+  const payments = payload.payments as { amountMinor: number }[];
+  expect(payments).toHaveLength(2);
+  // order.create carries raw amounts: ¥500 = raw 50000, ¥890 = raw 89000.
+  expect(payments.map(({ amountMinor }) => amountMinor)).toEqual([50000, 89000]);
+  for (const { amountMinor } of payments) expect(amountMinor % 100).toBe(0);
+  expect(payments.reduce((sum, { amountMinor }) => sum + amountMinor, 0)).toBe(payload.totalMinor);
+  expect(payload.totalMinor).toBe(139000);
+
+  const clientOrderId = payload.clientOrderId as string;
+  await expect.poll(async () => (await (await adminSession())(ORDER, { id: clientOrderId })).orders.items.length, { timeout: 30_000 }).toBe(1);
+  const order = await storeOrder(clientOrderId);
+  expect(order.totalWithTax).toBe(139000);
+  const amounts = order.payments.map(({ amount }) => amount);
+  for (const amount of amounts) expect(amount % 100).toBe(0);
+  expect(amounts.sort((left, right) => left - right)).toEqual([50000, 89000]);
+  // Whole-yen legs convert exactly (× 100), so their sum is not one unit under the store total.
+  // That case needs a fractional-yen total, which Filter Coffee at raw 130000 avoids on purpose.
+  expect(amounts.reduce((sum, amount) => sum + amount, 0)).toBe(order.totalWithTax);
+  expect(order.surcharges.filter(({ sku }) => sku === 'TALLY-CASH-ROUNDING').reduce((sum, row) => sum + row.priceWithTax, 0)).toBe(-100);
+  await receipt.getByTestId('new-sale').click();
+});
+
+test('u4 close with count: the register closes on ¥12,223 counted, raw on the wire, and the Z report reads the same', async () => {
+  test.setTimeout(3 * 60_000);
+  const { page } = till;
+  // One register session for u1–u3b, every leg cash and every refund back to its cash payment:
+  // ¥10,000 float + ¥2,345 (u1) + ¥1,666 − ¥833 (u2) − ¥952 − ¥1,393 (u3) + ¥500 + ¥890 (u3b) = ¥12,223.
   await page.getByTestId('register-open-panel').click();
   const panel = page.getByTestId('register-panel');
-  await expect(panel.getByTestId('register-panel-expected')).toContainText('¥10,833');
+  await expect(panel.getByTestId('register-panel-expected')).toContainText('¥12,223');
   await panel.getByTestId('register-panel-close').click();
   const count = page.getByTestId('register-count');
-  await count.getByTestId('count-amount').fill('10833');
+  await count.getByTestId('count-amount').fill('12223');
   await count.getByTestId('count-close').click();
   const sheet = page.getByTestId('closure-sheet');
-  await expectClosureCash(page, 'Expected', '¥10,833');
-  await expectClosureCash(page, 'Counted', '¥10,833');
+  await expectClosureCash(page, 'Expected', '¥12,223');
+  await expectClosureCash(page, 'Counted', '¥12,223');
   await sheet.getByTestId('closure-print').click();
   const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
-  expect(printed).toEqual(expect.arrayContaining(['Cash expected ¥10,833', 'Cash counted ¥10,833', 'Cash variance ¥0']));
+  expect(printed).toEqual(expect.arrayContaining(['Cash expected ¥12,223', 'Cash counted ¥12,223', 'Cash variance ¥0']));
   await expect.poll(() => till.commands.some(({ type }) => type === 'register.closure.submit'), { timeout: 30_000 }).toBe(true);
   const closure = till.commands.find(({ type }) => type === 'register.closure.submit')!;
-  // ¥10,833 = raw 1083300.
-  expect(closure.payload).toMatchObject({ counted: { cash: 1083300 }, tillExpected: { cash: 1083300 } });
+  // ¥12,223 = raw 1222300.
+  expect(closure.payload).toMatchObject({ counted: { cash: 1222300 }, tillExpected: { cash: 1222300 } });
   await expect.poll(() => till.results.get(closure.id)?.status, { timeout: 30_000 }).toBe('applied');
   await sheet.getByTestId('closure-done').click();
   await expect(sheet).toHaveCount(0);
 });
 
-test('u5 reads in ISO: Orders › This till lists the u1 order at ¥2,345 and the u2 order at ¥1,666, with no raw figure', async () => {
+test('u5 reads in ISO: Orders › This till lists u1 at ¥2,345, u2 at ¥1,666 and u3b at ¥1,390, with no raw figure', async () => {
   const { page } = till;
   await page.getByTestId('orders-open').click();
   await chooseTillOrders(page);
   const rows = page.getByTestId('orders-panel').getByTestId(/^order-row-/);
   await expect(rows.filter({ hasText: '¥2,345' })).toHaveCount(1);
   await expect(rows.filter({ hasText: '¥1,666' })).toHaveCount(1);
+  await expect(rows.filter({ hasText: '¥1,390' })).toHaveCount(1);
   for (const text of await rows.allInnerTexts()) {
-    expect(text).not.toMatch(/234,?500|166,?600/);
+    expect(text).not.toMatch(/234,?500|166,?600|139,?000/);
   }
 });
 
