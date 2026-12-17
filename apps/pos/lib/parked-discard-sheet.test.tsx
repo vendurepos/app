@@ -345,3 +345,21 @@ it('C9: a successful stamp under the close warning reports the discard', async (
   expect(onDiscarded).toHaveBeenCalledTimes(1);
   expect(onClose).not.toHaveBeenCalled();
 });
+
+it('C10: a stamp for a discard recorded by another cashier under the close warning hides the warning, and Close reports the discard', async () => {
+  vi.mocked(requestParkedDiscard).mockResolvedValueOnce({ ok: true, discard: { ...discard, discardedBy: 'Other@example.com' } });
+  discardWithApproval.mockRejectedValueOnce(new Error('write failed'));
+  await submit();
+  let stamp!: () => void;
+  discardWithApproval.mockReturnValueOnce(new Promise<void>((resolve) => { stamp = resolve; }));
+  await act(async () => { element('discard-finish')!.click(); });
+  act(() => element('discard-close')!.click());
+  expect(element('discard-close-warning')).not.toBeNull();
+  await act(async () => { stamp(); });
+  expect(element('discard-close-warning')).toBeNull();
+  expect(element('discard-recorded-by')).not.toBeNull();
+  expect(onDiscarded).not.toHaveBeenCalled();
+  act(() => element('discard-close')!.click());
+  expect(onDiscarded).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
+});
