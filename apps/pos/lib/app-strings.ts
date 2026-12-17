@@ -703,6 +703,7 @@ export const APP_EN = {
   'vendurepos.order_notes.staff_note': 'Staff note',
   'vendurepos.tender.cash': 'Cash',
   'vendurepos.tender.card': 'Card',
+  'vendurepos.tender_methods.units_unknown': "This cash method can't round until the till reads the store's money settings.",
   'vendurepos.cart_totals.tax': 'Tax',
   'vendurepos.cart_totals.tax_inclusive': 'incl. Tax',
   'vendurepos.cart_totals.tax_exempt': 'Tax exempt',

@@ -1,6 +1,7 @@
 import { vendurePaymentMethodToIso, VendureRegisterPrecisionError, type VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { paymentMethodOf, type PaymentMethodDescriptor } from '@tallyui/core';
 import { createLogger } from '@tallyui/pos';
+import type { AppT } from './app-strings';
 import { STRIPE_TERMINAL_PROVIDER } from './payment-drivers';
 
 // The order.create version that carries a payment's methodId (@tallyui/pos index.js:526,
@@ -9,11 +10,9 @@ export const MIN_ORDER_CREATE_METHOD_ID = 10;
 // The plugin's own limit on a methodId (value-ranges.ts text(), 64 characters).
 const CODE_MAX = 64;
 const KINDS = ['cash', 'card', 'other'];
-// The plugin's MAX_CASH_ROUNDING_INCREMENT_MINOR; an increment of 1 rounds nothing.
+// The plugin's MAX_CASH_ROUNDING_INCREMENT_MINOR.
 const MAX_ROUNDING_INCREMENT = 100_000;
 const ROUNDING_MODES = ['nearest', 'up', 'down'];
-// The till can't read this store's money units, so it can't convert the cash increment (#1041).
-export const UNITS_UNKNOWN_MESSAGE = "This cash method can't round until the till reads the store's money settings.";
 
 /** One of /tally/v1/info's paymentMethods entries, as the plugin lists them (payment-methods.service.ts). */
 export type ListedTenderMethod = {
@@ -24,7 +23,8 @@ export type ListedTenderMethod = {
   rounding?: { incrementMinor: number; mode: 'nearest' | 'up' | 'down' };
 };
 
-// A listed rounding the till can apply: a safe-integer increment from 2 to the plugin's limit, and a known mode.
+// A listed rounding the till can apply: a safe-integer increment from 2 (an increment of 1 rounds nothing) to the
+// plugin's limit, and a known mode.
 const validRounding = (rounding: unknown): rounding is NonNullable<ListedTenderMethod['rounding']> => {
   const { incrementMinor, mode } = (rounding ?? {}) as Record<string, unknown>;
   return typeof incrementMinor === 'number' && Number.isSafeInteger(incrementMinor) && incrementMinor >= 2 &&
@@ -48,10 +48,12 @@ const usable = (entry: unknown): entry is ListedTenderMethod => {
  * count), and a repeated code keeps its first entry. A cash entry's valid rounding becomes its `defaults.rounding`, which
  * TallyUI reads; an invalid one is ignored (logged as a count), and a rounding on any other kind is ignored.
  * With store units, the connector converts valid cash increments to ISO minor units; an increment of one rounds nothing.
- * Null means unknown store units and makes a rounding cash method unavailable; undefined uses the raw increment for callers that know no conversion is needed.
+ * Null means unknown store units and makes a rounding cash method unavailable, with the catalogue's message from `t`; undefined uses the raw increment for callers that know no conversion is needed.
  * A precision error marks only that method `unavailable`, with the connector's message.
  */
-export function parseTenderMethods(body: unknown, orderCreate: number, units?: VendureMoneyUnits | null): PaymentMethodDescriptor[] | undefined {
+export function parseTenderMethods(body: unknown, orderCreate: number, units?: VendureMoneyUnits): PaymentMethodDescriptor[] | undefined;
+export function parseTenderMethods(body: unknown, orderCreate: number, units: VendureMoneyUnits | null | undefined, t: AppT): PaymentMethodDescriptor[] | undefined;
+export function parseTenderMethods(body: unknown, orderCreate: number, units?: VendureMoneyUnits | null, t?: AppT): PaymentMethodDescriptor[] | undefined {
   const listed = (body as { paymentMethods?: unknown } | null | undefined)?.paymentMethods;
   if (!Array.isArray(listed) || !(orderCreate >= MIN_ORDER_CREATE_METHOD_ID)) return undefined;
   const methods: PaymentMethodDescriptor[] = [];
@@ -67,7 +69,10 @@ export function parseTenderMethods(body: unknown, orderCreate: number, units?: V
     const rounding = entry.kind === 'cash' ? entry.rounding : undefined;
     if (validRounding(rounding)) {
       if (units === null) {
-        descriptor.unavailable = { message: UNITS_UNKNOWN_MESSAGE };
+        // The till can't read this store's money units, so it can't convert the cash increment (#1041).
+        // The overloads require t with null units.
+        if (!t) throw new TypeError('parseTenderMethods needs a translator when units are null');
+        descriptor.unavailable = { message: t('vendurepos.tender_methods.units_unknown') };
       } else {
         try {
           const { incrementMinor, mode } = units ? vendurePaymentMethodToIso({ code: entry.code, rounding }, units).rounding : rounding;

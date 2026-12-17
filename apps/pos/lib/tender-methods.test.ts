@@ -1,7 +1,12 @@
 import { paymentMethodOf, wireMethodOf } from '@tallyui/core';
+import { payBackDescriptor } from '@tallyui/pos';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppT } from './app-strings';
 import { DEMO_INFO } from './demo/store';
-import { cardReaderMethodIds, MIN_ORDER_CREATE_METHOD_ID, parseTenderMethods, tenderMethodsLogger, UNITS_UNKNOWN_MESSAGE } from './tender-methods';
+import { cardReaderMethodIds, MIN_ORDER_CREATE_METHOD_ID, parseTenderMethods, tenderMethodsLogger } from './tender-methods';
+
+const t = ((key: string) => 't:' + key) as AppT;
+const UNITS_UNKNOWN = { message: 't:vendurepos.tender_methods.units_unknown' };
 
 let warn: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
@@ -107,9 +112,9 @@ describe('parseTenderMethods', () => {
 
   it('N1: unknown units make only the rounding cash method unavailable', () => {
     const body = { paymentMethods: [{ ...cash, rounding: { ...rounding, incrementMinor: 500 } }, card, { ...cash, code: 'cash2' }] };
-    const methods = parseTenderMethods(body, 10, null)!;
+    const methods = parseTenderMethods(body, 10, null, t)!;
     expect(methods.map(({ id }) => id)).toEqual(['cash', 'card', 'cash2']);
-    expect(methods[0].unavailable).toEqual({ message: UNITS_UNKNOWN_MESSAGE });
+    expect(methods[0].unavailable).toEqual(UNITS_UNKNOWN);
     expect(methods[0].defaults.rounding).toEqual(paymentMethodOf('cash').defaults.rounding);
     expect(methods.slice(1)).toEqual(parseTenderMethods(body, 10)!.slice(1));
     expect('unavailable' in methods[1]).toBe(false);
@@ -118,7 +123,7 @@ describe('parseTenderMethods', () => {
   });
 
   it.each([1, 100_001])('N2: unknown units still log and ignore invalid cash increment %i', (incrementMinor) => {
-    const [method] = parseTenderMethods({ paymentMethods: [{ ...cash, rounding: { ...rounding, incrementMinor } }] }, 10, null)!;
+    const [method] = parseTenderMethods({ paymentMethods: [{ ...cash, rounding: { ...rounding, incrementMinor } }] }, 10, null, t)!;
     expect('unavailable' in method).toBe(false);
     expect(method.defaults.rounding).toEqual(paymentMethodOf('cash').defaults.rounding);
     expect(warn).toHaveBeenCalledTimes(1);
@@ -126,10 +131,24 @@ describe('parseTenderMethods', () => {
   });
 
   it.each(['card', 'other'])('N3: unknown units still ignore rounding on a %s method', (kind) => {
-    const [method] = parseTenderMethods({ paymentMethods: [{ ...card, kind, rounding: { ...rounding, incrementMinor: 500 } }] }, 10, null)!;
+    const [method] = parseTenderMethods({ paymentMethods: [{ ...card, kind, rounding: { ...rounding, incrementMinor: 500 } }] }, 10, null, t)!;
     expect('unavailable' in method).toBe(false);
     expect(method.defaults.rounding).toEqual(paymentMethodOf('external').defaults.rounding);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('L1: a store whose only method is a rounding cash method, with unknown units, gets that method unavailable, not the default tiles', () => {
+    const methods = parseTenderMethods({ paymentMethods: [{ ...cash, rounding: { ...rounding, incrementMinor: 500 } }] }, 10, null, t);
+    expect(methods).toBeDefined();
+    expect(methods).toHaveLength(1);
+    expect(methods![0].id).toBe('cash');
+    expect(methods![0].unavailable).toEqual(UNITS_UNKNOWN);
+    expect(methods![0].defaults.rounding).toEqual(paymentMethodOf('cash').defaults.rounding);
+  });
+
+  it("L2: a pay-back's cash rounding rule at JPY p2 is the ISO increment (five yen), not the raw 500", () => {
+    const methods = parseTenderMethods({ paymentMethods: [card, { ...cash, code: 'cash-yen', rounding: { incrementMinor: 500, mode: 'nearest' } }] }, 10, jpy)!;
+    expect(payBackDescriptor(methods, { method: 'cash', methodId: 'cash-yen' })?.defaults.rounding).toEqual({ incrementMinor: 5, mode: 'nearest' });
   });
 
   it('P2: an EUR p2 store increment is already in ISO cents', () => {
