@@ -7325,8 +7325,12 @@ test("v2's sale shortcuts act on the demo till: Alt+F search, Alt+D discount, Al
   await expect(mugTab).toHaveAttribute('aria-selected', 'false');
   await mugTab.click();
   await expect(mug).toBeVisible();
-  await page.keyboard.press('Alt+KeyV');
-  await expect(mug).toHaveCount(0);
+  // TallyUI 6.44.0: closeSale() refuses with "This sale is being saved" while the switch's draft move is in flight,
+  // and the line renders before the move ends; press again, as a cashier would after that message.
+  await expect(async () => {
+    await page.keyboard.press('Alt+KeyV');
+    await expect(mug).toHaveCount(0, { timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   await expect(mugTab).toHaveCount(0);
 });
 

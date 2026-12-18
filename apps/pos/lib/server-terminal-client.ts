@@ -22,6 +22,8 @@ export interface ServerTerminalClientOptions {
   methodOf: (clientPaymentId: string) => string | undefined;
   orderId: () => string | undefined;
   legs?: TerminalLegStore;
+  /** True only when /info advertises terminalFind. */
+  find?: boolean;
 }
 
 export function createServerTerminalClient(options: ServerTerminalClientOptions): VendureTerminalClient {
@@ -44,10 +46,11 @@ export function createServerTerminalClient(options: ServerTerminalClientOptions)
       body = text ? JSON.parse(text) : null;
     } catch { throw unknown; } finally { clearTimeout(timer); }
     if (abort.signal.aborted) throw unknown;
-    const { state, paymentIntentId, failureReason, code, message, retryable } = body ?? {};
+    const { state, paymentIntentId, failureReason, code, message, retryable, amountMinor } = body ?? {};
     if (response.status === 200 && typeof paymentIntentId === 'string' && paymentIntentId &&
         (state === 'pending' || state === 'authorized' || state === 'declined' || state === 'cancelled')) {
-      return { ok: true, paymentIntentId, state, failureReason: typeof failureReason === 'string' ? failureReason : null };
+      return { ok: true, paymentIntentId, state, failureReason: typeof failureReason === 'string' ? failureReason : null,
+        ...(typeof amountMinor === 'number' && Number.isSafeInteger(amountMinor) && amountMinor >= 0 && { amountMinor }) };
     }
     if (response.ok) throw unknown;
     if (typeof code === 'string' && PLUGIN_REFUSAL_CODES.has(code)) {
@@ -81,6 +84,7 @@ export function createServerTerminalClient(options: ServerTerminalClientOptions)
       return post('collect', { methodId, readerId, amountMinor, currency, clientOrderId, clientPaymentId, paymentIntentId });
     },
     status: (ref) => sendRef('status', ref),
+    ...(options.find === true && { find: (clientPaymentId: string) => post('find', { clientPaymentId }) }),
     cancel: (ref) => sendRef('cancel', ref),
   };
 }

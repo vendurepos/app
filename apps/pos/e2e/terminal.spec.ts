@@ -713,4 +713,43 @@ describe('live Stripe Terminal at the till', () => {
     await expect.poll(async () => (await ordersFor(approved.pi)).map(payments => payments.sort((left, right) => left.method.localeCompare(right.method))), { timeout })
       .toMatchObject([[{ method: 'cash', state: 'Settled' }, { ...settledCard, transactionId: approved.pi }]]);
   });
+
+  test('c20 a card leg whose collect answer never reached the till comes back after a reload Captured, looked up with the store by its leg id, and the sale completes on it (TallyUI#2466)', async ({ page }) => {
+    const total = await sale(page);
+    const finds: string[] = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/tally/v1/terminal/find')) {
+        finds.push(request.postDataJSON().clientPaymentId);
+      }
+    });
+    let leg = '', pi = '';
+    let release!: () => void;
+    const reloaded = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/tally/v1/terminal/collect', async route => {
+      leg = route.request().postDataJSON().clientPaymentId;
+      const response = await route.fetch();
+      pi = (await response.json()).paymentIntentId;
+      intents.add(pi);
+      await reloaded;
+      await route.abort().catch(() => {});
+    }, { times: 1 });
+    await takePayment(page);
+    await expect.poll(() => pi, { timeout }).toMatch(/^pi_/);
+    expect(leg).toMatch(/.+/);
+    await present();
+    await expect.poll(async () => (await intent(pi)).status, { timeout }).toBe('requires_capture');
+
+    await page.waitForTimeout(1500);
+    await page.reload();
+    release();
+    const cart = page.getByTestId('cart');
+    await expect(cart.getByTestId('cart-restored')).toBeVisible();
+    if (!await page.getByTestId('tender-pane').isVisible()) await cart.getByTestId('checkout').click();
+    await expect(page.getByTestId(`tender-leg-${leg}-status`)).toHaveText('Captured', { timeout });
+    await expect(cart.getByTestId('cart-restart-legs')).toHaveCount(0);
+    expect(finds).toContain(leg);
+    const payload = await complete(page);
+    expect(payload.payments).toMatchObject([{ ...card, reference: pi, amountMinor: minor(total) }]);
+    await expect.poll(async () => (await intent(pi)).status, { timeout }).toBe('succeeded');
+  });
 });

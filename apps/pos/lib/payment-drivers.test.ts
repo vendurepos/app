@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { driverForMethod } from '@tallyui/pos';
+import { driverForMethod, PaymentStateUnknownError } from '@tallyui/pos';
 import { Window } from 'happy-dom';
 import { act, createElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
@@ -16,7 +16,7 @@ const [method, manual] = parseTenderMethods({ paymentMethods: [
   { code: 'stripe-terminal', kind: 'card', name: 'Reader', capture: { mode: 'server', provider: 'stripe_terminal' } },
   { code: 'card-terminal', kind: 'card', name: 'Manual card' },
 ] }, 10)!;
-const drivers = (payments: { id: string; methodId: string }[], legs?: TerminalLegStore) => createPaymentDrivers({ legs,
+const drivers = (payments: { id: string; methodId: string }[], legs?: TerminalLegStore, find?: boolean) => createPaymentDrivers({ legs, find,
   context: () => ({ connectorId: 'vendure', baseUrl, headers: {} }), liveOrder: () => ({ id: 'order-1', payments }),
 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -91,6 +91,30 @@ it('uses the held leg’s reader for status after rebuilding the registry', asyn
   expect(JSON.parse(init!.body as string)).toStrictEqual({ methodId: 'stripe-terminal', readerId: 'tmr_X', paymentIntentId: 'pi_1', clientPaymentId: 'held' });
 });
 
+const restored = { legId: '019681cc-58a0-7000-8000-000000000001', providerRefs: {}, amountMinor: 950, currency: 'EUR', transport: 'network' } as const;
+
+it('d1: lookup settles a restored leg with the store amount and intent', async () => {
+  const driver = driverForMethod(drivers([{ id: restored.legId, methodId: method.id }], undefined, true), method)!;
+  expect(driver.capabilities.lookup).toBe(true);
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ paymentIntentId: 'pi_9', state: 'authorized', amountMinor: 900 }));
+  vi.stubGlobal('fetch', fetch);
+  await expect(driver.settle!(restored)).resolves.toMatchObject({ outcome: 'captured', amountMinor: 900, providerRefs: { paymentIntentId: 'pi_9' } });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [url, init] = fetch.mock.calls[0];
+  expect(url).toBe(`${baseUrl}/tally/v1/terminal/find`);
+  expect(init?.method).toBe('POST');
+  expect(JSON.parse(init!.body as string)).toStrictEqual({ clientPaymentId: restored.legId });
+});
+
+it('d2: without find, a restored leg stays unknown without contacting the store', async () => {
+  const driver = driverForMethod(drivers([{ id: restored.legId, methodId: method.id }]), method)!;
+  expect(driver.capabilities.lookup).not.toBe(true);
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  vi.stubGlobal('fetch', fetch);
+  await expect(driver.settle!(restored)).rejects.toBeInstanceOf(PaymentStateUnknownError);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('h1: usePaymentDrivers settles with the saved reader after remounting', async () => {
   const session: Session = { url: baseUrl, channelToken: 'pos', email: 'cashier@example.com', token: 'test-token',
     settings: { currency: 'USD', pricesIncludeTax: false, taxRatesPpm: { default: 0 } },
@@ -98,7 +122,7 @@ it('h1: usePaymentDrivers settles with the saved reader after remounting', async
   const order = { id: 'order-1', payments: [] };
   let registry!: ReturnType<typeof usePaymentDrivers>;
   function Probe() {
-    registry = usePaymentDrivers(session, { order });
+    registry = usePaymentDrivers(session, () => order);
     return null;
   }
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({ paymentIntentId: 'pi_1', state: 'authorized' }));
@@ -120,6 +144,61 @@ it('h1: usePaymentDrivers settles with the saved reader after remounting', async
   const [url, init] = fetch.mock.calls[1];
   expect(url).toBe(`${baseUrl}/tally/v1/terminal/status`);
   expect(JSON.parse(init!.body as string)).toStrictEqual({ methodId: method.id, readerId: 'tmr_X', paymentIntentId: 'pi_1', clientPaymentId: input.legId });
+});
+
+it('h2: usePaymentDrivers reads the live order through the getter at call time', async () => {
+  const session: Session = { url: baseUrl, channelToken: 'pos', email: 'cashier@example.com', token: 'test-token',
+    settings: { currency: 'USD', pricesIncludeTax: false, taxRatesPpm: { default: 0 } },
+    stock: { trackInventory: true, outOfStockThreshold: 2 } };
+  let current: { id: string; payments: { id: string; methodId: string }[] } = { id: 'order-1', payments: [] };
+  let registry!: ReturnType<typeof usePaymentDrivers>;
+  function Probe() {
+    registry = usePaymentDrivers(session, () => current);
+    return null;
+  }
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ paymentIntentId: 'pi_1', state: 'authorized' }))
+    .mockResolvedValueOnce(Response.json({ paymentIntentId: 'pi_9', state: 'cancelled' }));
+  vi.stubGlobal('fetch', fetch);
+  const root = createRoot(document.createElement('div'));
+  await act(async () => root.render(createElement(Probe)));
+  current = { id: 'order-2', payments: [{ id: 'leg-9', methodId: method.id }] };
+  const driver = driverForMethod(registry, method)!;
+  await driver.connect!({ id: 'tmr_X', label: 'Front', transport: 'network' }, null);
+  const input = { legId: 'leg-1', amountMinor: 1250, currency: 'USD', transport: 'network' } as const;
+  expect((await driver.collect({ ...input, method, handoff: null, tipEligibleMinor: null })).outcome).toBe('captured');
+  const [collectUrl, collectInit] = fetch.mock.calls[0];
+  expect(collectUrl).toBe(`${baseUrl}/tally/v1/terminal/collect`);
+  expect(collectInit?.method).toBe('POST');
+  expect(JSON.parse(collectInit!.body as string)).toMatchObject({ clientOrderId: 'order-2' });
+
+  expect(await driver.void!({ legId: 'leg-9', providerRefs: { paymentIntentId: 'pi_9' }, amountMinor: 1250, currency: 'USD' })).toStrictEqual({ ok: true });
+  act(() => root.unmount());
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const [cancelUrl, cancelInit] = fetch.mock.calls[1];
+  expect(cancelUrl).toBe(`${baseUrl}/tally/v1/terminal/cancel`);
+  expect(cancelInit?.method).toBe('POST');
+  expect(JSON.parse(cancelInit!.body as string)).toStrictEqual({ methodId: method.id, readerId: UNKNOWN_READER_ID, paymentIntentId: 'pi_9', clientPaymentId: 'leg-9' });
+});
+
+it('h3: usePaymentDrivers rebuilds the drivers when find flips', async () => {
+  const session: Session = { url: baseUrl, channelToken: 'pos', email: 'cashier@example.com', token: 'test-token',
+    settings: { currency: 'USD', pricesIncludeTax: false, taxRatesPpm: { default: 0 } },
+    stock: { trackInventory: true, outOfStockThreshold: 2 } };
+  const order = { id: 'order-1', payments: [] };
+  let registry!: ReturnType<typeof usePaymentDrivers>;
+  function Probe({ find }: { find: boolean }) {
+    registry = usePaymentDrivers(session, () => order, find);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  await act(async () => root.render(createElement(Probe, { find: false })));
+  const first = registry;
+  expect(driverForMethod(first, method)!.capabilities.lookup).not.toBe(true);
+  await act(async () => root.render(createElement(Probe, { find: true })));
+  expect(driverForMethod(registry, method)!.capabilities.lookup).toBe(true);
+  expect(registry).not.toBe(first);
+  act(() => root.unmount());
 });
 
 it.each([
