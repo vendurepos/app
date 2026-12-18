@@ -7483,3 +7483,28 @@ test('Settings › General Language keeps the choice across a reload', async ({ 
   await page.screenshot({ path: test.info().outputPath('11-settings-language-vendurepos.png') });
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
 });
+
+test.describe('on an en-GB device', () => {
+  test.use({ locale: 'en-GB' });
+
+  test("TallyUI's own times follow the till's date locale, not bare en (#897, TallyUI 6.45.0 useIntlLocale)", async ({ page }) => {
+    await page.goto('/demo');
+    await page.getByTestId('demo-enter').click();
+    await expectSignedIn(page);
+    await openRegister(page);
+
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await page.getByTestId('parked-open').click();
+    await page.getByTestId('parked-sales-park').click();
+    await page.getByTestId('parked-sales-dismiss').click();
+    await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+
+    await page.getByTestId('parked-open').click();
+    await expect(page.getByTestId('parked-sales')).toBeVisible();
+    const row = page.getByTestId('parked-sales').getByTestId(/^parked-row-/);
+    await expect(row).toHaveCount(1);
+    // ParkedSales formats the time with the I18nProvider's locale: the row starts "18:02" on en-GB; bare en would be "6:02 PM".
+    await expect(row).toContainText(/^\d{2}:\d{2}/);
+    await expect(row).not.toContainText(/\b[AP]M/);
+  });
+});
