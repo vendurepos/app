@@ -19,7 +19,7 @@ const SETTLE_MS = 15_000;
 // replication run finishes.
 function catalogueState(page: Page) {
   return page.evaluate(() => {
-    const input = document.querySelector('input[placeholder="Search or scan barcode / SKU"]');
+    const input = document.querySelector('input[placeholder="Search products"]');
     const key = input && Object.keys(input).find((name) => name.startsWith('__reactFiber$'));
     for (let fiber = key ? (input as any)[key] : null; fiber; fiber = fiber.return) {
       const props = fiber.memoizedProps;

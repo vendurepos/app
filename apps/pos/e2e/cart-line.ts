@@ -1,5 +1,13 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+/** TallyUI's fixed test ids inside a cart line (6.45.0 cart-line.tsx and sale/cart.tsx): never a line of their own. */
+const TALLY_LINE_PARTS = ['block', 'body', 'close', 'edit', 'image', 'price', 'price-error', 'quantity', 'quantity-value',
+  'regular-price', 'remove', 'row', 'sku', 'split', 'split-error', 'strip', 'strip-actions', 'subtotal', 'total'];
+/** The cart's lines: the app's `cart-line-<sku or id>` wrappers, not TallyUI's parts, highlights or notes inside them. */
+export const CART_LINES = '[data-testid^="cart-line-"]'
+  + TALLY_LINE_PARTS.map(part => `:not([data-testid="cart-line-${part}"])`).join('')
+  + ':not([data-testid^="cart-line-highlight-"]):not([data-testid$="-unavailable"]):not([data-testid*="-pick-"])';
+
 /**
  * Opens a cart line's quantity popover. RN-web can drop a press on the trigger (#1141, the #699 class), so press again
  * only while no popover is mounted, until one is. TallyUI keeps a closing line popover mounted through its fade-out

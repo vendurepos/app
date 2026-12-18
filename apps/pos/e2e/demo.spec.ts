@@ -7,7 +7,7 @@ import { DEMO_FACETS, demoBrand } from '../lib/demo/facets';
 import { DEMO_PUBLIC_NOTE, DEMO_STAFF_NOTE } from '../lib/demo/order-notes';
 import { DEMO_CUSTOMER_NOTE, DEMO_FRONT_COUNTER, DEMO_INFO_NO_METHODS_KEY, DEMO_STORAGE_KEY, DemoStore } from '../lib/demo/store';
 import { APP_EN } from '../lib/app-strings';
-import { lineAction, openQuantityPopover } from './cart-line';
+import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
@@ -2026,10 +2026,9 @@ test("the order sheet lists the sale's fee and shipping under Items, the fee ins
   await page.getByTestId('orders-panel').getByTestId(/^order-open-/).click();
   const detail = page.getByTestId('order-sheet-detail');
   // The fee is Reduced DE 7 % (€2.14 gross) and inside Subtotal (€9.52 + €2.14); shipping is Standard DE 19 %, outside it.
-  await expect(detail).toContainText('Gift wrap x1');
-  await expect(detail).toContainText('€2.14');
-  await expect(detail).toContainText('Courier x1');
-  await expect(detail).toContainText('€5.95');
+  // Items is a Qty / Item / Total table (TallyUI 6.45.0 OrderDetail): the fee and the shipping are rows of their own.
+  await expect(detail.getByTestId('order-detail-line-1')).toHaveText(/^1\s*Gift wrap\s*€2\.14$/);
+  await expect(detail.getByTestId('order-detail-line-2')).toHaveText(/^1\s*Courier\s*€5\.95$/);
   await expect(detail).toContainText('Subtotal€11.66');
   await expect(detail).toContainText(`Total${total}`);
   await page.screenshot({ path: test.info().outputPath('07g-order-charges-vendurepos.png') });
@@ -2417,7 +2416,7 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   await live.getByTestId('receipt-print').click();
   await expect(page.getByTestId('receipt-dialog')).toBeVisible();
   await expect(page.getByTestId('receipt-template-select')).toHaveText('Standard receipt');
-  const preview = page.frameLocator('[data-testid="receipt-preview"]');
+  const preview = page.frameLocator('iframe[data-testid="receipt-preview"]');
   // A row of TallyUI's body by its first cell's exact label (so Cash is not Cashier, nor Total Subtotal).
   const row = (label: string) => preview.locator('tr').filter({ has: preview.getByRole('cell', { name: label, exact: true }) });
   await expect(preview.locator('body')).toContainText('Tally Fixture Mug');
@@ -3633,7 +3632,7 @@ test('Settings › General › Products keeps Browse by and Variations for this 
   await openRegister(page);
   const browse = page.getByTestId('category-browse');
   const chip = page.locator('[data-testid^="category-nav-"]').first();
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const search = page.getByPlaceholder('Search products');
   const tee = page.getByTestId('product-tile-Tally T-Shirt');
   const setting = (id: string) => page.getByTestId(id);
 
@@ -4359,7 +4358,7 @@ test('Hand the till to another account parks the open sale for this cashier', as
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
-  await expect(page.locator('[data-testid^="cart-line-"]')).toHaveCount(0);
+  await expect(page.locator(CART_LINES)).toHaveCount(0);
 });
 
 test('A cashier saved on this device is offered to hand the till to, and the sign-in form is prefilled for them', async ({ page }) => {
@@ -5749,10 +5748,10 @@ test.describe('with a network printer', () => {
     await receipt.getByTestId('receipt-print').click();
     await expect(sheet).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Print receipt' })).toBeVisible();
-    await expect(page.locator('[data-testid="receipt-preview"]')).toHaveAttribute('title', 'Receipt preview');
+    await expect(page.locator('iframe[data-testid="receipt-preview"]')).toHaveAttribute('title', 'Receipt preview');
     await expect(page.getByTestId('receipt-template-select')).toHaveText('Thermal receipt (80 mm)');
     await expect(printerSelect).toHaveText('Auto — Front counter');
-    const preview = page.frameLocator('[data-testid="receipt-preview"]');
+    const preview = page.frameLocator('iframe[data-testid="receipt-preview"]');
     await expect(preview.locator('tr').filter({ has: preview.getByRole('cell', { name: 'Total', exact: true }) })).toContainText('€9.52');
     await expect(page.getByTestId('receipt-email-button')).toHaveCount(0);
     await expect(page.getByTestId('receipt-download-pdf-button')).toHaveCount(0);
@@ -5973,7 +5972,7 @@ test('The quantity keypad steps the line up and down, writes on close, discards 
   await page.getByTestId('quantity-popover-step-up').click();
   await page.getByTestId('quantity-popover-step-up').click();
   await expectInCart(inCart, 3);
-  await expect(page.getByTestId('quantity-popover-value')).toHaveText('3');
+  await expect(page.getByTestId('quantity-popover-qty-value')).toHaveText('3');
   await page.getByTestId('quantity-popover-step-down').click();
   await expectInCart(inCart, 2);
   await page.getByTestId('quantity-popover-done').click();
@@ -6505,7 +6504,7 @@ test('a demo cashier on a phone picks items to pay from the cart above the tende
   const cart = page.getByTestId('cart');
   // The narrow tender is the pane alone until the cashier splits.
   await expect(tender).toBeVisible();
-  await expect(page.locator('[data-testid^="cart-line-"]')).toHaveCount(0);
+  await expect(page.locator(CART_LINES)).toHaveCount(0);
   await tender.getByTestId('tender-split-chip').click();
   const mug = cart.getByTestId('cart-line-TALLY-MUG');
   await expect(mug).toBeVisible();
@@ -6675,7 +6674,7 @@ test('a demo cashier picks a category, still scans a product from another, and s
   await expect(page.getByTestId('product-tile-Espresso Beans')).toBeVisible();
   await expect(mugTile).toHaveCount(0);
 
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const search = page.getByPlaceholder('Search products');
   await search.fill('TALLY-MUG');
   await search.press('Enter');
   await expect(page.getByTestId('cart')).toContainText('Tally Fixture Mug');
@@ -6748,7 +6747,9 @@ test('a category without a collection image takes a tint, and All products is fi
   await page.evaluate(() => localStorage.setItem('vendurepos.demo.collection_images_off', '1'));
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
-  await expect(page.getByTestId('category-tile-cat1-fallback')).toBeVisible();
+  // A tile with no picture shows its tint and no initial, as v2 (TallyUI 6.45.0 CategoryTile).
+  await expect(page.getByTestId('category-tile-cat1-face')).toHaveClass(/(^|\s)bg-tile-tint-/);
+  await expect(page.getByTestId('category-tile-cat1-image')).toHaveCount(0);
 
   const browse = page.getByTestId('category-browse');
   const categoryCount = new Set(CATALOGUE.map(product => product.category)).size;
@@ -6791,7 +6792,8 @@ test("a collection whose picture the merchant removed shows its tint, not the co
   await page.evaluate(() => localStorage.setItem('vendurepos.demo.collection_image_removed', '1'));
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
-  await expect(page.getByTestId('category-tile-cat1-fallback')).toBeVisible();
+  // A tile with no picture shows its tint and no initial, as v2 (TallyUI 6.45.0 CategoryTile).
+  await expect(page.getByTestId('category-tile-cat1-face')).toHaveClass(/(^|\s)bg-tile-tint-/);
   await expect(page.getByTestId('category-tile-cat1-image')).toHaveCount(0);
   await expect(page.getByTestId('category-tile-cat2-image')).toBeVisible();
 
@@ -6868,7 +6870,7 @@ test("the catalogue's table view leaves a private collection out of the categori
   await expect(page.getByTestId('category-tile-cat5')).toHaveCount(0);
 
   await page.getByTestId('view-toggle-table').click();
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const search = page.getByPlaceholder('Search products');
   const rows = page.locator('[data-testid^="product-row-"]');
   const tote = CATALOGUE.find(product => product.slug === 'tote-bag')!;
   await search.fill(tote.variants[0].sku);
@@ -6899,7 +6901,7 @@ test("the till's table view shows v2's POS columns and sorts by price (1.9b)", a
   for (const id of ['sku', 'barcode', 'type', 'stock', 'category']) await expect(catalogue.getByTestId(`product-table-sort-${id}`)).toHaveCount(0);
 
   const mug = CATALOGUE.find(product => product.variants[0].sku === 'TALLY-MUG')!;
-  const search = catalogue.getByPlaceholder('Search or scan barcode / SKU');
+  const search = catalogue.getByPlaceholder('Search products');
   const rows = catalogue.locator('[data-testid^="product-row-"]');
   await search.fill('TALLY-MUG');
   const mugRow = rows.filter({ hasText: mug.name });
@@ -6934,7 +6936,7 @@ test('a scanned space does not press the focused table row (#798)', async ({ pag
 
   const catalogue = page.getByTestId('till-catalogue');
   // The table renders its rows lazily, so find the mug by its SKU first.
-  await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
+  await catalogue.getByPlaceholder('Search products').fill('TALLY-MUG');
   const mugRow = catalogue.locator('[data-testid^="product-row-"]').filter({ hasText: 'Tally Fixture Mug' });
   await mugRow.click();
   const cart = page.getByTestId('cart');
@@ -6983,14 +6985,14 @@ test('Settings › General › Products turns the till table\'s SKU and Categori
   const categoryHeader = catalogue.getByTestId('product-table-sort-category');
   await expect(categoryHeader).toBeVisible();
   await expect(categoryHeader).toContainText('Categories');
-  await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
+  await catalogue.getByPlaceholder('Search products').fill('TALLY-MUG');
   const mugRow = catalogue.locator('[data-testid^="product-row-"]').filter({ hasText: 'Tally Fixture Mug' });
   await expect(mugRow).toContainText('TALLY-MUG');
   await expect(mugRow.getByTestId('pos-product-under-stock')).toBeVisible();
   await expect(mugRow.getByTestId('pos-product-under-categories')).toHaveCount(0);
 
   const rows = catalogue.locator('[data-testid^="product-row-"]');
-  await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('');
+  await catalogue.getByPlaceholder('Search products').fill('');
   await catalogue.getByTestId('category-tile-all').click();
   await categoryHeader.click();
   await expect(catalogue.getByTestId('product-table-sort-category-asc')).toBeVisible();
@@ -6998,13 +7000,13 @@ test('Settings › General › Products turns the till table\'s SKU and Categori
   await categoryHeader.click();
   await expect(catalogue.getByTestId('product-table-sort-category-desc')).toBeVisible();
   await expect(async () => { await expect(rows.nth(0)).toContainText('Stationery'); }).toPass();
-  await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
+  await catalogue.getByPlaceholder('Search products').fill('TALLY-MUG');
 
   await page.reload();
   await expectSignedIn(page);
   await expect(tableToggle.or(page.getByTestId('view-toggle-grid'))).toBeVisible();
   if (await tableToggle.isVisible()) await tableToggle.click();
-  await catalogue.getByPlaceholder('Search or scan barcode / SKU').fill('TALLY-MUG');
+  await catalogue.getByPlaceholder('Search products').fill('TALLY-MUG');
   await expect(skuHeader).toBeVisible();
   await expect(categoryHeader).toBeVisible();
   await expect(mugRow).toContainText('TALLY-MUG');
@@ -7024,7 +7026,7 @@ test('The till opens on v2\'s category tiles, with All products first and a sear
   await expect(browse).toBeVisible();
   await expect(browse.getByRole('button').first()).toHaveAttribute('data-testid', 'category-tile-all');
 
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const search = page.getByPlaceholder('Search products');
   await search.fill('mug');
   await expect(page.getByTestId('product-tile-Tally Fixture Mug')).toBeVisible();
   await expect(browse).toHaveCount(0);
@@ -7048,7 +7050,7 @@ test('the grid foot shows "Showing n of N", as v2: n follows the search and filt
 
   await page.getByTestId('filter-chip-inStock').click();
   await expect(count).toHaveText(`Showing ${CATALOGUE.length} of ${CATALOGUE.length}`);
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const search = page.getByPlaceholder('Search products');
   await search.fill('Tally Fixture Mug');
   await expect(count).toHaveText(`Showing 1 of ${CATALOGUE.length}`);
   await search.fill('');
@@ -7064,12 +7066,12 @@ test('the product search waits for a pause in typing before it filters, as v2 (1
 
   const count = page.getByTestId('catalogue-count');
   const fullCount = `Showing ${CATALOGUE.length} of ${CATALOGUE.length}`;
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const search = page.getByPlaceholder('Search products');
   await page.getByTestId('filter-chip-inStock').click();
   await expect(count).toHaveText(fullCount);
 
   const countAfter100Ms = await page.evaluate(async () => {
-    const input = document.querySelector<HTMLInputElement>('input[placeholder="Search or scan barcode / SKU"]')!;
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="Search products"]')!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Tally Fixture Mug');
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise(resolve => window.setTimeout(resolve, 100));
@@ -7089,7 +7091,7 @@ test('A product with variants opens its variant tiles in place, with option chip
   await openRegister(page);
 
   // At 960x600 All products doesn't mount the T-shirt's tile, so the search finds it; its stack is v2's variants cue.
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const search = page.getByPlaceholder('Search products');
   const tee = page.getByTestId('product-tile-Tally T-Shirt');
   await search.fill('T-Shirt');
   await expect(page.getByTestId('product-tile-Tally T-Shirt-stack')).toBeVisible();
@@ -7292,7 +7294,7 @@ test("v2's sale shortcuts act on the demo till: Alt+F search, Alt+D discount, Al
   await expectSignedIn(page);
   await openRegister(page);
 
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const search = page.getByPlaceholder('Search products');
   await expect(search).not.toBeFocused();
   await page.keyboard.press('Alt+KeyF');
   await expect(search).toBeFocused();
@@ -7353,7 +7355,7 @@ test('no shortcut acts during a tender: TenderPane blocks them, so Alt+P, Alt+F,
   await expect(tender).toBeVisible();
 
   await page.keyboard.press('Alt+KeyF');
-  await expect(page.getByPlaceholder('Search or scan barcode / SKU')).not.toBeFocused();
+  await expect(page.getByPlaceholder('Search products')).not.toBeFocused();
   await page.keyboard.press('Alt+KeyV');
   await page.keyboard.press('Alt+KeyN');
   await expect(tender).toBeVisible();
@@ -7402,7 +7404,7 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   // The search field takes focus on sign-in, and a chord acts from it (app#589: TallyUI 6.5.0 listens in the capture phase).
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const search = page.getByPlaceholder('Search products');
 
   const sheet = page.getByTestId('shortcut-help-sheet');
   const row = (id: string) => page.getByTestId(`shortcut-help-sheet-${id}`);

@@ -1,6 +1,6 @@
 import { devices, expect, test, type Page, type Route } from '@playwright/test';
 import { APP_EN } from '../lib/app-strings';
-import { lineAction, openQuantityPopover } from './cart-line';
+import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
@@ -135,7 +135,7 @@ test('signs in to the dev store', async ({ page }) => {
   }
   // The plugin's custom-item product is disabled, so the till never offers it (connector-vendure's isSellable).
   await expect(page.getByText('POS custom item', { exact: true })).toHaveCount(0);
-  const search = page.getByPlaceholder('Search or scan barcode / SKU');
+  const search = page.getByPlaceholder('Search products');
   await search.fill('2000000000015');
   await expect(page.getByText('Tally Fixture Mug', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Espresso Beans', { exact: true })).toHaveCount(0);
@@ -286,7 +286,7 @@ test('the cart waits for the store tax settings, totals a sale with them, takes 
   const orderId = sent[0].payload.clientOrderId;
   expect(sent.every((command) => command.version === 4 && command.payload.clientOrderId === orderId)).toBe(true);
   await receipt.getByTestId('new-sale').click();
-  await expect(cart.getByTestId(/^cart-line-/)).toHaveCount(0);
+  await expect(cart.locator(CART_LINES)).toHaveCount(0);
   await expect(cart.getByTestId('cart-total')).toHaveText('€0.00');
   // Sign-out removes the catalogue database; the stored order is in its own database and must still be there.
   await signOutOfTill(page);
@@ -1305,7 +1305,7 @@ test.describe('on a narrow screen', () => {
     const mug = page.getByTestId('product-tile-Tally Fixture Mug');
     const cartTab = page.getByTestId('tab-cart');
     const highlight = page.getByTestId('tab-cart-highlight');
-    const search = page.getByPlaceholder('Search or scan barcode / SKU');
+    const search = page.getByPlaceholder('Search products');
     // Into the focused search field the field's own Enter looks the code up; the listener leaves it be, so one add.
     await expect(search).toBeFocused();
     await typedScan(page, MUG_BARCODE);
@@ -1597,7 +1597,7 @@ test.describe('on a narrow screen', () => {
     await expect(lineHighlight).toBeVisible();
     await expect(receipt).toHaveCount(0);
     await expect(cartTab).toHaveText('Cart (1) · €9.52');
-    await expect(cart.getByTestId(/^cart-line-/)).toHaveCount(1);
+    await expect(cart.locator(CART_LINES)).toHaveCount(1);
     await expect(page.getByTestId('scan-not-found')).toHaveCount(0);
     await expect(page.getByTestId('sync-status')).toContainText('1 sale waiting to sync');
   });
@@ -1614,7 +1614,7 @@ test.describe('on a narrow screen', () => {
     const cartTab = page.getByTestId('tab-cart');
     const highlight = page.getByTestId('tab-cart-highlight');
     // With 30 products, the narrow list renders only what's in view, so filter to the mug.
-    await page.getByPlaceholder('Search or scan barcode / SKU').fill('Tally Fixture Mug');
+    await page.getByPlaceholder('Search products').fill('Tally Fixture Mug');
     await expect(mug).toBeVisible();
     // The register opens from the Cart tab, where Pay waits for it; the header's Register button needs no tab.
     await cartTab.click();
@@ -1636,7 +1636,7 @@ test.describe('on a narrow screen', () => {
     await cartTab.click();
     await expect(cartTab).toHaveCSS('background-color', ACTIVE_TAB_FILL);
     await expect(mug).toBeHidden();
-    await expect(cart.getByTestId(/^cart-line-/)).toHaveCount(1);
+    await expect(cart.locator(CART_LINES)).toHaveCount(1);
     await expect(cart.getByTestId('cart-line-TALLY-MUG')).toContainText('€16.00');
     await expect(cart.getByTestId('cart-total')).toHaveText('€19.04');
     // Tax first, then its rates under it.
@@ -2105,7 +2105,7 @@ test('a sale parked on a hand-over waits for the cashier who parked it: the next
   await expect(page.getByTestId('hand-to-0')).toContainText('Super Admin');
   await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
-  await expect(page.locator('[data-testid^="cart-line-"]')).toHaveCount(0);
+  await expect(page.locator(CART_LINES)).toHaveCount(0);
 
   await page.getByTestId('hand-to-0').click();
   await expect(page.getByTestId('switch-confirm-title')).toHaveText('Hand the till to Super Admin?');
@@ -2711,7 +2711,7 @@ test('a till signs in with a device key, sells, and asks for a new key once the 
   // G5 (TallyUI 6.22.0): the Standard paper labels the cashier row "Till" with the till's name, as the screen does.
   await page.getByTestId('receipt-print').click();
   await expect(page.getByTestId('receipt-template-select')).toHaveText('Standard receipt');
-  const preview = page.frameLocator('[data-testid="receipt-preview"]');
+  const preview = page.frameLocator('iframe[data-testid="receipt-preview"]');
   const row = (label: string) => preview.locator('tr').filter({ has: preview.getByRole('cell', { name: label, exact: true }) });
   await expect(row('Till').locator('td').nth(1)).toHaveText(name);
   await expect(row('Cashier')).toHaveCount(0);
