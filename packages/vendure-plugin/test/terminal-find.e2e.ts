@@ -143,11 +143,11 @@ describe('finding a Stripe Terminal leg', () => {
     expect(await post('status', { methodId, readerId: reader.id, paymentIntentId: intent.id, clientPaymentId: input.clientPaymentId })).toEqual(answer);
   });
 
-  it('F4: reads Stripe again even after a captured answer', async () => {
+  it('F4: reads Stripe again even after a captured PaymentIntent answered authorized (#1143)', async () => {
     const input = { ...leg(), amountMinor: 1500 };
     expect((await post('collect', input)).status).toBe(200);
     intent = { ...intent, status: 'succeeded', amount_received: 1250 };
-    expect(await find(input)).toMatchObject({ status: 200, body: { state: 'captured', amountMinor: 1250 } });
+    expect(await find(input)).toMatchObject({ status: 200, body: { state: 'authorized', amountMinor: 1250 } });
     intent.status = 'canceled';
     expect(await find(input)).toMatchObject({ status: 200, body: { state: 'cancelled' } });
   });

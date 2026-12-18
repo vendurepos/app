@@ -248,11 +248,12 @@ export class TallyTerminalService {
   }
   private async mapStatus({ client, pi, readerId, locationId }: { client: StripeTerminalClient; pi: StripePaymentIntent; readerId: string; locationId: string }): Promise<Answer> {
     const answer = (state: string, amountMinor = pi.amount, extra = {}) => ({ status: 200, body: { paymentIntentId: pi.id, state, amountMinor, currency: pi.currency.toUpperCase(), ...extra } });
-    if (pi.status === 'requires_capture') {
+    // #1143: TallyUI knows no captured state, so a captured PaymentIntent answers authorized with the amount Stripe received.
+    // Both callers have checked it is this leg's; order.create re-checks the amount under its lock before recording it.
+    if (pi.status === 'requires_capture' || pi.status === 'succeeded') {
       const card = typeof pi.latest_charge === 'object' ? pi.latest_charge?.payment_method_details?.card_present : undefined;
-      return answer('authorized', pi.amount_capturable, { brand: card?.brand ?? null, last4: card?.last4 ?? null });
+      return answer('authorized', pi.status === 'succeeded' ? pi.amount_received : pi.amount_capturable, { brand: card?.brand ?? null, last4: card?.last4 ?? null });
     }
-    if (pi.status === 'succeeded') return answer('captured', pi.amount_received);
     if (pi.status === 'canceled') return answer('cancelled');
     if (pi.status !== 'requires_payment_method') return answer('pending');
     const reader = await this.readerAt(client, readerId, locationId).catch(error => this.stripeFailure(error, { paymentIntentId: pi.id }));

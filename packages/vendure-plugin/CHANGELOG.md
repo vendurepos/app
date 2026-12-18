@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A manager's record of dropped till updates (#1102).** `POST /tally/v1/register-approvals` accepts `{ droppedCommands, droppedBy, username, password }`: a manager with `ApproveTallyPosVariance` (or SuperAdmin) approves dropping up to 50 refused or stuck till updates, and the store keeps each one's full payload in the approval row before the till removes anything. The answer is the record (`drop`), never a proof. The same command ids sent again return the stored record; a list over 64 KiB is refused whole with 413 `drop_too_large`. Failed attempts share the approval rate limits. `/tally/v1/info` advertises `droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536 }`. Migration `TallyPosDroppedCommands1792600000000` adds the columns and a unique partial index on issued records per (channel, sorted command ids).
+- **Changed: a captured card leg reads as `authorized` (#1143).** `terminal/status` and `terminal/find` answered `captured` for a PaymentIntent Stripe had already captured, a state tills do not know, so the till saw an unknown outcome. They now answer `authorized` with `amountMinor` from its `amount_received` and the card's brand and last 4 digits, as for a held payment. `order.create` still verifies the PaymentIntent under its lock and refuses one whose received amount is not the payment's. A refund or dispute in Stripe does not change the answer. No migration.
 
 ## 0.13.0 (2026-12-17)
 

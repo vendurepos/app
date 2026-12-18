@@ -607,9 +607,9 @@ describe('the till’s Stripe Terminal routes', () => {
     expect(await ask('status')).toMatchObject({ status: 200, body: { state: 'declined', failureReason: 'expired_card' } });
   });
 
-  it('reports captured, cancelled and processing PaymentIntents without the reader', async () => {
+  it('reports a captured PaymentIntent as authorized, and cancelled and processing ones, without the reader (#1143)', async () => {
     mockIntent({ status: 'succeeded', amount_received: 1250 });
-    expect(await ask('status')).toMatchObject({ status: 200, body: { state: 'captured', amountMinor: 1250, currency: cur } });
+    expect(await ask('status')).toMatchObject({ status: 200, body: { state: 'authorized', amountMinor: 1250, currency: cur, brand: null, last4: null } });
     for (const [status, state] of [['canceled', 'cancelled'], ['processing', 'pending']]) {
       intent.status = status;
       expect(await ask('status')).toMatchObject({ status: 200, body: { state, amountMinor: intent.amount, currency: cur } });
