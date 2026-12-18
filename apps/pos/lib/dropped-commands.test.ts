@@ -41,26 +41,60 @@ describe('fitDropSelection', () => {
 
   it('fitDropSelection takes the longest prefix that fits maxBytes, to the byte', () => {
     const maxBytes = dropBytes([a, b]);
-    expect(fitDropSelection([a, b, c], { ...limits, maxBytes })).toEqual({ selected: [a, b], oversized: [] });
-    expect(fitDropSelection([a, b, c], { ...limits, maxBytes: maxBytes - 1 })).toEqual({ selected: [a], oversized: [] });
+    expect(fitDropSelection([a, b, c], { ...limits, maxBytes })).toEqual({ selected: [a, b], oversized: [], held: [] });
+    expect(fitDropSelection([a, b, c], { ...limits, maxBytes: maxBytes - 1 })).toEqual({ selected: [a], oversized: [], held: [] });
   });
 
   it('fitDropSelection stops at maxCommands even when more would fit', () => {
-    expect(fitDropSelection([a, b, c], { ...limits, maxCommands: 2 })).toEqual({ selected: [a, b], oversized: [] });
+    expect(fitDropSelection([a, b, c], { ...limits, maxCommands: 2 })).toEqual({ selected: [a, b], oversized: [], held: [] });
   });
 
-  it('fitDropSelection lists a row too large on its own and still selects the rows after it', () => {
+  it('fitDropSelection lists a row too large on its own and still selects the rows after it on other registers', () => {
     const big = { ...b, payload: { orderIds: Array.from({ length: 100 }, (_, i) => `order-${i}`) } };
     const maxBytes = dropBytes([a, c]) + 1;
-    expect(fitDropSelection([a, big, c], { ...limits, maxBytes })).toEqual({ selected: [a, c], oversized: [big] });
+    expect(fitDropSelection([a, big, c], { ...limits, maxBytes })).toEqual({ selected: [a, c], oversized: [big], held: [] });
+  });
+
+  it('fitDropSelection still lists an oversized row and holds the rows behind it after maxCommands is reached', () => {
+    const x = a;
+    const big = { ...b, commandId: 'big', seq: 1, payload: { orderIds: Array.from({ length: 100 }, (_, i) => `order-${i}`) } };
+    const y = { ...b, commandId: 'y', seq: 2 };
+    const maxBytes = dropBytes([x, y]);
+    expect(fitDropSelection([x, big, y], { maxCommands: 1, maxBytes })).toEqual({ selected: [x], oversized: [big], held: [y] });
+  });
+
+  it('fitDropSelection still lists an oversized row and holds the rows behind it after the byte limit is reached', () => {
+    const x1 = { ...a, commandId: 'x1', seq: 1 };
+    const x2 = { ...a, commandId: 'x2', seq: 2 };
+    const big = { ...b, commandId: 'big', seq: 1, payload: { orderIds: Array.from({ length: 100 }, (_, i) => `order-${i}`) } };
+    const y = { ...b, commandId: 'y', seq: 2 };
+    const maxBytes = Math.max(dropBytes([x1]), dropBytes([y]));
+    expect(dropBytes([x2])).toBeLessThanOrEqual(maxBytes);
+    expect(fitDropSelection([x1, x2, big, y], { ...limits, maxBytes })).toEqual({ selected: [x1], oversized: [big], held: [y] });
+  });
+
+  it('fitDropSelection holds every later row on the register of an oversized row', () => {
+    const x1 = { ...a, commandId: 'x1', seq: 1 };
+    const big = { ...a, commandId: 'big', seq: 2, payload: { orderIds: Array.from({ length: 100 }, (_, i) => `order-${i}`) } };
+    const x3 = { ...a, commandId: 'x3', seq: 3 };
+    const y1 = { ...b, commandId: 'y1', seq: 1 };
+    const maxBytes = dropBytes([x1, x3, y1]) + 1;
+    expect(fitDropSelection([x1, big, x3, y1], { ...limits, maxBytes })).toEqual({ selected: [x1, y1], oversized: [big], held: [x3] });
+  });
+
+  it('fitDropSelection holds a later oversized row behind the first one on its register', () => {
+    const big = { ...a, commandId: 'big', seq: 1, payload: { orderIds: Array.from({ length: 100 }, (_, i) => `order-${i}`) } };
+    const big2 = { ...big, commandId: 'big2', seq: 2 };
+    const maxBytes = dropBytes([a]);
+    expect(fitDropSelection([big, big2], { ...limits, maxBytes })).toEqual({ selected: [], oversized: [big], held: [big2] });
   });
 
   it('fitDropSelection counts multi-byte characters as bytes', () => {
     const r = { ...a, payload: { currency: '€€€' } };
     const maxBytes = dropBytes([r]);
     expect(maxBytes - 1).toBeGreaterThanOrEqual(JSON.stringify([r]).length);
-    expect(fitDropSelection([r], { ...limits, maxBytes })).toEqual({ selected: [r], oversized: [] });
-    expect(fitDropSelection([r], { ...limits, maxBytes: maxBytes - 1 })).toEqual({ selected: [], oversized: [r] });
+    expect(fitDropSelection([r], { ...limits, maxBytes })).toEqual({ selected: [r], oversized: [], held: [] });
+    expect(fitDropSelection([r], { ...limits, maxBytes: maxBytes - 1 })).toEqual({ selected: [], oversized: [r], held: [] });
   });
 });
 

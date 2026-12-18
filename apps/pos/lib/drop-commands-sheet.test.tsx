@@ -74,10 +74,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const element = (id: string) => container.querySelector<HTMLInputElement>(`[data-testid="${id}"]`);
-async function render() {
+async function render(reviewRows = rows) {
   await act(async () => {
     root.render(createElement(DropCommandsSheet, {
-      session, commands, sessions, open: true, rows, cashierRef, currency: 'EUR', registerName: id => id === 'r1' ? 'Front till' : id, onClose,
+      session, commands, sessions, open: true, rows: reviewRows, cashierRef, currency: 'EUR', registerName: id => id === 'r1' ? 'Front till' : id, onClose,
     }));
   });
 }
@@ -146,6 +146,23 @@ it('lists and submits only the first row when the store allows one command', asy
   expect(dropRefusedCommands).toHaveBeenCalledWith(expect.objectContaining({ selected: [rows[0]] }));
 });
 
+it('lists an oversized row and its held register after the one-command limit, with no more count', async () => {
+  const big = { ...rows[0], commandId: 'big', registerId: 'r2', seq: 1, payload: { ...rows[0].payload, note: 'x'.repeat(1000) } };
+  const later = { ...rows[1], commandId: 'later', registerId: 'r2', seq: 2 };
+  const maxBytes = dropBytes([rows[0], later]);
+  vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxCommands: 1, maxBytes } });
+  vi.mocked(dropRefusedCommands).mockResolvedValueOnce({ ok: false, code: 'forbidden' });
+  await render([rows[0], big, later]);
+  expect(element(`drop-row-${rows[0].commandId}`)).not.toBeNull();
+  expect(element('drop-oversized-big')).not.toBeNull();
+  expect(container.querySelectorAll('[data-testid="drop-held-r2"]')).toHaveLength(1);
+  expect(element('drop-held-r2')?.textContent).toContain('An earlier update on');
+  expect(element('drop-row-later')).toBeNull();
+  expect(element('drop-more')).toBeNull();
+  await submit();
+  expect(dropRefusedCommands).toHaveBeenCalledWith(expect.objectContaining({ selected: [rows[0]] }));
+});
+
 it('sends only the rows that fit maxBytes and counts the rest as more', async () => {
   const maxBytes = Math.max(dropBytes([rows[0]]), dropBytes([rows[1]]));
   vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxBytes } });
@@ -163,12 +180,34 @@ it('names a row too large to drop and offers no confirm when nothing fits', asyn
   vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxBytes: 2 } });
   await render();
   expect(element('drop-oversized-movement')?.textContent).toContain('is too large for the online store to record');
-  expect(element('drop-oversized-closure')).not.toBeNull();
+  expect(element('drop-oversized-closure')).toBeNull();
+  expect(element('drop-held-r1')?.textContent).toContain('An earlier update on');
   expect(element('drop-confirm')).toBeNull();
   expect(element('drop-username')).toBeNull();
   expect(element('drop-password')).toBeNull();
   expect(element('drop-more')).toBeNull();
   expect(previewRegisterDrop).not.toHaveBeenCalled();
+});
+
+it("says once why a register's later updates stay behind its oversized one", async () => {
+  const movement = { ...rows[0], payload: { ...rows[0].payload, note: 'x'.repeat(1000) } };
+  const closure = rows[1];
+  const closure2 = { ...closure, commandId: 'closure2', seq: closure.seq + 1 };
+  const other = { ...rows[0], commandId: 'other', registerId: 'r2' };
+  const maxBytes = dropBytes([closure, other]);
+  vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxBytes } });
+  vi.mocked(dropRefusedCommands).mockResolvedValueOnce({ ok: false, code: 'forbidden' });
+  await render([movement, closure, closure2, other]);
+  expect(element('drop-oversized-movement')).not.toBeNull();
+  expect(container.querySelectorAll('[data-testid="drop-held-r1"]')).toHaveLength(1);
+  expect(element('drop-held-r1')?.textContent).toContain('An earlier update on');
+  expect(element('drop-row-closure')).toBeNull();
+  expect(element('drop-row-closure2')).toBeNull();
+  expect(element('drop-oversized-closure')).toBeNull();
+  expect(element('drop-row-other')).not.toBeNull();
+  expect(element('drop-more')).toBeNull();
+  await submit();
+  expect(dropRefusedCommands).toHaveBeenCalledWith(expect.objectContaining({ selected: [other] }));
 });
 
 it('closes without dropping anything', async () => {

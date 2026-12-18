@@ -26,16 +26,24 @@ export function dropLimits(info: unknown): DropLimits | null {
 export function dropBytes(commands: readonly DroppableCommand[]): number {
   return new TextEncoder().encode(JSON.stringify(commands)).length;
 }
-export type DropSelection = { selected: DroppableCommand[]; oversized: DroppableCommand[] };
+export type DropSelection = { selected: DroppableCommand[]; oversized: DroppableCommand[]; held: DroppableCommand[] };
 export function fitDropSelection(rows: readonly DroppableCommand[], limits: DropLimits): DropSelection {
   const selected: DroppableCommand[] = [];
   const oversized: DroppableCommand[] = [];
+  const held: DroppableCommand[] = [];
+  // #1174 (a): a register's updates go in order, so every later row on a register with an oversized row stays (desk 2026-12-18).
+  const oversizedRegisters = new Set<string>();
   let bytes = 2; // Array brackets.
   let full = false;
   for (const row of rows) {
+    if (oversizedRegisters.has(row.registerId)) {
+      held.push(row);
+      continue;
+    }
     const rowBytes = dropBytes([row]);
     if (rowBytes > limits.maxBytes) {
       oversized.push(row);
+      oversizedRegisters.add(row.registerId);
       continue;
     }
     if (full || selected.length >= limits.maxCommands) continue;
@@ -45,7 +53,7 @@ export function fitDropSelection(rows: readonly DroppableCommand[], limits: Drop
       bytes = nextBytes;
     } else full = true;
   }
-  return { selected, oversized };
+  return { selected, oversized, held };
 }
 
 // TallyUI's NON_BLOCKING_REJECTIONS (outbox/register-outbox.ts:17, not exported from the package index): already final, so never offered for a drop.

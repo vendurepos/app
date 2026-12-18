@@ -70,11 +70,11 @@ export function DropCommandsSheet({ session, commands, sessions, open, rows, cas
       if (body === null) return setError(approvalFailureText('store_unreachable', t));
       const limits = dropLimits(body);
       if (!limits) return setError(t('vendurepos.register_drop.plugin_old'));
-      const { selected, oversized } = fitDropSelection(rows, limits);
+      const { selected, oversized, held } = fitDropSelection(rows, limits);
       const { risks } = selected.length
         ? await previewRegisterDrop({ commands, commandIds: selected.map(row => row.commandId) }).catch(() => ({ risks: [] }))
         : { risks: [] };
-      if (pending === activeRequest.current) setReview({ selected, oversized, limits, risks });
+      if (pending === activeRequest.current) setReview({ selected, oversized, held, limits, risks });
     });
   }, [open, cashierRef, session, commands, rows, t]);
   const close = () => {
@@ -107,7 +107,7 @@ export function DropCommandsSheet({ session, commands, sessions, open, rows, cas
       }
     }
   };
-  const more = review ? rows.length - review.selected.length - review.oversized.length : 0;
+  const more = review ? rows.length - review.selected.length - review.oversized.length - review.held.length : 0;
   const canConfirm = review && !done && review.selected.length > 0;
   return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}>
     <DialogContent className="max-h-full">
@@ -118,6 +118,9 @@ export function DropCommandsSheet({ session, commands, sessions, open, rows, cas
           {more > 0 ? <Text testID="drop-more">{t('vendurepos.register_drop.more', { count: more })}</Text> : null}
           {review.oversized.map(row => <Text key={row.commandId} testID={`drop-oversized-${row.commandId}`}>
             {t('vendurepos.register_drop.oversized', { register: registerName(row.registerId), kind: kindText(row.type, t) })}
+          </Text>)}
+          {[...new Set(review.held.map(row => row.registerId))].map(registerId => <Text key={registerId} testID={`drop-held-${registerId}`}>
+            {t('vendurepos.register_drop.held', { register: registerName(registerId) })}
           </Text>)}
           {review.selected.map(row => {
             const amount = droppedAmountMinor(row);
