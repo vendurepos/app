@@ -2,7 +2,7 @@ import { Notice, Text, useT } from '@tallyui/components';
 import { useCurrencyFormatter, type useSale } from '@tallyui/pos';
 
 /** TallyUI Cart's restore notices for the app's own cart. */
-export function SaleRestoreNotices({ sale }: { sale: ReturnType<typeof useSale> }) {
+export function SaleRestoreNotices({ sale, onOpenParked }: { sale: ReturnType<typeof useSale>; onOpenParked?: () => void }) {
   const t = useT();
   const format = useCurrencyFormatter();
   const { order, restartLegs } = sale;
@@ -20,9 +20,16 @@ export function SaleRestoreNotices({ sale }: { sale: ReturnType<typeof useSale> 
     </Text>;
   });
   const hasRestartLegs = restartLegs.unknown.length || restartLegs.recheck.length || restartAmounts.length;
-  if (!sale.restored && !hasRestartLegs) return null;
+  if (!sale.restored && !hasRestartLegs && sale.demoted.length === 0) return null;
+  const count = sale.demoted.length;
+  const reason = sale.demoted.every((entry) => entry.reason === sale.demoted[0]?.reason) ? sale.demoted[0]?.reason : undefined;
+  const dismissDemoted = { label: t('pos_cart.demoted_dismiss'), onPress: () => sale.dismissDemoted(), testID: 'cart-demoted-dismiss' };
   return (
     <>
+      {count > 0 ? <Notice tone="info" testID="cart-demoted" title={reason === 'other-register' ? t('pos_cart.demoted_other_register', { count })
+        : reason === 'other-session' ? t('pos_cart.demoted_other_session', { count })
+        : reason === 'card-payment' ? t('pos_cart.demoted_card_payment', { count }) : t('pos_cart.demoted_unfinished', { count })}
+        actions={onOpenParked ? [{ label: t('pos_cart.demoted_open'), onPress: onOpenParked, testID: 'cart-demoted-open' }, dismissDemoted] : [dismissDemoted]} /> : null}
       {sale.restored ? <Notice tone="info" testID="cart-restored" title={t('pos_cart.restored_title')}
         actions={[{ label: t('pos_cart.restored_dismiss'), testID: 'cart-restored-dismiss', onPress: () => sale.dismissRestored() }]}>
         <Text>{t('pos_cart.restored_body')}</Text>
