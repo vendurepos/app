@@ -6750,6 +6750,7 @@ test('a category without a collection image takes a tint, and All products is fi
   // A tile with no picture shows its tint and no initial, as v2 (TallyUI 6.45.0 CategoryTile).
   await expect(page.getByTestId('category-tile-cat1-face')).toHaveClass(/(^|\s)bg-tile-tint-/);
   await expect(page.getByTestId('category-tile-cat1-image')).toHaveCount(0);
+  await expect(page.getByTestId('category-tile-cat1-fallback')).toHaveCount(0);
 
   const browse = page.getByTestId('category-browse');
   const categoryCount = new Set(CATALOGUE.map(product => product.category)).size;
@@ -6795,6 +6796,7 @@ test("a collection whose picture the merchant removed shows its tint, not the co
   // A tile with no picture shows its tint and no initial, as v2 (TallyUI 6.45.0 CategoryTile).
   await expect(page.getByTestId('category-tile-cat1-face')).toHaveClass(/(^|\s)bg-tile-tint-/);
   await expect(page.getByTestId('category-tile-cat1-image')).toHaveCount(0);
+  await expect(page.getByTestId('category-tile-cat1-fallback')).toHaveCount(0);
   await expect(page.getByTestId('category-tile-cat2-image')).toBeVisible();
 
   // The worker turns this into docs/v2-parity/demo-pairs/01b-category-tile-image-removed-vendurepos.webp, beside 02-sell-empty-wcpos.webp.
@@ -7503,8 +7505,8 @@ test.describe('on an en-GB device', () => {
     await expect(page.getByTestId('parked-sales')).toBeVisible();
     const row = page.getByTestId('parked-sales').getByTestId(/^parked-row-/);
     await expect(row).toHaveCount(1);
-    // ParkedSales formats the time with the I18nProvider's locale: the row starts "18:02" on en-GB; bare en would be "6:02 PM".
-    await expect(row).toContainText(/^\d{2}:\d{2}/);
+    // ParkedSales formats the time with the I18nProvider's locale: en-GB reads "18:02" (or "9:05", no leading zero); bare en would be "6:02 PM".
+    await expect(row).toContainText(/\d{1,2}:\d{2}/);
     await expect(row).not.toContainText(/\b[AP]M/);
   });
 });
