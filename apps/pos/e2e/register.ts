@@ -34,11 +34,14 @@ export async function openAllProducts(page: Page) {
   await waitForProductGridSettled(page);
 }
 
+/** The catalogue status row while it syncs. sign-in.spec.ts sees it match (#1137), so a renamed testid or reworded string fails there, not silently here. */
+export const catalogueSyncing = (page: Page) => page.getByTestId('catalogue-status-row').getByText('Syncing catalogue…', { exact: true });
+
 // The catalogue fills page by page while it syncs, and a press while a page lands splits or hits a detached tile (Z9, #776).
 // Call it once the catalogue is mounted (shown or hidden): with no status row in the DOM it passes at once.
 export async function waitForCatalogueSynced(page: Page) {
   // Stay under the 60 s per-test timeout (playwright.config.ts) so this wait fails with its own assertion.
-  await expect(page.getByTestId('catalogue-status-row').getByText('Syncing catalogue…', { exact: true })).toHaveCount(0, { timeout: 45_000 });
+  await expect(catalogueSyncing(page)).toHaveCount(0, { timeout: 45_000 });
 }
 
 /** After the catalogue has synced, wait for the product tile order and positions to settle before the first press (#928). */
