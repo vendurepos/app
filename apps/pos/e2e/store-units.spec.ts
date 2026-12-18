@@ -1,11 +1,13 @@
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
-import { chooseTillOrders, expectClosureCash, openRegister } from './register';
+import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister } from './register';
 
 // #1004 step D, part 2: the whole money path on a store that keeps JPY at precision 2, so k = 2 - 0 = +2 and the store
 // keeps yen in hundredths (raw 100 = ¥1). The till shows ISO yen; the store and the register wire carry raw. A fresh
 // e2e store has no register sessions, so its /info advertises moneyUnits 'store' at register 6.
+// Manager approval (u9) needs the store started with a raw threshold of 100 (¥1 at JPY-p2, €1.00 at EUR). From the repo root:
+// VENDURE_REGISTER_APPROVAL_MINOR=100 E2E_SPECS=e2e/store-units.spec.ts pnpm e2e --workers=1
 test.describe.configure({ mode: 'serial' });
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
@@ -156,6 +158,7 @@ let till: { context: BrowserContext; page: Page; commands: SentCommand[]; result
 let u1OrderId: string;
 let u2OrderId: string;
 let u4Close: { registerId: string; number: number };
+let customer: { id: string; email: string };
 
 async function openTillOrder(page: Page, total: string) {
   await page.getByTestId('orders-open').click();
@@ -455,12 +458,136 @@ test('u5d sales report: till A\'s register, read from the store, is ¥5,401 over
   await reports.getByTestId('sales-filter-register').click();
   await reports.getByTestId(`sales-filter-register-option-${u4Close.registerId}`).click();
   await expect(reports.getByTestId('reports-till-only')).toHaveCount(0);
+  await expect(reports.getByTestId('reports-categories-help')).toBeVisible();
+  // Like the other report specs, "today" uses the till's timezone, so crossing midnight between u1 and u5d fails.
   const hero = reports.getByTestId('sales-hero');
   // Gross sales before refunds: ¥2,345 (u1) + ¥1,666 (u2) + ¥1,390 (u3b).
   await expect(hero.getByTestId('hero-total')).toHaveText('¥5,401');
   await expect(hero.getByTestId('hero-orders')).toHaveText('3');
   await expect(hero.getByTestId('hero-average')).toHaveText('¥1,800');
   await expect(hero).not.toContainText(/540,?100|180,?033/);
+});
+
+test('u7 reload mid-session: till A opens on ¥1,000, sells the mug to a customer, reloads, and sells it again; both sales raw on the wire and in the store', async () => {
+  test.setTimeout(3 * 60_000);
+  const admin = await adminSession();
+  const email = `store-units-${Date.now()}@example.com`;
+  const { createCustomer: { id } } = await admin('mutation ($input: CreateCustomerInput!) { createCustomer(input: $input) { ... on Customer { id } } }',
+    { input: { emailAddress: email, firstName: 'Yen', lastName: 'Buyer' } });
+  customer = { id, email };
+
+  const { page, commands, results } = till;
+  await page.evaluate(() => localStorage.setItem('vendurepos.register.varianceLimitMinor', '1'));
+  await page.goto('/');
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  const beforeOpen = commands.length;
+  await openRegister(page, '1000');
+  const open = commands.slice(beforeOpen).filter(({ type }) => type === 'register.session.open').at(-1)!;
+  expect(open.payload.countedFloatMinor).toBe(100000);
+  await expect.poll(() => results.get(open.id)?.status).toBe('applied');
+
+  const sales: SentCommand[] = [];
+  for (const reload of [false, true]) {
+    if (reload) {
+      await page.reload();
+      await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+      await openAllProducts(page);
+    }
+    await page.getByTestId('customer-chip').click();
+    const picker = page.getByTestId('customer-picker');
+    await picker.getByLabel('Search customers', { exact: true }).fill(email);
+    await picker.getByText(email, { exact: true }).click();
+    await expect(page.getByTestId('sale-customer')).toHaveText('Yen Buyer');
+
+    const beforeSale = commands.length;
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await checkout(page);
+    const tender = page.getByTestId('tender-pane');
+    await tender.getByTestId(/^tender-method-/).filter({ hasText: EXACT_CASH }).click();
+    await expectBalanceAsEntry(page, '¥952');
+    await typeAmount(page, '952');
+    await takePayment(page);
+    await tender.getByTestId('tender-complete').click();
+    const receipt = page.getByTestId('receipt');
+    await expect(receipt.getByTestId('receipt-total')).toHaveText('¥952');
+    await expect.poll(() => commands.slice(beforeSale).some(({ type }) => type === 'order.create'), { timeout: 30_000 }).toBe(true);
+    const order = commands.filter(({ type }) => type === 'order.create').at(-1)!;
+    await expect.poll(() => results.get(order.id)?.status, { timeout: 30_000 }).toBe('applied');
+    expect((order.payload.payments as { amountMinor: number }[])[0].amountMinor).toBe(95200);
+    sales.push(order);
+    await receipt.getByTestId('new-sale').click();
+  }
+  expect(sales[1].id).not.toBe(sales[0].id);
+  for (const { payload } of sales) expect((await storeOrder(payload.clientOrderId as string)).totalWithTax).toBe(95200);
+});
+
+test('u8 customer orders: the customer sheet lists both sales at ¥952 from the store; its order sheet and Orders › Store read ¥952', async () => {
+  test.setTimeout(3 * 60_000);
+  const { page } = till;
+  await page.getByTestId('customers-open').click();
+  await page.getByTestId('customers-search').fill(customer.email);
+  await page.getByTestId(`customers-edit-${customer.id}`).click();
+  const orders = page.getByTestId('customer-sheet').getByTestId('customer-sheet-orders');
+  const rows = orders.getByTestId(/^customer-sheet-order-/);
+  await expect(rows).toHaveCount(2, { timeout: 30_000 });
+  await expect(rows).toContainText(['¥952', '¥952']);
+  await expect(orders).not.toContainText(/95,?200/);
+
+  await rows.first().click();
+  const panel = page.getByTestId('orders-panel');
+  await expect(panel).toBeVisible();
+  const sheet = page.getByTestId('order-sheet');
+  // The sheet's JSON tab intentionally shows the store's raw record, so check for raw amounts only in the detail view.
+  const detail = page.getByTestId('order-sheet-detail');
+  await expect(detail).toContainText('¥952');
+  await expect(detail).not.toContainText(/95,?200/);
+  await sheet.getByTestId('order-sheet-close').click();
+  await panel.getByTestId('orders-scope-store').click();
+  const storeRows = panel.getByTestId(/^orders-row-/).filter({ hasText: 'Yen Buyer' });
+  await expect(storeRows).toHaveCount(2, { timeout: 30_000 });
+  await expect(storeRows).toContainText(['¥952', '¥952']);
+  await expect(panel).not.toContainText(/95,?200/);
+});
+
+test('u9 manager approval: with a ¥1 till limit, till A counts ¥2,900 against ¥2,904; superadmin approves at the store, counted goes raw to register-approvals and the store keeps the variance raw −400', async () => {
+  expect(process.env.VENDURE_REGISTER_APPROVAL_MINOR, 'run with VENDURE_REGISTER_APPROVAL_MINOR=100 (see the file header)').toBe('100');
+  test.setTimeout(3 * 60_000);
+  const { page, commands, results } = till;
+  const approvals: { sessionId: string; counted: unknown; variance: unknown }[] = [];
+  page.on('request', (sent) => {
+    if (sent.method() !== 'POST' || !sent.url().endsWith('/tally/v1/register-approvals')) return;
+    const { sessionId, counted, variance } = sent.postDataJSON();
+    approvals.push({ sessionId, counted, variance });
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  await page.getByTestId('register-open-panel').click();
+  const panel = page.getByTestId('register-panel');
+  await expect(panel.getByTestId('register-panel-expected')).toContainText('¥2,904');
+  await panel.getByTestId('register-panel-close').click();
+  const beforeClose = commands.length;
+  const count = page.getByTestId('register-count');
+  await count.getByTestId('count-amount').fill('2900');
+  await count.getByTestId('count-close').click();
+  await expect(page.getByTestId('approver-username')).toBeVisible();
+  await expect(page.getByTestId('approver-name')).toHaveCount(0);
+  await page.getByTestId('approver-username').fill(USERNAME);
+  await page.getByTestId('approver-password').fill(PASSWORD);
+  await page.getByTestId('approver-confirm').click();
+  await expect.poll(() => approvals).toHaveLength(1);
+  expect(approvals[0].counted).toEqual({ cash: 290000 });
+
+  await expectClosureCash(page, 'Expected', '¥2,904');
+  await expectClosureCash(page, 'Counted', '¥2,900');
+  await expect.poll(() => commands.slice(beforeClose).some(({ type }) => type === 'register.closure.submit'), { timeout: 30_000 }).toBe(true);
+  const closure = commands.filter(({ type }) => type === 'register.closure.submit').at(-1)!;
+  expect(closure.payload).toMatchObject({ counted: { cash: 290000 }, tillExpected: { cash: 290400 } });
+  expect(closure.payload.approval).toMatch(/.+/);
+  await expect.poll(() => results.get(closure.id)?.status, { timeout: 30_000 }).toBe('applied');
+  expect(results.get(closure.id)!.register!.closure).toMatchObject({ expected: { cash: 290400 }, variance: { cash: -400 } });
+  const sheet = page.getByTestId('closure-sheet');
+  await sheet.getByTestId('closure-done').click();
+  await expect(sheet).toHaveCount(0);
 });
 
 test('u6 EUR control (k = 0): €100.00 float and a €9.52 mug go on the wire as ISO minor', async ({ browser }) => {
