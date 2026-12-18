@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { View } from 'react-native';
-import { AddressEditor, Avatar, avatarInitials, Button, CustomerPicker, HStack, IconButton, Text, VStack, XIcon, type AddressEditorValue } from '@tallyui/components';
+import { AddressEditor, Avatar, avatarInitials, Button, CustomerPicker, HStack, IconButton, saleErrorText, Text, useT, VStack, XIcon, type AddressEditorValue } from '@tallyui/components';
 import type { TallyConnector } from '@tallyui/core';
 import { ADDRESS_CHANGE_REFUSED, UNTAXED_ADDRESS_ORDER_CREATE_VERSION, type useSale } from '@tallyui/pos';
 import { addressEditorValue } from './customer-edit';
@@ -78,8 +78,10 @@ type Editing = { value: AddressEditorValue; error?: string };
  * The sale's address pin (shipping, else billing), on from order.create v11: Add, Edit and Remove in the cart only.
  * `shown` is undefined while the pin is off, and nothing is fetched then.
  */
-function useSaleAddressPin(sale: ReturnType<typeof useSale>, session: Session, zoneKnown: boolean, on: boolean) {
+// Exported for its render test.
+export function useSaleAddressPin(sale: ReturnType<typeof useSale>, session: Session, zoneKnown: boolean, on: boolean) {
   const t = useAppT();
+  const tc = useT();
   const { billing, shipping } = liveSaleAddresses(sale.order);
   const shown = on ? shipping ?? billing : undefined, editable = on && sale.stage.kind === 'cart' && !sale.saving;
   // A new sale or customer closes the editor: the state carries its key, a stale one reads as closed and is dropped.
@@ -93,7 +95,7 @@ function useSaleAddressPin(sale: ReturnType<typeof useSale>, session: Session, z
   const save = (value: AddressEditorValue) => {
     const addresses = saleAddresses(value, t);
     if ('error' in addresses) return setEditing({ value, error: addresses.error });
-    setEditing(sale.setAddresses(addresses.billing, addresses.shipping) ? null : { value, error: ADDRESS_CHANGE_REFUSED });
+    setEditing(sale.setAddresses(addresses.billing, addresses.shipping) ? null : { value, error: saleErrorText(tc, ADDRESS_CHANGE_REFUSED) });
   };
   const edit = () => setEditing({ value: addressEditorValue({ billing, shipping }) });
   const remove = () => { sale.setAddresses(undefined, undefined); setEditing(null); };
@@ -101,7 +103,8 @@ function useSaleAddressPin(sale: ReturnType<typeof useSale>, session: Session, z
 }
 
 /** The pin below the customer row: the shown address with Edit and Remove, and the editor while it is open. */
-function SaleAddress({ pin: { shown, editable, countries, editing, setEditing, save, edit, remove, canEdit } }: { pin: ReturnType<typeof useSaleAddressPin> }) {
+// Exported for its render test.
+export function SaleAddress({ pin: { shown, editable, countries, editing, setEditing, save, edit, remove, canEdit } }: { pin: ReturnType<typeof useSaleAddressPin> }) {
   const t = useAppT();
   return (
     <VStack className="gap-2">
