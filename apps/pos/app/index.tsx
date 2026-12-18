@@ -6,7 +6,7 @@ import Constants from 'expo-constants';
 import {
   AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel, Tabs, TabsList,
   SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
-  IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, saleErrorText, useT, useTender,
+  IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useTender,
 } from '@tallyui/components';
 import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
@@ -20,7 +20,8 @@ import { SettingsPanel } from '../components/settings-panel';
 import type { SettingsCardId } from '../components/settings-panel';
 import type { SettingsSectionId } from '../lib/settings-sections';
 import { accessRefused } from '../lib/access-refused';
-import { openSaleRefusalText, saleVariantGone, taxClassLookup, variantGoneLookup } from '../lib/reopen-refused';
+import { OPEN_SALE_PARKED_BY_ANOTHER, useOpenSaleRefusalLine, useSaleRefusalLine } from '../lib/refusal-line';
+import { saleVariantGone, taxClassLookup, variantGoneLookup } from '../lib/reopen-refused';
 import { useApprovalSheet } from '../lib/approval-sheet';
 import { AddToast, useAddToast } from '../lib/add-toast';
 import { loadAutoShowReceipt } from '../lib/auto-show-receipt-setting';
@@ -167,7 +168,6 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   sessionRef.current = session;
   const { width, height } = useWindowDimensions();
   const t = useAppT();
-  const tc = useT();
   const locale = useDateLocale();
   const wide = width >= WIDE_MIN_WIDTH;
   const framePhone = !wide || height < FRAME_WIDE_MIN_HEIGHT;
@@ -353,8 +353,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const [handOverOpen, setHandOverOpen] = useState(false);
   const [handOverTarget, setHandOverTarget] = useState<HandToRow | null>(null);
   const [savedVersion, setSavedVersion] = useState(0);
-  const [handToError, setHandToError] = useState('');
-  const [stopError, setStopError] = useState('');
+  const [handToError, setHandToRefusal] = useSaleRefusalLine();
+  const [stopError, setStopRefusal] = useSaleRefusalLine();
   const checkRun = useRef(0);
   const switching = useRef(false);
   const savedHere = useMemo(() => cashierOpen ? savedCashiers({ url: session.url, channelToken: session.channelToken }) : [], [cashierOpen, session.url, session.channelToken, savedVersion]);
@@ -423,7 +423,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         prefill: { url: session.url, channelToken: session.channelToken, barcodeField: session.barcodeField, email: handOverTarget?.email },
         signOut: () => { void handleSignOut(); },
       });
-      if (refusal) { setHandOverOpen(false); setHandToError(saleErrorText(tc, refusal)); setCashierOpen(true); }
+      if (refusal) { setHandOverOpen(false); setHandToRefusal(refusal); setCashierOpen(true); }
     } finally {
       switching.current = false;
     }
@@ -440,7 +440,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     try {
       const refusal = await parkForSwitch(liveSale.current);
       if (run !== checkRun.current) return null;
-      if (refusal !== null) { setCheckOpen(false); setHandOverTarget(null); setHandToError(saleErrorText(tc, refusal)); setCashierOpen(true); return null; }
+      if (refusal !== null) { setCheckOpen(false); setHandOverTarget(null); setHandToRefusal(refusal); setCashierOpen(true); return null; }
       const now = new Date();
       setDeviceCashier(saveDeviceCashier(session, result.cashier, now));
       recordCheckedCashier({ url: session.url, channelToken: session.channelToken }, result.cashier.identifier, result.cashier.name, now);
@@ -450,12 +450,12 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   }
 
   async function stopCashier(): Promise<void> {
-    setStopError('');
+    setStopRefusal(null);
     if (switching.current) return;
     switching.current = true;
     try {
       const refusal = await parkForSwitch(liveSale.current);
-      if (refusal !== null) { setStopError(saleErrorText(tc, refusal)); return; }
+      if (refusal !== null) { setStopRefusal(refusal); return; }
       clearDeviceCashier();
       setDeviceCashier(null);
       setCashierOpen(false);
@@ -564,18 +564,18 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       navFooter={<Text testID="nav-version" className="text-xs text-muted-foreground">{`v${APP_VERSION}`}</Text>}>
     <VStack className="flex-1 bg-background">
       <Stack.Screen options={{ headerShown: false }} />
-      <CashierSheet open={cashierOpen} onOpenChange={(next) => { setCashierOpen(next); if (!next) { setHandToError(''); setStopError(''); } }} name={shownName} store={store} registerName={registerName} locked={signOutLocked}
+      <CashierSheet open={cashierOpen} onOpenChange={(next) => { setCashierOpen(next); if (!next) { setHandToRefusal(null); setStopRefusal(null); } }} name={shownName} store={store} registerName={registerName} locked={signOutLocked}
         onStopCashier={!passwordTill && chosenCashier !== null ? stopCashier : undefined} stopError={stopError || undefined}
         handTo={(passwordTill && sessionStatus === 'open') || deviceSwitching ? {
           rows: handToRows(savedHere, passwordTill ? session.email : identity, allParked),
           // The till's online signal (as the register bar's): the browser's, read at render. No switching offline (ADR 0014 §8).
           offline: typeof navigator !== 'undefined' && navigator.onLine === false,
-          onHandTo: (row) => { setHandToError(''); setStopError(''); setHandOverTarget(row); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
+          onHandTo: (row) => { setHandToRefusal(null); setStopRefusal(null); setHandOverTarget(row); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
           onForget: (row) => { forgetCashier({ url: session.url, channelToken: session.channelToken }, row.email); setSavedVersion((version) => version + 1); },
-          onAnotherAccount: () => { setHandToError(''); setStopError(''); setHandOverTarget(null); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
+          onAnotherAccount: () => { setHandToRefusal(null); setStopRefusal(null); setHandOverTarget(null); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
           error: handToError || undefined,
         } : undefined}
-        onHandOver={sessionStatus === 'open' ? () => { setHandToError(''); setStopError(''); setCashierOpen(false); setHandOverOpen(true); } : undefined}
+        onHandOver={sessionStatus === 'open' ? () => { setHandToRefusal(null); setStopRefusal(null); setCashierOpen(false); setHandOverOpen(true); } : undefined}
         openedAt={register.session?.status === 'open' ? register.session.opened_at_gmt : null} pending={pending} onSignOut={handleSignOut}>
         <CashierShift register={register} currency={currency} onClosing={() => setCashierOpen(false)}
           orders={outbox.orders} refunds={registerStore?.refunds ?? null} cashierRef={identity} timezone={TIMEZONE} />
@@ -827,7 +827,6 @@ function Sale({
   liveSale: LiveSaleRef;
 }) {
   const t = useAppT();
-  const tc = useT();
   const locale = useDateLocale();
   const methodTitle = useCallback((method: string) => tenderLabel(method, t), [t]);
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
@@ -886,27 +885,27 @@ function Sale({
   const paidMinor = capturedMinor(sale.order.payments);
   useEffect(() => onHolds({ parkedSales: mine.length, paidMinor }), [mine.length, paidMinor, onHolds]);
   // A refused switch (partly paid, payment in motion, tender) says why under the strip, like ParkedSales' resume.
-  const [switchError, setSwitchError] = useState('');
-  const [openSaleError, setOpenSaleError] = useState('');
+  const [switchError, setSwitchRefusal] = useSaleRefusalLine();
+  const [openSaleError, setOpenSaleRefusal] = useOpenSaleRefusalLine();
   const switchTo = useCallback(async (id: string | null) => {
     const refusal = await sale.switchSale(id);
-    setSwitchError(refusal ? saleErrorText(tc, refusal) : '');
-    if (!refusal) setOpenSaleError('');
-  }, [sale, tc]);
+    setSwitchRefusal(refusal || null);
+    if (!refusal) setOpenSaleRefusal(null);
+  }, [sale, setSwitchRefusal, setOpenSaleRefusal]);
   // Whatever sale is now on screen, a line about another sale waiting in Parked no longer applies (#593 re-review S1).
-  useEffect(() => setOpenSaleError(''), [sale.order.id]);
+  useEffect(() => setOpenSaleRefusal(null), [sale.order.id, setOpenSaleRefusal]);
   useEffect(() => {
     if (openSaleId === null) return;
     onOpenSale();
     if (parkedByAnother(parked, mine, openSaleId)) {
-      setOpenSaleError(t('vendurepos.till_screen.parked_by_another'));
+      setOpenSaleRefusal(OPEN_SALE_PARKED_BY_ANOTHER);
       return;
     }
     void sale.switchSale(openSaleId).then(refusal => {
-      setOpenSaleError(refusal ? openSaleRefusalText(refusal, t, (r) => saleErrorText(tc, r)) : '');
-      if (!refusal) setSwitchError('');
+      setOpenSaleRefusal(refusal || null);
+      if (!refusal) setSwitchRefusal(null);
     });
-  }, [openSaleId, onOpenSale, parked, mine, sale, t, tc]);
+  }, [openSaleId, onOpenSale, parked, mine, sale, setOpenSaleRefusal, setSwitchRefusal]);
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
   const switchLocked = useSwitchLock(sale.switching);
   useEffect(() => onSaving(sale.saving || switchLocked), [sale.saving, switchLocked, onSaving]);
