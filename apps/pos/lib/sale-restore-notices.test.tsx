@@ -21,24 +21,28 @@ vi.mock('@tallyui/pos', () => ({
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const dismissRestored = vi.fn();
-function render({ restored = false, unknown = [], recheck = [], over = [], changes = {}, release = () => null }: {
+const dismissDemoted = vi.fn();
+function render({ restored = false, demoted = [], onOpenParked, unknown = [], recheck = [], over = [], changes = {}, release = () => null }: {
+  demoted?: ReturnType<typeof useSale>['demoted']; onOpenParked?: () => void;
   restored?: boolean; unknown?: string[]; recheck?: string[]; over?: string[];
   changes?: Record<string, { tillMinor: number; serverMinor: number }>;
   release?: (id: string) => string | null;
 } = {}) {
   const sale = {
+    demoted, dismissDemoted,
     restored: restored ? { at: '2026-12-17T10:00:00Z' } : null, dismissRestored, restartLegs: { unknown, recheck },
     restartRelease: (id: string) => over.includes(id) ? 'server_amount_differs' : release(id),
     restartAmountChange: (id: string) => changes[id] ?? null,
     order: { currency: 'EUR', payments: [{ id: 'p1', amountMinor: 500 }, { id: 'p2', amountMinor: 300 }] },
   } as unknown as ReturnType<typeof useSale>;
-  act(() => root.render(createElement(SaleRestoreNotices, { sale })));
+  act(() => root.render(createElement(SaleRestoreNotices, { sale, onOpenParked })));
 }
 const element = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   dismissRestored.mockClear();
+  dismissDemoted.mockClear();
   container = document.createElement('div');
   root = createRoot(container);
 });
@@ -50,6 +54,42 @@ afterEach(() => {
 it('renders nothing without a restore or restart legs', () => {
   render();
   expect(container.childNodes.length).toBe(0);
+});
+
+it.each([
+  ['other-register', 'pos_cart.demoted_other_register'],
+  ['other-session', 'pos_cart.demoted_other_session'],
+  ['card-payment', 'pos_cart.demoted_card_payment'],
+  ['not-restored', 'pos_cart.demoted_unfinished'],
+] as const)('shows the demoted title for %s', (reason, key) => {
+  render({ demoted: [{ id: 's1', reason }] });
+  expect(element('cart-demoted')?.firstChild?.textContent).toBe(`${key} 1`);
+});
+
+it('shows the unfinished count for mixed reasons', () => {
+  render({ demoted: [{ id: 's1', reason: 'other-register' }, { id: 's2', reason: 'other-session' }] });
+  expect(element('cart-demoted')?.firstChild?.textContent).toBe('pos_cart.demoted_unfinished 2');
+});
+
+it('shows the demoted notice without a restore or restart legs', () => {
+  render({ demoted: [{ id: 's1', reason: 'not-restored' }] });
+  expect(element('cart-demoted')).not.toBeNull();
+});
+
+it('offers only Dismiss without a Parked opener and dismisses once on press', () => {
+  render({ demoted: [{ id: 's1', reason: 'other-session' }] });
+  expect(element('cart-demoted-open')).toBeNull();
+  expect(element('cart-demoted-dismiss')?.textContent).toBe('pos_cart.demoted_dismiss');
+  act(() => element('cart-demoted-dismiss')!.click());
+  expect(dismissDemoted).toHaveBeenCalledTimes(1);
+});
+
+it('opens Parked once on press when given an opener', () => {
+  const onOpenParked = vi.fn();
+  render({ demoted: [{ id: 's1', reason: 'other-register' }], onOpenParked });
+  expect(element('cart-demoted-open')?.textContent).toBe('pos_cart.demoted_open');
+  act(() => element('cart-demoted-open')!.click());
+  expect(onOpenParked).toHaveBeenCalledTimes(1);
 });
 
 it('shows the restored notice and dismisses it on press', () => {

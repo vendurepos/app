@@ -1036,6 +1036,7 @@ function Sale({
       {/* Narrow, on the Products tab, the cart is mounted but hidden: its chords stay off, so none acts on a sale out of sight. */}
       <SaleCart sale={sale} taxClasses={taxClasses} canEditPrice={loadPriceEditAllowed()} onCheckout={() => void checkout()} payGate={payGate ?? (addressBlock ? <AddressZoneGate sale={sale} /> : undefined)} payError={payError}
         shortcuts={!onProducts}
+        onOpenParked={drafts ? () => setParkedOpen(true) : undefined}
         highlightSku={highlightSku} store={storeLabel(session)} />
       {openOrdersPosition === 'bottom' ? openSaleTabs : null}
     </>

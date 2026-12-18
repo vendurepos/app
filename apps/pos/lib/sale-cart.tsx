@@ -58,9 +58,11 @@ export function TaxRows({ label, amount, testID, rates }: {
  * replaces Checkout, and `payError` says why checkout was refused. `locked` shows the cart beside a tender without edits or checkout.
  * `highlightSku` lights up that line, as an add confirms in place.
  * `shortcuts` false keeps its keyboard chords off, for a cart that is mounted but hidden.
+ * `onOpenParked` opens Parked from the notice about unfinished sales.
  */
-export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, canEditPrice, taxClasses, locked, shortcuts, store, picker: pickerProp }: {
+export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, highlightSku, canEditPrice, taxClasses, locked, shortcuts, store, picker: pickerProp }: {
   sale: ReturnType<typeof useSale>; onCheckout(): void; payGate?: ReactNode; payError?: string; locked?: boolean;
+  onOpenParked?: () => void;
   shortcuts?: boolean;
   highlightSku?: string; canEditPrice: boolean; store?: string;
   taxClasses: { id: string; label: string }[];
@@ -225,7 +227,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
       )}
       footer={
         <VStack space="none" className="gap-1.5 py-1">
-          <SaleRestoreNotices sale={sale} />
+          <SaleRestoreNotices sale={sale} onOpenParked={onOpenParked} />
           {discard && ('refusal' in discard
             ? <Text testID="cart-discard-pay-back-refused" className="px-3 text-sm text-destructive">{saleErrorText(tc, discard.refusal)}</Text>
             // This app has its own cart; the discard-and-pay-back button belongs to TallyUI's TenderPane.

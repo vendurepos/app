@@ -2212,9 +2212,13 @@ test('a sale with cash taken, reloaded and then its register closed, is in no li
   await expectSignedIn(page);
   await expect(page.getByTestId('open-register-card')).toBeVisible();
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await expect(cart.getByTestId('cart-demoted')).toHaveCount(0);
   await expect(cart.getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
 
   await openRegister(page);
+  await expect(cart.getByTestId('cart-demoted').getByTestId('cart-demoted-title')).toHaveText('1 sale from another session moved to Parked');
+  await cart.getByTestId('cart-demoted-dismiss').click();
+  await expect(cart.getByTestId('cart-demoted')).toHaveCount(0);
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
   await expect(cart.getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
   await resumeAndCompleteUnfinishedMugSale(page);
@@ -2247,6 +2251,10 @@ test('a sale with cash taken, then rebound to another open drawer and reloaded, 
   await expect(page.getByTestId('open-register-card')).toHaveCount(0);
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
   await expect(cart.getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
+  await expect(cart.getByTestId('cart-demoted').getByTestId('cart-demoted-title')).toHaveText('1 sale from another register moved to Parked');
+  await cart.getByTestId('cart-demoted-open').click();
+  await expect(page.locator('[data-testid^="parked-unfinished-"]')).toHaveCount(1);
+  await page.getByTestId('parked-sales-dismiss').click();
   await resumeAndCompleteUnfinishedMugSale(page);
 });
 
