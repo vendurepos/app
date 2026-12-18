@@ -12,7 +12,7 @@ vi.mock('@tallyui/components', () => ({
   }) => createElement('div', { 'data-testid': testID }, title, children, actions?.map((action) =>
     createElement('button', { key: action.testID, 'data-testid': action.testID, onClick: action.onPress }, action.label))),
   Text: ({ testID, children }: { testID?: string; children: ReactNode }) => createElement('span', { 'data-testid': testID }, children),
-  useT: () => (key: string, params?: { amount: string }) => params ? `${key} ${params.amount}` : key,
+  useT: () => (key: string, params?: Record<string, string>) => params ? `${key} ${Object.values(params).join(' ')}` : key,
 }));
 vi.mock('@tallyui/pos', () => ({
   useCurrencyFormatter: () => ({ amount }: { amount: number }) => `€${(amount / 100).toFixed(2)}`,
@@ -21,9 +21,15 @@ vi.mock('@tallyui/pos', () => ({
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const dismissRestored = vi.fn();
-function render({ restored = false, unknown = [], recheck = [] }: { restored?: boolean; unknown?: string[]; recheck?: string[] } = {}) {
+function render({ restored = false, unknown = [], recheck = [], over = [], changes = {}, release = () => null }: {
+  restored?: boolean; unknown?: string[]; recheck?: string[]; over?: string[];
+  changes?: Record<string, { tillMinor: number; serverMinor: number }>;
+  release?: (id: string) => string | null;
+} = {}) {
   const sale = {
     restored: restored ? { at: '2026-12-17T10:00:00Z' } : null, dismissRestored, restartLegs: { unknown, recheck },
+    restartRelease: (id: string) => over.includes(id) ? 'server_amount_differs' : release(id),
+    restartAmountChange: (id: string) => changes[id] ?? null,
     order: { currency: 'EUR', payments: [{ id: 'p1', amountMinor: 500 }, { id: 'p2', amountMinor: 300 }] },
   } as unknown as ReturnType<typeof useSale>;
   act(() => root.render(createElement(SaleRestoreNotices, { sale })));
@@ -77,4 +83,35 @@ it('shows the restart warning without the restored notice when restored is false
   render({ restored: false, recheck: ['p2'] });
   expect(element('cart-restart-legs')?.textContent).toContain('pos_cart.restart_title');
   expect(element('cart-restored')).toBeNull();
+});
+
+it('shows the till and store amounts when the payment amount changed', () => {
+  render({ changes: { p1: { tillMinor: 500, serverMinor: 450 } } });
+  expect(element('cart-restart-amount-p1')?.textContent).toBe('pos_cart.restart_amount_changed_line €5.00 €4.50');
+  expect(element('cart-restart-legs')?.textContent).toContain('pos_cart.restart_title');
+  expect(container.querySelector('[data-testid^="cart-restart-over-"]')).toBeNull();
+});
+
+it('shows only the over line when an overpayment has a recorded change', () => {
+  render({ over: ['p2'], changes: { p2: { tillMinor: 300, serverMinor: 350 } } });
+  expect(element('cart-restart-over-p2')?.textContent).toBe('pos_cart.restart_amount_over_line_from €3.00 €3.50');
+  expect(element('cart-restart-amount-p2')).toBeNull();
+});
+
+it('uses the payment amount for an overpayment without a recorded change', () => {
+  render({ over: ['p1'] });
+  expect(element('cart-restart-over-p1')?.textContent).toBe('pos_cart.restart_amount_over_line €5.00');
+});
+
+it('renders nothing for a lookup_first release alone', () => {
+  render({ release: () => 'lookup_first' });
+  expect(container.childNodes.length).toBe(0);
+});
+
+it('lists amount changes after unknown and recheck legs', () => {
+  render({ unknown: ['p2'], recheck: ['p1'], changes: { p1: { tillMinor: 500, serverMinor: 450 } } });
+  const lines = element('cart-restart-legs')!.querySelectorAll('[data-testid]');
+  expect(Array.from(lines, (line) => line.getAttribute('data-testid'))).toEqual([
+    'cart-restart-unknown-p2', 'cart-restart-recheck-p1', 'cart-restart-amount-p1',
+  ]);
 });
