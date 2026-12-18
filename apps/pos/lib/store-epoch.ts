@@ -1,5 +1,5 @@
 import type { ServerCapabilities } from '@tallyui/core';
-import { countFresh, discardedRecord, needsAttention, readFresh, reconcileRegisterCommands, type RegisterCommand } from '@tallyui/pos';
+import { countFresh, discardedRecord, needsAttention, readFresh, reconcileRegisterCommands, REGISTER_COMMAND_DROPPED, type RegisterCommand } from '@tallyui/pos';
 import { removeRxDatabase, type RxCollection } from 'rxdb';
 import { appStorage } from './app-storage';
 import { databaseName } from './catalogue';
@@ -24,10 +24,11 @@ type EpochDeps = { platform: string; kv?: KeyValueStore; readCapabilities: (sess
 const FINAL_REFUSALS = new Set([
   'register_session_superseded', 'register_session_abandoned', 'register_session_already_open', 'register_closure_exists',
   'register_session_closed', 'register_supersede_forbidden', 'idempotency_mismatch',
+  REGISTER_COMMAND_DROPPED, // #1102: a manager's drop recorded at the store
 ]);
 // #1099 (desk ruling (a), table in the PR): a session no closure can ever be stored for, with nothing else counted for it.
 const SETTLED_SESSION_STATUSES = new Set(['superseded', 'abandoned']);
-// app#1104 review: an abandoned refusal alone never settles: TallyUI's finishAbandon writes it before the abandoned status, and in between Take over is still allowed. Status 'abandoned' settles it (rule (a)).
+// app#1104 review: an abandoned refusal alone never settles: TallyUI's finishAbandon writes it before the abandoned status, and in between Take over finishes the abandon (TallyUI 6.45.0, #2494). Status 'abandoned' settles it (rule (a)).
 const SESSION_GONE_REFUSALS = new Set(['register_session_superseded']);
 
 /** Keeps the last settled epoch beside the identity of this store's orders database. */

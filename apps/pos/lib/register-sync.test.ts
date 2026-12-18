@@ -1,7 +1,12 @@
-import type { OutboxState } from '@tallyui/pos';
+import type { OutboxState, RegisterCommand } from '@tallyui/pos';
 import { describe, expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
-import { registerSyncNotice } from './register-sync';
+import { countRejected, registerSyncNotice } from './register-sync';
+
+it('counts refusals with unknown or missing codes but not dropped till updates', () => {
+  const rows = [{ error: { code: 'invalid_payload' } }, { error: { code: 'register_command_dropped' } }, {}];
+  expect(countRejected(rows as Pick<RegisterCommand, 'error'>[])).toBe(2);
+});
 
 const state = (patch: Partial<OutboxState> = {}): OutboxState => ({ pending: 2, sending: false, ...patch });
 // A stuck state whose commands' latest reasons are `reasons`, as the register outbox reports it after 15 minutes.

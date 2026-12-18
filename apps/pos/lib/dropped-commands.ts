@@ -1,0 +1,98 @@
+import {
+  dropRegisterCommands, REGISTER_COMMAND_DROPPED, type RegisterCommand, type RegisterCommandCollection,
+  type RegisterDropRefusal, type RegisterSessionCollection,
+} from '@tallyui/pos';
+import { STORE_CODES, type ApprovalFailureCode } from './manager-approval';
+import { sessionContext, type Session } from './session';
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** #1102: a store that records a manager's drop of till updates advertises its limits in /info. */
+export type DropLimits = { maxCommands: number; maxBytes: number };
+export function dropLimits(info: unknown): DropLimits | null {
+  const flag = isObject(info) && info.droppedCommands;
+  if (!isObject(flag) || flag.v !== 1) return null;
+  const { maxCommands, maxBytes } = flag;
+  if (typeof maxCommands !== 'number' || !Number.isSafeInteger(maxCommands) || maxCommands <= 0
+    || typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes <= 0) return null;
+  return { maxCommands, maxBytes };
+}
+
+// TallyUI's NON_BLOCKING_REJECTIONS (outbox/register-outbox.ts:17, not exported): already final, so never offered for a drop.
+const SETTLED_CODES = new Set(['register_session_superseded', 'register_session_abandoned', REGISTER_COMMAND_DROPPED]);
+export type DroppableCommand = {
+  commandId: string; registerId: string; type: RegisterCommand['type']; seq: number; createdAt: string; code: string | null; payload: Record<string, unknown>;
+};
+export function droppableCommands(rows: readonly RegisterCommand[]): DroppableCommand[] {
+  return rows.filter(row => row.syncStatus === 'rejected' && !SETTLED_CODES.has(row.error?.code ?? ''))
+    .map(({ commandId, registerId, type, seq, createdAt, error, payload }) => ({
+      commandId, registerId, type, seq, createdAt, code: error?.code ?? null, payload: JSON.parse(JSON.stringify(payload)),
+    }))
+    .sort((a, b) => a.registerId.localeCompare(b.registerId) || a.seq - b.seq);
+}
+
+/** The one money figure a cashier may see for a dropped till update: what was counted or moved, never what the till expected. */
+export function droppedAmountMinor(command: Pick<DroppableCommand, 'type' | 'payload'>): number | null {
+  const { type, payload } = command;
+  let amount: unknown;
+  if (type === 'register.session.open') amount = payload.countedFloatMinor;
+  else if (type === 'register.movement.record') amount = payload.amountMinor;
+  else if (type === 'register.session.transition' || type === 'register.closure.submit') {
+    if (!isObject(payload.counted)) return null;
+    const values = Object.values(payload.counted);
+    if (!values.every((value): value is number => Number.isSafeInteger(value))) return null;
+    amount = values.reduce((sum, value) => sum + value, 0);
+  }
+  return typeof amount === 'number' && Number.isSafeInteger(amount) ? amount : null;
+}
+
+export type DropFailureCode = ApprovalFailureCode | 'drop_too_large' | 'too_many' | 'mismatch';
+export type DropRecord = { id: string; commandIds: string[]; droppedBy: string; approvedBy: string; approvedByName: string; droppedAt: string };
+export type DropRequestResult = { ok: true; drop: DropRecord } | { ok: false; code: DropFailureCode };
+export async function requestDroppedCommands(session: Session, input: {
+  commands: DroppableCommand[]; droppedBy: string; username: string; password: string;
+}, signal?: AbortSignal): Promise<DropRequestResult> {
+  const { commands, droppedBy, username, password } = input;
+  const response = await fetch(`${session.url}/tally/v1/register-approvals`, {
+    method: 'POST', signal, headers: { ...sessionContext(session).headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ droppedCommands: commands, droppedBy, username, password }),
+  }).catch(() => null);
+  if (!response) return { ok: false, code: 'store_unreachable' };
+  const body: unknown = await response.json().catch(() => null);
+  if (response.status === 200) {
+    const record = isObject(body) && body.drop;
+    if (isObject(record)) {
+      const { id, commandIds, droppedBy, approvedBy, approvedByName, droppedAt } = record;
+      if (typeof id === 'string' && Array.isArray(commandIds) && commandIds.every(value => typeof value === 'string')
+        && typeof droppedBy === 'string' && typeof approvedBy === 'string' && typeof approvedByName === 'string' && typeof droppedAt === 'string') {
+        const sent = new Set(commands.map(c => c.commandId));
+        if (new Set(commandIds).size !== sent.size || !commandIds.every(value => sent.has(value))) return { ok: false, code: 'mismatch' };
+        return { ok: true, drop: { id, commandIds, droppedBy, approvedBy, approvedByName, droppedAt } };
+      }
+    }
+    return { ok: false, code: 'failed' };
+  }
+  const code = isObject(body) && body.code;
+  if (response.status === 413 && code === 'drop_too_large') return { ok: false, code: 'drop_too_large' };
+  if (typeof code === 'string' && Object.hasOwn(STORE_CODES, code)) return { ok: false, code: STORE_CODES[code] };
+  if (response.status === 401 || response.status === 403) return { ok: false, code: 'session_ended' };
+  return { ok: false, code: 'failed' };
+}
+
+export type DropOutcome =
+  | { ok: true; drop: DropRecord; dropped: string[]; refused: { commandId: string; reason: RegisterDropRefusal }[] }
+  | { ok: false; code: DropFailureCode };
+export async function dropRefusedCommands({
+  session, commands, sessions, selected, limits, droppedBy, username, password, request = requestDroppedCommands, drop = dropRegisterCommands,
+}: {
+  session: Session; commands: RegisterCommandCollection; sessions: RegisterSessionCollection; selected: DroppableCommand[]; limits: DropLimits;
+  droppedBy: string; username: string; password: string; request?: typeof requestDroppedCommands; drop?: typeof dropRegisterCommands;
+}): Promise<DropOutcome> {
+  if (selected.length === 0 || selected.length > limits.maxCommands) return { ok: false, code: 'too_many' };
+  const result = await request(session, { commands: selected, droppedBy, username, password });
+  if (!result.ok) return result;
+  const { dropped, refused } = await drop({ commands, sessions, commandIds: selected.map(c => c.commandId), storeRecordIds: [result.drop.id] });
+  return { ok: true, drop: result.drop, dropped, refused };
+}
