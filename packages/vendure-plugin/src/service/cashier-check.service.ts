@@ -40,6 +40,8 @@ export class CashierCheckService {
     const targetIdentifier = attemptIdentifier(body.username);
     const admitted = await this.connection.withTransaction(ctx, async tx => {
       const repo = this.connection.getRepository(tx, TallyCashierCheck);
+      // #1155: READ COMMITTED lets the count see failures committed while waiting for the lock, whatever the database default.
+      await repo.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       for (const key of [`cashier-actor:${requestedBy}`, `cashier-identifier:${targetIdentifier}`]) {
         await repo.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [REGISTER_LOCK_NAMESPACE, key]);
       }

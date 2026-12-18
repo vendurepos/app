@@ -6,7 +6,7 @@ import { TallyCashierCheck, TallyRegisterApproval } from '../src';
 import { attemptIdentifier } from '../src/service/attempt-identifier';
 import { configuredNativeStrategy } from '../src/service/cashier-check.service';
 import { MAX_CASHIER_CHECK_FAILURES_PER_ACTOR, MAX_CASHIER_CHECK_FAILURES_PER_IDENTIFIER } from '../src/service/constants';
-import { createPluginTestEnvironment } from './env';
+import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 
 const password = 'secret-password';
 const refused = { code: 'cashier_check_refused', message: "The username or password is wrong, or this account can't use this till." };
@@ -17,6 +17,7 @@ describe('device-key cashier checks', () => {
   const { server, adminClient, decode } = environment;
   let base: string;
   let connection: TransactionalConnection;
+  let second: Awaited<ReturnType<typeof bootstrapSecondInstance>> | undefined;
   let channel: { id: string; token: string; defaultTaxZone: { id: string } };
   let sellRole: string;
   beforeAll(async () => {
@@ -26,7 +27,11 @@ describe('device-key cashier checks', () => {
     channel = (await adminClient.query(parse('query { activeChannel { id token defaultTaxZone { id } } }'))).activeChannel;
     sellRole = await role(['TallyPosSell']);
   });
-  afterAll(() => server.destroy());
+  // The instances share the default config's authentication strategy objects, so close the second only when the file ends.
+  afterAll(async () => {
+    await second?.app.close();
+    await server.destroy();
+  });
 
   const attempts = () => connection.rawConnection.getRepository(TallyCashierCheck);
   async function role(permissions: string[], channelIds = [channel.id]): Promise<string> {
@@ -47,8 +52,8 @@ describe('device-key cashier checks', () => {
     expect(createApiKey.apiKey).toEqual(expect.any(String));
     return { 'vendure-token': channel.token, 'vendure-api-key': String(createApiKey.apiKey) };
   }
-  async function check(body: unknown, headers: Record<string, string>) {
-    const response = await fetch(`${base}/tally/v1/cashier-checks`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+  async function check(body: unknown, headers: Record<string, string>, url = base) {
+    const response = await fetch(`${url}/tally/v1/cashier-checks`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body) });
     return { status: response.status, body: await response.json(), headers: response.headers };
   }
@@ -173,6 +178,55 @@ describe('device-key cashier checks', () => {
       await runner.query('LOCK TABLE "tally_cashier_check" IN SHARE MODE');
       const pending = Promise.all(Array.from({ length: requestCount }, () =>
         check({ username: `${randomUUID()}@unknown.example`, password: 'wrong' }, headers)));
+      const start = performance.now();
+      let waiters = 0;
+      while (performance.now() - start < 10_000) {
+        const [{ n }] = await connection.rawConnection.query(`SELECT count(*)::int AS n
+          FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+          WHERE NOT l.granted AND a.pid <> pg_backend_pid() AND a.datname = current_database()
+            AND l.locktype IN ('relation', 'advisory')`);
+        waiters = n;
+        if (waiters >= requestCount) break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      expect(waiters).toBeGreaterThanOrEqual(requestCount);
+      await runner.commitTransaction();
+      const responses = await pending;
+      expect(responses.filter(result => result.status === 401)).toHaveLength(MAX_CASHIER_CHECK_FAILURES_PER_ACTOR);
+      const rateLimited = responses.filter(result => result.status === 429);
+      expect(rateLimited).toHaveLength(3);
+      for (const response of rateLimited) expect(response.body).toEqual(limited);
+    } finally {
+      try {
+        if (runner.isTransactionActive) await runner.rollbackTransaction();
+      } finally {
+        await runner.release();
+      }
+    }
+  });
+
+  it('Concurrent attempts cannot pass the limit at REPEATABLE READ (#1155)', async () => {
+    second = await bootstrapSecondInstance(connection.rawConnection.options.database as string, {
+      authOptions: { tokenMethod: ['bearer', 'api-key'] },
+      dbConnectionOptions: { extra: { options: '-c default_transaction_isolation=repeatable\\ read' } },
+    });
+    expect((await second.app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))[0])
+      .toEqual({ default_transaction_isolation: 'repeatable read' });
+    const url = second.url;
+    const headers = await key();
+    const requestCount = MAX_CASHIER_CHECK_FAILURES_PER_ACTOR + 3;
+    // Vendure updates a session's active channel on its first use on an instance; at REPEATABLE READ concurrent first uses conflict (40001) before the plugin runs, so use the session once here.
+    const warmup = await fetch(`${url}/tally/v1/registers`, {
+      method: 'GET', headers: headers,
+    });
+    expect(warmup.status).toBe(200);
+    const runner = connection.rawConnection.createQueryRunner();
+    await runner.connect();
+    try {
+      await runner.startTransaction();
+      await runner.query('LOCK TABLE "tally_cashier_check" IN SHARE MODE');
+      const pending = Promise.all(Array.from({ length: requestCount }, () =>
+        check({ username: `${randomUUID()}@unknown.example`, password: 'wrong' }, headers, url)));
       const start = performance.now();
       let waiters = 0;
       while (performance.now() - start < 10_000) {
