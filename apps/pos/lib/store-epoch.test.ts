@@ -349,6 +349,7 @@ it('an unknown refusal code waits', async () => {
 it.each([
   'register_session_superseded', 'register_session_abandoned', 'register_session_already_open', 'register_closure_exists',
   'register_session_closed', 'register_supersede_forbidden', 'idempotency_mismatch',
+  'register_command_dropped',
 ])('clears a register command refused for good: %s', async code => {
   kv.setItem(storeEpochKey(session), 'old');
   const store = await open();

@@ -39,6 +39,8 @@ import { holdClosuresForOrders, pendingSessionOrders, useClosureWaiting, useFlus
 import { countDescription } from '../lib/count-heading';
 import { useDefaultCustomer } from '../lib/default-customer';
 import { discardParkedSale } from '../lib/discard-parked';
+import { DropCommandsSheet } from '../lib/drop-commands-sheet';
+import { useDroppableCommands } from '../lib/dropped-commands';
 import { useReportHeldPayment } from '../lib/held-payment';
 import { withDemoSaleEvent } from '../lib/demo/analytics';
 import { DEMO_STORE_ORIGIN } from '../lib/demo/fetch';
@@ -271,6 +273,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   useFlushOnDrain(outbox.state.pending, () => void registerOutbox.flush());
   const closingWaiting = useClosureWaiting(registerStore?.commands ?? null, outbox.orders);
   const rejectedRegisterCommands = useRejectedRegisterCommands(registerStore?.commands ?? null);
+  const droppable = useDroppableCommands(registerStore?.commands ?? null, registerStore?.sessions ?? null);
+  const [dropOpen, setDropOpen] = useState(false);
   const registerNotice = registerSyncNotice(registerOutbox.state, rejectedRegisterCommands, t);
   const [boundRegisterId, setBoundRegisterId] = useState(() => mintBoundRegisterId(defaultStore()));
   // Settings › General may bind this till to another register (CHECKLIST 6.6): re-read it when the Settings panel closes.
@@ -629,8 +633,14 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {registerNotice ? (
         <HStack dataSet={{ print: 'hide' }} className="items-center border-b border-border px-4 py-2" space="sm">
           <Text testID="register-sync-notice" className="flex-1 text-sm text-muted-foreground">{registerNotice}</Text>
+          {droppable.length > 0 && registerStore ? <Button testID="register-drop-open" variant="secondary" size="sm" onPress={() => setDropOpen(true)}>
+            <Text>{t('vendurepos.register_drop.review')}</Text>
+          </Button> : null}
         </HStack>
       ) : null}
+      {registerStore ? <DropCommandsSheet session={session} commands={registerStore.commands} sessions={registerStore.sessions}
+        open={dropOpen} rows={droppable} cashierRef={identity} currency={currency}
+        registerName={(id) => id === boundRegisterId && registerName ? registerName : id} onClose={() => setDropOpen(false)} /> : null}
       {ordersOpen ? panelStoreMoney ?? (
         <VStack testID="orders-panel" className="flex-1">
           {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}

@@ -1060,6 +1060,7 @@ test('a till update the store rejects shows in the header', async ({ page }) => 
   await expect(card).toHaveCount(0);
   await expect(page.getByTestId('register-sync-notice')).toHaveText('1 till update needs attention · The online store refused it, '
     + "and later till updates wait behind it. Ask the store owner to look at the sync log in this till's Settings.");
+  await expect(page.getByTestId('register-drop-open')).toHaveCount(0);
   await expect(page.getByTestId('register-conflict')).toBeVisible();
   await expect(page.getByTestId('register-open-panel')).toHaveCount(0);
   // The notice sends the store owner to the sync log, which names the store's refusal.
@@ -1076,6 +1077,76 @@ test('a till update the store rejects shows in the header', async ({ page }) => 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('errorCode=register_session_already_open');
   expect(await cspViolations(page)).toEqual([]);
   expect(cspConsole).toEqual([]);
+});
+
+test('a manager drops a refused till update at the store, and the till sends what waited behind it (#1102)', async ({ page }) => {
+  const milkResults: CommandResult[] = [];
+  await page.route('**/tally/v1/commands', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const body = route.request().postDataJSON();
+    const commands: SentCommand[] = body.commands;
+    const forward = commands.filter(({ type, payload }) => type !== 'register.movement.record' || payload.reason !== 'Float top-up');
+    let forwarded: CommandResult[] = [];
+    if (forward.length) {
+      const response = await route.fetch({ postData: { ...body, commands: forward } });
+      forwarded = (await response.json()).results;
+      for (const result of forwarded) {
+        const command = forward.find(({ id }) => id === result.id);
+        if (command?.type === 'register.movement.record' && command.payload.reason === 'Milk') milkResults.push(result);
+      }
+    }
+    const results = commands.map(({ id, type, payload }) => type === 'register.movement.record' && payload.reason === 'Float top-up'
+      ? { id, status: 'rejected', error: { code: 'invalid_payload', message: 'test refusal' } }
+      : forwarded.find(result => result.id === id));
+    return route.fulfill({ json: { results } });
+  });
+
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  const card = page.getByTestId('open-register-card');
+  await card.getByTestId('open-register-amount').fill('100.00');
+  await card.getByTestId('open-register-button').click();
+  await expect(card).toHaveCount(0);
+
+  const panel = page.getByTestId('register-panel');
+  const notice = page.getByTestId('register-sync-notice');
+  for (const [type, amount, reason] of [['paid-in', '10.00', 'Float top-up'], ['paid-out', '2.00', 'Milk']]) {
+    await page.getByTestId('register-open-panel').click();
+    await panel.getByTestId(`register-panel-${type}`).click();
+    const sheet = page.getByTestId('movement-sheet');
+    await sheet.getByTestId('movement-amount').fill(amount);
+    await sheet.getByTestId('movement-reason').fill(reason);
+    await sheet.getByTestId('movement-confirm').click();
+    await expect(sheet).toHaveCount(0);
+    await panel.getByTestId('register-panel-dismiss').click();
+    if (type === 'paid-in') {
+      await expect(notice).toContainText('1 till update needs attention');
+      await expect(page.getByTestId('register-drop-open')).toBeVisible();
+    }
+  }
+  expect(milkResults).toHaveLength(0);
+
+  await page.route('**/tally/v1/register-approvals', route => route.fulfill({ status: 403, json: { code: 'approval_forbidden' } }));
+  await page.getByTestId('register-drop-open').click();
+  const row = page.getByTestId(/^drop-row-/);
+  await expect(row).toContainText('Cash paid in or out');
+  await expect(row).toContainText('invalid_payload');
+  await expect(row).toContainText('Amount €10.00');
+  await page.getByTestId('drop-username').fill(USERNAME);
+  await page.getByTestId('drop-password').fill(PASSWORD);
+  await page.getByTestId('drop-confirm').click();
+  await expect(page.getByTestId('drop-error')).toHaveText("This user can't approve dropping till updates.");
+  await expect(notice).toBeVisible();
+  await page.unroute('**/tally/v1/register-approvals');
+
+  await page.getByTestId('drop-username').fill(USERNAME);
+  await page.getByTestId('drop-password').fill(PASSWORD);
+  await page.getByTestId('drop-confirm').click();
+  await expect(page.getByTestId('drop-done')).toContainText('1 till update dropped');
+  await page.getByTestId('drop-close').click();
+  await expect(notice).toHaveCount(0);
+  await expect.poll(() => milkResults.map(result => result.status)).toEqual(['applied']);
+  await page.unroute('**/tally/v1/commands');
 });
 
 test('Settings › Customer display mints a pairing code on the dev store', async ({ page }) => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { watchFresh, type OutboxState, type RegisterCommand } from '@tallyui/pos';
+import { REGISTER_COMMAND_DROPPED, watchFresh, type OutboxState, type RegisterCommand } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import type { AppT } from './app-strings';
 
@@ -22,13 +22,17 @@ export function registerSyncNotice({ authRequired, refused, stuck, pending }: Ou
   }
 }
 
-/** The number of register commands the store rejected; 0 while there is no collection. */
+export function countRejected(rows: readonly Pick<RegisterCommand, 'error'>[]): number {
+  return rows.filter(row => row.error?.code !== REGISTER_COMMAND_DROPPED).length;
+}
+
+/** The number of register commands the store rejected; 0 while there is no collection. A till update a manager dropped (#1102) no longer counts. */
 export function useRejectedRegisterCommands(commands: RxCollection<RegisterCommand> | null) {
   const [rejected, setRejected] = useState(0);
   useEffect(() => {
     setRejected(0);
     if (!commands) return;
-    const subscription = watchFresh(commands, { selector: { syncStatus: 'rejected' } }).subscribe((found) => setRejected(found.length));
+    const subscription = watchFresh(commands, { selector: { syncStatus: 'rejected' } }).subscribe((found) => setRejected(countRejected(found)));
     return () => subscription.unsubscribe();
   }, [commands]);
   return rejected;
