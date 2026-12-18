@@ -29,6 +29,8 @@ export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
 // Unique partial index from migration 1792500000000.
 const PARKED_INDEX = 'IDX_tally_register_approval_parked';
+// Unique partial index from migration 1792600000000.
+const DROPPED_INDEX = 'IDX_tally_register_approval_dropped';
 const TENDERS = ['cash', 'external'];
 const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'username', 'password'];
 const ONE_OF = 'Expected exactly one of variance, closureId, counted, parkedSale or parkedDiscard';
@@ -195,7 +197,7 @@ export class RegisterApprovalService {
     const approvedBy = String(user.id);
     const approvedByName = `${admin?.firstName ?? ''} ${admin?.lastName ?? ''}`.trim() || user.identifier;
     if (body.droppedCommands !== undefined) {
-      return this.transaction(ctx, async tx => {
+      try { return await this.transaction(ctx, async tx => {
         const repo = this.connection.getRepository(tx, TallyRegisterApproval);
         await this.lock(repo, [droppedLock]);
         const recorded = await this.droppedRecorded(repo, channelId, droppedKey!);
@@ -203,7 +205,20 @@ export class RegisterApprovalService {
         await repo.update(admitted, { approvedBy, approvedByName, usedAt: new Date(),
           droppedCommands: body.droppedCommands as Parameters<typeof repo.update>[1]['droppedCommands'] });
         return droppedAnswer(await repo.findOneByOrFail({ id: admitted }));
-      });
+      }); } catch (error) {
+        const driverError = (error as { driverError?: { code?: unknown; constraint?: unknown } })?.driverError;
+        if (driverError?.code !== '23505' || driverError.constraint !== DROPPED_INDEX) throw error;
+        // At REPEATABLE READ the issue step's snapshot predates its lock, so the index
+        // catches a racing drop that droppedRecorded() cannot see until a fresh transaction (#1151).
+        const recorded = await this.transaction(ctx, async tx => {
+          const repo = this.connection.getRepository(tx, TallyRegisterApproval);
+          const answer = await this.droppedRecorded(repo, channelId, droppedKey!);
+          if (answer) await repo.delete(admitted);
+          return answer;
+        });
+        if (!recorded) throw error;
+        return recorded;
+      }
     }
     if (sale) {
       try { return await this.transaction(ctx, async tx => {
