@@ -4,7 +4,7 @@ import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, waitForBoxSettled } from './register';
+import { catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openRegister, waitForBoxSettled } from './register';
 import { wedgeScan } from './wedge';
 
 declare global {
@@ -1790,6 +1790,24 @@ test("Store health's Variants and Products cover the whole dev store once the ca
   const onDevice = await page.getByTestId('store-health-count-variants').textContent();
   expect(onDevice).toMatch(/^\d+$/);
   await expect(page.getByTestId('store-health-server-variants')).toHaveText(onDevice!);
+});
+
+// waitForCatalogueSynced waits for this locator to vanish; hold the products query so it is seen to match first (#1137).
+test('the catalogue status row says "Syncing catalogue…" while the products query is held, and not once it is released', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/admin-api', async (route) => {
+    const body = route.request().postData() ?? '';
+    if (route.request().method() === 'POST' && (body.includes('products(') || body.includes('productVariants('))) await held;
+    return route.continue();
+  });
+  await signIn(page);
+  await expect(catalogueSyncing(page)).toHaveCount(1);
+  release();
+  await expect(catalogueSyncing(page)).toHaveCount(0, { timeout: 45_000 });
+  await page.unroute('**/admin-api');
+  await openAllProducts(page);
+  await expect(page.getByText('Tally Fixture Mug', { exact: true }).first()).toBeVisible();
 });
 
 test('a stock change made in Vendure shows on the open till when it comes back to the foreground or online', async ({ page }) => {
