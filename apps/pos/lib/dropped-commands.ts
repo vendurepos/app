@@ -22,7 +22,33 @@ export function dropLimits(info: unknown): DropLimits | null {
   return { maxCommands, maxBytes };
 }
 
-// TallyUI's NON_BLOCKING_REJECTIONS (outbox/register-outbox.ts:17, not exported): already final, so never offered for a drop.
+/** #1168: the store measures the dropped list as UTF-8 bytes of its JSON (register-approval.service.ts), so the till does too. */
+export function dropBytes(commands: readonly DroppableCommand[]): number {
+  return new TextEncoder().encode(JSON.stringify(commands)).length;
+}
+export type DropSelection = { selected: DroppableCommand[]; oversized: DroppableCommand[] };
+export function fitDropSelection(rows: readonly DroppableCommand[], limits: DropLimits): DropSelection {
+  const selected: DroppableCommand[] = [];
+  const oversized: DroppableCommand[] = [];
+  let bytes = 2; // Array brackets.
+  let full = false;
+  for (const row of rows) {
+    const rowBytes = dropBytes([row]);
+    if (rowBytes > limits.maxBytes) {
+      oversized.push(row);
+      continue;
+    }
+    if (full || selected.length >= limits.maxCommands) continue;
+    const nextBytes = bytes + rowBytes - 2 + (selected.length ? 1 : 0);
+    if (nextBytes <= limits.maxBytes) {
+      selected.push(row);
+      bytes = nextBytes;
+    } else full = true;
+  }
+  return { selected, oversized };
+}
+
+// TallyUI's NON_BLOCKING_REJECTIONS (outbox/register-outbox.ts:17, not exported from the package index): already final, so never offered for a drop.
 const SETTLED_CODES = new Set(['register_session_superseded', 'register_session_abandoned', REGISTER_COMMAND_DROPPED]);
 export type DroppableCommand = {
   commandId: string; registerId: string; type: RegisterCommand['type']; seq: number; createdAt: string; code: string | null; payload: Record<string, unknown>;
@@ -116,6 +142,7 @@ export async function dropRefusedCommands({
   droppedBy: string; username: string; password: string; request?: typeof requestDroppedCommands; drop?: typeof dropRegisterCommands;
 }): Promise<DropOutcome> {
   if (selected.length === 0 || selected.length > limits.maxCommands) return { ok: false, code: 'too_many' };
+  if (dropBytes(selected) > limits.maxBytes) return { ok: false, code: 'drop_too_large' };
   const result = await request(session, { commands: selected, droppedBy, username, password });
   if (!result.ok) return result;
   const { dropped, refused } = await drop({ commands, sessions, commandIds: selected.map(c => c.commandId), storeRecordIds: [result.drop.id] });

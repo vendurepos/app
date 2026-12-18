@@ -4,7 +4,7 @@ import { previewRegisterDrop, type RegisterCommandCollection, type RegisterDropR
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
 import type { AppT } from './app-strings';
-import { dropLimits, droppedAmountMinor, dropRefusedCommands, type DropLimits, type DropOutcome, type DroppableCommand } from './dropped-commands';
+import { dropLimits, droppedAmountMinor, dropRefusedCommands, fitDropSelection, type DropLimits, type DropOutcome, type DroppableCommand, type DropSelection } from './dropped-commands';
 import { approvalFailureText, readInfoBody } from './manager-approval';
 import type { Session } from './session';
 import { useAppT } from './use-app-t';
@@ -34,8 +34,8 @@ export function DropCommandsSheet({ session, commands, sessions, open, rows, cas
   rows: DroppableCommand[]; cashierRef: string; currency: string; registerName: (registerId: string) => string; onClose(): void;
 }): ReactNode {
   const t = useAppT();
-  const [review, setReview] = useState<{
-    selected: DroppableCommand[]; limits: DropLimits; risks: Awaited<ReturnType<typeof previewRegisterDrop>>['risks'];
+  const [review, setReview] = useState<DropSelection & {
+    limits: DropLimits; risks: Awaited<ReturnType<typeof previewRegisterDrop>>['risks'];
   } | null>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -70,9 +70,11 @@ export function DropCommandsSheet({ session, commands, sessions, open, rows, cas
       if (body === null) return setError(approvalFailureText('store_unreachable', t));
       const limits = dropLimits(body);
       if (!limits) return setError(t('vendurepos.register_drop.plugin_old'));
-      const selected = rows.slice(0, limits.maxCommands);
-      const { risks } = await previewRegisterDrop({ commands, commandIds: selected.map(row => row.commandId) }).catch(() => ({ risks: [] }));
-      if (pending === activeRequest.current) setReview({ selected, limits, risks });
+      const { selected, oversized } = fitDropSelection(rows, limits);
+      const { risks } = selected.length
+        ? await previewRegisterDrop({ commands, commandIds: selected.map(row => row.commandId) }).catch(() => ({ risks: [] }))
+        : { risks: [] };
+      if (pending === activeRequest.current) setReview({ selected, oversized, limits, risks });
     });
   }, [open, cashierRef, session, commands, rows, t]);
   const close = () => {
@@ -105,13 +107,18 @@ export function DropCommandsSheet({ session, commands, sessions, open, rows, cas
       }
     }
   };
+  const more = review ? rows.length - review.selected.length - review.oversized.length : 0;
+  const canConfirm = review && !done && review.selected.length > 0;
   return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}>
     <DialogContent className="max-h-full">
       <DialogTitle>{t('vendurepos.register_drop.title')}</DialogTitle>
       <ScrollView contentContainerClassName="gap-4" keyboardShouldPersistTaps="handled">
         <Text>{t('vendurepos.register_drop.intro')}</Text>
         {review && !done ? <>
-          {rows.length > review.selected.length ? <Text testID="drop-more">{t('vendurepos.register_drop.more', { count: rows.length - review.selected.length })}</Text> : null}
+          {more > 0 ? <Text testID="drop-more">{t('vendurepos.register_drop.more', { count: more })}</Text> : null}
+          {review.oversized.map(row => <Text key={row.commandId} testID={`drop-oversized-${row.commandId}`}>
+            {t('vendurepos.register_drop.oversized', { register: registerName(row.registerId), kind: kindText(row.type, t) })}
+          </Text>)}
           {review.selected.map(row => {
             const amount = droppedAmountMinor(row);
             const kind = kindText(row.type, t);
@@ -122,6 +129,8 @@ export function DropCommandsSheet({ session, commands, sessions, open, rows, cas
                 <Text key={risk.kind} testID={`drop-risk-${row.commandId}-${risk.kind}`}>{riskText(risk.kind, t)}</Text>)}
             </View>;
           })}
+        </> : null}
+        {canConfirm ? <>
           <Label nativeID="drop-username-label">{t('vendurepos.approval_sheet.username')}</Label>
           <Input><InputField testID="drop-username" value={username} onChangeText={setUsername} autoCapitalize="none" autoComplete="username"
             accessibilityLabel={t('vendurepos.approval_sheet.username')} accessibilityLabelledBy="drop-username-label" /></Input>
@@ -135,7 +144,7 @@ export function DropCommandsSheet({ session, commands, sessions, open, rows, cas
           {done.refused.length ? <Text testID="drop-refused">{t('vendurepos.register_drop.refused', { count: done.refused.length })}</Text> : null}
         </> : null}
       </ScrollView>
-      {review && !done ? <Button testID="drop-confirm" disabled={busy || !username.trim() || !password} onPress={() => void confirm()}>
+      {canConfirm ? <Button testID="drop-confirm" disabled={busy || !username.trim() || !password} onPress={() => void confirm()}>
         <Text>{t('vendurepos.register_drop.confirm', { count: review.selected.length })}</Text>
       </Button> : null}
       <Button testID="drop-close" onPress={close}><Text>{t('vendurepos.register_drop.close')}</Text></Button>

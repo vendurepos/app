@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { DropCommandsSheet } from './drop-commands-sheet';
-import { dropRefusedCommands, type DroppableCommand } from './dropped-commands';
+import { dropBytes, dropRefusedCommands, type DroppableCommand } from './dropped-commands';
 import { readInfoBody } from './manager-approval';
 import type { Session } from './session';
 
@@ -144,6 +144,31 @@ it('lists and submits only the first row when the store allows one command', asy
   expect(element('drop-more')?.textContent).toContain('1 more');
   await submit();
   expect(dropRefusedCommands).toHaveBeenCalledWith(expect.objectContaining({ selected: [rows[0]] }));
+});
+
+it('sends only the rows that fit maxBytes and counts the rest as more', async () => {
+  const maxBytes = Math.max(dropBytes([rows[0]]), dropBytes([rows[1]]));
+  vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxBytes } });
+  vi.mocked(dropRefusedCommands).mockResolvedValueOnce({ ok: false, code: 'forbidden' });
+  await render();
+  expect(element('drop-row-movement')).not.toBeNull();
+  expect(element('drop-row-closure')).toBeNull();
+  expect(element('drop-oversized-closure')).toBeNull();
+  expect(element('drop-more')?.textContent).toContain('1 more');
+  await submit();
+  expect(dropRefusedCommands).toHaveBeenCalledWith(expect.objectContaining({ selected: [rows[0]] }));
+});
+
+it('names a row too large to drop and offers no confirm when nothing fits', async () => {
+  vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxBytes: 2 } });
+  await render();
+  expect(element('drop-oversized-movement')?.textContent).toContain('is too large for the online store to record');
+  expect(element('drop-oversized-closure')).not.toBeNull();
+  expect(element('drop-confirm')).toBeNull();
+  expect(element('drop-username')).toBeNull();
+  expect(element('drop-password')).toBeNull();
+  expect(element('drop-more')).toBeNull();
+  expect(previewRegisterDrop).not.toHaveBeenCalled();
 });
 
 it('closes without dropping anything', async () => {
