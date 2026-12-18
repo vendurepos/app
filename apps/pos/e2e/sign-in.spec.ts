@@ -1,10 +1,10 @@
 import { devices, expect, test, type Page, type Route } from '@playwright/test';
 import { APP_EN } from '../lib/app-strings';
-import { lineAction } from './cart-line';
+import { lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openRegister, waitForBoxSettled } from './register';
+import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openRegister, waitForBoxSettled } from './register';
 import { wedgeScan } from './wedge';
 
 declare global {
@@ -179,7 +179,7 @@ test('signs in to the dev store', async ({ page }) => {
   // TallyUI 6.25.0: connector-vendure's products sync reports a network failure as core's noResponse text.
   await expect(page.getByText(/No response from the store/).first()).toBeVisible();
   // The status line has left "Syncing catalogue…" for its final state, so the empty list below is not mid-sync.
-  await expect(page.getByText('Syncing catalogue…', { exact: true })).toHaveCount(0);
+  await expect(page.getByText(CATALOGUE_SYNCING_TEXT, { exact: true })).toHaveCount(0);
   await expect(page.getByText('Tally Fixture Mug', { exact: true })).toHaveCount(0);
   // TallyUI 6.29.0: the catalogue's hidden live region (catalogue-status) repeats this text, so name the visible title.
   await expect(page.getByTestId('catalogue-empty-title')).toBeVisible();
@@ -251,7 +251,7 @@ test('the cart waits for the store tax settings, totals a sale with them, takes 
   await page.getByTestId(/^variation-tile-.+-chips$/).getByText('250 g', { exact: true }).click();
   await page.getByTestId('variations-parent-tile').click();
   const beans = cart.getByTestId('cart-line-ESP-250');
-  await beans.getByTestId('quantity-popover-trigger').click();
+  await openQuantityPopover(page, beans);
   await page.getByTestId('quantity-popover-keypad-key-3').click();
   await page.getByTestId('quantity-popover-done').click();
   await expect(beans).toContainText('Espresso Beans');
@@ -430,8 +430,8 @@ test('a 401 on a product pull while a parked sale is resumed asks to sign in aga
     if (route.request().method() !== 'POST' || !(body.includes('products(') || body.includes('productVariants('))) return route.continue();
     return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Unauthorized' }) });
   });
-  // Sync immediately to aim the 401 at the resume's draft move. Playwright cannot
-  // force the exact interleave, so this test pins the outcome either way (#833).
+  // ParkedSales closes only after resume() resolves and Sync now waits for that, so the 401 always lands after the
+  // resume's draft move (#833).
   await parked.click();
   await page.locator('[data-testid^="parked-resume-"]').click();
   await page.getByTestId('sync-now').click();
@@ -1193,6 +1193,7 @@ test("a customer display pairs on a second page, shows the till's cart, and a fo
     await expect(display.getByTestId('display-code')).toBeVisible({ timeout: 30_000 });
     await expect(display.getByTestId('customer-display-cart')).toHaveCount(0);
   } finally {
+    await displayContext.unrouteAll({ behavior: 'ignoreErrors' });
     await displayContext.close();
   }
   await expectCspMeta(page);
@@ -1941,7 +1942,7 @@ async function expectNothingWaiting(page: Page) {
   await expect(page.getByTestId('store-health-panel')).toHaveCount(0);
 }
 
-/** #699: a press that lands while `sign-out` is briefly disabled (the till's lock flips as the Sale mounts) is dropped by RN-web; press again only until the till shows it is signing out. */
+/** #699: a press that lands while `sign-out` is briefly disabled (the till's lock flips as the Sale mounts) is most likely dropped by RN-web; press again only until the till shows it is signing out. */
 async function signOutOfTill(page: Page) {
   await page.getByTestId('register-bar-cashier').click();
   const signOut = page.getByTestId('sign-out');

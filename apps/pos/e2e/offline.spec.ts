@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { checkout, takePayment } from './checkout';
+import { openQuantityPopover } from './cart-line';
 import { openAllProducts } from './register';
 
 // The MVP acceptance (plan §1, VA7), run by pnpm e2e (scripts/e2e.sh) against its own fresh store on :3100: 25 sales,
@@ -109,9 +110,7 @@ test('25 sales, 20 offline: 25 orders, none duplicated, at the POS totals, settl
       const line = cart.getByTestId(`cart-line-${sku}`);
       await expect(line).toBeVisible();
       if (quantity === 2) {
-        // A closing line popover stays mounted through its fade-out (as in cart-line.ts): let it go before this one opens.
-        await expect(page.getByTestId('quantity-popover')).toHaveCount(0);
-        await line.getByTestId('quantity-popover-trigger').click();
+        await openQuantityPopover(page, line);
         await page.getByTestId('quantity-popover-keypad-key-2').click();
         await page.getByTestId('quantity-popover-done').click();
       }
