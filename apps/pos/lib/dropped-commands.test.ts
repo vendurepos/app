@@ -1,7 +1,7 @@
 import { openSession, reconcileRegisterCommands, type RegisterCommand } from '@tallyui/pos';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { dropLimits, droppableCommands, droppedAmountMinor, dropRefusedCommands, requestDroppedCommands } from './dropped-commands';
+import { dropLimits, dropOffered, droppableCommands, droppedAmountMinor, dropRefusedCommands, requestDroppedCommands } from './dropped-commands';
 import * as ordersDb from './orders-db';
 import { sessionContext, type Session } from './session';
 
@@ -38,6 +38,16 @@ it('droppableCommands returns only unsettled refusals in register and sequence o
   expect(found).toStrictEqual(commands);
   found[1].payload.countedFloatMinor = 0;
   expect(row.payload.countedFloatMinor).toBe(10000);
+});
+
+it.each([
+  ['register.session.open', 'invalid_payload', 'conflict', false],
+  ['register.session.open', 'register_session_already_open', 'open', false],
+  ['register.session.open', 'register_session_already_open', 'closed', true],
+  ['register.movement.record', 'invalid_payload', 'conflict', true],
+] as const)('dropOffered for %s refused as %s on a %s session', (type, code, status, offered) => {
+  const rows = [{ ...commands[0], type, code, payload: { sessionId: 's1' } }];
+  expect(dropOffered(rows, [{ id: 's1', status }])).toEqual(offered ? rows : []);
 });
 
 it.each([

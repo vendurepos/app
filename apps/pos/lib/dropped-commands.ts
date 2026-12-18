@@ -1,7 +1,9 @@
 import {
   dropRegisterCommands, REGISTER_COMMAND_DROPPED, type RegisterCommand, type RegisterCommandCollection,
-  type RegisterDropRefusal, type RegisterSessionCollection,
+  type RegisterDropRefusal, type RegisterSession, type RegisterSessionCollection, watchFresh,
 } from '@tallyui/pos';
+import { useEffect, useState } from 'react';
+import { combineLatest } from 'rxjs';
 import { STORE_CODES, type ApprovalFailureCode } from './manager-approval';
 import { sessionContext, type Session } from './session';
 
@@ -31,6 +33,29 @@ export function droppableCommands(rows: readonly RegisterCommand[]): DroppableCo
       commandId, registerId, type, seq, createdAt, code: error?.code ?? null, payload: JSON.parse(JSON.stringify(payload)),
     }))
     .sort((a, b) => a.registerId.localeCompare(b.registerId) || a.seq - b.seq);
+}
+
+// Match dropRegisterCommands' conflict_open rule (TallyUI register-adoption.ts:262-268).
+export function dropOffered(rows: DroppableCommand[], sessions: Pick<RegisterSession, 'id' | 'status'>[]): DroppableCommand[] {
+  return rows.filter(row => {
+    if (row.type !== 'register.session.open') return true;
+    const status = sessions.find(session => session.id === row.payload.sessionId)?.status;
+    return status !== 'conflict' && !(row.code === 'register_session_already_open' && (status === 'open' || status === 'counting'));
+  });
+}
+
+export function useDroppableCommands(commands: RegisterCommandCollection | null, sessions: RegisterSessionCollection | null) {
+  const [offered, setOffered] = useState<DroppableCommand[]>([]);
+  useEffect(() => {
+    setOffered([]);
+    if (!commands || !sessions) return;
+    const subscription = combineLatest([
+      watchFresh(commands, { selector: { syncStatus: 'rejected' } }),
+      watchFresh(sessions, { selector: {} }),
+    ]).subscribe(([rows, found]) => setOffered(dropOffered(droppableCommands(rows), found)));
+    return () => subscription.unsubscribe();
+  }, [commands, sessions]);
+  return commands && sessions ? offered : [];
 }
 
 /** The one money figure a cashier may see for a dropped till update: what was counted or moved, never what the till expected. */
