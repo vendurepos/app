@@ -3,7 +3,7 @@
 import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { Catalogues } from '@tallyui/components';
-import type { PaymentMethodDescriptor, StoreSettings } from '@tallyui/core';
+import type { PaymentMethodDescriptor, ServerCapabilities, StoreSettings } from '@tallyui/core';
 import type { AddLineInput, Payment, PosOrder, ReceiptData } from '@tallyui/pos';
 import { act, createElement, type ReactElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
@@ -76,26 +76,28 @@ afterEach(async () => {
   await store.close();
 });
 
-type TillProps = { paymentMethods?: readonly PaymentMethodDescriptor[]; orders?: RxCollection<PosOrder> };
+type TillProps = { paymentMethods?: readonly PaymentMethodDescriptor[]; orders?: RxCollection<PosOrder>; capabilities?: ServerCapabilities };
 function Till({ renderSale, ...props }: TillProps & { renderSale?: (liveSale: typeof sale) => ReactElement }) {
   sale = pos.useSale(settings, { ...identity, capabilities, drafts, session: { id: session.id, sessions: register.sessions }, ...props });
   return renderSale?.(sale) ?? null;
 }
-async function refusedSale(lines: AddLineInput[], legs: Omit<Payment, 'id'>[]) {
+async function refusedSale(lines: AddLineInput[], legs: Omit<Payment, 'id'>[], { taxExempt }: { taxExempt?: boolean } = {}) {
   const builder = pos.createOrderBuilder({ currency: 'EUR', taxContext });
   for (const line of lines) builder.addLine(line);
+  if (taxExempt) builder.setTaxExempt(true);
   for (const leg of legs) builder.addPayment({ ...leg, sessionId: session.id });
-  const order = await pos.stampSession(pos.finalizeOrder(builder.getSnapshot(), identity), session.id, register.sessions);
+  const options = taxExempt ? { ...identity, capabilities: { ...capabilities, taxExempt } } : identity;
+  const order = await pos.stampSession(pos.finalizeOrder(builder.getSnapshot(), options), session.id, register.sessions);
   await store.orders.insert({ ...order, ...rejection });
   return order;
 }
-function reopenOrder(id: string, loaded: boolean) {
+function reopenOrder(id: string, loaded: boolean, saleCapabilities: ServerCapabilities = capabilities) {
   return pos.reopenRefusedOrder(id, { orders: store.orders, drafts, sessions: register.sessions, closures: register.closures,
-    taxContext, capabilities, variantGone: reopen.variantGoneLookup(products, loaded) });
+    taxContext, capabilities: saleCapabilities, variantGone: reopen.variantGoneLookup(products, loaded) });
 }
 async function resume(order: PosOrder, props: TillProps = { paymentMethods }, loaded = true) {
   await act(async () => root.render(createElement(pos.TaxProvider, pos.taxProviderProps(settings) as Parameters<Pos['TaxProvider']>[0], createElement(Till, props))));
-  await reopenOrder(order.id, loaded);
+  await reopenOrder(order.id, loaded, props.capabilities);
   await act(async () => { expect(await sale.resume(order.id)).toBeNull(); });
 }
 const findLine = (productId: string) => sale.order.lineItems.find(line => line.productId === productId);
@@ -314,6 +316,9 @@ const GERMAN = { ...APP_CATALOGUES, de: {
   'pos_sale.discard_leg_not_refundable': 'Diese Zahlungsart kann nicht erstatten.',
   'pos_sale.reopen_last_line': 'Der letzte zu bezahlende Artikel kann nicht entfernt werden. Bitte eine Führungskraft hinzuziehen.',
   'pos_sale.reopen_discard_pay_back': 'Dieser Verkauf wurde bezahlt. Zum Verwerfen den Betrag zurückzahlen.',
+  'pos_sale.tax_exempt_payment_taken': 'Nach einer Zahlung kann der Verkauf nicht mehr steuerfrei werden.',
+  'pos_sale.tax_exempt_reason_locked': 'Nach einer Zahlung kann der Befreiungsgrund nicht mehr geändert werden.',
+  'pos_checkout.line_unavailable': 'Dieser Artikel ist nicht mehr erhältlich. Bitte entfernen.',
 } };
 
 async function renderCart(props: TillProps, { payGate, locked, tenderMethods, locale = 'en', resources = APP_CATALOGUES }: {
@@ -389,6 +394,45 @@ it('R4de the cart.void and Remove refusals are translated (#1015, N1)', async ()
   await renderCart(await resumeCashDiscard(), { locale: 'de', resources: GERMAN });
   await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', altKey: true })); });
   expect(byId('cart')?.querySelector('[role="alert"]')?.textContent).toBe(GERMAN.de['pos_sale.reopen_discard_pay_back']);
+});
+
+it('T1de the tax-exempt refusal on the order details sheet is translated (#1057)', async () => {
+  const props = { paymentMethods, orders: store.orders, capabilities: { ...capabilities, taxExempt: true } };
+  await resume(await refusedSale([mug], [cash(952)]), props);
+  await renderCart(props, { locale: 'de', resources: GERMAN });
+  await act(async () => (byId('order-details-open') as HTMLElement).click());
+  await act(async () => (byId('order-tax-exempt-switch') as HTMLElement).click());
+  expect(sale.error).toBe(pos.TAX_EXEMPT_PAYMENT_TAKEN);
+  const text = byId('order-tax-exempt-error')?.textContent;
+  expect(text).toBe(GERMAN.de['pos_sale.tax_exempt_payment_taken']);
+  expect(text).not.toBe(pos.TAX_EXEMPT_PAYMENT_TAKEN);
+});
+
+it('T2de the tax-exempt reason refusal is translated (#1057)', async () => {
+  const props: TillProps = { paymentMethods, orders: store.orders,
+    capabilities: { ...capabilities, taxExempt: true, taxExemptReason: 'optional' } };
+  await resume(await refusedSale([mug], [cash(800)], { taxExempt: true }), props);
+  expect(sale.taxExempt).toBe(true);
+  await renderCart(props, { locale: 'de', resources: GERMAN });
+  await act(async () => (byId('order-details-open') as HTMLElement).click());
+  const input = byId('order-tax-exempt-reason-input') as HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Reseller');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(sale.error).toBe(pos.TAX_EXEMPT_REASON_LOCKED);
+  const text = byId('order-tax-exempt-reason-error')?.textContent;
+  expect(text).toBe(GERMAN.de['pos_sale.tax_exempt_reason_locked']);
+  expect(text).not.toBe(pos.TAX_EXEMPT_REASON_LOCKED);
+});
+
+it('T3de the reopened-line note is translated (#1150)', async () => {
+  const props = { paymentMethods, orders: store.orders };
+  await resume(await refusedSale([freeMug, freeTee], []), props);
+  await renderCart(props, { locale: 'de', resources: GERMAN });
+  const text = host.querySelector('[data-testid$="-unavailable"][data-testid^="cart-line-"]')?.textContent;
+  expect(text).toBe(GERMAN.de['pos_checkout.line_unavailable']);
+  expect(text).not.toBe(pos.REOPEN_LINE_UNAVAILABLE);
 });
 
 it('R3 directs the cashier to Checkout for a cash discard', async () => {

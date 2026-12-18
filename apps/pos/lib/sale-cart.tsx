@@ -207,7 +207,7 @@ export function SaleCart({ sale, onCheckout, payGate, payError, highlightSku, ca
               regularValue={line.regularUnitPriceMinor} quickDiscounts={quickDiscounts} textClassName="text-right text-muted-foreground"
               onApply={(minor) => sale.setUnitPrice(line.id, minor)} /> : undefined} />
           {line.unavailable ? (
-            <Text testID={`cart-line-${line.id}-unavailable`} className="px-3 pb-2 text-sm text-destructive">{goneLineText(order)}</Text>
+            <Text testID={`cart-line-${line.id}-unavailable`} className="px-3 pb-2 text-sm text-destructive">{saleErrorText(tc, goneLineText(order))}</Text>
           ) : null}
           {line.discounts.length ? (
             <View testID={`line-discounts-${line.sku || line.id}`} className="pb-2" pointerEvents={locked ? 'none' : undefined}>

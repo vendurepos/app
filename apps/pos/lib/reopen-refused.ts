@@ -2,7 +2,7 @@ import { goneLineWayOut, REOPEN_LINE_UNAVAILABLE, REOPEN_LINE_UNAVAILABLE_DISCAR
   PAYMENT_IN_MOTION, REGISTER_CLOSING, REOPENABLE_CODES, ReopenRefusedOrderError, SALE_IN_TENDER, SALE_PARTLY_PAID, SALE_SAVING, type PosOrder } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 
-/** The note under a reopened line the store no longer sells: TallyUI's own text for the sale's way out. */
+/** TallyUI's refusal constant for the note under a reopened line the store no longer sells, by the sale's way out; render it through saleErrorText. */
 export function goneLineText(order: Order): string {
   return { remove: REOPEN_LINE_UNAVAILABLE, discard: REOPEN_LINE_UNAVAILABLE_DISCARD, cancel_payment: REOPEN_LINE_UNAVAILABLE_CANCEL }[goneLineWayOut(order) ?? 'remove'];
 }
