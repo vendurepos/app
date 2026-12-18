@@ -138,6 +138,8 @@ export class RegisterApprovalService {
     // 1. Admit and 2. rate-limit, in one transaction: the pending row counts as a failure until it is issued.
     const admitted = await this.connection.withTransaction(ctx, async tx => {
       const repo = this.connection.getRepository(tx, TallyRegisterApproval);
+      // #1155: READ COMMITTED lets the count see failures committed while waiting for the lock, whatever the database default.
+      await repo.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       if (body.droppedCommands !== undefined) {
         await this.lock(repo, [...limits, droppedLock]);
         const recorded = await this.droppedRecorded(repo, channelId, droppedKey!);
@@ -193,7 +195,7 @@ export class RegisterApprovalService {
     const approvedBy = String(user.id);
     const approvedByName = `${admin?.firstName ?? ''} ${admin?.lastName ?? ''}`.trim() || user.identifier;
     if (body.droppedCommands !== undefined) {
-      return this.connection.withTransaction(ctx, async tx => {
+      return this.transaction(ctx, async tx => {
         const repo = this.connection.getRepository(tx, TallyRegisterApproval);
         await this.lock(repo, [droppedLock]);
         const recorded = await this.droppedRecorded(repo, channelId, droppedKey!);
@@ -204,7 +206,7 @@ export class RegisterApprovalService {
       });
     }
     if (sale) {
-      try { return await this.connection.withTransaction(ctx, async tx => {
+      try { return await this.transaction(ctx, async tx => {
         const repo = this.connection.getRepository(tx, TallyRegisterApproval);
         await this.lock(repo, [parkedLock!]);
         const recorded = await this.recorded(repo, channelId, sale, body.takenBy);
@@ -218,7 +220,7 @@ export class RegisterApprovalService {
         if (driverError?.code !== '23505' || driverError.constraint !== PARKED_INDEX) throw error;
         // At REPEATABLE READ the issue step's snapshot predates its lock, so the index
         // catches a racing record that recorded() cannot see until a fresh transaction (#1123).
-        const recorded = await this.connection.withTransaction(ctx, async tx => {
+        const recorded = await this.transaction(ctx, async tx => {
           const repo = this.connection.getRepository(tx, TallyRegisterApproval);
           const answer = await this.recorded(repo, channelId, sale, body.takenBy);
           if (answer) await repo.delete(admitted);
@@ -231,9 +233,21 @@ export class RegisterApprovalService {
     // 4. Issue: only the proof's hash is stored.
     const proof = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + APPROVAL_TTL_MS);
-    await this.connection.withTransaction(ctx, tx => this.connection.getRepository(tx, TallyRegisterApproval)
+    await this.transaction(ctx, tx => this.connection.getRepository(tx, TallyRegisterApproval)
       .update(admitted, { tokenHash: sha256(proof), approvedBy, approvedByName, expiresAt }));
     return { status: 200, body: { approval: proof, approvedBy, approvedByName, expiresAt: expiresAt.toISOString() } };
+  }
+
+  /** #1155: a serialization failure (40001) reruns the whole transaction, at most 3 more times, then throws as before. Nothing outside the transaction is repeated. */
+  private async transaction<T>(ctx: RequestContext, work: (tx: RequestContext) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.connection.withTransaction(ctx, work);
+      } catch (error) {
+        const driverError = (error as { driverError?: { code?: unknown } })?.driverError;
+        if (driverError?.code !== '40001' || attempt === 4) throw error;
+      }
+    }
   }
 
   /** 2. The rate limits, then the pending row. A row never issued is a failure: issuing sets approvedBy on every form. */

@@ -33,6 +33,7 @@ describe('register approval (contract 3)', () => {
   let channelId: string;
   let manager: { email: string; userId: string };
   let second: Awaited<ReturnType<typeof bootstrapSecondInstance>>;
+  let third: Awaited<ReturnType<typeof bootstrapSecondInstance>>;
   beforeAll(async () => {
     await environment.init();
     registers = server.app.get(RegisterService);
@@ -41,8 +42,9 @@ describe('register approval (contract 3)', () => {
     channelId = (await adminClient.query<{ activeChannel: { id: string } }>(parse('query { activeChannel { id } }'))).activeChannel.id;
     manager = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
   });
-  // Both instances share the default config's authentication strategy objects, so close the second only when the file ends (#1123).
+  // All instances share the default config's authentication strategy objects, so close them only when the file ends (#1123, #1155).
   afterAll(async () => {
+    await third?.app.close();
     await second?.app.close();
     await server.destroy();
   });
@@ -1107,7 +1109,7 @@ describe('register approval (contract 3)', () => {
     });
   });
 
-  describe('parked approvals at REPEATABLE READ (#1123)', () => {
+  describe('parked approvals at REPEATABLE READ and SERIALIZABLE (#1123, #1155)', () => {
     let auth: string;
     let own: Awaited<ReturnType<typeof admin>>;
     let sale: Subject;
@@ -1121,6 +1123,10 @@ describe('register approval (contract 3)', () => {
         { dbConnectionOptions: { extra: { options: '-c default_transaction_isolation=repeatable\\ read' } } }, [TallyPosPlugin]);
       expect((await second.app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))[0])
         .toEqual({ default_transaction_isolation: 'repeatable read' });
+      third = await bootstrapSecondInstance(connection.rawConnection.options.database as string,
+        { dbConnectionOptions: { extra: { options: '-c default_transaction_isolation=serializable' } } }, [TallyPosPlugin]);
+      expect((await third.app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))[0])
+        .toEqual({ default_transaction_isolation: 'serializable' });
     });
     beforeEach(async () => {
       auth = await cashier();
@@ -1241,6 +1247,86 @@ describe('register approval (contract 3)', () => {
         expect(spy).toHaveBeenCalledTimes(2);
       } finally {
         spy.mockRestore();
+      }
+    });
+
+    it('R6. a burst of wrong take-over approvals at REPEATABLE READ stops at the per-actor limit', async () => {
+      const requestCount = MAX_APPROVAL_FAILURES_PER_ACTOR + 3;
+      // Vendure updates a session's active channel on its first use on an instance; at REPEATABLE READ concurrent first uses conflict (40001) before the plugin runs, so use the session once here.
+      const warmup = await fetch(`${second.url}/tally/v1/registers`, {
+        method: 'GET', headers: { Authorization: auth },
+      });
+      expect(warmup.status).toBe(200);
+      const runner = connection.rawConnection.createQueryRunner();
+      await runner.connect();
+      try {
+        await runner.startTransaction();
+        await runner.query('LOCK TABLE "tally_register_approval" IN SHARE MODE');
+        const pending = Promise.all(Array.from({ length: requestCount }, () =>
+          approveAt(second.url, takeover(subject(), { username: `${uuid()}@unknown.example` }), auth)));
+        const start = performance.now();
+        let waiters = 0;
+        while (performance.now() - start < 10_000) {
+          const [{ n }] = await connection.rawConnection.query(`SELECT count(*)::int AS n
+            FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+            WHERE NOT l.granted AND a.pid <> pg_backend_pid() AND a.datname = current_database()
+              AND l.locktype IN ('relation', 'advisory')`);
+          waiters = n;
+          if (waiters >= requestCount) break;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        expect(waiters).toBeGreaterThanOrEqual(requestCount);
+        await runner.commitTransaction();
+        const responses = await pending;
+        const invalid = responses.filter(result => result.status === 401);
+        expect(invalid).toHaveLength(MAX_APPROVAL_FAILURES_PER_ACTOR);
+        for (const response of invalid) expect(response.body).toEqual(INVALID);
+        const rateLimited = responses.filter(result => result.status === 429);
+        expect(rateLimited).toHaveLength(3);
+        for (const response of rateLimited) expect(response.body.code).toBe('approval_rate_limited');
+        expect(await approvals().countBy({ requestedBy: await whoAmI(auth), approvedBy: IsNull() })).toBe(MAX_APPROVAL_FAILURES_PER_ACTOR);
+      } finally {
+        try {
+          if (runner.isTransactionActive) await runner.rollbackTransaction();
+        } finally {
+          await runner.release();
+        }
+      }
+    });
+
+    it('S1. the same taker gets the racing take-over at SERIALIZABLE', async () => {
+      const { status, body } = await race(third.url, takeover(sale, { username: own.email }), { kind: 'parked_takeover', takenBy: sale.takenBy });
+      expect(status).toBe(200);
+      expect(body.takeover).toEqual({ ...sale, approvedBy: own.userId, approvedByName: 'Rae Racer', takenAt: usedAt });
+      expect(await approvals().countBy({ draftId: sale.draftId })).toBe(1);
+      expect(await issued(sale.draftId)).toHaveLength(1);
+    });
+
+    it('S2. another taker gets the recorded conflict at SERIALIZABLE', async () => {
+      const takenBy = stamp();
+      const result = await race(third.url, takeover(sale, { username: own.email }), { kind: 'parked_takeover', takenBy });
+      expect(result).toEqual({ status: 409, body: { code: 'takeover_recorded', message: 'This parked sale was already taken over.',
+        data: { takenBy, approvedByName: 'Rae Racer', takenAt: usedAt } } });
+      expect(await approvals().countBy({ draftId: sale.draftId })).toBe(1);
+    });
+
+    it('S3. a persistent serialization failure is tried 4 times, then answers 500, and the password is checked once', async () => {
+      const service = third.app.get(RegisterApprovalService);
+      const real = service['recorded'].bind(service);
+      const recorded = vi.spyOn<Recorded, 'recorded'>(service as never, 'recorded')
+        .mockImplementationOnce(real)
+        .mockRejectedValue(Object.assign(new Error('could not serialize access'), { driverError: { code: '40001' } }));
+      const authenticate = vi.spyOn(NativeAuthenticationStrategy.prototype, 'authenticate');
+      try {
+        const result = await approveAt(third.url, takeover(sale, { username: own.email }), auth);
+        expect(result.status).toBe(500);
+        expect(recorded).toHaveBeenCalledTimes(5);
+        expect(authenticate).toHaveBeenCalledTimes(1);
+        expect(await approvals().findOneByOrFail({ draftId: sale.draftId, requestedBy: await whoAmI(auth) })).toMatchObject({ approvedBy: null });
+        expect(await issued(sale.draftId)).toHaveLength(0);
+      } finally {
+        authenticate.mockRestore();
+        recorded.mockRestore();
       }
     });
   });
