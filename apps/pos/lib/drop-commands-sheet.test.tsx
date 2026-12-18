@@ -74,10 +74,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const element = (id: string) => container.querySelector<HTMLInputElement>(`[data-testid="${id}"]`);
-async function render() {
+async function render(reviewRows = rows) {
   await act(async () => {
     root.render(createElement(DropCommandsSheet, {
-      session, commands, sessions, open: true, rows, cashierRef, currency: 'EUR', registerName: id => id === 'r1' ? 'Front till' : id, onClose,
+      session, commands, sessions, open: true, rows: reviewRows, cashierRef, currency: 'EUR', registerName: id => id === 'r1' ? 'Front till' : id, onClose,
     }));
   });
 }
@@ -163,12 +163,32 @@ it('names a row too large to drop and offers no confirm when nothing fits', asyn
   vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxBytes: 2 } });
   await render();
   expect(element('drop-oversized-movement')?.textContent).toContain('is too large for the online store to record');
-  expect(element('drop-oversized-closure')).not.toBeNull();
+  expect(element('drop-oversized-closure')).toBeNull();
+  expect(element('drop-held-r1')?.textContent).toContain('An earlier update on');
   expect(element('drop-confirm')).toBeNull();
   expect(element('drop-username')).toBeNull();
   expect(element('drop-password')).toBeNull();
   expect(element('drop-more')).toBeNull();
   expect(previewRegisterDrop).not.toHaveBeenCalled();
+});
+
+it("says once why a register's later updates stay behind its oversized one", async () => {
+  const movement = { ...rows[0], payload: { ...rows[0].payload, note: 'x'.repeat(1000) } };
+  const closure = rows[1];
+  const other = { ...rows[0], commandId: 'other', registerId: 'r2' };
+  const maxBytes = dropBytes([closure, other]);
+  vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxBytes } });
+  vi.mocked(dropRefusedCommands).mockResolvedValueOnce({ ok: false, code: 'forbidden' });
+  await render([movement, closure, other]);
+  expect(element('drop-oversized-movement')).not.toBeNull();
+  expect(container.querySelectorAll('[data-testid="drop-held-r1"]')).toHaveLength(1);
+  expect(element('drop-held-r1')?.textContent).toContain('An earlier update on');
+  expect(element('drop-row-closure')).toBeNull();
+  expect(element('drop-oversized-closure')).toBeNull();
+  expect(element('drop-row-other')).not.toBeNull();
+  expect(element('drop-more')).toBeNull();
+  await submit();
+  expect(dropRefusedCommands).toHaveBeenCalledWith(expect.objectContaining({ selected: [other] }));
 });
 
 it('closes without dropping anything', async () => {
