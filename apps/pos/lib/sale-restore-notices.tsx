@@ -6,7 +6,20 @@ export function SaleRestoreNotices({ sale }: { sale: ReturnType<typeof useSale> 
   const t = useT();
   const format = useCurrencyFormatter();
   const { order, restartLegs } = sale;
-  const hasRestartLegs = restartLegs.unknown.length || restartLegs.recheck.length;
+  const restartAmounts = order.payments.flatMap((leg) => {
+    const over = sale.restartRelease(leg.id) === 'server_amount_differs';
+    const change = sale.restartAmountChange(leg.id);
+    if (!over && !change) return [];
+    const server = format({ amount: change?.serverMinor ?? leg.amountMinor, currency: order.currency }) ?? '';
+    return <Text key={leg.id} testID={`cart-restart-${over ? 'over' : 'amount'}-${leg.id}`}>
+      {change
+        ? t(over ? 'pos_cart.restart_amount_over_line_from' : 'pos_cart.restart_amount_changed_line', {
+          till: format({ amount: change.tillMinor, currency: order.currency }) ?? '', server,
+        })
+        : t('pos_cart.restart_amount_over_line', { server })}
+    </Text>;
+  });
+  const hasRestartLegs = restartLegs.unknown.length || restartLegs.recheck.length || restartAmounts.length;
   if (!sale.restored && !hasRestartLegs) return null;
   return (
     <>
@@ -25,6 +38,7 @@ export function SaleRestoreNotices({ sale }: { sale: ReturnType<typeof useSale> 
             {t('pos_cart.restart_recheck_line', { amount: format({ amount: leg.amountMinor, currency: order.currency }) ?? '' })}
           </Text>
         ))}
+        {restartAmounts}
       </Notice> : null}
     </>
   );
