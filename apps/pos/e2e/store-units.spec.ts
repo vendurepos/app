@@ -17,7 +17,7 @@ const ROUNDING_CASH = 'Cash (¥5)';
 const EXACT_CASH = 'Cash (exact)';
 
 type SentCommand = { id: string; type: string; payload: Record<string, unknown> };
-type CommandResult = { id: string; status: string };
+type CommandResult = { id: string; status: string; register?: { closure?: { number: number; expected?: Record<string, number>; variance?: Record<string, number> } } };
 type StoreOrder = {
   id: string; totalWithTax: number; lines: { id: string; productVariant: { sku: string } }[];
   surcharges: { sku: string; priceWithTax: number }[]; payments: { amount: number; refunds: { total: number; state: string }[] }[];
@@ -28,6 +28,7 @@ const ORDER = `query ($id: String!) { orders(options: { filter: { tallyClientOrd
 let request: APIRequestContext;
 let original: { id: string; defaultCurrencyCode: string; availableCurrencyCodes: string[] };
 const methodIds: string[] = [];
+const methodCodes: string[] = [];
 const variants: { id: string; sku: string; price: number }[] = [];
 let yenPrices = false;
 
@@ -104,10 +105,12 @@ test.beforeAll(async ({ playwright }) => {
   // A cash method rounding to ¥5: roundingIncrement is in raw store units, 500 = ¥5 (as sign-in.spec.ts withRoundingCash).
   // Beside it, plain cash with no rounding.
   for (const [name, rounding] of [[ROUNDING_CASH, [{ name: 'roundingIncrement', value: '500' }, { name: 'roundingMode', value: 'nearest' }]], [EXACT_CASH, []]] as const) {
+    const code = `e2e-cash-yen-${methodIds.length}-${Date.now()}`;
     methodIds.push((await admin('mutation ($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }', { input: {
-      code: `e2e-cash-yen-${methodIds.length}-${Date.now()}`, enabled: true, translations: [{ languageCode: 'en', name, description: '' }],
+      code, enabled: true, translations: [{ languageCode: 'en', name, description: '' }],
       handler: { code: 'tally-pos', arguments: [{ name: 'tender', value: 'cash' }, ...rounding] },
     } })).createPaymentMethod.id);
+    methodCodes.push(code);
   }
 });
 
@@ -152,6 +155,7 @@ function captureCommands(page: Page) {
 let till: { context: BrowserContext; page: Page; commands: SentCommand[]; results: Map<string, CommandResult & Record<string, unknown>> };
 let u1OrderId: string;
 let u2OrderId: string;
+let u4Close: { registerId: string; number: number };
 
 async function openTillOrder(page: Page, total: string) {
   await page.getByTestId('orders-open').click();
@@ -301,8 +305,12 @@ test('u3b split tenders: ¥500 exact cash, then ¥891 on ¥5 cash rounds to ¥89
 
   await expect.poll(() => till.commands.filter(({ type }) => type === 'order.create').length).toBe(priorOrders + 1);
   const { payload } = till.commands.filter(({ type }) => type === 'order.create')[priorOrders];
-  const payments = payload.payments as { amountMinor: number }[];
+  const payments = payload.payments as { amountMinor: number; method: string; methodId: string }[];
   expect(payments).toHaveLength(2);
+  expect(payments.map(({ method, methodId }) => ({ method, methodId }))).toEqual([
+    { method: 'cash', methodId: methodCodes[1] },  // EXACT_CASH, created second
+    { method: 'cash', methodId: methodCodes[0] },  // ROUNDING_CASH
+  ]);
   // order.create carries raw amounts: ¥500 = raw 50000, ¥890 = raw 89000.
   expect(payments.map(({ amountMinor }) => amountMinor)).toEqual([50000, 89000]);
   for (const { amountMinor } of payments) expect(amountMinor % 100).toBe(0);
@@ -346,6 +354,10 @@ test('u4 close with count: the register closes on ¥12,223 counted, raw on the w
   // ¥12,223 = raw 1222300.
   expect(closure.payload).toMatchObject({ counted: { cash: 1222300 }, tillExpected: { cash: 1222300 } });
   await expect.poll(() => till.results.get(closure.id)?.status, { timeout: 30_000 }).toBe('applied');
+  const storeClosure = till.results.get(closure.id)!.register!.closure!;
+  // The store computes expected from the orders it stored in raw units (¥12,223 = raw 1222300), independently of tillExpected.
+  expect(storeClosure).toMatchObject({ expected: { cash: 1222300 }, variance: { cash: 0 } });
+  u4Close = { registerId: closure.payload.registerId as string, number: storeClosure.number };
   await sheet.getByTestId('closure-done').click();
   await expect(sheet).toHaveCount(0);
 });
@@ -361,6 +373,94 @@ test('u5 reads in ISO: Orders › This till lists u1 at ¥2,345, u2 at ¥1,666 a
   for (const text of await rows.allInnerTexts()) {
     expect(text).not.toMatch(/234,?500|166,?600|139,?000/);
   }
+});
+
+test('u5c a second JPY till: till A prints its X report in yen, and after its close it reprints u4\'s Z from the store in yen', async ({ browser }) => {
+  test.setTimeout(3 * 60_000);
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    const { commands, results } = captureCommands(page);
+    await signIn(page);
+    await openRegister(page, '1000');
+    const open = commands.find(({ type }) => type === 'register.session.open')!;
+    const registerB = open.payload.registerId as string;
+    await expect.poll(() => results.get(open.id)?.status).toBe('applied');
+
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await checkout(page);
+    const tender = page.getByTestId('tender-pane');
+    await tender.getByTestId(/^tender-method-/).filter({ hasText: EXACT_CASH }).click();
+    await expectBalanceAsEntry(page, '¥952');
+    await typeAmount(page, '952');
+    await takePayment(page);
+    await tender.getByTestId('tender-complete').click();
+    const receipt = page.getByTestId('receipt');
+    await expect(receipt.getByTestId('receipt-total')).toHaveText('¥952');
+    await expect.poll(() => {
+      const order = commands.find(({ type }) => type === 'order.create');
+      return order && results.get(order.id)?.status;
+    }, { timeout: 30_000 }).toBe('applied');
+    await receipt.getByTestId('new-sale').click();
+
+    await till.page.getByTestId('reports-open').click();
+    const reports = till.page.getByTestId('reports-panel');
+    await reports.getByTestId('reports-tab-closures').click();
+    await reports.getByTestId('closures-filter-open').click();
+    const row = reports.getByTestId(`closures-open-${registerB}`);
+    await expect(row).toBeVisible({ timeout: 30_000 });
+    await row.getByTestId(`closures-open-print-x-${registerB}`).click();
+    const x = till.page.frameLocator('#vendurepos-print').locator('p');
+    await expect(x.first()).toHaveText('X report · Register open');
+    const printed = await x.allTextContents();
+    expect(printed).toEqual(expect.arrayContaining(['Opening float ¥1,000', 'Sales 1', 'Cash expected ¥1,952']));
+    for (const line of printed) expect(line).not.toMatch(/100,?000|195,?200|95,?200/);
+
+    // Close till B so no JPY register session is left open for u6.
+    await page.getByTestId('register-open-panel').click();
+    await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
+    const count = page.getByTestId('register-count');
+    await count.getByTestId('count-amount').fill('1952');
+    await count.getByTestId('count-close').click();
+    await expectClosureCash(page, 'Expected', '¥1,952');
+    await page.getByTestId('closure-sheet').getByTestId('closure-done').click();
+    await expect.poll(() => commands.some(({ type }) => type === 'register.closure.submit'), { timeout: 30_000 }).toBe(true);
+    const closure = commands.find(({ type }) => type === 'register.closure.submit')!;
+    expect(closure.payload).toMatchObject({ counted: { cash: 195200 } });
+    await expect.poll(() => results.get(closure.id)?.status, { timeout: 30_000 }).toBe('applied');
+
+    // Only till A has a local copy of u4's closure, so till B reads it from the store.
+    await page.getByTestId('register-bar-cashier').click();
+    await page.getByTestId('closure-history-open').click();
+    const history = page.getByTestId('closure-history');
+    const suffix = `${u4Close.registerId}-${u4Close.number}`;
+    await expect(history.getByTestId(`closure-history-row-${suffix}`)).toBeVisible({ timeout: 30_000 });
+    await history.getByTestId(`closure-history-print-${suffix}`).click();
+    const z = page.frameLocator('#vendurepos-print').locator('p');
+    await expect(z.first()).toHaveText(`Z report · Closure #${u4Close.number}`);
+    const reprinted = await z.allTextContents();
+    expect(reprinted).toEqual(expect.arrayContaining(['Cash expected ¥12,223', 'Cash counted ¥12,223', 'Cash variance ¥0']));
+    for (const line of reprinted) expect(line).not.toMatch(/1,?222,?300/);
+  } finally {
+    await context.close();
+  }
+});
+
+test('u5d sales report: till A\'s register, read from the store, is ¥5,401 over 3 orders in yen', async () => {
+  test.setTimeout(3 * 60_000);
+  const { page } = till;
+  const reports = page.getByTestId('reports-panel');
+  if (!await reports.isVisible()) await page.getByTestId('reports-open').click();
+  await reports.getByTestId('reports-tab-sales').click();
+  await reports.getByTestId('sales-filter-register').click();
+  await reports.getByTestId(`sales-filter-register-option-${u4Close.registerId}`).click();
+  await expect(reports.getByTestId('reports-till-only')).toHaveCount(0);
+  const hero = reports.getByTestId('sales-hero');
+  // Gross sales before refunds: ¥2,345 (u1) + ¥1,666 (u2) + ¥1,390 (u3b).
+  await expect(hero.getByTestId('hero-total')).toHaveText('¥5,401');
+  await expect(hero.getByTestId('hero-orders')).toHaveText('3');
+  await expect(hero.getByTestId('hero-average')).toHaveText('¥1,800');
+  await expect(hero).not.toContainText(/540,?100|180,?033/);
 });
 
 test('u6 EUR control (k = 0): €100.00 float and a €9.52 mug go on the wire as ISO minor', async ({ browser }) => {
