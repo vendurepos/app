@@ -117,7 +117,9 @@ export function DropCommandsSheet({ session, commands, sessions, open, rows, cas
         {review && !done ? <>
           {more > 0 ? <Text testID="drop-more">{t('vendurepos.register_drop.more', { count: more })}</Text> : null}
           {review.oversized.map(row => <Text key={row.commandId} testID={`drop-oversized-${row.commandId}`}>
-            {t('vendurepos.register_drop.oversized', { register: registerName(row.registerId), kind: kindText(row.type, t) })}
+            {review.limits.maxRowBytes !== undefined
+              ? t('vendurepos.register_drop.over_store_limit', { register: registerName(row.registerId), kind: kindText(row.type, t) })
+              : t('vendurepos.register_drop.oversized', { register: registerName(row.registerId), kind: kindText(row.type, t) })}
           </Text>)}
           {[...new Set(review.held.map(row => row.registerId))].map(registerId => <Text key={registerId} testID={`drop-held-${registerId}`}>
             {t('vendurepos.register_drop.held', { register: registerName(registerId) })}

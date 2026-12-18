@@ -12,13 +12,16 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** #1102: a store that records a manager's drop of till updates advertises its limits in /info. */
-export type DropLimits = { maxCommands: number; maxBytes: number };
+export type DropLimits = { maxCommands: number; maxBytes: number; maxRowBytes?: number };
 export function dropLimits(info: unknown): DropLimits | null {
   const flag = isObject(info) && info.droppedCommands;
   if (!isObject(flag) || flag.v !== 1) return null;
-  const { maxCommands, maxBytes } = flag;
+  const { maxCommands, maxBytes, maxRowBytes } = flag;
   if (typeof maxCommands !== 'number' || !Number.isSafeInteger(maxCommands) || maxCommands <= 0
     || typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes <= 0) return null;
+  if (typeof maxRowBytes === 'number' && Number.isSafeInteger(maxRowBytes) && maxRowBytes >= maxBytes) {
+    return { maxCommands, maxBytes, maxRowBytes };
+  }
   return { maxCommands, maxBytes };
 }
 
@@ -41,12 +44,18 @@ export function fitDropSelection(rows: readonly DroppableCommand[], limits: Drop
       continue;
     }
     const rowBytes = dropBytes([row]);
-    if (rowBytes > limits.maxBytes) {
+    if (rowBytes > (limits.maxRowBytes ?? limits.maxBytes)) {
       oversized.push(row);
       oversizedRegisters.add(row.registerId);
       continue;
     }
     if (full || selected.length >= limits.maxCommands) continue;
+    // #1174 part 2: a row over the batch limit but within maxRowBytes is dropped alone, in its own request.
+    if (rowBytes > limits.maxBytes) {
+      if (selected.length === 0) selected.push(row);
+      full = true;
+      continue;
+    }
     const nextBytes = bytes + rowBytes - 2 + (selected.length ? 1 : 0);
     if (nextBytes <= limits.maxBytes) {
       selected.push(row);
@@ -150,7 +159,8 @@ export async function dropRefusedCommands({
   droppedBy: string; username: string; password: string; request?: typeof requestDroppedCommands; drop?: typeof dropRegisterCommands;
 }): Promise<DropOutcome> {
   if (selected.length === 0 || selected.length > limits.maxCommands) return { ok: false, code: 'too_many' };
-  if (dropBytes(selected) > limits.maxBytes) return { ok: false, code: 'drop_too_large' };
+  const maxBytes = selected.length === 1 ? (limits.maxRowBytes ?? limits.maxBytes) : limits.maxBytes;
+  if (dropBytes(selected) > maxBytes) return { ok: false, code: 'drop_too_large' };
   const result = await request(session, { commands: selected, droppedBy, username, password });
   if (!result.ok) return result;
   const { dropped, refused } = await drop({ commands, sessions, commandIds: selected.map(c => c.commandId), storeRecordIds: [result.drop.id] });

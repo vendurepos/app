@@ -35,6 +35,7 @@ import { TallyTerminalLeg } from './entities/terminal-leg.entity';
 import { TallyReceiptEmailWindow } from './entities/receipt-email.entities';
 import { REGISTER_ENTITIES } from './entities/register.entities';
 import { TallyCommand } from './entities/tally-command.entity';
+import { APPROVALS_BODY_MAX_BYTES, COMMANDS_BODY_MAX_BYTES } from './service/constants';
 import { CouponPricingService } from './service/coupon-pricing';
 import {
   DisplayRefusal, DisplaySignallingService, SNAPSHOT_MAX_BYTES, TALLY_DISPLAY_OPTIONS,
@@ -62,10 +63,9 @@ function withMissing<T>(list: T[], items: T[], same: (a: T, b: T) => boolean): T
   return [...list, ...items.filter(item => !list.some(existing => same(existing, item)))];
 }
 
+export { COMMANDS_BODY_MAX_BYTES } from './service/constants';
 const COMMANDS_ROUTE = '/tally/v1/commands';
-// The route's body limit in bytes (1 MiB): 50 commands of up to about 20 kB each, as medusapos allows; Vendure's
-// global parser keeps 100 kB. The one source for the parser's limit and the 413 body_too_large answer (ruling 20).
-export const COMMANDS_BODY_MAX_BYTES = 1_048_576;
+const APPROVALS_ROUTE = '/tally/v1/register-approvals';
 const PROTOCOL_HEADER = 'X-Tally-Protocol';
 const TALLY_HEADERS = [PROTOCOL_HEADER, 'X-Tally-Device-Id', 'X-Tally-Display-Token'];
 const DISPLAYS_ROUTE = '/tally/v1/displays';
@@ -98,6 +98,17 @@ function commandsBodyParser(): Middleware['handler'] {
       });
     }
     res.status(status).json({ code: 'invalid_payload', message: (error as Error).message });
+  })) as Middleware['handler'];
+}
+
+function approvalsBodyParser(): Middleware['handler'] {
+  const parse = jsonParser(APPROVALS_BODY_MAX_BYTES);
+  return ((req: unknown, res: Reply, next: Next) => parse(req, res, error => {
+    const failure = error as { status?: unknown; type?: unknown } | undefined;
+    if (failure?.status === 413 || failure?.type === 'entity.too.large') {
+      return res.status(413).json({ code: 'drop_too_large', message: 'These till updates are too large to record in one approval.' });
+    }
+    next(error);
   })) as Middleware['handler'];
 }
 
@@ -176,6 +187,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
     shipping.shippingCalculators = withMissing(shipping.shippingCalculators, [tallyShippingCalculator], byCode);
     const api = config.apiOptions;
     api.middleware = withMissing(api.middleware, [{ route: COMMANDS_ROUTE, handler: commandsBodyParser(), beforeListen: true },
+      { route: APPROVALS_ROUTE, handler: approvalsBodyParser(), beforeListen: true },
       { route: DISPLAYS_ROUTE, handler: displaysBodyParser(), beforeListen: true },
       { route: DISPLAY_ROUTE, handler: displaysBodyParser(), beforeListen: true }],
       (a, b) => a.route === b.route);

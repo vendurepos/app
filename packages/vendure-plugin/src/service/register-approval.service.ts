@@ -8,7 +8,7 @@ import { TallyRegisterApproval } from '../entities/register.entities';
 import { TallyCommand } from '../entities/tally-command.entity';
 import { attemptIdentifier } from './attempt-identifier';
 import { channelPermissions } from './channel-permissions';
-import { APPROVAL_FAILURE_WINDOW_MS, APPROVAL_TTL_MS, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS, MAX_DROPPED_COMMANDS_BYTES, REGISTER_LOCK_NAMESPACE } from './constants';
+import { APPROVAL_FAILURE_WINDOW_MS, APPROVAL_TTL_MS, COMMANDS_BODY_MAX_BYTES, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS, MAX_DROPPED_COMMANDS_BYTES, REGISTER_LOCK_NAMESPACE } from './constants';
 import { RegisterService } from './register.service';
 import { jsonbOf } from './sql-json';
 
@@ -130,7 +130,9 @@ export class RegisterApprovalService {
     const requestedBy = String(ctx.activeUserId);
     const targetIdentifier = attemptIdentifier(body.username);
     const limits = [`approval-actor:${requestedBy}`, `approval-identifier:${targetIdentifier}`];
-    if (body.droppedCommands !== undefined && Buffer.byteLength(JSON.stringify(body.droppedCommands), 'utf8') > MAX_DROPPED_COMMANDS_BYTES) {
+    // #1174: one till update is dropped alone up to the commands body limit; a list keeps the batch limit (desk 2026-12-18).
+    const maxDropBytes = Array.isArray(body.droppedCommands) && body.droppedCommands.length === 1 ? COMMANDS_BODY_MAX_BYTES : MAX_DROPPED_COMMANDS_BYTES;
+    if (body.droppedCommands !== undefined && Buffer.byteLength(JSON.stringify(body.droppedCommands), 'utf8') > maxDropBytes) {
       return answer(413, 'drop_too_large', 'These till updates are too large to record in one approval.');
     }
     const droppedKey = body.droppedCommands && sha256(JSON.stringify(body.droppedCommands.map(command => command.commandId).sort()));
