@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
+import { closureRegisterNames, useClosureRegisterNames } from './closure-history';
 import { useCustomerList } from './customer-list';
 import { useCustomerOrders } from './customer-orders';
 import { useOrderDetail } from './order-detail';
@@ -56,6 +57,20 @@ it('useStableT keeps its identity and delegates to the latest translator', () =>
   expect(first).toBe(second);
   const key = 'vendurepos.register_choice.unnamed', values = { id: 'test' };
   expect(first(key, values)).toBe(secondT(key, values));
+});
+
+it('closure register names re-word on a language switch and keep identity otherwise (#992)', () => {
+  const registers = [
+    { id: 'named', lastDeviceName: 'Front desk' },
+    { id: '123456789', lastDeviceName: null },
+  ];
+  const first = fake.render(() => useClosureRegisterNames(registers, englishT)).value;
+  expect(first['123456789']).toBe(closureRegisterNames(registers, englishT)['123456789']);
+  expect(fake.render(() => useClosureRegisterNames(registers, englishT)).value).toBe(first);
+  const second = fake.render(() => useClosureRegisterNames(registers, secondT)).value;
+  expect(second['123456789']).toBe(closureRegisterNames(registers, secondT)['123456789']);
+  expect(second['123456789'].startsWith('second: ')).toBe(true);
+  expect(second).not.toBe(first);
 });
 
 const query = { search: '', filters: {} };

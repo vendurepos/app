@@ -1,6 +1,7 @@
 import { vendureRegisterReadToIso, type VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { formatMoney, minorUnitDigits } from '@tallyui/core';
 import { clampClosureScope, exportCsv, formatClosureDate, selectClosureRows, varianceText, type Closure } from '@tallyui/pos';
+import { useMemo } from 'react';
 import type { AppT } from './app-strings';
 import { fetchRegisters, registerLabel, type ListedRegister } from './register-choice';
 import { sessionContext, type Session } from './session';
@@ -55,6 +56,12 @@ export function mergeClosures(local: readonly Closure[], remote: readonly Closur
 
 export const closureRegisterNames = (registers: readonly Pick<ListedRegister, 'id' | 'lastDeviceName'>[], t: AppT): Record<string, string> =>
   Object.fromEntries(registers.map(register => [register.id, registerLabel(register, t)]));
+
+/** The registers' names in the till's language: re-worded when `t` changes (a language switch), with no refetch (#852, #992). */
+export function useClosureRegisterNames(registers: readonly Pick<ListedRegister, 'id' | 'lastDeviceName'>[], t: AppT): Record<string, string> {
+  return useMemo(() => closureRegisterNames(registers, t), [registers, t]);
+}
+
 /** Every listed register's closures (one page of 100 each: the 92-day window at one a day) and its live session's float. */
 export async function fetchChannelClosures(session: Session, storeKey: string, units: VendureMoneyUnits | null): Promise<{
   closures: Closure[]; registers: ListedRegister[]; floats: Record<string, number>; printable: string[];

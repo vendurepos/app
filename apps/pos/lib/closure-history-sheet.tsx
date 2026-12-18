@@ -1,10 +1,10 @@
 import type { VendureMoneyUnits } from '@tallyui/connector-vendure';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { Button, DateRangeMenu, Dialog, DialogContent, DialogTitle, Tabs, TabsList, TabsTrigger, Text } from '@tallyui/components';
 import { formatClosureDate, presetRange, watchFresh, type Actor, type Closure, type ClosureCollection, type DatePreset, type DayRange, type RegisterSession, type useRegisterSession } from '@tallyui/pos';
 import {
-  closureRegisterNames,
+  useClosureRegisterNames,
   closureCashiers, closureCsvFileName, closureHistoryCsv, closureHistoryRows, closureSummary, fetchChannelClosures, mergeClosures, openSessionRows, zCopyLines, type ClosureFilters, type ClosureHistoryRow,
 } from './closure-history';
 import { printLines } from './print-lines';
@@ -54,7 +54,7 @@ export function ClosureList({ closures, session, units, registerId, storeKey, st
   const [filter, setFilter] = useState('all');
   const [found, setFound] = useState<Closure[]>([]);
   const [remote, setRemote] = useState(NO_REMOTE);
-  const names = useMemo(() => closureRegisterNames(remote.registers, t), [remote.registers, t]);
+  const names = useClosureRegisterNames(remote.registers, t);
   const [remoteError, setRemoteError] = useState(false);
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
