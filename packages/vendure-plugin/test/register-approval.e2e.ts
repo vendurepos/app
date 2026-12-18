@@ -1174,11 +1174,20 @@ describe('register approval (contract 3)', () => {
               if (Date.now() >= deadline) throw new Error('#1123: the issue step never waited on the parked lock');
               await new Promise(resolve => setTimeout(resolve, 20));
             }
-            await runner.query(`INSERT INTO "tally_register_approval"
+            // At SERIALIZABLE the competitor reads then writes in its own serializable transaction, as a racing approval does, so the issue step fails with 40001 and the retry is what answers (#1155).
+            const insert = () => runner.query(`INSERT INTO "tally_register_approval"
               ("id", "channelId", "kind", "draftId", "parkedBy", "parkedAt", "requestedBy", "targetIdentifier",
                "approvedBy", "takenBy", "approvedByName", "usedAt", "sessionId")
               VALUES ($1, '1', $2, $3, $4, $5, 'r1123', 'r1123', $6, $7, 'Rae Racer', $8, $9)`,
             [competitorId, competitor.kind, draftId, parkedBy, parkedAt, own.userId, competitor.takenBy, usedAt, competitor.sessionId ?? null]);
+            if (at === third.url) {
+              await runner.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+              await runner.query('SELECT count(*)::int AS n FROM "tally_register_approval" WHERE "draftId" = $1 AND "approvedBy" IS NOT NULL', [draftId]);
+              await insert();
+              await runner.query('COMMIT');
+            } else {
+              await insert();
+            }
           } finally {
             await runner.query('SELECT pg_advisory_unlock($1, hashtext($2))', key);
           }
