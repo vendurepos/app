@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { APP_EN } from '../lib/app-strings';
 import { UNKNOWN_READER_ID } from '../lib/server-terminal-client';
 import { SESSION_KEY, sessionContext } from '../lib/session';
+import { CART_LINES } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment } from './checkout';
 import { recordPrints } from './print-recorder';
 import { chooseTillOrders, openRegister } from './register';
@@ -318,7 +319,7 @@ describe('live Stripe Terminal at the till', () => {
     await expect(page.getByTestId('receipt')).toHaveCount(0);
     const cart = page.getByTestId('cart');
     await expect(cart).toBeVisible();
-    await expect(cart.getByTestId(/^cart-line-/)).toHaveCount(0);
+    await expect(cart.locator(CART_LINES)).toHaveCount(0);
     await openPrinting(page);
     await toggleAutoShow(page, true);
   });

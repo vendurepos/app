@@ -14,7 +14,7 @@ import { loadAppFonts } from '../lib/app-fonts';
 import { APP_CATALOGUES } from '../lib/app-strings';
 import { useStoredFont } from '../lib/font-setting';
 import { useStoredIcons } from '../lib/icon-setting';
-import { useStoredLanguage } from '../lib/language-setting';
+import { dateLocale, useStoredLanguage } from '../lib/language-setting';
 import { printInLightScheme } from '../lib/print-light';
 import { useStoredScale } from '../lib/scale-setting';
 import { SessionProvider } from '../lib/session-context';
@@ -47,7 +47,8 @@ export default function RootLayout() {
     <ScaleProvider scale={scale} scope={Platform.OS === 'web' ? undefined : ScopedVariables}>
       <FontProvider font={font} loadFonts={loadAppFonts}>
         <IconSetProvider set={ICON_SETS[resolveIconSet(icons)]}>
-          <I18nProvider locale={language} resources={APP_CATALOGUES}>
+          {/* TallyUI formats dates in the provider's locale, so it shares the app's till date locale (#897). Translations resolve through the base language. */}
+          <I18nProvider locale={dateLocale(language)} resources={APP_CATALOGUES}>
             <SessionProvider>
               <ScanHubProvider profiles={scannerProfiles} settings={scannerSettings} onError={reportScannerError}>
                 <StatusBar style={statusBarStyle(theme)} />
