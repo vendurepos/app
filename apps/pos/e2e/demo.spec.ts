@@ -7,7 +7,7 @@ import { DEMO_FACETS, demoBrand } from '../lib/demo/facets';
 import { DEMO_PUBLIC_NOTE, DEMO_STAFF_NOTE } from '../lib/demo/order-notes';
 import { DEMO_CUSTOMER_NOTE, DEMO_FRONT_COUNTER, DEMO_INFO_NO_METHODS_KEY, DEMO_STORAGE_KEY, DemoStore } from '../lib/demo/store';
 import { APP_EN } from '../lib/app-strings';
-import { lineAction } from './cart-line';
+import { lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
@@ -3207,7 +3207,7 @@ test('the demo signs in with one click, sells, runs a register day, keeps it ove
   await expect(line).toBeVisible();
   const inCart = page.getByTestId(`in-cart-${MUG_PRODUCT_ID}`);
   await expectInCart(inCart, 1);
-  await line.getByTestId('quantity-popover-trigger').click();
+  await openQuantityPopover(page, line);
   await page.getByTestId('quantity-popover-keypad-key-2').click();
   await page.getByTestId('quantity-popover-done').click();
   await expectInCart(inCart, 2);
@@ -5951,7 +5951,7 @@ test('a demo cashier takes 10 % off a line on its price keypad, and lines keep t
   await page.getByTestId('price-popover-apply').click();
   await expect(line).toContainText('€7.20');
   await expect(page.getByTestId('cart').getByTestId('cart-total')).toHaveText('€8.57');
-  await line.getByTestId('quantity-popover-trigger').click();
+  await openQuantityPopover(page, line);
   await expect(page.getByTestId('quantity-popover-action-discount')).toBeVisible();
   await expect(page.getByTestId('quantity-popover-action-remove')).toBeVisible();
   await expect(page.getByTestId('quantity-popover-action-price')).toHaveCount(0);
@@ -5969,7 +5969,7 @@ test('The quantity keypad steps the line up and down, writes on close, discards 
   await expect(line).toBeVisible();
   const inCart = page.getByTestId(`in-cart-${MUG_PRODUCT_ID}`);
   const popover = page.getByTestId('quantity-popover');
-  await line.getByTestId('quantity-popover-trigger').click();
+  await openQuantityPopover(page, line);
   await page.getByTestId('quantity-popover-step-up').click();
   await page.getByTestId('quantity-popover-step-up').click();
   await expectInCart(inCart, 3);
@@ -5977,19 +5977,17 @@ test('The quantity keypad steps the line up and down, writes on close, discards 
   await page.getByTestId('quantity-popover-step-down').click();
   await expectInCart(inCart, 2);
   await page.getByTestId('quantity-popover-done').click();
-  // A closing line popover stays mounted through its fade-out: let it go before the next one opens.
-  await expect(popover).toHaveCount(0);
-  await line.getByTestId('quantity-popover-trigger').click();
+  await openQuantityPopover(page, line);
   await page.getByTestId('quantity-popover-keypad-key-5').click();
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
   await expectInCart(inCart, 2);
-  await line.getByTestId('quantity-popover-trigger').click();
+  await openQuantityPopover(page, line);
   await page.getByTestId('quantity-popover-keypad-key-4').click();
   await page.getByTestId('quantity-popover-overlay').click();
   await expect(popover).toHaveCount(0);
   await expectInCart(inCart, 4);
-  await line.getByTestId('quantity-popover-trigger').click();
+  await openQuantityPopover(page, line);
   for (let step = 0; step < 3; step += 1) await page.getByTestId('quantity-popover-step-down').click();
   await expect(page.getByTestId('quantity-popover-step-down')).toHaveCount(0);
   await expect(page.getByTestId('quantity-popover-remove')).toBeVisible();

@@ -34,8 +34,10 @@ export async function openAllProducts(page: Page) {
   await waitForProductGridSettled(page);
 }
 
+/** The app's `vendurepos.till_screen.syncing_catalogue` text, in one place for every check of it (#1137). */
+export const CATALOGUE_SYNCING_TEXT = 'Syncing catalogue…';
 /** The catalogue status row while it syncs. sign-in.spec.ts sees it match (#1137), so a renamed testid or reworded string fails there, not silently here. */
-export const catalogueSyncing = (page: Page) => page.getByTestId('catalogue-status-row').getByText('Syncing catalogue…', { exact: true });
+export const catalogueSyncing = (page: Page) => page.getByTestId('catalogue-status-row').getByText(CATALOGUE_SYNCING_TEXT, { exact: true });
 
 // The catalogue fills page by page while it syncs, and a press while a page lands splits or hits a detached tile (Z9, #776).
 // Call it once the catalogue is mounted (shown or hidden): with no status row in the DOM it passes at once.
