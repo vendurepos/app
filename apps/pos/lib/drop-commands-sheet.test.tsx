@@ -175,15 +175,17 @@ it('names a row too large to drop and offers no confirm when nothing fits', asyn
 it("says once why a register's later updates stay behind its oversized one", async () => {
   const movement = { ...rows[0], payload: { ...rows[0].payload, note: 'x'.repeat(1000) } };
   const closure = rows[1];
+  const closure2 = { ...closure, commandId: 'closure2', seq: closure.seq + 1 };
   const other = { ...rows[0], commandId: 'other', registerId: 'r2' };
   const maxBytes = dropBytes([closure, other]);
   vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxBytes } });
   vi.mocked(dropRefusedCommands).mockResolvedValueOnce({ ok: false, code: 'forbidden' });
-  await render([movement, closure, other]);
+  await render([movement, closure, closure2, other]);
   expect(element('drop-oversized-movement')).not.toBeNull();
   expect(container.querySelectorAll('[data-testid="drop-held-r1"]')).toHaveLength(1);
   expect(element('drop-held-r1')?.textContent).toContain('An earlier update on');
   expect(element('drop-row-closure')).toBeNull();
+  expect(element('drop-row-closure2')).toBeNull();
   expect(element('drop-oversized-closure')).toBeNull();
   expect(element('drop-row-other')).not.toBeNull();
   expect(element('drop-more')).toBeNull();
