@@ -1338,6 +1338,114 @@ describe('register approval (contract 3)', () => {
         recorded.mockRestore();
       }
     });
+
+    const dropItem = (overrides: Record<string, unknown> = {}) => ({ commandId: uuid(), registerId: 'reg-1151', type: 'register.movement.record',
+      seq: 3, createdAt: AT, code: 'register_session_unknown', payload: { amountMinor: 1250, type: 'paid_out', reason: 'stamps' }, ...overrides });
+
+    async function raceDrop(at: string, list: ReturnType<typeof dropItem>[], competitor: { droppedBy: string }) {
+      const payload = { droppedCommands: list, droppedBy: 'cashier-1151', username: own.email, password: 'secret-password' };
+      const droppedKey = sha256(JSON.stringify(list.map(c => c.commandId).sort()));
+      const key = [REGISTER_LOCK_NAMESPACE, `approval-dropped:1:${droppedKey}`];
+      let arrive!: () => void;
+      let release!: () => void;
+      const reached = new Promise<void>(resolve => { arrive = resolve; });
+      const go = new Promise<void>(resolve => { release = resolve; });
+      let timer: ReturnType<typeof setTimeout>;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('#1151 barrier: the request never reached the credential check')), 10_000);
+      });
+      const real = NativeAuthenticationStrategy.prototype.authenticate;
+      const spy = vi.spyOn(NativeAuthenticationStrategy.prototype, 'authenticate').mockImplementationOnce(async function (this: NativeAuthenticationStrategy, ...args: Parameters<typeof real>) {
+        arrive();
+        await Promise.race([go, timeout]);
+        return real.apply(this, args);
+      });
+      try {
+        const request = approveAt(at, payload, auth);
+        await Promise.race([reached, timeout]);
+        const runner = connection.rawConnection.createQueryRunner();
+        await runner.connect();
+        try {
+          await runner.query('SELECT pg_advisory_lock($1, hashtext($2))', key);
+          try {
+            release();
+            const deadline = Date.now() + 10_000;
+            const waiting = `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+            while ((await runner.query(waiting))[0].n < 1) {
+              if (Date.now() >= deadline) throw new Error('#1151: the issue step never waited on the dropped lock');
+              await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            await runner.query(`INSERT INTO "tally_register_approval"
+              ("id", "channelId", "kind", "droppedKey", "droppedCommands", "takenBy", "requestedBy", "targetIdentifier",
+               "approvedBy", "approvedByName", "usedAt")
+              VALUES ($1, '1', 'dropped_commands', $2, $3, $4, 'r1151', 'r1151', $5, 'Rae Racer', $6)`,
+            [competitorId, droppedKey, JSON.stringify(list), competitor.droppedBy, own.userId, usedAt]);
+          } finally {
+            await runner.query('SELECT pg_advisory_unlock($1, hashtext($2))', key);
+          }
+          return { ...await request, droppedKey };
+        } finally {
+          await runner.release();
+        }
+      } finally {
+        clearTimeout(timer!);
+        release();
+        spy.mockRestore();
+      }
+    }
+
+    it('D1. the same cashier gets the racing drop at REPEATABLE READ and the pending row is gone', async () => {
+      const list = [dropItem(), dropItem()];
+      const { status, body, droppedKey } = await raceDrop(second.url, list, { droppedBy: 'cashier-1151' });
+      expect(status).toBe(200);
+      expect(body).toEqual({ drop: { id: competitorId, commandIds: list.map(c => c.commandId), droppedBy: 'cashier-1151',
+        approvedBy: own.userId, approvedByName: 'Rae Racer', droppedAt: usedAt } });
+      expect(await approvals().countBy({ droppedKey })).toBe(1);
+    });
+
+    it('D2. another cashier gets the recorded drop at REPEATABLE READ', async () => {
+      const list = [dropItem(), dropItem()];
+      const { status, body, droppedKey } = await raceDrop(second.url, list, { droppedBy: 'another-cashier' });
+      expect(status).toBe(200);
+      expect(body.drop.droppedBy).toBe('another-cashier');
+      expect(await approvals().countBy({ droppedKey })).toBe(1);
+    });
+
+    type DroppedRecorded = { droppedRecorded: RegisterApprovalService['droppedRecorded'] };
+    it('D3. a missing drop on the fresh read leaves the request pending and returns 500', async () => {
+      const list = [dropItem(), dropItem()];
+      const service = second.app.get(RegisterApprovalService);
+      const real = service['droppedRecorded'].bind(service);
+      const spy = vi.spyOn<DroppedRecorded, 'droppedRecorded'>(service as never, 'droppedRecorded');
+      spy.mockImplementation(async (...args) => {
+        if (spy.mock.calls.length === 3) await approvals().delete(competitorId);
+        return real(...args);
+      });
+      try {
+        const { status, droppedKey } = await raceDrop(second.url, list, { droppedBy: 'cashier-1151' });
+        expect(status).toBe(500);
+        expect(spy).toHaveBeenCalledTimes(3);
+        expect(await approvals().findOneByOrFail({ droppedKey, requestedBy: await whoAmI(auth) })).toMatchObject({ approvedBy: null });
+        expect(await approvals().countBy({ droppedKey, approvedBy: Not(IsNull()) })).toBe(0);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('D4. READ COMMITTED sees the racing drop at issue without a fresh read', async () => {
+      const list = [dropItem(), dropItem()];
+      const spy = vi.spyOn<DroppedRecorded, 'droppedRecorded'>(server.app.get(RegisterApprovalService) as never, 'droppedRecorded');
+      try {
+        const { status, body, droppedKey } = await raceDrop(base, list, { droppedBy: 'cashier-1151' });
+        expect(status).toBe(200);
+        expect(body).toEqual({ drop: { id: competitorId, commandIds: list.map(c => c.commandId), droppedBy: 'cashier-1151',
+          approvedBy: own.userId, approvedByName: 'Rae Racer', droppedAt: usedAt } });
+        expect(await approvals().countBy({ droppedKey })).toBe(1);
+        expect(spy).toHaveBeenCalledTimes(2);
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
   describe('dropped till updates (#1102)', () => {
