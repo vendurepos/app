@@ -425,6 +425,29 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
   });
 
+  it("(c16f) refuses a captured till leg whose received amount is the PaymentIntent's but not the payment's (#1157)", async () => {
+    // amount_received equals pi.amount here, so only the comparison against the payment's amount refuses it.
+    const leg = await tillLeg(1000);
+    Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_capturable: 0, amount_received: 1000 });
+    const command = sale({ ...leg, amountMinor: 900 }, cash(100));
+    expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified', data: { path: 'payments[0]', clientPaymentId: leg.clientPaymentId } } });
+    expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    expect(await connection.rawConnection.getRepository(Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } })).toBe(0);
+    expect(await connection.rawConnection.getRepository(Payment).countBy({ transactionId: leg.reference, state: 'Settled' })).toBe(0);
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("(c16g) refuses a held till leg whose capturable amount is the PaymentIntent's but not the payment's (#1157)", async () => {
+    // amount_capturable equals pi.amount here, so only the comparison against the payment's amount refuses it.
+    const leg = await tillLeg(1000);
+    const command = sale({ ...leg, amountMinor: 900 }, cash(100));
+    expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified', data: { path: 'payments[0]', clientPaymentId: leg.clientPaymentId } } });
+    expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    expect(await connection.rawConnection.getRepository(Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } })).toBe(0);
+    expect(await connection.rawConnection.getRepository(Payment).countBy({ transactionId: leg.reference, state: 'Settled' })).toBe(0);
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+
   it("(c16c) answers another payment's captured PaymentIntent as unknown, never authorized (#1143)", async () => {
     const leg = await tillLeg(1000);
     Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_capturable: 0, amount_received: 1000,
