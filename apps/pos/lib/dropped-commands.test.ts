@@ -1,7 +1,7 @@
 import { openSession, reconcileRegisterCommands, type RegisterCommand } from '@tallyui/pos';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { dropLimits, dropOffered, droppableCommands, droppedAmountMinor, dropRefusedCommands, requestDroppedCommands } from './dropped-commands';
+import { dropBytes, dropLimits, dropOffered, droppableCommands, droppedAmountMinor, dropRefusedCommands, fitDropSelection, requestDroppedCommands } from './dropped-commands';
 import * as ordersDb from './orders-db';
 import { sessionContext, type Session } from './session';
 
@@ -27,6 +27,42 @@ const commands = [
   { commandId: 'c1', registerId: 'a', type, seq: 7, createdAt, code: null, payload },
   { commandId: 'c2', registerId: 'b', type, seq: 2, createdAt, code: 'invalid_payload', payload },
 ] as const;
+
+it('dropBytes equals the UTF-8 length of the JSON, counting a multi-byte character as its bytes', () => {
+  const command = { ...commands[0], payload: { currency: '€' } };
+  const json = JSON.stringify([command]);
+  expect(dropBytes([command])).toBe(Buffer.byteLength(json, 'utf8'));
+  expect(dropBytes([command])).toBeGreaterThan(json.length);
+});
+
+describe('fitDropSelection', () => {
+  const [a, b] = commands;
+  const c = { ...a, commandId: 'c3' };
+
+  it('fitDropSelection takes the longest prefix that fits maxBytes, to the byte', () => {
+    const maxBytes = dropBytes([a, b]);
+    expect(fitDropSelection([a, b, c], { ...limits, maxBytes })).toEqual({ selected: [a, b], oversized: [] });
+    expect(fitDropSelection([a, b, c], { ...limits, maxBytes: maxBytes - 1 })).toEqual({ selected: [a], oversized: [] });
+  });
+
+  it('fitDropSelection stops at maxCommands even when more would fit', () => {
+    expect(fitDropSelection([a, b, c], { ...limits, maxCommands: 2 })).toEqual({ selected: [a, b], oversized: [] });
+  });
+
+  it('fitDropSelection lists a row too large on its own and still selects the rows after it', () => {
+    const big = { ...b, payload: { orderIds: Array.from({ length: 100 }, (_, i) => `order-${i}`) } };
+    const maxBytes = dropBytes([a, c]) + 1;
+    expect(fitDropSelection([a, big, c], { ...limits, maxBytes })).toEqual({ selected: [a, c], oversized: [big] });
+  });
+
+  it('fitDropSelection counts multi-byte characters as bytes', () => {
+    const r = { ...a, payload: { currency: '€€€' } };
+    const maxBytes = dropBytes([r]);
+    expect(maxBytes - 1).toBeGreaterThanOrEqual(JSON.stringify([r]).length);
+    expect(fitDropSelection([r], { ...limits, maxBytes })).toEqual({ selected: [r], oversized: [] });
+    expect(fitDropSelection([r], { ...limits, maxBytes: maxBytes - 1 })).toEqual({ selected: [], oversized: [r] });
+  });
+});
 
 it('droppableCommands returns only unsettled refusals in register and sequence order with detached payloads', () => {
   const found = droppableCommands([
@@ -136,6 +172,13 @@ describe('dropRefusedCommands', () => {
     const selected = [...input.selected, commands[0]];
     expect(await dropRefusedCommands({ ...input, selected, limits: { ...limits, maxCommands: 1 }, request })).toEqual({ ok: false, code: 'too_many' });
     expect(request).not.toHaveBeenCalled();
+  });
+  it('refuses a list over maxBytes before requesting approval', async () => {
+    const request = vi.fn();
+    expect(await dropRefusedCommands({ ...input, limits: { ...limits, maxBytes: dropBytes(input.selected) - 1 }, request }))
+      .toEqual({ ok: false, code: 'drop_too_large' });
+    expect(request).not.toHaveBeenCalled();
+    expect(await read()).toMatchObject({ syncStatus: 'rejected', error });
   });
   it('propagates a thrown request and leaves the refusal in place', async () => {
     const request = vi.fn().mockRejectedValue(new Error('request failed'));

@@ -1046,6 +1046,7 @@ export const APP_EN = {
   'vendurepos.register_drop.plugin_old': 'The store’s VendurePOS plugin needs updating before a manager can drop refused till updates.',
   'vendurepos.register_drop.forbidden': "This user can't approve dropping till updates.",
   'vendurepos.register_drop.too_large': 'These till updates are too large to send together. Nothing was dropped.',
+  'vendurepos.register_drop.oversized': "{register} · {kind} is too large for the online store to record, so it can't be dropped from this till.",
   'vendurepos.register_drop.mismatch': "The online store's answer didn't match these till updates. Nothing was dropped.",
   'vendurepos.register_drop.failed': "Couldn't drop these till updates. Nothing changed.",
   'vendurepos.register_conflict.open_elsewhere': 'This register is open on another till.',
