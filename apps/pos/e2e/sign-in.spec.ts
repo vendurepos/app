@@ -412,6 +412,42 @@ test('a 403 on a product pull asks to sign in again with the sign-in words, and 
   expect(cspConsole).toEqual([]);
 });
 
+test('a 401 on a product pull while a parked sale is resumed asks to sign in again over the resumed sale, and keeps it (#833)', async ({ page }) => {
+  await signIn(page);
+  await openRegister(page);
+  const line = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(line).toBeVisible();
+  const parked = page.getByTestId('parked-open');
+  await parked.click();
+  await page.getByTestId('parked-sales-park').click();
+  await expect(line).toHaveCount(0);
+  await page.getByTestId('parked-sales-dismiss').click();
+  await expect(parked).toHaveText('Parked (1)');
+
+  await page.route('**/admin-api', (route) => {
+    const body = route.request().postData() ?? '';
+    if (route.request().method() !== 'POST' || !(body.includes('products(') || body.includes('productVariants('))) return route.continue();
+    return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Unauthorized' }) });
+  });
+  // Sync immediately to aim the 401 at the resume's draft move. Playwright cannot
+  // force the exact interleave, so this test pins the outcome either way (#833).
+  await parked.click();
+  await page.locator('[data-testid^="parked-resume-"]').click();
+  await page.getByTestId('sync-now').click();
+  await expect(page.getByTestId('sign-in-again')).toBeVisible({ timeout: 30_000 });
+  await expect(line).toBeVisible();
+  await expect(parked).toHaveText('Park');
+
+  await page.unroute('**/admin-api');
+  await page.getByTestId('sign-in-again-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-again-submit').click();
+  await expect(page.getByTestId('sign-in-again')).toHaveCount(0, { timeout: 30_000 });
+  await expect(line).toBeVisible();
+  await expect(parked).toHaveText('Park');
+  expect(cspConsole).toEqual([]);
+});
+
 test('a rejected sale needs attention, is retried from the Orders panel and applies; a refused batch is sent again', async ({ page }) => {
   // The store rejects every order it is sent: each stays rejected until the cashier retries it.
   const sent: { id: string; type: string; payload: { clientOrderId: string } }[] = [];
