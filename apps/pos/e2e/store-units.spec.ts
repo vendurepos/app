@@ -477,7 +477,6 @@ test('u7 reload mid-session: till A opens on ¥1,000, sells the mug to a custome
   customer = { id, email };
 
   const { page, commands, results } = till;
-  await page.evaluate(() => localStorage.setItem('vendurepos.register.varianceLimitMinor', '1'));
   await page.goto('/');
   await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
   const beforeOpen = commands.length;
@@ -549,7 +548,9 @@ test('u8 customer orders: the customer sheet lists both sales at ¥952 from the 
   await expect(panel).not.toContainText(/95,?200/);
 });
 
-test('u9 manager approval: with a ¥1 till limit, till A counts ¥2,900 against ¥2,904; superadmin approves at the store, counted goes raw to register-approvals and the store keeps the variance raw −400', async () => {
+test('u9 manager approval: with the store\'s 100 raw threshold (¥1 at the till), till A counts ¥2,900 against ¥2,904; superadmin approves at the store, counted goes raw to register-approvals and the store keeps the variance raw −400', async () => {
+  // TallyUI's use-register-session gives the store's threshold precedence over the till's own limit.
+  // The app must convert 100 raw to ¥1 or a ¥4 variance would not trigger an approval request.
   expect(process.env.VENDURE_REGISTER_APPROVAL_MINOR, 'run with VENDURE_REGISTER_APPROVAL_MINOR=100 (see the file header)').toBe('100');
   test.setTimeout(3 * 60_000);
   const { page, commands, results } = till;
