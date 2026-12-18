@@ -394,6 +394,84 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect(fake.cancelPaymentIntent).not.toHaveBeenCalled();
   });
 
+  it('(c16a) answers a captured till leg as authorized with the received amount, and records it without a second capture (#1143)', async () => {
+    const leg = await tillLeg(1000);
+    Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_capturable: 0, amount_received: 1000,
+      latest_charge: { payment_method_details: { card_present: { brand: 'visa', last4: '4242' } } } });
+    const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+    const findBody = { clientPaymentId: leg.clientPaymentId };
+    const answer = { status: 200, body: { paymentIntentId: leg.reference, state: 'authorized', amountMinor: 1000, currency: 'EUR', brand: 'visa', last4: '4242' } };
+    expect(await route('status', body)).toEqual(answer);
+    expect(await route('find', findBody)).toEqual(answer);
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    expect(await orderOf(result)).toMatchObject({ state: 'Delivered', payments: [{ state: 'Settled', transactionId: leg.reference }] });
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it.each([900, 1100])('(c16b) answers a captured till leg with %i received as authorized, and refuses it at order record (#1143)', async received => {
+    const leg = await tillLeg(1000);
+    Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_capturable: 0, amount_received: received });
+    const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+    const findBody = { clientPaymentId: leg.clientPaymentId };
+    const answer = { status: 200, body: { state: 'authorized', amountMinor: received } };
+    expect(await route('status', body)).toMatchObject(answer);
+    expect(await route('find', findBody)).toMatchObject(answer);
+    const command = sale(leg);
+    expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'payment_unverified', data: { path: 'payments[0]', clientPaymentId: leg.clientPaymentId } } });
+    expect(await stored(command.id)).toMatchObject({ status: 'rejected' });
+    expect(await connection.rawConnection.getRepository(Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } })).toBe(0);
+    expect(await connection.rawConnection.getRepository(Payment).countBy({ transactionId: leg.reference, state: 'Settled' })).toBe(0);
+    expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it("(c16c) answers another payment's captured PaymentIntent as unknown, never authorized (#1143)", async () => {
+    const leg = await tillLeg(1000);
+    Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_capturable: 0, amount_received: 1000,
+      metadata: { tally_client_payment_id: 'another' } });
+    const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+    const findBody = { clientPaymentId: leg.clientPaymentId };
+    const status = await route('status', body);
+    const find = await route('find', findBody);
+    expect(status).toMatchObject({ status: 404, body: { code: 'unknown_payment' } });
+    expect(find).toMatchObject({ status: 409, body: { code: 'store_configuration' } });
+    expect(status.body).not.toHaveProperty('state');
+    expect(find.body).not.toHaveProperty('state');
+  });
+
+  it('(c16d) answers a partially refunded captured till leg as authorized for the full received amount (#1143)', async () => {
+    const leg = await tillLeg(1000);
+    Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_capturable: 0, amount_received: 1000 });
+    fake.listRefunds.mockResolvedValue({ object: 'list', data: [stripeRefund(leg.reference, 300, 'succeeded')], has_more: false });
+    try {
+      const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+      const findBody = { clientPaymentId: leg.clientPaymentId };
+      const answer = { status: 200, body: { state: 'authorized', amountMinor: 1000 } };
+      expect(await route('status', body)).toMatchObject(answer);
+      expect(await route('find', findBody)).toMatchObject(answer);
+      expect(fake.listRefunds).not.toHaveBeenCalled();
+      const result = await post(sale(leg));
+      expect(result.status).toBe('applied');
+      // order.create reads neither refunds nor disputes; unchanged by #1143.
+      expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Settled', amount: 1000 }] });
+    } finally { fake.listRefunds.mockReset(); }
+  });
+
+  it('(c16e) answers a disputed captured till leg as authorized (#1143)', async () => {
+    const leg = await tillLeg(1000);
+    Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_capturable: 0, amount_received: 1000,
+      latest_charge: { disputed: true, payment_method_details: { card_present: { brand: 'visa', last4: '4242' } } } });
+    const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
+    const findBody = { clientPaymentId: leg.clientPaymentId };
+    expect(await route('status', body)).toEqual({ status: 200, body: { paymentIntentId: leg.reference, state: 'authorized', amountMinor: 1000, currency: 'EUR', brand: 'visa', last4: '4242' } });
+    expect(await route('find', findBody)).toMatchObject({ status: 200, body: { state: 'authorized', amountMinor: 1000 } });
+    expect(fake.listRefunds).not.toHaveBeenCalled();
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    // order.create reads neither refunds nor disputes; unchanged by #1143.
+    expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Settled', amount: 1000 }] });
+  });
+
   it('(c17) refuses a till cancel of a payment left authorized by an uncertain capture', async () => {
     const leg = await tillLeg(1000);
     const body = { methodId: code, readerId: reader.id, clientPaymentId: leg.clientPaymentId, paymentIntentId: leg.reference };
