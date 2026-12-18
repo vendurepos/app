@@ -27,6 +27,8 @@ export type ApprovalBody = ({ sessionId: string; username: string; password: str
   | { droppedCommands: DroppedCommand[]; droppedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never };
 export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
+// Unique partial index from migration 1792500000000.
+const PARKED_INDEX = 'IDX_tally_register_approval_parked';
 const TENDERS = ['cash', 'external'];
 const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'username', 'password'];
 const ONE_OF = 'Expected exactly one of variance, closureId, counted, parkedSale or parkedDiscard';
@@ -202,7 +204,7 @@ export class RegisterApprovalService {
       });
     }
     if (sale) {
-      return this.connection.withTransaction(ctx, async tx => {
+      try { return await this.connection.withTransaction(ctx, async tx => {
         const repo = this.connection.getRepository(tx, TallyRegisterApproval);
         await this.lock(repo, [parkedLock!]);
         const recorded = await this.recorded(repo, channelId, sale, body.takenBy);
@@ -211,7 +213,20 @@ export class RegisterApprovalService {
         await repo.update(admitted, { approvedBy, approvedByName, usedAt });
         if (body.parkedDiscard) return discardAnswer(await repo.findOneByOrFail({ id: admitted }));
         return takeoverAnswer({ ...sale, takenBy: body.takenBy!, approvedBy, approvedByName, usedAt });
-      });
+      }); } catch (error) {
+        const driverError = (error as { driverError?: { code?: unknown; constraint?: unknown } })?.driverError;
+        if (driverError?.code !== '23505' || driverError.constraint !== PARKED_INDEX) throw error;
+        // At REPEATABLE READ the issue step's snapshot predates its lock, so the index
+        // catches a racing record that recorded() cannot see until a fresh transaction (#1123).
+        const recorded = await this.connection.withTransaction(ctx, async tx => {
+          const repo = this.connection.getRepository(tx, TallyRegisterApproval);
+          const answer = await this.recorded(repo, channelId, sale, body.takenBy);
+          if (answer) await repo.delete(admitted);
+          return answer;
+        });
+        if (!recorded) throw error;
+        return recorded;
+      }
     }
     // 4. Issue: only the proof's hash is stored.
     const proof = randomBytes(32).toString('base64url');

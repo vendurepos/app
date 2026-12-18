@@ -3,15 +3,16 @@ import { SUPER_ADMIN_ROLE_CODE } from '@vendure/common/lib/shared-constants';
 import { Logger, NativeAuthenticationStrategy, RequestContextService, Role, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { In, IsNull, Not } from 'typeorm';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RegisterService, TallyCommand, TallyPosPlugin, TallyRegisterApproval, TallyRegisterClosure } from '../src';
 import type { RegisterEnvelope } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
 import type { CommandResult, RegisterCommandType } from '../src/vendored/commands';
 import { TallyRegisterSession, TallyRegisterSessionAlias } from '../src/entities/register.entities';
 import { attemptIdentifier } from '../src/service/attempt-identifier';
-import { MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS_BYTES } from '../src/service/constants';
-import { createPluginTestEnvironment } from './env';
+import { MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS_BYTES, REGISTER_LOCK_NAMESPACE } from '../src/service/constants';
+import { RegisterApprovalService } from '../src/service/register-approval.service';
+import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 const NOW = Date.parse('2026-10-01T00:00:00.000Z');
@@ -31,6 +32,7 @@ describe('register approval (contract 3)', () => {
   let base: string;
   let channelId: string;
   let manager: { email: string; userId: string };
+  let second: Awaited<ReturnType<typeof bootstrapSecondInstance>>;
   beforeAll(async () => {
     await environment.init();
     registers = server.app.get(RegisterService);
@@ -39,7 +41,11 @@ describe('register approval (contract 3)', () => {
     channelId = (await adminClient.query<{ activeChannel: { id: string } }>(parse('query { activeChannel { id } }'))).activeChannel.id;
     manager = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
   });
-  afterAll(() => server.destroy());
+  // Both instances share the default config's authentication strategy objects, so close the second only when the file ends (#1123).
+  afterAll(async () => {
+    await second?.app.close();
+    await server.destroy();
+  });
 
   async function admin(permissions: string[], firstName = 'Till', lastName = 'User', channelIds = [channelId]) {
     const { createRole } = await adminClient.query<{ createRole: { id: string } }>(parse(`mutation Role($input: CreateRoleInput!) {
@@ -1097,6 +1103,144 @@ describe('register approval (contract 3)', () => {
         await expect(insert('variance', null, '1')).resolves.toHaveLength(1);
       } finally {
         await connection.rawConnection.query(`DELETE FROM "tally_register_approval" WHERE "id" LIKE $1`, [`${prefix}%`]);
+      }
+    });
+  });
+
+  describe('parked approvals at REPEATABLE READ (#1123)', () => {
+    let auth: string;
+    let own: Awaited<ReturnType<typeof admin>>;
+    let sale: Subject;
+    let competitorId: string;
+    const usedAt = '2026-12-17T12:34:56.789Z';
+    const discard = ({ draftId, parkedBy, parkedAt }: Subject, sessionId: string, discardedBy: string) =>
+      ({ parkedDiscard: { draftId, parkedBy, parkedAt }, sessionId, discardedBy, username: own.email, password: 'secret-password' });
+
+    beforeAll(async () => {
+      second = await bootstrapSecondInstance(connection.rawConnection.options.database as string,
+        { dbConnectionOptions: { extra: { options: '-c default_transaction_isolation=repeatable\\ read' } } }, [TallyPosPlugin]);
+      expect((await second.app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))[0])
+        .toEqual({ default_transaction_isolation: 'repeatable read' });
+    });
+    beforeEach(async () => {
+      auth = await cashier();
+      own = await admin(['ApproveTallyPosVariance'], 'Mia', 'Manager');
+      sale = subject();
+      competitorId = uuid();
+    });
+
+    async function approveAt(url: string, body: unknown, auth: string) {
+      const response = await fetch(`${url}/tally/v1/register-approvals`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: auth }, body: JSON.stringify(body) });
+      return { status: response.status, body: await response.json() };
+    }
+
+    async function race(at: string, payload: ReturnType<typeof takeover | typeof discard>,
+      competitor: { kind: 'parked_takeover' | 'parked_discard'; takenBy: string; sessionId?: string }) {
+      const { draftId, parkedBy, parkedAt } = 'parkedSale' in payload ? payload.parkedSale : payload.parkedDiscard;
+      const key = [REGISTER_LOCK_NAMESPACE, `approval-takeover:1:${draftId}:${parkedBy}:${parkedAt}`];
+      let arrive!: () => void;
+      let release!: () => void;
+      const reached = new Promise<void>(resolve => { arrive = resolve; });
+      const go = new Promise<void>(resolve => { release = resolve; });
+      let timer: ReturnType<typeof setTimeout>;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('#1123 barrier: the request never reached the credential check')), 10_000);
+      });
+      const real = NativeAuthenticationStrategy.prototype.authenticate;
+      const spy = vi.spyOn(NativeAuthenticationStrategy.prototype, 'authenticate').mockImplementationOnce(async function (this: NativeAuthenticationStrategy, ...args: Parameters<typeof real>) {
+        arrive();
+        await Promise.race([go, timeout]);
+        return real.apply(this, args);
+      });
+      try {
+        const request = approveAt(at, payload, auth);
+        await Promise.race([reached, timeout]);
+        const runner = connection.rawConnection.createQueryRunner();
+        await runner.connect();
+        try {
+          await runner.query('SELECT pg_advisory_lock($1, hashtext($2))', key);
+          try {
+            release();
+            const deadline = Date.now() + 10_000;
+            const waiting = `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+            while ((await runner.query(waiting))[0].n < 1) {
+              if (Date.now() >= deadline) throw new Error('#1123: the issue step never waited on the parked lock');
+              await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            await runner.query(`INSERT INTO "tally_register_approval"
+              ("id", "channelId", "kind", "draftId", "parkedBy", "parkedAt", "requestedBy", "targetIdentifier",
+               "approvedBy", "takenBy", "approvedByName", "usedAt", "sessionId")
+              VALUES ($1, '1', $2, $3, $4, $5, 'r1123', 'r1123', $6, $7, 'Rae Racer', $8, $9)`,
+            [competitorId, competitor.kind, draftId, parkedBy, parkedAt, own.userId, competitor.takenBy, usedAt, competitor.sessionId ?? null]);
+          } finally {
+            await runner.query('SELECT pg_advisory_unlock($1, hashtext($2))', key);
+          }
+          return await request;
+        } finally {
+          await runner.release();
+        }
+      } finally {
+        clearTimeout(timer!);
+        release();
+        spy.mockRestore();
+      }
+    }
+
+    it('R1. the same taker gets the racing take-over and the pending row is gone', async () => {
+      const { status, body } = await race(second.url, takeover(sale, { username: own.email }), { kind: 'parked_takeover', takenBy: sale.takenBy });
+      expect(status).toBe(200);
+      expect(body.takeover).toEqual({ ...sale, approvedBy: own.userId, approvedByName: 'Rae Racer', takenAt: usedAt });
+      expect(await approvals().countBy({ draftId: sale.draftId })).toBe(1);
+      expect(await issued(sale.draftId)).toHaveLength(1);
+    });
+
+    it('R2. another taker gets the recorded conflict', async () => {
+      const takenBy = stamp();
+      const result = await race(second.url, takeover(sale, { username: own.email }), { kind: 'parked_takeover', takenBy });
+      expect(result).toEqual({ status: 409, body: { code: 'takeover_recorded', message: 'This parked sale was already taken over.',
+        data: { takenBy, approvedByName: 'Rae Racer', takenAt: usedAt } } });
+      expect(await approvals().countBy({ draftId: sale.draftId })).toBe(1);
+    });
+
+    it('R3. a discard racing a take-over gets takeover_recorded', async () => {
+      const result = await race(second.url, discard(sale, (await session()).s, stamp()), { kind: 'parked_takeover', takenBy: sale.takenBy });
+      expect(result).toMatchObject({ status: 409, body: { code: 'takeover_recorded' } });
+      expect(await approvals().countBy({ draftId: sale.draftId })).toBe(1);
+    });
+
+    type Recorded = { recorded: RegisterApprovalService['recorded'] };
+    it('R4. a missing record on the fresh read leaves the request pending and returns 500', async () => {
+      const service = second.app.get(RegisterApprovalService);
+      const real = service['recorded'].bind(service);
+      const spy = vi.spyOn<Recorded, 'recorded'>(service as never, 'recorded');
+      spy.mockImplementation(async (...args) => {
+        if (spy.mock.calls.length === 3) await approvals().delete(competitorId);
+        return real(...args);
+      });
+      try {
+        const result = await race(second.url, takeover(sale, { username: own.email }), { kind: 'parked_takeover', takenBy: sale.takenBy });
+        expect(result.status).toBe(500);
+        expect(spy).toHaveBeenCalledTimes(3);
+        expect(await approvals().findOneByOrFail({ draftId: sale.draftId, requestedBy: await whoAmI(auth) })).toMatchObject({ approvedBy: null });
+        expect(await issued(sale.draftId)).toHaveLength(0);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('R5. READ COMMITTED sees the racing take-over at issue without a fresh read', async () => {
+      expect((await connection.rawConnection.query('SHOW default_transaction_isolation'))[0])
+        .toEqual({ default_transaction_isolation: 'read committed' });
+      const spy = vi.spyOn<Recorded, 'recorded'>(server.app.get(RegisterApprovalService) as never, 'recorded');
+      try {
+        const { status, body } = await race(base, takeover(sale, { username: own.email }), { kind: 'parked_takeover', takenBy: sale.takenBy });
+        expect(status).toBe(200);
+        expect(body.takeover).toEqual({ ...sale, approvedBy: own.userId, approvedByName: 'Rae Racer', takenAt: usedAt });
+        expect(await approvals().countBy({ draftId: sale.draftId })).toBe(1);
+        expect(spy).toHaveBeenCalledTimes(2);
+      } finally {
+        spy.mockRestore();
       }
     });
   });
