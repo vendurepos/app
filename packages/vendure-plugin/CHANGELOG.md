@@ -1,12 +1,41 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 (2026-12-18)
 
+**A manager's record of dropped till updates, `terminal/find` for a card leg whose answer was lost, and fixes for stores at REPEATABLE READ or SERIALIZABLE.**
+- Two migrations, 1792600000000 and 1792700000000. Run them in that order, before starting the new version.
+- New `/tally/v1/info` markers: `droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536 }` and `terminalFind: { v: 1 }`.
+- **Changed wire value:** `terminal/status` no longer answers the state `captured`; a captured PaymentIntent answers `authorized` (#1143).
+
+### Upgrading
+
+1. **Release the plugin before the app.** Update the plugin first, then the tills.
+2. **Run the migrations with no card payment in progress at any till.** Add both to your `migrations` list. They run in this order:
+   1. `TallyPosDroppedCommands1792600000000` (#1102) adds `droppedKey` and `droppedCommands` to `tally_register_approval`, and a unique partial index on issued dropped-till-updates records per (channel, sorted command ids).
+   2. `TallyPosTerminalLeg1792700000000` (TallyUI#2466) creates the `tally_terminal_leg` table, unique on (channel, `clientPaymentId`). A card leg collected by the old version has no row: `terminal/find` answers `unknown_payment` for it, its uncaptured hold lapses at Stripe, and the till asks for payment again.
+3. **Rolling back to 0.13.0.** The new columns and table can stay; 0.13.0 ignores them. To remove them, run the `down` of 1792700000000, then 1792600000000, with this version's package, then start 0.13.0.
+   - The 1792700000000 `down` deletes every card leg record, including the closed rows that stop a released leg from being charged later. Run it only with no card payment in progress.
+   - The 1792600000000 `down` deletes every dropped-till-updates record, and with it the only copy of those updates.
+
+### Added
+
+- **`terminal/find`: what became of a card leg (TallyUI#2466).** `POST /tally/v1/terminal/find { clientPaymentId }` answers for a till that lost a collect's answer. `terminal/collect` now records each leg in `tally_terminal_leg` before it calls Stripe, and only ever presents the recorded PaymentIntent to a reader.
+  - A leg with no PaymentIntent proves no card was asked for: `find` closes it and answers `404 unknown_payment`, and a later collect for it answers `payment_cancelled` before calling Stripe. A PaymentIntent created after `find` closed the leg is cancelled and never sent to a reader. No answer depends on the leg's age.
+  - A leg with a PaymentIntent: `find` reads it from Stripe on every call and answers as `terminal/status` does, with Stripe's amount. A missing PaymentIntent, or one whose metadata does not match, answers `409 store_configuration`.
+  - Every leg and lookup is per channel, and the route has `terminal/collect`'s permissions.
+  - `terminal/collect` matches a retried leg on method, amount and currency, so a till that re-keys its order keeps its leg. A reuse refusal (`client_payment_id_reused`) names the recorded PaymentIntent. A retry without `paymentIntentId` retrieves the recorded PaymentIntent instead of creating another, also after Stripe's 24-hour idempotency window (#685).
+  - `/tally/v1/info` advertises `terminalFind: { v: 1 }`. Migration `TallyPosTerminalLeg1792700000000`.
 - **A manager's record of dropped till updates (#1102).** `POST /tally/v1/register-approvals` accepts `{ droppedCommands, droppedBy, username, password }`: a manager with `ApproveTallyPosVariance` (or SuperAdmin) approves dropping up to 50 refused or stuck till updates, and the store keeps each one's full payload in the approval row before the till removes anything. The answer is the record (`drop`), never a proof. The same command ids sent again return the stored record; a list over 64 KiB is refused whole with 413 `drop_too_large`. Failed attempts share the approval rate limits. `/tally/v1/info` advertises `droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536 }`. Migration `TallyPosDroppedCommands1792600000000` adds the columns and a unique partial index on issued records per (channel, sorted command ids).
-- **Fixed: a racing parked-sale approval at REPEATABLE READ (#1123).** On a store whose database connections run at REPEATABLE READ, the later of two racing take-over or discard approvals for one parked sale now gets the recorded answer (200 for the same taker, 409 `takeover_recorded` or `discard_recorded` otherwise), as at READ COMMITTED, instead of a 500. Its pending row is removed. No migration.
-- **Changed: a captured card leg reads as `authorized` (#1143).** `terminal/status` and `terminal/find` answered `captured` for a PaymentIntent Stripe had already captured, a state tills do not know, so the till saw an unknown outcome. They now answer `authorized` with `amountMinor` from its `amount_received` and the card's brand and last 4 digits, as for a held payment. `order.create` still verifies the PaymentIntent under its lock and refuses one whose received amount is not the payment's. A refund or dispute in Stripe does not change the answer. No migration.
-- **Fixed: failure limits for manager approvals and cashier checks hold at any isolation level (#1155).** On a store whose database connections run at REPEATABLE READ or SERIALIZABLE, a burst of concurrent wrong attempts could pass the per-user and per-username limits on `POST /tally/v1/register-approvals` and `POST /tally/v1/cashier-checks`. Each limit check now runs at READ COMMITTED, after its lock. At SERIALIZABLE, an approval step that hits a serialization failure is run again, up to 3 more times, before it answers 500; the password is checked once. The parked-sale race from #1123 now gets the recorded answer at SERIALIZABLE too. No migration.
-- **Fixed: a racing drop of till updates at REPEATABLE READ (#1151).** On a store whose database connections run at REPEATABLE READ, the later of two racing manager approvals to drop the same till updates now gets the recorded drop, as at READ COMMITTED, instead of a 500. Its pending row is removed. No migration.
+
+### Changed
+
+- **A captured card leg reads as `authorized` (#1143).** `terminal/status` answered `captured` for a PaymentIntent Stripe had already captured, a state tills do not know, so the till saw an unknown outcome. It now answers, as the new `terminal/find` does, `authorized` with `amountMinor` from its `amount_received` and the card's brand and last 4 digits, as for a held payment. `order.create` still verifies the PaymentIntent under its lock and refuses one whose received amount is not the payment's. A refund or dispute in Stripe does not change the answer. No migration.
+
+### Fixed
+
+- **A racing parked-sale approval at REPEATABLE READ (#1123).** On a store whose database connections run at REPEATABLE READ, the later of two racing take-over or discard approvals for one parked sale now gets the recorded answer (200 for the same taker, 409 `takeover_recorded` or `discard_recorded` otherwise), as at READ COMMITTED, instead of a 500. Its pending row is removed. No migration.
+- **Failure limits for manager approvals and cashier checks hold at any isolation level (#1155).** On a store whose database connections run at REPEATABLE READ or SERIALIZABLE, a burst of concurrent wrong attempts could pass the per-user and per-username limits on `POST /tally/v1/register-approvals` and `POST /tally/v1/cashier-checks`. Each limit check now runs at READ COMMITTED, after its lock. At SERIALIZABLE, an approval step that hits a serialization failure is run again, up to 3 more times, before it answers 500; the password is checked once. The parked-sale race from #1123 now gets the recorded answer at SERIALIZABLE too. No migration.
+- **A racing drop of till updates at REPEATABLE READ (#1151).** On a store whose database connections run at REPEATABLE READ, the later of two racing manager approvals to drop the same till updates now gets the recorded drop, as at READ COMMITTED, instead of a 500. Its pending row is removed. No migration.
 
 ## 0.13.0 (2026-12-17)
 
