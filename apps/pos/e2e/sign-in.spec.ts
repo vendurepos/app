@@ -7,6 +7,9 @@ import { recordPrints } from './print-recorder';
 import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openRegister, waitForBoxSettled } from './register';
 import { wedgeScan } from './wedge';
 
+// TallyUI 6.46.0 charge-form.tsx labels the name field by charge kind.
+const CHARGE_NAME_LABEL: Record<string, string> = { Fee: 'Fee Name', Shipping: 'Shipping Method Title', 'Custom item': 'Name' };
+
 declare global {
   interface Window { cspViolations: string[] }
 }
@@ -3397,7 +3400,7 @@ test('fees, a shipping charge and a custom item, one with a tax class, are appli
   ]) {
     await cart.getByTestId('add-charge').click();
     await form.getByRole('button', { name: kind, exact: true }).click();
-    await form.getByLabel('Name', { exact: true }).fill(name);
+    await form.getByLabel(CHARGE_NAME_LABEL[kind], { exact: true }).fill(name);
     await form.getByLabel('Amount', { exact: true }).fill(amount);
     if (taxClass) await form.getByRole('group', { name: 'Tax class' }).getByRole('button', { name: taxClass, exact: true }).click();
     await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
@@ -3405,7 +3408,7 @@ test('fees, a shipping charge and a custom item, one with a tax class, are appli
   }
   await cart.getByTestId('add-charge').click();
   await form.getByRole('button', { name: 'Shipping', exact: true }).click();
-  await form.getByLabel('Name', { exact: true }).fill('Courier 2');
+  await form.getByLabel(CHARGE_NAME_LABEL.Shipping, { exact: true }).fill('Courier 2');
   await form.getByLabel('Amount', { exact: true }).fill('3.00');
   await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
   // vendurepos.cart.shipping_single (lib/app-strings.ts).
@@ -3469,7 +3472,7 @@ test('a percent fee and a tax-exclusive fee reach the store in its own mode, and
     // lib/sale-cart.tsx: the plugin advertises chargeTaxMode, so the switch shows, starting at the store's mode (off). Left off,
     // nothing differs from the store's mode, and the wire below carries no amountIncludesTax.
     await expect(form.getByRole('switch', { name: 'Amount Includes Tax' })).not.toBeChecked();
-    await form.getByLabel('Name', { exact: true }).fill(name);
+    await form.getByLabel(CHARGE_NAME_LABEL.Fee, { exact: true }).fill(name);
     if (name === 'Service') await form.getByTestId('charge-form-unit-percent').click();
     await form.getByLabel('Amount', { exact: true }).fill(amount);
     await form.getByRole('group', { name: 'Tax class' }).getByRole('button', { name: taxClass, exact: true }).click();
@@ -3807,7 +3810,7 @@ for (const withCapability of [false, true]) { test(withCapability
       for (const [kind, name, amount, taxClass] of [['Fee', 'Service', '0.99', 'Reduced DE'], ['Shipping', 'Courier', '4.99', 'Standard DE']]) {
         await cart.getByTestId('add-charge').click();
         await form.getByRole('button', { name: kind, exact: true }).click();
-        await form.getByLabel('Name', { exact: true }).fill(name);
+        await form.getByLabel(CHARGE_NAME_LABEL[kind], { exact: true }).fill(name);
         await form.getByLabel('Amount', { exact: true }).fill(amount);
         await form.getByRole('switch', { name: 'Amount Includes Tax' }).click();
         await form.getByRole('group', { name: 'Tax class' }).getByRole('button', { name: taxClass, exact: true }).click();
@@ -3869,7 +3872,7 @@ test('with chargeTaxMode, a fee entered including tax in a tax-exclusive channel
   const form = cart.getByRole('group', { name: 'Add charge' });
   await cart.getByTestId('add-charge').click();
   await form.getByRole('button', { name: 'Fee', exact: true }).click();
-  await form.getByLabel('Name', { exact: true }).fill('Service');
+  await form.getByLabel(CHARGE_NAME_LABEL.Fee, { exact: true }).fill('Service');
   await form.getByLabel('Amount', { exact: true }).fill('9.99');
   const includesTax = form.getByRole('switch', { name: 'Amount Includes Tax' });
   await expect(includesTax).not.toBeChecked();

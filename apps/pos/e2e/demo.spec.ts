@@ -15,6 +15,9 @@ import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister } fr
 import { wedgeScan } from './wedge';
 const OPEN_REGISTER_TEXT = APP_EN['vendurepos.pay_gate.open_register'];
 
+// TallyUI 6.46.0 charge-form.tsx labels the name field by charge kind.
+const CHARGE_NAME_LABEL: Record<string, string> = { Fee: 'Fee Name', Shipping: 'Shipping Method Title', 'Custom item': 'Name' };
+
 /** Settings from the rail, on one of its sections (v2's tabs, parity 9.1). */
 async function openSettings(page: Page, section: string) {
   await page.getByTestId('settings-open').click();
@@ -2009,7 +2012,7 @@ test("the order sheet lists the sale's fee and shipping under Items, the fee ins
   for (const [kind, name, amount, taxClass] of [['Fee', 'Gift wrap', '2.00', 'Reduced DE'], ['Shipping', 'Courier', '5.00']]) {
     await cart.getByTestId('add-charge').click();
     await form.getByRole('button', { name: kind, exact: true }).click();
-    await form.getByLabel('Name', { exact: true }).fill(name);
+    await form.getByLabel(CHARGE_NAME_LABEL[kind], { exact: true }).fill(name);
     await form.getByLabel('Amount', { exact: true }).fill(amount);
     if (taxClass) await form.getByRole('group', { name: 'Tax class' }).getByRole('button', { name: taxClass, exact: true }).click();
     await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
@@ -6591,7 +6594,7 @@ test('a demo cashier adds a fee, removes one and sells with a Reduced-class fee'
   const form = cart.getByRole('group', { name: 'Add charge' });
   await cart.getByTestId('add-charge').click();
   await form.getByRole('button', { name: 'Fee', exact: true }).click();
-  await form.getByLabel('Name', { exact: true }).fill('Bag');
+  await form.getByLabel(CHARGE_NAME_LABEL.Fee, { exact: true }).fill('Bag');
   await form.getByLabel('Amount', { exact: true }).fill('0.10');
   await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
   await expect(cart.getByTestId('cart-fee-0')).toContainText('Bag');
@@ -6599,7 +6602,7 @@ test('a demo cashier adds a fee, removes one and sells with a Reduced-class fee'
   await expect(cart.getByTestId('cart-fee-0')).toHaveCount(0);
   await cart.getByTestId('add-charge').click();
   await form.getByRole('button', { name: 'Fee', exact: true }).click();
-  await form.getByLabel('Name', { exact: true }).fill('Gift wrap');
+  await form.getByLabel(CHARGE_NAME_LABEL.Fee, { exact: true }).fill('Gift wrap');
   await form.getByLabel('Amount', { exact: true }).fill('2.00');
   await form.getByRole('group', { name: 'Tax class' }).getByRole('button', { name: 'Reduced DE', exact: true }).click();
   await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
@@ -6625,7 +6628,7 @@ test('A demo cashier adds a 10% fee, and a tax-exclusive store offers no Amount 
   const cart = page.getByTestId('cart');
   const form = cart.getByRole('group', { name: 'Add charge' });
   await cart.getByTestId('add-charge').click();
-  await form.getByLabel('Name', { exact: true }).fill('Service');
+  await form.getByLabel(CHARGE_NAME_LABEL.Fee, { exact: true }).fill('Service');
   await form.getByTestId('charge-form-unit-percent').click();
   await form.getByLabel('Amount', { exact: true }).fill('10');
   await form.getByRole('group', { name: 'Tax class' }).getByRole('button', { name: 'Standard DE', exact: true }).click();
@@ -6636,7 +6639,7 @@ test('A demo cashier adds a 10% fee, and a tax-exclusive store offers no Amount 
   await form.getByRole('button', { name: 'Shipping', exact: true }).click();
   await expect(form.getByRole('switch', { name: 'Amount Includes Tax' })).toHaveCount(0);
   await form.getByRole('button', { name: 'Fee', exact: true }).click();
-  await form.getByLabel('Name', { exact: true }).fill('Gift wrap');
+  await form.getByLabel(CHARGE_NAME_LABEL.Fee, { exact: true }).fill('Gift wrap');
   await form.getByLabel('Amount', { exact: true }).fill('2.00');
   await form.getByRole('group', { name: 'Tax class' }).getByRole('button', { name: 'Reduced DE', exact: true }).click();
   await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
