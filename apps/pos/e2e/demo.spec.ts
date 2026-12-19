@@ -11,7 +11,7 @@ import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, productTile } from './register';
+import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, productTile, waitForBoxSettled } from './register';
 import { wedgeScan } from './wedge';
 const OPEN_REGISTER_TEXT = APP_EN['vendurepos.pay_gate.open_register'];
 
@@ -2728,6 +2728,8 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   // The demo-pairs size, as 10d/10e, set before the sheet opens so it lays out at that width;
   // the PNG is made docs/v2-parity/demo-pairs/10h-reports-card-panel-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
+  // TallyUI 6.48.0's report cards re-lay out after the resize; a press while they move lands on another card.
+  await waitForBoxSettled(page.getByTestId('card-taxes-open'), 'Expected the Taxes card head to stop moving after the 960 px resize');
   await page.getByTestId('card-taxes-open').click();
   await expect(panel).toContainText('Taxes collected');
   // Let the sheet's slide-in settle before the shot.
