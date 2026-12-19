@@ -4,7 +4,7 @@ import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openRegister, waitForBoxSettled } from './register';
+import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openRegisterPanel, waitForBoxSettled } from './register';
 import { wedgeScan } from './wedge';
 
 // TallyUI 6.46.0 charge-form.tsx labels the name field by charge kind.
@@ -726,7 +726,7 @@ test('an in-tender sale with a cash leg taken comes back after a reload, with th
   // Mid-sale the restored €5.00 is in the live sale and in its live draft: expected cash counts it once.
   // The restore removes the live draft and autosave writes it again, async; let that land so both hold the leg.
   await page.waitForTimeout(1500);
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const openPanel = page.getByTestId('register-panel');
   await expect(openPanel.getByTestId('register-panel-expected')).toContainText('€105.00');
   await openPanel.getByTestId('register-panel-dismiss').click();
@@ -740,7 +740,7 @@ test('an in-tender sale with a cash leg taken comes back after a reload, with th
   await expect(page.getByTestId('receipt-total')).toHaveText('€9.52');
   // €100.00 float + €5.00 taken before the reload + €4.52 after: the restored leg counts once.
   await page.getByTestId('new-sale').click();
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const panel = page.getByTestId('register-panel');
   await expect(panel.getByTestId('register-panel-session-sales')).toContainText('€9.52 · 1 sale');
   await expect(panel.getByTestId('register-panel-expected')).toContainText('€109.52');
@@ -788,7 +788,7 @@ test('a register day: open with a float, sell, move cash, count and close; the Z
   await tender.getByTestId('tender-complete').click();
   await page.getByTestId('new-sale').click();
   // Paid in €10.00 and paid out €5.00 from the Register panel, then the paid in undone.
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const panel = page.getByTestId('register-panel');
   for (const [type, amount, reason] of [['paid-in', '10.00', 'Change from the bank'], ['paid-out', '5.00', 'Milk']]) {
     await panel.getByTestId(`register-panel-${type}`).click();
@@ -850,7 +850,7 @@ test('a register day: open with a float, sell, move cash, count and close; the Z
     await signIn(other);
     // The Closures button appears only after this till has closed its own register.
     await openRegister(other, '50.00');
-    await other.getByTestId('register-open-panel').click();
+    await openRegisterPanel(other);
     await other.getByTestId('register-panel').getByTestId('register-panel-close').click();
     await other.getByTestId('register-count').getByTestId('count-amount').fill('50.00');
     await other.getByTestId('register-count').getByTestId('count-close').click();
@@ -1002,7 +1002,7 @@ test("a closure waits for its session's orders: the Z notes them, the next sessi
   await cashSale();
   await expect(page.getByTestId('sync-status')).toContainText('2 sales waiting to sync');
   // Counted exactly: €100.00 + 2 × €9.52.
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
   await page.getByTestId('register-count').getByTestId('count-amount').fill('119.04');
   await page.getByTestId('register-count').getByTestId('count-close').click();
@@ -1114,7 +1114,7 @@ test('a manager drops a refused till update at the store, and the till sends wha
   const panel = page.getByTestId('register-panel');
   const notice = page.getByTestId('register-sync-notice');
   for (const [type, amount, reason] of [['paid-in', '10.00', 'Float top-up'], ['paid-out', '2.00', 'Milk']]) {
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await panel.getByTestId(`register-panel-${type}`).click();
     const sheet = page.getByTestId('movement-sheet');
     await sheet.getByTestId('movement-amount').fill(amount);
@@ -1447,13 +1447,13 @@ test.describe('on a narrow screen', () => {
       if (width < 768) await page.getByTestId('tab-cart').click();
       await openRegister(page);
       if (width < 768) await page.getByTestId('tab-products').click();
-      await page.getByTestId('register-open-panel').click();
+      await openRegisterPanel(page);
       await expect(panel).toBeVisible();
       await wedgeScan(page, MUG_BARCODE);
       await expect(cart.getByTestId('cart-line-highlight-TALLY-MUG')).toBeVisible();
       await expect(panel).toHaveCount(0);
       await expect(page.getByTestId('tab-cart-highlight')).toHaveCount(0);
-      await page.getByTestId('register-open-panel').click();
+      await openRegisterPanel(page);
       await expect(panel).toBeVisible();
       await wedgeScan(page, '9999999999999');
       await expect(page.getByTestId('scan-not-found')).toHaveText('No products match "9999999999999".');
@@ -1470,7 +1470,7 @@ test.describe('on a narrow screen', () => {
     const sheet = page.getByTestId('movement-sheet');
     await cartTab.click();
     await openRegister(page);
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     const paidIn = panel.getByTestId('register-panel-paid-in');
     await waitForBoxSettled(paidIn, "Expected the register panel's Paid in to keep the same box for three consecutive reads");
     await paidIn.click();
@@ -1490,7 +1490,7 @@ test.describe('on a narrow screen', () => {
     await expect(panel).toHaveCount(0);
     await expect(cartTab).toHaveText('Cart (1) · €9.52');
     // Closed for good: the panel opens again without it.
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await expect(panel).toBeVisible();
     await expect(sheet).toHaveCount(0);
   });
@@ -1502,7 +1502,7 @@ test.describe('on a narrow screen', () => {
     await openRegister(page);
     await wedgeScan(page, MUG_BARCODE);
     await expect(cartTab).toHaveText('Cart (1) · €9.52');
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
     await expect(page.getByTestId('register-count')).toBeVisible();
     // Off the count's fields, so the listener takes the scan.
@@ -1522,7 +1522,7 @@ test.describe('on a narrow screen', () => {
     await openRegister(page);
     await wedgeScan(page, MUG_BARCODE);
     await expect(cartTab).toHaveText('Cart (1) · €9.52');
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
     const counted = page.getByTestId('register-count').getByTestId('count-amount');
     const finishClosing = page.getByTestId('scan-finish-closing');
@@ -1553,7 +1553,7 @@ test.describe('on a narrow screen', () => {
     await page.getByTestId('tab-cart').click();
     await openRegister(page);
     await wedgeScan(page, MUG_BARCODE);
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
     const counted = page.getByTestId('register-count').getByTestId('count-amount');
     // TallyUI 4.0.0 folds the denomination tiles under the count's Denominations row.
@@ -1602,7 +1602,7 @@ test.describe('on a narrow screen', () => {
     await takePayment(page);
     await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
     await page.getByTestId('new-sale').click();
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
     await page.getByTestId('register-count').getByTestId('count-amount').fill('109.52');
     await page.getByTestId('register-count').getByTestId('count-close').click();
@@ -3254,7 +3254,7 @@ test('a device-key till ends the checked cashier when its session ends, and sign
 test('a device-key till ends the checked cashier when its register is closed', async ({ page }) => {
   const till = await openDeviceTill(page);
   await chooseCheckedCashier(page, till);
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
   const count = page.getByTestId('register-count');
   await expect(count).toBeVisible();
@@ -3264,7 +3264,7 @@ test('a device-key till ends the checked cashier when its register is closed', a
   await expect(page.getByTestId('register-open-panel')).toBeVisible();
   await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
   expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).not.toBeNull();
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
   await count.getByTestId('count-amount').fill('100.00');
   await count.getByTestId('count-close').click();
@@ -3287,7 +3287,7 @@ test('a device-key till ends the checked cashier when its register is closed', a
 test('a device-key till keeps a cashier checked after its register closed', async ({ page }) => {
   const till = await openDeviceTill(page);
   await chooseCheckedCashier(page, till);
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
   const count = page.getByTestId('register-count');
   await count.getByTestId('count-amount').fill('100.00');
@@ -3955,7 +3955,7 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
         resumed: { fromSessionId: resumedOpen.payload.sessionId },
       });
       await expect(c.getByTestId('register-conflict')).toHaveCount(0);
-      await c.getByTestId('register-open-panel').click();
+      await openRegisterPanel(c);
       const paidIn = c.getByTestId('register-panel').getByTestId('register-panel-paid-in');
       await waitForBoxSettled(paidIn, "Expected the register panel's Paid in to keep the same box for three consecutive reads");
       await paidIn.click();
@@ -4008,7 +4008,7 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
       await expect.poll(takenOpen, { timeout: 30_000 }).toBeDefined();
       const takenId = takenOpen()!.register!.session!.id;
       expect(takenId).not.toBe(liveId);
-      await a.getByTestId('register-open-panel').click();
+      await openRegisterPanel(a);
       const paidIn = a.getByTestId('register-panel').getByTestId('register-panel-paid-in');
       await waitForBoxSettled(paidIn, "Expected the register panel's Paid in to keep the same box for three consecutive reads");
       await paidIn.click();
@@ -4300,7 +4300,7 @@ test('a till refund: a cash sale is refunded a mug at a time, the first resent a
 
   // €100.00 float + €19.04 cash sale − €19.04 cash refunded.
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€100.00');
   expect(await cspViolations(page)).toEqual([]);
   expect(cspConsole).toEqual([]);
@@ -4472,7 +4472,7 @@ test('order.refund v2: a line remainder and the sale cash rounding go back toget
     const { payments } = await readOrder();
     expect(payments.flatMap(({ refunds }) => refunds)).toEqual([{ total: 952, state: 'Settled' }, { total: 2343, state: 'Settled' }]);
     await page.getByTestId('orders-open').click();
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€100.00');
     expect(await cspViolations(page)).toEqual([]);
     expect(cspConsole).toEqual([]);

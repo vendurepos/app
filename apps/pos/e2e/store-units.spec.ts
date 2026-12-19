@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
-import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister } from './register';
+import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openRegisterPanel } from './register';
 
 // #1004 step D, part 2: the whole money path on a store that keeps JPY at precision 2, so k = 2 - 0 = +2 and the store
 // keeps yen in hundredths (raw 100 = ¥1). The till shows ISO yen; the store and the register wire carry raw. A fresh
@@ -339,7 +339,7 @@ test('u4 close with count: the register closes on ¥12,223 counted, raw on the w
   const { page } = till;
   // One register session for u1–u3b, every leg cash and every refund back to its cash payment:
   // ¥10,000 float + ¥2,345 (u1) + ¥1,666 − ¥833 (u2) − ¥952 − ¥1,393 (u3) + ¥500 + ¥890 (u3b) = ¥12,223.
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const panel = page.getByTestId('register-panel');
   await expect(panel.getByTestId('register-panel-expected')).toContainText('¥12,223');
   await panel.getByTestId('register-panel-close').click();
@@ -420,7 +420,7 @@ test('u5c a second JPY till: till A prints its X report in yen, and after its cl
     for (const line of printed) expect(line).not.toMatch(/100,?000|195,?200|95,?200/);
 
     // Close till B so no JPY register session is left open for u6.
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
     const count = page.getByTestId('register-count');
     await count.getByTestId('count-amount').fill('1952');
@@ -562,7 +562,7 @@ test('u9 manager approval: with the store\'s 100 raw threshold (¥1 at the till)
   });
   await page.goto('/');
   await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const panel = page.getByTestId('register-panel');
   await expect(panel.getByTestId('register-panel-expected')).toContainText('¥2,904');
   await panel.getByTestId('register-panel-close').click();
