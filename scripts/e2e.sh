@@ -68,6 +68,37 @@ done
   cd apps/pos
   export E2E_STORE_URL="http://127.0.0.1:$VENDURE_PORT" E2E_WEB_SERVED=1
   read -r -a specs <<< "${E2E_SPECS:-e2e/offline.spec.ts}"
+  if (( ${#specs[@]} > 1 )); then
+    # Give each file a fresh store so earlier sales can't exhaust shared fixture stock (#1178).
+    for i in "${!specs[@]}"; do
+      entry=${specs[i]}
+      note=
+      if (( i > 0 )); then
+        "$store/reset.sh"
+        "$store/start.sh"
+        note=" (store reset)"
+      fi
+      echo "e2e: $entry ($((i + 1))/${#specs[@]})$note"
+      name=${entry##*/}
+      args=("$entry" --pass-with-no-tests --output "test-results/${name%.spec.ts}" "$@")
+      codes[i]=0
+      if [[ -n $stripe_key ]]; then
+        STRIPE_TEST_SECRET_KEY="$stripe_key" node_modules/.bin/playwright test "${args[@]}" || codes[i]=$?
+      else
+        pnpm exec playwright test "${args[@]}" || codes[i]=$?
+      fi
+    done
+
+    failed=0
+    for i in "${!specs[@]}"; do
+      echo "e2e: ${specs[i]} exit ${codes[i]}"
+      if (( codes[i] != 0 )); then
+        failed=1
+      fi
+    done
+    exit "$failed"
+  fi
+
   if [[ -n $stripe_key ]]; then
     STRIPE_TEST_SECRET_KEY="$stripe_key" node_modules/.bin/playwright test "${specs[@]}" "$@"
   else
