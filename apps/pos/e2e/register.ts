@@ -34,6 +34,20 @@ export async function openAllProducts(page: Page) {
   await waitForProductGridSettled(page);
 }
 
+/** The grid renders only a window of tiles. TallyUI 6.47.0's wider padding gives 3 columns at 960 px, so a tile further down is absent from the DOM until the grid scrolls. */
+export async function productTile(page: Page, name: string): Promise<Locator> {
+  const tile = page.getByTestId(`product-tile-${name}`);
+  const grid = page.getByTestId('product-grid-list');
+  await expect(async () => {
+    if ((await tile.count()) === 0) {
+      await grid.evaluate((el) => el.scrollBy(0, 400));
+    }
+    await expect(tile).toBeAttached({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+  await tile.scrollIntoViewIfNeeded();
+  return tile;
+}
+
 /** The app's `vendurepos.till_screen.syncing_catalogue` text, in one place for every check of it (#1137). */
 export const CATALOGUE_SYNCING_TEXT = 'Syncing catalogue…';
 /** The catalogue status row while it syncs. sign-in.spec.ts sees it match (#1137), so a renamed testid or reworded string fails there, not silently here. */

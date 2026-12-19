@@ -11,7 +11,7 @@ import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister } from './register';
+import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, productTile } from './register';
 import { wedgeScan } from './wedge';
 const OPEN_REGISTER_TEXT = APP_EN['vendurepos.pay_gate.open_register'];
 
@@ -841,7 +841,7 @@ test("the customer sheet lists a customer's staff notes and adds one; notes are 
   await page.getByLabel('Search customers').fill('ada');
   await page.getByTestId('customer-picker').getByText('Ada Lovelace', { exact: true }).click();
   await expect(page.getByTestId('sale-customer')).toContainText('Ada Lovelace');
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await expectBalanceAsEntry(page, '€9.52');
   await typeAmount(page, '9.52');
@@ -893,7 +893,7 @@ test("the customer sheet lists the customer's five newest orders, and a tap open
   await page.getByTestId('customer-chip').click();
   await page.getByLabel('Search customers').fill('ada');
   await page.getByTestId('customer-picker').getByText('Ada Lovelace', { exact: true }).click();
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '9.52');
   await takePayment(page);
@@ -2006,7 +2006,7 @@ test("the order sheet lists the sale's fee and shipping under Items, the fee ins
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const cart = page.getByTestId('cart');
   const form = cart.getByRole('group', { name: 'Add charge' });
   for (const [kind, name, amount, taxClass] of [['Fee', 'Gift wrap', '2.00', 'Reduced DE'], ['Shipping', 'Courier', '5.00']]) {
@@ -3597,8 +3597,7 @@ test('Settings › General › Products keeps the tile fields for this till, and
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openAllProducts(page);
-  const mug = page.getByTestId('product-tile-Tally Fixture Mug');
-  await mug.scrollIntoViewIfNeeded();
+  const mug = await productTile(page, 'Tally Fixture Mug');
   await expect(mug).not.toContainText('TALLY-MUG');
   const price = (await mug.innerText()).match(/€\d+\.\d{2}/)![0];
 
@@ -7315,7 +7314,7 @@ test("v2's sale shortcuts act on the demo till: Alt+F search, Alt+D discount, Al
 
   const cart = page.getByTestId('cart');
   const mug = cart.getByTestId('cart-line-TALLY-MUG');
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expect(mug).toBeVisible();
   // The tile click took focus; put it back in the search field so Alt+D acts from inside it (app#589).
   await search.focus();
@@ -7355,7 +7354,7 @@ test('no shortcut acts during a tender: TenderPane blocks them, so Alt+P, Alt+F,
   await expectSignedIn(page);
   // Before the register opens, the open-register card stands where Checkout is, so Alt+P starts no tender.
   await openAllProducts(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
   await expect(page.getByTestId('open-register-amount')).toBeVisible();
   await page.keyboard.press('Alt+KeyP');
