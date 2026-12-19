@@ -18,8 +18,9 @@ it.each([
 
 it('dropLimits reads maxRowBytes only when it is a safe integer no smaller than maxBytes', () => {
   expect(dropLimits({ droppedCommands: { ...flag, maxRowBytes: 1048576 } })).toEqual({ ...limits, maxRowBytes: 1048576 });
+  expect(dropLimits({ droppedCommands: { ...flag, maxRowBytes: 65536 } })).toEqual({ ...limits, maxRowBytes: 65536 });
   expect(dropLimits({ droppedCommands: flag })).toEqual(limits);
-  for (const maxRowBytes of [100, 1.5, 'big']) {
+  for (const maxRowBytes of [100, 1048576.5, Infinity, 'big']) {
     expect(dropLimits({ droppedCommands: { ...flag, maxRowBytes } })).toEqual(limits);
   }
 });
