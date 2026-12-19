@@ -16,6 +16,15 @@ it.each([
   expect(dropLimits(info)).toEqual(result);
 });
 
+it('dropLimits reads maxRowBytes only when it is a safe integer no smaller than maxBytes', () => {
+  expect(dropLimits({ droppedCommands: { ...flag, maxRowBytes: 1048576 } })).toEqual({ ...limits, maxRowBytes: 1048576 });
+  expect(dropLimits({ droppedCommands: { ...flag, maxRowBytes: 65536 } })).toEqual({ ...limits, maxRowBytes: 65536 });
+  expect(dropLimits({ droppedCommands: flag })).toEqual(limits);
+  for (const maxRowBytes of [100, 1048576.5, Infinity, 'big']) {
+    expect(dropLimits({ droppedCommands: { ...flag, maxRowBytes } })).toEqual(limits);
+  }
+});
+
 const createdAt = '2026-12-17T10:00:00.000Z';
 const type = 'register.session.open';
 const payload = { countedFloatMinor: 10000 };
@@ -43,6 +52,33 @@ describe('fitDropSelection', () => {
     const maxBytes = dropBytes([a, b]);
     expect(fitDropSelection([a, b, c], { ...limits, maxBytes })).toEqual({ selected: [a, b], oversized: [], held: [] });
     expect(fitDropSelection([a, b, c], { ...limits, maxBytes: maxBytes - 1 })).toEqual({ selected: [a], oversized: [], held: [] });
+  });
+
+  it('fitDropSelection takes a closure of 2,000 ids alone when the store advertises maxRowBytes', () => {
+    const orderIds = Array.from({ length: 2000 }, (_, i) => String(i).padStart(36, '0'));
+    const closure = { ...a, type: 'register.closure.submit' as const, seq: 1, payload: { orderIds } };
+    const small = b;
+    const advertised = { ...limits, maxRowBytes: 1048576 };
+    expect(fitDropSelection([closure, small], advertised)).toEqual({ selected: [closure], oversized: [], held: [] });
+    expect(fitDropSelection([small, closure], advertised)).toEqual({ selected: [small], oversized: [], held: [] });
+    expect(fitDropSelection([closure, small], limits)).toEqual({ selected: [small], oversized: [closure], held: [] });
+  });
+
+  it('fitDropSelection takes a row at maxRowBytes alone and marks one byte over oversized', () => {
+    const first = { ...a, seq: 1, payload: { pad: 'x'.repeat(100) } };
+    const later = { ...c, seq: 2 };
+    const maxRowBytes = dropBytes([first]);
+    const maxBytes = dropBytes([later]);
+    expect(fitDropSelection([first], { ...limits, maxBytes, maxRowBytes })).toEqual({ selected: [first], oversized: [], held: [] });
+    expect(fitDropSelection([first, later], { ...limits, maxBytes, maxRowBytes: maxRowBytes - 1 }))
+      .toEqual({ selected: [], oversized: [first], held: [later] });
+  });
+
+  it('fitDropSelection keeps the batch limit for ordinary rows when maxRowBytes is advertised', () => {
+    const maxBytes = dropBytes([a, b]);
+    const advertised = { ...limits, maxBytes, maxRowBytes: maxBytes * 16 };
+    expect(fitDropSelection([a, b, c], advertised)).toEqual({ selected: [a, b], oversized: [], held: [] });
+    expect(fitDropSelection([a, b, c], { ...advertised, maxBytes: maxBytes - 1 })).toEqual({ selected: [a], oversized: [], held: [] });
   });
 
   it('fitDropSelection stops at maxCommands even when more would fit', () => {
@@ -213,6 +249,24 @@ describe('dropRefusedCommands', () => {
       .toEqual({ ok: false, code: 'drop_too_large' });
     expect(request).not.toHaveBeenCalled();
     expect(await read()).toMatchObject({ syncStatus: 'rejected', error });
+  });
+  it('sends one row over maxBytes up to maxRowBytes, and keeps maxBytes for a list', async () => {
+    const maxRowBytes = dropBytes(input.selected);
+    const maxBytes = maxRowBytes - 1;
+    const overRow = vi.fn();
+    expect(await dropRefusedCommands({ ...input, limits: { ...limits, maxBytes, maxRowBytes: maxRowBytes - 1 }, request: overRow }))
+      .toEqual({ ok: false, code: 'drop_too_large' });
+    expect(overRow).not.toHaveBeenCalled();
+
+    const selected = [...input.selected, commands[0]];
+    const overBatch = vi.fn();
+    expect(await dropRefusedCommands({ ...input, selected, limits: { ...limits, maxBytes: dropBytes(selected) - 1, maxRowBytes: 1048576 }, request: overBatch }))
+      .toEqual({ ok: false, code: 'drop_too_large' });
+    expect(overBatch).not.toHaveBeenCalled();
+
+    const request = vi.fn().mockResolvedValue({ ok: true, drop: { ...drop, commandIds: [input.selected[0].commandId] } });
+    expect(await dropRefusedCommands({ ...input, limits: { ...limits, maxBytes, maxRowBytes }, request })).toMatchObject({ ok: true });
+    expect(request).toHaveBeenCalledTimes(1);
   });
   it('propagates a thrown request and leaves the refusal in place', async () => {
     const request = vi.fn().mockRejectedValue(new Error('request failed'));

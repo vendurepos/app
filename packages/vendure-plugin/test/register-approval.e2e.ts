@@ -10,7 +10,7 @@ import { markTallyRoute } from '../src/config/strategies';
 import type { CommandResult, RegisterCommandType } from '../src/vendored/commands';
 import { TallyRegisterSession, TallyRegisterSessionAlias } from '../src/entities/register.entities';
 import { attemptIdentifier } from '../src/service/attempt-identifier';
-import { MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS_BYTES, REGISTER_LOCK_NAMESPACE } from '../src/service/constants';
+import { APPROVALS_BODY_MAX_BYTES, COMMANDS_BODY_MAX_BYTES, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS_BYTES, REGISTER_LOCK_NAMESPACE } from '../src/service/constants';
 import { RegisterApprovalService } from '../src/service/register-approval.service';
 import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -1515,11 +1515,11 @@ describe('register approval (contract 3)', () => {
       expect(await rows().countBy({ droppedKey: In([keyOf(list), keyOf(extended)]), approvedBy: Not(IsNull()) })).toBe(2);
     });
 
-    it('X6. a list one byte too large writes no attempt; exactly the cap is stored whole', async () => {
+    it('X6. a list of two one byte too large writes no attempt; exactly the batch cap is stored whole', async () => {
       const auth = await cashier();
       const requestedBy = await whoAmI(auth);
       const before = await rows().countBy({ requestedBy });
-      const list = [{ ...item(), payload: { pad: 'é' } }];
+      const list = [{ ...item(), payload: { pad: 'é' } }, { ...item(), payload: { pad: '' } }];
       const size = () => Buffer.byteLength(JSON.stringify(list));
       list[0].payload.pad += 'x'.repeat(MAX_DROPPED_COMMANDS_BYTES + 1 - size());
       expect(size()).toBe(MAX_DROPPED_COMMANDS_BYTES + 1);
@@ -1583,10 +1583,10 @@ describe('register approval (contract 3)', () => {
       expect(await approve(request(s, { username: own.email }), auth)).toMatchObject({ status: 429, body: { code: 'approval_rate_limited' } });
     });
 
-    it('X10. GET /tally/v1/info advertises the drop limits', async () => {
+    it('X10. GET /tally/v1/info advertises the drop limits and the per-row ceiling', async () => {
       const response = await fetch(`${base}/tally/v1/info`, { headers: { Authorization: await cashier() } });
       expect(response.status).toBe(200);
-      expect((await response.json()).droppedCommands).toEqual({ v: 1, maxCommands: 50, maxBytes: 65536 });
+      expect((await response.json()).droppedCommands).toEqual({ v: 1, maxCommands: 50, maxBytes: 65536, maxRowBytes: 1048576 });
     });
 
     it('X11. two admitted drops of one set of ids return the same record and leave just one row', async () => {
@@ -1633,6 +1633,44 @@ describe('register approval (contract 3)', () => {
       } finally {
         await connection.rawConnection.query(`DELETE FROM "tally_register_approval" WHERE "id" LIKE $1`, [`${prefix}%`]);
       }
+    });
+
+    it('X15. a closure of 2,000 ids drops alone and the store keeps its full payload', async () => {
+      const closure = item({ type: 'register.closure.submit', payload: { orderIds: Array.from({ length: 2000 }, () => uuid()) } });
+      expect(Buffer.byteLength(JSON.stringify([closure]))).toBeGreaterThan(MAX_DROPPED_COMMANDS_BYTES);
+      expect((await approve(drop([closure]), await cashier())).status).toBe(200);
+      expect((await rows().findOneByOrFail({ droppedKey: keyOf([closure]) })).droppedCommands).toEqual([closure]);
+    });
+
+    it('X16. one update exactly at the commands body limit is stored whole; one byte over writes no attempt', async () => {
+      const auth = await cashier();
+      const requestedBy = await whoAmI(auth);
+      const before = await rows().countBy({ requestedBy });
+      const list = [{ ...item(), payload: { pad: 'é' } }];
+      const size = () => Buffer.byteLength(JSON.stringify(list));
+      list[0].payload.pad += 'x'.repeat(COMMANDS_BODY_MAX_BYTES + 1 - size());
+      expect(size()).toBe(COMMANDS_BODY_MAX_BYTES + 1);
+      const { status, body } = await approve(drop(list), auth);
+      expect({ status, body }).toEqual({ status: 413, body: { code: 'drop_too_large', message: 'These till updates are too large to record in one approval.' } });
+      expect(await rows().countBy({ droppedKey: keyOf(list) })).toBe(0);
+      expect(await rows().countBy({ requestedBy })).toBe(before);
+      list[0].payload.pad = list[0].payload.pad.slice(0, -1);
+      expect(size()).toBe(COMMANDS_BODY_MAX_BYTES);
+      expect((await approve(drop(list), auth)).status).toBe(200);
+      expect((await rows().findOneByOrFail({ droppedKey: keyOf(list) })).droppedCommands).toEqual(list);
+    });
+
+    it('X17. a body over the approvals parser limit is answered as drop_too_large before any attempt', async () => {
+      const auth = await cashier();
+      const requestedBy = await whoAmI(auth);
+      const before = await rows().countBy({ requestedBy });
+      const list = [{ ...item(), payload: { pad: 'é' } }];
+      const size = () => Buffer.byteLength(JSON.stringify(list));
+      list[0].payload.pad += 'x'.repeat(APPROVALS_BODY_MAX_BYTES + 1 - size());
+      expect(size()).toBe(APPROVALS_BODY_MAX_BYTES + 1);
+      const { status, body } = await approve(drop(list), auth);
+      expect({ status, body }).toEqual({ status: 413, body: { code: 'drop_too_large', message: 'These till updates are too large to record in one approval.' } });
+      expect(await rows().countBy({ requestedBy })).toBe(before);
     });
 
     it('X13. no Logger call carries a password or payload while approving and failing', async () => {

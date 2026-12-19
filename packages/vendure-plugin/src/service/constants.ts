@@ -52,6 +52,11 @@ export const APPROVAL_FAILURE_WINDOW_MS = 15 * 60_000;
 export const MAX_APPROVAL_FAILURES_PER_ACTOR = 5;
 // medusapos ADR 0023: failed approvals per manager username in the window, across cashiers.
 export const MAX_APPROVAL_FAILURES_PER_IDENTIFIER = 10;
+// The route's body limit in bytes (1 MiB): 50 commands of up to about 20 kB each, as medusapos allows; Vendure's
+// global parser keeps 100 kB. The one source for the parser's limit and the 413 body_too_large answer (ruling 20).
+export const COMMANDS_BODY_MAX_BYTES = 1_048_576;
+// #1174: an approval body carries at most one dropped till update of COMMANDS_BODY_MAX_BYTES, plus credentials and droppedBy (at most 1,534 characters, 4 UTF-8 bytes each) and the JSON keys.
+export const APPROVALS_BODY_MAX_BYTES = COMMANDS_BODY_MAX_BYTES + 16_384;
 // #1102: at most this many till updates in one dropped-commands approval: the command route's batch size.
 export const MAX_DROPPED_COMMANDS = 50;
 // #1102: the dropped list, as UTF-8 JSON, fits this many bytes; with the credentials it stays under Vendure's 100 kB body parser.

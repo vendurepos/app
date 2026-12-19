@@ -189,6 +189,29 @@ it('names a row too large to drop and offers no confirm when nothing fits', asyn
   expect(previewRegisterDrop).not.toHaveBeenCalled();
 });
 
+it("names the store's commands body limit for a row over maxRowBytes", async () => {
+  vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxBytes: 2, maxRowBytes: 3 } });
+  await render();
+  const message = element('drop-oversized-movement')?.textContent;
+  expect(message).toContain('commands body limit');
+  expect(message).not.toContain('too large for the online store to record');
+});
+
+it('drops a row over the batch limit alone', async () => {
+  const movement = { ...rows[0], payload: { ...rows[0].payload, note: 'x'.repeat(1000) } };
+  const closure = rows[1];
+  const maxBytes = dropBytes([closure]) + 1;
+  const maxRowBytes = dropBytes([movement]) + 1;
+  vi.mocked(readInfoBody).mockResolvedValueOnce({ droppedCommands: { v: 1, ...limits, maxBytes, maxRowBytes } });
+  vi.mocked(dropRefusedCommands).mockResolvedValueOnce({ ok: false, code: 'forbidden' });
+  await render([movement, closure]);
+  expect(element('drop-row-movement')).not.toBeNull();
+  expect(element('drop-row-closure')).toBeNull();
+  expect(element('drop-more')?.textContent).toContain('1 more');
+  await submit();
+  expect(dropRefusedCommands).toHaveBeenCalledWith(expect.objectContaining({ selected: [movement] }));
+});
+
 it("says once why a register's later updates stay behind its oversized one", async () => {
   const movement = { ...rows[0], payload: { ...rows[0].payload, note: 'x'.repeat(1000) } };
   const closure = rows[1];

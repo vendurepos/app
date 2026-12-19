@@ -90,7 +90,7 @@ describe('plugin harness, custom fields and GET /tally/v1/info', () => {
       storeEpoch: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
       taxZone: { byAddress: false, countries: ['DK'], strategy: 'default' },
       maxShippingLines: 1, lineTax: { none: true, classes: true }, customerDisplay: { v: 1, snapshot: 1 }, paymentMethods: [], cashRounding: { v: 1 }, chargeTaxMode: { v: 1 },
-      productEdit: { v: 1 }, parkedTakeover: { v: 1 }, parkedDiscard: { v: 1 }, terminalFind: { v: 1 }, registerApprovalCounted: { v: 1 }, droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536 },
+      productEdit: { v: 1 }, parkedTakeover: { v: 1 }, parkedDiscard: { v: 1 }, terminalFind: { v: 1 }, registerApprovalCounted: { v: 1 }, droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536, maxRowBytes: 1048576 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false,
       permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']),
       cashierCheck: { v: 2 }, moneyUnits: 'store',

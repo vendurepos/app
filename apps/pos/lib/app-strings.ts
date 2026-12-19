@@ -1048,6 +1048,7 @@ export const APP_EN = {
   'vendurepos.register_drop.too_large': 'These till updates are too large to send together. Nothing was dropped.',
   'vendurepos.register_drop.oversized': "{register} · {kind} is too large for the online store to record, so it can't be dropped from this till.",
   'vendurepos.register_drop.held': 'An earlier update on {register} is too large to drop here, so this register keeps waiting.',
+  'vendurepos.register_drop.over_store_limit': "{register} · {kind} is larger than the online store's commands body limit, so it can't be dropped from this till.",
   'vendurepos.register_drop.mismatch': "The online store's answer didn't match these till updates. Nothing was dropped.",
   'vendurepos.register_drop.failed': "Couldn't drop these till updates. Nothing changed.",
   'vendurepos.register_conflict.open_elsewhere': 'This register is open on another till.',
