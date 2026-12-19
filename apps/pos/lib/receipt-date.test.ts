@@ -10,7 +10,7 @@ const hooks = await vi.hoisted(async () => {
   const web = pathToFileURL(createRequire(import.meta.url).resolve('react-native-web')).href;
   const stubs: Record<string, string> = {
     'react-native': web,
-    'react-native-svg': 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,G=n,Line=n,Path=n,Polyline=n,Rect=n;',
+    'react-native-svg': 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,Defs=n,G=n,Line=n,Mask=n,Path=n,Polyline=n,Rect=n;',
     uniwind: 'data:text/javascript,export const useCSSVariable=()=>undefined,useResolveClassNames=()=>({});',
   };
   return registerHooks({ resolve: (specifier, context, next) => stubs[specifier] ? { url: stubs[specifier], shortCircuit: true } : next(specifier, context) });

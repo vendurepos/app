@@ -20,7 +20,7 @@ import { parseTenderMethods } from './tender-methods';
 // react-native-web (as the web build does) and an empty react-native-svg (the tiles' icons only).
 // It stubs uniwind too: its web module needs CSSOM globals happy-dom lacks, and the icons use it only on native.
 const web = pathToFileURL(createRequire(import.meta.url).resolve('react-native-web')).href;
-const svg = 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,G=n,Line=n,Path=n,Polyline=n,Rect=n;';
+const svg = 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,Defs=n,G=n,Line=n,Mask=n,Path=n,Polyline=n,Rect=n;';
 const uniwind = 'data:text/javascript,export const useCSSVariable=()=>undefined,useResolveClassNames=()=>({});';
 const hooks = registerHooks({
   resolve: (specifier, context, next) => specifier === 'react-native' ? { url: web, shortCircuit: true }

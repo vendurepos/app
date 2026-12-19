@@ -34,7 +34,7 @@ export async function openAllProducts(page: Page) {
   await waitForProductGridSettled(page);
 }
 
-/** The grid renders only a window of tiles. TallyUI 6.47.0's wider padding gives 3 columns at 960 px, so a tile further down is absent from the DOM until the grid scrolls. */
+/** The grid renders only a window of tiles, so a tile further down is absent from the DOM until the grid scrolls. */
 export async function productTile(page: Page, name: string): Promise<Locator> {
   const tile = page.getByTestId(`product-tile-${name}`);
   const grid = page.getByTestId('product-grid-list');
