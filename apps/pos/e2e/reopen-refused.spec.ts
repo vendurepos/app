@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import type { AnyCommandEnvelope, OrderCreateEnvelope, OrderCreatePayload } from '@tallyui/core';
 import { lineAction } from './cart-line';
 import { checkout, takePayment, typeAmount } from './checkout';
-import { chooseTillOrders, openAllProducts, openRegister } from './register';
+import { chooseTillOrders, openAllProducts, openRegister, openRegisterPanel } from './register';
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 const CHANNEL_TOKEN = 'vendurepos-dev-pos';
@@ -66,7 +66,7 @@ test('r1: a split sale the store refused for its total is reopened from Store he
   const { sent, completeRefusedSale } = await startSale(page);
   const expectCarriedCashOnce = async () => {
     await page.getByTestId('orders-open').click();
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('105.00');
     await page.getByTestId('register-panel-dismiss').click();
     await page.getByTestId('orders-open').click();

@@ -102,11 +102,10 @@ export async function waitForBoxSettled(target: Locator, message: string) {
     .toBe(3);
 }
 
-/** Press a Reports card's head once its box has stopped moving: TallyUI 6.48.0's cards measure their section and re-lay out after it mounts or resizes, and a press while they move lands on another card (app#1183). */
-export async function openReportCard(page: Page, card: string) {
-  const head = page.getByTestId(`card-${card}-open`);
-  await waitForBoxSettled(head, `Expected the ${card} card head to stop moving`);
-  await head.click();
+/** Open the register panel, then wait for its slide-in to end: TallyUI's side sheet slides in over 250 ms, and a press during the slide lands on the neighbouring footer button (app#1184 CI: Print X report came up on Close register). */
+export async function openRegisterPanel(page: Page) {
+  await page.getByTestId('register-open-panel').click();
+  await waitForBoxSettled(page.getByTestId('register-panel'), 'Expected the register panel to finish sliding in');
 }
 
 /** Press Orders' "This till" scope once its box has stopped moving, and check it took (#928: a press during layout went to orders-panel). */

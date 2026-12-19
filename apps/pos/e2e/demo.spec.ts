@@ -11,7 +11,7 @@ import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openReportCard, productTile } from './register';
+import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openRegisterPanel, productTile } from './register';
 import { wedgeScan } from './wedge';
 const OPEN_REGISTER_TEXT = APP_EN['vendurepos.pay_gate.open_register'];
 
@@ -2196,7 +2196,7 @@ test('a sale with cash taken, reloaded and then its register closed, is in no li
   await cart.getByTestId('cart-restored-dismiss').click();
 
   // After a reload the sale is at the cart stage, so the register closes with only a warning.
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const panel = page.getByTestId('register-panel');
   await expect(panel.getByTestId('register-panel-expected')).toContainText('€105.00');
   await panel.getByTestId('register-panel-close').click();
@@ -2289,7 +2289,7 @@ async function resumeAndCompleteUnfinishedMugSale(page: Page) {
   expect(await newestOrderPaymentAmounts(page)).toEqual([500, 452]);
   // Each leg counts in the session that took it: this session took only the €4.52.
   await page.getByTestId('new-sale').click();
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€104.52');
 }
 
@@ -2693,7 +2693,7 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await expect(page.getByTestId('reports-panel')).toBeVisible();
 
   const panel = page.getByTestId('detail-panel');
-  await openReportCard(page, 'payments');
+  await page.getByTestId('card-payments-open').click();
   await expect(panel).toBeVisible();
   await expect(panel).toContainText('Sales by payment method');
   // The store's figures: the period only, no till-only marker (8.1n).
@@ -2709,13 +2709,13 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('reports-panel')).toBeVisible();
 
-  await openReportCard(page, 'products');
+  await page.getByTestId('card-products-open').click();
   await expect(panel).toContainText('Top products');
   await expect(page.getByTestId('detail-panel-table')).toContainText('€9.52');
   await page.getByTestId('detail-panel-close').click();
   await expect(panel).toHaveCount(0);
 
-  await openReportCard(page, 'where-sold');
+  await page.getByTestId('card-where-sold-open').click();
   await expect(panel).toContainText('Channels');
   await expect(page.getByTestId('detail-panel-table')).toContainText('In store');
   const [channelsDownload] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
@@ -2728,7 +2728,7 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   // The demo-pairs size, as 10d/10e, set before the sheet opens so it lays out at that width;
   // the PNG is made docs/v2-parity/demo-pairs/10h-reports-card-panel-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
-  await openReportCard(page, 'taxes');
+  await page.getByTestId('card-taxes-open').click();
   await expect(panel).toContainText('Taxes collected');
   // Let the sheet's slide-in settle before the shot.
   await page.waitForTimeout(500);
@@ -2741,11 +2741,11 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await expect(page.getByTestId('card-cashiers')).toBeVisible();
 
   // No panel for Orders or Refunds in TallyUI 5.0.0: both open the Orders screen (stand-in until TallyUI/tallyui#1215).
-  await openReportCard(page, 'orders');
+  await page.getByTestId('card-orders-open').click();
   await expect(page.getByTestId('reports-panel')).toHaveCount(0);
   await expect(page.getByTestId('orders-panel')).toBeVisible();
   await page.getByTestId('reports-open').click();
-  await openReportCard(page, 'refunds');
+  await page.getByTestId('card-refunds-open').click();
   await expect(page.getByTestId('reports-panel')).toHaveCount(0);
   await expect(page.getByTestId('orders-panel')).toBeVisible();
 });
@@ -2784,7 +2784,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(storeCashierLegend).toContainText('cashier@demo.vendurepos.com');
   await expect(storeCashierLegend).toContainText('€9.52');
   await expect(page.getByTestId('card-cashiers-legend-1')).toHaveCount(0);
-  await openReportCard(page, 'cashiers');
+  await page.getByTestId('card-cashiers-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by cashier');
   await expect(page.getByTestId('detail-panel-scope')).not.toContainText('This till only');
   await expect(page.getByTestId('detail-panel-table')).toContainText('cashier@demo.vendurepos.com');
@@ -2794,7 +2794,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(storeBrandLegend).toContainText('Tally');
   await expect(storeBrandLegend).toContainText('€9.52');
   await expect(page.getByTestId('card-brands-legend-1')).toHaveCount(0);
-  await openReportCard(page, 'brands');
+  await page.getByTestId('card-brands-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
   await expect(page.getByTestId('detail-panel-scope')).not.toContainText('This till only');
   await expect(page.getByTestId('detail-panel-table')).toContainText('€9.52');
@@ -2833,7 +2833,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(brandLegend).toContainText('€8.00');
   await expect(page.getByTestId('card-brands-legend-1')).toHaveCount(0);
 
-  await openReportCard(page, 'cashiers');
+  await page.getByTestId('card-cashiers-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by cashier');
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
   await expect(page.getByTestId('detail-panel-table')).toContainText('cashier@demo.vendurepos.com');
@@ -2844,7 +2844,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 
-  await openReportCard(page, 'brands');
+  await page.getByTestId('card-brands-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
   await expect(page.getByTestId('detail-panel-table')).toContainText('Tally');
@@ -2855,14 +2855,14 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 
-  await openReportCard(page, 'where-sold');
+  await page.getByTestId('card-where-sold-open').click();
   const [channelsDownload] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
   expect(channelsDownload.suggestedFilename()).toMatch(/^sales-channels-this-till-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 
   // A till-only Categories panel, open when the store's figures come back.
-  await openReportCard(page, 'categories');
+  await page.getByTestId('card-categories-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by category');
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
   await expect(page.getByTestId('detail-panel-table')).toContainText('€8.00');
@@ -2883,7 +2883,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
 
   await page.context().setOffline(true);
   await expect(page.getByTestId('reports-till-only')).toBeVisible();
-  await openReportCard(page, 'brands');
+  await page.getByTestId('card-brands-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
   await page.context().setOffline(false);
   // The Brands panel stays open and switches to the store's gross (€9.52), not the till's net (€8.00).
@@ -2923,7 +2923,7 @@ test('a store card the report hides closes its open panel, and it stays closed (
   await page.context().setOffline(true);
   await expect(page.getByTestId('reports-till-only')).toHaveText('This till only, offline');
   await expect(page.getByTestId('card-brands-legend-0')).toContainText('Tally');
-  await openReportCard(page, 'brands');
+  await page.getByTestId('card-brands-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
 
@@ -3081,7 +3081,7 @@ test("Reports shows this till's figures only when the store refuses the report",
   await expect(page.getByTestId('reports-print-error')).toHaveCount(0);
   await expect(page.getByTestId('reports-export-error')).toHaveCount(0);
   // A till-only panel says so on screen and in its file name (8.1n).
-  await openReportCard(page, 'categories');
+  await page.getByTestId('card-categories-open').click();
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by category');
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/^(\d{4}-\d{2}-\d{2}) · This till only$/);
   const [panelDownload] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
@@ -3168,7 +3168,7 @@ test('a demo cashier refunds a mug from the order sheet; stock comes back and ex
 
   // €100.00 float + €19.04 cash sale − €19.04 cash refunded.
   await page.getByTestId('orders-open').click();
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€100.00');
 });
 
@@ -3244,7 +3244,7 @@ test('the demo signs in with one click, sells, runs a register day, keeps it ove
   expect(await mugStock(page)).toBe(MUG_SEED_STOCK - 2);
 
   // A register day: counted and closed, €100.00 + €19.04 expected, and the Z report.
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const panel = page.getByTestId('register-panel');
   await expect(panel.getByTestId('register-panel-expected')).toContainText('€119.04');
   await panel.getByTestId('register-panel-close').click();
@@ -3293,7 +3293,7 @@ test('a till without the approve permission counts blind; after closing it sees 
   await expectSignedIn(page);
   await openRegister(page);
 
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const panel = page.getByTestId('register-panel');
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId('register-panel-expected')).toHaveCount(0);
@@ -3354,7 +3354,7 @@ test('one click from a fresh visit at phone width', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('nav-drawer')).toHaveCount(0);
   await expect(page.getByTestId('register-open-panel')).toBeInViewport();
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await expect(page.getByTestId('register-panel-dismiss')).toBeInViewport();
   await page.getByTestId('register-panel-dismiss').click();
   await expect(page.getByTestId('register-panel')).toHaveCount(0);
@@ -3956,7 +3956,7 @@ test('a counting register holds the till to it until it is closed', async ({ pag
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel-close').click();
   await expect(page.getByTestId('count-amount')).toBeVisible();
   await openSettings(page, 'general');
@@ -3973,7 +3973,7 @@ test('the count warns about a parked sale before the register closes', async ({ 
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel-close').click();
   await expect(page.getByTestId('count-amount')).toBeVisible();
   await expect(page.getByTestId('close-warnings')).toHaveCount(0);
@@ -3986,7 +3986,7 @@ test('the count warns about a parked sale before the register closes', async ({ 
   await page.getByTestId('parked-sales-dismiss').click();
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
 
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel-close').click();
   await expect(page.getByTestId('close-warnings')).toBeVisible();
   await expect(page.getByTestId('close-warning-parkedSales')).toHaveText('1 parked sale');
@@ -4005,7 +4005,7 @@ test('the register panel names the register the till is at', async ({ page }) =>
   await page.getByTestId('register-choice-demo-front-counter').click();
   await page.getByTestId('settings-back').click();
   await openRegister(page);
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await expect(page.getByTestId('register-panel-title')).toHaveText('Front counter');
   await page.getByTestId('register-panel-close').click();
   await expect(page.getByTestId('count-title')).toHaveText('Close Front counter');
@@ -4064,7 +4064,7 @@ test("over the till's limit, a close needs a typed approver, recorded as typed",
   const card = page.getByTestId('open-register-card');
   await card.getByTestId('open-register-amount').fill('100.00');
   await card.getByTestId('open-register-button').click();
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel-close').click();
   await page.getByTestId('count-amount').fill('90.00');
   await page.getByTestId('count-close').click();
@@ -4158,7 +4158,7 @@ test('a demo till prints an X report mid-shift and stays open', async ({ page })
   await card.getByTestId('open-register-amount').fill('100.00');
   await card.getByTestId('open-register-button').click();
   // v2 prints the X report from the register panel's footer (parity 6.2).
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const panel = page.getByTestId('register-panel');
   await panel.getByTestId('register-panel-print').click();
   await expect(page.frameLocator('#vendurepos-print').locator('p', { hasText: 'X report · Register open' })).toHaveCount(1);
@@ -4185,7 +4185,7 @@ test("the register panel is v2's side sheet: store and session age, the drawer h
   await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
   await page.getByTestId('new-sale').click();
 
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const panel = page.getByTestId('register-panel');
   await expect(panel.getByTestId('register-panel-title')).toHaveText('Register');
   const description = panel.getByTestId('register-panel-description');
@@ -4307,7 +4307,7 @@ test('the open-register card shows the last closure and its counted chip after a
   await expectSignedIn(page);
   await openRegister(page);
 
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel-close').click();
   const count = page.getByTestId('register-count');
   await count.getByTestId('count-amount').fill('100.00');
@@ -4705,7 +4705,7 @@ test('A parked payment is safe through a pending hand-over (#508)', async ({ pag
   const tender = page.getByTestId('tender-pane');
   const panel = page.getByTestId('register-panel');
   const otherTenders = async () => {
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     const text = await panel.getByTestId('register-panel-other-tenders').textContent();
     await panel.getByTestId('register-panel-dismiss').click();
     await expect(panel).toHaveCount(0);
@@ -4814,7 +4814,7 @@ test('a closed till lists its closures and reprints a Z as a copy', async ({ pag
   const card = page.getByTestId('open-register-card');
   await card.getByTestId('open-register-amount').fill('100.00');
   await card.getByTestId('open-register-button').click();
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel-close').click();
   await page.getByTestId('count-amount').fill('100.00');
   await page.getByTestId('count-close').click();
@@ -4874,7 +4874,7 @@ test("Reports › Closures lists every register's closures and opens one to its 
   const card = page.getByTestId('open-register-card');
   await card.getByTestId('open-register-amount').fill('100.00');
   await card.getByTestId('open-register-button').click();
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await page.getByTestId('register-panel-close').click();
   await page.getByTestId('count-amount').fill('100.00');
   await page.getByTestId('count-close').click();
@@ -6173,7 +6173,7 @@ test('a parked sale holding a payment is counted by the register and cannot be d
   await expectSignOut(false);
   const panel = page.getByTestId('register-panel');
   const otherTenders = async (amount: string) => {
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await expect(panel.getByTestId('register-panel-other-tenders')).toContainText(amount);
     await expect(panel.getByTestId('register-panel-other-tenders')).not.toContainText('€10.00');
     await panel.getByTestId('register-panel-dismiss').click();
@@ -6285,7 +6285,7 @@ test("the register's drawer counts a payment while its sale is still open, once"
   const panel = page.getByTestId('register-panel');
   const hero = panel.getByTestId('register-panel-hero');
   const drawer = async (amount: string) => {
-    await page.getByTestId('register-open-panel').click();
+    await openRegisterPanel(page);
     await expect(hero).toContainText(amount);
     await panel.getByTestId('register-panel-dismiss').click();
     await expect(panel).toHaveCount(0);
@@ -6311,7 +6311,7 @@ test("the register's drawer counts a payment while its sale is still open, once"
   await takePayment(page);
   await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
   await page.getByTestId('new-sale').click();
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   await expect(hero).toContainText('€105.00');
   await expect(panel.getByTestId('register-panel-other-tenders')).toContainText('€4.52');
 });
@@ -6570,7 +6570,7 @@ test('a demo cashier who closes the register during a checkout is told to finish
   const tender = page.getByTestId('tender-pane');
   await expect(tender).toBeVisible();
 
-  await page.getByTestId('register-open-panel').click();
+  await openRegisterPanel(page);
   const panel = page.getByTestId('register-panel');
   await panel.getByTestId('register-panel-close').click();
   await expect(panel.getByText('Finish or cancel the sale in progress first.', { exact: true })).toBeVisible();
