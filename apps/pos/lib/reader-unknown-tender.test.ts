@@ -16,7 +16,7 @@ import { terminalLegStore } from './terminal-legs';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const web = pathToFileURL(createRequire(import.meta.url).resolve('react-native-web')).href;
-const svg = 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,G=n,Line=n,Path=n,Polyline=n,Rect=n;';
+const svg = 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,Defs=n,G=n,Line=n,Mask=n,Path=n,Polyline=n,Rect=n;';
 const uniwind = 'data:text/javascript,export const useCSSVariable=()=>undefined,useResolveClassNames=()=>({});';
 const hooks = registerHooks({
   resolve: (specifier, context, next) => specifier === 'react-native' ? { url: web, shortCircuit: true }

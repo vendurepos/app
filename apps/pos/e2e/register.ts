@@ -34,7 +34,7 @@ export async function openAllProducts(page: Page) {
   await waitForProductGridSettled(page);
 }
 
-/** The grid renders only a window of tiles. TallyUI 6.47.0's wider padding gives 3 columns at 960 px, so a tile further down is absent from the DOM until the grid scrolls. */
+/** The grid renders only a window of tiles, so a tile further down is absent from the DOM until the grid scrolls. */
 export async function productTile(page: Page, name: string): Promise<Locator> {
   const tile = page.getByTestId(`product-tile-${name}`);
   const grid = page.getByTestId('product-grid-list');
@@ -100,6 +100,13 @@ export async function waitForBoxSettled(target: Locator, message: string) {
       message,
     })
     .toBe(3);
+}
+
+/** Press a Reports card's head once its box has stopped moving: TallyUI 6.48.0's cards measure their section and re-lay out after it mounts or resizes, and a press while they move lands on another card (app#1183). */
+export async function openReportCard(page: Page, card: string) {
+  const head = page.getByTestId(`card-${card}-open`);
+  await waitForBoxSettled(head, `Expected the ${card} card head to stop moving`);
+  await head.click();
 }
 
 /** Press Orders' "This till" scope once its box has stopped moving, and check it took (#928: a press during layout went to orders-panel). */

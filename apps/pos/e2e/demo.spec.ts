@@ -11,7 +11,7 @@ import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, productTile } from './register';
+import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openReportCard, productTile } from './register';
 import { wedgeScan } from './wedge';
 const OPEN_REGISTER_TEXT = APP_EN['vendurepos.pay_gate.open_register'];
 
@@ -2693,7 +2693,7 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await expect(page.getByTestId('reports-panel')).toBeVisible();
 
   const panel = page.getByTestId('detail-panel');
-  await page.getByTestId('card-payments-open').click();
+  await openReportCard(page, 'payments');
   await expect(panel).toBeVisible();
   await expect(panel).toContainText('Sales by payment method');
   // The store's figures: the period only, no till-only marker (8.1n).
@@ -2709,13 +2709,13 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId('reports-panel')).toBeVisible();
 
-  await page.getByTestId('card-products-open').click();
+  await openReportCard(page, 'products');
   await expect(panel).toContainText('Top products');
   await expect(page.getByTestId('detail-panel-table')).toContainText('€9.52');
   await page.getByTestId('detail-panel-close').click();
   await expect(panel).toHaveCount(0);
 
-  await page.getByTestId('card-where-sold-open').click();
+  await openReportCard(page, 'where-sold');
   await expect(panel).toContainText('Channels');
   await expect(page.getByTestId('detail-panel-table')).toContainText('In store');
   const [channelsDownload] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
@@ -2728,7 +2728,7 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   // The demo-pairs size, as 10d/10e, set before the sheet opens so it lays out at that width;
   // the PNG is made docs/v2-parity/demo-pairs/10h-reports-card-panel-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
-  await page.getByTestId('card-taxes-open').click();
+  await openReportCard(page, 'taxes');
   await expect(panel).toContainText('Taxes collected');
   // Let the sheet's slide-in settle before the shot.
   await page.waitForTimeout(500);
@@ -2741,11 +2741,11 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await expect(page.getByTestId('card-cashiers')).toBeVisible();
 
   // No panel for Orders or Refunds in TallyUI 5.0.0: both open the Orders screen (stand-in until TallyUI/tallyui#1215).
-  await page.getByTestId('card-orders-open').click();
+  await openReportCard(page, 'orders');
   await expect(page.getByTestId('reports-panel')).toHaveCount(0);
   await expect(page.getByTestId('orders-panel')).toBeVisible();
   await page.getByTestId('reports-open').click();
-  await page.getByTestId('card-refunds-open').click();
+  await openReportCard(page, 'refunds');
   await expect(page.getByTestId('reports-panel')).toHaveCount(0);
   await expect(page.getByTestId('orders-panel')).toBeVisible();
 });
@@ -2784,7 +2784,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(storeCashierLegend).toContainText('cashier@demo.vendurepos.com');
   await expect(storeCashierLegend).toContainText('€9.52');
   await expect(page.getByTestId('card-cashiers-legend-1')).toHaveCount(0);
-  await page.getByTestId('card-cashiers-open').click();
+  await openReportCard(page, 'cashiers');
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by cashier');
   await expect(page.getByTestId('detail-panel-scope')).not.toContainText('This till only');
   await expect(page.getByTestId('detail-panel-table')).toContainText('cashier@demo.vendurepos.com');
@@ -2794,7 +2794,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(storeBrandLegend).toContainText('Tally');
   await expect(storeBrandLegend).toContainText('€9.52');
   await expect(page.getByTestId('card-brands-legend-1')).toHaveCount(0);
-  await page.getByTestId('card-brands-open').click();
+  await openReportCard(page, 'brands');
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
   await expect(page.getByTestId('detail-panel-scope')).not.toContainText('This till only');
   await expect(page.getByTestId('detail-panel-table')).toContainText('€9.52');
@@ -2833,7 +2833,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(brandLegend).toContainText('€8.00');
   await expect(page.getByTestId('card-brands-legend-1')).toHaveCount(0);
 
-  await page.getByTestId('card-cashiers-open').click();
+  await openReportCard(page, 'cashiers');
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by cashier');
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
   await expect(page.getByTestId('detail-panel-table')).toContainText('cashier@demo.vendurepos.com');
@@ -2844,7 +2844,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 
-  await page.getByTestId('card-brands-open').click();
+  await openReportCard(page, 'brands');
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
   await expect(page.getByTestId('detail-panel-table')).toContainText('Tally');
@@ -2855,14 +2855,14 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 
-  await page.getByTestId('card-where-sold-open').click();
+  await openReportCard(page, 'where-sold');
   const [channelsDownload] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
   expect(channelsDownload.suggestedFilename()).toMatch(/^sales-channels-this-till-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 
   // A till-only Categories panel, open when the store's figures come back.
-  await page.getByTestId('card-categories-open').click();
+  await openReportCard(page, 'categories');
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by category');
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
   await expect(page.getByTestId('detail-panel-table')).toContainText('€8.00');
@@ -2883,7 +2883,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
 
   await page.context().setOffline(true);
   await expect(page.getByTestId('reports-till-only')).toBeVisible();
-  await page.getByTestId('card-brands-open').click();
+  await openReportCard(page, 'brands');
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
   await page.context().setOffline(false);
   // The Brands panel stays open and switches to the store's gross (€9.52), not the till's net (€8.00).
@@ -2923,7 +2923,7 @@ test('a store card the report hides closes its open panel, and it stays closed (
   await page.context().setOffline(true);
   await expect(page.getByTestId('reports-till-only')).toHaveText('This till only, offline');
   await expect(page.getByTestId('card-brands-legend-0')).toContainText('Tally');
-  await page.getByTestId('card-brands-open').click();
+  await openReportCard(page, 'brands');
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by brand');
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
 
@@ -3081,7 +3081,7 @@ test("Reports shows this till's figures only when the store refuses the report",
   await expect(page.getByTestId('reports-print-error')).toHaveCount(0);
   await expect(page.getByTestId('reports-export-error')).toHaveCount(0);
   // A till-only panel says so on screen and in its file name (8.1n).
-  await page.getByTestId('card-categories-open').click();
+  await openReportCard(page, 'categories');
   await expect(page.getByTestId('detail-panel')).toContainText('Sales by category');
   await expect(page.getByTestId('detail-panel-scope')).toHaveText(/^(\d{4}-\d{2}-\d{2}) · This till only$/);
   const [panelDownload] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
