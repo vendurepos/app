@@ -1166,7 +1166,7 @@ test('saving Product search keeps the sale in progress: the cart and the open te
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const total = await page.getByTestId('cart-total').textContent();
 
   await openSettings(page, 'general');
@@ -1408,7 +1408,7 @@ test('a till that starts offline still shows its facet pills and the Brands card
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -1914,7 +1914,7 @@ test("the demo opens a seeded order and the till's own sale from the Orders pane
   await page.getByTestId('orders-open').click();
 
   const mug = CATALOGUE.find(product => product.variants.some(variant => variant.sku === 'TALLY-MUG'))!;
-  await page.getByTestId(`product-tile-${mug.name}`).click();
+  await (await productTile(page, mug.name)).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -2050,7 +2050,7 @@ test("the Orders register filter lists the store's registers by name, as v2's or
   expect(place).not.toBe('This device');
 
   const mug = CATALOGUE.find(product => product.variants.some(variant => variant.sku === 'TALLY-MUG'))!;
-  await page.getByTestId(`product-tile-${mug.name}`).click();
+  await (await productTile(page, mug.name)).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -2087,7 +2087,7 @@ test('on a phone, a sale brought back after a reload opens on the Cart tab with 
   await expectSignedIn(page);
   await openRegister(page);
 
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '5.00');
   await takePayment(page);
@@ -2123,7 +2123,7 @@ test("a till sale is stamped with the till's drawer, and the Orders register fil
   expect(ids.drawer).not.toBe(ids.device);
 
   const mug = CATALOGUE.find(product => product.variants.some(variant => variant.sku === 'TALLY-MUG'))!;
-  await page.getByTestId(`product-tile-${mug.name}`).click();
+  await (await productTile(page, mug.name)).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -2153,7 +2153,7 @@ test('a register rebind mid-tender leaves the sale on the drawer its tender pinn
   expect(drawer).not.toBe('demo-front-counter');
 
   const mug = CATALOGUE.find(product => product.variants.some(variant => variant.sku === 'TALLY-MUG'))!;
-  await page.getByTestId(`product-tile-${mug.name}`).click();
+  await (await productTile(page, mug.name)).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -2181,7 +2181,7 @@ test('a sale with cash taken, reloaded and then its register closed, is in no li
   await expectSignedIn(page);
   await openRegister(page);
 
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '5.00');
   await takePayment(page);
@@ -2240,7 +2240,7 @@ test('a sale with cash taken, then rebound to another open drawer and reloaded, 
   await rebindTill(page, drawer!);
   await expect(page.getByTestId('open-register-card')).toHaveCount(0);
 
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '5.00');
   await takePayment(page);
@@ -2313,7 +2313,7 @@ test("the order sheet names the customer, and the sale's day, time and cashier, 
   await page.getByTestId('orders-open').click();
 
   const mug = CATALOGUE.find(product => product.variants.some(variant => variant.sku === 'TALLY-MUG'))!;
-  await page.getByTestId(`product-tile-${mug.name}`).click();
+  await (await productTile(page, mug.name)).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -2358,7 +2358,7 @@ test("a demo cashier reprints a finished sale's receipt from the order sheet and
   await openRegister(page);
 
   // One mug, €9.52, paid from €10.00 in cash.
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -2414,7 +2414,7 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   await recordPrints(page);
 
   // One mug, €9.52, paid from €10.00 in cash.
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '10.00');
   await takePayment(page);
@@ -2508,7 +2508,7 @@ test('a discounted sale whose rounding line is inside the tolerance is not liste
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('product-tile-Canvas Apron').click();
   // The order discount spreads across both lines, so both count as discounted; the price keypad sets a new unit price instead.
   const cart = page.getByTestId('cart');
@@ -2599,7 +2599,7 @@ test("Reports shows the till's sale for today, and a scan closes it and adds", a
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -2680,7 +2680,7 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -2755,7 +2755,7 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -2904,7 +2904,7 @@ test('a store card the report hides closes its open panel, and it stays closed (
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -2945,7 +2945,7 @@ test("Reports' Categories card names the till's categories", async ({ page }) =>
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await expectBalanceAsEntry(page, '€9.52');
   await typeAmount(page, '9.52');
@@ -2972,7 +2972,7 @@ test('Reports names a store cashier this till never saw by its id', async ({ pag
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '9.52');
   await takePayment(page);
@@ -3005,7 +3005,7 @@ test("the store view's cashier filter lists another till's cashiers, and keeps t
   await expectSignedIn(page);
   await openRegister(page);
   for (const orderCount of [4, 5]) {
-    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await (await productTile(page, 'Tally Fixture Mug')).click();
     await checkout(page);
     await typeAmount(page, '9.52');
     await takePayment(page);
@@ -3095,7 +3095,7 @@ test('Reports opens on the drawer card: since, float + cash sales = expected, Pr
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -3131,8 +3131,8 @@ test('a demo cashier refunds a mug from the order sheet; stock comes back and ex
   await expectSignedIn(page);
   await openRegister(page);
   // Two mugs, €8.00 + 19 % = €9.52 each, paid in cash.
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€19.04');
@@ -3212,7 +3212,7 @@ test('the demo signs in with one click, sells, runs a register day, keeps it ove
   await openRegister(page);
   const cart = page.getByTestId('cart');
   const tender = page.getByTestId('tender-pane');
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const line = cart.getByTestId('cart-line-TALLY-MUG');
   await expect(line).toBeVisible();
   const inCart = page.getByTestId(`in-cart-${MUG_PRODUCT_ID}`);
@@ -3746,7 +3746,7 @@ test("Settings › General › Cart columns show an item's image and SKU, and Sp
   await expectSignedIn(page);
   await openRegister(page); // so the shot shows the cart lines, not the open-register card
   // The demo store gives the mug its bundled image and the TALLY-MUG SKU.
-  const product = page.getByTestId('product-tile-Tally Fixture Mug');
+  const product = await productTile(page, 'Tally Fixture Mug');
   await product.click();
   await product.click();
   const cart = page.getByTestId('cart');
@@ -3809,7 +3809,7 @@ test('Settings › General › Cart columns move up and down, and the cart draws
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const heads = page.getByTestId('till-cart').getByRole('columnheader');
   await expect(heads).toHaveText(['Qty', 'Item', 'Price', 'Total']);
   await openSettings(page, 'general');
@@ -3836,7 +3836,7 @@ test('Settings › General › Cart sorts the items newest or oldest at top', as
   await expectSignedIn(page);
   await openRegister(page);
   await page.getByTestId('product-tile-Canvas Apron').click();
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const cart = page.getByTestId('cart');
   const lineOrder = () => cart.locator('[data-testid="cart-line-APP-APRON"], [data-testid="cart-line-TALLY-MUG"]')
     .evaluateAll(els => els.map(el => el.getAttribute('data-testid')));
@@ -3849,7 +3849,7 @@ test('Settings › General › Cart sorts the items newest or oldest at top', as
   await page.screenshot({ path: test.info().outputPath('04h-cart-sort-vendurepos.png') });
   await page.getByTestId('settings-back').click();
   await expect.poll(lineOrder).toEqual(['cart-line-TALLY-MUG', 'cart-line-APP-APRON']);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expect(cart.getByTestId('cart-line-TALLY-MUG').getByTestId('quantity-popover-trigger')).toHaveText('2');
   await expect.poll(lineOrder).toEqual(['cart-line-TALLY-MUG', 'cart-line-APP-APRON']);
   await openSettings(page, 'general');
@@ -3980,7 +3980,7 @@ test('the count warns about a parked sale before the register closes', async ({ 
   await page.getByTestId('count-back').click();
   await expect(page.getByTestId('count-amount')).toHaveCount(0);
 
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('parked-open').click();
   await page.getByTestId('parked-sales-park').click();
   await page.getByTestId('parked-sales-dismiss').click();
@@ -4178,7 +4178,7 @@ test("the register panel is v2's side sheet: store and session age, the drawer h
   await expectSignedIn(page);
   await openRegister(page);
   // One mug by card, €8.00 + 19 % = €9.52.
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await page.getByTestId('tender-method-card-terminal').click();
   await takePayment(page);
@@ -4220,7 +4220,7 @@ test('the cashier sheet shows the register and since in its header, your sales t
   await expectSignedIn(page);
   await openRegister(page);
 
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expectBalanceAsEntry(page, '€9.52');
@@ -4356,7 +4356,7 @@ test('Hand the till to another account parks the open sale for this cashier', as
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
 
   await page.getByTestId('register-bar-cashier').click();
@@ -4503,7 +4503,7 @@ test('A sale in payment is not parked by a hand-over: the switch says why and ke
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expect(tender).toBeVisible();
@@ -4544,7 +4544,7 @@ test('Sign out and Hand over wait while the sale holds a payment (#504)', async 
   };
 
   // 1. A cart with lines and no payment: open.
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expectSignOut(false);
   await closeSheet();
 
@@ -4572,7 +4572,7 @@ test('Sign out and Hand over wait while the sale holds a payment (#504)', async 
   await page.getByTestId('receipt').getByTestId('new-sale').click();
 
   // 4. A cash payment cancelled (its leg voided): open again.
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await tender.getByTestId('tender-method-cash').click();
   await typeAmount(page, '5.00');
@@ -4594,7 +4594,7 @@ test('Sign out and Hand over wait while a sale switch is in flight (#510)', asyn
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const mugTab = page.getByRole('tab', { includeHidden: true }).filter({ hasText: 'Tally Fixture Mug' });
   await expect(mugTab).toHaveAttribute('aria-selected', 'true');
   await page.getByTestId('new-sale-tab').click();
@@ -4672,7 +4672,7 @@ test('Sign out replaces the till at once, so nothing is taken while it is pendin
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('register-bar-cashier').click();
   await page.getByTestId('cashier-sheet').getByTestId('sign-out').click();
 
@@ -4713,7 +4713,7 @@ test('A parked payment is safe through a pending hand-over (#508)', async ({ pag
   };
 
   // 1. €5.00 kept on the sale as the #503 test keeps it (External, taken before the store's list is in), then parked.
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await tender.getByTestId('tender-method-external').click();
   await typeAmount(page, '5.00');
@@ -5010,7 +5010,7 @@ test('a demo visitor attaches a customer and sees it on the receipt', async ({ p
   await page.getByLabel('Search customers').fill('ada');
   await page.getByTestId('customer-picker').getByText('Ada Lovelace', { exact: true }).click();
   await expect(page.getByTestId('sale-customer')).toContainText('Ada Lovelace');
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await typeAmount(page, '9.52');
@@ -5037,7 +5037,7 @@ test('a default customer starts each new sale and can be removed from one', asyn
   await page.getByTestId('settings-back').click();
   await openRegister(page);
   await expect(page.getByTestId('sale-customer')).toHaveText('Ada Lovelace');
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await typeAmount(page, '9.52');
@@ -5050,7 +5050,7 @@ test('a default customer starts each new sale and can be removed from one', asyn
   await page.getByTestId('customer-remove').click();
   await expect(page.getByTestId('sale-customer')).toHaveCount(0);
   await expect(page.getByTestId('customer-chip')).toContainText('Guest');
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expect(page.getByTestId('sale-customer')).toHaveCount(0);
   await checkout(page);
   await typeAmount(page, '9.52');
@@ -5086,7 +5086,7 @@ test("the receipt's buttons stay put when the sale reaches the store", async ({ 
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '9.52');
   await takePayment(page);
@@ -5112,7 +5112,7 @@ test("a demo cashier sees Guest in the cart's customer chip and a toast when an 
 
   // The mug's cart line is named as the product.
   const toast = page.getByTestId('add-toast');
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expect(page.getByTestId('cart')).toContainText('Tally Fixture Mug');
   await expect(page.getByTestId('cart').getByTestId('cart-paid')).toHaveCount(0);
   await expect(toast).toBeVisible();
@@ -5120,7 +5120,7 @@ test("a demo cashier sees Guest in the cart's customer chip and a toast when an 
   await expect(toast).toBeHidden({ timeout: 5000 });
 
   // One more on the same line toasts too.
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expect(toast).toBeVisible();
 });
 
@@ -5129,7 +5129,7 @@ test('the ⋮ beside Checkout opens Order details, and Void drops the sale', asy
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const cart = page.getByTestId('cart');
   await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
   await page.getByTestId('order-details-open').click();
@@ -5152,7 +5152,7 @@ test("Order details › Print prints the open sale as a bill, not paid: no payme
   await expectSignedIn(page);
   await openRegister(page);
   await recordPrints(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expect(page.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
   const total = await page.getByTestId('cart-total').textContent();
   await page.getByTestId('order-details-open').click();
@@ -5176,7 +5176,7 @@ test('Order details › Print shows a line discount on the bill as v2 does: the 
   await expectSignedIn(page);
   await openRegister(page);
   await recordPrints(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await lineAction(page, 'TALLY-MUG', 'discount');
   const group = page.getByTestId('cart').getByRole('group', { name: 'Discount on Tally Fixture Mug' });
   await group.getByRole('button', { name: 'Percent' }).click();
@@ -5200,7 +5200,7 @@ test('Order details keeps a customer note on the sale and sends it to the store 
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
   await page.getByTestId('order-details-open').click();
   await expect(page.getByTestId('order-details')).toContainText('Customer note');
@@ -5218,7 +5218,7 @@ test('Order details keeps a customer note on the sale and sends it to the store 
   await tender.getByTestId('tender-complete').click();
   await expect.poll(async () => ((await demoState(page))?.orders.at(-1) as { note?: string } | undefined)?.note).toBe('Gift wrap, please');
   await page.getByTestId('receipt').getByTestId('new-sale').click();
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('order-details-open').click();
   await expect(page.getByTestId('order-details-note')).toHaveValue('');
 });
@@ -5238,7 +5238,7 @@ test('the till follows the device\'s dark scheme and prints its receipt in light
   await expect(shell).toHaveCSS('background-color', 'rgb(13, 17, 23)');
 
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await typeAmount(page, '9.52');
@@ -5383,7 +5383,7 @@ test('with printing after each sale on, the receipt prints once by itself', asyn
   await expect(page.getByTestId('auto-print-toggle')).toHaveAttribute('aria-checked', 'true');
   await page.getByTestId('settings-back').click();
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await typeAmount(page, '9.52');
@@ -5404,7 +5404,7 @@ test('with printing after each sale on, the receipt prints once by itself', asyn
   await page.getByTestId('auto-print-toggle').click();
   await expect(page.getByTestId('auto-print-toggle')).toHaveAttribute('aria-checked', 'false');
   await page.getByTestId('settings-back').click();
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '9.52');
   await takePayment(page);
@@ -5501,7 +5501,7 @@ async function expectSaleStored(page: Page) {
 
 /** One mug, paid exactly in cash. */
 async function sellMug(page: Page, receiptShown = true /* receiptShown is false when Auto-show receipt is off, so there is no receipt to settle. */) {
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '9.52');
   await takePayment(page);
@@ -5621,7 +5621,7 @@ test.describe('with a network printer', () => {
     expect(printer.posts).toBe(1);
     expect(await page.evaluate(() => window.printJobs)).toBe(0);
     // The next add takes it away, well before its own 10 s timer would.
-    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await (await productTile(page, 'Tally Fixture Mug')).click();
     await expect(page.getByTestId('print-failed-toast')).toHaveCount(0, { timeout: 2000 });
   });
 
@@ -5880,7 +5880,7 @@ test('with the receipt after each sale off, a cash sale ends on an empty cart, a
   await page.getByTestId('settings-back').click();
   await openRegister(page);
 
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '9.52');
   await takePayment(page);
@@ -5894,7 +5894,7 @@ test('with the receipt after each sale off, a cash sale ends on an empty cart, a
   await page.getByTestId('auto-show-receipt-toggle').click();
   await expect(page.getByTestId('auto-show-receipt-toggle')).toHaveAttribute('aria-checked', 'true');
   await page.getByTestId('settings-back').click();
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await typeAmount(page, '9.52');
   await takePayment(page);
@@ -5928,7 +5928,7 @@ test('a demo cashier changes a line\'s price and sells at it', async ({ page }) 
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const cart = page.getByTestId('cart');
   await cart.getByTestId('cart-line-TALLY-MUG').getByTestId('price-popover-trigger').click();
   await page.getByTestId('price-popover-keypad-key-5').click();
@@ -5951,7 +5951,7 @@ test('a demo cashier takes 10 % off a line on its price keypad, and lines keep t
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const line = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
   await expect(line.getByRole('button', { name: 'Discount', exact: true })).toHaveCount(0);
   await expect(line.getByTestId('line-remove-TALLY-MUG')).toHaveCount(0);
@@ -5973,7 +5973,7 @@ test('The quantity keypad steps the line up and down, writes on close, discards 
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const line = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
   await expect(line).toBeVisible();
   const inCart = page.getByTestId(`in-cart-${MUG_PRODUCT_ID}`);
@@ -6019,7 +6019,7 @@ test('Settings › General sets the quick discounts the price keypad offers', as
   await expect(page.getByTestId('quick-discounts')).toHaveValue('50, 20');
   await page.getByTestId('settings-back').click();
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const line = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
   await line.getByTestId('price-popover-trigger').click();
   await expect(page.getByTestId('price-discount-50')).toBeVisible();
@@ -6039,7 +6039,7 @@ test('at phone width the price keypad folds into the line\'s quantity keypad', a
   await openRegister(page);
   await page.getByTestId('tab-products').click();
   await page.getByRole('searchbox').fill('Mug');
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('tab-cart').click();
   await expect(page.getByTestId('cart').getByTestId('price-popover-trigger')).toHaveCount(0);
   await lineAction(page, 'TALLY-MUG', 'price');
@@ -6052,7 +6052,7 @@ test('a demo cashier parks a sale, sells another, then resumes the parked one', 
   await expectSignedIn(page);
   await openRegister(page);
 
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('parked-open').click();
   await page.getByTestId('parked-sales-park').click();
   await expect(page.getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
@@ -6123,7 +6123,7 @@ test('a parked sale holding a payment is counted by the register and cannot be d
   const saleTab = page.getByTestId('open-sale-tabs').getByRole('tab', { selected: true });
 
   // 1. €5.00 on the default External tile, taken before the store's list is in; then the list arrives.
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await expect(tender.getByTestId('tender-methods').getByRole('button')).toHaveCount(2);
   await tender.getByTestId('tender-method-external').click();
@@ -6210,7 +6210,7 @@ test('a parked sale holding a payment is counted by the register and cannot be d
   await otherTenders('€5.00');
 
   // 6. A parked sale with no payment is discarded.
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('parked-open').click();
   await page.getByTestId('parked-sales-park').click();
   await expect(row).toHaveCount(1);
@@ -6245,7 +6245,7 @@ test('a demo cashier splits a sale between cash and card', async ({ page }) => {
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const cart = page.getByTestId('cart');
   await expect(cart.getByTestId('cart-paid')).toHaveText('€0.00');
@@ -6297,7 +6297,7 @@ test("the register's drawer counts a payment while its sale is still open, once"
     await expect(page.getByTestId('cart').getByTestId('cart-paid')).toHaveText('€5.00');
   };
   // One mug, €9.52: €5.00 cash taken, the sale still at its tender, is in the drawer already (TallyUI's liveSale).
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await takeCash();
   await drawer('€105.00');
@@ -6324,7 +6324,7 @@ test('a demo cashier splits a sale evenly two ways and pays one part in cash', a
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const cart = page.getByTestId('cart');
   const tender = page.getByTestId('tender-pane');
@@ -6371,7 +6371,7 @@ test("a demo cashier pays with the channel's Gift voucher tender tile, and the s
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   // One tile per Tally POS method the channel lists (DEMO_INFO.paymentMethods), none of the defaults' Card.
@@ -6400,7 +6400,7 @@ test('a store that lists no payment methods shows the two default tender tiles, 
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expect(tender.getByTestId('tender-method-cash')).toHaveText('Cash');
@@ -6418,7 +6418,7 @@ test('a demo cashier pays part of a sale by typing an amount, and the rest is le
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const cart = page.getByTestId('cart');
   const tender = page.getByTestId('tender-pane');
@@ -6435,7 +6435,7 @@ test('a demo cashier pays for one item first and the rest after', async ({ page 
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('product-tile-Canvas Apron').click();
   await checkout(page);
   const cart = page.getByTestId('cart');
@@ -6464,7 +6464,7 @@ test('a demo cashier pays for one item first under an order discount', async ({ 
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('product-tile-Canvas Apron').click();
   const cart = page.getByTestId('cart');
   const tender = page.getByTestId('tender-pane');
@@ -6505,7 +6505,7 @@ test('a demo cashier on a phone picks items to pay from the cart above the tende
   await openRegister(page);
   await page.getByTestId('tab-products').click();
   await page.getByRole('searchbox').fill('Mug');
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByRole('searchbox').fill('Apron');
   await page.getByTestId('product-tile-Canvas Apron').click();
   await page.getByTestId('tab-cart').click();
@@ -6537,7 +6537,7 @@ test('a demo cashier pays cash with a quick amount: the cart is locked beside th
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   await expect(page.getByTestId('product-tile-Tally Fixture Mug')).toBeHidden();
   const cart = page.getByTestId('cart');
@@ -6565,7 +6565,7 @@ test('a demo cashier who closes the register during a checkout is told to finish
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await checkout(page);
   const tender = page.getByTestId('tender-pane');
   await expect(tender).toBeVisible();
@@ -6588,7 +6588,7 @@ test('a demo cashier adds a fee, removes one and sells with a Reduced-class fee'
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const cart = page.getByTestId('cart');
   const form = cart.getByRole('group', { name: 'Add charge' });
   await cart.getByTestId('add-charge').click();
@@ -6623,7 +6623,7 @@ test('A demo cashier adds a 10% fee, and a tax-exclusive store offers no Amount 
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const cart = page.getByTestId('cart');
   const form = cart.getByRole('group', { name: 'Add charge' });
   await cart.getByTestId('add-charge').click();
@@ -7150,7 +7150,7 @@ test('a demo cashier keeps two sales open as tabs under the cart and switches be
   await expect(page.getByTestId('open-sale-tabs')).toBeVisible();
   await expect(page.getByTestId('new-sale-tab-label')).toHaveText('New');
 
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   const mugTab = page.getByRole('tab', { name: /Tally Fixture Mug/ });
   await expect(mugTab).toBeVisible();
   await expect(mugTab).toHaveAttribute('aria-selected', 'true');
@@ -7390,7 +7390,7 @@ test('narrow, the hidden cart takes no shortcut: Alt+P, Alt+D and Alt+V act only
   await openRegister(page);
   await page.getByTestId('tab-products').click();
   await page.getByRole('searchbox').fill('Mug');
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByRole('searchbox').blur();
   await page.keyboard.press('Alt+KeyP');
   await page.keyboard.press('Alt+KeyD');
@@ -7446,7 +7446,7 @@ test("Alt+/ opens v2's keyboard-shortcut sheet: every chord listed, the ones tha
   // With the register open and a line in the cart, Checkout is live in the sheet, and its row starts the tender.
   await openRegister(page);
   await openAllProducts(page);
-  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
   await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
   await page.keyboard.press('Alt+Slash');
   await expect(row('sale.checkout')).not.toHaveAttribute('aria-disabled', 'true');
@@ -7505,7 +7505,7 @@ test.describe('on an en-GB device', () => {
     await expectSignedIn(page);
     await openRegister(page);
 
-    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await (await productTile(page, 'Tally Fixture Mug')).click();
     await page.getByTestId('parked-open').click();
     await page.getByTestId('parked-sales-park').click();
     await page.getByTestId('parked-sales-dismiss').click();
