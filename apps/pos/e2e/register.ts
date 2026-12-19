@@ -102,13 +102,6 @@ export async function waitForBoxSettled(target: Locator, message: string) {
     .toBe(3);
 }
 
-/** Press a Reports card's head once its box has stopped moving: TallyUI 6.48.0's cards measure their section and re-lay out after it mounts or resizes, and a press while they move lands on another card (app#1183). */
-export async function openReportCard(page: Page, card: string) {
-  const head = page.getByTestId(`card-${card}-open`);
-  await waitForBoxSettled(head, `Expected the ${card} card head to stop moving`);
-  await head.click();
-}
-
 /** Press Orders' "This till" scope once its box has stopped moving, and check it took (#928: a press during layout went to orders-panel). */
 export async function chooseTillOrders(page: Page) {
   const scope = page.getByTestId('orders-scope-till');
