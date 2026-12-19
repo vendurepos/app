@@ -3613,7 +3613,7 @@ test('Settings › General › Products keeps the tile fields for this till, and
   await page.getByTestId('catalogue-settings').scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath('02f-product-tile-fields-vendurepos.png') });
   await page.getByTestId('settings-back').click();
-  await mug.scrollIntoViewIfNeeded();
+  await productTile(page, 'Tally Fixture Mug');
   await expect(mug).toContainText('SKU TALLY-MUG');
   await expect(mug).not.toContainText(price);
   await page.screenshot({ path: test.info().outputPath('02f-product-tile-fields-grid-vendurepos.png') });
@@ -3621,7 +3621,7 @@ test('Settings › General › Products keeps the tile fields for this till, and
   await page.reload();
   await expectSignedIn(page);
   await openAllProducts(page);
-  await mug.scrollIntoViewIfNeeded();
+  await productTile(page, 'Tally Fixture Mug');
   await expect(mug).toContainText('SKU TALLY-MUG');
   await expect(mug).not.toContainText(price);
 
@@ -3629,7 +3629,7 @@ test('Settings › General › Products keeps the tile fields for this till, and
   await sku.click();
   await priceSwitch.click();
   await page.getByTestId('settings-back').click();
-  await mug.scrollIntoViewIfNeeded();
+  await productTile(page, 'Tally Fixture Mug');
   await expect(mug).toContainText(price);
   await expect(mug).not.toContainText('TALLY-MUG');
 });
