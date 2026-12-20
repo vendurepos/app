@@ -180,7 +180,7 @@ export const APP_EN = {
   'vendurepos.settings_printers.usb_unnamed': 'USB printer',
   'vendurepos.settings_printers.usb_saved': 'A printer is chosen.',
   'vendurepos.settings_printers.usb_none': 'Without a chosen printer, receipts print through the print dialog.',
-  'vendurepos.settings_printers.usb_unsupported': "This browser can't print to a USB printer directly. Use Chrome or Edge; here, receipts print through the print dialog.",
+  'vendurepos.settings_printers.usb_unsupported': "This browser can't print to a USB printer directly. Use Chrome or Edge on a computer or an Android device; here, receipts print through the print dialog.",
   'vendurepos.settings_printers.port': 'Port',
   'vendurepos.settings_printers.code_page': 'Receipt language',
   'vendurepos.settings_printers.code_page_help': 'The letters this printer prints. Choose Western European for the € sign.',

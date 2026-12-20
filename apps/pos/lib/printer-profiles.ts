@@ -31,7 +31,7 @@ export function connectionLabel(connection: SavedPrinterConnection, t: AppT): st
   return connection === 'usb' ? t('vendurepos.printer_profiles.usb') : t('vendurepos.printer_profiles.network');
 }
 
-/** A network printer's make as the cashier reads it; `generic` reads as Other. */
+/** A printer's make as the cashier reads it; `generic` reads as Other. */
 export function vendorLabel(vendor: SavedPrinterVendor, t: AppT): string {
   if (vendor === 'epson') return t('vendurepos.printer_profiles.epson');
   return vendor === 'star' ? t('vendurepos.printer_profiles.star') : t('vendurepos.printer_profiles.other');

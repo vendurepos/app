@@ -5663,6 +5663,10 @@ test('Settings › Printing finds a USB printer, and receipts go straight to it'
   await expect(page.getByTestId('printer-usb-status')).toHaveText('Chosen: TM-T20II');
   await expect(page.getByTestId('printer-name')).toHaveValue('TM-T20II');
   await expect(page.getByTestId('printer-vendor-epson')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-connection-network').click();
+  await expect(page.getByTestId('printer-vendor-generic')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-connection-usb').click();
+  await expect(page.getByTestId('printer-vendor-epson')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('printer-code-page-cp858').click();
   await page.screenshot({ path: test.info().outputPath('11-settings-printing-usb-vendurepos.png') });
   await page.getByTestId('printer-save').click();
@@ -5679,6 +5683,11 @@ test('Settings › Printing finds a USB printer, and receipts go straight to it'
   expect(await page.evaluate(() => window.printJobs)).toBe(0);
   await page.getByTestId('printer-edit').click();
   await expect(page.getByTestId('printer-usb-status')).toHaveText('A printer is chosen.');
+  await page.getByTestId('printer-vendor-star').click();
+  await page.getByTestId('printer-usb-find').click();
+  await expect(page.getByTestId('printer-usb-status')).toHaveText('Chosen: TM-T20II');
+  await expect(page.getByTestId('printer-vendor-star')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-vendor-epson').click();
   await expect(page.getByTestId('printer-code-page-cp858')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('printer-save').click();
   await expect(page.getByTestId('printer-summary')).toHaveText('USB · Epson · 80 mm');
@@ -5744,7 +5753,7 @@ test('a browser without WebUSB says so, and receipts use the print dialog', asyn
   await page.getByTestId('printer-connection-usb').click();
   await expect(page.getByTestId('printer-usb-unsupported')).toBeVisible();
   await expect(page.getByTestId('printer-usb-unsupported')).toHaveText(
-    "This browser can't print to a USB printer directly. Use Chrome or Edge; here, receipts print through the print dialog.");
+    "This browser can't print to a USB printer directly. Use Chrome or Edge on a computer or an Android device; here, receipts print through the print dialog.");
   await expect(page.getByTestId('printer-usb-find')).toHaveCount(0);
   await page.getByTestId('printer-name').fill('Back office');
   await page.getByTestId('printer-save').click();

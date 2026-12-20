@@ -24,6 +24,7 @@ export function PrinterSettings(): JSX.Element {
   const [name, setName] = useState('');
   const [connection, setConnection] = useState<SavedPrinterConnection>('network');
   const [vendor, setVendor] = useState<SavedPrinterVendor>('epson');
+  const [usbMake, setUsbMake] = useState<SavedPrinterVendor>('generic');
   // Each printer's Test print: busy while it runs, then its status line.
   const [tests, setTests] = useState<Record<string, { busy: boolean; text?: string }>>({});
   const testing = useRef(new Set<string>());
@@ -33,6 +34,8 @@ export function PrinterSettings(): JSX.Element {
   const [port, setPort] = useState(String(DEFAULT_PRINTER_PORT));
   const [codePage, setCodePage] = useState<EscPosCodePageName>('cp437');
   const webUsb = connection === 'usb' && usbKey !== undefined;
+  const make = webUsb ? usbMake : vendor;
+  const setMake = webUsb ? setUsbMake : setVendor;
   const showVendor = connection === 'network' || webUsb;
   const showCodePage = webUsb || (connection === 'network' && (vendor === 'epson' || vendor === 'star'));
   const [paper, setPaper] = useState<ReceiptPaper>('80mm');
@@ -41,6 +44,7 @@ export function PrinterSettings(): JSX.Element {
     setName(profile?.name ?? '');
     setConnection((profile?.connectionType as SavedPrinterConnection) ?? 'network');
     setVendor(profile ? profile.vendor ?? 'generic' : 'epson');
+    setUsbMake(profile?.vendor ?? 'generic');
     setAddress(profile?.connectionType === 'network' || profile?.connectionType === 'bluetooth' ? profile.address ?? '' : '');
     setUsbKey(profile?.connectionType === 'usb' && isUsbAddress(profile.address) ? profile.address : undefined);
     setChosenName(undefined);
@@ -66,7 +70,7 @@ export function PrinterSettings(): JSX.Element {
       id,
       name: name.trim(),
       connectionType: connection,
-      vendor: showVendor ? vendor : undefined,
+      vendor: showVendor ? make : undefined,
       address: connection === 'usb'
         ? usbKey ?? (editing?.connectionType === 'usb' ? editing.address : undefined)
         : address.trim() || undefined,
@@ -114,11 +118,11 @@ export function PrinterSettings(): JSX.Element {
         </ToggleGroup>
         {showVendor && <>
           <Text>{t('vendurepos.settings_printers.make')}</Text>
-          <ToggleGroup testID="printer-vendor" type="single" accessibilityLabel={t('vendurepos.settings_printers.make')} value={vendor}
-            onValueChange={(value) => { if (value !== '') setVendor(value as SavedPrinterVendor); }}>
+          <ToggleGroup testID="printer-vendor" type="single" accessibilityLabel={t('vendurepos.settings_printers.make')} value={make}
+            onValueChange={(value) => { if (value !== '') setMake(value as SavedPrinterVendor); }}>
             {PRINTER_VENDORS.map((item) => <ToggleGroupItem key={item.value} value={item.value}
               testID={`printer-vendor-${item.value}`} accessibilityLabel={vendorLabel(item.value, t)}
-              className={vendor === item.value ? 'bg-secondary' : undefined}><Text>{vendorLabel(item.value, t)}</Text></ToggleGroupItem>)}
+              className={make === item.value ? 'bg-secondary' : undefined}><Text>{vendorLabel(item.value, t)}</Text></ToggleGroupItem>)}
           </ToggleGroup>
         </>}
         {connection !== 'usb' ? <>
@@ -129,8 +133,8 @@ export function PrinterSettings(): JSX.Element {
           <Button testID="printer-usb-find" variant="outline" onPress={async () => {
             const device = await chooseUsbPrinter();
             if (!device) return;
+            if (usbAddress(device) !== usbKey) setUsbMake(usbVendor(device));
             setUsbKey(usbAddress(device));
-            setVendor(usbVendor(device));
             setChosenName(device.productName ?? '');
             if (name.trim() === '' && device.productName) setName(device.productName.slice(0, 40));
           }}><Text>{t('vendurepos.settings_printers.usb_find')}</Text></Button>
