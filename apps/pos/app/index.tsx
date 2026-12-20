@@ -4,8 +4,8 @@ import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Redirect, Stack, useFocusEffect } from 'expo-router';
 import Constants from 'expo-constants';
 import {
-  AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel, Tabs, TabsList,
-  SyncStatus, TabsTrigger, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
+  AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel,
+  SyncStatus, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
   IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useTender,
 } from '@tallyui/components';
 import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
@@ -29,7 +29,8 @@ import { useCameraScanner } from '../lib/camera-scan';
 import { nativeCamera } from '../lib/native-camera';
 import { cameraScanShown, permissionHook } from '../lib/native-camera-core';
 import { loadCartSide } from '../lib/cart-side-setting';
-import { cartTabLabel, chargeTaxClasses } from '../lib/cart-totals';
+import { cartItemCount, cartTabLabel, chargeTaxClasses } from '../lib/cart-totals';
+import { PhoneTabBar } from '../lib/phone-tab-bar';
 import { refreshCatalogue, removeCatalogueDatabaseWithin } from '../lib/catalogue';
 import { closeWarningLines } from '../lib/close-warnings';
 import { useCollectionCategories, useCollections, usePublicCollectionTraits, type CollectionImage } from '../lib/collection-categories';
@@ -69,6 +70,7 @@ import { useTillCustomerDisplay } from '../lib/customer-display';
 import { ProductsPanel } from '../lib/products-panel';
 import { useFacetTermPills } from '../lib/product-facets';
 import { useCustomersReadable } from '../lib/customer-list';
+import { onTillSince } from '../lib/on-till';
 import { OrderReceipt } from '../lib/order-receipt';
 import { OrderSheet } from '../lib/order-sheet';
 import { openOrderStore, orderDrafts, ordersDatabaseName, outboxStoreKey, registerCollections } from '../lib/orders-db';
@@ -590,6 +592,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     <VStack className="flex-1 bg-background">
       <Stack.Screen options={{ headerShown: false }} />
       <CashierSheet open={cashierOpen} onOpenChange={(next) => { setCashierOpen(next); if (!next) { setHandToRefusal(null); setStopRefusal(null); setSignOutRefusal(null); } }} name={shownName} store={store} registerName={registerName} locked={signOutLocked}
+        onTillSince={onTillSince(session, chosenCashier)}
         onStopCashier={!passwordTill && chosenCashier !== null ? stopCashier : undefined} stopError={stopError || undefined}
         handTo={(passwordTill && sessionStatus === 'open') || deviceSwitching ? {
           rows: handToRows(savedHere, passwordTill ? session.email : identity, allParked),
@@ -1122,19 +1125,6 @@ function Sale({
   return (
     <ShortcutProvider enabled={focused && !settingsOpen && !panelOpen && !registerClosing}>
     <View className={wide ? (cartSide === 'left' ? 'flex-1 flex-row-reverse' : 'flex-1 flex-row') : 'flex-1'}>
-      {wide ? null : (
-        <Tabs value={tab} onValueChange={(value) => setTab(value === 'cart' ? 'cart' : 'products')}>
-          <TabsList dataSet={{ print: 'hide' }} className="m-2 flex-row">
-            <TabsTrigger testID="tab-products" value="products" className="flex-1"><Text>{t('vendurepos.till_screen.tab_products')}</Text></TabsTrigger>
-            <TabsTrigger testID="tab-cart" value="cart" className="flex-1">
-              {highlight === 'tab' ? (
-                <View testID="tab-cart-highlight" pointerEvents="none" className="absolute inset-0 rounded-sm border border-primary bg-primary/10" />
-              ) : null}
-              <Text>{cartTabLabel(sale.order, format, t)}</Text>
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-      )}
       {notice && overSheet ? (
         // Drawn after the Z sheet, so above it, and below its unsynced note: a scan is never silent.
         <Portal name="scan-notice">
@@ -1229,6 +1219,10 @@ function Sale({
           ? <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
       </View>
+      {wide ? null : (
+        <PhoneTabBar tab={tab} onTab={setTab} count={cartItemCount(sale.order)}
+          cartName={cartTabLabel(sale.order, format, t)} lit={highlight === 'tab'} t={t} />
+      )}
       {approvalSheet.dialog}
       <ParkedSales sale={sale} parked={mine}
         // U11: a draft holding a session payment needs a manager's approval recorded at the store (the sheet below); its

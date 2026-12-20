@@ -103,7 +103,7 @@ const SOURCES = {
   'vendurepos.closure_history.': './closure-history-sheet.tsx',
   'vendurepos.catalogue_notice.': './catalogue-notice.ts',
   'vendurepos.cashier_check.': './cashier-check-sheet.tsx',
-  'vendurepos.till_frame.': ['./till-frame.tsx', './switch-cashier.ts', './saved-cashier-settings.tsx'],
+  'vendurepos.till_frame.': ['./till-frame.tsx', './on-till.ts', './switch-cashier.ts', './saved-cashier-settings.tsx'],
   'vendurepos.till_nav.': './till-nav.ts',
   'vendurepos.till_sales_hero.': './till-sales-hero.tsx',
   'vendurepos.notifications.': './notifications-sheet.tsx',
@@ -115,7 +115,7 @@ const SOURCES = {
   'vendurepos.register_conflict.': './register-conflict.ts',
   'vendurepos.register_conflict_card.': './register-conflict-card.tsx',
   'vendurepos.sale_receipt.': './sale-receipt.tsx',
-  'vendurepos.till_screen.': ['../app/index.tsx', './refusal-line.ts'],
+  'vendurepos.till_screen.': ['../app/index.tsx', './refusal-line.ts', './phone-tab-bar.tsx'],
   'vendurepos.store_url.': './store-url.ts',
   'vendurepos.demo.': '../app/demo.tsx',
   'vendurepos.display_page.': ['./display-page.tsx', '../app/display.tsx'],
@@ -273,6 +273,9 @@ it("the Reports drawer card's placeholder strings read their English", () => {
 
 it("the till frame's and Reports comparison's placeholder strings read their English", () => {
   expect(englishT('vendurepos.till_frame.open_since', { register: 'Till 1', time: '09:30' })).toBe('Till 1 · open since 09:30');
+  expect(englishT('vendurepos.till_frame.on_till_since', { time: '14:38' })).toBe('since 14:38');
+  expect(englishT('vendurepos.till_frame.on_till_minutes', { minutes: 5 })).toBe('5 m');
+  expect(englishT('vendurepos.till_frame.on_till_hours', { hours: 1, minutes: 5 })).toBe('1 h 5 m');
   expect(englishT('vendurepos.till_frame.version', { version: '0.1.0' })).toBe('VendurePOS 0.1.0');
   expect(englishT('vendurepos.till_reports.compare_weekday', { weekday: 'Monday' })).toBe('vs last Monday');
 });

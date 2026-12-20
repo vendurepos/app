@@ -35,17 +35,17 @@ export async function listOrderNotes(context: SyncContext, orderId: string): Pro
   return toOrderNotes(body.data.order === null ? [] : [...body.data.order.history.items].reverse());
 }
 
-/** The order's notes: [] until the read answers, when orderId is null, and when the read fails or is refused (no new permission is asked). */
-export function useOrderNotes(session: Session, orderId: string | null): OrderNote[] {
+/** A reload keeps the last successful read for this order, even when the new read fails. */
+export function useOrderNotes(session: Session, orderId: string | null, revision = 0): OrderNote[] {
   const [notes, setNotes] = useState<OrderNote[]>([]);
+  useEffect(() => { setNotes([]); }, [session, orderId]);
   useEffect(() => {
-    setNotes([]);
     if (orderId === null) return;
     let cancelled = false;
     void listOrderNotes(sessionContext(session), orderId).then(found => {
       if (!cancelled) setNotes(found);
     }, () => {});
     return () => { cancelled = true; };
-  }, [session, orderId]);
+  }, [session, orderId, revision]);
   return notes;
 }
