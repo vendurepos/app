@@ -4404,6 +4404,25 @@ test('Hand the till to another account parks the open sale for this cashier', as
   await expect(page.locator(CART_LINES)).toHaveCount(0);
 });
 
+test('Sign out parks the open sale instead of leaving it in the next cart', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  // The cart writes its live draft asynchronously. Without this wait the test could pass with the sale dropped or not yet saved.
+  await page.waitForTimeout(1500);
+
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('cashier-sheet').getByTestId('sign-out').click();
+  await expect(page.getByTestId('demo-enter')).toBeVisible();
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+  await expect(page.locator(CART_LINES)).toHaveCount(0);
+});
+
 test('A cashier saved on this device is offered to hand the till to, and the sign-in form is prefilled for them', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();

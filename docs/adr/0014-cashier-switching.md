@@ -80,6 +80,7 @@ On a device-key till this gates **the screen only**:
 
 **The open sale and parked sales** stay with the outgoing cashier and wait for them. This is new in slice (b); today hand-over signs out without parking the open sale, and the tabs and the Parked sheet show every parked sale.
 - A switch first parks the open sale under the outgoing cashier.
+- Sign out parks it the same way. Since TallyUI 6.50.0 a cart with no payment is also kept as a live draft, which would otherwise open in the next cashier's cart.
 - The tabs and the Parked sheet then show `parkedFor(parked, cashierRef)`. That function also keeps a sale with no `parkedBy` for everyone, so sales parked before M7 stay visible to all cashiers.
 
 **Unsent sales keep their original `cashierRef`.** This holds on a password till as follows:

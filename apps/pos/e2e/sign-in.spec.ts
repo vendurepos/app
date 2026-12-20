@@ -2191,6 +2191,45 @@ test('a sale parked on a hand-over waits for the cashier who parked it: the next
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
 });
 
+test('a sale open at sign-out waits for its own cashier: the next one to sign in starts with an empty cart', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const admin = await superadmin(page);
+  const { activeChannel } = await admin('query { activeChannel { id } }');
+  const suffix = Date.now();
+  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: {
+      code: `e2e-second-cashier-${suffix}`, description: 'E2E second cashier',
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
+    },
+  });
+  const email = `second-cashier-${suffix}@e2e.example`;
+  const password = 'second-cashier-password';
+  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
+    input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
+  });
+
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  // The cart writes its live draft asynchronously. Without this wait the test could pass with the sale dropped or not yet saved.
+  await page.waitForTimeout(1500);
+
+  await signOutOfTill(page);
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(email);
+  await page.getByTestId('sign-in-password').fill(password);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('hand-to-0')).toContainText('Super Admin');
+  await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await expect(page.locator(CART_LINES)).toHaveCount(0);
+});
+
 test("a manager hands another cashier's parked sale to the cashier signed in", async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const admin = await superadmin(page);
