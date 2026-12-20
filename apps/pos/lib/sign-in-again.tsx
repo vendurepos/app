@@ -28,8 +28,9 @@ export function SignInAgain({ session, onSignedIn, accessRefused }: { session: S
         setError(refusal);
         return;
       }
-      setSignedIn(result.session);
-      onSignedIn(result.session);
+      const renewed = { ...result.session, ...(session.signedInAt !== undefined ? { signedInAt: session.signedInAt } : {}) };
+      setSignedIn(renewed);
+      onSignedIn(renewed);
     } else {
       setError(result.error);
     }
