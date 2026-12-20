@@ -36,6 +36,7 @@ declare global {
     Serial: { prototype: { requestPort(options?: unknown): Promise<unknown> } };
     fakeScanner: EventTarget;
     ordersRequests: number; releaseOrders: () => void;
+    orderRequestBodies: string[];
     customersRequests: number; releaseCustomers: () => void;
     productsRequests: number;
     heldSales: number; releaseSales: () => void;
@@ -1998,6 +1999,40 @@ test("the order sheet shows the order's notes, a private one as Staff note, neve
   await expect(page.getByTestId('order-receipt')).toBeVisible();
   await expect(page.getByText(DEMO_STAFF_NOTE)).toHaveCount(0);
   await expect(page.getByText(DEMO_PUBLIC_NOTE)).toHaveCount(0);
+});
+
+test("the order details show the store's own order fields, and Sync reads the order again", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.evaluate(() => {
+    const pass = window.fetch;
+    window.orderRequestBodies = [];
+    window.fetch = async (input, init) => {
+      if (typeof init?.body === 'string') window.orderRequestBodies.push(init.body);
+      return pass(input, init);
+    };
+  });
+  const reads = () => page.evaluate(() => ['Order', 'OrderNotes', 'OrderCustomFields'].map(name =>
+    window.orderRequestBodies.filter(body => body.includes(`query ${name}(`)).length));
+  await page.getByTestId('orders-open').click();
+  await (await storeRows(page)).filter({ hasText: 'DEMO-000002' }).click();
+  const fields = page.getByTestId('order-sheet-fields');
+  await expect(fields).toHaveText('PO number: PO-2041');
+  const sync = page.getByTestId('order-detail-sync');
+  await expect(sync).toBeInViewport();
+  await page.screenshot({ path: test.info().outputPath('07n-order-fields-sync-vendurepos.png') });
+  const before = await reads();
+  await sync.click();
+  await expect.poll(reads).toEqual(before.map(count => count + 1));
+  await expect(sync).toBeEnabled();
+  await expect(page.getByTestId('order-sheet-detail')).toContainText('DEMO-000002');
+  await expect(fields).toHaveText('PO number: PO-2041');
+  await page.getByTestId('order-sheet-receipt').click();
+  await expect(page.getByTestId('order-receipt')).toBeVisible();
+  await expect(page.getByText('PO-2041')).toHaveCount(0);
 });
 
 test("the order sheet lists the sale's fee and shipping under Items, the fee inside Subtotal, as v2's order detail", async ({ page }) => {

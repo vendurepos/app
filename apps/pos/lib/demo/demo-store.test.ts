@@ -11,6 +11,7 @@ import { loadOrderHistory } from '../order-history';
 import { loadOrderPage } from '../order-list';
 import { loadCustomerPage } from '../customer-list';
 import { readCustomerFields } from '../customer-fields';
+import { readOrderFields } from '../order-fields';
 import { addCustomerNote, listCustomerNotes } from '../customer-notes';
 import { addressEditorValue, readCountries, readCustomerAddresses, saveCustomer } from '../customer-edit';
 import { orderDetailView } from '../order-detail';
@@ -1214,6 +1215,13 @@ it("answers CustomerCustomFieldConfig and CustomerCustomFields with each custome
     { name: 'taxId', label: 'Tax ID', value: '—' }, { name: 'wholesale', label: 'Wholesale', value: 'No' },
   ]);
   expect(await readCustomerFields(context, 'unknown', 'en-GB')).toBeNull();
+});
+
+it('returns only the PO number for DEMO-000002 and no fields for DEMO-000001 or a missing order', async () => {
+  const context = sessionContext(await signedIn());
+  expect(await readOrderFields(context, '2', 'en-GB')).toEqual([{ name: 'poNumber', label: 'PO number', value: 'PO-2041' }]);
+  expect(await readOrderFields(context, '1', 'en-GB')).toEqual([]);
+  expect(await readOrderFields(context, 'unknown', 'en-GB')).toEqual([]);
 });
 
 it("the customer notes read returns the newest 100 of more than 100 notes, oldest first", async () => {

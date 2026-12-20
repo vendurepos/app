@@ -17,6 +17,7 @@
  * GetVariantPrices — reconcile/prices.ts.
  * Search, Create, One — customers.ts.
  * CustomerCustomFieldConfig, CustomerCustomFields — apps/pos/lib/customer-fields.ts.
+ * OrderCustomFields — apps/pos/lib/order-fields.ts.
  * CatalogueChannel, VariantStockLevel, UpdateProductVariants — apps/pos/lib/product-edit.ts.
  * TillPermissions (an older plugin's fallback) — apps/pos/lib/channel-permissions.ts.
  * CollectionImages — apps/pos/lib/collection-categories.ts.
@@ -288,7 +289,17 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
         { name: 'taxId', type: 'string', list: false, internal: false, requiresPermission: [], label: [{ languageCode: 'en', value: 'Tax ID' }] },
         { name: 'wholesale', type: 'boolean', list: false, internal: false, requiresPermission: [], label: [{ languageCode: 'en', value: 'Wholesale' }] },
         // A field gated by a permission the demo till lacks, which the sheet leaves out.
-        { name: 'creditLimit', type: 'int', list: false, internal: false, requiresPermission: ['SuperAdmin'], label: [{ languageCode: 'en', value: 'Credit limit' }] }] }] } } }; break;
+        { name: 'creditLimit', type: 'int', list: false, internal: false, requiresPermission: ['SuperAdmin'], label: [{ languageCode: 'en', value: 'Credit limit' }] }] },
+      { entityName: 'Order', customFields: [
+        { name: 'poNumber', type: 'string', list: false, internal: false, requiresPermission: [], label: [{ languageCode: 'en', value: 'PO number' }] },
+        { name: 'giftMessage', type: 'string', list: false, internal: false, requiresPermission: [], label: [{ languageCode: 'en', value: 'Gift message' }] },
+        { name: 'creditNote', type: 'string', list: false, internal: false, requiresPermission: ['SuperAdmin'], label: [{ languageCode: 'en', value: 'Credit note' }] },
+        { name: 'tallyClientOrderId', type: 'string', list: false, internal: false, requiresPermission: [], label: [] }] }] } } }; break;
+      case 'OrderCustomFields': {
+        const order = store.order(String(variables.id));
+        data = { order: order ? { id: order.id, customFields: { poNumber: order.code === 'DEMO-000002' ? 'PO-2041' : null, giftMessage: null } } : null };
+        break;
+      }
       case 'CustomerCustomFields': { const c = store.customer(String(variables.id)); data = { customer: c ? { id: c.id, customFields: demoCustomerFields(c) } : null }; break; }
       case 'AddCustomerNote': case 'addNoteToCustomer':
         if (storage.getItem(DEMO_CUSTOMER_NOTE_REFUSED_KEY) === '1') {
