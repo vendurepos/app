@@ -38,9 +38,9 @@ export function vendorLabel(vendor: SavedPrinterVendor, t: AppT): string {
 
 /** A code page's name as the cashier reads it. */
 export function codePageLabel(codePage: EscPosCodePageName, t: AppT): string {
-  if (codePage === 'cp437') return t('vendurepos.printer_profiles.cp437');
-  if (codePage === 'cp858') return t('vendurepos.printer_profiles.cp858');
-  return codePage === 'cp866' ? t('vendurepos.printer_profiles.cp866') : t('vendurepos.printer_profiles.cp737');
+  if (codePage === 'cp437') return t('vendurepos.printer_profiles.english');
+  if (codePage === 'cp858') return t('vendurepos.printer_profiles.western_european');
+  return codePage === 'cp866' ? t('vendurepos.printer_profiles.cyrillic') : t('vendurepos.printer_profiles.greek');
 }
 
 /** The printer's code page; cp437, which the print path uses too, when none or an unknown one is stored. */
