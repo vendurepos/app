@@ -5,7 +5,7 @@ import {
 } from '@tallyui/components';
 import { formatMoney } from '@tallyui/core';
 import { measureCollectionBytes } from '@tallyui/database';
-import type { PosOrder } from '@tallyui/pos';
+import { parkedOrderSummaries$, type PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { useAppT } from './use-app-t';
 import { canReopen, reopenRefusedText } from './reopen-refused';
@@ -43,9 +43,12 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
   const [counts, setCounts] = useState<Record<'orders' | 'refunds' | 'parked' | 'closures', number | null>>({ orders: null, refunds: null, parked: null, closures: null });
   useEffect(() => {
     setCounts({ orders: null, refunds: null, parked: null, closures: null });
-    const sources = { orders, refunds, parked, closures };
-    const subscriptions = (['orders', 'refunds', 'parked', 'closures'] as const).map(key =>
+    const sources = { orders, refunds, closures };
+    const subscriptions = (['orders', 'refunds', 'closures'] as const).map(key =>
       sources[key]?.count().$.subscribe(count => setCounts(current => ({ ...current, [key]: count }))));
+    // The drafts collection also holds the cart on screen and discarded records.
+    if (parked) subscriptions.push(parkedOrderSummaries$(parked).subscribe(summaries =>
+      setCounts(current => ({ ...current, parked: summaries.length }))));
     return () => subscriptions.forEach(subscription => subscription?.unsubscribe());
   }, [orders, refunds, parked, closures]);
   // On demand: the panel opens only when the merchant asks, and again when the catalogue's first pull lands (catalogueSynced; a re-download resets it). Variants live inside their product's document, so have no size.

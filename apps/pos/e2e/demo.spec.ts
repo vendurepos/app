@@ -2112,6 +2112,39 @@ test('on a phone, a sale brought back after a reload opens on the Cart tab with 
   await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
 });
 
+test('a cart with no payment comes back after a reload without a notice, and Store health counts only the parked sale', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await page.getByTestId('parked-open').click();
+  await page.getByTestId('parked-sales-park').click();
+  await page.getByTestId('parked-sales-dismiss').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  // The live-draft write is async; let it finish before reloading the till.
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await expectSignedIn(page);
+
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await expect(cart.getByTestId('cart-restored')).toHaveCount(0);
+  await expect(cart.getByTestId('cart-demoted')).toHaveCount(0);
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+
+  // Restore removes the live draft and autosave writes it again. Let that land or the count below could pass without the fix.
+  await page.waitForTimeout(1500);
+  await page.getByTestId('store-health-open').click();
+  await expect(page.getByTestId('store-health-panel')).toBeVisible();
+  await expect(page.getByTestId('store-health-count-parked')).toHaveText('1');
+  await page.screenshot({ path: test.info().outputPath('13n-store-health-parked-vendurepos.png') });
+});
+
 test("a till sale is stamped with the till's drawer, and the Orders register filter finds it", async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
@@ -3031,7 +3064,7 @@ test("the store view's cashier filter lists another till's cashiers, and keeps t
   await filter.click();
   await expect(tillThree).toBeVisible();
   await expect(localCashier).toBeVisible();
-  await expect(page.locator('[data-testid^="sales-filter-cashier-option-"]')).toHaveText(['Everyone', 'cashier@demo.vendurepos.com', 'till-2@demo.vendurepos.com', 'till-3@demo.vendurepos.com']);
+  await expect(page.locator('[data-testid^="sales-filter-cashier-option-"]:not([data-testid$="-check"])')).toHaveText(['Everyone', 'cashier@demo.vendurepos.com', 'till-2@demo.vendurepos.com', 'till-3@demo.vendurepos.com']);
   await page.screenshot({ path: test.info().outputPath('10q-reports-filters-vendurepos.png') });
   await filter.click();
   const registerFilter = page.getByTestId('sales-filter-register');
