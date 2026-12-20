@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import {
+  loadScannerKeyGapMs, saveScannerKeyGapMs, SCANNER_KEY_GAP_KEY,
   loadScannerMinLength, saveScannerMinLength, SCANNER_MIN_LENGTH_KEY,
   loadScannerAffixes, saveScannerAffixes, stripScanAffixes, loadScanSounds, saveScanSounds,
   SCANNER_PREFIX_KEY, SCANNER_SUFFIX_KEY, SCAN_SOUNDS_KEY,
@@ -17,6 +18,27 @@ beforeEach(() => {
     setItem: (key, value) => { data.set(key, value); },
     removeItem: (key) => { data.delete(key); },
   };
+});
+
+it('uses a stored key gap in range and defaults to 24 ms when missing or invalid', () => {
+  expect(loadScannerKeyGapMs(store)).toBe(24);
+  store.setItem(SCANNER_KEY_GAP_KEY, '40');
+  expect(loadScannerKeyGapMs(store)).toBe(40);
+  for (const value of ['9', '51', '24.5', 'abc', '']) {
+    store.setItem(SCANNER_KEY_GAP_KEY, value);
+    expect(loadScannerKeyGapMs(store)).toBe(24);
+  }
+});
+
+it('stores both key gap limits and leaves the stored gap alone on an invalid save', () => {
+  for (const value of [10, 50]) {
+    expect(saveScannerKeyGapMs(value, store)).toBe(true);
+    expect(store.getItem(SCANNER_KEY_GAP_KEY)).toBe(String(value));
+  }
+  for (const value of [9, 51, 30.5]) {
+    expect(saveScannerKeyGapMs(value, store)).toBe(false);
+    expect(store.getItem(SCANNER_KEY_GAP_KEY)).toBe('50');
+  }
 });
 
 it('nothing stored: the default 8', () => {

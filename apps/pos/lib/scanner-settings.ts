@@ -1,5 +1,23 @@
 import { defaultStore, type KeyValueStore } from './session';
-import { WEDGE_MIN_LENGTH } from './use-wedge-scanner';
+import { WEDGE_KEY_GAP_MS, WEDGE_MIN_LENGTH } from './use-wedge-scanner';
+
+export const SCANNER_KEY_GAP_KEY = 'vendurepos.scanner.keyGapMs';
+/** The key-timing setting's allowed range, in ms. Above 50 a fast typist's amount could pass for a scan. */
+export const SCANNER_KEY_GAP_RANGE = { min: 10, max: 50 } as const;
+
+/** The stored key timing for this till, or WEDGE_KEY_GAP_MS when none or invalid. */
+export function loadScannerKeyGapMs(store: KeyValueStore = defaultStore()): number {
+  const value = Number(store.getItem(SCANNER_KEY_GAP_KEY));
+  return Number.isInteger(value) && value >= SCANNER_KEY_GAP_RANGE.min && value <= SCANNER_KEY_GAP_RANGE.max
+    ? value : WEDGE_KEY_GAP_MS;
+}
+
+/** Stores it if valid and returns true; returns false and stores nothing otherwise. */
+export function saveScannerKeyGapMs(value: number, store: KeyValueStore = defaultStore()): boolean {
+  if (!Number.isInteger(value) || value < SCANNER_KEY_GAP_RANGE.min || value > SCANNER_KEY_GAP_RANGE.max) return false;
+  store.setItem(SCANNER_KEY_GAP_KEY, String(value));
+  return true;
+}
 
 export const SCANNER_MIN_LENGTH_KEY = 'vendurepos.scanner.minLength';
 /** The shortest-barcode setting's allowed range, in characters. */
