@@ -1,8 +1,9 @@
 import { useRef, useState, type JSX } from 'react';
 import { Platform } from 'react-native';
 import { Button, HStack, Input, InputField, Label, Text, ToggleGroup, ToggleGroupItem, VStack } from '@tallyui/components';
-import { mintUuid, networkSinkFor, PAPER_COLUMNS, SYSTEM_PRINTER_ID, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
+import { mintUuid, networkSinkFor, PAPER_COLUMNS, SYSTEM_PRINTER_ID, type EscPosCodePageName, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
 import {
+  codePageLabel, PRINTER_CODE_PAGES, printerCodePage,
   connectionLabel, DEFAULT_PRINTER_PORT, loadPrinterProfiles, loadTemplatePrinters, PRINTER_CONNECTIONS, PRINTER_VENDORS, printerPaper,
   printerSummary, removePrinterProfile, savePrinterProfile, saveTemplatePrinter, type SavedPrinterConnection,
   type SavedPrinterVendor, vendorLabel,
@@ -27,6 +28,8 @@ export function PrinterSettings(): JSX.Element {
   const testing = useRef(new Set<string>());
   const [address, setAddress] = useState('');
   const [port, setPort] = useState(String(DEFAULT_PRINTER_PORT));
+  const [codePage, setCodePage] = useState<EscPosCodePageName>('cp437');
+  const showCodePage = connection === 'network' && (vendor === 'epson' || vendor === 'star');
   const [paper, setPaper] = useState<ReceiptPaper>('80mm');
   function openForm(profile?: PrinterProfile) {
     setEditing(profile ?? null);
@@ -35,6 +38,7 @@ export function PrinterSettings(): JSX.Element {
     setVendor(profile ? profile.vendor ?? 'generic' : 'epson');
     setAddress(profile?.address ?? '');
     setPort(String(profile?.port ?? DEFAULT_PRINTER_PORT));
+    setCodePage(profile ? printerCodePage(profile) : 'cp437');
     setPaper(profile ? printerPaper(profile) : '80mm');
     setFormOpen(true);
   }
@@ -59,6 +63,7 @@ export function PrinterSettings(): JSX.Element {
       address: address.trim() || undefined,
       port: connection === 'network'
         ? (Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535 ? portNumber : DEFAULT_PRINTER_PORT) : undefined,
+      ...(showCodePage && { codePage }),
       columns: PAPER_COLUMNS[paper],
     });
     setPrinters(loadPrinterProfiles());
@@ -114,6 +119,17 @@ export function PrinterSettings(): JSX.Element {
           <Label nativeID="printer-port-label">{t('vendurepos.settings_printers.port')}</Label>
           <Input><InputField testID="printer-port" accessibilityLabelledBy="printer-port-label"
             keyboardType="number-pad" value={port} onChangeText={setPort} /></Input>
+        </>}
+        {showCodePage && <>
+          <Text>{t('vendurepos.settings_printers.code_page')}</Text>
+          <ToggleGroup testID="printer-code-page" type="single" className="flex-wrap"
+            accessibilityLabel={t('vendurepos.settings_printers.code_page')} value={codePage}
+            onValueChange={(value) => { if (value !== '') setCodePage(value as EscPosCodePageName); }}>
+            {PRINTER_CODE_PAGES.map((item) => <ToggleGroupItem key={item.value} value={item.value}
+              testID={`printer-code-page-${item.value}`} accessibilityLabel={codePageLabel(item.value, t)}
+              className={codePage === item.value ? 'bg-secondary' : undefined}><Text>{codePageLabel(item.value, t)}</Text></ToggleGroupItem>)}
+          </ToggleGroup>
+          <Text>{t('vendurepos.settings_printers.code_page_help')}</Text>
         </>}
         <Text>{t('vendurepos.settings_printers.paper')}</Text>
         <ToggleGroup testID="printer-paper" type="single" accessibilityLabel={t('vendurepos.settings_printers.paper')} value={paper}

@@ -88,6 +88,13 @@ it("prints TallyUI's 58 mm thermal body on a 58 mm printer", async () => {
   expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
 });
 
+it('defaults to Star Line receipt bytes for Star and ESC/POS for Epson', () => {
+  const bytes = thermalReceiptBytes(star, receipt, LOCALE);
+  expect(bytes).toEqual(thermalReceiptBytes({ ...star, language: 'star-line' }, receipt, LOCALE));
+  expect(bytes).not.toEqual(thermalReceiptBytes({ ...star, language: 'esc-pos' }, receipt, LOCALE));
+  expect(thermalReceiptBytes(epson, receipt, LOCALE)).toEqual(thermalReceiptBytes({ ...epson, language: 'esc-pos' }, receipt, LOCALE));
+});
+
 it('encodes the thermal receipt in the profile printer language (#891)', () => {
   const bytes = thermalReceiptBytes({ ...star, language: 'star-prnt' }, receipt, LOCALE);
   const template = DEFAULT_RECEIPT_TEMPLATES['80mm'];
@@ -191,6 +198,19 @@ it('prints the test page on cp437 when the profile names no code page or an unkn
     expect(String(onlyRequest().init.body)).toContain('1b7400');
     fetchMock.mockClear();
   }
+});
+
+it('defaults to Star Line test page bytes for Star and ESC/POS for Epson', async () => {
+  const testPage = async (profile: PrinterProfile) => {
+    fetchMock.mockClear();
+    expect(await printTestTo(profile, englishT)).toBeNull();
+    return String(onlyRequest().init.body);
+  };
+  expect(await testPage(epson)).toEqual(await testPage({ ...epson, language: 'esc-pos' }));
+  fetchMock.mockImplementation(async () => new Response('<Status>Normal</Status>', { status: 200 }));
+  const body = await testPage(star);
+  expect(body).toEqual(await testPage({ ...star, language: 'star-line' }));
+  expect(body).not.toEqual(await testPage({ ...star, language: 'esc-pos' }));
 });
 
 it('prints the test page in the profile printer language (#891)', async () => {

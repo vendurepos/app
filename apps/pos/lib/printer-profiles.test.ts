@@ -1,8 +1,9 @@
 import { beforeEach, expect, it } from 'vitest';
-import type { PrinterProfile } from '@tallyui/pos';
+import { ESCPOS_CODE_PAGES, type PrinterProfile } from '@tallyui/pos';
 import { englishT } from './__fixtures__/app-t-en';
 import type { KeyValueStore } from './session';
 import {
+  codePageLabel, PRINTER_CODE_PAGES, printerCodePage, printerLanguage,
   connectionLabel, loadPrinterProfiles, loadTemplatePrinters, PRINTER_CONNECTIONS, PRINTER_PROFILES_KEY, PRINTER_VENDORS, printerPaper, printerSummary, removePrinterProfile,
   savePrinterProfile, saveTemplatePrinter, TEMPLATE_PRINTERS_KEY, vendorLabel,
 } from './printer-profiles';
@@ -98,6 +99,30 @@ it('summarizes USB without an address', () => {
 it('names each connection and make as v2 does', () => {
   expect(PRINTER_CONNECTIONS.map(({ value }) => connectionLabel(value, englishT))).toEqual(['Network', 'Bluetooth', 'USB']);
   expect(PRINTER_VENDORS.map(({ value }) => vendorLabel(value, englishT))).toEqual(['Epson', 'Star', 'Other']);
+});
+
+it('offers every code page once in receipt language order', () => {
+  const pages = PRINTER_CODE_PAGES.map(({ value }) => value);
+  expect(pages).toEqual(['cp437', 'cp858', 'cp866', 'cp737']);
+  expect([...pages].sort()).toEqual(Object.keys(ESCPOS_CODE_PAGES).sort());
+  expect(pages.map((page) => codePageLabel(page, englishT))).toEqual(['English', 'Western European', 'Cyrillic', 'Greek']);
+});
+
+it('uses cp437 for a missing or unknown code page', () => {
+  expect(printerCodePage(printer)).toBe('cp437');
+  expect(printerCodePage({ ...printer, codePage: 'cp858' })).toBe('cp858');
+  expect(printerCodePage({ ...printer, codePage: 'constructor' })).toBe('cp437');
+});
+
+it('defaults to Star Line for Star and ESC/POS for other printers', () => {
+  expect(printerLanguage(printer)).toBe('esc-pos');
+  expect(printerLanguage({ ...printer, vendor: 'star' })).toBe('star-line');
+  expect(printerLanguage({ ...printer, vendor: 'generic' })).toBe('esc-pos');
+  expect(printerLanguage({ ...printer, vendor: undefined })).toBe('esc-pos');
+});
+
+it.each(['star-prnt', 'esc-pos'] as const)('keeps a Star printer’s stored %s language', (language) => {
+  expect(printerLanguage({ ...printer, vendor: 'star', language })).toBe(language);
 });
 
 it("round-trips each template's printer and Auto clears it", () => {

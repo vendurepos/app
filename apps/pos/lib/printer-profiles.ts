@@ -1,4 +1,4 @@
-import { PAPER_COLUMNS, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
+import { ESCPOS_CODE_PAGES, PAPER_COLUMNS, type EscPosCodePageName, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { defaultStore, type KeyValueStore } from './session';
 
@@ -16,6 +16,13 @@ export const PRINTER_VENDORS: readonly { value: SavedPrinterVendor }[] = [
   { value: 'star' },
   { value: 'generic' },
 ];
+/** The receipt languages a printer can be set to, by code page, in the order shown. */
+export const PRINTER_CODE_PAGES: readonly { value: EscPosCodePageName }[] = [
+  { value: 'cp437' },
+  { value: 'cp858' },
+  { value: 'cp866' },
+  { value: 'cp737' },
+];
 
 /** A connection's name as the cashier reads it. */
 export function connectionLabel(connection: SavedPrinterConnection, t: AppT): string {
@@ -27,6 +34,24 @@ export function connectionLabel(connection: SavedPrinterConnection, t: AppT): st
 export function vendorLabel(vendor: SavedPrinterVendor, t: AppT): string {
   if (vendor === 'epson') return t('vendurepos.printer_profiles.epson');
   return vendor === 'star' ? t('vendurepos.printer_profiles.star') : t('vendurepos.printer_profiles.other');
+}
+
+/** A code page's name as the cashier reads it. */
+export function codePageLabel(codePage: EscPosCodePageName, t: AppT): string {
+  if (codePage === 'cp437') return t('vendurepos.printer_profiles.cp437');
+  if (codePage === 'cp858') return t('vendurepos.printer_profiles.cp858');
+  return codePage === 'cp866' ? t('vendurepos.printer_profiles.cp866') : t('vendurepos.printer_profiles.cp737');
+}
+
+/** The printer's code page; cp437, which the print path uses too, when none or an unknown one is stored. */
+export function printerCodePage(profile: PrinterProfile): EscPosCodePageName {
+  const name = profile.codePage;
+  return name !== undefined && Object.hasOwn(ESCPOS_CODE_PAGES, name) ? name as EscPosCodePageName : 'cp437';
+}
+
+/** The commands the printer takes: the profile's own, else Star Line for a Star printer (as v2) and ESC/POS for the rest. */
+export function printerLanguage(profile: PrinterProfile): NonNullable<PrinterProfile['language']> {
+  return profile.language ?? (profile.vendor === 'star' ? 'star-line' : 'esc-pos');
 }
 
 export const DEFAULT_PRINTER_PORT = 9100; // v2's default raw-print port, as PrinterProfile's doc says.
