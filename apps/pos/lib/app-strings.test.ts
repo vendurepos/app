@@ -345,7 +345,7 @@ it('the USB printer chooser and network make help read their English', () => {
   expect(englishT('vendurepos.settings_printers.usb_unnamed')).toBe('USB printer');
   expect(englishT('vendurepos.settings_printers.usb_saved')).toBe('A printer is chosen.');
   expect(englishT('vendurepos.settings_printers.usb_none')).toBe('Without a chosen printer, receipts print through the print dialog.');
-  expect(englishT('vendurepos.settings_printers.usb_unsupported')).toBe("This browser can't print to a USB printer directly. Use Chrome or Edge; here, receipts print through the print dialog.");
+  expect(englishT('vendurepos.settings_printers.usb_unsupported')).toBe("This browser can't print to a USB printer directly. Use Chrome or Edge on a computer or an Android device; here, receipts print through the print dialog.");
   expect(englishT('vendurepos.settings_printers.vendor_help')).toBe('Receipts go to Epson and Star network printers directly. Other network printers print through the print dialog.');
 });
 
