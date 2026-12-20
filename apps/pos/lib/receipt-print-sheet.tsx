@@ -9,6 +9,8 @@ import { useAppT } from './use-app-t';
 
 type SheetState = { profiles: PrinterProfile[]; overrides: Record<string, string>; templateId: string; manualPrinterId: string | null };
 const CLOSED: SheetState = { profiles: [], overrides: {}, templateId: 'standard', manualPrinterId: null };
+// A4 at 96 dpi, v2's width; the preview is the Standard page for every template.
+const PAPER_WIDTH = 794;
 
 /** Renders nothing: its unmount is the sheet's content leaving the document, once it has slid out (D-2). */
 function WhenGone({ gone }: { gone: RefObject<() => void> }) {
@@ -65,6 +67,7 @@ export function ReceiptPrintSheet({ open, onOpenChange, onPrint, children }: {
     <>
     <View ref={marker} pointerEvents="none" aria-hidden dataSet={{ print: 'hide' }} style={{ position: 'absolute', width: 0, height: 0 }} />
     <ReceiptSheet open={open} title={t('vendurepos.receipt_print.title')} templates={templates} templateId={templateId}
+      paperWidth={PAPER_WIDTH}
       // Close, the X, Escape or the scrim: nothing prints.
       onOpenChange={(next) => { if (!next) pending.current = null; onOpenChange(next); }}
       // v2 resets the pick when the template changes.
