@@ -3388,8 +3388,17 @@ test("at phone width the Products and Cart tabs are a bar at the foot, with the 
   const button = (await page.getByTestId('checkout').boundingBox())!;
   expect(button.y + button.height).toBeLessThanOrEqual((await bar.boundingBox())!.y);
   await page.screenshot({ path: test.info().outputPath('02p-sell-phone-vendurepos.png') });
+
+  await checkout(page);
+  await typeAmount(page, '19.04');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt).toBeVisible();
+  await expect(bar).toBeVisible();
   await page.emulateMedia({ media: 'print' });
   await expect(bar).toBeHidden();
+  await expect(receipt).toBeVisible();
   await page.emulateMedia({ media: 'screen' });
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(bar).toHaveCount(0);
