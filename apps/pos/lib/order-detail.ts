@@ -141,7 +141,7 @@ export function orderDetailNotice(error: unknown, t: AppT): OrderHistoryNotice {
 }
 
 export function useOrderDetail(session: Session, orderId: string | null, t: AppT): {
-  order: TillOrder | null; notice: OrderHistoryNotice | null; loading: boolean; reload(): void;
+  order: TillOrder | null; notice: OrderHistoryNotice | null; loading: boolean; revision: number; reload(): void;
 } {
   const stableT = useStableT(t);
   const [order, setOrder] = useState<TillOrder | null>(null);
@@ -174,5 +174,5 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
     });
     return () => { cancelled = true; };
   }, [session, orderId, attempt, stableT]);
-  return { order, notice, loading, reload: () => setAttempt(value => value + 1) };
+  return { order, notice, loading, revision: attempt, reload: () => setAttempt(value => value + 1) };
 }
