@@ -6829,6 +6829,8 @@ test('An Add charge form filled for one sale closes when the cashier switches to
   await expect(method).toContainText('Express shipping');
 
   await page.getByTestId('new-sale-tab').click();
+  const mugTab = page.getByRole('tab', { includeHidden: true }).filter({ hasText: 'Tally Fixture Mug' });
+  await expect(mugTab).toHaveAttribute('aria-selected', 'false');
   await page.getByTestId('product-tile-Filter Coffee').click();
   await expect(page.getByTestId('cart-line-FIL-500')).toBeVisible();
   await expect(form).toHaveCount(0);
