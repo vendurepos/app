@@ -145,6 +145,19 @@ afterEach(async () => {
 describe('catalogue sync lifecycle', () => {
   afterEach(() => vi.useRealTimers());
 
+  it('passes the same connectivity tracker on restart and a fresh one for a different store', async () => {
+    const { catalogueConnector, startCatalogueSync } = await import('./catalogue');
+    const other = { ...session, url: 'http://127.0.0.1:2' };
+    await startCatalogueSync(session, catalogueConnector(session));
+    await startCatalogueSync(session, catalogueConnector(session));
+    await startCatalogueSync(other, catalogueConnector(other));
+    const [first, restarted, changed] = vi.mocked(startReplication).mock.calls.map(([options]) => options.connectivity);
+    expect(first).toBeDefined();
+    expect(restarted).toBe(first);
+    expect(changed).toBeDefined();
+    expect(changed).not.toBe(first);
+  });
+
   it('with no stored cadence, starts the replication with no page size and re-pulls every 60 s', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const { catalogueConnector, startCatalogueSync } = await import('./catalogue');

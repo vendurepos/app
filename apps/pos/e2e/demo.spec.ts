@@ -4126,6 +4126,27 @@ test("over the till's limit, a close needs a typed approver, recorded as typed",
   await page.getByTestId('settings-back').click();
 });
 
+test('the till says it went offline and came back, on the bar and in a toast', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  const pill = page.getByTestId('register-bar-pill');
+  const toast = page.getByTestId('connectivity-toast');
+  await expect(pill).toHaveCount(0);
+  await page.context().setOffline(true);
+  await expect(pill).toHaveText('Offline');
+  await expect(toast).toContainText('Device went offline', { timeout: 10_000 });
+  await expect(toast).toContainText('Nothing to do — keep selling. Changes send automatically when the connection returns.', { timeout: 10_000 });
+  await page.screenshot({ path: test.info().outputPath('12-offline-toast-vendurepos.png') });
+  await expect(pill).toHaveText('Offline');
+  await page.getByTestId('product-tile-Canvas Apron').click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-APP-APRON')).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(pill).toHaveCount(0);
+  await expect(toast).toContainText('Connection restored', { timeout: 15_000 });
+});
+
 // TallyUI 6.27.0: a close-by time at or before the opening is due the next day, so the register opens before it.
 test('a register opened before its Close by time becomes overdue once the clock passes it, and its Close register starts the count', async ({ page }) => {
   await page.clock.install({ time: new Date(2026, 0, 15, 9, 0) });
