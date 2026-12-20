@@ -971,6 +971,8 @@ function Sale({
   const [tab, setTab] = useState<'products' | 'cart'>('products');
   const restoredAt = sale.restored?.at;
   useEffect(() => { if (restoredAt) setTab('cart'); }, [restoredAt]);
+  // Checkout is drawn in the cart column and the phone has no tab bar to get there.
+  useEffect(() => { if (stage.kind === 'tender') setTab('cart'); }, [stage.kind]);
   // The Cart tab, or the SKU of the cart line an add just landed on.
   const [highlight, setHighlight] = useState<'tab' | { sku: string | undefined } | null>(null);
   // A scanned code no product has, or a scan while this sale is being paid or the register closed: shown on either tab
@@ -1209,7 +1211,7 @@ function Sale({
           ? <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
       </View>
-      {wide ? null : (
+      {wide || stage.kind === 'tender' ? null : (
         <PhoneTabBar tab={tab} onTab={setTab} count={cartItemCount(sale.order)}
           cartName={cartTabLabel(sale.order, format, t)} lit={highlight === 'tab'} t={t} />
       )}
