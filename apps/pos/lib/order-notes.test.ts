@@ -1,14 +1,52 @@
+// @vitest-environment happy-dom
 import type { SyncContext } from '@tallyui/core';
+import { act, createElement } from 'react';
+// @ts-expect-error The app has react-dom but not @types/react-dom.
+import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { listOrderNotes, noteLabel, ORDER_NOTES_QUERY, ORDER_NOTE_OPTIONS, toOrderNotes } from './order-notes';
+import { listOrderNotes, noteLabel, ORDER_NOTES_QUERY, ORDER_NOTE_OPTIONS, toOrderNotes, useOrderNotes } from './order-notes';
+import type { Session } from './session';
 
 const context: SyncContext = {
   connectorId: 'vendure', baseUrl: 'https://shop.example.com',
   headers: { Authorization: 'Bearer test-token' }, signal: new AbortController().signal,
 };
 afterEach(() => vi.unstubAllGlobals());
+
+it('keeps notes through a pending or failed revision and clears them for another order or session', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const session = { url: context.baseUrl, token: 'test' } as Session;
+  const response = (note: string) => Response.json({ data: { order: { history: { items: [{ id: 'h1', isPublic: true, data: { note } }] } } } });
+  let release!: (value: Response) => void;
+  const fetch = vi.fn().mockResolvedValueOnce(response('First')).mockReturnValueOnce(new Promise<Response>(resolve => { release = resolve; }))
+    .mockRejectedValueOnce(new Error('Offline')).mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValueOnce(response('Other')).mockRejectedValue(new Error('Offline'));
+  vi.stubGlobal('fetch', fetch);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  function Notes({ revision, id, store }: { revision: number; id: string; store: Session }) {
+    return useOrderNotes(store, id, revision).map(note => note.text).join('');
+  }
+  const render = (revision: number, id = '1', store = session) => act(async () => root.render(createElement(Notes, { revision, id, store })));
+  await render(0);
+  expect(container.textContent).toBe('First');
+  await render(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toBe('First');
+  await act(async () => release(response('Second')));
+  expect(container.textContent).toBe('Second');
+  await render(2);
+  expect(container.textContent).toBe('Second');
+  await render(2, '2');
+  expect(container.textContent).toBe('');
+  await render(3, '2');
+  expect(container.textContent).toBe('Other');
+  await render(3, '2', { ...session });
+  expect(container.textContent).toBe('');
+  act(() => root.unmount());
+});
 
 it('labels a public note and a staff note from the catalogue', () => {
   const keyT = ((key: string) => key) as AppT;
