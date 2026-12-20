@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { Button, discountLabel, orderReference, Text, VStack } from '@tallyui/components';
 import type { PaymentMethodDescriptor, ServerCapabilities, SyncContext } from '@tallyui/core';
-import { buildReceiptData, type PosOrder, type useSale } from '@tallyui/pos';
+import { buildReceiptData, type PosOrder, type PrinterProfile, type useSale } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { loadAutoPrint } from './auto-print-setting';
 import { canEmailReceipt } from './receipt-email';
@@ -50,8 +50,8 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
     : null, [stage, store, cashier, till, registerId, paymentMethods, code]);
   const { printer, busy, status, print: printDirect } = useReceiptPrinter(t);
   // Only a direct print fails; the till's notice offers Orders, not the dialog button that went with the receipt.
-  const afterPrint = useCallback((failure: string | null, name: string) => {
-    if (failure !== null && !mounted.current) onPrintFailedAfterClose?.(printFailedAfterClose(name, t));
+  const afterPrint = useCallback((failure: string | null, profile: PrinterProfile) => {
+    if (failure !== null && !mounted.current) onPrintFailedAfterClose?.(printFailedAfterClose(profile, t));
   }, [onPrintFailedAfterClose, t]);
   const [sheetOpen, setSheetOpen] = useState(false);
   // A direct printer takes the receipt (resolving to its failure line, or null); without one, the browser's print dialog does.
@@ -63,7 +63,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   useEffect(() => {
     if (!autoPrintDue(receiptOrderId, printedFor.current, hold)) return;
     printedFor.current = receiptOrderId;
-    if (loadAutoPrint()) void print?.().then((failure) => { if (printer) afterPrint(failure, printer.name); });
+    if (loadAutoPrint()) void print?.().then((failure) => { if (printer) afterPrint(failure, printer); });
   }, [receiptOrderId, print, afterPrint, printer, hold]);
   useEffect(() => {
     if (receiptOrderId !== null && hold === 'print') onConfirmed?.(receiptOrderId);
@@ -123,7 +123,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
       <ReceiptPrintSheet open={sheetOpen && actions.print} onOpenChange={setSheetOpen} onPrint={(target) => {
         if (!actions.print) return;
         if (target === null) void printStandardReceipt(receipt, locale);
-        else void printDirect(receipt, target).then((failure) => afterPrint(failure, target.name));
+        else void printDirect(receipt, target).then((failure) => afterPrint(failure, target));
       }}>
         <StandardReceiptPreview receipt={receipt} testID="receipt-preview" />
       </ReceiptPrintSheet>

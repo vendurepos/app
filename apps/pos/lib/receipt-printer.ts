@@ -1,24 +1,27 @@
 import { useCallback, useRef, useState } from 'react';
 import {
   createEscPosTransport, createPrintQueue, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, ESCPOS_CODE_PAGES, mintUuid,
-  networkSinkFor, printerCommands, receiptTemplateData,
+  printerCommands, receiptTemplateData,
   type EscPosCodePageName, type PrintJob, type PrinterProfile, type ReceiptData,
 } from '@tallyui/pos';
 import { useDateLocale } from './language-setting';
 import { loadPrinterProfiles, loadTemplatePrinters, printerLanguage, printerPaper } from './printer-profiles';
 import { receiptDate } from './receipt-date';
 import { receiptPrinter } from './receipt-templates';
+import { directSinkFor } from './usb-printer';
 import type { AppT } from './app-strings';
 
 /** The cashier's line after a job reached the printer. */
 export const printedOn = (name: string, t: AppT) => t('vendurepos.receipt_printer.sent_to', { name });
 /** The cashier's line for any failed job, whatever its PrintError code. */
-export const printFailed = (name: string, t: AppT) => t('vendurepos.receipt_printer.failed', { name });
+export const printFailed = ({ connectionType, name }: PrinterProfile, t: AppT) => connectionType === 'usb'
+  ? t('vendurepos.receipt_printer.failed_usb', { name }) : t('vendurepos.receipt_printer.failed', { name });
 /** The till's notice for a failed job once its receipt has gone, so there is no dialog button to offer. */
-export const printFailedAfterClose = (name: string, t: AppT) => t('vendurepos.receipt_printer.failed_after_close', { name });
+export const printFailedAfterClose = ({ connectionType, name }: PrinterProfile, t: AppT) => connectionType === 'usb'
+  ? t('vendurepos.receipt_printer.failed_after_close_usb', { name }) : t('vendurepos.receipt_printer.failed_after_close', { name });
 
 /**
- * The till's receipt printer: the printer the receipt templates go to (Epson ePOS or Star WebPRNT, the default one
+ * The till's receipt printer: the printer the receipt templates go to (Epson ePOS, Star WebPRNT or WebUSB, the default one
  * first), as routed in Settings › Printing; null sends receipts to the print dialog.
  */
 export function directPrinter(profiles: readonly PrinterProfile[], overrides: Readonly<Record<string, string>> = {}): PrinterProfile | null {
@@ -32,7 +35,7 @@ const printers = new Map<string, PrinterProfile>();
 const queue = createPrintQueue({
   transportFor: (id) => {
     const profile = printers.get(id)!;
-    return createEscPosTransport({ sink: networkSinkFor(profile)!, profile });
+    return createEscPosTransport({ sink: directSinkFor(profile)!, profile });
   },
 });
 
@@ -44,7 +47,7 @@ async function send(profile: PrinterProfile, job: PrintJob | (() => PrintJob), t
   } catch {
     // The queue rejects with toPrintError's PrintError for any failure; every code reads the same to the cashier.
     // Never retried, and never logged: the job holds the receipt.
-    return printFailed(profile.name, t);
+    return printFailed(profile, t);
   }
 }
 

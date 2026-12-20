@@ -1,7 +1,7 @@
 import { useRef, useState, type JSX } from 'react';
 import { Platform } from 'react-native';
 import { Button, HStack, Input, InputField, Label, Text, ToggleGroup, ToggleGroupItem, VStack } from '@tallyui/components';
-import { mintUuid, networkSinkFor, PAPER_COLUMNS, SYSTEM_PRINTER_ID, type EscPosCodePageName, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
+import { mintUuid, PAPER_COLUMNS, SYSTEM_PRINTER_ID, type EscPosCodePageName, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
 import {
   codePageLabel, PRINTER_CODE_PAGES, printerCodePage,
   connectionLabel, DEFAULT_PRINTER_PORT, loadPrinterProfiles, loadTemplatePrinters, PRINTER_CONNECTIONS, PRINTER_VENDORS, printerPaper,
@@ -10,9 +10,10 @@ import {
 } from './printer-profiles';
 import { printedOn, printTestTo } from './receipt-printer';
 import { RECEIPT_TEMPLATES, templatePrinterLabel, templateTitle } from './receipt-templates';
+import { directSinkFor } from './usb-printer';
 import { useAppT } from './use-app-t';
 
-/** Settings › Printing: the printers set up on this device (TallyUI's PrinterProfile, kept in the device store), with a Test print for an Epson or Star network printer, and the printer each receipt template prints to. */
+/** Settings › Printing: the printers set up on this device (TallyUI's PrinterProfile, kept in the device store), with a Test print for direct printers, and the printer each receipt template prints to. */
 export function PrinterSettings(): JSX.Element {
   const t = useAppT();
   const [printers, setPrinters] = useState(() => loadPrinterProfiles());
@@ -85,7 +86,7 @@ export function PrinterSettings(): JSX.Element {
           setPrinters(loadPrinterProfiles());
         }}><Text>{t('vendurepos.settings_printers.remove')}</Text></Button>
         {/* Native has no print path yet, as with the receipts' Print button. */}
-        {Platform.OS === 'web' && networkSinkFor(profile) !== null &&
+        {Platform.OS === 'web' && directSinkFor(profile) !== null &&
           <Button testID="printer-test" variant="outline" disabled={tests[profile.id]?.busy === true}
             onPress={() => void testPrint(profile)}><Text>{t('vendurepos.settings_printers.test_print')}</Text></Button>}
       </HStack>
@@ -150,7 +151,7 @@ export function PrinterSettings(): JSX.Element {
         const { id } = template;
         // Auto, each printer the app reaches directly, then the dialog. Standard always prints through the dialog.
         const items = [{ value: 'auto', label: t('vendurepos.settings_receipt_templates.auto') },
-          ...printers.filter((profile) => networkSinkFor(profile) !== null).map((profile) => ({ value: profile.id, label: profile.name })),
+          ...printers.filter((profile) => directSinkFor(profile) !== null).map((profile) => ({ value: profile.id, label: profile.name })),
           { value: SYSTEM_PRINTER_ID, label: t('vendurepos.settings_receipt_templates.print_dialog') }];
         // A choice for a removed printer reads as Auto, as its label does.
         const selected = items.some((item) => item.value === routing[id]) ? routing[id] : 'auto';

@@ -1,6 +1,7 @@
 import { ESCPOS_CODE_PAGES, PAPER_COLUMNS, type EscPosCodePageName, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { defaultStore, type KeyValueStore } from './session';
+import { isUsbAddress } from './usb-printer';
 
 export const PRINTER_PROFILES_KEY = 'vendurepos.printer.profiles';
 export type SavedPrinterConnection = 'network' | 'bluetooth' | 'usb';
@@ -10,7 +11,7 @@ export const PRINTER_CONNECTIONS: ReadonlyArray<{ value: SavedPrinterConnection 
   { value: 'usb' },
 ];
 export type SavedPrinterVendor = NonNullable<PrinterProfile['vendor']>;
-// A network printer's make; PrinterProfile reads a missing vendor as `generic`.
+// A printer's make; PrinterProfile reads a missing vendor as `generic`.
 export const PRINTER_VENDORS: readonly { value: SavedPrinterVendor }[] = [
   { value: 'epson' },
   { value: 'star' },
@@ -94,10 +95,11 @@ export function printerPaper(profile: PrinterProfile): ReceiptPaper {
 
 export function printerSummary(profile: PrinterProfile, t: AppT): string {
   const network = profile.connectionType === 'network';
+  const webUsb = profile.connectionType === 'usb' && isUsbAddress(profile.address);
   const address = profile.address && network && profile.port ? `${profile.address}:${profile.port}` : profile.address;
   const connection = PRINTER_CONNECTIONS.find(({ value }) => value === profile.connectionType)?.value;
-  const vendor = network ? PRINTER_VENDORS.find(({ value }) => value === (profile.vendor ?? 'generic'))?.value : undefined;
-  return [connection && connectionLabel(connection, t), vendor && vendorLabel(vendor, t), address,
+  const vendor = network || webUsb ? PRINTER_VENDORS.find(({ value }) => value === (profile.vendor ?? 'generic'))?.value : undefined;
+  return [connection && connectionLabel(connection, t), vendor && vendorLabel(vendor, t), webUsb ? undefined : address,
     printerPaper(profile) === '58mm' ? t('vendurepos.printer_profiles.paper_narrow') : t('vendurepos.printer_profiles.paper_wide')]
     .filter(Boolean).join(' · ');
 }

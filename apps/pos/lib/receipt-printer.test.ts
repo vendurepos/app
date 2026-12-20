@@ -39,7 +39,7 @@ function onlyRequest(): { url: URL; init: RequestInit } {
   return { url: new URL(url), init };
 }
 
-it('finds no direct printer without an Epson or Star network printer with an address', () => {
+it('finds no direct printer for unsupported connections or missing network addresses', () => {
   expect(directPrinter([])).toBeNull();
   expect(directPrinter([
     { id: 'usb', name: 'USB', connectionType: 'usb', address: '/dev/usb/lp0' },
@@ -139,20 +139,57 @@ it('G5: labels the cashier row "Till" on thermal paper for a till session, and "
   expect(staff.includes(latin1('Cashier'))).toBe(true);
 });
 
+it.each([
+  [epson, 0x04b8, 'esc-pos', '1b7400'],
+  [star, 0x0519, 'star-line', '1b1d7401'],
+] as const)('sends USB test pages and receipts in the $0.vendor printer language', async (base, vendorId, language, codePage) => {
+  const profile: PrinterProfile = { ...base, connectionType: 'usb', address: `webusb:${vendorId}:42:A` };
+  const writes: Uint8Array[] = [];
+  const device = {
+    vendorId, productId: 42, serialNumber: 'A', opened: true,
+    configuration: { interfaces: [{
+      interfaceNumber: 1, claimed: true,
+      alternate: { interfaceClass: 7, endpoints: [{ endpointNumber: 2, direction: 'out', type: 'bulk' }] },
+    }] },
+    async transferOut(_endpoint: number, data: Uint8Array) {
+      writes.push(data);
+      return { status: 'ok', bytesWritten: data.length };
+    },
+  };
+  vi.stubGlobal('navigator', { usb: { getDevices: async () => [device] } });
+  expect(await printTestTo(profile, englishT)).toBeNull();
+  const testPage = Buffer.concat(writes).toString('hex');
+  expect(testPage).toContain(codePage);
+  expect(testPage).toContain(hex('VendurePOS test print'));
+  writes.length = 0;
+  expect(await printReceiptTo(profile, receipt, englishT, LOCALE)).toBeNull();
+  expect(Buffer.concat(writes)).toEqual(Buffer.from(thermalReceiptBytes({ ...profile, language }, receipt, LOCALE)));
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('names the unavailable USB printer and gives USB instructions before and after close', async () => {
+  const usb: PrinterProfile = { ...epson, connectionType: 'usb', address: 'webusb:1208:42:A' };
+  vi.stubGlobal('navigator', { usb: { getDevices: async () => [] } });
+  const failure = englishT('vendurepos.receipt_printer.failed_usb', { name: 'Front counter' });
+  expect(await printTestTo(usb, englishT)).toBe(failure);
+  expect(await printReceiptTo(usb, receipt, englishT, LOCALE)).toBe(failure);
+  expect(printFailedAfterClose(usb, englishT)).toBe(englishT('vendurepos.receipt_printer.failed_after_close_usb', { name: 'Front counter' }));
+});
+
 it('says it cannot print, once, when the printer does not answer', async () => {
   fetchMock.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
-  expect(await printReceiptTo(epson, receipt, englishT, LOCALE)).toBe(printFailed('Front counter', englishT));
+  expect(await printReceiptTo(epson, receipt, englishT, LOCALE)).toBe(printFailed(epson, englishT));
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it('says it cannot print on an error answer', async () => {
   fetchMock.mockImplementation(async () => new Response('', { status: 500 }));
-  expect(await printReceiptTo(epson, receipt, englishT, LOCALE)).toBe(printFailed('Front counter', englishT));
+  expect(await printReceiptTo(epson, receipt, englishT, LOCALE)).toBe(printFailed(epson, englishT));
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it('says it cannot print when the receipt cannot be laid out for the printer', async () => {
-  expect(await printReceiptTo({ ...epson, codePage: 'constructor' }, receipt, englishT, LOCALE)).toBe(printFailed('Front counter', englishT));
+  expect(await printReceiptTo({ ...epson, codePage: 'constructor' }, receipt, englishT, LOCALE)).toBe(printFailed(epson, englishT));
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
@@ -243,6 +280,6 @@ it('words the 58 mm test page through t', async () => {
 
 it('words the cashier lines', () => {
   expect(printedOn('Front counter', englishT)).toBe('Sent to Front counter.');
-  expect(printFailed('Front counter', englishT)).toBe("Can't print on Front counter. Check that it is on and on this network, then try again, or print with the dialog.");
-  expect(printFailedAfterClose('Front counter', englishT)).toBe("Can't print on Front counter. Check that it is on and on this network, then reprint it from Orders.");
+  expect(printFailed(epson, englishT)).toBe("Can't print on Front counter. Check that it is on and on this network, then try again, or print with the dialog.");
+  expect(printFailedAfterClose(epson, englishT)).toBe("Can't print on Front counter. Check that it is on and on this network, then reprint it from Orders.");
 });

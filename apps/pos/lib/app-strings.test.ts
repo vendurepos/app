@@ -343,6 +343,8 @@ it('the print status lines read their English', () => {
   expect(englishT('vendurepos.receipt_printer.sent_to', { name: 'Front counter' })).toBe('Sent to Front counter.');
   expect(englishT('vendurepos.receipt_printer.failed', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and on this network, then try again, or print with the dialog.");
   expect(englishT('vendurepos.receipt_printer.failed_after_close', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and on this network, then reprint it from Orders.");
+  expect(englishT('vendurepos.receipt_printer.failed_usb', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and plugged in, then try again, or print with the dialog. If that doesn't help, choose the printer again in Settings.");
+  expect(englishT('vendurepos.receipt_printer.failed_after_close_usb', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and plugged in, then reprint it from Orders.");
 });
 
 it("the till screen's count sentences read their English form by count", () => {
