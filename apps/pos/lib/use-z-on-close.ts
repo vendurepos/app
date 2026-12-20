@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 
-/** RegisterCount's onPrint comes from the render before the close, so the print waits for the closure. */
-export function useZOnClose({ shownClosureId, blind, print }: {
-  shownClosureId: string | null; blind: boolean; print(): Promise<void>;
+/** RegisterCount's onPrint comes from the render before the close, so the print waits for the closure. The host decides at the press whether this cashier may print because the close can end the cashier's session. */
+export function useZOnClose({ shownClosureId, print }: {
+  shownClosureId: string | null; print(): Promise<void>;
 }): {
   /** Asks for the Z of this session once its closure is shown. */
   request(sessionId: string): void;
@@ -17,9 +17,8 @@ export function useZOnClose({ shownClosureId, blind, print }: {
   useEffect(() => {
     if (requestedId === null || requestedId !== shownClosureId) return;
     setRequestedId(null);
-    if (blind) return;
     void print().catch(() => setFailedId(requestedId));
-  }, [requestedId, shownClosureId, blind, print]);
+  }, [requestedId, shownClosureId, print]);
 
   return {
     request: setRequestedId,

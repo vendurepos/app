@@ -409,7 +409,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   };
   const zOnClose = useZOnClose({
     shownClosureId: closureShown && closingSessionId ? closingSessionId : null,
-    blind: register.blind, print: printZ,
+    print: printZ,
   });
 
   async function handleSignOut() {

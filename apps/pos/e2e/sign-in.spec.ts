@@ -3213,14 +3213,14 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await expect(page.getByTestId('customers-panel')).toHaveCount(0);
 });
 
-async function openDeviceTill(page: Page) {
+async function openDeviceTill(page: Page, extraPermissions: string[] = []) {
   const admin = await superadmin(page);
   const { tallyEnsurePosTillRole: tillRole } = await admin('mutation { tallyEnsurePosTillRole { id } }');
   const { activeChannel } = await admin('query { activeChannel { id } }');
   const suffix = Date.now();
   const name = `E2E till ${suffix}`, email = `cashier-${suffix}@e2e.example`, password = `checked-cashier-${suffix}`;
   const { createRole: refundRole } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
-    input: { code: `e2e-refund-${suffix}`, description: 'E2E refund', permissions: ['TallyPosRefund'], channelIds: [activeChannel.id] },
+    input: { code: `e2e-refund-${suffix}`, description: 'E2E refund', permissions: ['TallyPosRefund', ...extraPermissions], channelIds: [activeChannel.id] },
   });
   const roleIds = [tillRole.id, refundRole.id];
   const { createApiKey: key } = await admin('mutation ($roleIds: [ID!]!, $name: String!) { createApiKey(input: { roleIds: $roleIds, translations: [{ languageCode: en, name: $name }] }) { apiKey } }', { roleIds, name });
@@ -3305,7 +3305,7 @@ test('a device-key till ends the checked cashier when its session ends, and sign
 });
 
 test('a device-key till ends the checked cashier when its register is closed', async ({ page }) => {
-  const till = await openDeviceTill(page);
+  const till = await openDeviceTill(page, ['ApproveTallyPosVariance']);
   await chooseCheckedCashier(page, till);
   await openRegisterPanel(page);
   await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
@@ -3320,10 +3320,13 @@ test('a device-key till ends the checked cashier when its register is closed', a
   await openRegisterPanel(page);
   await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
   await count.getByTestId('count-amount').fill('100.00');
+  await expect(count.getByTestId('count-close')).toHaveText('Close & print');
   await count.getByTestId('count-close').click();
   await expect(page.getByTestId('closure-sheet')).toBeVisible();
   await expect(page.getByTestId('register-bar-cashier')).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
   expect(await page.evaluate(() => localStorage.getItem('vendurepos.device-cashier'))).toBeNull();
+  await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', /^Z report #\d+$/);
+  expect(await page.frameLocator('#vendurepos-print').locator('p').allTextContents()).toContain('Cash counted €100.00');
   const headers = { 'vendure-api-key': till.apiKey, 'vendure-token': CHANNEL_TOKEN };
   const registers = `${STORE_URL}/tally/v1/registers`;
   const boundId = await page.evaluate(key => localStorage.getItem(key), BOUND_REGISTER_ID_KEY);

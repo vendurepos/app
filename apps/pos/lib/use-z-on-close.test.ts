@@ -16,8 +16,8 @@ function Probe(props: Parameters<typeof useZOnClose>[0]) {
   return null;
 }
 
-function render(shownClosureId: string | null, blind = false, printer = print) {
-  act(() => root.render(createElement(Probe, { shownClosureId, blind, print: printer })));
+function render(shownClosureId: string | null, printer = print) {
+  act(() => root.render(createElement(Probe, { shownClosureId, print: printer })));
 }
 
 beforeEach(() => {
@@ -33,16 +33,20 @@ it('prints once when the closure is shown after the request', () => {
   act(() => result.request('one'));
   expect(print).not.toHaveBeenCalled();
   render('one');
-  render('one');
+  const fresh = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  render('one', fresh);
   expect(print).toHaveBeenCalledTimes(1);
+  expect(fresh).not.toHaveBeenCalled();
 });
 
 it('prints once when the request comes after the closure is shown', () => {
   render('one');
   expect(print).not.toHaveBeenCalled();
   act(() => result.request('one'));
-  render('one');
+  const fresh = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  render('one', fresh);
   expect(print).toHaveBeenCalledTimes(1);
+  expect(fresh).not.toHaveBeenCalled();
 });
 
 it('waits while a different closure is shown and lets a later request replace the first', () => {
@@ -60,18 +64,9 @@ it('uses the print from the render showing the closure', () => {
   const latest = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   render(null);
   act(() => result.request('one'));
-  render('one', false, latest);
+  render('one', latest);
   expect(print).not.toHaveBeenCalled();
   expect(latest).toHaveBeenCalledTimes(1);
-});
-
-it('discards a blind print request even if the same closure later stops being blind', () => {
-  render(null);
-  act(() => result.request('one'));
-  render('one', true);
-  expect(print).not.toHaveBeenCalled();
-  render('one', false);
-  expect(print).not.toHaveBeenCalled();
 });
 
 it('shows a rejected print only for the failed closure', async () => {
