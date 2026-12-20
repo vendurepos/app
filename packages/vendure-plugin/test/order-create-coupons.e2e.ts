@@ -313,7 +313,8 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
 
   it.each(['R6', 'R7'])('%s: one use across overlapping tills, then R7 resends with a till discount', async row => {
     const p = await promotion(row, { usageLimit: 1 });
-    const first = await sale([row]), second = await sale([row]);
+    // R6: the till that takes the lock sends another letter case, so the promotion lookup must ignore case.
+    const first = await sale([row === 'R6' ? row.toLowerCase() : row]), second = await sale([row]);
     first.command.deviceId = 'till-1';
     second.command.deviceId = 'till-2';
     // Use distinct customers so even a first walk-in sale cannot serialise these transactions by email.
