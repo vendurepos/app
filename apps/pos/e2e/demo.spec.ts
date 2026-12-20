@@ -5652,6 +5652,8 @@ test('Settings › Printing finds a USB printer, and receipts go straight to it'
   await recordPrints(page);
   await openSettings(page, 'printing');
   await page.getByTestId('printer-add').click();
+  await page.getByTestId('printer-vendor-generic').click();
+  await expect(page.getByTestId('printer-vendor-generic')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('printer-connection-usb').click();
   await page.evaluate(() => localStorage.setItem('e2e.usb.cancel', '1'));
   await page.getByTestId('printer-usb-find').click();
@@ -5700,6 +5702,33 @@ test('Settings › Printing finds a USB printer, and receipts go straight to it'
   await page.getByTestId('receipt-print-button').click();
   await expect(page.getByTestId('receipt-print-status')).toHaveText(
     "Can't print on TM-T20II. Check that it is on and plugged in, then try again, or print with the dialog. If that doesn't help, choose the printer again in Settings.");
+});
+
+test('a printer saved with a typed USB path keeps it when edited', async ({ page }) => {
+  await page.addInitScript(() => {
+    const key = 'vendurepos.printer.profiles';
+    if (localStorage.getItem(key) === null) {
+      localStorage.setItem(key, JSON.stringify([
+        { id: 'old-usb', name: 'Old USB', connectionType: 'usb', address: '/dev/usb/lp0', columns: 48 },
+      ]));
+    }
+  });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openSettings(page, 'printing');
+  await expect(page.getByTestId('printer-summary')).toHaveText('USB · /dev/usb/lp0 · 80 mm');
+  await expect(page.getByTestId('printer-test')).toHaveCount(0);
+
+  await page.getByTestId('printer-edit').click();
+  await page.getByTestId('printer-name').fill('Old USB 2');
+  await page.getByTestId('printer-save').click();
+  await expect(page.getByTestId('printer-name-text')).toHaveText('Old USB 2');
+  await expect(page.getByTestId('printer-summary')).toHaveText('USB · /dev/usb/lp0 · 80 mm');
+
+  await page.getByTestId('printer-edit').click();
+  await page.getByTestId('printer-connection-network').click();
+  await expect(page.getByTestId('printer-address')).toHaveValue('');
 });
 
 test('a browser without WebUSB says so, and receipts use the print dialog', async ({ page }) => {
