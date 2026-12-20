@@ -15,6 +15,12 @@ const config = { data: { globalSettings: { serverConfig: { entityCustomFields: [
 }] } } } };
 afterEach(() => vi.unstubAllGlobals());
 
+it('customerFieldDefs selects the Order entity when asked', () => {
+  expect(customerFieldDefs([...config.data.globalSettings.serverConfig.entityCustomFields,
+    { entityName: 'Order', customFields: [{ name: 'poNumber', type: 'string', list: false }] },
+  ], [], 'Order')).toEqual([{ name: 'poNumber', label: 'poNumber', type: 'string', list: false }]);
+});
+
 it('customerFieldDefs keeps Customer fields in order, excludes internal, relation, struct and invalid names, and selects labels', () => {
   expect(customerFieldDefs([
     { entityName: 'ProductVariant', customFields: [{ name: 'barcode', type: 'string', list: false }] },

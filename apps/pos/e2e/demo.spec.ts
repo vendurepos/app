@@ -36,6 +36,7 @@ declare global {
     Serial: { prototype: { requestPort(options?: unknown): Promise<unknown> } };
     fakeScanner: EventTarget;
     ordersRequests: number; releaseOrders: () => void;
+    orderRequestBodies: string[];
     customersRequests: number; releaseCustomers: () => void;
     productsRequests: number;
     heldSales: number; releaseSales: () => void;
@@ -2000,6 +2001,40 @@ test("the order sheet shows the order's notes, a private one as Staff note, neve
   await expect(page.getByText(DEMO_PUBLIC_NOTE)).toHaveCount(0);
 });
 
+test("the order details show the store's own order fields, and Sync reads the order again", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.evaluate(() => {
+    const pass = window.fetch;
+    window.orderRequestBodies = [];
+    window.fetch = async (input, init) => {
+      if (typeof init?.body === 'string') window.orderRequestBodies.push(init.body);
+      return pass(input, init);
+    };
+  });
+  const reads = () => page.evaluate(() => ['Order', 'OrderNotes', 'OrderCustomFields'].map(name =>
+    window.orderRequestBodies.filter(body => body.includes(`query ${name}(`)).length));
+  await page.getByTestId('orders-open').click();
+  await (await storeRows(page)).filter({ hasText: 'DEMO-000002' }).click();
+  const fields = page.getByTestId('order-sheet-fields');
+  await expect(fields).toHaveText('PO number: PO-2041');
+  const sync = page.getByTestId('order-detail-sync');
+  await expect(sync).toBeInViewport();
+  await page.screenshot({ path: test.info().outputPath('07n-order-fields-sync-vendurepos.png') });
+  const before = await reads();
+  await sync.click();
+  await expect.poll(reads).toEqual(before.map(count => count + 1));
+  await expect(sync).toBeEnabled();
+  await expect(page.getByTestId('order-sheet-detail')).toContainText('DEMO-000002');
+  await expect(fields).toHaveText('PO number: PO-2041');
+  await page.getByTestId('order-sheet-receipt').click();
+  await expect(page.getByTestId('order-receipt')).toBeVisible();
+  await expect(page.getByText('PO-2041')).toHaveCount(0);
+});
+
 test("the order sheet lists the sale's fee and shipping under Items, the fee inside Subtotal, as v2's order detail", async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/demo');
@@ -2474,11 +2509,18 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   // G4: the preview's srcDoc renders in standards mode; the print frame must size its cells the same.
   const previewCellFontSize = await preview.locator('td').first().evaluate((cell) => getComputedStyle(cell).fontSize);
   const previewHtml = await preview.locator('body').innerHTML();
+  const zoom = page.getByTestId('receipt-preview-zoom-value');
+  await expect(zoom).toHaveText(/^\d+%$/);
+  await expect(zoom).not.toHaveText('100%');
+  expect(await preview.owner().evaluate((frame: HTMLIFrameElement) => frame.offsetWidth)).toBe(794);
   // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/11e-receipt-standard-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
   await page.mouse.move(480, 0);
   await page.screenshot({ path: test.info().outputPath('11e-receipt-standard-vendurepos.png') });
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
+  const fitZoom = Number.parseInt(await zoom.innerText(), 10);
+  await page.getByTestId('receipt-preview-zoom-in').click();
+  await expect.poll(async () => Number.parseInt(await zoom.innerText(), 10)).toBeGreaterThan(fitZoom);
 
   await page.getByTestId('receipt-print-button').click();
   await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
@@ -2491,6 +2533,28 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   expect(/<tr><td>Order<\/td><td[^>]*>([^<]*)<\/td><\/tr>/.exec(printed)?.[1]).toMatch(/^DEMO-\d+$/);
   expect(await page.evaluate(() => window.printedModes)).toEqual(['CSS1Compat']);
   expect(await page.evaluate(() => window.printedCellFontSizes)).toEqual([previewCellFontSize]);
+});
+
+test('a long receipt is shown whole in the print preview, with no scroll bar inside it', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  for (const name of ['Canvas Apron', 'Chocolate Biscuits', 'Cold Brew', 'Cork Coaster Set', 'Espresso Cup', 'Filter Coffee', 'House Blend', 'Leather Keyring']) {
+    await (await productTile(page, name)).click();
+  }
+  await checkout(page);
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('receipt-print').click();
+
+  const preview = page.frameLocator('iframe[data-testid="receipt-preview"]');
+  await expect(preview.locator('body')).toContainText('DEMO-');
+  await expect.poll(() => preview.owner().evaluate((frame: HTMLIFrameElement) => frame.offsetHeight)).toBeGreaterThan(480);
+  const { scrollHeight, clientHeight } = await preview.locator('html').evaluate((root) => ({
+    scrollHeight: root.scrollHeight, clientHeight: root.clientHeight,
+  }));
+  expect(scrollHeight).toBeLessThanOrEqual(clientHeight);
 });
 
 test('an applied sale with a tax_rate_mismatch warning shows its till notice (app#528)', async ({ page }) => {
@@ -5568,6 +5632,9 @@ test('Settings › Printing adds, edits and removes a printer kept on this devic
   await page.getByTestId('printer-add').click();
   await page.getByTestId('printer-name').fill('Front counter');
   await page.getByTestId('printer-address').fill('192.168.1.50');
+  await expect(page.getByTestId('printer-code-page-cp437')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-code-page-cp858').click();
+  await page.screenshot({ path: test.info().outputPath('11-settings-printing-form-vendurepos.png') });
   await page.getByTestId('printer-save').click();
   await expect(page.getByTestId('printer-row')).toHaveCount(1);
   await expect(page.getByTestId('printer-name-text')).toHaveText('Front counter');
@@ -5575,8 +5642,10 @@ test('Settings › Printing adds, edits and removes a printer kept on this devic
   await expect(page.getByTestId('printers-empty')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('11-settings-printing-vendurepos.png') });
   await page.getByTestId('printer-edit').click();
+  await expect(page.getByTestId('printer-code-page-cp858')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('printer-name').fill('Back office');
   await page.getByTestId('printer-connection-usb').click();
+  await expect(page.getByTestId('printer-code-page')).toHaveCount(0);
   await page.getByTestId('printer-address').fill('/dev/usb/lp0');
   await page.getByTestId('printer-paper-58mm').click();
   await expect(page.getByTestId('printer-port')).toHaveCount(0);
@@ -5662,10 +5731,17 @@ test.describe('with a network printer', () => {
     await page.getByTestId('demo-enter').click();
     await expectSignedIn(page);
     await addEpsonPrinter(page);
+    await page.getByTestId('printer-edit').click();
+    await page.getByTestId('printer-code-page-cp858').click();
+    await page.getByTestId('printer-save').click();
+    const post = page.waitForRequest((request) => request.method() === 'POST' && new URL(request.url()).hostname === PRINTER_HOST);
     // A double tap prints one page: the posts below count every request.
     await doubleTap(page.getByTestId('printer-test'));
     await expect(page.getByTestId('printer-test-status')).toHaveText('Sent to Front counter.');
     expect(printer.posts).toBe(1);
+    const body = (await post).postData();
+    expect(body).toContain('1b7413');
+    expect(body).not.toContain('1b7400');
     printer.reachable = false;
     await page.getByTestId('printer-test').click();
     await expect(page.getByTestId('printer-test-status')).toHaveText(PRINTER_FAILED);

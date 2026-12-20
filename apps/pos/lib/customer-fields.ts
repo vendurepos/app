@@ -8,8 +8,8 @@ export type CustomerFieldDef = { name: string; label: string; type: string; list
 export type CustomerFieldRow = { name: string; label: string; value: string };
 export const CUSTOMER_FIELD_CONFIG_QUERY = 'query CustomerCustomFieldConfig { globalSettings { serverConfig { entityCustomFields { entityName customFields { ... on CustomField { name type list internal requiresPermission label { languageCode value } } } } } } }';
 export const CUSTOMER_FIELD_EMPTY = '—';
-export function customerFieldDefs(entities: { entityName: string; customFields: { name: string; type: string; list: boolean; internal?: boolean | null; requiresPermission?: string[] | null; label?: { languageCode: string; value: string }[] | null }[] }[], permissions: readonly string[] | null): CustomerFieldDef[] {
-  return (entities.find(entity => entity.entityName === 'Customer')?.customFields ?? [])
+export function customerFieldDefs(entities: { entityName: string; customFields: { name: string; type: string; list: boolean; internal?: boolean | null; requiresPermission?: string[] | null; label?: { languageCode: string; value: string }[] | null }[] }[], permissions: readonly string[] | null, entityName = 'Customer'): CustomerFieldDef[] {
+  return (entities.find(entity => entity.entityName === entityName)?.customFields ?? [])
     .filter(field => !field.internal && field.type !== 'relation' && field.type !== 'struct' && /^[_A-Za-z][_0-9A-Za-z]*$/.test(field.name))
     // Vendure answers null for a field the role may not read (any one listed permission reads it), so it would show as empty; null permissions are unknown and keep it.
     .filter(field => permissions === null || !field.requiresPermission?.length || field.requiresPermission.some(permission => permissions.includes(permission)))
@@ -24,7 +24,7 @@ export function customerFieldValue(def: CustomerFieldDef, raw: unknown, locale: 
     : def.type === 'datetime' ? new Date(v as string).toLocaleDateString(locale, { dateStyle: 'medium' }) : String(v);
   return def.list ? (raw as unknown[]).map(format).join(', ') : format(raw);
 }
-async function adminRead(context: SyncContext, query: string, variables?: { id: string }) {
+export async function adminRead(context: SyncContext, query: string, variables?: { id: string }) {
   const response = await fetch(`${context.baseUrl}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...context.headers },
     signal: context.signal, body: JSON.stringify({ query, variables }) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -35,12 +35,15 @@ async function adminRead(context: SyncContext, query: string, variables?: { id: 
 async function tillPermissions(context: SyncContext, cashier: readonly string[] | null): Promise<string[] | null> {
   return narrowToCashier(await channelPermissions(context), cashier) ?? null;
 }
-export async function readCustomerFields(context: SyncContext, customerId: string, locale: string, cashier: readonly string[] | null = null): Promise<CustomerFieldRow[] | null> {
+export async function readFieldDefs(context: SyncContext, entityName: string, cashier: readonly string[] | null): Promise<CustomerFieldDef[]> {
   const config = await adminRead(context, CUSTOMER_FIELD_CONFIG_QUERY);
   const entities = config.globalSettings.serverConfig.entityCustomFields;
   // No permissions drop every gated field, so the counts differ only when some field is gated; only then are the permissions read.
-  const gated = customerFieldDefs(entities, []).length < customerFieldDefs(entities, null).length;
-  const defs = customerFieldDefs(entities, gated ? await tillPermissions(context, cashier) : []);
+  const gated = customerFieldDefs(entities, [], entityName).length < customerFieldDefs(entities, null, entityName).length;
+  return customerFieldDefs(entities, gated ? await tillPermissions(context, cashier) : [], entityName);
+}
+export async function readCustomerFields(context: SyncContext, customerId: string, locale: string, cashier: readonly string[] | null = null): Promise<CustomerFieldRow[] | null> {
+  const defs = await readFieldDefs(context, 'Customer', cashier);
   if (defs.length === 0) return [];
   const { customer } = await adminRead(context, customerFieldsQuery(defs), { id: customerId });
   return customer === null ? null : defs.map(def => ({ name: def.name, label: def.label, value: customerFieldValue(def, customer.customFields?.[def.name], locale) }));

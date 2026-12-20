@@ -5,6 +5,7 @@ import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { PosOrder, PosRefund } from '@tallyui/pos';
 import { useDateLocale } from './language-setting';
 import { readableIsoOrder, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
+import { useOrderFields } from './order-fields';
 import { noteLabel, useOrderNotes } from './order-notes';
 import { fetchRegisters, type ListedRegister } from './register-choice';
 import { canReopen, reopenRefusedText } from './reopen-refused';
@@ -33,8 +34,10 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
   const t = useAppT();
   const locale = useDateLocale();
   const target = orderDetailTarget(row, t);
-  const { order, notice, loading, reload } = useOrderDetail(session, 'orderId' in target ? target.orderId : null, t);
-  const notes = useOrderNotes(session, 'orderId' in target ? target.orderId : null);
+  const orderId = 'orderId' in target ? target.orderId : null;
+  const { order, notice, loading, revision, reload } = useOrderDetail(session, orderId, t);
+  const notes = useOrderNotes(session, orderId, revision);
+  const fields = useOrderFields(session, orderId, locale, revision);
   const [showReceipt, setShowReceipt] = useState(false);
   const iso = useMemo(() => order ? readableIsoOrder(order, sessionMoneyPrecision(session)) : null, [order, session]);
   const view = iso ? orderDetailView(iso, t) : null;
@@ -107,6 +110,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
         <RecordTabs testID="order-sheet-tabs" json={order} copyText={ORDER_JSON_COPY}
           tabs={[{ value: 'view', label: t('vendurepos.order_sheet.tab_view'), content: (
         <OrderDetail testID="order-sheet-detail" orderNumber={view.orderNumber} status={view.status} lineItems={view.lineItems}
+          onSync={reload} syncDisabled={loading}
           subtotal={view.subtotal} tax={view.tax} total={view.total}
           customerSlot={(
             <VStack>
@@ -118,6 +122,15 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
                   {view.fulfilments.map(f => (
                     <Text key={f.id} testID={`order-sheet-fulfilment-${f.id}`} className="text-sm">
                       <Text className="font-semibold">{t('vendurepos.order_sheet.fulfilment')}: </Text>{f.text}
+                    </Text>
+                  ))}
+                </VStack>
+              ) : null}
+              {fields.length > 0 ? (
+                <VStack testID="order-sheet-fields" className="mt-2">
+                  {fields.map(({ name, label, value }) => (
+                    <Text key={name} testID={`order-sheet-field-${name}`} className="text-sm">
+                      <Text className="font-semibold">{label}: </Text>{value}
                     </Text>
                   ))}
                 </VStack>
