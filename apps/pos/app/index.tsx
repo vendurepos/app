@@ -973,13 +973,16 @@ function Sale({
       start: () => startTenderInSession(register, sale, 'cash', t, (id) => setTenderDrawer((current) => current ?? id)) });
   }
   const format = useCurrencyFormatter();
-  // Narrow only. The cashier picks the tab: an add, a scan or a tender never switches it (but for a scan that closes a
-  // panel, and a sale brought back after a restart, which opens the Cart tab so its notice is seen: #1114), and the Cart
-  // tab shows whatever stage the sale is at. A restore on a wide layout sets the tab unseen, so a later narrowing shows
-  // the Cart.
+  // Narrow only. The cashier picks the tab. An add or a scan never switches it unless the scan closes a panel.
+  // After a restart, only a sale restored with a notice opens the Cart tab (#1114).
+  // An unpaid cart comes back without a notice. Starting checkout also
+  // selects Cart because checkout is drawn in the cart column and the phone's tab bar is hidden during checkout.
+  // The Cart tab shows whatever stage the sale is at. On a wide layout, restoring a sale with a notice
+  // sets the tab unseen, so a later narrowing shows the Cart.
   const [tab, setTab] = useState<'products' | 'cart'>('products');
   const restoredAt = sale.restored?.at;
   useEffect(() => { if (restoredAt) setTab('cart'); }, [restoredAt]);
+  useEffect(() => { if (stage.kind === 'tender') setTab('cart'); }, [stage.kind]);
   // The Cart tab, or the SKU of the cart line an add just landed on.
   const [highlight, setHighlight] = useState<'tab' | { sku: string | undefined } | null>(null);
   // A scanned code no product has, or a scan while this sale is being paid or the register closed: shown on either tab
@@ -1219,7 +1222,7 @@ function Sale({
           ? <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
       </View>
-      {wide ? null : (
+      {wide || stage.kind === 'tender' ? null : (
         <PhoneTabBar tab={tab} onTab={setTab} count={cartItemCount(sale.order)}
           cartName={cartTabLabel(sale.order, format, t)} lit={highlight === 'tab'} t={t} />
       )}

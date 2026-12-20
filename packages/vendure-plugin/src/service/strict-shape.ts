@@ -33,8 +33,9 @@ const CUSTOMER = { email: 1, customerId: 3, billing: 8, shipping: 8, taxIds: 12 
 const TAX_EXEMPT_REASON = since(13, 'text certificateId');
 // v11 (5.2a): the fields of customer.billing and customer.shipping, declared with the addresses at version 8.
 const ADDRESS = since(8, 'firstName lastName company address1 address2 city state postcode country phone');
-// Coupons are refused below; the table names v9's `lines`, so it reads "not supported", never "unknown field".
 const COUPON = { ...since(6, 'code couponId discountMinor discountTaxMinor'), lines: 9 };
+const COUPON_LINE = since(9, 'clientLineId discountMinor discountTaxMinor');
+const DISPLAY_COUPON = since(6, 'code amountMinor');
 // Inside v3's `display` and `taxByRate` (their parents carry the version).
 const DISPLAY = { ...since(1, 'currency exponent taxInclusive subtotalMinor discountMinor taxMinor totalMinor orderDiscountMinor lines'), fees: 5, shipping: 5, coupons: 6 };
 const DISPLAY_FEE = since(1, 'clientFeeId amountMinor');
@@ -70,11 +71,10 @@ export function strictShapeErrors(command: Record<string, unknown>, version: num
   // Front desk ruling 19: an instruction field, refused in every version until it is honoured: vendurepos/app#35
   // (ADR 0002 "Stock", §5).
   if (Object.hasOwn(payload, 'locationId') && !full()) errors.push('payload.locationId: not supported by this server yet');
-  // P2.11a: coupons and Any picks (order.create 6) are refused until this server honours them; v6's regular prices and
+  // P2.11a: Any picks (order.create 6) are refused until this server honours them; v6's regular prices and
   // line attributes are display only (value-ranges.ts checks them, nothing reads them), so no amount depends on them.
   const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
   const unsupported = (path: string) => { if (!full()) errors.push(`${path}: not supported by this server`); };
-  if (Object.hasOwn(payload, 'coupons')) unsupported('coupons');
   if (Object.hasOwn(payload, 'taxExempt')) {
     if (!supported.taxExempt) unsupported('taxExempt');
     if (payload.taxExempt === true && supported.taxExempt && supported.taxExemptReason === 'required' && !Object.hasOwn(payload, 'taxExemptReason') && !full()) {
@@ -82,7 +82,6 @@ export function strictShapeErrors(command: Record<string, unknown>, version: num
     }
     if (Object.hasOwn(payload, 'coupons') && !supported.taxExemptCoupons) unsupported('taxExempt with coupons');
   }
-  if (isObject(payload.display) && Object.hasOwn(payload.display, 'coupons')) unsupported('display.coupons');
   (Array.isArray(payload.lines) ? payload.lines : []).forEach((line, index) => {
     if (isObject(line) && Object.hasOwn(line, 'anyAttributes')) unsupported(`lines[${index}].anyAttributes`);
     if (isObject(line) && Object.hasOwn(line, 'sku')) unsupported(`lines[${index}].sku`);
@@ -101,11 +100,12 @@ export function strictShapeErrors(command: Record<string, unknown>, version: num
   each(payload.lines, LINE, 'lines', (line, at) => check(line.custom, LINE_CUSTOM, `${at}.custom`));
   each(payload.fees, FEE, 'fees');
   each(payload.shipping, SHIPPING, 'shipping');
-  each(payload.coupons, COUPON, 'coupons');
+  each(payload.coupons, COUPON, 'coupons', (coupon, at) => each(coupon.lines, COUPON_LINE, `${at}.lines`));
   each(payload.payments, PAYMENT, 'payments');
   each(payload.cashRoundings, CASH_ROUNDING, 'cashRoundings');
   check(payload.customer, CUSTOMER, 'customer');
   if (check(payload.display, DISPLAY, 'display')) {
+    each(payload.display.coupons, DISPLAY_COUPON, 'display.coupons');
     each(payload.display.lines, DISPLAY_LINE, 'display.lines', (line, at) => each(line.discounts, DISPLAY_DISCOUNT, `${at}.discounts`));
     each(payload.display.fees, DISPLAY_FEE, 'display.fees');
     each(payload.display.shipping, DISPLAY_SHIPPING, 'display.shipping');

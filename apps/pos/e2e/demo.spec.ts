@@ -3270,6 +3270,95 @@ test('a demo cashier refunds a mug from the order sheet; stock comes back and ex
   await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€100.00');
 });
 
+test('a demo cashier refunds the shipping and a custom amount, and keeps some back', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const cart = page.getByTestId('cart');
+  const form = cart.getByRole('group', { name: 'Add charge' });
+  await cart.getByTestId('add-charge').click();
+  await form.getByRole('button', { name: 'Shipping', exact: true }).click();
+  await form.getByLabel(CHARGE_NAME_LABEL.Shipping, { exact: true }).fill('Courier');
+  await form.getByLabel('Amount', { exact: true }).fill('5.00');
+  await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await checkout(page);
+  await expectBalanceAsEntry(page, '€24.99');
+  await typeAmount(page, '24.99');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+
+  await page.getByTestId('orders-open').click();
+  await chooseTillOrders(page);
+  const panel = page.getByTestId('orders-panel');
+  await expect(panel.getByText(/· Synced$/)).toHaveCount(1);
+  await panel.getByTestId(/^order-open-/).first().click();
+  const sheet = page.getByTestId('refund-sheet');
+  const start = sheet.getByTestId('refund-start');
+  const total = sheet.getByTestId('refund-total');
+  const submit = sheet.getByTestId('refund-submit');
+  const shipping = sheet.getByTestId('refund-shipping');
+  const adjustment = sheet.getByTestId('refund-adjustment');
+  const quantity = sheet.getByTestId(/^refund-qty-/).first();
+  const reason = sheet.getByTestId('refund-reason');
+  const message = sheet.getByTestId('refund-message');
+  await start.click();
+  await expect(total).toHaveText('Pick items or enter an amount to refund.');
+  await expect(submit).toBeDisabled();
+  await expect(sheet.getByTestId('refund-form')).toContainText('Up to €5.95');
+  await reason.fill('Damaged');
+  await shipping.fill('6.00');
+  await expect(total).toHaveText('Only €5.95 of shipping is left to refund.');
+  await expect(submit).toBeDisabled();
+  await shipping.fill('5.95');
+  await adjustment.fill('abc');
+  await expect(total).toHaveText('Enter the amount as a number.');
+  await quantity.fill('1');
+  await sheet.getByTestId('refund-cancel').click();
+  await start.click();
+  await expect(quantity).toHaveValue('');
+  await expect(shipping).toHaveValue('');
+  await expect(adjustment).toHaveValue('');
+  await expect(reason).toHaveValue('');
+  await reason.fill('Damaged');
+  await shipping.fill('5.95');
+  await quantity.fill('1');
+  await adjustment.fill('-1.00');
+  await expect(total).toHaveText('Refund €14.47');
+  await page.screenshot({ path: test.info().outputPath('07r-refund-shipping-amount-vendurepos.png') });
+  await submit.click();
+  await expect(message).toHaveText('Refunded €14.47 to the original payment.');
+
+  await start.click();
+  await expect(shipping).toHaveCount(0);
+  await expect(adjustment).toHaveValue('');
+  await reason.fill('Damaged');
+  await adjustment.fill('11.00');
+  await expect(total).toHaveText('Only €10.52 is left to refund on this order.');
+  await expect(submit).toBeDisabled();
+  await adjustment.fill('');
+  await quantity.fill('1');
+  await expect(total).toHaveText('Refund €9.52');
+  await submit.click();
+  await expect(message).toHaveText('Refunded €9.52 to the original payment.');
+
+  await expect(start).toBeVisible();
+  await start.click();
+  await expect(sheet.getByTestId('refund-restock')).toHaveCount(0);
+  await adjustment.fill('1.00');
+  await reason.fill('Goodwill');
+  await submit.click();
+  await expect(message).toHaveText('Refunded €1.00 to the original payment.');
+  await expect(start).toHaveCount(0);
+  await page.getByTestId('orders-open').click();
+  await openRegisterPanel(page);
+  await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€100.00');
+});
+
 test('the demo signs in with one click, sells, runs a register day, keeps it over a reload and resets, all in the page', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const requests: string[] = [];
@@ -3519,6 +3608,36 @@ test("at phone width the Products and Cart tabs are a bar at the foot, with the 
   await page.emulateMedia({ media: 'screen' });
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(bar).toHaveCount(0);
+});
+
+test('checkout at phone width has no Products and Cart bar, also when the window narrows during it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  const bar = page.getByTestId('phone-tab-bar');
+  await expect(tender).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(tender).toBeVisible();
+  await expect(bar).toHaveCount(0);
+
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(bar).toBeVisible();
+  await expect(page.getByTestId('tab-cart')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+
+  await checkout(page);
+  await expect(bar).toHaveCount(0);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await expect(bar).toBeVisible();
 });
 
 test('one click from a fresh visit at phone width', async ({ page }) => {

@@ -14,12 +14,13 @@ import type { AppT } from './app-strings';
 import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
+  draftTotalMinor, refundDraftProblem, refundLimits,
   refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, roundingReturned, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
   type TillOrder,
 } from './till-refund';
 
-const REFUND_NOTHING_TEXT = 'Pick at least one item to refund.';
+const REFUND_NOTHING_TEXT = 'Pick items or enter an amount to refund.';
 const REFUND_QUANTITY_EXCEEDS_TEXT = 'Some of these items have already been refunded. Check the quantities and try again.';
 const REFUND_AMOUNT_MISMATCH_TEXT = 'The store worked out a different refund amount, so nothing was refunded. Open the order again and retry.';
 const REFUND_NOT_TILL_ORDER_TEXT = 'Only sales made on a till can be refunded here.';
@@ -28,7 +29,7 @@ const REFUND_NO_SESSION_TEXT = 'The store has no open register session for this 
 const REFUND_UNKNOWN_TEXT = "The store hasn't answered yet. Don't hand back cash until it confirms. Send the refund again: it is never refunded twice.";
 const REFUND_UNAUTHORIZED_TEXT = 'Your session has ended. Sign in again, then send the refund again.';
 const REFUND_DISCOUNT_UNLINKED_TEXT = "This order's discounts were recorded before they were linked to its lines, so one line of it can't be refunded at the till. Refund everything left on the order, or refund it in Vendure.";
-const REFUND_ROUNDING_EXCEEDS_TEXT = "This order's rounding is more than what is left to refund on it, so the rest can't be refunded at the till. Refund the rest in Vendure admin, by amount.";
+const REFUND_ROUNDING_EXCEEDS_TEXT = "These items can't be refunded, because this order's rounding is more than what is left to refund on it. Leave the items blank and enter what is left under Other amount.";
 const REFUND_PENDING_TEXT = "The store hasn't answered the last refund for this order yet. Don't hand back cash until it confirms. Send it again before starting a new one.";
 
 const till: RefundTill = { sessionId: 's1', registerId: 'r1', deviceId: 'd1', cashierRef: 'sam' };
@@ -508,6 +509,112 @@ it('places an unlinked (legacy) discount as the plugin does: the one line, or ev
     .toBe(1500);
 });
 
+describe('refund shipping and a custom amount', () => {
+  const base = order();
+  const payment = { ...base.payments![0], amount: 3404 };
+  const sale = { ...base, shippingWithTax: 500, shipping: 420, total: 2860, totalWithTax: 3404, payments: [payment] };
+  const cash = { id: 'surcharge-cash-rounding', description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
+  const rounded = { ...sale, surcharges: [cash] };
+  const shipped = { ...order([refundOf('L1', 2)]), lines: [line('L1', 2, 1904), line('L2', 1, 1)], shippingWithTax: 7, surcharges: [cash] };
+  const prior = { ...refundOf('L1', 0), lines: [] };
+  const partial = { ...sale, payments: [{ ...payment, refunds: [
+    { ...prior, shipping: 200, total: 200 }, { ...prior, id: 'failed', shipping: 100, total: 100, state: 'Failed' },
+  ] }] };
+  const goodwill = { ...sale, payments: [{ ...payment, refunds: [{ ...prior, adjustment: 2000, total: 2000 }] }] };
+  const yen = { ...sale, currencyCode: 'JPY', lines: [line('L1', 2, 190400), line('L2', 3, 100000)],
+    shippingWithTax: 50000, shipping: 42000, total: 286000, totalWithTax: 340400, payments: [{ ...payment, amount: 340400 }] };
+  const one = [{ orderLineId: 'L1', quantity: 1, restock: true }];
+  const all = [{ orderLineId: 'L1', quantity: 2, restock: true }, { orderLineId: 'L2', quantity: 3, restock: true }];
+  const none = { L1: 0, L2: 0 };
+  const whole = { L1: 2, L2: 3 };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('A1: absent amounts and explicit zeros give the same items-only envelope', () => {
+    const original = buildRefundEnvelope(sale, draft, till, 2, ids);
+    expect(buildRefundEnvelope(sale, { ...draft, shippingMinor: 0, adjustmentMinor: 0 }, till, 2, ids)).toEqual(original);
+    expect(original.payload).toMatchObject({ lines: one, shippingMinor: 0, adjustmentMinor: 0, totalMinor: 952 });
+    expect(original.payload).not.toHaveProperty('cashRoundingMinor');
+    expect(refundPayloadErrors(original.payload, original.version)).toEqual([]);
+  });
+
+  it.each([
+    { name: 'A2: one unit and full shipping', source: sale, quantities: draft.quantities, lines: one,
+      shippingMinor: 500, adjustmentMinor: 0, totalMinor: 952 + 500, problem: null },
+    { name: 'A3: shipping alone carries no cash rounding', source: rounded, quantities: none, lines: [],
+      shippingMinor: 500, adjustmentMinor: 0, totalMinor: 500, problem: null },
+    { name: 'A4: positive adjustment alone', source: sale, quantities: none, lines: [],
+      shippingMinor: 0, adjustmentMinor: 300, totalMinor: 300, problem: null },
+    { name: 'A5: keep one euro back', source: sale, quantities: draft.quantities, lines: one,
+      shippingMinor: 0, adjustmentMinor: -100, totalMinor: 852, problem: null },
+    { name: 'A6: everything with shipping and cash rounding', source: rounded, quantities: whole, lines: all,
+      shippingMinor: 500, adjustmentMinor: 0, totalMinor: 2904 - 2 + 500, cashRoundingMinor: -2, problem: null },
+    { name: 'A7: shipping lets the cashier refund the rest of #525', source: shipped, quantities: { L1: 0, L2: 1 },
+      lines: [{ orderLineId: 'L2', quantity: 1, restock: true }], shippingMinor: 7, adjustmentMinor: 0, totalMinor: 6, cashRoundingMinor: -2, problem: null },
+    { name: 'A8: only settled shipping counts', source: partial, quantities: none, lines: [],
+      shippingMinor: 300, adjustmentMinor: 0, totalMinor: 300, problem: null },
+    { name: 'A8: over remaining shipping', source: partial, quantities: none, lines: [],
+      shippingMinor: 301, adjustmentMinor: 0, totalMinor: 301, problem: 'shipping' },
+    { name: 'A9: all the remaining money', source: goodwill, quantities: none, lines: [],
+      shippingMinor: 0, adjustmentMinor: 1404, totalMinor: 1404, problem: null },
+    { name: 'A9: a cent over', source: goodwill, quantities: none, lines: [],
+      shippingMinor: 0, adjustmentMinor: 1405, totalMinor: 1405, problem: 'too_much' },
+    { name: 'A10: zero total', source: sale, quantities: draft.quantities, lines: one,
+      shippingMinor: 0, adjustmentMinor: -952, totalMinor: 0, problem: 'too_little' },
+    { name: 'A10: negative total', source: sale, quantities: draft.quantities, lines: one,
+      shippingMinor: 0, adjustmentMinor: -953, totalMinor: -1, problem: 'too_little', errors: ['totalMinor: expected a safe integer >= 0'] },
+    { name: 'A11: nothing entered', source: sale, quantities: none, lines: [],
+      shippingMinor: 0, adjustmentMinor: 0, totalMinor: 0, problem: 'empty' },
+    { name: 'A12: store decides items only above the balance', source: goodwill, quantities: whole, lines: all,
+      shippingMinor: 0, adjustmentMinor: 0, totalMinor: 2904, problem: null },
+    { name: 'A15: one yen above the balance', source: yen, quantities: draft.quantities, lines: one,
+      shippingMinor: 0, adjustmentMinor: 2453, totalMinor: 3405, problem: null },
+    { name: 'A15: two yen above the balance', source: yen, quantities: draft.quantities, lines: one,
+      shippingMinor: 0, adjustmentMinor: 2454, totalMinor: 3406, problem: null },
+    { name: 'A15: three yen above the balance', source: yen, quantities: draft.quantities, lines: one,
+      shippingMinor: 0, adjustmentMinor: 2455, totalMinor: 3407, problem: 'too_much' },
+  ])('$name', ({ source, quantities, lines, shippingMinor, adjustmentMinor, totalMinor, cashRoundingMinor, problem, errors }) => {
+    const selection = { ...draft, quantities, shippingMinor, adjustmentMinor };
+    if (source === partial) expect(refundLimits(source, 2).shippingMinor).toBe(300);
+    if (source === goodwill) expect(refundLimits(source, 2).moneyMinor).toBe(1404);
+    expect(refundDraftProblem(source, selection, 2)).toBe(problem);
+    expect(draftTotalMinor(source, selection, 2)).toBe(totalMinor);
+    const { payload, version } = buildRefundEnvelope(source, selection, till, 2, ids, 2);
+    expect(payload.lines).toEqual(lines);
+    expect(payload).toMatchObject({ shippingMinor, adjustmentMinor, totalMinor });
+    expect(payload.cashRoundingMinor).toBe(cashRoundingMinor);
+    expect(refundPayloadErrors(payload, version)).toEqual(errors ?? []);
+  });
+
+  it.each([
+    { name: 'A13: full shipping', shippingMinor: 500, adjustmentMinor: 0, totalMinor: 500, rawShipping: 50000, rawAdjustment: 0 },
+    { name: 'A14: adjustment alone', shippingMinor: 0, adjustmentMinor: 300, totalMinor: 300, rawShipping: 0, rawAdjustment: 30000 },
+  ])('$name in yen at precision 2', async ({ shippingMinor, adjustmentMinor, totalMinor, rawShipping, rawAdjustment }) => {
+    const context: SyncContext = { connectorId: 'vendure', baseUrl: 'https://shop.example.com', headers: {} };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ data: { order: yen } })));
+    expect(refundLimits(yen, 2)).toEqual({ shippingMinor: 500, moneyMinor: 3404 });
+    const selection = { ...draft, quantities: none, shippingMinor, adjustmentMinor };
+    expect(refundDraftProblem(yen, selection, 2)).toBeNull();
+    const envelope = buildRefundEnvelope(yen, selection, till, 2, ids);
+    expect(envelope.payload).toMatchObject({ lines: [], shippingMinor, adjustmentMinor, totalMinor });
+    expect(envelope.payload).not.toHaveProperty('cashRoundingMinor');
+    expect(refundPayloadErrors(envelope.payload, envelope.version)).toEqual([]);
+    expect(await refundWire(context, envelope, { precision: 2, currency: 'JPY' })).toEqual({
+      ...envelope.payload, shippingMinor: rawShipping, adjustmentMinor: rawAdjustment, totalMinor: rawShipping + rawAdjustment,
+    });
+  });
+
+  it('A16: correcting v2 rounding keeps shipping and the signed adjustment', () => {
+    const sent = buildRefundEnvelope(rounded, { ...draft, shippingMinor: 500, adjustmentMinor: -100 }, till, 2, ids, 2);
+    expect(sent.payload).toMatchObject({ lines: one, shippingMinor: 500, adjustmentMinor: -100, totalMinor: 1352 });
+    expect(sent.payload).not.toHaveProperty('cashRoundingMinor');
+    expect(refundPayloadErrors(sent.payload, sent.version)).toEqual([]);
+    const { envelope } = correctedRefund(sent, { kind: 'rejected', error: { code: 'amount_mismatch', message: 'Different rounding',
+      data: { expectedRoundingMinor: -2, requestedRoundingMinor: 0 } } })!;
+    expect(envelope.payload).toMatchObject({ lines: one, shippingMinor: 500, adjustmentMinor: -100, cashRoundingMinor: -2, totalMinor: 1350 });
+    expect(refundPayloadErrors(envelope.payload, envelope.version)).toEqual([]);
+  });
+});
+
 describe('refund money at store and ISO precision', () => {
   const context: SyncContext = { connectorId: 'vendure', baseUrl: 'https://shop.example.com', headers: {} };
   const bridge = { id: 'surcharge-rounding', description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
@@ -713,7 +820,7 @@ it('says every rejection code and outcome in words', () => {
   expect(rejected('amount_mismatch')).toEqual(words(REFUND_AMOUNT_MISMATCH_TEXT));
   expect(rejected('discount_unlinked')).toEqual(words(REFUND_DISCOUNT_UNLINKED_TEXT));
   expect(rejected('rounding_exceeds_rest')).toEqual(words(REFUND_ROUNDING_EXCEEDS_TEXT));
-  expect(REFUND_ROUNDING_EXCEEDS_TEXT).toBe("This order's rounding is more than what is left to refund on it, so the rest can't be refunded at the till. Refund the rest in Vendure admin, by amount.");
+  expect(REFUND_ROUNDING_EXCEEDS_TEXT).toBe("These items can't be refunded, because this order's rounding is more than what is left to refund on it. Leave the items blank and enter what is left under Other amount.");
   expect(rejected('order_state', { state: 'PaymentAuthorized' }))
     .toEqual(words("The store can't refund an order that is Payment authorized."));
   expect(rejected('not_till_order')).toEqual(words(REFUND_NOT_TILL_ORDER_TEXT));
