@@ -26,6 +26,7 @@ afterEach(() => {
 
 it('sessionKey ignores the token and follows the store and its settings', () => {
   expect(sessionKey({ ...session, token: 'new-token' })).toBe(sessionKey(session));
+  expect(sessionKey({ ...session, signedInAt: '2026-11-17T14:38:00.000Z' })).toBe(sessionKey(session));
   expect(sessionKey({ ...session, moneyPrecision: 2 })).toBe(sessionKey(session));
   expect(sessionKey({ ...session, channelToken: 'channel-1' })).not.toBe(sessionKey(session));
   expect(sessionKey({ ...session, barcodeField: 'barcode' })).not.toBe(sessionKey(session));
@@ -33,6 +34,12 @@ it('sessionKey ignores the token and follows the store and its settings', () => 
 });
 
 describe('session storage', () => {
+  it('round trips the sign-in time', () => {
+    const signedIn = { ...session, signedInAt: '2026-11-17T14:38:00.000Z' };
+    saveSession(signedIn, store);
+    expect(loadSession(store)).toEqual(signedIn);
+  });
+
   it.each([2, 0])('round trips money precision %i', (moneyPrecision) => {
     saveSession({ ...session, moneyPrecision }, store);
     expect(loadSession(store)).toEqual({ ...session, moneyPrecision });

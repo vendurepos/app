@@ -68,6 +68,7 @@ import { useTillCustomerDisplay } from '../lib/customer-display';
 import { ProductsPanel } from '../lib/products-panel';
 import { useFacetTermPills } from '../lib/product-facets';
 import { useCustomersReadable } from '../lib/customer-list';
+import { onTillSince } from '../lib/on-till';
 import { OrderReceipt } from '../lib/order-receipt';
 import { OrderSheet } from '../lib/order-sheet';
 import { openOrderStore, orderDrafts, ordersDatabaseName, outboxStoreKey, registerCollections } from '../lib/orders-db';
@@ -583,6 +584,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     <VStack className="flex-1 bg-background">
       <Stack.Screen options={{ headerShown: false }} />
       <CashierSheet open={cashierOpen} onOpenChange={(next) => { setCashierOpen(next); if (!next) { setHandToRefusal(null); setStopRefusal(null); setSignOutRefusal(null); } }} name={shownName} store={store} registerName={registerName} locked={signOutLocked}
+        onTillSince={onTillSince(session, chosenCashier)}
         onStopCashier={!passwordTill && chosenCashier !== null ? stopCashier : undefined} stopError={stopError || undefined}
         handTo={(passwordTill && sessionStatus === 'open') || deviceSwitching ? {
           rows: handToRows(savedHere, passwordTill ? session.email : identity, allParked),

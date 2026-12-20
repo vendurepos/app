@@ -1,4 +1,4 @@
-import { useState, type JSX, type ReactNode } from 'react';
+import { useEffect, useState, type JSX, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Link } from 'expo-router';
 import {
@@ -10,6 +10,7 @@ import type { RxCollection } from 'rxdb';
 import { BellIcon, CashIcon, CustomersIcon, HealthIcon, OrdersIcon, PosIcon, ProductsIcon, ReportsIcon, SettingsIcon, SupportIcon } from './nav-icons';
 import type { TillNavEntry, TillNavId } from './till-nav';
 import { useDateLocale } from './language-setting';
+import { onTillText } from './on-till';
 import { openSince } from './open-since';
 import { forgetCashierLabel, type HandToRow } from './switch-cashier';
 import { useFreshList } from './use-fresh-list';
@@ -34,12 +35,24 @@ export function tillNavItems(entries: TillNavEntry[]): ShellNavItem[] {
   });
 }
 
+function CashierOnTill({ store, since }: { store: string; since: Date | null }): JSX.Element {
+  const t = useAppT();
+  const locale = useDateLocale();
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return <DialogDescription testID="cashier-on-till">{onTillText(store, since, now, locale, t)}</DialogDescription>;
+}
+
 /**
  * The cashier's menu, opened from the bar's avatar: a side sheet as Tally Woo's `cashier-sheet.tsx` (v2's user sheet),
  * its header carries the register and since; the body holds the shift's actions, the saved-cashier section or Hand over, and Sign out with its lock message.
  */
-export function CashierSheet({ open, onOpenChange, name, store, registerName, openedAt, children, locked, pending, handTo, onStopCashier, stopError, onHandOver, onSignOut, signOutError }: {
+export function CashierSheet({ open, onOpenChange, name, store, onTillSince, registerName, openedAt, children, locked, pending, handTo, onStopCashier, stopError, onHandOver, onSignOut, signOutError }: {
   open: boolean; onOpenChange(open: boolean): void; name: string; store: string; registerName?: string; openedAt: string | null; children: ReactNode;
+  onTillSince: Date | null;
   locked: string | null | undefined; pending: boolean; onStopCashier?(): void; stopError?: string; onHandOver?(): void; onSignOut(): void; signOutError?: string;
   /** Password till (ADR 0014 §2): the saved cashiers to hand the till to, then the option to use another account. Replaces the Hand over button. */
   handTo?: { rows: readonly HandToRow[]; offline: boolean; onHandTo(row: HandToRow): void; onForget(row: HandToRow): void; onAnotherAccount(): void; error?: string };
@@ -53,7 +66,7 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
         className="left-auto right-0 top-0 h-full max-w-sm translate-x-0 translate-y-0 rounded-none border-0 border-l">
         <DialogHeader className="text-left">
           <DialogTitle>{name}</DialogTitle>
-          <DialogDescription>{store}</DialogDescription>
+          <CashierOnTill store={store} since={onTillSince} />
           {openedAt ? <Text testID="cashier-shift-since" className="text-sm text-muted-foreground">{t('vendurepos.till_frame.open_since', { register: registerName ?? t('vendurepos.till_frame.register'), time: openSince(new Date(openedAt), new Date(), locale) })}</Text> : null}
         </DialogHeader>
         <VStack className="items-start" space="sm">{children}</VStack>
