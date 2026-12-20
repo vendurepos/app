@@ -1,0 +1,424 @@
+import { randomUUID } from 'node:crypto';
+import {
+  Order, Promotion, PromotionService, RequestContext, RequestContextService, StockLevel, TransactionalConnection,
+} from '@vendure/core';
+import { parse } from 'graphql';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { OrderCreateService, TallyCommand } from '../src';
+import type { CommandResult } from '../src/vendored/commands';
+import { roundMicrosToMinor, taxMicros } from '../src/vendored/tax-exact';
+import { createPluginTestEnvironment } from './env';
+import { orderCommand } from './payloads';
+
+type Sale = ReturnType<typeof orderCommand>;
+type Lines = Parameters<typeof orderCommand>[0];
+type Price = { couponId: string; code: string; lines: Array<{ lineId: string; amountMinor: number }> };
+
+describe('CPN-2b: order.create with Vendure coupon promotions', () => {
+  const environment = createPluginTestEnvironment();
+  const { server, adminClient, variantIds, decode, encode, run } = environment;
+  let connection: TransactionalConnection;
+  let ctx: RequestContext;
+  let recipe: OrderCreateService;
+  let ten: Promotion;
+  beforeAll(async () => {
+    await environment.init();
+    connection = server.app.get(TransactionalConnection);
+    ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    recipe = server.app.get(OrderCreateService);
+    await adminClient.query(parse(`mutation SetStock($input: [UpdateProductVariantInput!]!) {
+      updateProductVariants(input: $input) { id }
+    }`), { input: [variantIds.mug[0], variantIds.beans[0]].map(id => ({ id, stockOnHand: 100 })) });
+    ten = await promotion('TEN');
+  });
+  afterAll(() => server.destroy());
+
+  const minimum = (value: string) => [{ code: 'minimum_order_amount', arguments: [
+    { name: 'amount', value }, { name: 'taxInclusive', value: 'false' },
+  ] }];
+  const percentage = (value: string) => [{ code: 'products_percentage_discount', arguments: [
+    { name: 'discount', value }, { name: 'productVariantIds', value: JSON.stringify([variantIds.mug[0], variantIds.beans[0]]) },
+  ] }];
+  const fixed = (value: string) => [{ code: 'order_fixed_discount', arguments: [{ name: 'discount', value }] }];
+  async function promotion(couponCode: string | null, overrides: Record<string, unknown> = {}) {
+    const { createPromotion } = await adminClient.query(parse(`mutation Create($input: CreatePromotionInput!) {
+      createPromotion(input: $input) { ... on Promotion { id enabled } ... on ErrorResult { message } }
+    }`), { input: {
+      couponCode, enabled: true, startsAt: '2020-01-01T00:00:00.000Z', endsAt: '2099-01-01T00:00:00.000Z',
+      translations: [{ languageCode: 'en', name: `CPN-2b ${couponCode ?? 'automatic'}`, description: '' }],
+      conditions: [], actions: percentage('10'), ...overrides,
+    } });
+    expect(createPromotion).toMatchObject({ enabled: true });
+    return connection.getRepository(ctx, Promotion).findOneByOrFail({ id: decode(createPromotion.id) });
+  }
+  async function change(p: Promotion, changes: Record<string, unknown>) {
+    const id = encode(p.id);
+    const { updatePromotion } = await adminClient.query(parse(`mutation Change($input: UpdatePromotionInput!) {
+      updatePromotion(input: $input) { ... on Promotion { id } ... on ErrorResult { message } }
+    }`), { input: { id, ...changes } });
+    expect(updatePromotion).toEqual({ id });
+  }
+
+  async function post(route: string, body: unknown) {
+    const response = await fetch(`${await server.app.getUrl()}/tally/v1/${route}`, {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminClient.getAuthToken()}`, 'X-Tally-Protocol': '1' },
+    });
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+  const submit = async (command: unknown): Promise<CommandResult> => (await post('commands', { commands: [command] })).results[0];
+  const mug = () => ({ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 2000 });
+  const beans = () => ({ variantId: variantIds.beans[0], quantity: 1, unitPriceMinor: 1000 });
+  const gift = { custom: { name: 'Gift wrap', taxStatus: 'none' as const }, quantity: 1, unitPriceMinor: 1000, ratePpm: 0 };
+
+  // Price the unchanged basket first. Feed those allocations into the till's tax calculation, then keep
+  // only the till's own discounts in lines[].discountMinor and the top-level discountMinor.
+  async function sale(codes: string[], input: Lines = [mug()], version = 6, pricesIncludeTax = false, customerId?: string) {
+    const customer = customerId ? { customerId } : undefined;
+    const command = orderCommand(input, undefined, customer, { pricesIncludeTax });
+    Object.assign(command, { version });
+    const { payload } = command;
+    const answer = await post('coupons/price', { codes, lines: payload.lines, currency: payload.currency, pricesIncludeTax, customer });
+    expect(answer.priced, JSON.stringify(answer)).toBeDefined();
+    const priced: Record<string, Price> = answer.priced;
+    const discounted = input.map(line => ({ ...line, discountMinor: line.discountMinor ?? 0 }));
+    const displayCoupons: Array<{ code: string; amountMinor: number }> = [];
+    const coupons = codes.map(code => {
+      const price = priced[code];
+      let discountMinor = 0, discountTaxMinor = 0, displayAmount = 0;
+      const lines = price.lines.map(({ lineId, amountMinor }) => {
+        const index = payload.lines.findIndex(line => line.clientLineId === lineId);
+        const line = discounted[index];
+        const inclusive = line.taxInclusive ?? pricesIncludeTax;
+        const tax = (amount: number) => roundMicrosToMinor(taxMicros(amount, line.ratePpm ?? 250000, inclusive));
+        const before = line.unitPriceMinor * line.quantity - line.discountMinor;
+        const taxPart = tax(before) - tax(before - amountMinor);
+        const net = inclusive ? amountMinor - taxPart : amountMinor;
+        line.discountMinor += amountMinor;
+        discountMinor += net;
+        discountTaxMinor += taxPart;
+        displayAmount += net + (pricesIncludeTax ? taxPart : 0);
+        return { clientLineId: lineId, discountMinor: net, discountTaxMinor: taxPart };
+      });
+      displayCoupons.push({ code, amountMinor: displayAmount });
+      return { couponId: price.couponId, code, discountMinor, discountTaxMinor, ...(version >= 9 ? { lines } : {}) };
+    });
+    const figures = orderCommand(discounted, undefined, customer, { pricesIncludeTax }).payload;
+    const { subtotalMinor, taxMinor, totalMinor, taxByRate } = figures;
+    Object.assign(payload, { coupons, subtotalMinor, taxMinor, totalMinor, taxByRate });
+    payload.payments[0].amountMinor = totalMinor;
+    Object.assign(payload.display!, { coupons: displayCoupons, taxMinor, totalMinor, discountMinor: figures.display!.discountMinor });
+    return { command, coupons, displayCoupons };
+  }
+
+  async function recorded(command: Sale) {
+    const result = await run(command);
+    expect(result, JSON.stringify(result)).toMatchObject({ status: 'applied', serverRefs: { totalMinor: command.payload.totalMinor } });
+    const order = await connection.getRepository(ctx, Order).findOneOrFail({
+      where: { id: decode(result.serverRefs!.orderId) }, relations: ['lines', 'promotions', 'surcharges', 'shippingLines'],
+    });
+    expect(order.totalWithTax).toBe(command.payload.totalMinor);
+    return { result, order };
+  }
+  async function unstored(command: Sale) {
+    expect(await connection.getRepository(ctx, TallyCommand).countBy({ id: command.id })).toBe(0);
+    expect(await connection.getRepository(ctx, Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } })).toBe(0);
+  }
+  async function refused(command: Sale, code: string) {
+    const result = await submit(command);
+    expect(result).toMatchObject({ status: 'rejected', error: { code } });
+    await unstored(command);
+    return result.error!;
+  }
+  const uses = (p: Promotion) => connection.getRepository(ctx, Order).createQueryBuilder('sale')
+    .innerJoin('sale.promotions', 'promotion').where('promotion.id = :id', { id: p.id }).andWhere('sale.active = false').getCount();
+
+  it.each([false, true])('C1/C2: two lines, different code case, pricesIncludeTax=%s', async inclusive => {
+    const { command, displayCoupons } = await sale(['tEn'], [beans(), mug()], 6, inclusive);
+    const { order } = await recorded(command);
+    expect(order.couponCodes).toEqual(['TEN']);
+    expect(order.promotions.map(p => p.id)).toEqual([ten.id]);
+    expect(order.lines).toHaveLength(2);
+    for (const line of order.lines) {
+      expect(line.adjustments).toEqual([expect.objectContaining({ adjustmentSource: ten.getSourceId(), amount: expect.any(Number) })]);
+      expect(line.adjustments[0].amount).toBeLessThan(0);
+    }
+    expect(order.surcharges.map(s => s.sku)).not.toContain('TALLY-ROUNDING');
+    expect(JSON.parse(order.customFields.tallySnapshot!).display.coupons).toEqual(displayCoupons);
+  });
+
+  it('C3: an order-fixed discount with a remainder across two tax rates', async () => {
+    const p = await promotion('ODD', { actions: fixed('101') });
+    const { command, coupons } = await sale(['ODD'], [mug(), gift], 9);
+    const { order } = await recorded(command);
+    expect(new Set(order.lines.map(line => line.taxRate))).toEqual(new Set([0, 25]));
+    for (const line of order.lines) {
+      const allocation = coupons[0].lines!.find(row => row.clientLineId === line.customFields.tallyClientLineId)!;
+      expect(line.discounts.find(d => d.adjustmentSource === p.getSourceId())!.amount).toBe(-allocation.discountMinor);
+    }
+  });
+
+  it('C4: order actions follow priority while couponCodes follow the till', async () => {
+    const percent = await promotion('PCT', { conditions: minimum('0'),
+      actions: [{ code: 'order_percentage_discount', arguments: [{ name: 'discount', value: '10' }] }] });
+    const flat = await promotion('FLAT', { actions: fixed('500') });
+    expect(percent.priorityScore).toBeGreaterThan(flat.priorityScore);
+    const totals = [];
+    for (const codes of [['PCT', 'FLAT'], ['FLAT', 'PCT']]) {
+      const { command } = await sale(codes, [mug(), beans()]);
+      const { order } = await recorded(command);
+      expect(order.couponCodes).toEqual(codes);
+      expect(new Set(order.promotions.map(p => p.id))).toEqual(new Set([flat.id, percent.id]));
+      totals.push(order.totalWithTax);
+    }
+    expect(totals[0]).toBe(totals[1]);
+  });
+
+  it('C5: discountMinor still counts only the till line discount', async () => {
+    const { command } = await sale(['TEN'], [{ ...mug(), discountMinor: 100 }]);
+    const { order, result } = await recorded(command);
+    expect(order.surcharges.filter(s => s.sku === 'TALLY-DISCOUNT').map(s => s.listPrice)).toEqual([-command.payload.discountMinor!]);
+    expect(result.warnings?.filter(w => w.code === 'figures_mismatch') ?? []).toEqual([]);
+  });
+
+  it('C6: a coupon beside a custom line and shipping', async () => {
+    const { command } = await sale(['TEN'], [mug(), gift]);
+    const { payload } = command;
+    payload.shipping = [{ clientShippingId: 'delivery', name: 'Delivery', amountMinor: 500, taxStatus: 'none', taxMinor: 0 }];
+    payload.totalMinor += 500;
+    payload.payments[0].amountMinor = payload.display!.totalMinor = payload.totalMinor;
+    payload.display!.shipping = [{ clientShippingId: 'delivery', amountMinor: 500 }];
+    const { order } = await recorded(command);
+    expect(order.lines.some(line => line.customFields.tallyCustomName === gift.custom.name)).toBe(true);
+    expect(order.shippingLines[0].priceWithTax).toBe(500);
+    expect(order.couponCodes).toEqual(['TEN']);
+  });
+
+  it('C7: the automatic promotion reaches neither the saved order nor its lines', async () => {
+    const automatic = await promotion(null, { conditions: minimum('0'), actions: percentage('50') });
+    try {
+      const { command } = await sale(['TEN']);
+      const { order } = await recorded(command);
+      expect(order.promotions.map(p => p.id)).toEqual([ten.id]);
+      expect(order.lines.flatMap(line => line.adjustments.map(a => a.adjustmentSource))).toEqual([ten.getSourceId()]);
+    } finally {
+      await change(automatic, { enabled: false });
+    }
+  });
+
+  it('C8: no codes leaves the original total and no promotions', async () => {
+    const command = orderCommand([beans(), mug()]);
+    Object.assign(command, { version: 15 });
+    const { order } = await recorded(command);
+    expect(order.promotions).toEqual([]);
+    expect(order.couponCodes).toEqual([]);
+    expect(order.lines.flatMap(line => line.adjustments)).toEqual([]);
+    expect(order.surcharges).toEqual([]);
+  });
+
+  it.each([9, 15])('C9: v%i checks both line sums and prices by variant then payload position', async version => {
+    const { command, coupons } = await sale(['TEN'], [beans(), mug(), { ...mug(), unitPriceMinor: 800 }], version);
+    for (const field of ['discountMinor', 'discountTaxMinor'] as const) {
+      coupons[0].lines![0][field]++;
+      expect((await refused(command, 'invalid_payload')).message).toContain(`coupons[0].${field}`);
+      coupons[0].lines![0][field]--;
+    }
+    const [a, b, c] = command.payload.lines.map(line => line.clientLineId);
+    let finalOrder: Array<string | null | undefined> = [];
+    recipe.testObserver = async (stage, _ctx, order) => {
+      // Equal timestamps leave the order of two copies of a variant unspecified on reload.
+      if (stage === 'setShippingMethod') order.lines.sort((x, y) =>
+        [a, c, b].indexOf(x.customFields.tallyClientLineId!) - [a, c, b].indexOf(y.customFields.tallyClientLineId!));
+      if (stage === 'finalPass') finalOrder = order.lines.map(line => line.customFields.tallyClientLineId);
+    };
+    try {
+      await recorded(command);
+      expect(finalOrder).toEqual([b, c, a]);
+    } finally {
+      recipe.testObserver = undefined;
+    }
+  });
+
+  it('R1: disabling a priced code rolls everything back, and a resend after re-enabling records it', async () => {
+    const p = await promotion('DISABLE');
+    const { command } = await sale(['disable']);
+    const stock = () => connection.getRepository(ctx, StockLevel).find({
+      where: { productVariantId: decode(variantIds.mug[0]) }, select: ['stockOnHand', 'stockAllocated'], order: { id: 'ASC' },
+    });
+    const before = await stock();
+    expect(before.length).toBeGreaterThan(0);
+    await change(p, { enabled: false });
+    expect((await refused(command, 'coupon_invalid')).data).toEqual({ couponCode: 'disable', storeCode: 'COUPON_CODE_INVALID_ERROR' });
+    expect(await stock()).toEqual(before);
+    await change(p, { enabled: true });
+    expect((await recorded(command)).order.couponCodes).toEqual(['DISABLE']);
+  });
+
+  it('R2: changed percentages report every mismatching coupon with both amounts', async () => {
+    const first = await promotion('FIRST'), second = await promotion('SECOND');
+    const codes = ['first', 'SECOND'];
+    const { command, coupons } = await sale(codes);
+    await change(first, { actions: percentage('20') });
+    await change(second, { actions: percentage('15') });
+    const current = await sale(codes);
+    const fields = coupons.map((coupon, i) => ({
+      field: `coupon:${coupon.code}`, tillMinor: coupon.discountMinor, serverMinor: current.coupons[i].discountMinor,
+    }));
+    expect((await refused(command, 'total_mismatch')).data).toEqual({ fields });
+  });
+
+  it('R3: even one unit off on exclusive lines is a mismatch', async () => {
+    const { command, coupons } = await sale(['ten']);
+    const serverMinor = coupons[0].discountMinor;
+    coupons[0].discountMinor++;
+    expect((await refused(command, 'total_mismatch')).data).toEqual({
+      fields: [{ field: 'coupon:ten', tillMinor: serverMinor + 1, serverMinor }],
+    });
+  });
+
+  it("R4: an unmet minimum means the code doesn't apply", async () => {
+    const p = await promotion('MIN', { conditions: minimum('1') });
+    const { command } = await sale(['min']);
+    await change(p, { conditions: minimum('10000') });
+    expect(await refused(command, 'coupon_invalid')).toMatchObject({
+      message: "Coupon min doesn't apply to this sale", data: { couponCode: 'min', storeCode: "doesn't-apply" },
+    });
+  });
+
+  it('R5: per-customer usage limits exclude the shared walk-in', async () => {
+    const p = await promotion('MINE', { perCustomerUsageLimit: 1 });
+    const { createCustomer } = await adminClient.query(parse(`mutation Customer($input: CreateCustomerInput!) {
+      createCustomer(input: $input) { ... on Customer { id } }
+    }`), { input: { firstName: 'Coupon', lastName: 'Owner', emailAddress: 'owner@example.com' } });
+    expect(createCustomer.id).toBeTruthy();
+    const first = await sale(['MINE'], [mug()], 6, false, createCustomer.id);
+    const second = await sale(['MINE'], [mug()], 6, false, createCustomer.id);
+    await recorded(first.command);
+    expect((await refused(second.command, 'coupon_invalid')).data).toEqual({ couponCode: 'MINE', storeCode: 'COUPON_CODE_LIMIT_ERROR' });
+    await recorded((await sale(['MINE'])).command);
+    await recorded((await sale(['MINE'])).command);
+    expect(await uses(p)).toBe(3);
+  });
+
+  it.each(['R6', 'R7'])('%s: one use across overlapping tills, then R7 resends with a till discount', async row => {
+    const p = await promotion(row, { usageLimit: 1 });
+    const first = await sale([row]), second = await sale([row]);
+    first.command.deviceId = 'till-1';
+    second.command.deviceId = 'till-2';
+    // Use distinct customers so even a first walk-in sale cannot serialise these transactions by email.
+    first.command.payload.customer = { email: `${row}-a@example.com` };
+    second.command.payload.customer = { email: `${row}-b@example.com` };
+    let entered!: () => void, release!: () => void;
+    const reached = new Promise<void>(resolve => { entered = resolve; });
+    const released = new Promise<void>(resolve => { release = resolve; });
+    recipe.testObserver = async (stage, _ctx, order) => {
+      if (stage === 'addItemToOrder' && order.customFields.tallyClientOrderId === first.command.payload.clientOrderId) {
+        entered();
+        await released;
+      }
+    };
+    const a = run(first.command);
+    let b: ReturnType<typeof run>;
+    let waiting = false;
+    try {
+      await Promise.race([reached, a.then(result => { throw new Error(JSON.stringify(result)); })]);
+      b = run(second.command);
+      const start = performance.now();
+      while (performance.now() - start < 3000) {
+        const rows = await connection.rawConnection.query(`SELECT query FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND state = 'active'
+            AND query ILIKE '%promotion%FOR UPDATE%'`);
+        if (rows.length) { waiting = true; break; }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    } finally {
+      release();
+      recipe.testObserver = undefined;
+    }
+    const [winner, loser] = await Promise.all([a, b]);
+    expect(waiting).toBe(true);
+    expect(winner.status).toBe('applied');
+    expect(loser).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',
+      data: { couponCode: row, storeCode: 'COUPON_CODE_LIMIT_ERROR' } } });
+    await unstored(second.command);
+    expect(await uses(p)).toBe(1);
+    if (row === 'R7') {
+      const { command, coupons } = second;
+      const { payload } = command;
+      const total = payload.totalMinor;
+      const discountMinor = coupons[0].discountMinor;
+      Reflect.deleteProperty(payload, 'coupons');
+      Reflect.deleteProperty(payload.display!, 'coupons');
+      payload.lines[0].discountMinor = payload.discountMinor = discountMinor;
+      payload.display!.lines[0].discounts.push({ discountId: 'manual', amountMinor: discountMinor });
+      const { order } = await recorded(command);
+      expect(order.totalWithTax).toBe(total);
+      expect(order.promotions).toEqual([]);
+      expect(order.couponCodes).toEqual([]);
+      expect(order.surcharges.map(s => [s.sku, s.listPrice])).toEqual([['TALLY-DISCOUNT', -discountMinor]]);
+      expect(await uses(p)).toBe(1);
+    }
+  });
+
+  it('R8: malformed coupons, allocations and display rows are invalid_payload over HTTP and never stored', async () => {
+    const { command, coupons, displayCoupons } = await sale(['TEN'], [mug(), beans()], 9);
+    const coupon = coupons[0], line = coupon.lines![0], display = displayCoupons[0];
+    const bad = async (value: unknown, path: string, shown: unknown = displayCoupons) => {
+      Object.assign(command.payload, { coupons: value });
+      Object.assign(command.payload.display!, { coupons: shown });
+      expect((await refused(command, 'invalid_payload')).message).toContain(path + ':');
+    };
+    for (const value of [null, {}, 'TEN', Array(11).fill(coupon)]) await bad(value, 'coupons');
+    for (const value of [null, [], 1]) await bad([value], 'coupons[0]');
+    for (const code of [undefined, '', 1, 'a'.repeat(256)]) await bad([{ ...coupon, code }], 'coupons[0].code');
+    await bad([coupon, { ...coupon, code: 'ten' }], 'coupons[1].code');
+    for (const couponId of [undefined, '', 1, 'a'.repeat(65)]) await bad([{ ...coupon, couponId }], 'coupons[0].couponId');
+    for (const field of ['discountMinor', 'discountTaxMinor']) {
+      for (const value of [undefined, null, {}, '5', -1, 0.1, 2147483648]) {
+        await bad([{ ...coupon, [field]: value }], `coupons[0].${field}`);
+        await bad([{ ...coupon, lines: [{ ...line, [field]: value }] }], `coupons[0].lines[0].${field}`);
+      }
+    }
+    for (const lines of [null, {}, [line, line, line]]) await bad([{ ...coupon, lines }], 'coupons[0].lines');
+    for (const value of [null, [], 1]) await bad([{ ...coupon, lines: [value] }], 'coupons[0].lines[0]');
+    for (const clientLineId of [undefined, 1, 'unknown']) {
+      await bad([{ ...coupon, lines: [{ ...line, clientLineId }] }], 'coupons[0].lines[0].clientLineId');
+    }
+    await bad([{ ...coupon, lines: [line, line] }], 'coupons[0].lines[1].clientLineId');
+    await bad([{ ...coupon, lines: [{ ...line, extra: 1 }] }], 'coupons[0].lines[0].extra');
+    for (const value of [null, {}]) await bad(coupons, 'display.coupons', value);
+    for (const value of [null, [], 1]) await bad(coupons, 'display.coupons[0]', [value]);
+    for (const code of [undefined, 1, 'ten', 'unknown']) await bad(coupons, 'display.coupons[0].code', [{ ...display, code }]);
+    await bad(coupons, 'display.coupons[1].code', [display, display]);
+    for (const amountMinor of [undefined, '1', -1, 0.1, Number.MAX_SAFE_INTEGER + 1]) {
+      await bad(coupons, 'display.coupons[0].amountMinor', [{ ...display, amountMinor }]);
+    }
+    await bad(coupons, 'display.coupons[0].extra', [{ ...display, extra: 1 }]);
+  });
+
+  it('F1: refunding one unit returns its prorated price and keeps the coupon used', async () => {
+    const p = await promotion('RETURN', { usageLimit: 1, actions: fixed('200') });
+    const { command } = await sale(['RETURN'], [{ ...mug(), quantity: 2 }]);
+    const { order } = await recorded(command);
+    const totalMinor = command.payload.totalMinor / 2;
+    expect(order.lines[0].proratedLinePriceWithTax / 2).toBe(totalMinor);
+    expect(await uses(p)).toBe(1);
+    const session = { registerId: randomUUID(), sessionId: randomUUID() };
+    const createdAt = new Date().toISOString();
+    const envelope = { version: 1, deviceId: 'refund-till', createdAt, attempt: 1 };
+    expect(await submit({ ...envelope, id: randomUUID(), type: 'register.session.open',
+      payload: { ...session, openedAt: createdAt, countedFloatMinor: 0 } })).toMatchObject({ status: 'applied' });
+    expect(await submit({ ...envelope, id: randomUUID(), type: 'order.refund', payload: {
+      ...session, createdAt, clientRefundId: randomUUID(), orderId: encode(order.id), cashierRef: 'refund-cashier',
+      lines: [{ orderLineId: encode(order.lines[0].id), quantity: 1, restock: true }],
+      totalMinor, shippingMinor: 0, adjustmentMinor: 0, destination: 'original_method', reason: 'Returned at till',
+    } })).toMatchObject({ status: 'applied', refund: { totalMinor } });
+    const after = await connection.getRepository(ctx, Order).findOneOrFail({
+      where: { id: order.id }, relations: ['payments', 'payments.refunds'],
+    });
+    expect(after.payments.flatMap(payment => payment.refunds.map(refund => refund.total))).toEqual([totalMinor]);
+    expect(await uses(p)).toBe(1);
+    expect(await server.app.get(PromotionService).validateCouponCode(ctx, 'RETURN')).toMatchObject({ errorCode: 'COUPON_CODE_LIMIT_ERROR' });
+  });
+});

@@ -376,6 +376,10 @@ lock and `resume.ts`.
 | Receipt snapshot (v3+) | `display` and `taxByRate` are stored unchanged in a read-only `Order.tallySnapshot` text field, so the order carries the receipt exactly as the cashier printed it | Rebuilding a receipt from server totals |
 | Order number | Vendure's own order `code`, returned as `serverRefs.displayId` | — |
 
+**Amendment (CPN, 2026-12-20): coupon promotions.** From order.create v6, a POS order carries exactly the promotions its `coupons[]` codes resolve to (case-insensitive match on `Promotion.couponCode`, then Vendure's `validateCouponCode` with the order's customer). The final pricing pass is `applyPriceAdjustments(ctx, order, couponPromotions)`; `order.promotions` and `order.couponCodes` are saved with them, so Vendure's usage limits count POS orders. Promotions without a coupon code remain off POS orders. The till prices a code only through `POST /tally/v1/coupons/price`, which runs the same resolution and the same pricing on an unsaved order; the plugin never computes a promotion itself. A coupon order whose re-applied coupon figures differ from the till's is refused (`total_mismatch`, ADR-077 R4) and one whose code no longer applies is refused (`coupon_invalid`); every other difference is still bridged by `TALLY-ROUNDING`, never refused. Shipping-only promotion actions and actions with line-adding side effects are refused at pricing. Spike S1 item 2 ("No promotions") becomes "Only the coupon promotions".
+For each coupon, compare net amounts exactly when all discounted lines exclude tax, otherwise compare gross amounts exactly when all discounted lines include tax and rounding is `per_line_items`, allowing `rateToleranceMinor(payload) * F` (the ISO resolution factor) in the remaining cases.
+The recipe locks the promotion rows before the stock rows.
+
 **Custom fields.** All are read-only in the Admin API. Vendure enforces that
 only at the API layer, so the plugin writes them directly. `unique` gives
 `tallyClientOrderId` its index. The plugin's migration adds plain indexes on

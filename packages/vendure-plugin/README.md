@@ -253,7 +253,7 @@ and the session holds `TallyPosTaxExempt` on that channel. `/info` also answers 
 every `taxExempt: true`. An integrator reads a `taxExempt: false` answer
 together with `permissions` in the same answer. Without `TallyPosTaxExempt` there, the session may not exempt. With it,
 the channel's prices include tax, or this server does not support exemption. No `taxExempt` key at all means a plugin
-0.6.0 or older. `taxExemptCoupons` stays false. An accepted exempt order carries zero tax.
+0.6.0 or older. `taxExemptCoupons: false` rules out coupons on exempt sales. An accepted exempt order carries zero tax.
 
 An exempt sale is sent at `order.create` 13 with `taxExempt: true` and `taxExemptReason: { text, certificateId? }`.
 Both strings must be trimmed: `text` is 1–200 UTF-16 code units and `certificateId`, if supplied, is 1–64. The plugin stores
@@ -278,7 +278,7 @@ The plugin refuses a sale, unstored, as `invalid_payload` when:
 - an exempt sale has `pricesIncludeTax`;
 - an exempt line has `taxInclusive`, or an exempt fee or shipping charge has `amountIncludesTax`;
 - any tax figure on an exempt sale is not 0;
-- the sale carries coupons. Coupons are refused on every sale, so `taxExemptCoupons` stays false.
+- the exempt sale carries coupons.
 
 If the `POS no tax` category has a tax rate in the order's zone, the sale would still carry tax. The plugin refuses it
 as `store_configuration`, unstored. Vendure keeps active tax rates in a cache for about 30 seconds after a rate is
@@ -371,8 +371,19 @@ vendureDashboardPlugin({
 
 Version 7 adds the sale's `note` (at most 1000 characters). It is written to the order as one public order note,
 which the order's history in the Admin shows. It is the note meant for the customer: the order's customer, and an
-anonymous `orderByCode` within 2 hours of the sale, read it in the order's Shop API history. Version 6's coupons and Any picks are refused as `invalid_payload`;
-its regular prices and line attributes are accepted for display and change no amount.
+anonymous `orderByCode` within 2 hours of the sale, read it in the order's Shop API history. Version 6's Any picks are refused as `invalid_payload`.
+Its regular prices and line attributes are accepted for display and change no amount.
+
+### Coupons
+
+When `/tally/v1/info` advertises `coupons: true`, the till can price codes through `POST /tally/v1/coupons/price`.
+From `order.create` version 6, send up to 10 codes in `coupons` with their IDs and discounts, and receipt amounts in
+`display.coupons`. Version 9 adds optional allocations in `coupons[].lines`. Only the matching Vendure promotions apply.
+The sale counts against their usage limits. A refund does not restore a use.
+
+The server refuses a code that is invalid or no longer applies with `coupon_invalid`, and a discount that differs
+beyond the rounding allowance with `total_mismatch`. The till can send the sale again without the code, applying
+the amount as its own discount. A sale with fees can be refused because Vendure may count a fee in an order-percentage discount.
 
 ### order.create version 14: a custom line's virtual and downloadable flags
 
