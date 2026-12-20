@@ -31,9 +31,10 @@ export function useSignIn() {
         const settled = await settleSignIn(result, t, { platform: Platform.OS, readCapabilities: (session) => readCapabilities(session, catalogueConnector(session)) });
         if (controller.signal.aborted) return false;
         if (settled.ok) {
-          setSignedIn(result.session, settled.notice);
+          const now = new Date();
+          setSignedIn({ ...result.session, signedInAt: now.toISOString() }, settled.notice);
           clearHandOverPrefill();
-          recordCashier(result.session, new Date());
+          recordCashier(result.session, now);
           if (result.session.kind !== 'api-key') {
             const place = { url: result.session.url, channelToken: result.session.channelToken };
             const email = result.session.email;

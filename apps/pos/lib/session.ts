@@ -17,6 +17,8 @@ export interface Session {
   barcodeField?: string;
   email: string;
   token: string;
+  /** When this cashier signed in (ISO time); absent on sessions saved before it was kept. For display only. */
+  signedInAt?: string;
   /** The store's moneyStrategyPrecision at sign-in; absent on sessions saved before A1a. */
   moneyPrecision?: number;
   settings: StoreSettings;

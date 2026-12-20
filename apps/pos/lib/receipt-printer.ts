@@ -5,7 +5,7 @@ import {
   type EscPosCodePageName, type PrintJob, type PrinterProfile, type ReceiptData,
 } from '@tallyui/pos';
 import { useDateLocale } from './language-setting';
-import { loadPrinterProfiles, loadTemplatePrinters, printerPaper } from './printer-profiles';
+import { loadPrinterProfiles, loadTemplatePrinters, printerLanguage, printerPaper } from './printer-profiles';
 import { receiptDate } from './receipt-date';
 import { receiptPrinter } from './receipt-templates';
 import type { AppT } from './app-strings';
@@ -57,7 +57,7 @@ export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptDat
   }), {
     columns: profile.columns ?? 42, codePage: profile.codePage, cut: profile.autoCut ?? true,
     openDrawer: profile.autoOpenDrawer ?? false, drawerConnector: profile.drawerConnector ?? 'pin2',
-    language: profile.language,
+    language: printerLanguage(profile),
   });
 }
 
@@ -76,7 +76,7 @@ function profilePage(profile: PrinterProfile) {
 /** Prints a short test page (title, printer name, paper width), fed and cut; null or the failure line, as printReceiptTo. */
 export async function printTestTo(profile: PrinterProfile, t: AppT): Promise<string | null> {
   // createEscPosTransport prints a job's `bytes` as given (it lays out `receipt` only when there are none).
-  const bytes = printerCommands(profile.language, profilePage(profile))
+  const bytes = printerCommands(printerLanguage(profile), profilePage(profile))
     .init().codePage().align('center').bold(true).text(`${t('vendurepos.receipt_printer.test_title')}\n`).bold(false)
     .text(`${profile.name}\n${printerPaper(profile) === '58mm' ? t('vendurepos.receipt_printer.test_paper_narrow') : t('vendurepos.receipt_printer.test_paper_wide')}\n`).feed(3).cut().bytes();
   return send(profile, { id: mintUuid(), kind: 'test', bytes }, t);
