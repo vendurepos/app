@@ -661,7 +661,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         registerName={(id) => id === boundRegisterId && registerName ? registerName : id} onClose={() => setDropOpen(false)} /> : null}
       <View className="flex-1">
         {/* In the page flow the toast starts where the till's own toasts are measured from, whatever rows show above.
-            top-28 plus its own top-4 puts it below the tallest of them. */}
+            top-28 plus its own top-4 puts it below them, except a pay-back toast that lists several card refunds, which is taller. */}
         <View testID="connectivity-anchor" pointerEvents="box-none" dataSet={{ print: 'hide' }} className="relative z-50 h-0">
           <View pointerEvents="box-none" className="absolute inset-x-0 top-28">
             <ConnectivityToast state={connectivity} />
