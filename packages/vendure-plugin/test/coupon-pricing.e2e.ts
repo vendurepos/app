@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
-  defaultPromotionActions, LanguageCode, Order, OrderCalculator, OrderLine, Promotion, PromotionItemAction, PromotionService,
-  RequestContext, RequestContextService, Surcharge, TransactionalConnection,
+  defaultPromotionActions, LanguageCode, Logger, Order, OrderCalculator, OrderLine, Promotion, PromotionItemAction, PromotionService,
+  RequestContext, RequestContextService, Surcharge, TaxCategory, TransactionalConnection,
 } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { POS_TILL_PERMISSIONS } from '../src';
+import { TALLY_NO_TAX_CATEGORY } from '../src/service/constants';
 import type { CouponPricingInput } from '../src/service/coupon-pricing';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -308,6 +309,90 @@ describe('CPN-1: POST /tally/v1/coupons/price', () => {
 
   it('refuses an unknown code', async () => {
     expect(await price(sale(['unknown']))).toEqual(refused("Coupon unknown isn't valid"));
+  });
+
+  it('U1: answers 503 when the no-tax category is missing for an untaxed custom item', async () => {
+    const categories = connection.getRepository(ctx, TaxCategory);
+    const category = await categories.findOneByOrFail({ name: TALLY_NO_TAX_CATEGORY });
+    const input = sale();
+    input.lines[0] = { clientLineId: 'l1', custom: { name: 'Custom item', taxStatus: 'none' }, quantity: 1, unitPriceMinor: 1000 };
+    try {
+      await categories.update(category.id, { name: 'Renamed for U1' });
+      expect(await price(input)).toEqual({
+        status: 503, body: { code: 'store_setup', message: 'The store needs its POS setup repaired' },
+      });
+    } finally {
+      await categories.update(category.id, { name: TALLY_NO_TAX_CATEGORY });
+    }
+  });
+
+  it('U2: logs only the first three characters and warns from the second unknown code in a session', async () => {
+    const headers = await tokenWith(POS_TILL_PERMISSIONS);
+    const code = 'ZQX7-distinctive-unknown-coupon-code';
+    const spies = (['info', 'warn', 'error', 'debug', 'verbose'] as const).map(level => vi.spyOn(Logger, level));
+    const [info, warn] = spies;
+    try {
+      for (const attempt of [1, 2, 3]) {
+        expect(await price(sale([code]), headers)).toEqual(refused(`Coupon ${code} isn't valid`));
+        expect(info).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledTimes(attempt - 1);
+        const [message] = (attempt === 1 ? info : warn).mock.calls.at(-1)!;
+        expect(message).toContain(code.slice(0, 3));
+        expect(message).toContain('COUPON_CODE_INVALID_ERROR');
+        expect(message).toMatch(/sessionId=\d+ activeUserId=\d+/);
+        expect(message).toContain(`attempt=${attempt}`);
+      }
+      for (const spy of spies) {
+        for (const args of spy.mock.calls) expect(args.join(' ')).not.toContain(code.slice(0, 4));
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it('U3: starts a second session at info after two unknown codes in the first', async () => {
+    const first = await tokenWith(POS_TILL_PERMISSIONS);
+    const second = await tokenWith(POS_TILL_PERMISSIONS);
+    const info = vi.spyOn(Logger, 'info'), warn = vi.spyOn(Logger, 'warn');
+    try {
+      await price(sale(['UX1-unknown']), first);
+      await price(sale(['UX2-unknown']), first);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/UX2.*attempt=2/), expect.any(String));
+      await price(sale(['UX2-unknown']), second);
+      expect(info).toHaveBeenCalledWith(expect.stringMatching(/UX2.*attempt=1/), expect.any(String));
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      info.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('U4: an expired coupon does not count towards unknown codes', async () => {
+    await promotion('U4EXPIRED', { endsAt: '2021-01-01T00:00:00.000Z' });
+    const headers = await tokenWith(POS_TILL_PERMISSIONS);
+    const info = vi.spyOn(Logger, 'info');
+    try {
+      expect(await price(sale(['U4EXPIRED']), headers)).toEqual(refused("Coupon U4EXPIRED isn't valid"));
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('Coupon U4EXPIRED: COUPON_CODE_EXPIRED_ERROR'), expect.any(String));
+      await price(sale(['UX4-unknown']), headers);
+      expect(info).toHaveBeenCalledWith(expect.stringMatching(/UX4.*attempt=1/), expect.any(String));
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('U5: escapes a newline in the first three characters of an unknown code', async () => {
+    const headers = await tokenWith(POS_TILL_PERMISSIONS);
+    const info = vi.spyOn(Logger, 'info');
+    try {
+      await price(sale(['U\n5-unknown']), headers);
+      expect(info).toHaveBeenCalledTimes(1);
+      const [message] = info.mock.calls[0];
+      expect(message).toContain('U\\n5');
+      expect(message).not.toContain('\n');
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it('refuses a disabled promotion', async () => {
