@@ -81,8 +81,8 @@ On a device-key till this gates **the screen only**:
 **The open sale and parked sales** stay with the outgoing cashier and wait for them. This came with slice (b); before it, hand-over signed out without parking the open sale, and the tabs and the Parked sheet showed every parked sale.
 - A switch first parks the open sale under the outgoing cashier.
 - Sign out parks it the same way. Since TallyUI 6.50.0 a cart with no payment is also kept as a live draft, which would otherwise open in the next cashier's cart.
-- Sign out on the receipt parks nothing: the sale is finished and has no live draft.
-- A cashier can always sign out of a hung till (#831, Front desk 2026-12-20). If the park has not finished after 10 seconds, or another sale switch has hung, Sign out goes ahead without it. The cost: with hung storage the unparked cart may open for the next cashier.
+- Sign out on the receipt parks nothing: the sale is finished and stored. A live draft it left behind is removed at the next sign-in.
+- A hung sale switch or park never keeps a cashier signed in (#831, Front desk 2026-12-20). If the park has not finished after 10 seconds, or another sale switch has hung, Sign out goes ahead without it. The cost: with hung storage the unparked cart may open for the next cashier.
 - The tabs and the Parked sheet then show `parkedFor(parked, cashierRef)`. That function also keeps a sale with no `parkedBy` for everyone, so sales parked before M7 stay visible to all cashiers.
 
 **Unsent sales keep their original `cashierRef`.** This holds on a password till as follows:

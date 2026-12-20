@@ -424,7 +424,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     if (switching.current) return;
     switching.current = true;
     try {
-      // There is no live draft to park after completing a sale or before the orders database opens.
+      // Nothing to park: a sale on the receipt is stored, and no draft can exist before the orders database opens.
       const refusal = receiptShown || !drafts ? null : await parkForSignOut(liveSale.current);
       if (refusal !== null) { setHandOverOpen(false); setSignOutRefusal(refusal); setCashierOpen(true); return; }
       void handleSignOut();
