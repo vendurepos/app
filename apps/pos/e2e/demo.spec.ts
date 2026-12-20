@@ -3269,6 +3269,95 @@ test('a demo cashier refunds a mug from the order sheet; stock comes back and ex
   await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€100.00');
 });
 
+test('a demo cashier refunds the shipping and a custom amount, and keeps some back', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const cart = page.getByTestId('cart');
+  const form = cart.getByRole('group', { name: 'Add charge' });
+  await cart.getByTestId('add-charge').click();
+  await form.getByRole('button', { name: 'Shipping', exact: true }).click();
+  await form.getByLabel(CHARGE_NAME_LABEL.Shipping, { exact: true }).fill('Courier');
+  await form.getByLabel('Amount', { exact: true }).fill('5.00');
+  await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await checkout(page);
+  await expectBalanceAsEntry(page, '€24.99');
+  await typeAmount(page, '24.99');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+
+  await page.getByTestId('orders-open').click();
+  await chooseTillOrders(page);
+  const panel = page.getByTestId('orders-panel');
+  await expect(panel.getByText(/· Synced$/)).toHaveCount(1);
+  await panel.getByTestId(/^order-open-/).first().click();
+  const sheet = page.getByTestId('refund-sheet');
+  const start = sheet.getByTestId('refund-start');
+  const total = sheet.getByTestId('refund-total');
+  const submit = sheet.getByTestId('refund-submit');
+  const shipping = sheet.getByTestId('refund-shipping');
+  const adjustment = sheet.getByTestId('refund-adjustment');
+  const quantity = sheet.getByTestId(/^refund-qty-/).first();
+  const reason = sheet.getByTestId('refund-reason');
+  const message = sheet.getByTestId('refund-message');
+  await start.click();
+  await expect(total).toHaveText('Pick items or enter an amount to refund.');
+  await expect(submit).toBeDisabled();
+  await expect(sheet.getByTestId('refund-form')).toContainText('Up to €5.95');
+  await reason.fill('Damaged');
+  await shipping.fill('6.00');
+  await expect(total).toHaveText('Only €5.95 of shipping is left to refund.');
+  await expect(submit).toBeDisabled();
+  await shipping.fill('5.95');
+  await adjustment.fill('abc');
+  await expect(total).toHaveText('Enter the amount as a number.');
+  await quantity.fill('1');
+  await sheet.getByTestId('refund-cancel').click();
+  await start.click();
+  await expect(quantity).toHaveValue('');
+  await expect(shipping).toHaveValue('');
+  await expect(adjustment).toHaveValue('');
+  await expect(reason).toHaveValue('');
+  await reason.fill('Damaged');
+  await shipping.fill('5.95');
+  await quantity.fill('1');
+  await adjustment.fill('-1.00');
+  await expect(total).toHaveText('Refund €14.47');
+  await page.screenshot({ path: test.info().outputPath('07r-refund-shipping-amount-vendurepos.png') });
+  await submit.click();
+  await expect(message).toHaveText('Refunded €14.47 to the original payment.');
+
+  await start.click();
+  await expect(shipping).toHaveCount(0);
+  await expect(adjustment).toHaveValue('');
+  await reason.fill('Damaged');
+  await adjustment.fill('11.00');
+  await expect(total).toHaveText('Only €10.52 is left to refund on this order.');
+  await expect(submit).toBeDisabled();
+  await adjustment.fill('');
+  await quantity.fill('1');
+  await expect(total).toHaveText('Refund €9.52');
+  await submit.click();
+  await expect(message).toHaveText('Refunded €9.52 to the original payment.');
+
+  await expect(start).toBeVisible();
+  await start.click();
+  await expect(sheet.getByTestId('refund-restock')).toHaveCount(0);
+  await adjustment.fill('1.00');
+  await reason.fill('Goodwill');
+  await submit.click();
+  await expect(message).toHaveText('Refunded €1.00 to the original payment.');
+  await expect(start).toHaveCount(0);
+  await page.getByTestId('orders-open').click();
+  await openRegisterPanel(page);
+  await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€100.00');
+});
+
 test('the demo signs in with one click, sells, runs a register day, keeps it over a reload and resets, all in the page', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const requests: string[] = [];
@@ -3417,6 +3506,57 @@ test('a till without the approve permission counts blind; after closing it sees 
   await expect(card.getByTestId('open-register-chip-last')).toHaveCount(0);
 });
 
+test("at phone width the Products and Cart tabs are a bar at the foot, with the cart's count over its icon", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  const bar = page.getByTestId('phone-tab-bar');
+  const cart = page.getByTestId('tab-cart');
+  const products = page.getByTestId('tab-products');
+  const count = page.getByTestId('tab-cart-count');
+  const barBox = (await bar.boundingBox())!;
+  const catalogue = (await page.getByTestId('till-catalogue').boundingBox())!;
+  expect(Math.abs(barBox.y + barBox.height - 844)).toBeLessThanOrEqual(1);
+  expect(barBox.y).toBeGreaterThan(catalogue.y);
+  await expect(count).toHaveCount(0);
+
+  await cart.click();
+  await openRegister(page);
+  await products.click();
+  const search = page.getByRole('searchbox');
+  await search.fill('Mug');
+  const mug = await productTile(page, 'Tally Fixture Mug');
+  await mug.click();
+  await expectInCart(count, 1);
+  await mug.click();
+  await expectInCart(count, 2);
+  await cart.click();
+  await expect(page.getByTestId('checkout')).toBeVisible();
+  await products.click();
+  await expect(search).toHaveValue('Mug');
+
+  await cart.click();
+  await expect(cart).toHaveAttribute('aria-selected', 'true');
+  const button = (await page.getByTestId('checkout').boundingBox())!;
+  expect(button.y + button.height).toBeLessThanOrEqual((await bar.boundingBox())!.y);
+  await page.screenshot({ path: test.info().outputPath('02p-sell-phone-vendurepos.png') });
+
+  await checkout(page);
+  await typeAmount(page, '19.04');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt).toBeVisible();
+  await expect(bar).toBeVisible();
+  await page.emulateMedia({ media: 'print' });
+  await expect(bar).toBeHidden();
+  await expect(receipt).toBeVisible();
+  await page.emulateMedia({ media: 'screen' });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(bar).toHaveCount(0);
+});
+
 test('one click from a fresh visit at phone width', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));
@@ -3546,10 +3686,21 @@ test("Settings keeps the scanner's shortest code for this till", async ({ page }
   await page.getByTestId('demo-enter').click();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   await openSettings(page, 'barcode');
+  const gap = page.getByTestId('scanner-key-gap');
+  await expect(gap).toHaveValue('24');
+  await expect(page.getByTestId('scanner-min-length')).toHaveValue('8');
+  await gap.fill('60');
+  await page.getByTestId('scanner-min-length').fill('5');
+  await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-error')).toHaveText('Enter a gap from 10 to 50 ms.');
+  await page.reload();
+  await openSettings(page, 'barcode');
+  await expect(gap).toHaveValue('24');
   await expect(page.getByTestId('scanner-min-length')).toHaveValue('8');
   await page.getByTestId('scanner-min-length').fill('3');
   await page.getByTestId('settings-save').click();
   await expect(page.getByTestId('settings-error')).toBeVisible();
+  await gap.fill('40');
   await page.getByTestId('scanner-min-length').fill('5');
   await page.getByTestId('settings-save').click();
   await expect(page.getByTestId('settings-saved')).toBeVisible();
@@ -3561,6 +3712,10 @@ test("Settings keeps the scanner's shortest code for this till", async ({ page }
   await page.reload();
   await openSettings(page, 'barcode');
   await expect(page.getByTestId('scanner-min-length')).toHaveValue('5');
+  await expect(gap).toHaveValue('40');
+  await expect(gap).toBeInViewport();
+  await expect(page.getByTestId('scanner-min-length')).toBeInViewport();
+  await page.screenshot({ path: test.info().outputPath('11-settings-barcode-scanning-vendurepos.png') });
   await expect(page.getByTestId('settings-barcode-field')).toContainText('Barcode custom field:');
   await page.getByTestId('settings-back').click();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
