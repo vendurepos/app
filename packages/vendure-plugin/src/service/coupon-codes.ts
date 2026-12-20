@@ -44,17 +44,33 @@ export class CouponCodesService {
 
   refuse(ctx: RequestContext, code: string, kind: keyof typeof refusalTexts, errorCode: string = kind) {
     Logger.info(`Coupon ${code}: ${errorCode}; activeUserId=${ctx.activeUserId}`, loggerCtx);
-    return { refusal: refusalTexts[kind](code), storeCode: errorCode };
+    return { code, refusal: refusalTexts[kind](code), storeCode: errorCode };
   }
 
-  async resolveCodes(ctx: RequestContext, codes: string[], customer: Customer | undefined): Promise<{ promotions: Promotion[] } | { refusal: string; storeCode: string } | { duplicate: number }> {
+  private matchingPromotions(ctx: RequestContext, code: string) {
+    return this.connection.getRepository(ctx, Promotion).createQueryBuilder('promotion')
+      .select('promotion.id').innerJoin('promotion.channels', 'channel')
+      .where('channel.id = :channelId', { channelId: ctx.channelId })
+      .andWhere('promotion.enabled = :enabled', { enabled: true }).andWhere('promotion.deletedAt IS NULL')
+      .andWhere('LOWER(promotion.couponCode) = LOWER(:code)', { code }).getMany();
+  }
+
+  async lockPromotions(ctx: RequestContext, codes: string[]) {
+    const ids = new Set<Promotion['id']>();
+    for (const code of codes) {
+      for (const promotion of await this.matchingPromotions(ctx, code)) ids.add(promotion.id);
+    }
+    // Take the same row locks as Vendure's revalidateCouponCodesForOrder before checking usage.
+    for (const id of [...ids].sort(compareVariantIds)) {
+      await this.connection.getRepository(ctx, Promotion).createQueryBuilder('promotion')
+        .select('promotion.id').where({ id }).setLock('pessimistic_write').getOne();
+    }
+  }
+
+  async resolveCodes(ctx: RequestContext, codes: string[], customer: Customer | undefined): Promise<{ promotions: Promotion[] } | { code: string; refusal: string; storeCode: string } | { duplicate: number }> {
     const promotions: Promotion[] = [];
     for (const [index, code] of codes.entries()) {
-      const matches = await this.connection.getRepository(ctx, Promotion).createQueryBuilder('promotion')
-        .select('promotion.id').innerJoin('promotion.channels', 'channel')
-        .where('channel.id = :channelId', { channelId: ctx.channelId })
-        .andWhere('promotion.enabled = :enabled', { enabled: true }).andWhere('promotion.deletedAt IS NULL')
-        .andWhere('LOWER(promotion.couponCode) = LOWER(:code)', { code }).getMany();
+      const matches = await this.matchingPromotions(ctx, code);
       if (matches.length > 1) {
         Logger.warn(`Coupon ${code} matches promotion ids ${matches.map(promotion => promotion.id).join(', ')}`, loggerCtx);
         return this.refuse(ctx, code, 'ambiguous');
@@ -79,7 +95,7 @@ export class CouponCodesService {
             + `sessionId=${sessionId} activeUserId=${ctx.activeUserId} attempt=${attempt}`;
           if (attempt === 1) Logger.info(message, loggerCtx);
           else Logger.warn(message, loggerCtx);
-          return { refusal: refusalTexts[kind](code), storeCode: promotion.errorCode };
+          return { code, refusal: refusalTexts[kind](code), storeCode: promotion.errorCode };
         }
         return this.refuse(ctx, code, kind, promotion.errorCode);
       }

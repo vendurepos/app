@@ -653,9 +653,9 @@ describe('CPN-1: POST /tally/v1/coupons/price', () => {
     expect((await price(sale(), await tokenWith(['ReadCatalog']))).status).toBe(403);
   });
 
-  it('leaves /info without a coupons capability', async () => {
+  it('advertises the coupons capability in /info', async () => {
     const answer = await call('info', undefined, 'GET');
     expect(answer.status).toBe(200);
-    expect(JSON.stringify(answer.body)).not.toContain('"coupons":true');
+    expect(answer.body.coupons).toBe(true);
   });
 });
