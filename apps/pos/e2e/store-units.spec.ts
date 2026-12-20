@@ -456,7 +456,7 @@ test('u5d sales report: till A\'s register, read from the store, is ¥5,401 over
   if (!await reports.isVisible()) await page.getByTestId('reports-open').click();
   await reports.getByTestId('reports-tab-sales').click();
   await reports.getByTestId('sales-filter-register').click();
-  await reports.getByTestId(`sales-filter-register-option-${u4Close.registerId}`).click();
+  await page.getByTestId(`sales-filter-register-option-${u4Close.registerId}`).click();
   await expect(reports.getByTestId('reports-till-only')).toHaveCount(0);
   await expect(reports.getByTestId('reports-categories-help')).toBeVisible();
   // Like the other report specs, "today" uses the till's timezone, so crossing midnight between u1 and u5d fails.
