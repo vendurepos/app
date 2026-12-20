@@ -659,6 +659,14 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {registerStore ? <DropCommandsSheet session={session} commands={registerStore.commands} sessions={registerStore.sessions}
         open={dropOpen} rows={droppable} cashierRef={identity} currency={currency}
         registerName={(id) => id === boundRegisterId && registerName ? registerName : id} onClose={() => setDropOpen(false)} /> : null}
+      <View className="flex-1">
+        {/* In the page flow the toast starts where the till's own toasts are measured from, whatever rows show above.
+            top-28 plus its own top-4 puts it below the tallest of them. */}
+        <View testID="connectivity-anchor" pointerEvents="box-none" dataSet={{ print: 'hide' }} className="relative z-50 h-0">
+          <View pointerEvents="box-none" className="absolute inset-x-0 top-28">
+            <ConnectivityToast state={connectivity} />
+          </View>
+        </View>
       {ordersOpen ? panelStoreMoney ?? (
         <VStack testID="orders-panel" className="flex-1">
           {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}
@@ -753,6 +761,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           ) : <Text className="p-4 text-sm text-muted-foreground">{t('vendurepos.till_screen.settings_loading')}</Text>}
         </ConnectorProvider>
       </View>
+      </View>
       {/* Dialogs, drawn through the root PortalHost. */}
       {/* Mounted only while open, so a scan that closes it closes a cash-movement sheet within it for good. */}
       {registerPanelShown ? <RegisterPanel register={register} currency={currency} open onOpenChange={setRegisterOpen} presentation="side" storeName={store} registerName={registerName}
@@ -776,12 +785,6 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           ) : null}
         </>
       ) : null}
-      <Portal name="connectivity">
-        {/* With the toast's own top-4, it starts at 128 px, below the till's toasts (16 px) and scan notice (80 px). */}
-        <View pointerEvents="box-none" dataSet={{ print: 'hide' }} className="absolute inset-x-0 top-28 z-50">
-          <ConnectivityToast state={connectivity} />
-        </View>
-      </Portal>
     </VStack>
     </AppShell>
     </CashierPermissionsContext.Provider>
