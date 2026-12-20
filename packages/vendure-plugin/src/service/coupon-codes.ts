@@ -66,6 +66,7 @@ export class CouponCodesService {
           const withoutCustomer = await this.promotionService.validateCouponCode(ctx, code);
           kind = withoutCustomer instanceof Promotion ? 'customer-used' : 'used-up';
         }
+        // Unknown means no enabled promotion in this channel has the code, so disabled codes and other channels' codes count too.
         if (matches.length === 0) {
           const sessionId = ctx.session?.id;
           const key = sessionId == null ? `user:${ctx.activeUserId}` : `session:${sessionId}`;
@@ -74,7 +75,7 @@ export class CouponCodesService {
             this.unknownAttempts.delete(this.unknownAttempts.keys().next().value!);
           }
           this.unknownAttempts.set(key, attempt);
-          const message = `Coupon ${JSON.stringify(code.slice(0, 3))}: ${promotion.errorCode}; `
+          const message = `Coupon ${JSON.stringify(Array.from(code).slice(0, 3).join(''))}: ${promotion.errorCode}; `
             + `sessionId=${sessionId} activeUserId=${ctx.activeUserId} attempt=${attempt}`;
           if (attempt === 1) Logger.info(message, loggerCtx);
           else Logger.warn(message, loggerCtx);

@@ -38,16 +38,20 @@ describe('CPN-1: POST /tally/v1/coupons/price', () => {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminClient.getAuthToken()}`, 'X-Tally-Protocol': '1', ...headers } });
     return { status: response.status, body: await response.json() };
   };
-  const tokenWith = async (permissions: string[]) => {
+  const createAdministratorWith = async (permissions: string[]) => {
     const { activeChannel } = await adminClient.query(parse('query { activeChannel { id } }')), emailAddress = `${randomUUID()}@till.example`;
     const { createRole } = await adminClient.query(parse('mutation($input: CreateRoleInput!) { createRole(input: $input) { id } }'),
       { input: { code: `cpn1-${randomUUID()}`, description: 'CPN-1', permissions, channelIds: [activeChannel.id] } });
     await adminClient.query(parse('mutation($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }'),
       { input: { firstName: 'Till', lastName: 'CPN-1', emailAddress, password: 'till-password', roleIds: [createRole.id] } });
+    return emailAddress;
+  };
+  const signIn = async (emailAddress: string) => {
     const login = await fetch(`${await server.app.getUrl()}/admin-api`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: `mutation { login(username: "${emailAddress}", password: "till-password") { ... on CurrentUser { id } } }` }) });
     return { Authorization: `Bearer ${login.headers.get('vendure-auth-token')}` };
   };
+  const tokenWith = async (permissions: string[]) => signIn(await createAdministratorWith(permissions));
   const price = (body: unknown, headers?: Record<string, string>) => call('coupons/price', body, 'POST', headers);
   const sale = (codes = ['cpn10']): CouponPricingInput => ({
     currency: 'EUR', pricesIncludeTax: false, codes,
@@ -351,8 +355,10 @@ describe('CPN-1: POST /tally/v1/coupons/price', () => {
   });
 
   it('U3: starts a second session at info after two unknown codes in the first', async () => {
-    const first = await tokenWith(POS_TILL_PERMISSIONS);
-    const second = await tokenWith(POS_TILL_PERMISSIONS);
+    const emailAddress = await createAdministratorWith(POS_TILL_PERMISSIONS);
+    const first = await signIn(emailAddress);
+    const second = await signIn(emailAddress);
+    expect(first.Authorization).not.toBe(second.Authorization);
     const info = vi.spyOn(Logger, 'info'), warn = vi.spyOn(Logger, 'warn');
     try {
       await price(sale(['UX1-unknown']), first);
