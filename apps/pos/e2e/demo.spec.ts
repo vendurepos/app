@@ -2478,14 +2478,14 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   await expect(zoom).toHaveText(/^\d+%$/);
   await expect(zoom).not.toHaveText('100%');
   expect(await preview.owner().evaluate((frame: HTMLIFrameElement) => frame.offsetWidth)).toBe(794);
-  const fitZoom = Number.parseInt(await zoom.innerText(), 10);
-  await page.getByTestId('receipt-preview-zoom-in').click();
-  await expect.poll(async () => Number.parseInt(await zoom.innerText(), 10)).toBeGreaterThan(fitZoom);
   // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/11e-receipt-standard-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
   await page.mouse.move(480, 0);
   await page.screenshot({ path: test.info().outputPath('11e-receipt-standard-vendurepos.png') });
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
+  const fitZoom = Number.parseInt(await zoom.innerText(), 10);
+  await page.getByTestId('receipt-preview-zoom-in').click();
+  await expect.poll(async () => Number.parseInt(await zoom.innerText(), 10)).toBeGreaterThan(fitZoom);
 
   await page.getByTestId('receipt-print-button').click();
   await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
