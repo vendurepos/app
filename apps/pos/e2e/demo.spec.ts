@@ -6756,6 +6756,59 @@ test('a demo cashier adds a fee, removes one and sells with a Reduced-class fee'
   await expect(receipt.getByTestId('receipt-total')).toHaveText('€11.66');
 });
 
+test("Add charge offers the store's shipping methods, and the chosen one goes on the order", async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  const cart = page.getByTestId('cart');
+  const form = cart.getByRole('group', { name: 'Add charge' });
+  const method = form.getByTestId('charge-form-method');
+  const receipt = page.getByTestId('receipt');
+  for (const chooseMethod of [true, false]) {
+    const before = (await demoState(page))!.orders.length;
+    await (await productTile(page, 'Tally Fixture Mug')).click();
+    await cart.getByTestId('add-charge').click();
+    if (chooseMethod) {
+      for (const name of ['Fee', 'Custom item']) {
+        await form.getByRole('button', { name, exact: true }).click();
+        await expect(method).toHaveCount(0);
+      }
+    }
+    await form.getByRole('button', { name: 'Shipping', exact: true }).click();
+    await expect(method).toBeVisible();
+    if (chooseMethod) {
+      await method.click();
+      await page.getByTestId('charge-form-method-express-shipping').click();
+    }
+    await form.getByLabel(CHARGE_NAME_LABEL.Shipping, { exact: true }).fill('Courier');
+    await form.getByLabel('Amount', { exact: true }).fill('5.00');
+    if (chooseMethod) {
+      await expect(method).toContainText('Express shipping');
+      await page.screenshot({ path: test.info().outputPath('03s-charge-shipping-method-vendurepos.png') });
+    }
+    await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
+    await expect(cart.getByTestId('cart-shipping-0')).toContainText('Courier');
+    const label = cart.getByTestId('cart-shipping-0-method');
+    if (chooseMethod) await expect(label).toHaveText('Express shipping');
+    else await expect(label).toHaveCount(0);
+    await checkout(page);
+    await page.getByTestId('tender-method-card-terminal').click();
+    await takePayment(page);
+    await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+    await expect(receipt).toBeVisible();
+    await expect.poll(async () => (await demoState(page))?.orders.length).toBe(before + 1);
+    const payload = (await demoState(page))!.orders.at(-1) as { shipping: unknown[] };
+    expect(payload.shipping[0]).toMatchObject({ name: 'Courier', amountMinor: 500 });
+    if (chooseMethod) {
+      expect(payload.shipping[0]).toHaveProperty('methodId', 'express-shipping');
+      await receipt.getByTestId('new-sale').click();
+    } else {
+      expect(payload.shipping[0]).not.toHaveProperty('methodId');
+    }
+  }
+});
+
 test('A demo cashier adds a 10% fee, and a tax-exclusive store offers no Amount Includes Tax switch', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
