@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { loadHandOverPrefill } from './saved-cashiers';
 import type { KeyValueStore } from './session';
-import { forgetCashierLabel, handToRows, parkedByAnother, parkForSwitch, saleToPark, switchCashier } from './switch-cashier';
+import { forgetCashierLabel, handToRows, parkedByAnother, parkForSignOut, parkForSwitch, saleToPark, switchCashier } from './switch-cashier';
 
 const memory = new Map<string, string>();
 const store: KeyValueStore = {
@@ -77,6 +77,68 @@ it.each([null, 'Payment pending'])('parks a sale with a line once and returns th
 it('returns the error message when parking throws', async () => {
   const park = async () => { throw new Error('boom'); };
   expect(await parkForSwitch({ order: { lineItems: [{} as never] }, park })).toBe('boom');
+});
+
+describe('parkForSignOut (#831)', () => {
+  const sale = { order: { lineItems: [{} as never] }, switching: false };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('allows sign-out without a sale', async () => {
+    expect(await parkForSignOut(null)).toBeNull();
+  });
+
+  it('does not park during a hung switch', async () => {
+    const park = vi.fn(async () => null);
+    expect(await parkForSignOut({ ...sale, switching: true, park })).toBeNull();
+    expect(park).not.toHaveBeenCalled();
+  });
+
+  it.each([null, 'Payment pending'])('parks once and returns the result (%s)', async result => {
+    const park = vi.fn(async () => result);
+    expect(await parkForSignOut({ ...sale, park })).toBe(result);
+    expect(park).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the error message when parking rejects', async () => {
+    const park = async () => { throw new Error('boom'); };
+    expect(await parkForSignOut({ ...sale, park })).toBe('boom');
+  });
+
+  it('does not park an empty sale', async () => {
+    const park = vi.fn(async () => null);
+    expect(await parkForSignOut({ order: { lineItems: [] }, switching: false, park })).toBeNull();
+    expect(park).not.toHaveBeenCalled();
+  });
+
+  it('allows sign-out at maxMs when parking never settles', async () => {
+    vi.useFakeTimers();
+    const park = () => new Promise<null>(() => {});
+    const settled = vi.fn();
+    const maxMs = 1000;
+    void parkForSignOut({ ...sale, park }, maxMs).then(settled);
+    await vi.advanceTimersByTimeAsync(maxMs - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith(null);
+  });
+
+  it('waits for a normal park to finish before allowing sign-out', async () => {
+    vi.useFakeTimers();
+    const park = () => new Promise<null>(resolve => setTimeout(() => resolve(null), 500));
+    const settled = vi.fn();
+    void parkForSignOut({ ...sale, park }).then(settled);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith(null);
+  });
+
+  it('clears the timer when parking refuses in time', async () => {
+    vi.useFakeTimers();
+    const park = async () => 'Payment pending';
+    expect(await parkForSignOut({ ...sale, park })).toBe('Payment pending');
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 it('saves the prefill and signs out once without parking an empty sale', async () => {

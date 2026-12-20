@@ -51,7 +51,7 @@ import { CashierCheckSheet } from '../lib/cashier-check-sheet';
 import { cashierHolds, CashierPermissionsContext } from '../lib/cashier-permissions';
 import { clearDeviceCashier, deviceCashierPlace, loadDeviceCashier, saveDeviceCashier } from '../lib/device-cashier';
 import { forgetCashier, recordCheckedCashier, savedCashiers } from '../lib/saved-cashiers';
-import { handToRows, parkedByAnother, parkForSwitch, switchCashier, type HandToRow } from '../lib/switch-cashier';
+import { handToRows, parkedByAnother, parkForSignOut, parkForSwitch, switchCashier, type HandToRow } from '../lib/switch-cashier';
 import { parkedLists, type ParkedTriple } from '../lib/parked-takeover';
 import { OtherParkedSheet } from '../lib/other-parked-sheet';
 import { ParkedDiscardSheet } from '../lib/parked-discard-sheet';
@@ -424,7 +424,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     if (switching.current) return;
     switching.current = true;
     try {
-      const refusal = await parkForSwitch(liveSale.current);
+      // There is no live draft to park after completing a sale or before the orders database opens.
+      const refusal = receiptShown || !drafts ? null : await parkForSignOut(liveSale.current);
       if (refusal !== null) { setHandOverOpen(false); setSignOutRefusal(refusal); setCashierOpen(true); return; }
       void handleSignOut();
     } finally { switching.current = false; }

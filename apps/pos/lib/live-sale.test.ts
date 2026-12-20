@@ -10,7 +10,7 @@ import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef, type
 
 const leg = { id: 'leg-1', method: 'cash', amountMinor: 500 } as unknown as Payment;
 const rounding = { legId: 'leg-1', amountMinor: -2 } as unknown as CashRounding;
-const saleOf = (view: ReturnType<LiveSale['registerView']>): LiveSale => ({ registerView: () => view, park: async () => null, order: {} as LiveSale['order'] });
+const saleOf = (view: ReturnType<LiveSale['registerView']>): LiveSale => ({ registerView: () => view, park: async () => null, order: {} as LiveSale['order'], switching: false });
 const empty = { takenLegs: [], saving: false, cashRoundings: [] } satisfies LiveSaleView;
 
 function Published({ live, sale }: { live: LiveSaleRef; sale: LiveSale }) {
