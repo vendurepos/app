@@ -12,7 +12,7 @@ let tracker: ConnectivityTracker | undefined;
 let subscription: { unsubscribe(): void } | undefined;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach(listener => listener());
-const hasBrowser = () => typeof window !== 'undefined' && typeof navigator !== 'undefined';
+const hasBrowser = () => typeof navigator !== 'undefined';
 
 /** The catalogue sync names the tracker its pulls feed, at each start. */
 export function setConnectivityTracker(next: ConnectivityTracker): void {
@@ -26,7 +26,7 @@ export function setConnectivityTracker(next: ConnectivityTracker): void {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  const target = hasBrowser() ? window : undefined;
+  const target = typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : undefined;
   const offline = () => { tracker?.linkDown(); notify(); };
   const online = () => { tracker?.linkUp(); notify(); };
   target?.addEventListener('offline', offline);

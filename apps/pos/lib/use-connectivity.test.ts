@@ -75,6 +75,25 @@ it('forwards link changes until unmount and stays offline through a successful d
   expect(up).toHaveBeenCalledOnce();
 });
 
+it('adds no listener where window has none to add, as on React Native', () => {
+  const tracker = createConnectivityTracker({ now: () => now });
+  setConnectivityTracker(tracker);
+  const original = Object.getOwnPropertyDescriptor(window, 'addEventListener');
+  Object.defineProperty(window, 'addEventListener', { configurable: true, value: undefined });
+  try {
+    expect(() => render()).not.toThrow();
+    expect(seen.at(-1)).toBe('online');
+    act(() => { tracker.recordFailure({ status: 503 }); });
+    now = 30_000;
+    act(() => { tracker.recordFailure({ status: 503 }); });
+    expect(seen.at(-1)).toBe('degraded');
+    expect(() => act(() => root.render(null))).not.toThrow();
+  } finally {
+    if (original) Object.defineProperty(window, 'addEventListener', original);
+    else Reflect.deleteProperty(window, 'addEventListener');
+  }
+});
+
 it('reports sustained 503s unless held and returns online on success', () => {
   const tracker = createConnectivityTracker({ now: () => now });
   setConnectivityTracker(tracker);

@@ -777,7 +777,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         </>
       ) : null}
       <Portal name="connectivity">
-        <View pointerEvents="box-none" dataSet={{ print: 'hide' }} className="absolute inset-x-0 top-0 z-50">
+        {/* With the toast's own top-4, it starts at 128 px, below the till's toasts (16 px) and scan notice (80 px). */}
+        <View pointerEvents="box-none" dataSet={{ print: 'hide' }} className="absolute inset-x-0 top-28 z-50">
           <ConnectivityToast state={connectivity} />
         </View>
       </Portal>

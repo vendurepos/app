@@ -4137,6 +4137,7 @@ test('the till says it went offline and came back, on the bar and in a toast', a
   await page.context().setOffline(true);
   await expect(pill).toHaveText('Offline');
   await expect(toast).toContainText('Device went offline', { timeout: 10_000 });
+  await expect.poll(async () => (await toast.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(120);
   await expect(toast).toContainText('Nothing to do — keep selling. Changes send automatically when the connection returns.', { timeout: 10_000 });
   await page.screenshot({ path: test.info().outputPath('12-offline-toast-vendurepos.png') });
   await expect(pill).toHaveText('Offline');
