@@ -306,6 +306,7 @@ v2 paths below are under `monorepo/`; "core" means `packages/core/src`.
 - **v2:**
   - An Orders route: filters, a date range, needs attention.
   - View, edit, receipt and refund modals; re-open into the cart.
+  - *Different here:* re-open into the cart is a refund plus a new sale, since a placed Vendure order is not edited at the till (H14, 2026-12-20). Refunds take shipping and another amount (H15).
 - **Here: Partial.**
   - An Orders panel inside the till: the outbox plus the 25 newest store orders (`listVendureOrders`, `apps/pos/lib/order-history.ts`).
   - No detail view, search or paging.
