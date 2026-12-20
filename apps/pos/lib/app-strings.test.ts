@@ -114,7 +114,7 @@ const SOURCES = {
   'vendurepos.register_conflict.': './register-conflict.ts',
   'vendurepos.register_conflict_card.': './register-conflict-card.tsx',
   'vendurepos.sale_receipt.': './sale-receipt.tsx',
-  'vendurepos.till_screen.': ['../app/index.tsx', './refusal-line.ts'],
+  'vendurepos.till_screen.': ['../app/index.tsx', './refusal-line.ts', './phone-tab-bar.tsx'],
   'vendurepos.store_url.': './store-url.ts',
   'vendurepos.demo.': '../app/demo.tsx',
   'vendurepos.display_page.': ['./display-page.tsx', '../app/display.tsx'],

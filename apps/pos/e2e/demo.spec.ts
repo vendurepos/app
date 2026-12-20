@@ -3353,6 +3353,48 @@ test('a till without the approve permission counts blind; after closing it sees 
   await expect(card.getByTestId('open-register-chip-last')).toHaveCount(0);
 });
 
+test("at phone width the Products and Cart tabs are a bar at the foot, with the cart's count over its icon", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  const bar = page.getByTestId('phone-tab-bar');
+  const cart = page.getByTestId('tab-cart');
+  const products = page.getByTestId('tab-products');
+  const count = page.getByTestId('tab-cart-count');
+  const barBox = (await bar.boundingBox())!;
+  const catalogue = (await page.getByTestId('till-catalogue').boundingBox())!;
+  expect(Math.abs(barBox.y + barBox.height - 844)).toBeLessThanOrEqual(1);
+  expect(barBox.y).toBeGreaterThan(catalogue.y);
+  await expect(count).toHaveCount(0);
+
+  await cart.click();
+  await openRegister(page);
+  await products.click();
+  const search = page.getByRole('searchbox');
+  await search.fill('Mug');
+  const mug = await productTile(page, 'Tally Fixture Mug');
+  await mug.click();
+  await expectInCart(count, 1);
+  await mug.click();
+  await expectInCart(count, 2);
+  await cart.click();
+  await expect(page.getByTestId('checkout')).toBeVisible();
+  await products.click();
+  await expect(search).toHaveValue('Mug');
+
+  await cart.click();
+  await expect(cart).toHaveAttribute('aria-selected', 'true');
+  const button = (await page.getByTestId('checkout').boundingBox())!;
+  expect(button.y + button.height).toBeLessThanOrEqual((await bar.boundingBox())!.y);
+  await page.screenshot({ path: test.info().outputPath('02p-sell-phone-vendurepos.png') });
+  await page.emulateMedia({ media: 'print' });
+  await expect(bar).toBeHidden();
+  await page.emulateMedia({ media: 'screen' });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(bar).toHaveCount(0);
+});
+
 test('one click from a fresh visit at phone width', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));

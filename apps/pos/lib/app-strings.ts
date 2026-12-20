@@ -1095,6 +1095,7 @@ export const APP_EN = {
   'vendurepos.till_screen.scan_finish_closing': 'Finish closing the register before scanning.',
   'vendurepos.till_screen.scan_not_found': 'No products match "{code}".',
   'vendurepos.till_screen.tab_products': 'Products',
+  'vendurepos.till_screen.tab_cart': 'Cart',
   'vendurepos.till_screen.syncing_catalogue': 'Syncing catalogue…',
   'vendurepos.till_screen.product_settings': 'Product settings',
   'vendurepos.till_screen.showing': 'Showing {shown} of {total}',

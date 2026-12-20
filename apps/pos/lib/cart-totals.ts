@@ -34,8 +34,12 @@ export function chargeTaxClasses(taxRateCodes: Record<string, string> | undefine
   return Object.entries(taxRateCodes ?? {}).filter(([id]) => id !== 'default').map(([id, label]) => ({ id, label }));
 }
 
+export function cartItemCount(order: Order): number {
+  return order.lineItems.reduce((sum, line) => sum + line.quantity, 0);
+}
+
 /** The narrow layout's Cart tab: the item count (the sum of quantities) and the total, formatted as the cart formats it. */
 export function cartTabLabel(order: Order, format: (money: { amount: number; currency: string }) => string, t: AppT): string {
-  const count = order.lineItems.reduce((sum, line) => sum + line.quantity, 0);
+  const count = cartItemCount(order);
   return t('vendurepos.cart_totals.tab', { count, total: format({ amount: order.display.totalMinor, currency: order.currency }) });
 }
