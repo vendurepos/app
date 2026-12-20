@@ -277,6 +277,16 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     });
   });
 
+  it('R3: even one unit off on inclusive lines is a mismatch when tax is rounded per line', async () => {
+    const { command, coupons } = await sale(['ten'], [mug()], 6, true);
+    expect(coupons[0].discountTaxMinor).toBeGreaterThan(0);
+    const serverMinor = coupons[0].discountMinor + coupons[0].discountTaxMinor;
+    coupons[0].discountMinor++;
+    expect((await refused(command, 'total_mismatch')).data).toEqual({
+      fields: [{ field: 'coupon:ten', tillMinor: serverMinor + 1, serverMinor }],
+    });
+  });
+
   it("R4: an unmet minimum means the code doesn't apply", async () => {
     const p = await promotion('MIN', { conditions: minimum('1') });
     const { command } = await sale(['min']);
