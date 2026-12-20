@@ -964,14 +964,14 @@ function Sale({
       start: () => startTenderInSession(register, sale, 'cash', t, (id) => setTenderDrawer((current) => current ?? id)) });
   }
   const format = useCurrencyFormatter();
-  // Narrow only. The cashier picks the tab: an add, a scan or a tender never switches it (but for a scan that closes a
-  // panel, and a sale brought back after a restart, which opens the Cart tab so its notice is seen: #1114), and the Cart
-  // tab shows whatever stage the sale is at. A restore on a wide layout sets the tab unseen, so a later narrowing shows
-  // the Cart.
+  // Narrow only. The cashier picks the tab. An add or a scan never switches it unless the scan closes a panel.
+  // A sale brought back after a restart opens the Cart tab so its notice is seen (#1114). Starting checkout also
+  // selects Cart because checkout is drawn in the cart column and the phone's tab bar is hidden during checkout.
+  // The Cart tab shows whatever stage the sale is at. A restore on a wide layout sets the tab unseen, so a later
+  // narrowing shows the Cart.
   const [tab, setTab] = useState<'products' | 'cart'>('products');
   const restoredAt = sale.restored?.at;
   useEffect(() => { if (restoredAt) setTab('cart'); }, [restoredAt]);
-  // Checkout is drawn in the cart column and the phone has no tab bar to get there.
   useEffect(() => { if (stage.kind === 'tender') setTab('cart'); }, [stage.kind]);
   // The Cart tab, or the SKU of the cart line an add just landed on.
   const [highlight, setHighlight] = useState<'tab' | { sku: string | undefined } | null>(null);
