@@ -89,6 +89,14 @@ it('takes keys 30 ms apart as typing by default and as a scan after saving 40 ms
   expect(onScan.mock.calls).toEqual([[CODE]]);
 });
 
+it('a slow key after an unfinished burst picks up a gap saved meanwhile', () => {
+  type('12', WEDGE_GAP_MS, document.body, false);
+  saveScannerKeyGapMs(40);
+  vi.advanceTimersByTime(100);
+  type(CODE, 30);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+});
+
 it.each([[40, 40], [10, 15]])('with a %i ms gap, keys %i ms apart are typing', (gap, interval) => {
   saveScannerKeyGapMs(gap);
   type(CODE, interval);
