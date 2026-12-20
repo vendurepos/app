@@ -3317,6 +3317,15 @@ test('a demo cashier refunds the shipping and a custom amount, and keeps some ba
   await adjustment.fill('abc');
   await expect(total).toHaveText('Enter the amount as a number.');
   await quantity.fill('1');
+  await sheet.getByTestId('refund-cancel').click();
+  await start.click();
+  await expect(quantity).toHaveValue('');
+  await expect(shipping).toHaveValue('');
+  await expect(adjustment).toHaveValue('');
+  await expect(reason).toHaveValue('');
+  await reason.fill('Damaged');
+  await shipping.fill('5.95');
+  await quantity.fill('1');
   await adjustment.fill('-1.00');
   await expect(total).toHaveText('Refund €14.47');
   await page.screenshot({ path: test.info().outputPath('07r-refund-shipping-amount-vendurepos.png') });

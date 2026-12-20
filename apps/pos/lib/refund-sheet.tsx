@@ -95,6 +95,14 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
     : refundDraftProblem(order, draft, units.precision);
   const valid = problem === null;
 
+  function clearForm() {
+    setQuantityText({});
+    setShippingText('');
+    setAdjustmentText('');
+    setReason('');
+    setRestock(true);
+  }
+
   // The plugin re-checks quantities, amount, session and permission: a wrong envelope is refused, never paid out.
   async function send(build: () => OrderRefundEnvelope, fresh: boolean) {
     if (inFlight.current) return;
@@ -113,11 +121,7 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
       setResend(answer.message.sendAgain ? (attempt.kind === 'pending' ? attempt.record.envelope : envelope) : null);
       if (answer.message.done) {
         setFormOpen(false);
-        setQuantityText({});
-        setShippingText('');
-        setAdjustmentText('');
-        setReason('');
-        setRestock(true);
+        clearForm();
         onRefunded();
       }
     } catch {
@@ -199,7 +203,7 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
             : t('vendurepos.refund_sheet.pick_items')}</Text>
           <HStack className="gap-2">
             <Button testID="refund-submit" disabled={!valid || !reason.trim() || sending} onPress={submit}><Text>{t('vendurepos.refund_sheet.submit')}</Text></Button>
-            <Button testID="refund-cancel" variant="secondary" disabled={sending} onPress={() => setFormOpen(false)}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
+            <Button testID="refund-cancel" variant="secondary" disabled={sending} onPress={() => { setFormOpen(false); clearForm(); }}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
           </HStack>
         </VStack>
       ) : null}

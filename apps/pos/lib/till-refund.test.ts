@@ -20,7 +20,7 @@ import {
   type TillOrder,
 } from './till-refund';
 
-const REFUND_NOTHING_TEXT = 'Pick at least one item to refund.';
+const REFUND_NOTHING_TEXT = 'Pick items or enter an amount to refund.';
 const REFUND_QUANTITY_EXCEEDS_TEXT = 'Some of these items have already been refunded. Check the quantities and try again.';
 const REFUND_AMOUNT_MISMATCH_TEXT = 'The store worked out a different refund amount, so nothing was refunded. Open the order again and retry.';
 const REFUND_NOT_TILL_ORDER_TEXT = 'Only sales made on a till can be refunded here.';
@@ -29,7 +29,7 @@ const REFUND_NO_SESSION_TEXT = 'The store has no open register session for this 
 const REFUND_UNKNOWN_TEXT = "The store hasn't answered yet. Don't hand back cash until it confirms. Send the refund again: it is never refunded twice.";
 const REFUND_UNAUTHORIZED_TEXT = 'Your session has ended. Sign in again, then send the refund again.';
 const REFUND_DISCOUNT_UNLINKED_TEXT = "This order's discounts were recorded before they were linked to its lines, so one line of it can't be refunded at the till. Refund everything left on the order, or refund it in Vendure.";
-const REFUND_ROUNDING_EXCEEDS_TEXT = "This order's rounding is more than what is left to refund on it, so the rest can't be refunded at the till. Refund the rest in Vendure admin, by amount.";
+const REFUND_ROUNDING_EXCEEDS_TEXT = "These items can't be refunded, because this order's rounding is more than what is left to refund on it. Leave the items blank and enter what is left under Other amount.";
 const REFUND_PENDING_TEXT = "The store hasn't answered the last refund for this order yet. Don't hand back cash until it confirms. Send it again before starting a new one.";
 
 const till: RefundTill = { sessionId: 's1', registerId: 'r1', deviceId: 'd1', cashierRef: 'sam' };
@@ -568,6 +568,8 @@ describe('refund shipping and a custom amount', () => {
       shippingMinor: 0, adjustmentMinor: 0, totalMinor: 2904, problem: null },
     { name: 'A15: one yen above the balance', source: yen, quantities: draft.quantities, lines: one,
       shippingMinor: 0, adjustmentMinor: 2453, totalMinor: 3405, problem: null },
+    { name: 'A15: two yen above the balance', source: yen, quantities: draft.quantities, lines: one,
+      shippingMinor: 0, adjustmentMinor: 2454, totalMinor: 3406, problem: null },
     { name: 'A15: three yen above the balance', source: yen, quantities: draft.quantities, lines: one,
       shippingMinor: 0, adjustmentMinor: 2455, totalMinor: 3407, problem: 'too_much' },
   ])('$name', ({ source, quantities, lines, shippingMinor, adjustmentMinor, totalMinor, cashRoundingMinor, problem, errors }) => {
@@ -818,7 +820,7 @@ it('says every rejection code and outcome in words', () => {
   expect(rejected('amount_mismatch')).toEqual(words(REFUND_AMOUNT_MISMATCH_TEXT));
   expect(rejected('discount_unlinked')).toEqual(words(REFUND_DISCOUNT_UNLINKED_TEXT));
   expect(rejected('rounding_exceeds_rest')).toEqual(words(REFUND_ROUNDING_EXCEEDS_TEXT));
-  expect(REFUND_ROUNDING_EXCEEDS_TEXT).toBe("This order's rounding is more than what is left to refund on it, so the rest can't be refunded at the till. Refund the rest in Vendure admin, by amount.");
+  expect(REFUND_ROUNDING_EXCEEDS_TEXT).toBe("These items can't be refunded, because this order's rounding is more than what is left to refund on it. Leave the items blank and enter what is left under Other amount.");
   expect(rejected('order_state', { state: 'PaymentAuthorized' }))
     .toEqual(words("The store can't refund an order that is Payment authorized."));
   expect(rejected('not_till_order')).toEqual(words(REFUND_NOT_TILL_ORDER_TEXT));
