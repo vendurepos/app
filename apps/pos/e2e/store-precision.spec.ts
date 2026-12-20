@@ -1,4 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { CART_LINES } from './cart-line';
+import { openRegister } from './register';
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 const CHANNEL_TOKEN = 'vendurepos-dev-pos';
@@ -175,4 +177,51 @@ test('a till signed in to EUR stops its money reads when the store switches to J
   } finally {
     await setCurrency(original.defaultCurrencyCode);
   }
+});
+
+test('a cart left behind a store money hold waits for its own cashier (#1186)', async ({ page }) => {
+  test.setTimeout(90_000);
+  const admin = await adminSession();
+  const suffix = Date.now();
+  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
+    input: {
+      code: `e2e-second-cashier-${suffix}`, description: 'E2E second cashier',
+      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [original.id],
+    },
+  });
+  const email = `second-cashier-${suffix}@e2e.example`;
+  const password = 'second-cashier-password';
+  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
+    input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
+  });
+
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  // The cart writes its live draft asynchronously. Without this wait the test could pass with the sale dropped or not yet saved.
+  await page.waitForTimeout(1500);
+  try {
+    await setCurrency('JPY');
+    await expect(page.getByTestId('sale-settings-store-money')).toContainText('currency or money precision changed', { timeout: 45_000 });
+    await page.getByTestId('register-bar-cashier').click();
+    await page.getByTestId('sign-out').click();
+    await expect(page.getByTestId('sign-in-submit')).toBeVisible();
+  } finally {
+    await setCurrency(original.defaultCurrencyCode);
+  }
+
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(email);
+  await page.getByTestId('sign-in-password').fill(password);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  // The restore at mount is asynchronous.
+  await page.waitForTimeout(1500);
+  await expect(page.locator(CART_LINES)).toHaveCount(0);
 });

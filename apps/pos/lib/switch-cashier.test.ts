@@ -165,6 +165,21 @@ it('finishes parking before saving the prefill and signing out', async () => {
   expect(calls).toEqual(['park', 'signOut']);
 });
 
+it('waits for sign-out to finish before resolving the switch', async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const signOut = vi.fn(() => pending);
+  const resolved = vi.fn();
+  const switching = switchCashier({ sale: null, prefill, signOut }, store).then(resolved);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(signOut).toHaveBeenCalledTimes(1);
+  expect(resolved).not.toHaveBeenCalled();
+  finish();
+  await switching;
+  expect(resolved).toHaveBeenCalledWith(null);
+});
+
 it('returns a parking refusal without prefill or sign-out', async () => {
   const refusal = 'Finish or cancel the payment before parking the sale';
   const sale = { order: { lineItems: [{} as never] }, park: async () => refusal };

@@ -82,7 +82,11 @@ On a device-key till this gates **the screen only**:
 - A switch first parks the open sale under the outgoing cashier.
 - Sign out parks it the same way. Since TallyUI 6.50.0 a cart with no payment is also kept as a live draft, which would otherwise open in the next cashier's cart.
 - Sign out on the receipt parks nothing: the sale is finished and stored. A live draft it left behind is removed at the next sign-in.
-- A hung sale switch or park never keeps a cashier signed in (#831, Front desk 2026-12-20). If the park has not finished after 10 seconds, or another sale switch has hung, Sign out goes ahead without it. The cost: with hung storage the unparked cart may open for the next cashier.
+- A hung sale switch or park never keeps a cashier signed in (#831, Front desk 2026-12-20). If the park has not finished after 10 seconds, or another sale switch has hung, Sign out goes ahead without it.
+- A cart that was never parked still waits for its own cashier (#1187). The park can be skipped by a hung switch, a store money hold, a killed tab or a session that ended by itself. Each live draft therefore carries the cashier who rang it (`parkedBy`, stamped as it is written). When a till opens, live drafts of other cashiers become parked sales of their own cashier before the sale screen may restore one (`apps/pos/lib/live-draft-owner.ts`). Another cashier then needs a take-over, as for any parked sale. This is app-owned until TallyUI's restore checks the cashier itself (TallyUI#2500).
+  - A live draft with no cashier, written by an older build, opens for whoever signs in next, as before.
+  - A cart that stays on screen follows the till, not the person. On a device-key till a session end or a register close ends the chosen cashier even when the park is refused, for example over a taken payment. The cart then stays on screen, and its live draft is stamped with the till's identity from the next write on. The finished sale's `cashierRef` follows the same rule.
+  - If that step cannot finish because storage hangs, the till sells and signs out, but keeps no live draft.
 - The tabs and the Parked sheet then show `parkedFor(parked, cashierRef)`. That function also keeps a sale with no `parkedBy` for everyone, so sales parked before M7 stay visible to all cashiers.
 
 **Unsent sales keep their original `cashierRef`.** This holds on a password till as follows:

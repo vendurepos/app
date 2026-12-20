@@ -2144,8 +2144,7 @@ test('a sale another cashier parked cannot be resumed from Orders: it waits for 
   await expect(mug).toBeVisible();
 });
 
-test('a sale parked on a hand-over waits for the cashier who parked it: the next cashier does not see it, and it is back when the till is handed back', async ({ page }) => {
-  test.setTimeout(3 * 60_000);
+async function createSecondCashier(page: Page) {
   const admin = await superadmin(page);
   const { activeChannel } = await admin('query { activeChannel { id } }');
   const suffix = Date.now();
@@ -2160,6 +2159,12 @@ test('a sale parked on a hand-over waits for the cashier who parked it: the next
   await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
     input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
   });
+  return { email, password };
+}
+
+test('a sale parked on a hand-over waits for the cashier who parked it: the next cashier does not see it, and it is back when the till is handed back', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const { email, password } = await createSecondCashier(page);
 
   await signIn(page);
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
@@ -2193,20 +2198,7 @@ test('a sale parked on a hand-over waits for the cashier who parked it: the next
 
 test('a sale open at sign-out waits for its own cashier: the next one to sign in starts with an empty cart', async ({ page }) => {
   test.setTimeout(3 * 60_000);
-  const admin = await superadmin(page);
-  const { activeChannel } = await admin('query { activeChannel { id } }');
-  const suffix = Date.now();
-  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
-    input: {
-      code: `e2e-second-cashier-${suffix}`, description: 'E2E second cashier',
-      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
-    },
-  });
-  const email = `second-cashier-${suffix}@e2e.example`;
-  const password = 'second-cashier-password';
-  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
-    input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
-  });
+  const { email, password } = await createSecondCashier(page);
 
   await signIn(page);
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
@@ -2230,22 +2222,70 @@ test('a sale open at sign-out waits for its own cashier: the next one to sign in
   await expect(page.locator(CART_LINES)).toHaveCount(0);
 });
 
+test('a cart left when the till stopped without signing out waits for its own cashier (#1187)', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const { email, password } = await createSecondCashier(page);
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  // The cart writes its live draft asynchronously. Without this wait the test could pass with the sale dropped or not yet saved.
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => localStorage.removeItem('vendurepos.session'));
+  await page.reload();
+
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(email);
+  await page.getByTestId('sign-in-password').fill(password);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  // The restore at mount is asynchronous.
+  await page.waitForTimeout(1500);
+  await expect(page.locator(CART_LINES)).toHaveCount(0);
+});
+
+test('the same cashier gets their cart back after the till stopped without signing out (#1187)', async ({ page }) => {
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  // The cart writes its live draft asynchronously. Without this wait the test could pass with the sale dropped or not yet saved.
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => localStorage.removeItem('vendurepos.session'));
+  await page.reload();
+
+  await signInAfterSignOut(page);
+  await expect(page.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+});
+
+test('a double tap on Sign out on the receipt signs out once (#1188)', async ({ page }) => {
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await sellOneMug(page);
+  let logouts = 0;
+  page.on('request', sent => {
+    if (sent.method() === 'POST' && sent.url().endsWith('/admin-api') &&
+        sent.postData()?.includes('mutation { logout { success } }')) logouts++;
+  });
+  await page.getByTestId('register-bar-cashier').click();
+  const signOut = page.getByTestId('sign-out');
+  await expect(signOut).toBeEnabled();
+  await signOut.evaluate((element: HTMLElement) => { element.click(); element.click(); });
+  await expect(page.getByTestId('sign-in-submit')).toBeVisible();
+  expect(logouts).toBe(1);
+});
+
 test("a manager hands another cashier's parked sale to the cashier signed in", async ({ page }) => {
   test.setTimeout(3 * 60_000);
-  const admin = await superadmin(page);
-  const { activeChannel } = await admin('query { activeChannel { id } }');
-  const suffix = Date.now();
-  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
-    input: {
-      code: `e2e-second-cashier-${suffix}`, description: 'E2E second cashier',
-      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
-    },
-  });
-  const email = `second-cashier-${suffix}@e2e.example`;
-  const password = 'second-cashier-password';
-  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
-    input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
-  });
+  const { email, password } = await createSecondCashier(page);
 
   await signIn(page);
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
@@ -2281,20 +2321,7 @@ test("a manager hands another cashier's parked sale to the cashier signed in", a
 
 test('a take-over the store already recorded for someone else changes nothing on this till', async ({ page }) => {
   test.setTimeout(3 * 60_000);
-  const admin = await superadmin(page);
-  const { activeChannel } = await admin('query { activeChannel { id } }');
-  const suffix = Date.now();
-  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
-    input: {
-      code: `e2e-second-cashier-${suffix}`, description: 'E2E second cashier',
-      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
-    },
-  });
-  const email = `second-cashier-${suffix}@e2e.example`;
-  const password = 'second-cashier-password';
-  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
-    input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
-  });
+  const { email, password } = await createSecondCashier(page);
 
   await signIn(page);
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
@@ -2327,20 +2354,7 @@ test('a take-over the store already recorded for someone else changes nothing on
 
 test('a 200 for another taker does not move the sale', async ({ page }) => {
   test.setTimeout(3 * 60_000);
-  const admin = await superadmin(page);
-  const { activeChannel } = await admin('query { activeChannel { id } }');
-  const suffix = Date.now();
-  const { createRole: role } = await admin('mutation ($input: CreateRoleInput!) { createRole(input: $input) { id } }', {
-    input: {
-      code: `e2e-second-cashier-${suffix}`, description: 'E2E second cashier',
-      permissions: ['TallyPosSell', 'ReadCatalog', 'ReadSettings', 'ReadCustomer'], channelIds: [activeChannel.id],
-    },
-  });
-  const email = `second-cashier-${suffix}@e2e.example`;
-  const password = 'second-cashier-password';
-  await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
-    input: { firstName: 'Second', lastName: 'Cashier', emailAddress: email, password, roleIds: [role.id] },
-  });
+  const { email, password } = await createSecondCashier(page);
 
   await signIn(page);
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
