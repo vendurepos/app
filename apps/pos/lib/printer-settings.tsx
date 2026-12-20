@@ -10,10 +10,10 @@ import {
 } from './printer-profiles';
 import { printedOn, printTestTo } from './receipt-printer';
 import { RECEIPT_TEMPLATES, templatePrinterLabel, templateTitle } from './receipt-templates';
-import { directSinkFor } from './usb-printer';
+import { chooseUsbPrinter, directSinkFor, isUsbAddress, usbAddress, usbSupported, usbVendor } from './usb-printer';
 import { useAppT } from './use-app-t';
 
-/** Settings › Printing: the printers set up on this device (TallyUI's PrinterProfile, kept in the device store), with a Test print for direct printers, and the printer each receipt template prints to. */
+/** Settings › Printing keeps printer profiles and receipt template routing on this device. The browser chooses USB printers, and direct printers offer a Test print. */
 export function PrinterSettings(): JSX.Element {
   const t = useAppT();
   const [printers, setPrinters] = useState(() => loadPrinterProfiles());
@@ -28,16 +28,22 @@ export function PrinterSettings(): JSX.Element {
   const [tests, setTests] = useState<Record<string, { busy: boolean; text?: string }>>({});
   const testing = useRef(new Set<string>());
   const [address, setAddress] = useState('');
+  const [usbKey, setUsbKey] = useState<string>();
+  const [chosenName, setChosenName] = useState<string>();
   const [port, setPort] = useState(String(DEFAULT_PRINTER_PORT));
   const [codePage, setCodePage] = useState<EscPosCodePageName>('cp437');
-  const showCodePage = connection === 'network' && (vendor === 'epson' || vendor === 'star');
+  const webUsb = connection === 'usb' && usbKey !== undefined;
+  const showVendor = connection === 'network' || webUsb;
+  const showCodePage = webUsb || (connection === 'network' && (vendor === 'epson' || vendor === 'star'));
   const [paper, setPaper] = useState<ReceiptPaper>('80mm');
   function openForm(profile?: PrinterProfile) {
     setEditing(profile ?? null);
     setName(profile?.name ?? '');
     setConnection((profile?.connectionType as SavedPrinterConnection) ?? 'network');
     setVendor(profile ? profile.vendor ?? 'generic' : 'epson');
-    setAddress(profile?.address ?? '');
+    setAddress(profile?.connectionType === 'network' || profile?.connectionType === 'bluetooth' ? profile.address ?? '' : '');
+    setUsbKey(profile?.connectionType === 'usb' && isUsbAddress(profile.address) ? profile.address : undefined);
+    setChosenName(undefined);
     setPort(String(profile?.port ?? DEFAULT_PRINTER_PORT));
     setCodePage(profile ? printerCodePage(profile) : 'cp437');
     setPaper(profile ? printerPaper(profile) : '80mm');
@@ -60,8 +66,10 @@ export function PrinterSettings(): JSX.Element {
       id,
       name: name.trim(),
       connectionType: connection,
-      vendor: connection === 'network' ? vendor : undefined,
-      address: address.trim() || undefined,
+      vendor: showVendor ? vendor : undefined,
+      address: connection === 'usb'
+        ? usbKey ?? (editing?.connectionType === 'usb' ? editing.address : undefined)
+        : address.trim() || undefined,
       port: connection === 'network'
         ? (Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535 ? portNumber : DEFAULT_PRINTER_PORT) : undefined,
       ...(showCodePage && { codePage }),
@@ -104,7 +112,7 @@ export function PrinterSettings(): JSX.Element {
             testID={`printer-connection-${item.value}`} accessibilityLabel={connectionLabel(item.value, t)}
             className={connection === item.value ? 'bg-secondary' : undefined}><Text>{connectionLabel(item.value, t)}</Text></ToggleGroupItem>)}
         </ToggleGroup>
-        {connection === 'network' && <>
+        {showVendor && <>
           <Text>{t('vendurepos.settings_printers.make')}</Text>
           <ToggleGroup testID="printer-vendor" type="single" accessibilityLabel={t('vendurepos.settings_printers.make')} value={vendor}
             onValueChange={(value) => { if (value !== '') setVendor(value as SavedPrinterVendor); }}>
@@ -113,9 +121,23 @@ export function PrinterSettings(): JSX.Element {
               className={vendor === item.value ? 'bg-secondary' : undefined}><Text>{vendorLabel(item.value, t)}</Text></ToggleGroupItem>)}
           </ToggleGroup>
         </>}
-        <Label nativeID="printer-address-label">{connection === 'network' ? t('vendurepos.settings_printers.address_network') : connection === 'bluetooth' ? t('vendurepos.settings_printers.address_bluetooth') : t('vendurepos.settings_printers.address_usb')}</Label>
-        <Input><InputField testID="printer-address" accessibilityLabelledBy="printer-address-label"
-          autoCapitalize="none" autoCorrect={false} value={address} onChangeText={setAddress} /></Input>
+        {connection !== 'usb' ? <>
+          <Label nativeID="printer-address-label">{connection === 'network' ? t('vendurepos.settings_printers.address_network') : t('vendurepos.settings_printers.address_bluetooth')}</Label>
+          <Input><InputField testID="printer-address" accessibilityLabelledBy="printer-address-label"
+            autoCapitalize="none" autoCorrect={false} value={address} onChangeText={setAddress} /></Input>
+        </> : usbSupported() ? <>
+          <Button testID="printer-usb-find" variant="outline" onPress={async () => {
+            const device = await chooseUsbPrinter();
+            if (!device) return;
+            setUsbKey(usbAddress(device));
+            setVendor(usbVendor(device));
+            setChosenName(device.productName ?? '');
+            if (name.trim() === '' && device.productName) setName(device.productName.slice(0, 40));
+          }}><Text>{t('vendurepos.settings_printers.usb_find')}</Text></Button>
+          <Text testID="printer-usb-status">{chosenName !== undefined
+            ? t('vendurepos.settings_printers.usb_chosen', { name: chosenName || t('vendurepos.settings_printers.usb_unnamed') })
+            : webUsb ? t('vendurepos.settings_printers.usb_saved') : t('vendurepos.settings_printers.usb_none')}</Text>
+        </> : <Text testID="printer-usb-unsupported">{t('vendurepos.settings_printers.usb_unsupported')}</Text>}
         {connection === 'network' && <>
           <Label nativeID="printer-port-label">{t('vendurepos.settings_printers.port')}</Label>
           <Input><InputField testID="printer-port" accessibilityLabelledBy="printer-port-label"
