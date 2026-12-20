@@ -144,7 +144,7 @@ it('builds wires only for fresh refunds and displays the total in ISO units', ()
   expect(sheet).toContain('storeRefundTransport(session, units)');
   expect(sheet).toContain('refundWire(sessionContext(session), envelope, units)');
   expect(sheet).toContain('send(() => resend, false)');
-  expect(sheet).toContain('refundTotalMinor(order, quantities, units.precision)');
+  expect(sheet).toContain('money(draftTotalMinor(order, draft, units.precision))');
   expect(sheet).toContain('refundOrderMatches(order)');
   expect(sheet).toContain('testID="refund-reload"');
   expect(sheet).not.toContain('orderTransport(');
