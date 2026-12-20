@@ -60,10 +60,10 @@ export async function parkForSignOut(sale: (SwitchSale & { switching: boolean })
 }
 
 /** ADR 0014 §5. The open sale stays with the outgoing cashier: useSale stamps parkedBy with its cashierRef. */
-export async function switchCashier(opts: { sale: SwitchSale | null; prefill: HandOverPrefill; signOut(): void }, store: KeyValueStore = defaultStore()): Promise<string | null> {
+export async function switchCashier(opts: { sale: SwitchSale | null; prefill: HandOverPrefill; signOut(): void | Promise<void> }, store: KeyValueStore = defaultStore()): Promise<string | null> {
   const refusal = await parkForSwitch(opts.sale);
   if (refusal !== null) return refusal;
   saveHandOverPrefill(opts.prefill, store);
-  opts.signOut();
+  await opts.signOut();
   return null;
 }
