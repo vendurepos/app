@@ -396,6 +396,8 @@ test('a 403 on a product pull asks to sign in again with the sign-in words, and 
   await signIn(page);
   await openAllProducts(page);
   await expect(page.getByText('Tally Fixture Mug', { exact: true }).first()).toBeVisible();
+  const before = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!);
+  expect(before.signedInAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   await page.route('**/admin-api', (route) => {
     const body = route.request().postData() ?? '';
     if (route.request().method() !== 'POST' || !(body.includes('products(') || body.includes('productVariants('))) return route.continue();
@@ -408,6 +410,9 @@ test('a 403 on a product pull asks to sign in again with the sign-in words, and 
   await page.getByTestId('sign-in-again-password').fill(PASSWORD);
   await page.getByTestId('sign-in-again-submit').click();
   await expect(page.getByTestId('sign-in-again')).toHaveCount(0);
+  const after = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!);
+  expect(after.token).not.toBe(before.token);
+  expect(after.signedInAt).toBe(before.signedInAt);
   await openAllProducts(page);
   await expect(page.getByText('Tally Fixture Mug', { exact: true }).first()).toBeVisible();
   violations.push(...await cspViolations(page));
