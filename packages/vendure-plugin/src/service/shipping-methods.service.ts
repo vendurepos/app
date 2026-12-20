@@ -6,6 +6,7 @@ import { TALLY_SHIPPING_METHOD_CODE } from '../config/strategies';
 
 export type ListedShippingMethod = { id: string; name: string };
 const MAX_METHOD_ID_LENGTH = 64; // valueRangeErrors in value-ranges.ts enforces this for shipping[].methodId.
+const MAX_METHOD_NAME_LENGTH = 255; // valueRangeErrors in value-ranges.ts enforces this for shipping[].name.
 
 @Injectable()
 export class ShippingMethodsService {
@@ -20,6 +21,8 @@ export class ShippingMethodsService {
     const shared = new Set(codes.filter((code, index) => codes.indexOf(code) !== index));
     return methods
       .filter(({ code }) => code.length > 0 && code.length <= MAX_METHOD_ID_LENGTH && code !== TALLY_SHIPPING_METHOD_CODE && !shared.has(code))
-      .map(method => ({ id: method.code, name: this.translator.translate(method, ctx).name }));
+      .filter(({ translations }) => translations.length > 0)
+      .map(method => ({ id: method.code, name: this.translator.translate(method, ctx).name }))
+      .filter(({ name }) => name.length > 0 && name.length <= MAX_METHOD_NAME_LENGTH);
   }
 }

@@ -227,7 +227,8 @@ A **Stripe Terminal** payment method (handler `tally-stripe-terminal`) is listed
 ### Shipping methods
 
 `GET /tally/v1/info` lists the channel's shipping methods as `shippingMethods` with `id` (the method's code) and
-`name`. It omits the plugin's own `tally-in-store` and any code shared by two or more methods. The till sends the
+`name`. It omits the plugin's own `tally-in-store` and any code shared by two or more methods. It also omits
+methods with no name or with a code or name too long for the order. The till sends the
 chosen id as `shipping[].methodId`, and the plugin records it in the order's `tallyShipping` custom field.
 The cashier's typed amount sets the price. The chosen method's calculator and checker do not run.
 

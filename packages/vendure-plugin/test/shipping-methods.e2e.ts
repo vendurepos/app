@@ -122,4 +122,30 @@ describe('shipping methods', () => {
     expect(order.shippingLines[0].shippingMethod.code).toBe('tally-in-store');
     expect(order.shippingLines[0].price).toBe(500);
   });
+
+  it('S8 omits a method without a usable name and keeps the others', async () => {
+    await createMethod('post', 'Post');
+    await createMethod('nameless', '');
+    await createMethod('long-name', 'a'.repeat(256));
+    await createMethod('at-limit', 'a'.repeat(255));
+    expect((await info()).shippingMethods).toEqual([
+      { id: 'post', name: 'Post' },
+      { id: 'at-limit', name: 'a'.repeat(255) },
+    ]);
+  });
+
+  it('S9 answers when a method has no translation rows', async () => {
+    await createMethod('post', 'Post');
+    const id = decode(await createMethod('untranslated', 'Untranslated'));
+    const relation = connection.rawConnection.getMetadata(ShippingMethod).findRelationWithPropertyPath('translations')!;
+    const translations = connection.rawConnection.getRepository(relation.inverseEntityMetadata.target);
+    await translations.delete({ base: { id } });
+    expect(await translations.countBy({ base: { id } })).toBe(0);
+
+    const response = await fetch(`${base}/tally/v1/info`, {
+      headers: { Authorization: `Bearer ${adminClient.getAuthToken()}` },
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()).shippingMethods).toEqual([{ id: 'post', name: 'Post' }]);
+  });
 });
