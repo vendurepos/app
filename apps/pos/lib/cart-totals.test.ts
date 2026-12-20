@@ -9,7 +9,7 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { cartTabLabel, cartTotals, chargeTaxClasses, taxRateName, taxRowKey } from './cart-totals';
+import { cartItemCount, cartTabLabel, cartTotals, chargeTaxClasses, taxRateName, taxRowKey } from './cart-totals';
 
 const keyT = ((key: string) => key) as AppT;
 
@@ -179,10 +179,12 @@ describe('the cart under the store tax settings', () => {
   it("labels the narrow layout's Cart tab with the item count, the sum of quantities, and the total", () => {
     const builder = createOrderBuilder({ currency: 'EUR', taxContext: saleTaxContext() });
     const format = ({ amount, currency }: { amount: number; currency: string }) => `${currency} ${amount}`;
+    expect(cartItemCount(builder.getSnapshot())).toBe(0);
     expect(cartTabLabel(builder.getSnapshot(), format, englishT)).toBe('Cart (0) · EUR 0');
     addEntryToCart(builder, entry('TALLY-MUG'), traits, 'EUR');
     builder.updateQuantity(addEntryToCart(builder, entry('ESP-250'), traits, 'EUR'), 3);
     // Four items: 800 + 3 x 899 = 3497, plus 341 tax (above) = 3838.
+    expect(cartItemCount(builder.getSnapshot())).toBe(4);
     expect(cartTabLabel(builder.getSnapshot(), format, englishT)).toBe('Cart (4) · EUR 3838');
     expect(cartTabLabel(builder.getSnapshot(), format, keyT)).toBe('vendurepos.cart_totals.tab');
   });
