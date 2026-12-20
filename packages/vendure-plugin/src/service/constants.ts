@@ -82,6 +82,9 @@ export const ORDER_REFUND_VERSIONS: readonly number[] = [1, 2, 3];
 // ADR 0005 ruling (b): one shipping charge per order. /tally/v1/info advertises it and the strict shape check enforces it.
 export const MAX_SHIPPING_LINES = 1;
 
+// A request bound; the till never sends that many codes.
+export const MAX_COUPON_CODES = 10;
+
 // TallyUI ADR-094: a sanity cap on a cash method's rounding increment (no national cash rounding is coarser than this
 // in minor units), since a write-off's size is bounded by the increment.
 export const MAX_CASH_ROUNDING_INCREMENT_MINOR = 100000;

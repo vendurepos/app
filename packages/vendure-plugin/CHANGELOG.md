@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Coupon pricing now returns 503 instead of 500 when a custom item needs the missing “POS no tax” category.
+- The server logs only the first three characters of a code that no enabled promotion of the channel has. It counts attempts per till session and logs a warning from the second attempt on.
+
 ## 0.14.0 (2026-12-18)
 
 **A manager's record of dropped till updates, `terminal/find` for a card leg whose answer was lost, and fixes for stores at REPEATABLE READ or SERIALIZABLE.**
