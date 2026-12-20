@@ -1,12 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
-import { loadScannerAffixes, loadScannerMinLength, loadScanSounds, stripScanAffixes } from './scanner-settings';
+import { loadScannerAffixes, loadScannerKeyGapMs, loadScannerMinLength, loadScanSounds, stripScanAffixes } from './scanner-settings';
 import { playScanSound } from './scan-sound';
 
 // The heuristic is WCPOS v2's (monorepo packages/core/src/screens/main/hooks/barcodes/use-barcode-detection.ts and the
 // @wcpos/scanner wedge detector it drives), with its scanner registration's stricter burst rule
 // (use-scanner-registration.ts:81-89): a gap at or above the threshold ends the burst, so every gap in a scan is fast.
-/** A key this soon after the one before is scanner-fast: WCPOS's default barcode_scanning_avg_time_input_threshold. */
+/** The default gap for scanner-fast keys: WCPOS's barcode_scanning_avg_time_input_threshold. */
 export const WEDGE_KEY_GAP_MS = 24;
 /** A shorter burst is left alone: WCPOS's default barcode_scanning_min_chars. */
 export const WEDGE_MIN_LENGTH = 8;
@@ -51,6 +51,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
     // The burst's keys stopped on keydown, whose keyup is stopped too: a role="button" presses on the keyup (#798).
     const stopped = new Set<string>();
     let lastKeyAt = -Infinity;
+    let gapMs = WEDGE_KEY_GAP_MS;
     // A run of keys into a money field: the field, and the keys kept out of it until the run proves not to be a scan.
     let field: HTMLInputElement | null = null;
     let held = '';
@@ -73,7 +74,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
     // are handled (#88). So it yields once, letting queued input in first, and flushes only if no key came meanwhile.
     // event.timeStamp and performance.now() share the document's time origin (DOM spec, in every current engine).
     function settleRun() {
-      settle = setTimeout(() => { if (performance.now() - lastKeyAt >= WEDGE_KEY_GAP_MS) flush(); }, 0);
+      settle = setTimeout(() => { if (performance.now() - lastKeyAt >= gapMs) flush(); }, 0);
     }
     function onKeyDown(event: KeyboardEvent) {
       if (!activeRef.current) {
@@ -88,7 +89,8 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         burst = '';
         return;
       }
-      const fast = event.timeStamp - lastKeyAt < WEDGE_KEY_GAP_MS && money === field;
+      if (!burst) gapMs = loadScannerKeyGapMs();
+      const fast = event.timeStamp - lastKeyAt < gapMs && money === field;
       if (event.key === 'Enter') {
         const code = stripScanAffixes(burst, loadScannerAffixes());
         burst = '';
@@ -108,6 +110,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
         if (!fast) {
           flush();
+          if (burst) gapMs = loadScannerKeyGapMs();
           // A new burst: a key stopped in an earlier one whose keyup never came no longer swallows a keyup.
           stopped.clear();
           field = money;
@@ -121,7 +124,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           event.preventDefault();
           held += event.key;
           clearTimeout(release);
-          release = setTimeout(settleRun, WEDGE_KEY_GAP_MS);
+          release = setTimeout(settleRun, gapMs);
         } else if (fast && !event.repeat) {
           // A held key's auto-repeat is not a scan key: stopping it would swallow the keyup that ends its press.
           // Outside a text field, a scanner-fast key would press the focused control (a row, a switch, a tab) (#798).
