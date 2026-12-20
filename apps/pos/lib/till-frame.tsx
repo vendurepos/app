@@ -38,9 +38,9 @@ export function tillNavItems(entries: TillNavEntry[]): ShellNavItem[] {
  * The cashier's menu, opened from the bar's avatar: a side sheet as Tally Woo's `cashier-sheet.tsx` (v2's user sheet),
  * its header carries the register and since; the body holds the shift's actions, the saved-cashier section or Hand over, and Sign out with its lock message.
  */
-export function CashierSheet({ open, onOpenChange, name, store, registerName, openedAt, children, locked, pending, handTo, onStopCashier, stopError, onHandOver, onSignOut }: {
+export function CashierSheet({ open, onOpenChange, name, store, registerName, openedAt, children, locked, pending, handTo, onStopCashier, stopError, onHandOver, onSignOut, signOutError }: {
   open: boolean; onOpenChange(open: boolean): void; name: string; store: string; registerName?: string; openedAt: string | null; children: ReactNode;
-  locked: string | null | undefined; pending: boolean; onStopCashier?(): void; stopError?: string; onHandOver?(): void; onSignOut(): void;
+  locked: string | null | undefined; pending: boolean; onStopCashier?(): void; stopError?: string; onHandOver?(): void; onSignOut(): void; signOutError?: string;
   /** Password till (ADR 0014 §2): the saved cashiers to hand the till to, then the option to use another account. Replaces the Hand over button. */
   handTo?: { rows: readonly HandToRow[]; offline: boolean; onHandTo(row: HandToRow): void; onForget(row: HandToRow): void; onAnotherAccount(): void; error?: string };
 }): JSX.Element {
@@ -87,6 +87,7 @@ export function CashierSheet({ open, onOpenChange, name, store, registerName, op
         ) : null}
         {/* A record() not yet settled would be lost with the sale, and a close with its Z; the outbox closes its store at unmount. */}
         {locked && !pending ? <Text testID="sign-out-locked" className="text-sm text-muted-foreground">{locked}</Text> : null}
+        {signOutError ? <Text testID="sign-out-error" accessibilityRole="alert" className="text-sm text-destructive">{signOutError}</Text> : null}
         <HStack className="self-end" space="sm">
           {!handTo && onHandOver ? <Button testID="hand-over" variant="outline" disabled={pending || !!locked} onPress={onHandOver}><Text>{t('vendurepos.till_frame.hand_over')}</Text></Button> : null}
           <Button testID="sign-out" variant="destructive" disabled={pending || !!locked} onPress={onSignOut}>

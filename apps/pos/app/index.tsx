@@ -51,7 +51,7 @@ import { CashierCheckSheet } from '../lib/cashier-check-sheet';
 import { cashierHolds, CashierPermissionsContext } from '../lib/cashier-permissions';
 import { clearDeviceCashier, deviceCashierPlace, loadDeviceCashier, saveDeviceCashier } from '../lib/device-cashier';
 import { forgetCashier, recordCheckedCashier, savedCashiers } from '../lib/saved-cashiers';
-import { handToRows, parkedByAnother, parkForSwitch, switchCashier, type HandToRow } from '../lib/switch-cashier';
+import { handToRows, parkedByAnother, parkForSignOut, parkForSwitch, switchCashier, type HandToRow } from '../lib/switch-cashier';
 import { parkedLists, type ParkedTriple } from '../lib/parked-takeover';
 import { OtherParkedSheet } from '../lib/other-parked-sheet';
 import { ParkedDiscardSheet } from '../lib/parked-discard-sheet';
@@ -359,6 +359,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const [savedVersion, setSavedVersion] = useState(0);
   const [handToError, setHandToRefusal] = useSaleRefusalLine();
   const [stopError, setStopRefusal] = useSaleRefusalLine();
+  const [signOutError, setSignOutRefusal] = useSaleRefusalLine();
   const checkRun = useRef(0);
   const switching = useRef(false);
   const savedHere = useMemo(() => cashierOpen ? savedCashiers({ url: session.url, channelToken: session.channelToken }) : [], [cashierOpen, session.url, session.channelToken, savedVersion]);
@@ -415,6 +416,19 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       // A hung storage worker is recovered by a reload (ADR-061).
       window.location.reload();
     }
+  }
+
+  // ADR 0014 §5: a live draft left behind at sign-out would open in the next cashier's cart.
+  async function parkAndSignOut() {
+    setSignOutRefusal(null);
+    if (switching.current) return;
+    switching.current = true;
+    try {
+      // Nothing to park: a sale on the receipt is stored, and no draft can exist before the orders database opens.
+      const refusal = receiptShown || !drafts ? null : await parkForSignOut(liveSale.current);
+      if (refusal !== null) { setHandOverOpen(false); setSignOutRefusal(refusal); setCashierOpen(true); return; }
+      void handleSignOut();
+    } finally { switching.current = false; }
   }
 
   // ADR 0014 §5: the open sale is parked under the outgoing cashier first; a refused park keeps them signed in and says why.
@@ -568,19 +582,19 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       navFooter={<Text testID="nav-version" className="text-xs text-muted-foreground">{`v${APP_VERSION}`}</Text>}>
     <VStack className="flex-1 bg-background">
       <Stack.Screen options={{ headerShown: false }} />
-      <CashierSheet open={cashierOpen} onOpenChange={(next) => { setCashierOpen(next); if (!next) { setHandToRefusal(null); setStopRefusal(null); } }} name={shownName} store={store} registerName={registerName} locked={signOutLocked}
+      <CashierSheet open={cashierOpen} onOpenChange={(next) => { setCashierOpen(next); if (!next) { setHandToRefusal(null); setStopRefusal(null); setSignOutRefusal(null); } }} name={shownName} store={store} registerName={registerName} locked={signOutLocked}
         onStopCashier={!passwordTill && chosenCashier !== null ? stopCashier : undefined} stopError={stopError || undefined}
         handTo={(passwordTill && sessionStatus === 'open') || deviceSwitching ? {
           rows: handToRows(savedHere, passwordTill ? session.email : identity, allParked),
           // The till's online signal (as the register bar's): the browser's, read at render. No switching offline (ADR 0014 §8).
           offline: typeof navigator !== 'undefined' && navigator.onLine === false,
-          onHandTo: (row) => { setHandToRefusal(null); setStopRefusal(null); setHandOverTarget(row); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
+          onHandTo: (row) => { setHandToRefusal(null); setStopRefusal(null); setSignOutRefusal(null); setHandOverTarget(row); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
           onForget: (row) => { forgetCashier({ url: session.url, channelToken: session.channelToken }, row.email); setSavedVersion((version) => version + 1); },
-          onAnotherAccount: () => { setHandToRefusal(null); setStopRefusal(null); setHandOverTarget(null); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
+          onAnotherAccount: () => { setHandToRefusal(null); setStopRefusal(null); setSignOutRefusal(null); setHandOverTarget(null); setCashierOpen(false); if (sessionStatus === 'open') setHandOverOpen(true); else setCheckOpen(true); },
           error: handToError || undefined,
         } : undefined}
-        onHandOver={sessionStatus === 'open' ? () => { setHandToRefusal(null); setStopRefusal(null); setCashierOpen(false); setHandOverOpen(true); } : undefined}
-        openedAt={register.session?.status === 'open' ? register.session.opened_at_gmt : null} pending={pending} onSignOut={handleSignOut}>
+        onHandOver={sessionStatus === 'open' ? () => { setHandToRefusal(null); setStopRefusal(null); setSignOutRefusal(null); setCashierOpen(false); setHandOverOpen(true); } : undefined}
+        openedAt={register.session?.status === 'open' ? register.session.opened_at_gmt : null} pending={pending} onSignOut={parkAndSignOut} signOutError={signOutError || undefined}>
         <CashierShift register={register} currency={currency} onClosing={() => setCashierOpen(false)}
           orders={outbox.orders} refunds={registerStore?.refunds ?? null} cashierRef={identity} timezone={TIMEZONE} />
         <RegisterSwitchRows session={session} store={store} held={holdsRegister(sessionStatus, closureShown)}
@@ -592,7 +606,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         <HandOverConfirm register={register} outbox={summarizeOutboxHealth(outbox.state, registerOutbox.state)} {...saleHolds}
           store={store} registerName={registerName} currency={currency} timezone={TIMEZONE} cashier={identity} disabled={pending || !!signOutLocked}
           targetName={passwordTill || deviceSwitching ? handOverTarget?.name : undefined}
-          onCancel={() => { setHandOverOpen(false); setHandOverTarget(null); }} onSignOut={passwordTill ? switchToNext : deviceSwitching ? () => { setHandOverOpen(false); setCheckOpen(true); } : handleSignOut} />
+          onCancel={() => { setHandOverOpen(false); setHandOverTarget(null); }} onSignOut={passwordTill ? switchToNext : deviceSwitching ? () => { setHandOverOpen(false); setCheckOpen(true); } : parkAndSignOut} />
       ) : null}
       <CashierCheckSheet open={checkOpen} username={handOverTarget?.email ?? ''} name={handOverTarget?.name ?? null}
         onCancel={() => { checkRun.current += 1; setCheckOpen(false); setHandOverTarget(null); }} check={checkAndSwitch} />
