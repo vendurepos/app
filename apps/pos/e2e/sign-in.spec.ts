@@ -1327,9 +1327,6 @@ test('the sync status shows a sale waiting and retrying, then a store without th
 // Below WIDE_MIN_WIDTH Products and Cart are tabs (vendurepos #70): an add confirms in place and never switches tab.
 test.describe('on a narrow screen', () => {
   test.use({ viewport: { width: 360, height: 780 } });
-  // The active tab's fill, bg-background (@tallyui/theme's --color-background, #f8f9fa). Asserted after each switch for
-  // TallyUI #350: Playwright waits out the trigger's 150 ms transition.
-  const ACTIVE_TAB_FILL = 'rgb(248, 249, 250)';
   // dev/vendure-store/README.md: TALLY-MUG is 2000000000015 in the "barcode" custom field.
   const MUG_BARCODE = '2000000000015';
 
@@ -1358,13 +1355,13 @@ test.describe('on a narrow screen', () => {
     const cart = page.getByTestId('cart');
     const lineHighlight = cart.getByTestId('cart-line-highlight-TALLY-MUG');
     await cartTab.click();
-    await expect(cartTab).toHaveCSS('background-color', ACTIVE_TAB_FILL);
+    await expect(cartTab).toHaveAttribute('aria-selected', 'true');
     await expect(cart).toBeVisible();
     // No field has the focus: the Products search is hidden with its tab.
     expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('INPUT');
     await wedgeScan(page, MUG_BARCODE);
     await expect(lineHighlight).toBeVisible();
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
     await expect(cart.getByTestId('cart-line-TALLY-MUG')).toContainText('€8.00');
     await expect(lineHighlight).toHaveCount(0);
     // Still the Cart tab.
@@ -1374,9 +1371,9 @@ test.describe('on a narrow screen', () => {
     await wedgeScan(page, '9999999999999');
     await expect(page.getByTestId('scan-not-found')).toHaveText('No products match "9999999999999".');
     await expect(cart).toBeVisible();
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
     await page.getByTestId('tab-products').click();
-    await expect(page.getByTestId('tab-products')).toHaveCSS('background-color', ACTIVE_TAB_FILL);
+    await expect(page.getByTestId('tab-products')).toHaveAttribute('aria-selected', 'true');
   });
 
   test('a scan on the Products tab adds once and lights up the Cart tab; 12 then Enter in a field adds nothing', async ({ page }) => {
@@ -1389,7 +1386,7 @@ test.describe('on a narrow screen', () => {
     await expect(search).toBeFocused();
     await typedScan(page, MUG_BARCODE);
     await expect(highlight).toBeVisible();
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
     await expect(search).toHaveValue('');
     await expect(highlight).toHaveCount(0);
     // The cart's quantity is a keypad behind a tap, with no text field, so the typist's 12 then Enter goes into the search (which a
@@ -1401,15 +1398,15 @@ test.describe('on a narrow screen', () => {
     // With 30 products, the narrow list renders only what's in view, so filter to the mug.
     await search.fill('Tally Fixture Mug');
     await mug.click();
-    await expect(cartTab).toHaveText('Cart (2) · €19.04');
+    await expect(cartTab).toHaveAccessibleName('Cart (2) · €19.04');
     await expect(highlight).toHaveCount(0);
     // Off the field, the listener takes the scan, and its Enter doesn't press the tile the click left focused.
     await wedgeScan(page, MUG_BARCODE);
     await expect(highlight).toBeVisible();
-    await expect(cartTab).toHaveText('Cart (3) · €28.56');
+    await expect(cartTab).toHaveAccessibleName('Cart (3) · €28.56');
     await expect(mug).toBeVisible();
     await cartTab.click();
-    await expect(cartTab).toHaveCSS('background-color', ACTIVE_TAB_FILL);
+    await expect(cartTab).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('cart').getByTestId('cart-total')).toHaveText('€28.56');
   });
 
@@ -1485,7 +1482,7 @@ test.describe('on a narrow screen', () => {
     await typedScan(page, MUG_BARCODE);
     await expect(sheet.getByTestId('movement-reason')).toHaveValue(MUG_BARCODE);
     await expect(sheet).toBeVisible();
-    await expect(cartTab).toHaveText('Cart (0) · €0.00');
+    await expect(cartTab).toHaveAccessibleName('Cart (0) · €0.00');
     // Off the fields, the scan closes the sheet and the panel, and adds.
     await sheet.getByText('Paid in').click();
     expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('INPUT');
@@ -1493,7 +1490,7 @@ test.describe('on a narrow screen', () => {
     await expect(cart.getByTestId('cart-line-highlight-TALLY-MUG')).toBeVisible();
     await expect(sheet).toHaveCount(0);
     await expect(panel).toHaveCount(0);
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
     // Closed for good: the panel opens again without it.
     await openRegisterPanel(page);
     await expect(panel).toBeVisible();
@@ -1506,7 +1503,7 @@ test.describe('on a narrow screen', () => {
     await cartTab.click();
     await openRegister(page);
     await wedgeScan(page, MUG_BARCODE);
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
     await openRegisterPanel(page);
     await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
     await expect(page.getByTestId('register-count')).toBeVisible();
@@ -1514,7 +1511,7 @@ test.describe('on a narrow screen', () => {
     await page.getByTestId('register-bar-name').click();
     await wedgeScan(page, MUG_BARCODE);
     await expect(page.getByTestId('scan-finish-closing')).toHaveText('Finish closing the register before scanning.');
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
     await expect(page.getByTestId('register-count')).toBeVisible();
   });
 
@@ -1526,7 +1523,7 @@ test.describe('on a narrow screen', () => {
     await cartTab.click();
     await openRegister(page);
     await wedgeScan(page, MUG_BARCODE);
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
     await openRegisterPanel(page);
     await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
     const counted = page.getByTestId('register-count').getByTestId('count-amount');
@@ -1549,7 +1546,7 @@ test.describe('on a narrow screen', () => {
     await wedgeScan(page, MUG_BARCODE);
     await expect(finishClosing).toHaveText('Finish closing the register before scanning.');
     await expect(counted).toHaveValue('120');
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
   });
 
   // PR #86 review: not even a scan's first key may reach a money field, whose onChangeText a later restore can't undo.
@@ -1590,7 +1587,7 @@ test.describe('on a narrow screen', () => {
     await tender.getByTestId('tender-balance').click();
     await wedgeScan(page, MUG_BARCODE);
     await expect(tender).toHaveCount(0);
-    await expect(cartTab).toHaveText('Cart (2) · €19.04');
+    await expect(cartTab).toHaveAccessibleName('Cart (2) · €19.04');
     await expect(page.getByTestId('scan-finish-sale')).toHaveCount(0);
   });
 
@@ -1620,7 +1617,7 @@ test.describe('on a narrow screen', () => {
     await notice.click({ trial: true, timeout: 5_000 });
     const [note, box] = [await page.getByTestId('closure-unsynced').boundingBox(), await notice.boundingBox()];
     expect(box!.y).toBeGreaterThan(note!.y + note!.height);
-    await expect(cartTab).toHaveText('Cart (0) · €0.00');
+    await expect(cartTab).toHaveAccessibleName('Cart (0) · €0.00');
     await wedgeScan(page, '9999999999999');
     await page.getByTestId('scan-not-found').click({ trial: true, timeout: 5_000 });
   });
@@ -1638,7 +1635,7 @@ test.describe('on a narrow screen', () => {
     const lineHighlight = cart.getByTestId('cart-line-highlight-TALLY-MUG');
     await cartTab.click();
     await wedgeScan(page, MUG_BARCODE);
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
     await expect(lineHighlight).toHaveCount(0);
     // The scan above added with no session open; Pay waits for the register.
     await openRegister(page);
@@ -1648,7 +1645,7 @@ test.describe('on a narrow screen', () => {
     await wedgeScan(page, MUG_BARCODE);
     await expect(lineHighlight).toBeVisible();
     await expect(tender).toHaveCount(0);
-    await expect(cartTab).toHaveText('Cart (2) · €19.04');
+    await expect(cartTab).toHaveAccessibleName('Cart (2) · €19.04');
     await expect(cart.getByTestId('cart-line-TALLY-MUG')).toContainText('€16.00');
     // A cash amount entered: the tender, its amount and the cart stay as they are.
     await checkout(page);
@@ -1661,7 +1658,7 @@ test.describe('on a narrow screen', () => {
     await expect(tender).toBeVisible();
     await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€20.00');
     await expect(tender.getByTestId('tender-balance')).toHaveText('€19.04');
-    await expect(cartTab).toHaveText('Cart (2) · €19.04');
+    await expect(cartTab).toHaveAccessibleName('Cart (2) · €19.04');
     await takePayment(page);
     await tender.getByTestId('tender-complete').click();
     await expect(receipt).toBeVisible();
@@ -1675,7 +1672,7 @@ test.describe('on a narrow screen', () => {
     await wedgeScan(page, MUG_BARCODE);
     await expect(lineHighlight).toBeVisible();
     await expect(receipt).toHaveCount(0);
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
     await expect(cart.locator(CART_LINES)).toHaveCount(1);
     await expect(page.getByTestId('scan-not-found')).toHaveCount(0);
     await expect(page.getByTestId('sync-status')).toContainText('1 sale waiting to sync');
@@ -1700,20 +1697,20 @@ test.describe('on a narrow screen', () => {
     await openRegister(page);
     await page.getByTestId('tab-products').click();
     await expect(page.getByTestId('tab-products')).toHaveText('Products');
-    await expect(cartTab).toHaveText('Cart (0) · €0.00');
+    await expect(cartTab).toHaveAccessibleName('Cart (0) · €0.00');
     await expect(cart).toBeHidden();
     // The mug is €8.00 plus Standard 19 %: €9.52.
     await mug.click();
     await expect(highlight).toBeVisible();
-    await expect(cartTab).toHaveText('Cart (1) · €9.52');
+    await expect(cartTab).toHaveAccessibleName('Cart (1) · €9.52');
     await expect(highlight).toHaveCount(0);
     await expect(mug).toBeVisible();
     await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeHidden();
     await mug.click();
-    await expect(cartTab).toHaveText('Cart (2) · €19.04');
+    await expect(cartTab).toHaveAccessibleName('Cart (2) · €19.04');
     await expect(mug).toBeVisible();
     await cartTab.click();
-    await expect(cartTab).toHaveCSS('background-color', ACTIVE_TAB_FILL);
+    await expect(cartTab).toHaveAttribute('aria-selected', 'true');
     await expect(mug).toBeHidden();
     await expect(cart.locator(CART_LINES)).toHaveCount(1);
     await expect(cart.getByTestId('cart-line-TALLY-MUG')).toContainText('€16.00');
