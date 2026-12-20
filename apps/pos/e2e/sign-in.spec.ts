@@ -1658,7 +1658,7 @@ test.describe('on a narrow screen', () => {
     await expect(tender).toBeVisible();
     await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€20.00');
     await expect(tender.getByTestId('tender-balance')).toHaveText('€19.04');
-    await expect(cartTab).toHaveAccessibleName('Cart (2) · €19.04');
+    await expect(page.getByTestId('phone-tab-bar')).toHaveCount(0);
     await takePayment(page);
     await tender.getByTestId('tender-complete').click();
     await expect(receipt).toBeVisible();
