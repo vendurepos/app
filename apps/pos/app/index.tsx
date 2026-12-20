@@ -58,6 +58,7 @@ import { ParkedDiscardSheet } from '../lib/parked-discard-sheet';
 import { usesStoreApproval } from '../lib/manager-approval';
 import { useCashierCheckAdvertised } from '../lib/use-cashier-check';
 import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef } from '../lib/live-sale';
+import { useOwnedDrafts } from '../lib/use-owned-drafts';
 import { subscribeLogEntries, unreadErrorCount } from '../lib/log-buffer';
 import { logout } from '../lib/logout';
 import { FolderIcon, SlidersIcon, StoreIcon } from '../lib/nav-icons';
@@ -326,6 +327,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const blind = useRegisterBlind(session, cashierPermissions);
   // The sale on screen, published by Sale (lib/live-sale.ts): its taken legs and parked sales' count on the session's Z.
   const liveSale = useRef<LiveSale | null>(null);
+  const ownDrafts = useOwnedDrafts(drafts, outbox.orders, identity, liveSale);
   // The one register session hook for this store: the sale, the panel and the count share it.
   // currency (TallyUI #2475): a parked sale in another currency stays off this session's tender sums.
   const registerHook = useRegisterSession({
@@ -419,16 +421,16 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     }
   }
 
-  // ADR 0014 §5: a live draft left behind at sign-out would open in the next cashier's cart.
+  // ADR 0014 §5: park the open sale for the outgoing cashier.
   async function parkAndSignOut() {
     setSignOutRefusal(null);
     if (switching.current) return;
     switching.current = true;
     try {
-      // Nothing to park: a sale on the receipt is stored, and no draft can exist before the orders database opens.
-      const refusal = receiptShown || !drafts ? null : await parkForSignOut(liveSale.current);
+      // A receipt is already stored. A sale without a drafts collection cannot be parked, and Sign out must never wait for one.
+      const refusal = receiptShown || !ownDrafts ? null : await parkForSignOut(liveSale.current);
       if (refusal !== null) { setHandOverOpen(false); setSignOutRefusal(refusal); setCashierOpen(true); return; }
-      void handleSignOut();
+      await handleSignOut();
     } finally { switching.current = false; }
   }
 
@@ -440,7 +442,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       const refusal = await switchCashier({
         sale: liveSale.current,
         prefill: { url: session.url, channelToken: session.channelToken, barcodeField: session.barcodeField, email: handOverTarget?.email },
-        signOut: () => { void handleSignOut(); },
+        signOut: () => handleSignOut(),
       });
       if (refusal) { setHandOverOpen(false); setHandToRefusal(refusal); setCashierOpen(true); }
     } finally {
@@ -721,7 +723,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                   collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
-                  outbox={outbox} drafts={drafts} onSaving={setSaving} onHeldPayment={setHeldPayment} register={register} boundRegisterId={boundRegisterId}
+                  outbox={outbox} drafts={ownDrafts} onSaving={setSaving} onHeldPayment={setHeldPayment} register={register} boundRegisterId={boundRegisterId}
                   countRegisterName={registerTitle(listedRegisters, boundRegisterId)}
                   liveSale={liveSale} onHolds={setSaleHolds}
                   onRebindRegister={() => setBoundRegisterId(rebindRegister(defaultStore()))}

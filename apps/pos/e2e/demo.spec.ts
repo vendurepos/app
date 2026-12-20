@@ -4456,7 +4456,10 @@ test('Sign out on the receipt signs out, and leaves no sale behind', async ({ pa
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  // The restore at mount is asynchronous.
+  await page.waitForTimeout(1500);
   await expect(page.locator(CART_LINES)).toHaveCount(0);
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
 });
 
 test('A cashier saved on this device is offered to hand the till to, and the sign-in form is prefilled for them', async ({ page }) => {

@@ -5,6 +5,7 @@ import {
 } from '@tallyui/pos';
 import { addRxPlugin, createRxDatabase, removeRxDatabase, type RxCollection } from 'rxdb';
 import { appStorage } from './app-storage';
+import { stampLiveDrafts } from './live-draft-owner';
 import { storeKeyHash, type Session } from './session';
 import type { SaleSettingsState } from './use-sale-settings';
 
@@ -101,6 +102,7 @@ export async function openOrderStore(name: string, platform: string): Promise<{ 
         // Parked carts, local only, never replicated.
         order_drafts: { schema: orderDraftSchema },
       });
+      stampLiveDrafts(database.collections.order_drafts);
       // Till refunds (order.refund), local only, never replicated; the register counts the applied ones.
       await addPosRefundCollection(database);
       const register_sessions = await addRegisterSessionCollection(database);
