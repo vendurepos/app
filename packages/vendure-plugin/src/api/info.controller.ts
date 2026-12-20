@@ -8,6 +8,7 @@ import { DisplaySignallingService } from '../service/display-signalling.service'
 import type { IceServer } from '../service/display-signalling.service';
 import { ADVERTISED_ORDER_CREATE_VERSIONS, COMMANDS_BODY_MAX_BYTES, MAX_DROPPED_COMMANDS, MAX_DROPPED_COMMANDS_BYTES, MAX_SHIPPING_LINES, ORDER_REFUND_VERSIONS, REGISTER_VERSIONS, TAX_EXEMPT_SUPPORT } from '../service/constants';
 import { PaymentMethodsService } from '../service/payment-methods.service';
+import { ShippingMethodsService, type ListedShippingMethod } from '../service/shipping-methods.service';
 import { MoneyUnitsService } from '../service/money-units.service';
 import type { StripeTenderMethod, TenderMethod } from '../service/payment-methods.service';
 import { TALLY_PLUGIN_OPTIONS } from '../service/register.service';
@@ -25,7 +26,11 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   /** 5.2a: whether the tax zone can follow the order's address, and the channel's default tax zone's country codes.
    * `strategy` names the configured strategy, and `shippingOutside` (stock address strategy only) lists the zone member codes (countries, and any province codes) that, as a shipping country code, move a sale out of the till's zone; a shipping country not listed stays in it. */
   taxZone: { byAddress: boolean; countries: string[]; strategy: TaxZoneStrategyKind; shippingOutside?: string[] };
-  maxShippingLines: number; lineTax: { none: boolean; classes: boolean }; device?: { name: string };
+  maxShippingLines: number;
+  /** The channel's shipping methods by id, excluding the plugin's own, or `[]` when the channel has none.
+   * `id` is the method's code. The till sends it back as `shipping[].methodId`, which is recorded on the order and does not price it. */
+  shippingMethods: ListedShippingMethod[];
+  lineTax: { none: boolean; classes: boolean }; device?: { name: string };
   /** TallyUI ADR-085 d7, d8: the signalling routes exist; `iceServers` only when the plugin's init option sets it. */
   customerDisplay: { v: 1; snapshot: 1; iceServers?: IceServer[] };
   /** The Tally methods by id, then the usable Stripe Terminal methods by id with their server capture block; [] keeps the till's default tiles. */
@@ -65,6 +70,7 @@ export class TallyInfoController {
     @Inject(TALLY_RECEIPT_EMAIL) private readonly receiptEmail: ReceiptEmailCaps, // 12.1a: init({ receiptEmail })
     @Inject(TALLY_PLUGIN_OPTIONS) private readonly options: RegisterApprovalOptions,
     private readonly paymentMethods: PaymentMethodsService, private readonly zones: ZoneService,
+    private readonly shippingMethods: ShippingMethodsService,
     private readonly storeEpoch: StoreEpochService,
     private readonly moneyUnits: MoneyUnitsService,
   ) {
@@ -91,6 +97,7 @@ export class TallyInfoController {
       taxZone: { byAddress: this.taxByAddress, countries: this.zoneCountries(ctx, zones), strategy: this.strategyKind,
         ...(this.strategyKind === 'address' ? { shippingOutside: await shippingOutside(ctx, this.strategy, zones, ctx.channel) } : {}) },
       maxShippingLines: MAX_SHIPPING_LINES, // ADR 0005 ruling (b): one shipping charge per order.
+      shippingMethods: await this.shippingMethods.listed(ctx),
       lineTax: { none: true, classes: true }, // v5 contract §1b: Vendure honours taxStatus none and taxClass.
       customerDisplay: this.displays.advertisement(),
       paymentMethods: [...await this.paymentMethods.listed(ctx), ...await this.paymentMethods.listedStripeTerminal(ctx)],

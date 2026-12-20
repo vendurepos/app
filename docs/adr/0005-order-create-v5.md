@@ -87,6 +87,7 @@ How the plugin builds an order today (`order-create.service.ts` `recipe()`), and
 **(b) Shipping: the real ShippingLine, priced from an order custom field.**
 - A second `shipping[]` entry is refused with `invalid_payload` and code `shipping_single`, naming `payload.shipping[1]`.
 - `GET /tally/v1/info` advertises `maxShippingLines: 1`, so TallyUI can gate the UI before pushing.
+- 2026-12-20 — `/info` also lists the channel's shipping methods. `methodId` stays a record only and `tally-in-store` still prices the charge.
 
 **(c) `taxClass`: matched by TaxCategory name, then by id.**
 - Absent means the channel's default category.

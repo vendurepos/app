@@ -224,6 +224,13 @@ A **Stripe Terminal** payment method (handler `tally-stripe-terminal`) is listed
 
 `POST /tally/v1/terminal/find` takes `{ clientPaymentId }`. For a recorded PaymentIntent it returns the same live state and amount from Stripe as `terminal/status` (pending, authorized, cancelled or declined). `authorized` means Stripe holds the PaymentIntent in `requires_capture` at that moment, with `amountMinor` from its `amount_capturable`, or has already captured it (`succeeded`), with `amountMinor` from its `amount_received`, which Stripe does not lower for a refund or a dispute. `order.create` verifies the PaymentIntent again under its lock before it records the payment, and refuses one whose capturable or received amount is not the payment's. When two collects for one leg race, the one that cannot record its PaymentIntent cancels it if it created it, and answers as `find` does for the PaymentIntent the leg recorded. If Stripe cannot find the recorded PaymentIntent or its leg metadata does not match, the answer is `409 store_configuration`, not proof of absence. If no PaymentIntent was recorded, `find` closes the leg and returns `404 unknown_payment`; a later collect cannot send that leg to a reader. A till must not call `find` unless `/info` advertises `terminalFind: { v: 1 }`.
 
+### Shipping methods
+
+`GET /tally/v1/info` lists the channel's shipping methods as `shippingMethods` with `id` (the method's code) and
+`name`. It omits the plugin's own `tally-in-store` and any code shared by two or more methods. The till sends the
+chosen id as `shipping[].methodId`, and the plugin records it in the order's `tallyShipping` custom field.
+The cashier's typed amount sets the price. The chosen method's calculator and checker do not run.
+
 ### Cash rounding
 
 For a store whose smallest coin is larger than its smallest price unit, give a `cash` tender method a

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `GET /tally/v1/info` adds `shippingMethods` for the till's channel. Tills that ignore the new field are unaffected. No migration is needed.
+
 ## 0.14.0 (2026-12-18)
 
 **A manager's record of dropped till updates, `terminal/find` for a card leg whose answer was lost, and fixes for stores at REPEATABLE READ or SERIALIZABLE.**

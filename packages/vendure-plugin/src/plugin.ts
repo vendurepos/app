@@ -45,6 +45,7 @@ import { loggerCtx } from './service/errors';
 import { MovedOrderAddresses } from './service/moved-order-addresses';
 import { OrderCreateService } from './service/order-create.service';
 import { PaymentMethodsService } from './service/payment-methods.service';
+import { ShippingMethodsService } from './service/shipping-methods.service';
 import { PendingRefundReconciler } from './service/pending-refund-reconciler';
 import { ProductEditService } from './service/product-edit.service';
 import { ReceiptEmailLimits } from './service/receipt-email-limits.service';
@@ -143,7 +144,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
     TallyStockEditController, TallyProductEditController, TallyCouponsController, TallyTerminalController, CashierCheckController],
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, MoneyUnitsService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
     PendingRefundReconciler, StoreEpochService, CashierCheckService,
-    CouponPricingService, TallyTerminalService, ProductEditService,
+    CouponPricingService, TallyTerminalService, ProductEditService, ShippingMethodsService,
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },
     { provide: TALLY_RECEIPT_EMAIL, useFactory: () => receiptEmailCaps(TallyPosPlugin.options.receiptEmail) }],
