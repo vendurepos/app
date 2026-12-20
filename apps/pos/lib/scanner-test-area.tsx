@@ -6,8 +6,8 @@ import { useWedgeScanner } from './use-wedge-scanner';
 import { useAppT } from './use-app-t';
 
 /**
- * One keydown as the test area logs it: the key, then the gap since the key before. The gap is what the scanner's 24 ms
- * rule (WEDGE_KEY_GAP_MS) measures: a scan's keys all come in under it. The first key has no gap, so only its label shows.
+ * One keydown as the test area logs it: the key, then the gap since the key before. Each gap in a scan must be below
+ * the till's setting (24 ms by default). The first key has no gap, so only its label shows.
  */
 export function describeKey(key: string, gapMs: number, t: AppT): string {
   // DOM key values with a name of their own; any other key shows as itself in quotes.

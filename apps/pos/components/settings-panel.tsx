@@ -15,7 +15,8 @@ import { displayPageUrl } from '../lib/display-url';
 import { loadDefaultCustomer, saveDefaultCustomer } from '../lib/default-customer';
 import { LanguageSettings } from '../lib/language-settings';
 import { loadOpenOrdersPosition, saveOpenOrdersPosition } from '../lib/open-orders-position-setting';
-import { loadScannerMinLength, saveScannerMinLength, SCANNER_MIN_LENGTH_RANGE } from '../lib/scanner-settings';
+import { loadScannerKeyGapMs, loadScannerMinLength, saveScannerKeyGapMs, saveScannerMinLength, SCANNER_KEY_GAP_RANGE, SCANNER_MIN_LENGTH_RANGE } from '../lib/scanner-settings';
+import { WEDGE_KEY_GAP_MS } from '../lib/use-wedge-scanner';
 import { ScannerExtraSettings } from '../lib/scanner-extra-settings';
 import { loadPriceEditAllowed, savePriceEditAllowed } from '../lib/price-edit-setting';
 import { PrinterSettings } from '../lib/printer-settings';
@@ -100,8 +101,9 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
   const t = useAppT();
   const scroll = useRef<ScrollView>(null);
   const pendingCard = useRef<SettingsCardId | null>(initialCard ?? null);
+  const [gapText, setGapText] = useState(() => String(loadScannerKeyGapMs()));
   const [text, setText] = useState(() => String(loadScannerMinLength()));
-  const [saved, setSaved] = useState<boolean | null>(null);
+  const [saved, setSaved] = useState<true | 'gap' | 'length' | null>(null);
   const [varianceText, setVarianceText] = useState(() => formatVarianceLimit(loadVarianceLimitMinor()));
   const [varianceSaved, setVarianceSaved] = useState<boolean | null>(null);
   const [closeByText, setCloseByText] = useState(() => loadCloseBy(boundRegisterId(defaultStore())) ?? '');
@@ -156,6 +158,10 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
         </CardHeader>
         <CardContent>
           <VStack space="lg">
+            <Label nativeID="scanner-key-gap-label">{t('vendurepos.settings_barcode.key_gap')}</Label>
+            <Input><InputField testID="scanner-key-gap" keyboardType="number-pad" value={gapText} onChangeText={setGapText}
+              accessibilityLabel={t('vendurepos.settings_barcode.key_gap')} accessibilityLabelledBy="scanner-key-gap-label" /></Input>
+            <Text>{t('vendurepos.settings_barcode.key_gap_help', { ...SCANNER_KEY_GAP_RANGE, usual: WEDGE_KEY_GAP_MS })}</Text>
             <Label nativeID="scanner-min-length-label">{t('vendurepos.settings_barcode.min_length')}</Label>
             <Input>
               <InputField
@@ -168,11 +174,20 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
               />
             </Input>
             <Text>{t('vendurepos.settings_barcode.min_length_help', { min: SCANNER_MIN_LENGTH_RANGE.min, max: SCANNER_MIN_LENGTH_RANGE.max })}</Text>
-            <Button testID="settings-save" onPress={() => setSaved(/^\d+$/.test(text) && saveScannerMinLength(Number(text)))}>
+            <Button testID="settings-save" onPress={() => {
+              const gap = Number(gapText);
+              const length = Number(text);
+              if (!/^\d+$/.test(gapText) || gap < SCANNER_KEY_GAP_RANGE.min || gap > SCANNER_KEY_GAP_RANGE.max) return setSaved('gap');
+              if (!/^\d+$/.test(text) || length < SCANNER_MIN_LENGTH_RANGE.min || length > SCANNER_MIN_LENGTH_RANGE.max) return setSaved('length');
+              saveScannerKeyGapMs(gap);
+              saveScannerMinLength(length);
+              setSaved(true);
+            }}>
               <Text>{t('vendurepos.settings_common.save')}</Text>
             </Button>
             {saved === true && <Text testID="settings-saved">{t('vendurepos.settings_common.saved')}</Text>}
-            {saved === false && <Text testID="settings-error">{t('vendurepos.settings_barcode.min_length_error', { min: SCANNER_MIN_LENGTH_RANGE.min, max: SCANNER_MIN_LENGTH_RANGE.max })}</Text>}
+            {saved === 'gap' && <Text testID="settings-error">{t('vendurepos.settings_barcode.key_gap_error', SCANNER_KEY_GAP_RANGE)}</Text>}
+            {saved === 'length' && <Text testID="settings-error">{t('vendurepos.settings_barcode.min_length_error', SCANNER_MIN_LENGTH_RANGE)}</Text>}
             <ScannerExtraSettings />
           </VStack>
         </CardContent>
