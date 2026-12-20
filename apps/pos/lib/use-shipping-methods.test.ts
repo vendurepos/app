@@ -67,9 +67,14 @@ describe('useShippingMethods', () => {
     expect(await render()).toEqual(methods);
   });
 
-  it('M2 returns undefined for an older plugin without shippingMethods', async () => {
+  it('M2 clears stored methods when shippingMethods is missing, including on a later offline mount', async () => {
+    expect(await render()).toEqual(methods);
     fetchMock.mockImplementation(() => answer({ paymentMethods: DEMO_INFO.paymentMethods }));
     expect(await render()).toBeUndefined();
+    unmount();
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    expect(await render()).toBeUndefined();
+    expect(results[0]).toBeUndefined();
   });
 
   it('M3 drops invalid entries and keeps the first name for a repeated id', async () => {
@@ -119,5 +124,18 @@ describe('useShippingMethods', () => {
     await render(TenderProbe);
     expect(defaultStore().getItem(tenderKey)).toBe('[]');
     expect(defaultStore().getItem(shippingKey)).toBe(shipping);
+  });
+
+  it('M8 keeps the stored tender list when a body has no paymentMethods', async () => {
+    await render(TenderProbe);
+    fetchMock.mockImplementation(() => answer({ shippingMethods: DEMO_INFO.shippingMethods }));
+    await render(TenderProbe);
+    expect(defaultStore().getItem(tenderKey)).toBe(JSON.stringify(DEMO_INFO.paymentMethods));
+  });
+
+  it('M9 keeps the list when shippingMethods is not an array', async () => {
+    expect(await render()).toEqual(methods);
+    fetchMock.mockImplementation(() => answer({ shippingMethods: 'none' }));
+    expect(await render()).toEqual(methods);
   });
 });

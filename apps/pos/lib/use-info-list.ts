@@ -7,8 +7,8 @@ function stored(key: string): string | null {
 }
 
 /** Reads /tally/v1/info on mount and whenever `capabilities` (the sale settings' read) changes.
- * A refused or failed read or a missing array keeps the last good list. An empty list replaces it. */
-export function useInfoList(session: Session, storagePrefix: string, field: string, capabilities?: ServerCapabilities): string | null {
+ * Only an array replaces the last good list unless clearWhenMissing treats a missing or null field as an empty array. */
+export function useInfoList(session: Session, storagePrefix: string, field: string, capabilities?: ServerCapabilities, clearWhenMissing = false): string | null {
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const storageKey = `${storagePrefix}:${sessionKey(session)}`;
@@ -20,7 +20,9 @@ export function useInfoList(session: Session, storagePrefix: string, field: stri
         const current = sessionRef.current;
         const response = await fetch(`${current.url}/tally/v1/info`, { headers: sessionContext(current).headers, signal: unmount.signal });
         if (!response.ok) return;
-        const listed = ((await response.json()) as Record<string, unknown> | null)?.[field];
+        const body = await response.json() as Record<string, unknown> | null;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return;
+        const listed = body[field] ?? (clearWhenMissing ? [] : undefined);
         if (!Array.isArray(listed) || unmount.signal.aborted) return;
         const next = JSON.stringify(listed);
         setEntry((last) => last.key === storageKey && last.json === next ? last : { key: storageKey, json: next });
@@ -30,6 +32,6 @@ export function useInfoList(session: Session, storagePrefix: string, field: stri
       }
     })();
     return () => unmount.abort();
-  }, [storageKey, field, capabilities]);
+  }, [storageKey, field, capabilities, clearWhenMissing]);
   return entry.key === storageKey ? entry.json : stored(storageKey);
 }

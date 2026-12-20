@@ -6809,6 +6809,44 @@ test("Add charge offers the store's shipping methods, and the chosen one goes on
   }
 });
 
+test('An Add charge form filled for one sale closes when the cashier switches to another', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const cart = page.getByTestId('cart');
+  const form = cart.getByRole('group', { name: 'Add charge' });
+  const method = form.getByTestId('charge-form-method');
+  const name = form.getByLabel(CHARGE_NAME_LABEL.Shipping, { exact: true });
+  const amount = form.getByLabel('Amount', { exact: true });
+  await cart.getByTestId('add-charge').click();
+  await form.getByRole('button', { name: 'Shipping', exact: true }).click();
+  await method.click();
+  await page.getByTestId('charge-form-method-express-shipping').click();
+  await name.fill('Courier');
+  await amount.fill('5.00');
+  await expect(method).toContainText('Express shipping');
+
+  await page.getByTestId('new-sale-tab').click();
+  await page.getByTestId('product-tile-Filter Coffee').click();
+  await expect(page.getByTestId('cart-line-FIL-500')).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await expect(cart.getByTestId('add-charge')).toBeVisible();
+
+  await cart.getByTestId('add-charge').click();
+  await form.getByRole('button', { name: 'Shipping', exact: true }).click();
+  await expect(name).toHaveValue('');
+  await expect(amount).toHaveValue('');
+  await expect(method).toBeVisible();
+  await expect(method).not.toContainText('Express shipping');
+
+  await page.getByRole('tab', { name: /Tally Fixture Mug/ }).click();
+  await expect(page.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await expect(cart.getByTestId('cart-shipping-0')).toHaveCount(0);
+});
+
 test('A demo cashier adds a 10% fee, and a tax-exclusive store offers no Amount Includes Tax switch', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();

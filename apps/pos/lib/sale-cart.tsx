@@ -126,6 +126,8 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   // As TallyUI's own Cart: the open discount form, a line's or the order's (lineId null); useSale applies it or says
   // why not. The order discounts are one display figure, so only a single one's chip carries an amount.
   const [form, setForm] = useState<{ lineId: string | null; kind?: 'price' | 'charge' } | null>(null);
+  // Never apply a form filled for one sale to another.
+  useEffect(() => setForm(null), [order.id]);
   const discountForm = (lineId: string | null, title: string) => form?.lineId === lineId && form.kind === undefined
     ? <DiscountForm key={lineId ?? 'order'} title={title} currency={order.currency} onClose={() => setForm(null)}
       onApply={(discount) => sale.applyDiscount(lineId, discount)} /> : null;

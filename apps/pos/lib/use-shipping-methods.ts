@@ -5,7 +5,7 @@ import { useInfoList } from './use-info-list';
 
 export const SHIPPING_METHODS_KEY = 'vendurepos.shipping_methods';
 export function useShippingMethods(session: Session, capabilities?: ServerCapabilities): ReadonlyArray<{ id: string; label: string }> | undefined {
-  const json = useInfoList(session, SHIPPING_METHODS_KEY, 'shippingMethods', capabilities);
+  const json = useInfoList(session, SHIPPING_METHODS_KEY, 'shippingMethods', capabilities, true);
   return useMemo(() => {
     let list: unknown;
     try { list = JSON.parse(json ?? 'null'); } catch { return undefined; }
