@@ -2474,6 +2474,13 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   // G4: the preview's srcDoc renders in standards mode; the print frame must size its cells the same.
   const previewCellFontSize = await preview.locator('td').first().evaluate((cell) => getComputedStyle(cell).fontSize);
   const previewHtml = await preview.locator('body').innerHTML();
+  const zoom = page.getByTestId('receipt-preview-zoom-value');
+  await expect(zoom).toHaveText(/^\d+%$/);
+  await expect(zoom).not.toHaveText('100%');
+  expect(await preview.owner().evaluate((frame: HTMLIFrameElement) => frame.offsetWidth)).toBe(794);
+  const fitZoom = Number.parseInt(await zoom.innerText(), 10);
+  await page.getByTestId('receipt-preview-zoom-in').click();
+  await expect.poll(async () => Number.parseInt(await zoom.innerText(), 10)).toBeGreaterThan(fitZoom);
   // The demo-pairs size; the PNG is made docs/v2-parity/demo-pairs/11e-receipt-standard-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
   await page.mouse.move(480, 0);
@@ -2491,6 +2498,28 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   expect(/<tr><td>Order<\/td><td[^>]*>([^<]*)<\/td><\/tr>/.exec(printed)?.[1]).toMatch(/^DEMO-\d+$/);
   expect(await page.evaluate(() => window.printedModes)).toEqual(['CSS1Compat']);
   expect(await page.evaluate(() => window.printedCellFontSizes)).toEqual([previewCellFontSize]);
+});
+
+test('a long receipt is shown whole in the print preview, with no scroll bar inside it', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  for (const name of ['Canvas Apron', 'Chocolate Biscuits', 'Cold Brew', 'Cork Coaster Set', 'Espresso Cup', 'Filter Coffee', 'House Blend', 'Leather Keyring']) {
+    await (await productTile(page, name)).click();
+  }
+  await checkout(page);
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('receipt-print').click();
+
+  const preview = page.frameLocator('iframe[data-testid="receipt-preview"]');
+  await expect(preview.locator('body')).toContainText('DEMO-');
+  await expect.poll(() => preview.owner().evaluate((frame: HTMLIFrameElement) => frame.offsetHeight)).toBeGreaterThan(480);
+  const { scrollHeight, clientHeight } = await preview.locator('html').evaluate((root) => ({
+    scrollHeight: root.scrollHeight, clientHeight: root.clientHeight,
+  }));
+  expect(scrollHeight).toBeLessThanOrEqual(clientHeight);
 });
 
 test('an applied sale with a tax_rate_mismatch warning shows its till notice (app#528)', async ({ page }) => {
