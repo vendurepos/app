@@ -806,6 +806,7 @@ export const APP_EN = {
   'vendurepos.closure_words.void': 'Void',
   'vendurepos.closure_words.discarded_parked_sale': 'Discarded parked sale',
   'vendurepos.closure_words.discarded_unreadable': 'Recorded at park, payments unreadable',
+  'vendurepos.closure_print.failed': "The Z report didn't print. Use Print the Z report to try again.",
   'vendurepos.x_report_notice.register_closed': 'This register has closed; its Z report is in the list.',
   'vendurepos.x_report_notice.store_unreachable': "Couldn't reach the store.",
   'vendurepos.x_report_notice.failed_refunds_unchecked': "Failed card refunds: not checked (couldn't read this session from the store)",

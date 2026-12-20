@@ -97,6 +97,7 @@ const SOURCES = {
   'vendurepos.manager_approval.': './manager-approval.ts',
   'vendurepos.sales_csv.': './sales-csv.ts',
   'vendurepos.closure_words.': './z-report.ts',
+  'vendurepos.closure_print.': '../app/index.tsx',
   'vendurepos.x_report_notice.': ['./remote-x-report.ts', './print-x-report.ts'],
   'vendurepos.print_title.': ['./print-x-report.ts', './closure-history-sheet.tsx', '../app/index.tsx'],
   'vendurepos.closure_history.': './closure-history-sheet.tsx',
@@ -300,6 +301,7 @@ it("the closures list's placeholder strings read their English", () => {
   expect(englishT('vendurepos.closure_history.list_sales', { amount: '€245.50' })).toBe('Sales €245.50');
   expect(englishT('vendurepos.closure_history.list_cash_at_open', { amount: '€120.00' })).toBe('Cash at open €120.00');
   expect(englishT('vendurepos.closure_history.list_cash_at_close', { amount: '€150.00' })).toBe('Cash at close €150.00');
+  expect(englishT('vendurepos.closure_print.failed')).toBe("The Z report didn't print. Use Print the Z report to try again.");
 });
 
 it('the Product search check messages read their English', () => {
