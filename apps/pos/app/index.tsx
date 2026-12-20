@@ -125,6 +125,7 @@ import { useCatalogueFilters } from '../lib/use-catalogue-filters';
 import { MIN_REGISTER, readCapabilities, refreshSaleCapabilities, useSaleSettings, type MoneyHold, type MoneyRecheck } from '../lib/use-sale-settings';
 import { cardReaderMethodIds } from '../lib/tender-methods';
 import { useTenderMethods } from '../lib/use-tender-methods';
+import { useShippingMethods } from '../lib/use-shipping-methods';
 import { usePaymentDrivers } from '../lib/payment-drivers';
 import { useTerminalFind } from '../lib/terminal-find';
 import { ReaderUnknownNotice } from '../lib/reader-unknown-notice';
@@ -197,6 +198,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   }, [saleSettings, session, setSignedIn]);
   const customerDisplay = useTillCustomerDisplay(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const tenderMethods = useTenderMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined, storeUnits);
+  const shippingMethods = useShippingMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const readerMethodIds = useMemo(() => cardReaderMethodIds(tenderMethods), [tenderMethods]);
   const notices = tillNotices({ capabilities: saleSettings.capabilities }, t);
   const unreadErrors = useSyncExternalStore(subscribeLogEntries, unreadErrorCount, unreadErrorCount);
@@ -720,6 +722,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
               <TaxProvider {...taxProviderProps(saleSettings.settings)}>
                 <Sale units={storeUnits} session={session} identity={identity} canTakeOver={passwordTill || chosenCashier !== null} parkedByCashier={passwordTill || deviceSwitching || chosenCashier !== null || (session.kind === 'api-key' && cashierCheck === null)} capabilities={saleSettings.capabilities} catalogue={catalogue}
                   tenderMethods={tenderMethods}
+                  shippingMethods={shippingMethods}
                   collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
@@ -815,12 +818,13 @@ function Sale({
   countRegisterName, identity, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
-  onSettingsCard, onCardReaderSettings, tenderMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
+  onSettingsCard, onCardReaderSettings, tenderMethods, shippingMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
 }: {
   session: Session; units: VendureMoneyUnits | null; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
   identity: string; parkedByCashier: boolean; canTakeOver: boolean;
   /** The store's tender methods, shared with the Card readers section. */
   tenderMethods: PaymentMethodDescriptor[] | undefined;
+  shippingMethods: ReturnType<typeof useShippingMethods>;
   /** Opens Settings at Card readers from the tender's reader line. */
   onCardReaderSettings(): void;
   /** The one collections read lives in SignedInCatalogue so the Products panel shares it. */
@@ -1028,6 +1032,7 @@ function Sale({
   );
   const lockedCart = (
     <SaleCart locked sale={sale} taxClasses={taxClasses} canEditPrice={loadPriceEditAllowed()} onCheckout={() => void checkout()} payError={payError}
+      shippingMethods={shippingMethods}
       highlightSku={highlightSku} picker={tender.picker} />
   );
   // v2 cart/tabs.tsx: every open sale is a tab at the foot (or, by Settings, the top) of the cart; switching parks the current one (CHECKLIST 2.1, 9.10).
@@ -1053,6 +1058,7 @@ function Sale({
       <SaleCustomer sale={sale} connector={connector} session={session} onSettings={() => onSettingsCard('cart')} orderCreate={capabilities?.orderCreate} taxZone={taxZone} />
       {/* Narrow, on the Products tab, the cart is mounted but hidden: its chords stay off, so none acts on a sale out of sight. */}
       <SaleCart sale={sale} taxClasses={taxClasses} canEditPrice={loadPriceEditAllowed()} onCheckout={() => void checkout()} payGate={payGate ?? (addressBlock ? <AddressZoneGate sale={sale} /> : undefined)} payError={payError}
+        shippingMethods={shippingMethods}
         shortcuts={!onProducts}
         onOpenParked={drafts ? () => setParkedOpen(true) : undefined}
         highlightSku={highlightSku} store={storeLabel(session)} />

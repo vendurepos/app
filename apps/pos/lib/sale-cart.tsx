@@ -60,12 +60,13 @@ export function TaxRows({ label, amount, testID, rates }: {
  * `shortcuts` false keeps its keyboard chords off, for a cart that is mounted but hidden.
  * `onOpenParked` opens Parked from the notice about unfinished sales.
  */
-export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, highlightSku, canEditPrice, taxClasses, locked, shortcuts, store, picker: pickerProp }: {
+export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, highlightSku, canEditPrice, taxClasses, shippingMethods, locked, shortcuts, store, picker: pickerProp }: {
   sale: ReturnType<typeof useSale>; onCheckout(): void; payGate?: ReactNode; payError?: string; locked?: boolean;
   onOpenParked?: () => void;
   shortcuts?: boolean;
   highlightSku?: string; canEditPrice: boolean; store?: string;
   taxClasses: { id: string; label: string }[];
+  shippingMethods?: ReadonlyArray<{ id: string; label: string }>;
   /** useTender's per-unit picker: a locked cart draws TallyUI's PickStepper in each pickable line, as TallyUI's Cart does. */
   picker?: TenderPicker;
 }) {
@@ -73,6 +74,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const tc = useT();
   const format = useCurrencyFormatter();
   const { order } = sale;
+  const shippingLabels = order.shipping?.map(line => shippingMethods?.find(method => method.id === line.methodId)?.label);
   const printBill = useSaleBillPrint(sale.order, store);
   // No hint while a gate replaces Checkout: it would point at a button that is not there.
   const discard = locked || payGate ? null : sale.discardPayBack();
@@ -138,7 +140,11 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
         <VStack space="none" className="gap-2 py-2">
           {(['fees', 'shipping'] as const).map((kind) => order[kind]?.map((charge, index) => (
             <HStack key={charge.id} testID={`cart-${kind === 'fees' ? 'fee' : 'shipping'}-${index}`} space="sm" className="items-center px-3 py-2">
-              <Text className="flex-1 text-sm">{charge.name}</Text>
+              {kind === 'shipping' && shippingLabels?.[index] && shippingLabels[index] !== charge.name ? (
+                <View className="flex-1"><Text className="text-sm">{charge.name}</Text>
+                  <Text testID={`cart-shipping-${index}-method`} className="text-xs text-muted-foreground">{shippingLabels[index]}</Text>
+                </View>
+              ) : <Text className="flex-1 text-sm">{charge.name}</Text>}
               <Text testID={`cart-${kind === 'fees' ? 'fee' : 'shipping'}-${index}-amount`} className="text-sm">
                 {money(order.display[kind]!.find((row) => row.id === charge.id)!.amountMinor)}
               </Text>
@@ -166,12 +172,13 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
             // The switch shows in a tax-inclusive store, and in an exclusive one only when /info advertises chargeTaxMode (2.10b): without it the
             // till converts the charge to the store's mode and Vendure re-taxes the net, drifting a cent (PR #422 review).
             <ChargeForm currency={order.currency} lineTax={sale.capabilities?.lineTax} taxClasses={taxClasses} shippingTaxFromStore={false}
+              shippingMethods={shippingMethods}
               allowPercent pricesIncludeTax={order.pricesIncludeTax || sale.capabilities?.chargeTaxMode ? order.pricesIncludeTax : undefined}
-              onClose={() => setForm(null)} onApply={({ kind, name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax }) => {
+              onClose={() => setForm(null)} onApply={({ kind, name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax, methodId }) => {
                 if (kind === 'shipping' && (order.shipping?.length ?? 0) >= MAX_SHIPPING_LINES) return t('vendurepos.cart.shipping_single');
                 const result = kind === 'custom' ? sale.addCustomLine({ name, priceMinor: amountMinor, taxStatus, taxClass })
                   : kind === 'fee' ? sale.addFee({ name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax })
-                  : sale.addShipping({ name, amountMinor, taxStatus, taxClass, amountIncludesTax });
+                  : sale.addShipping({ name, amountMinor, taxStatus, taxClass, amountIncludesTax, ...(methodId ? { methodId } : {}) });
                 return typeof result === 'string' ? result : null;
               }} />
           ) : (
