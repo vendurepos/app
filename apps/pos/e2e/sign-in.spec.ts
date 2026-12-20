@@ -396,6 +396,8 @@ test('a 403 on a product pull asks to sign in again with the sign-in words, and 
   await signIn(page);
   await openAllProducts(page);
   await expect(page.getByText('Tally Fixture Mug', { exact: true }).first()).toBeVisible();
+  const before = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!);
+  expect(before.signedInAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   await page.route('**/admin-api', (route) => {
     const body = route.request().postData() ?? '';
     if (route.request().method() !== 'POST' || !(body.includes('products(') || body.includes('productVariants('))) return route.continue();
@@ -408,6 +410,9 @@ test('a 403 on a product pull asks to sign in again with the sign-in words, and 
   await page.getByTestId('sign-in-again-password').fill(PASSWORD);
   await page.getByTestId('sign-in-again-submit').click();
   await expect(page.getByTestId('sign-in-again')).toHaveCount(0);
+  const after = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!);
+  expect(after.token).not.toBe(before.token);
+  expect(after.signedInAt).toBe(before.signedInAt);
   await openAllProducts(page);
   await expect(page.getByText('Tally Fixture Mug', { exact: true }).first()).toBeVisible();
   violations.push(...await cspViolations(page));
@@ -2957,6 +2962,9 @@ test('a device-key till sells as a cashier whose own password it checked, and ba
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
   const cashier = page.getByTestId('register-bar-cashier');
   await cashier.click();
+  const onTill = page.getByTestId('cashier-on-till');
+  await expect(onTill).toBeVisible();
+  await expect(onTill).not.toContainText('since');
   await page.getByTestId('hand-over').click();
   await page.getByTestId('switch-confirm-confirm').click();
   const username = page.getByTestId('cashier-check-username'), password = page.getByTestId('cashier-check-password');
@@ -3001,6 +3009,7 @@ test('a device-key till sells as a cashier whose own password it checked, and ba
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
   await cashier.click();
+  await expect(onTill).toHaveText(/ · since .+ · \d+ m$/);
   await page.getByTestId('stop-cashier').click();
   await expect(cashier).toHaveAttribute('aria-label', `Cashier: ${name}`);
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');

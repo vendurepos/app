@@ -4247,6 +4247,25 @@ test("the register panel is v2's side sheet: store and session age, the drawer h
   await expect(page.getByTestId('cashier-sheet')).toHaveCount(0);
 });
 
+test('the cashier sheet says since when the cashier is on the till, and the minutes go up while it is open', async ({ page }) => {
+  await page.clock.install({ time: new Date(2026, 0, 15, 9, 0) });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await page.getByTestId('register-bar-cashier').click();
+  const line = page.getByTestId('cashier-on-till');
+  await expect(line).toHaveText(/^VendurePOS demo store · since 09:0\d · \d m$/);
+  const [, since, age] = (await line.innerText()).split(' · ');
+  const minutes = Number.parseInt(age, 10);
+  await page.clock.fastForward('05:00');
+  await expect.poll(async () => Number.parseInt((await line.innerText()).split(' · ')[2], 10)).toBeGreaterThanOrEqual(minutes + 5);
+
+  await page.reload();
+  await expectSignedIn(page);
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(line).toContainText(` · ${since} · `);
+});
+
 test('the cashier sheet shows the register and since in its header, your sales today and the drawer, Pay in and Close register', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
