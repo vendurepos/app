@@ -2948,6 +2948,9 @@ test('a device-key till sells as a cashier whose own password it checked, and ba
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
   const cashier = page.getByTestId('register-bar-cashier');
   await cashier.click();
+  const onTill = page.getByTestId('cashier-on-till');
+  await expect(onTill).toBeVisible();
+  await expect(onTill).not.toContainText('since');
   await page.getByTestId('hand-over').click();
   await page.getByTestId('switch-confirm-confirm').click();
   const username = page.getByTestId('cashier-check-username'), password = page.getByTestId('cashier-check-password');
@@ -2992,6 +2995,7 @@ test('a device-key till sells as a cashier whose own password it checked, and ba
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
   await cashier.click();
+  await expect(onTill).toHaveText(/ · since .+ · \d+ m$/);
   await page.getByTestId('stop-cashier').click();
   await expect(cashier).toHaveAttribute('aria-label', `Cashier: ${name}`);
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
