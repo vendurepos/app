@@ -2,6 +2,7 @@
 import { useEffect } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
+  saveScannerKeyGapMs, SCANNER_KEY_GAP_KEY,
   saveScannerMinLength, SCANNER_MIN_LENGTH_KEY, saveScannerAffixes, saveScanSounds,
   SCANNER_PREFIX_KEY, SCANNER_SUFFIX_KEY, SCAN_SOUNDS_KEY,
 } from './scanner-settings';
@@ -43,6 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
   unmount();
+  defaultStore().removeItem(SCANNER_KEY_GAP_KEY);
   document.body.replaceWith(document.createElement('body'));
   vi.useRealTimers();
 });
@@ -77,6 +79,54 @@ it('takes a scanner-fast burst ended by Enter as a scan, and its Enter goes no f
   type(CODE, WEDGE_GAP_MS);
   expect(onScan.mock.calls).toEqual([[CODE]]);
   expect(enters).not.toHaveBeenCalled();
+});
+
+it('takes keys 30 ms apart as typing by default and as a scan after saving 40 ms on the same hook', () => {
+  type(CODE, 30);
+  expect(onScan).not.toHaveBeenCalled();
+  saveScannerKeyGapMs(40);
+  type(CODE, 30);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+});
+
+it.each([[40, 40], [10, 15]])('with a %i ms gap, keys %i ms apart are typing', (gap, interval) => {
+  saveScannerKeyGapMs(gap);
+  type(CODE, interval);
+  expect(onScan).not.toHaveBeenCalled();
+  expect(enters).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the same gap through a burst even if the setting changes', () => {
+  saveScannerKeyGapMs(40);
+  type(CODE.slice(0, 4), 30, document.body, false);
+  saveScannerKeyGapMs(10);
+  type(CODE.slice(4), 30);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+});
+
+it('with a 40 ms gap, a scan 30 ms apart never changes a money field', () => {
+  saveScannerKeyGapMs(40);
+  const counted = moneyInput('100.00');
+  const inputs = vi.fn();
+  counted.addEventListener('input', inputs);
+  type(CODE, 30, counted);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(counted.value).toBe('100.00');
+  expect(inputs).not.toHaveBeenCalled();
+});
+
+it('holds two keys 30 ms apart in a money field until the 40 ms gap passes', () => {
+  saveScannerKeyGapMs(40);
+  const counted = moneyInput('');
+  type('12', 30, counted, false);
+  const last = performance.now();
+  vi.advanceTimersByTime(30);
+  expect(counted.value).toBe('');
+  vi.advanceTimersToNextTimer();
+  expect(performance.now() - last).toBe(40);
+  vi.runOnlyPendingTimers();
+  expect(counted.value).toBe('12');
 });
 
 it('leaves typing at the threshold alone, Enter included', () => {
@@ -368,6 +418,17 @@ it('flushes nothing when the release timer fires on a stall with a scan still qu
   expect(inputs).not.toHaveBeenCalled();
   expect(onScan.mock.calls).toEqual([[CODE]]);
   expect(counted.value).toBe('100.00');
+});
+
+it('uses the stored 40 ms gap when the release timer yields to a queued key', () => {
+  saveScannerKeyGapMs(40);
+  const counted = moneyInput('');
+  type('1', 30, counted, false);
+  const last = performance.now();
+  vi.advanceTimersToNextTimer();
+  queued(['2'], last + 10, counted);
+  vi.advanceTimersToNextTimer();
+  expect(counted.value).toBe('');
 });
 
 it('the release does not flush while keys arrived within the gap, even with no Enter', () => {
