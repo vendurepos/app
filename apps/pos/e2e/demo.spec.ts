@@ -5517,6 +5517,9 @@ test('Settings › Printing adds, edits and removes a printer kept on this devic
   await page.getByTestId('printer-add').click();
   await page.getByTestId('printer-name').fill('Front counter');
   await page.getByTestId('printer-address').fill('192.168.1.50');
+  await expect(page.getByTestId('printer-code-page-cp437')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-code-page-cp858').click();
+  await page.screenshot({ path: test.info().outputPath('11-settings-printing-form-vendurepos.png') });
   await page.getByTestId('printer-save').click();
   await expect(page.getByTestId('printer-row')).toHaveCount(1);
   await expect(page.getByTestId('printer-name-text')).toHaveText('Front counter');
@@ -5524,8 +5527,10 @@ test('Settings › Printing adds, edits and removes a printer kept on this devic
   await expect(page.getByTestId('printers-empty')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('11-settings-printing-vendurepos.png') });
   await page.getByTestId('printer-edit').click();
+  await expect(page.getByTestId('printer-code-page-cp858')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('printer-name').fill('Back office');
   await page.getByTestId('printer-connection-usb').click();
+  await expect(page.getByTestId('printer-code-page')).toHaveCount(0);
   await page.getByTestId('printer-address').fill('/dev/usb/lp0');
   await page.getByTestId('printer-paper-58mm').click();
   await expect(page.getByTestId('printer-port')).toHaveCount(0);
@@ -5611,10 +5616,17 @@ test.describe('with a network printer', () => {
     await page.getByTestId('demo-enter').click();
     await expectSignedIn(page);
     await addEpsonPrinter(page);
+    await page.getByTestId('printer-edit').click();
+    await page.getByTestId('printer-code-page-cp858').click();
+    await page.getByTestId('printer-save').click();
+    const post = page.waitForRequest((request) => request.method() === 'POST' && new URL(request.url()).hostname === PRINTER_HOST);
     // A double tap prints one page: the posts below count every request.
     await doubleTap(page.getByTestId('printer-test'));
     await expect(page.getByTestId('printer-test-status')).toHaveText('Sent to Front counter.');
     expect(printer.posts).toBe(1);
+    const body = (await post).postData();
+    expect(body).toContain('1b7413');
+    expect(body).not.toContain('1b7400');
     printer.reachable = false;
     await page.getByTestId('printer-test').click();
     await expect(page.getByTestId('printer-test-status')).toHaveText(PRINTER_FAILED);

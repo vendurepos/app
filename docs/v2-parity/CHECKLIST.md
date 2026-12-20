@@ -228,6 +228,7 @@ This file is the screen-by-screen, flow-by-flow list behind that goal. `AUDIT.md
 | ![](demo-pairs/11-settings-general-wcpos.webp) | ![](demo-pairs/11-settings-general-vendurepos.webp) |
 | ![](demo-pairs/11-settings-barcode-scanning-wcpos.webp) | ![](demo-pairs/11-settings-barcode-scanning-vendurepos.webp) |
 | ![](demo-pairs/11-settings-printing-wcpos.webp) | ![](demo-pairs/11-settings-printing-vendurepos.webp) |
+| ![](demo-pairs/11-settings-printing-wcpos.webp) | ![](demo-pairs/11-settings-printing-form-vendurepos.webp) |
 | ![](demo-pairs/11-settings-theme-wcpos.webp) | ![](demo-pairs/11-settings-theme-vendurepos.webp) |
 | ![](demo-pairs/11-settings-customer-display-wcpos.webp) | ![](demo-pairs/11-settings-customer-display-vendurepos.webp) |
 | ![](demo-pairs/11-settings-card-readers-wcpos.webp) | ![](demo-pairs/11-settings-card-readers-vendurepos.webp) |
