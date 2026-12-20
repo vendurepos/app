@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
-import { Button, HStack, Input, InputField, Label, Switch, Text, VStack } from '@tallyui/components';
+import { Button, HStack, Input, InputField, Label, parsePrice, Switch, Text, VStack } from '@tallyui/components';
 import { vendureRefundable } from '@tallyui/connector-vendure';
-import { formatMoney, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
+import { formatMoney, useMoneyFormat, type MoneyFormat, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
 import { mintUuid, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
 import { sessionContext, type Session } from './session';
 import { SignInAgain } from './sign-in-again';
@@ -9,7 +9,7 @@ import { sessionMoneyPrecision } from './store-money';
 import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage, refundOrderMatches,
-  refundTotalMinor, refundVersion, refundWire, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
+  draftTotalMinor, refundDraftProblem, refundLimits, refundVersion, refundWire, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
 import { useAppT } from './use-app-t';
 
@@ -17,6 +17,14 @@ import { useAppT } from './use-app-t';
 function parseQuantity(text: string, max: number): number | null {
   const trimmed = text.trim();
   return /^\d*$/.test(trimmed) && Number(trimmed) <= max ? Number(trimmed) : null;
+}
+
+function parseAmount(text: string, currency: string, signed: boolean, format?: MoneyFormat): number | null {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  const negative = signed && trimmed.startsWith('-');
+  const amount = parsePrice(negative ? trimmed.slice(1) : trimmed, currency, format);
+  return typeof amount === 'string' ? null : amount === 0 ? 0 : negative ? -amount : amount;
 }
 
 /** The till's refund of an order's items to their original payment, in OrderSheet's footer. */
@@ -28,8 +36,11 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
   onReload(): void;
 }): JSX.Element | null {
   const t = useAppT();
+  const format = useMoneyFormat();
   const [formOpen, setFormOpen] = useState(false);
   const [quantityText, setQuantityText] = useState<Record<string, string>>({});
+  const [shippingText, setShippingText] = useState('');
+  const [adjustmentText, setAdjustmentText] = useState('');
   const [reason, setReason] = useState('');
   const [restock, setRestock] = useState(true);
   const [sending, setSending] = useState(false);
@@ -75,8 +86,14 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
   const lines = vendureRefundable(order).lines.filter((line) => line.refundableQuantity > 0)
     .map((line) => ({ ...line, name: names.get(line.orderLineId) ?? '' }));
   const parsed = lines.map((line) => parseQuantity(quantityText[line.orderLineId] ?? '', line.refundableQuantity));
-  const valid = parsed.every((quantity) => quantity !== null) && parsed.some((quantity) => (quantity ?? 0) > 0);
   const quantities: Record<string, number> = Object.fromEntries(lines.map((line, index) => [line.orderLineId, parsed[index] ?? 0]));
+  const limits = refundLimits(order, units.precision);
+  const shippingMinor = limits.shippingMinor > 0 ? parseAmount(shippingText, units.currency, false, format) : 0;
+  const adjustmentMinor = parseAmount(adjustmentText, units.currency, true, format);
+  const draft = { quantities, shippingMinor: shippingMinor ?? 0, adjustmentMinor: adjustmentMinor ?? 0 };
+  const problem = parsed.includes(null) ? 'empty' : shippingMinor === null || adjustmentMinor === null ? 'amount_invalid'
+    : refundDraftProblem(order, draft, units.precision);
+  const valid = problem === null;
 
   // The plugin re-checks quantities, amount, session and permission: a wrong envelope is refused, never paid out.
   async function send(build: () => OrderRefundEnvelope, fresh: boolean) {
@@ -97,6 +114,8 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
       if (answer.message.done) {
         setFormOpen(false);
         setQuantityText({});
+        setShippingText('');
+        setAdjustmentText('');
         setReason('');
         setRestock(true);
         onRefunded();
@@ -113,7 +132,7 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
 
   const submit = () => void send(() => {
     if (!registerSession) throw new Error('No register session');
-    return buildRefundEnvelope(order, { quantities, reason, restock }, {
+    return buildRefundEnvelope(order, { ...draft, reason, restock }, {
       sessionId: registerSession.id, registerId: registerSession.register_id, deviceId, cashierRef,
     }, units.precision, ids ?? undefined, refundVersion(capabilities));
   }, true);
@@ -135,7 +154,7 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
           <Button testID="refund-correction-cancel" variant="secondary" disabled={sending} onPress={() => { setCorrection(null); setMessage(null); }}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
         </HStack>
       ) : null}
-      {!resend && !correction && !formOpen && lines.length > 0 ? (
+      {!resend && !correction && !formOpen && (lines.length > 0 || limits.moneyMinor > 0) ? (
         registerSession?.status !== 'open' ? (
           <Text testID="refund-needs-register" className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.needs_register')}</Text>
         ) : (
@@ -153,14 +172,31 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
                 onChangeText={(text) => setQuantityText((current) => ({ ...current, [line.orderLineId]: text }))} /></Input>
             </VStack>
           ))}
-          <HStack className="items-center gap-2">
+          {limits.shippingMinor > 0 ? (
+            <VStack className="gap-1">
+              <Label nativeID="refund-shipping-label">{t('vendurepos.refund_sheet.shipping')}</Label>
+              <Text className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.shipping_up_to', { amount: money(limits.shippingMinor) })}</Text>
+              <Input><InputField testID="refund-shipping" value={shippingText} onChangeText={setShippingText} keyboardType="decimal-pad"
+                accessibilityLabel={t('vendurepos.refund_sheet.shipping')} accessibilityLabelledBy="refund-shipping-label" /></Input>
+            </VStack>
+          ) : null}
+          <Label nativeID="refund-adjustment-label">{t('vendurepos.refund_sheet.adjustment')}</Label>
+          <Text className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.adjustment_hint')}</Text>
+          <Input><InputField testID="refund-adjustment" value={adjustmentText} onChangeText={setAdjustmentText} keyboardType="numbers-and-punctuation"
+            accessibilityLabel={t('vendurepos.refund_sheet.adjustment')} accessibilityLabelledBy="refund-adjustment-label" /></Input>
+          {lines.length > 0 ? <HStack className="items-center gap-2">
             <Switch testID="refund-restock" checked={restock} onCheckedChange={setRestock} accessibilityLabel={t('vendurepos.refund_sheet.restock')} />
             <Label>{t('vendurepos.refund_sheet.restock')}</Label>
-          </HStack>
+          </HStack> : null}
           <Label nativeID="refund-reason-label">{t('vendurepos.refund_sheet.reason')}</Label>
           <Input><InputField testID="refund-reason" value={reason} onChangeText={setReason}
             accessibilityLabel={t('vendurepos.refund_sheet.reason')} accessibilityLabelledBy="refund-reason-label" /></Input>
-          <Text testID="refund-total">{valid ? t('vendurepos.refund_sheet.total', { amount: money(refundTotalMinor(order, quantities, units.precision)) }) : t('vendurepos.refund_sheet.pick_items')}</Text>
+          <Text testID="refund-total">{valid ? t('vendurepos.refund_sheet.total', { amount: money(draftTotalMinor(order, draft, units.precision)) })
+            : problem === 'amount_invalid' ? t('vendurepos.refund_sheet.amount_invalid')
+            : problem === 'shipping' ? t('vendurepos.refund_sheet.shipping_exceeds', { amount: money(limits.shippingMinor) })
+            : problem === 'too_little' ? t('vendurepos.refund_sheet.too_little')
+            : problem === 'too_much' ? t('vendurepos.refund_sheet.too_much', { amount: money(limits.moneyMinor) })
+            : t('vendurepos.refund_sheet.pick_items')}</Text>
           <HStack className="gap-2">
             <Button testID="refund-submit" disabled={!valid || !reason.trim() || sending} onPress={submit}><Text>{t('vendurepos.refund_sheet.submit')}</Text></Button>
             <Button testID="refund-cancel" variant="secondary" disabled={sending} onPress={() => setFormOpen(false)}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
