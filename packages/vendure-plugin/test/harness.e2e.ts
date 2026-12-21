@@ -89,7 +89,7 @@ describe('plugin harness, custom fields and GET /tally/v1/info', () => {
       contracts: { 'order.create': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], register: [1, 2, 3, 4, 5, 6], 'order.refund': [1, 2, 3] }, taxRounding: { granularity: 'per_line_items', mode: 'half_up' },
       storeEpoch: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
       taxZone: { byAddress: false, countries: ['DK'], strategy: 'default' },
-      maxShippingLines: 1, lineTax: { none: true, classes: true }, customerDisplay: { v: 1, snapshot: 1 }, paymentMethods: [], cashRounding: { v: 1 }, chargeTaxMode: { v: 1 },
+      maxShippingLines: 1, shippingMethods: [], lineTax: { none: true, classes: true }, customerDisplay: { v: 1, snapshot: 1 }, paymentMethods: [], cashRounding: { v: 1 }, chargeTaxMode: { v: 1 },
       productEdit: { v: 1 }, parkedTakeover: { v: 1 }, parkedDiscard: { v: 1 }, terminalFind: { v: 1 }, registerApprovalCounted: { v: 1 }, droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536, maxRowBytes: 1048576 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false, coupons: true,
       permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']),
