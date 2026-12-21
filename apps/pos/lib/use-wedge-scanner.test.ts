@@ -646,3 +646,14 @@ it('a digit typed into an open quantity keypad goes in after the replay', () => 
   vi.advanceTimersByTime(100);
   expect(value()).toBe('3');
 });
+
+it("a digit typed into a line's price while another line's quantity is closing goes into the price", () => {
+  const A = keypad('quantity-popover-panel', false);
+  A.panel.style.pointerEvents = 'none';
+  const B = keypad('price-popover-panel', false);
+  type('3', WEDGE_GAP_MS, B.button, false);
+  vi.advanceTimersByTime(150);
+  type('4', WEDGE_GAP_MS, B.button, false);
+  vi.advanceTimersByTime(100);
+  expect(B.value()).toBe('34');
+});

@@ -21,9 +21,11 @@ function moneyField(target: HTMLElement | null) {
 }
 
 const POPOVER_PANELS = '[data-testid="quantity-popover-panel"], [data-testid="price-popover-panel"]';
-/** The mounted quantity or price keypad takes keys wherever the focus is; the payment keypad takes them inside its pane. */
+// TallyUI's line popover sets its panel's pointer events to none while it closes.
+function isOpen(panel: HTMLElement) { return getComputedStyle(panel).pointerEvents !== 'none'; }
+/** The open quantity or price keypad (not one closing) takes keys wherever the focus is. The payment keypad takes them inside its pane. */
 function keypad(target: HTMLElement | null): HTMLElement | null {
-  return document.querySelector<HTMLElement>(POPOVER_PANELS)
+  return [...document.querySelectorAll<HTMLElement>(POPOVER_PANELS)].find(isOpen)
     ?? (target instanceof HTMLElement ? target.closest<HTMLElement>('[data-testid="tender-pane"]') : null);
 }
 
@@ -80,7 +82,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         // Every open popover listens on the whole document, so replay digits only into the line popover they were
         // typed in and only while it is open. Its panel stands in for a remounted button. The payment pane never falls back.
         const popover = replayPanel?.matches(POPOVER_PANELS) ? replayPanel : null;
-        const open = popover?.isConnected && getComputedStyle(popover).pointerEvents !== 'none';
+        const open = popover?.isConnected && isOpen(popover);
         const to = popover && !open ? null : replayTarget?.isConnected ? replayTarget : open ? popover : null;
         if (!to?.isConnected || keypad(to) !== field) return;
         replaying = true;
