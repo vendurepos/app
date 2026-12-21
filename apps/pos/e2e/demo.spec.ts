@@ -451,6 +451,40 @@ test('a scan on the demo sign-in screen adds nothing to the next sale', async ({
   await expect(page.getByTestId('scan-not-found')).toHaveCount(0);
 });
 
+test('a scan at checkout leaves a typed payment amount alone, and the keyboard still types one', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await page.getByTestId('tender-method-cash').click();
+  await page.keyboard.type('200', { delay: 60 });
+  await expect(page.getByTestId('tender-entry-amount')).toHaveText('€2.00');
+  await wedgeScan(page, '400638133393');
+  await expect(page.getByTestId('scan-not-found')).toBeVisible();
+  await expect(page.getByTestId('tender-entry-amount')).toHaveText('€2.00');
+});
+
+test('a scan with the quantity keypad open leaves the quantity alone', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const line = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  await openQuantityPopover(page, line);
+  await wedgeScan(page, '400638133393');
+  await expect(page.getByTestId('scan-not-found')).toBeVisible();
+  await page.getByTestId('quantity-popover-done').click();
+  await expect(line.getByTestId('quantity-popover-trigger')).toHaveText('1');
+  await openQuantityPopover(page, line);
+  await page.keyboard.type('3', { delay: 60 });
+  await expect(page.getByTestId('quantity-popover-qty-value')).toHaveText('3');
+  await page.getByTestId('quantity-popover-done').click();
+  await expect(line.getByTestId('quantity-popover-trigger')).toHaveText('3');
+});
+
 async function orderEntries(page: Page) {
   await page.getByTestId('orders-open').click();
   await chooseTillOrders(page);

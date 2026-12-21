@@ -403,7 +403,7 @@ it('leaves a scanner-fast burst into a text field such as the search to the fiel
  * Delivers `keys` to `target` stamped `from` on, 2 ms apart, without moving the clock: keys a wedge sent while the main
  * thread was stalled, queued, and handled only now with the timeStamps they were pressed at.
  */
-function queued(keys: string[], from: number, target: HTMLInputElement) {
+function queued(keys: string[], from: number, target: Element) {
   keys.forEach((key, i) => {
     const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
     Object.defineProperty(event, 'timeStamp', { value: from + i * 2 });
@@ -492,4 +492,81 @@ it('a scanner made active again scans', () => {
   type(CODE, WEDGE_GAP_MS);
   expect(onScan.mock.calls).toEqual([[CODE]]);
   expect(enters).toHaveBeenCalledTimes(1);
+});
+
+function keypad(testId = 'tender-pane') {
+  const panel = document.body.appendChild(document.createElement('div'));
+  panel.setAttribute('data-testid', testId);
+  const button = panel.appendChild(document.createElement('button'));
+  let digits = '';
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
+    if (/^[0-9]$/.test(event.key)) digits += event.key;
+    else if (event.key === 'Backspace') digits = digits.slice(0, -1);
+  }
+  document.addEventListener('keydown', onKeyDown);
+  cleanups.push(() => document.removeEventListener('keydown', onKeyDown));
+  return { button, value: () => digits };
+}
+
+it('a scan into the payment keypad types nothing into it', () => {
+  const { button, value } = keypad();
+  type('20', 150, button, false);
+  vi.advanceTimersByTime(100);
+  type(CODE, WEDGE_GAP_MS, button);
+  expect(value()).toBe('20');
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it('digits typed at human speed reach the payment keypad once each', () => {
+  const { button, value } = keypad();
+  type('120', 150, button, false);
+  vi.advanceTimersByTime(100);
+  expect(value()).toBe('120');
+  expect(onScan).not.toHaveBeenCalled();
+});
+
+it('two digits rolled together both reach the payment keypad, in order', () => {
+  const { button, value } = keypad();
+  type('12', WEDGE_GAP_MS, button, false);
+  vi.advanceTimersByTime(100);
+  expect(value()).toBe('12');
+  expect(onScan).not.toHaveBeenCalled();
+});
+
+it('a quick Backspace after a digit deletes that digit from the keypad', () => {
+  const { button, value } = keypad();
+  type('12', 150, button, false);
+  vi.advanceTimersByTime(WEDGE_GAP_MS);
+  button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
+  expect(value()).toBe('1');
+});
+
+it('a scan the release timer cut in two still ends as a scan, and its Enter goes no further', () => {
+  const { button, value } = keypad();
+  type(CODE.slice(0, 4), WEDGE_GAP_MS, button, false);
+  const last = performance.now();
+  vi.advanceTimersByTime(WEDGE_KEY_GAP_MS);
+  vi.runOnlyPendingTimers();
+  expect(value()).toBe(CODE.slice(0, 4));
+  queued([...CODE.slice(4), 'Enter'], last + 1, button);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).not.toHaveBeenCalled();
+  expect(value()).toBe(CODE.slice(0, 4));
+});
+
+it('a scan with a quantity popover open types nothing into it, wherever the focus is', () => {
+  const { value } = keypad('quantity-popover-panel');
+  type(CODE, WEDGE_GAP_MS, document.body);
+  expect(value()).toBe('');
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it('a scan that starts with a letter is a scan in the payment keypad', () => {
+  const { button, value } = keypad();
+  type('ABC12345', WEDGE_GAP_MS, button);
+  expect(onScan.mock.calls).toEqual([['ABC12345']]);
+  expect(value()).toBe('');
 });
