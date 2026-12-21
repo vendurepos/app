@@ -213,6 +213,33 @@ it('lets only the retry print when both connections finish after the first job t
   expect(gatt.connected).toBe(false);
 });
 
+it('does not let a late connection cut off a retry that prints for over a minute', async () => {
+  const pending: (() => void)[] = [];
+  const { device, writes, gatt } = printer('MTP-II', false, pending);
+  chooser(device);
+  const sink = bluetoothSinkFor(profile('late-long-retry'))!;
+  const first = expect(sink.write(Uint8Array.of(99))).rejects.toThrow('Bluetooth print job timed out');
+  await vi.advanceTimersByTimeAsync(30_100);
+  await first;
+  const receipt = new Uint8Array(62_000).fill(7);
+  const failed = vi.fn();
+  const retry = sink.write(receipt).catch(failed);
+  pending[1]();
+  await vi.advanceTimersByTimeAsync(1);
+  pending[0]();
+  await vi.advanceTimersByTimeAsync(60_001);
+  expect(gatt.disconnect).toHaveBeenCalledTimes(1);
+  expect(gatt.connected).toBe(true);
+  await vi.advanceTimersByTimeAsync(62_280 - 60_002);
+  await retry;
+  expect(failed).not.toHaveBeenCalled();
+  expect(writes).toEqual([...receipt]);
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(gatt.connected).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(gatt.connected).toBe(false);
+});
+
 it('cancels the idle drop during a second job, disconnects after one idle minute and reconnects', async () => {
   const { device, gatt } = printer();
   const request = chooser(device);
