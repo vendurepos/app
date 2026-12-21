@@ -1079,7 +1079,8 @@ test('a coupon the store refuses at send is reopened and recorded at the price p
     await tender.getByTestId('tender-complete').click();
     await expect(receipt).toBeVisible();
     await expect(receipt.getByTestId('receipt-total')).toHaveText('€8.57');
-    await expect(receipt.getByTestId('receipt-change')).toHaveText('€1.43');
+    // The €1.43 was handed over with the first receipt; the reopened sale carries the cash applied.
+    await expect(receipt.getByTestId('receipt-change')).toHaveText('€0.00');
     await expect(receipt.getByText(`coupon ${code} not accepted at send`, { exact: true })).toHaveCount(1);
 
     await expect.poll(() => sent.length).toBe(2);
