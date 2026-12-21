@@ -19,13 +19,17 @@ it('unblinds only permissions that hold the approve permission; unknown permissi
 });
 
 it('keeps the closer\'s blind state from the count until Done (#1191)', () => {
-  expect(closerBlindOn(null, 'counting', true, true)).toBe(true);
-  expect(closerBlindOn(true, 'counting', false, true)).toBe(false);
-  expect(closerBlindOn(true, 'closed', false, true)).toBe(true);
-  expect(closerBlindOn(null, 'closed', false, true)).toBe(false);
-  expect(closerBlindOn(true, 'closed', false, false)).toBeNull();
-  expect(closerBlindOn(true, 'open', false, true)).toBeNull();
-  expect(closerBlindOn(true, undefined, false, true)).toBeNull();
+  expect(closerBlindOn(null, 'counting', true, false)).toBe(true);
+  expect(closerBlindOn(true, 'counting', false, false)).toBe(false);
+  // Closed, closure not yet written: keeps what was counted when the live value flips.
+  expect(closerBlindOn(true, 'closed', false, false)).toBe(true);
+  expect(closerBlindOn(null, 'closed', false, false)).toBe(false);
+  // Closure written: the register has no session, the sheet is shown, the counted value stays.
+  expect(closerBlindOn(true, undefined, false, true)).toBe(true);
+  // Done: no sheet, no session.
+  expect(closerBlindOn(true, undefined, false, false)).toBeNull();
+  // Back to selling.
+  expect(closerBlindOn(true, 'open', false, false)).toBeNull();
 });
 
 it("reads the approver from /tally/v1/info's permissions, and counts blind without it", async () => {

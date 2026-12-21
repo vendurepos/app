@@ -21,10 +21,10 @@ export function useRegisterBlind(session: Session, cashier: readonly string[] | 
   }, [session, cashier]);
   return blind;
 }
-/** #1191: the blind state the till keeps for the closer. While counting it follows the live value; once closed it keeps the last counted value until the closure sheet's Done (no closing session); anything else drops it. */
-export function closerBlindOn(kept: boolean | null, status: string | undefined, liveBlind: boolean, closing: boolean): boolean | null {
+/** #1191: the blind state the till keeps for the closer. While counting it follows the live value; once the session is closed, and while its closure sheet is shown (the written closure's session is no longer the register's session), it keeps the last counted value until Done; anything else drops it. */
+export function closerBlindOn(kept: boolean | null, status: string | undefined, liveBlind: boolean, closureShown: boolean): boolean | null {
   if (status === 'counting') return liveBlind;
-  if (status === 'closed' && closing) return kept ?? liveBlind;
+  if (status === 'closed' || closureShown) return kept ?? liveBlind;
   return null;
 }
 /** The blind cashier's closure line, worded with t (9.3bt); the amount is formatted exactly as before. */

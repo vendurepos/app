@@ -380,8 +380,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const [closingSessionId, setClosingSessionId] = useState<string | null>(null);
   const { id: sessionId, status: sessionStatus } = register.session ?? {};
   useEffect(() => { if (sessionId && isClosingStatus(sessionStatus)) setClosingSessionId(sessionId); }, [sessionId, sessionStatus]);
-  useEffect(() => { setCloserBlind(kept => closerBlindOn(kept, sessionStatus, liveBlind, closingSessionId !== null)); }, [sessionStatus, liveBlind, closingSessionId]);
   const closureShown = !!closingSessionId && register.lastClosure?.id === closingSessionId;
+  useEffect(() => { setCloserBlind(kept => closerBlindOn(kept, sessionStatus, liveBlind, closureShown)); }, [sessionStatus, liveBlind, closureShown]);
   // Settings refuses another register while this till holds its session, a closing one until its closure is written (lib/register-choice.ts holdsRegister).
   useEffect(() => { setTillHoldsSession(holdsRegister(sessionStatus, closureShown)); }, [sessionStatus, closureShown]);
   const registerPanelShown = registerOpen && sessionStatus === 'open';
