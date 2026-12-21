@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import {
   Button, CartColumnHeads, CartLine, CartPanel, ChargeForm, DiscountChips, DiscountForm, HStack, LinePopover, PickStepper, PriceForm, Text, VStack,
@@ -9,6 +9,7 @@ import { capturedMinor, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, 
 import { lineActionIds } from './cart-line-actions';
 import { cartShowsPrice } from './cart-price-column';
 import { cartTotals } from './cart-totals';
+import { applyToBoundSale, chargeFormOnSaleChange, type BoundSale } from './charge-form-binding';
 import { OrderDetailsSheet } from './order-details-sheet';
 import { goneLineText } from './reopen-refused';
 import { useSaleBillPrint } from './sale-receipt';
@@ -88,6 +89,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const row = (label: string, amount: number, testID: string, strong = false) =>
     <MoneyRow key={testID} label={label} amount={money(amount)} testID={testID} strong={strong} />;
   const empty = !order.lineItems.length; // Checkout stays disabled: the plugin refuses a fees-only order (ADR 0005).
+  const cartBare = !order.lineItems.length && !order.fees?.length && !order.shipping?.length;
   const quickDiscounts = loadQuickDiscounts();
   const columns = loadCartColumns();
   const sort = loadCartSort();
@@ -125,9 +127,17 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const pickable = (line: Line) => Number.isInteger(line.quantity) && line.quantity > 0 && display(line.id).amountMinor >= 0 && unpaid(line) > 0;
   // As TallyUI's own Cart: the open discount form, a line's or the order's (lineId null); useSale applies it or says
   // why not. The order discounts are one display figure, so only a single one's chip carries an amount.
-  const [form, setForm] = useState<{ lineId: string | null; kind?: 'price' | 'charge' } | null>(null);
-  // Never apply a form filled for one sale to another.
-  useEffect(() => setForm(null), [order.id]);
+  const [form, setForm] = useState<{ lineId: string | null; kind?: 'price' | 'charge'; saleId?: string } | null>(null);
+  // Never apply a form filled for one sale to another. Only Add charge rebinds from empty to empty (desk ruling 2026-12-21).
+  const lastSale = useRef<BoundSale>({ saleId: order.id, empty: cartBare });
+  useEffect(() => {
+    const previous = lastSale.current;
+    const current = { saleId: order.id, empty: cartBare };
+    lastSale.current = current;
+    if (previous.saleId === current.saleId) return;
+    setForm((open) => open?.kind === 'charge' && chargeFormOnSaleChange(previous, current) === 'rebind'
+      ? { ...open, saleId: order.id } : null);
+  }, [order.id, cartBare]);
   const discountForm = (lineId: string | null, title: string) => form?.lineId === lineId && form.kind === undefined
     ? <DiscountForm key={lineId ?? 'order'} title={title} currency={order.currency} onClose={() => setForm(null)}
       onApply={(discount) => sale.applyDiscount(lineId, discount)} /> : null;
@@ -176,15 +186,16 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
             <ChargeForm currency={order.currency} lineTax={sale.capabilities?.lineTax} taxClasses={taxClasses} shippingTaxFromStore={false}
               shippingMethods={shippingMethods}
               allowPercent pricesIncludeTax={order.pricesIncludeTax || sale.capabilities?.chargeTaxMode ? order.pricesIncludeTax : undefined}
-              onClose={() => setForm(null)} onApply={({ kind, name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax, methodId }) => {
+              onClose={() => setForm(null)} onApply={(input) => applyToBoundSale(sale.registerView().saleId, form.saleId!, () => {
+                const { kind, name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax, methodId } = input;
                 if (kind === 'shipping' && (order.shipping?.length ?? 0) >= MAX_SHIPPING_LINES) return t('vendurepos.cart.shipping_single');
                 const result = kind === 'custom' ? sale.addCustomLine({ name, priceMinor: amountMinor, taxStatus, taxClass })
                   : kind === 'fee' ? sale.addFee({ name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax })
                   : sale.addShipping({ name, amountMinor, taxStatus, taxClass, amountIncludesTax, ...(methodId ? { methodId } : {}) });
                 return typeof result === 'string' ? result : null;
-              }} />
+              })} />
           ) : (
-            <Button testID="add-charge" variant="outline" size="sm" className="mx-3 self-start" onPress={() => { setRemoveError(null); setForm({ lineId: null, kind: 'charge' }); }}>
+            <Button testID="add-charge" variant="outline" size="sm" className="mx-3 self-start" onPress={() => { setRemoveError(null); setForm({ lineId: null, kind: 'charge', saleId: order.id }); }}>
               <Text>{t('vendurepos.cart.add_charge')}</Text>
             </Button>
           ))}
