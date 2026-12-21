@@ -21,6 +21,15 @@ export function useRegisterBlind(session: Session, cashier: readonly string[] | 
   }, [session, cashier]);
   return blind;
 }
+/** #1191: the blind state the till keeps for the closer. Nothing while counting, so the till uses the live value in the same render; once the session is closed, and while its closure sheet is shown (the written closure's session is no longer the register's session), it keeps the value it first saw until Done. The first value is the counter's: the effect that calls this runs before the one that ends the checked cashier, and the live value changes only on a later render. Anything else drops it. */
+export function closerBlindOn(kept: boolean | null, status: string | undefined, liveBlind: boolean, closureShown: boolean): boolean | null {
+  if (status === 'closed' || closureShown) return kept ?? liveBlind;
+  return null;
+}
+/** #1191: the till's blind state: never less blind than the live identity; a blind closer's kept state adds the restriction until Done, so ending their cashier cannot unblind their Z, and nobody checked in after them inherits a closer's figures. */
+export function tillBlind(kept: boolean | null, liveBlind: boolean): boolean {
+  return liveBlind || kept === true;
+}
 /** The blind cashier's closure line, worded with t (9.3bt); the amount is formatted exactly as before. */
 export function blindClosureText(countedCashMinor: number, currency: string, t: AppT): string {
   return t('vendurepos.register_blind.counted', { amount: String(formatMoney({ amount: countedCashMinor, currency })) });

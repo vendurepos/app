@@ -1,4 +1,4 @@
-import { devices, expect, test, type Page, type Route } from '@playwright/test';
+import { devices, expect, test, type Page, type Response, type Route } from '@playwright/test';
 import { APP_EN } from '../lib/app-strings';
 import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
@@ -3219,7 +3219,7 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await expect(page.getByTestId('customers-panel')).toHaveCount(0);
 });
 
-async function openDeviceTill(page: Page, extraPermissions: string[] = []) {
+async function openDeviceTill(page: Page, extraPermissions: string[] = [], { cashierHoldsExtra = true }: { cashierHoldsExtra?: boolean } = {}) {
   const admin = await superadmin(page);
   const { tallyEnsurePosTillRole: tillRole } = await admin('mutation { tallyEnsurePosTillRole { id } }');
   const { activeChannel } = await admin('query { activeChannel { id } }');
@@ -3231,7 +3231,7 @@ async function openDeviceTill(page: Page, extraPermissions: string[] = []) {
   const roleIds = [tillRole.id, refundRole.id];
   const { createApiKey: key } = await admin('mutation ($roleIds: [ID!]!, $name: String!) { createApiKey(input: { roleIds: $roleIds, translations: [{ languageCode: en, name: $name }] }) { apiKey } }', { roleIds, name });
   await admin('mutation ($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }', {
-    input: { firstName: 'Dee', lastName: 'Cashier', emailAddress: email, password, roleIds },
+    input: { firstName: 'Dee', lastName: 'Cashier', emailAddress: email, password, roleIds: cashierHoldsExtra ? roleIds : [tillRole.id] },
   });
   await page.goto('/');
   await page.getByTestId('sign-in-kind-api-key').click();
@@ -3344,6 +3344,40 @@ test('a device-key till ends the checked cashier when its register is closed', a
     await expect(detail).toBeOK();
     return (await detail.json()).closures.items[0]?.closedBy;
   }, { timeout: 30_000 }).toBe(till.email);
+});
+
+test('a blind checked cashier keeps a blind closure sheet when the till key may approve (#1191)', async ({ page }) => {
+  const till = await openDeviceTill(page, ['ApproveTallyPosVariance'], { cashierHoldsExtra: false });
+  await chooseCheckedCashier(page, till);
+  await openRegisterPanel(page);
+  await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
+  const count = page.getByTestId('register-count');
+  await expect(count).toBeVisible();
+  await count.getByTestId('count-amount').fill('100.00');
+  await expect(count.getByTestId('count-close')).not.toHaveText('Close & print');
+  const infos: Response[] = [];
+  page.on('response', r => { if (r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/tally/v1/info')) infos.push(r); });
+  // Fails on a disclosure at any moment of the close, not only at the end.
+  await page.evaluate(() => {
+    const w = window as unknown as { __closureLeak?: string[] };
+    w.__closureLeak = [];
+    // Added nodes too, so an element inserted and removed within one batch is still seen.
+    const seen = (root: ParentNode) => { for (const id of ['closure-figures', 'closure-print']) { const sel = `[data-testid="${id}"]`; if (((root instanceof Element && root.matches(sel)) || root.querySelector(sel)) && !w.__closureLeak!.includes(id)) w.__closureLeak!.push(id); } };
+    new MutationObserver(records => { for (const r of records) for (const n of Array.from(r.addedNodes)) if (n instanceof Element) seen(n); seen(document); }).observe(document.body, { childList: true, subtree: true, attributes: true });
+  });
+  await count.getByTestId('count-close').click();
+  await expect(page.getByTestId('closure-sheet')).toBeVisible();
+  await expect(page.getByTestId('register-bar-cashier')).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
+  await expect.poll(() => infos.length).toBeGreaterThan(0);
+  await infos[infos.length - 1].finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.getByTestId('closure-blind-counted')).toBeVisible();
+  await expect(page.getByTestId('closure-blind-counted')).toContainText('€100.00');
+  await expect(page.getByTestId('closure-figures')).toHaveCount(0);
+  await expect(page.getByTestId('closure-print')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __closureLeak?: string[] }).__closureLeak)).toEqual([]);
+  await page.getByTestId('closure-done').click();
+  await expect(page.getByTestId('closure-sheet')).toHaveCount(0);
 });
 
 test('a device-key till keeps a cashier checked after its register closed', async ({ page }) => {

@@ -83,7 +83,7 @@ import { printXReport } from '../lib/print-x-report';
 import { receiptSkipDue } from '../lib/receipt-hold';
 import { RefundSheet } from '../lib/refund-sheet';
 import { loadVarianceLimitMinor } from '../lib/register-approval';
-import { blindClosureText, useRegisterBlind } from '../lib/register-blind';
+import { blindClosureText, closerBlindOn, tillBlind, useRegisterBlind } from '../lib/register-blind';
 import { loadCloseBy } from '../lib/register-close-by';
 import { loadOpeningFloatMinor } from '../lib/register-float';
 import { fetchRegisters, headerPlace, holdsRegister, registerTitle, setTillHoldsSession, type ListedRegister } from '../lib/register-choice';
@@ -330,7 +330,10 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       variantGone: variantGoneLookup(catalogue.loadedProducts ?? [], catalogue.loadedProducts !== null) }, options);
     resumeSale(orderId);
   } : undefined;
-  const blind = useRegisterBlind(session, cashierPermissions);
+  // #1191: the closer's blind state, kept from the close to the closure sheet's Done (closerBlindOn); it only adds the blind restriction (tillBlind), so ending the checked cashier at close cannot unblind their own Z.
+  const [closerBlind, setCloserBlind] = useState<boolean | null>(null);
+  const liveBlind = useRegisterBlind(session, cashierPermissions);
+  const blind = tillBlind(closerBlind, liveBlind);
   // The sale on screen, published by Sale (lib/live-sale.ts): its taken legs and parked sales' count on the session's Z.
   const liveSale = useRef<LiveSale | null>(null);
   const ownDrafts = useOwnedDrafts(drafts, outbox.orders, identity, liveSale);
@@ -380,6 +383,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const { id: sessionId, status: sessionStatus } = register.session ?? {};
   useEffect(() => { if (sessionId && isClosingStatus(sessionStatus)) setClosingSessionId(sessionId); }, [sessionId, sessionStatus]);
   const closureShown = !!closingSessionId && register.lastClosure?.id === closingSessionId;
+  useEffect(() => { setCloserBlind(kept => closerBlindOn(kept, sessionStatus, liveBlind, closureShown)); }, [sessionStatus, liveBlind, closureShown]);
   // Settings refuses another register while this till holds its session, a closing one until its closure is written (lib/register-choice.ts holdsRegister).
   useEffect(() => { setTillHoldsSession(holdsRegister(sessionStatus, closureShown)); }, [sessionStatus, closureShown]);
   const registerPanelShown = registerOpen && sessionStatus === 'open';
