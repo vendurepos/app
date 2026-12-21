@@ -41,13 +41,19 @@ it('k1 skips only receipts with no server leg counting toward paid', () => {
 it('k2 skips once with auto-show off, waiting for confirmation of this card sale', () => {
   const cashOrder = { payments: [cash] };
   const cardOrder = { payments: [card] };
-  expect(receiptSkipDue(cashOrder, 'o1', true, null, null)).toBe(false);
-  expect(receiptSkipDue(cardOrder, 'o1', true, null, 'o1')).toBe(false);
-  expect(receiptSkipDue(cardOrder, 'o1', false, 'o1', 'o1')).toBe(false);
-  expect(receiptSkipDue(cashOrder, 'o1', false, null, null)).toBe(true);
-  expect(receiptSkipDue(cardOrder, 'o1', false, null, null)).toBe(false);
-  expect(receiptSkipDue(cardOrder, 'o1', false, null, 'o1')).toBe(true);
-  expect(receiptSkipDue(cardOrder, 'o1', false, null, 'o2')).toBe(false);
+  expect(receiptSkipDue(cashOrder, 'o1', true, null, null, false)).toBe(false);
+  expect(receiptSkipDue(cardOrder, 'o1', true, null, 'o1', false)).toBe(false);
+  expect(receiptSkipDue(cardOrder, 'o1', false, 'o1', 'o1', false)).toBe(false);
+  expect(receiptSkipDue(cashOrder, 'o1', false, null, null, false)).toBe(true);
+  expect(receiptSkipDue(cardOrder, 'o1', false, null, null, false)).toBe(false);
+  expect(receiptSkipDue(cardOrder, 'o1', false, null, 'o1', false)).toBe(true);
+  expect(receiptSkipDue(cardOrder, 'o1', false, null, 'o2', false)).toBe(false);
+});
+
+it('keeps a skippable cash receipt while held for change', () => {
+  const cashOrder = { payments: [cash] };
+  expect(receiptSkipDue(cashOrder, 'o1', false, null, null, true)).toBe(false);
+  expect(receiptSkipDue(cashOrder, 'o1', false, null, null, false)).toBe(true);
 });
 
 type Doc = { toJSON(): PosOrder };

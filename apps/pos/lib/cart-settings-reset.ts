@@ -7,6 +7,7 @@ export const CART_SETTING_KEYS = [
   'vendurepos.till.cartColumns',
   'vendurepos.till.openOrdersPosition',
   'vendurepos.till.quickDiscounts',
+  'vendurepos.till.completeWhenPaid',
   'vendurepos.till.autoShowReceipt',
   'vendurepos.till.autoPrint',
 ] as const;

@@ -25,6 +25,7 @@ import { saleVariantGone, taxClassLookup, variantGoneLookup } from '../lib/reope
 import { useApprovalSheet } from '../lib/approval-sheet';
 import { AddToast, useAddToast } from '../lib/add-toast';
 import { loadAutoShowReceipt } from '../lib/auto-show-receipt-setting';
+import { loadCompleteWhenPaid } from '../lib/complete-when-paid-setting';
 import { useCameraScanner } from '../lib/camera-scan';
 import { nativeCamera } from '../lib/native-camera';
 import { cameraScanShown, permissionHook } from '../lib/native-camera-core';
@@ -972,6 +973,8 @@ function Sale({
   useCardReaderConnection(drivers, session);
   const currency = session.settings.currency;
   const configuredFloatMinor = loadOpeningFloatMinor(boundRegisterId);
+  // H4: this till can complete a fully paid sale and show any change above the receipt.
+  const completeWhenPaid = loadCompleteWhenPaid();
   const countSession = register.session;
   // The register refuses to count or close under a tender.
   useEffect(() => {
@@ -1026,7 +1029,8 @@ function Sale({
   const skippedReceipt = useRef<string | null>(null);
   const [confirmedReceipt, setConfirmedReceipt] = useState<string | null>(null);
   useEffect(() => {
-    if (stage.kind !== 'receipt' || !receiptSkipDue(stage.order, stage.order.id, loadAutoShowReceipt(), skippedReceipt.current, confirmedReceipt)) return;
+    if (stage.kind !== 'receipt' || !receiptSkipDue(stage.order, stage.order.id, loadAutoShowReceipt(), skippedReceipt.current, confirmedReceipt,
+      loadCompleteWhenPaid() && stage.order.changeDueMinor > 0)) return;
     skippedReceipt.current = stage.order.id;
     saleDone.show(stage.order.id);
     sale.newSale();
@@ -1051,7 +1055,7 @@ function Sale({
   const tenderPane = (
     <ScrollView>
       <ReaderUnknownNotice order={sale.order} drivers={drivers} t={t} />
-      <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} onOpenReaderSettings={onCardReaderSettings} />
+      <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} completeOnPaid={completeWhenPaid} onOpenReaderSettings={onCardReaderSettings} />
     </ScrollView>
   );
   const lockedCart = (
@@ -1216,6 +1220,7 @@ function Sale({
         )) : stage.kind === 'receipt' ? (
           <ScrollView>
             <SaleReceipt sale={sale} paymentMethods={tenderMethods} store={storeLabel(session)} cashier={identity} till={session.kind === 'api-key' && identity === tillIdentity(session)} registerId={saleRegisterId}
+              changeHeadline={completeWhenPaid}
               onConfirmed={setConfirmedReceipt} onPrintFailedAfterClose={onPrintFailedAfterClose} orders={outbox.orders} capabilities={capabilities} context={receiptContext} />
           </ScrollView>
         ) : register.session?.status === 'conflict' ? cart(

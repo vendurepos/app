@@ -22,10 +22,11 @@ export function receiptSkippable(order: Parameters<typeof receiptHold>[0]): bool
 /**
  * True when the showing receipt should be skipped now (auto-show receipt off), once per order: at once when nothing in it
  * waits on the store, or once SaleReceipt reports the store confirmed it ('print'). Never while it waits or is not paid.
+ * Never while `heldForChange`: a sale that completed itself and gave change keeps its paid screen (H4).
  */
 export function receiptSkipDue(order: Parameters<typeof receiptHold>[0], orderId: string, autoShow: boolean,
-  skippedFor: string | null, confirmedFor: string | null): boolean {
-  return !autoShow && orderId !== skippedFor && (confirmedFor === orderId || receiptSkippable(order));
+  skippedFor: string | null, confirmedFor: string | null, heldForChange: boolean): boolean {
+  return !heldForChange && !autoShow && orderId !== skippedFor && (confirmedFor === orderId || receiptSkippable(order));
 }
 
 /** True when the receipt of `orderId` should auto-print now: an order is showing, it has not auto-printed yet, and its hold is 'print'. */

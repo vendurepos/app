@@ -87,6 +87,8 @@ export const APP_EN = {
   'vendurepos.settings_barcode.barcode_field': 'Barcode custom field: {field}. Set when signing in.',
   'vendurepos.settings_barcode.barcode_field_none': 'none',
   'vendurepos.settings_printing.title': 'Printing',
+  'vendurepos.settings_printing.complete_when_paid': 'Complete sale when paid',
+  'vendurepos.settings_printing.complete_when_paid_help': 'When off, a paid sale waits for Complete, so its payment can still be cancelled first.',
   'vendurepos.settings_printing.show_receipt': 'Show receipt after each sale',
   'vendurepos.settings_printing.show_receipt_help': 'When off, a finished sale goes straight to a new one.',
   'vendurepos.settings_printing.auto_print': 'Print after each sale',

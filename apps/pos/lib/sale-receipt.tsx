@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
-import { Button, discountLabel, orderReference, Text, VStack } from '@tallyui/components';
+import { Button, discountLabel, orderReference, PaidHeadline, Text, VStack } from '@tallyui/components';
 import type { PaymentMethodDescriptor, ServerCapabilities, SyncContext } from '@tallyui/core';
-import { buildReceiptData, type PosOrder, type PrinterProfile, type useSale } from '@tallyui/pos';
+import { buildReceiptData, useCurrencyFormatter, type PosOrder, type PrinterProfile, type useSale } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { loadAutoPrint } from './auto-print-setting';
 import { canEmailReceipt } from './receipt-email';
@@ -23,14 +23,16 @@ import { useAppT } from './use-app-t';
  * A server-captured card payment holds printing and email until the store confirms capture.
  * onConfirmed hears when the showing receipt's hold is 'print', after its auto-print.
  */
-export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMethods, onPrintFailedAfterClose, onConfirmed, orders, capabilities, context }: {
+export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMethods, changeHeadline, onPrintFailedAfterClose, onConfirmed, orders, capabilities, context }: {
   sale: ReturnType<typeof useSale>; store: string; cashier: string; registerId: string; till?: boolean;
   paymentMethods?: readonly PaymentMethodDescriptor[];
+  changeHeadline?: boolean;
   onPrintFailedAfterClose?(text: string): void;
   onConfirmed?(orderId: string): void;
   orders?: RxCollection<PosOrder> | null; capabilities?: ServerCapabilities; context?: SyncContext;
 }) {
   const t = useAppT();
+  const format = useCurrencyFormatter();
   const locale = useDateLocale();
   const mounted = useRef(true);
   useEffect(() => {
@@ -81,6 +83,11 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   };
   return (
     <>
+      {changeHeadline && receipt.changeDueMinor > 0 ? (
+        <View dataSet={{ print: 'hide' }}>
+          <PaidHeadline change={format({ amount: receipt.changeDueMinor, currency: receipt.currency })} className="pt-4" />
+        </View>
+      ) : null}
       <ReceiptView {...view} testID="receipt"
         actions={(
           <>
