@@ -26,6 +26,7 @@ async function openSettings(page: Page, section: string) {
 
 declare global {
   interface Window {
+    originalCreateElement: typeof document.createElement;
     scanTones: number[];
     __demoCollectionsRefused?: number;
     __demoFacetsRefused?: number;
@@ -3436,18 +3437,21 @@ test('the demo signs in with one click, sells, runs a register day, keeps it ove
   await panel.getByTestId('register-panel-close').click();
   const count = page.getByTestId('register-count');
   await count.getByTestId('count-amount').fill('119.04');
+  await expect(count.getByTestId('count-close')).toHaveText('Close & print');
   await count.getByTestId('count-close').click();
   const sheet = page.getByTestId('closure-sheet');
   await expectClosureCash(page, 'Expected', '€119.04');
   await expectClosureCash(page, 'Counted', '€119.04');
   await expect(page.getByTestId('closure-blind-counted')).toHaveCount(0);
-  await sheet.getByTestId('closure-print').click();
-  const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
   await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', 'Z report #1');
+  const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
   expect(printed).toEqual(expect.arrayContaining([
     'Z report · Closure #1', 'Sales 1', 'Sales total €19.04', 'Opening float €100.00', 'Cash sales €19.04',
     'Cash expected €119.04', 'Cash counted €119.04', 'Cash variance €0.00',
   ]));
+  await page.evaluate(() => document.getElementById('vendurepos-print')!.remove());
+  await sheet.getByTestId('closure-print').click();
+  await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', 'Z report #1');
   // The simulated store applied the closure (held until the session's order went, lib/closure-hold.ts).
   await expect.poll(async () => (await demoState(page))?.closures.length, { timeout: 30_000 }).toBe(1);
   await sheet.getByTestId('closure-done').click();
@@ -3472,6 +3476,53 @@ test('the demo signs in with one click, sells, runs a register day, keeps it ove
   expect(consoleErrors).toEqual([]);
 });
 
+test('a second close prints its own Z report, and a print that fails says so', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  const sheet = page.getByTestId('closure-sheet');
+  const frame = page.locator('#vendurepos-print');
+  const lines = page.frameLocator('#vendurepos-print').locator('p');
+  const failed = page.getByTestId('closure-print-failed');
+
+  await openRegister(page, '100.00');
+  await openRegisterPanel(page);
+  await page.getByTestId('register-panel-close').click();
+  await page.getByTestId('count-amount').fill('100.00');
+  await page.getByTestId('count-close').click();
+  await expect(frame).toHaveAttribute('title', 'Z report #1');
+  await sheet.getByTestId('closure-done').click();
+
+  await openRegister(page, '50.00');
+  await openRegisterPanel(page);
+  await page.getByTestId('register-panel-close').click();
+  await page.getByTestId('count-amount').fill('50.00');
+  await page.evaluate(() => {
+    window.originalCreateElement = document.createElement;
+    document.createElement = (tag: string, options?: ElementCreationOptions) => {
+      if (tag === 'iframe') throw new Error('Print failed');
+      return window.originalCreateElement.call(document, tag, options);
+    };
+  });
+  await page.getByTestId('count-close').click();
+  await expect(failed).toHaveText("The Z report didn't print. Use Print the Z report to try again.");
+  await expect(sheet).toBeVisible();
+  await page.evaluate(() => { document.createElement = window.originalCreateElement; });
+  await sheet.getByTestId('closure-print').click();
+  await expect(failed).toHaveCount(0);
+  await expect(frame).toHaveAttribute('title', 'Z report #2');
+  expect(await lines.allTextContents()).toContain('Cash counted €50.00');
+  await sheet.getByTestId('closure-done').click();
+
+  await openRegister(page, '20.00');
+  await openRegisterPanel(page);
+  await page.getByTestId('register-panel-close').click();
+  await page.getByTestId('count-amount').fill('20.00');
+  await page.getByTestId('count-close').click();
+  await expect(frame).toHaveAttribute('title', 'Z report #3');
+  expect(await lines.allTextContents()).toContain('Cash counted €20.00');
+});
+
 test('a till without the approve permission counts blind; after closing it sees what it counted, sent for review, and no expected figure', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('vendurepos.demo.till_role', '1'));
   await page.goto('/demo');
@@ -3488,6 +3539,7 @@ test('a till without the approve permission counts blind; after closing it sees 
   await count.getByTestId('count-amount').fill('100.00');
   await expect(count.getByTestId('count-variance')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('09j-register-count-blind-vendurepos.png') });
+  await expect(count.getByTestId('count-close')).toHaveText('Close register');
   await count.getByTestId('count-close').click();
 
   const sheet = page.getByTestId('closure-sheet');
@@ -3496,6 +3548,7 @@ test('a till without the approve permission counts blind; after closing it sees 
   await expect(sheet.getByTestId('closure-expected-cash')).toHaveCount(0);
   await expect(sheet.getByTestId('closure-print')).toHaveCount(0);
   await expect(sheet).not.toContainText(/Expected|variance/i);
+  await expect(page.locator('#vendurepos-print')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('09k-register-closed-blind-vendurepos.png') });
   await sheet.getByTestId('closure-done').click();
   const card = page.getByTestId('open-register-card');
@@ -4366,6 +4419,7 @@ test("over the till's limit, a close needs a typed approver, recorded as typed",
   await page.getByTestId('approver-confirm').click();
   const sheet = page.getByTestId('closure-sheet');
   await expect(sheet.getByTestId('closure-approved-by')).toHaveText('Approved by Sam (typed)');
+  await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', 'Z report #1');
   await sheet.getByTestId('closure-done').click();
 
   await openSettings(page, 'register');

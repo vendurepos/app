@@ -135,6 +135,7 @@ import { createScanDedupe } from '../lib/device-scanner';
 import { useDeviceScans } from '../lib/use-device-scans';
 import { tenderLabel } from '../lib/tender-label';
 import { unsyncedNote, zReportLines } from '../lib/z-report';
+import { useZOnClose } from '../lib/use-z-on-close';
 
 // Stamped on each closure; the plugin needs a non-empty softwareVersion.
 const APP_VERSION = Constants.expoConfig?.version ?? 'unknown';
@@ -408,6 +409,10 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     await printLines(t('vendurepos.print_title.z_report', { number: closure.number }),
       zReportLines(closure, { store: storeLabel(session), currency, timezone: TIMEZONE, locale, printedAt: new Date().toISOString() }, t));
   };
+  const zOnClose = useZOnClose({
+    shownClosureId: closureShown && closingSessionId ? closingSessionId : null,
+    print: printZ,
+  });
 
   async function handleSignOut() {
     checkRun.current += 1;
@@ -726,6 +731,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
                   outbox={outbox} drafts={ownDrafts} onSaving={setSaving} onHeldPayment={setHeldPayment} register={register} boundRegisterId={boundRegisterId}
                   countRegisterName={registerTitle(listedRegisters, boundRegisterId)}
+                  onCloseAndPrint={Platform.OS === 'web' && !register.blind ? zOnClose.request : undefined}
                   liveSale={liveSale} onHolds={setSaleHolds}
                   onRebindRegister={() => setBoundRegisterId(rebindRegister(defaultStore()))}
                   registerReady={!!registerStore} onTender={setTenderInProgress} onReceipt={setReceiptShown} panelOpen={ordersOpen || reportsOpen || customersOpen || productsOpen || healthOpen || settingsOpen || registerPanelShown || closuresOpen || cashierOpen || handOverOpen || supportOpen || notificationsOpen || checkOpen}
@@ -762,13 +768,14 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {approvalSheet.dialog}
       {closureShown && register.lastClosure ? (
         <>
-          <ClosureSheet register={register} currency={currency} onPrint={printZ} onDone={() => setClosingSessionId(null)} />
+          <ClosureSheet register={register} currency={currency} onPrint={zOnClose.printAgain} onDone={() => setClosingSessionId(null)} />
           {/* Drawn after the sheet, so above it: the store's figures may lag this Z until these orders are sent. */}
-          {register.lastClosure.unsynced_count > 0 || register.blind ? (
+          {register.lastClosure.unsynced_count > 0 || register.blind || zOnClose.failed ? (
             <Portal name="closure-unsynced">
               <View className="fixed left-1/2 top-4 z-50 -translate-x-1/2 rounded-md border border-border bg-background px-4 py-2">
                 <VStack>
                   {register.lastClosure.unsynced_count > 0 ? <Text testID="closure-unsynced">{unsyncedNote(register.lastClosure.unsynced_count, t)}</Text> : null}
+                  {zOnClose.failed ? <Text testID="closure-print-failed" role="alert">{t('vendurepos.closure_print.failed')}</Text> : null}
                   {/* A blind cashier sees what they counted, never the expected figure or the variance (Front desk ruling, 2026-11-21). */}
                   {register.blind ? <Text testID="closure-blind-counted">{blindClosureText(register.lastClosure.counted.cash ?? 0, currency, t)}</Text> : null}
                 </VStack>
@@ -813,7 +820,7 @@ function outboxNotice({ authRequired, refused }: OutboxState, t: AppT): string |
 }
 
 function Sale({
-  countRegisterName, identity, parkedByCashier, canTakeOver,
+  countRegisterName, onCloseAndPrint, identity, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
   onSettingsCard, onCardReaderSettings, tenderMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
@@ -836,6 +843,7 @@ function Sale({
   boundRegisterId: string; registerReady: boolean; onTender(inProgress: boolean): void;
   /** The bound register's name for the close count's title (lib/register-choice.ts registerTitle). */
   countRegisterName?: string;
+  onCloseAndPrint?(sessionId: string): void;
   /** Reports whether the sale's receipt is shown (the catalogue hides it under a full panel). */
   onReceipt(shown: boolean): void;
   onRebindRegister(): void;
@@ -949,6 +957,7 @@ function Sale({
   useCardReaderConnection(drivers, session);
   const currency = session.settings.currency;
   const configuredFloatMinor = loadOpeningFloatMinor(boundRegisterId);
+  const countSession = register.session;
   // The register refuses to count or close under a tender.
   useEffect(() => {
     onTender(stage.kind === 'tender');
@@ -1201,6 +1210,7 @@ function Sale({
             countSlot={<>
               {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidMinor)} /> : null}
               <RegisterCount register={register} currency={currency} approve={approvalSheet.approve}
+                onPrint={onCloseAndPrint && countSession ? () => onCloseAndPrint(countSession.id) : undefined}
                 registerName={countRegisterName}
                 description={countDescription(storeLabel(session), register.session?.opened_at_gmt, identity, new Date(), locale)} />
             </>} cartEmpty={!sale.order.lineItems.length}>
