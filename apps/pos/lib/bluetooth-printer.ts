@@ -24,9 +24,11 @@ const TIMEOUT_PER_WRITE_MS = 100;
 const IDLE_MS = 60_000;
 const devices = new Map<string, BluetoothPrinterDevice>();
 const idleTimers = new WeakMap<BluetoothPrinterDevice, ReturnType<typeof setTimeout>>();
+const runningJobs = new WeakMap<BluetoothPrinterDevice, number>();
 
-// v2's keep-alive: a connected printer stops advertising, so no other till can find it.
+// Disconnect only when idle so other tills can find the printer once it resumes advertising.
 function scheduleIdleDisconnect(device: BluetoothPrinterDevice): void {
+  if (runningJobs.get(device)) return;
   clearTimeout(idleTimers.get(device));
   idleTimers.set(device, setTimeout(() => device.gatt?.disconnect(), IDLE_MS));
 }
@@ -65,6 +67,7 @@ export function bluetoothSinkFor(profile: PrinterProfile): EscPosSink | null {
       }
       rememberBluetoothPrinter(profile.id, device);
       clearTimeout(idleTimers.get(device));
+      runningJobs.set(device, (runningJobs.get(device) ?? 0) + 1);
       const limit = CONNECT_TIMEOUT_MS + Math.ceil(bytes.length / BYTES_PER_WRITE) * TIMEOUT_PER_WRITE_MS;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let timeoutError: PrintError | undefined;
@@ -84,7 +87,7 @@ export function bluetoothSinkFor(profile: PrinterProfile): EscPosSink | null {
             throw new PrintError('failed', `${device.name || 'Bluetooth printer'}: connect failed: ${error instanceof Error ? error.message : error}`, { cause: error });
           }
           if (timeoutError) {
-            scheduleIdleDisconnect(device); // A retry may already be using the link.
+            scheduleIdleDisconnect(device); // An active retry will start the timer when it finishes.
             throw timeoutError;
           }
         }
@@ -94,6 +97,7 @@ export function bluetoothSinkFor(profile: PrinterProfile): EscPosSink | null {
         await Promise.race([print(), timeout]);
       } finally {
         clearTimeout(timer);
+        runningJobs.set(device, runningJobs.get(device)! - 1);
         if (device.gatt?.connected) scheduleIdleDisconnect(device);
       }
     },
