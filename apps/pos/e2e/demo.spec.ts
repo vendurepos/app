@@ -1488,7 +1488,8 @@ test("the Products panel sorts by its headers, across every page, as v2's produc
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
   await panel.getByTestId('product-table-sort-price').click();
   await expect(rows.first()).toHaveAttribute('data-testid', unsortedFirst ?? '');
-  await expect(panel.locator('[data-testid^="product-table-sort-price-"]')).toHaveCount(0);
+  await expect(panel.getByTestId('product-table-sort-price-asc')).toHaveCount(0);
+  await expect(panel.getByTestId('product-table-sort-price-desc')).toHaveCount(0);
   await panel.getByTestId('product-table-sort-name').click();
   await expect(panel.getByTestId('product-table-sort-name-asc')).toBeVisible();
   // The alphabetically last product is the last unsorted row, beyond the first 25: Name ▼ brings it to the top.
