@@ -2470,7 +2470,7 @@ async function expectSaleWaitsForSuperAdmin(page: Page, second: { email: string;
 test('Sign out during a resume that waits on the store leaves the sale parked for its own cashier (#1188)', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const second = await createSecondCashier(page);
-  const { couponCode, code, removePromotion } = await startCouponSale(page);
+  const { couponCode, code } = await startCouponSale(page);
   let release!: () => void;
   try {
     const released = new Promise<void>((resolve) => { release = resolve; });
@@ -2517,7 +2517,12 @@ test('Sign out during a resume that waits on the store leaves the sale parked fo
     await expectSaleWaitsForSuperAdmin(page, second);
   } finally {
     release();
-    await removePromotion();
+    const admin = await superadmin(page);
+    const { promotions } = await admin(`query ($code: String!) {
+      promotions(options: { filter: { couponCode: { eq: $code } } }) { items { id } }
+    }`, { code: couponCode });
+    const { deletePromotion } = await admin('mutation ($id: ID!) { deletePromotion(id: $id) { result } }', { id: promotions.items[0].id });
+    expect(deletePromotion.result).toBe('DELETED');
   }
 });
 

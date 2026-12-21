@@ -2,7 +2,7 @@ import { useLayoutEffect } from 'react';
 import type { UseRegisterSessionOptions, useSale } from '@tallyui/pos';
 
 type Live = ReturnType<typeof useSale>;
-export type LiveSale = Pick<Live, 'registerView' | 'park' | 'order' | 'switching'>;
+export type LiveSale = Pick<Live, 'registerView' | 'park' | 'order' | 'switching' | 'stage'>;
 export type LiveSaleRef = { current: LiveSale | null };
 export type LiveSaleView = ReturnType<NonNullable<UseRegisterSessionOptions['liveSale']>>;
 

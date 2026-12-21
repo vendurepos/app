@@ -445,8 +445,11 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     if (switching.current) return;
     switching.current = true;
     try {
+      // A scan on the receipt may have just started a new sale that has not rendered yet.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const sale = liveSale.current;
       // A receipt is already stored. A sale without a drafts collection cannot be parked, and Sign out must never wait for one.
-      const refusal = receiptShown || !ownDrafts ? null : await parkForSignOut(liveSale.current);
+      const refusal = sale?.stage.kind === 'receipt' || !ownDrafts ? null : await parkForSignOut(sale);
       if (refusal !== null) { setHandOverOpen(false); setSignOutRefusal(refusal); setCashierOpen(true); return; }
       await handleSignOut();
     } finally { switching.current = false; }
