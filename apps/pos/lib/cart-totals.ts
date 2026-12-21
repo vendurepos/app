@@ -1,6 +1,14 @@
 import { taxedLinesFor, taxLinesByRate, type Order } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 
+export function discountRows(display: Pick<Order['display'], 'discountMinor' | 'coupons'>): {
+  coupons: { code: string; amountMinor: number }[]; discountMinor: number;
+} {
+  const coupons = display.coupons ?? [];
+  const couponMinor = coupons.reduce((sum, coupon) => sum + coupon.amountMinor, 0);
+  return { coupons, discountMinor: Math.max(0, display.discountMinor - couponMinor) };
+}
+
 /** A tax rate's testID key: its code and percentage, "incl. " first in an inclusive store. An id, never shown; a rate with no code is keyed `rate`. */
 export function taxRowKey(taxInclusive: boolean, code: string | undefined, ratePpm: number): string {
   return `${taxInclusive ? 'incl. ' : ''}${code ?? 'rate'} ${ratePpm / 10_000}%`;

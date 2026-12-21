@@ -388,6 +388,8 @@ When `/tally/v1/info` advertises `coupons: true`, the till can price codes throu
 From `order.create` version 6, send up to 10 codes in `coupons` with their IDs and discounts, and receipt amounts in
 `display.coupons`. Version 9 adds optional allocations in `coupons[].lines`. Only the matching Vendure promotions apply.
 The sale counts against their usage limits. A refund does not restore a use.
+Walk-in sales without a customer count toward the promotion's total limit. The per-customer limit does not apply
+because Vendure does not count all walk-ins as one customer.
 
 The server refuses a code that is invalid or no longer applies with `coupon_invalid`, and a discount that differs
 beyond the rounding allowance with `total_mismatch`. The till can send the sale again without the code, applying

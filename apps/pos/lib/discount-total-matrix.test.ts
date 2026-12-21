@@ -177,14 +177,15 @@ describe('the till discount totals and frozen 3.19.0 orders', () => {
     }
   });
 
-  it('requires a coupon cell before the till applies coupons', async () => {
+  it('applies coupons only through coupon-pricing.ts, whose cells are in coupon-matrix.test.ts', async () => {
     for (const directory of ['../app', '.']) {
       const root = fileURLToPath(new URL(directory, import.meta.url).href);
       for (const file of await readdir(root, { recursive: true })) {
         if (!/\.tsx?$/.test(file) || /\.(test|spec)\.tsx?$/.test(file) || file.split('/').includes('__tests__')) continue;
         const source = await readFile(join(root, file), 'utf8');
-        expect(source, `${directory}/${file}: this matrix needs a coupon cell before the till applies coupons`)
-          .not.toMatch(/setCoupons\(|couponContext/);
+        const message = `${directory}/${file}: apply coupons only through coupon-pricing.ts, covered by coupon-matrix.test.ts`;
+        expect(source, message).not.toMatch(/setCoupons\(|couponContext/);
+        if (directory !== '.' || file !== 'coupon-pricing.ts') expect(source, message).not.toContain('createStorePricedDiscountCodes');
       }
     }
   });

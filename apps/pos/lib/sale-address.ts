@@ -54,12 +54,12 @@ export function addressBlocked(taxZone: TaxZone | undefined, orderCreate: number
   if (taxZone.strategy === 'address' && taxZone.shippingOutside) return !!shipping?.country && taxZone.shippingOutside.includes(shipping.country);
   return [billing?.country, shipping?.country].some(country => !!country && !taxZone.countries.includes(country));
 }
-/** Checkout's address guard: settle the prefill, then refuse a blocked sale before any tender starts. */
-export async function beginCheckout({ settle, blocked, start, setError, t }: {
-  settle(): void; blocked: boolean; start(): Promise<string | undefined>; setError(error: string | undefined): void; t: AppT;
+/** Settle the address prefill, then refuse a blocked sale before any tender starts. */
+export async function beginCheckout({ settle, blocked, start, setError }: {
+  settle(): void; blocked: string | null; start(): Promise<string | undefined>; setError(error: string | undefined): void;
 }): Promise<void> {
   settle(); // From here a late customer read never pins an address: the sale keeps the one it has now.
-  if (blocked) return setError(addressZoneBlockText(t));
+  if (blocked !== null) return setError(blocked);
   setError(undefined);
   setError(await start());
 }
