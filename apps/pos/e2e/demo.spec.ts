@@ -7365,6 +7365,16 @@ for (const screen of ['wide', 'phone']) {
       await apronTotal.click();
       await expect(mugTotal).toHaveAttribute('aria-expanded', 'false');
       await expect(apronTotal).toHaveAttribute('aria-expanded', 'true');
+      await page.keyboard.press('Escape');
+      await expect(mugTotal).toHaveAttribute('aria-expanded', 'false');
+      await expect(apronTotal).toHaveAttribute('aria-expanded', 'false');
+      await mugTotal.focus();
+      await page.keyboard.press('Enter');
+      await expect(mugTotal).toHaveAttribute('aria-expanded', 'true');
+      await apronTotal.focus();
+      await page.keyboard.press('Enter');
+      await expect(mugTotal).toHaveAttribute('aria-expanded', 'false');
+      await expect(apronTotal).toHaveAttribute('aria-expanded', 'true');
       await mugTotal.click();
     }
     await expect(remove).toBeVisible();
@@ -7383,6 +7393,37 @@ for (const screen of ['wide', 'phone']) {
     }
   });
 }
+
+test('a mug scanned while its line slides away stays on the sale', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Canvas Apron')).click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+
+  const cart = page.getByTestId('cart').filter({ visible: true });
+  const mug = cart.getByTestId('cart-line-TALLY-MUG');
+  const mugTotal = mug.getByTestId('cart-line-total');
+  const remove = mug.getByTestId('cart-line-remove');
+  const quantity = mug.getByTestId('quantity-popover-trigger');
+  await mugTotal.click();
+  await expect(remove).toBeInViewport();
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('[data-testid="cart-line-TALLY-MUG"] [data-testid="cart-line-remove"]')!.click();
+    document.querySelector<HTMLElement>('[data-testid="product-tile-Tally Fixture Mug"]')!.click();
+  });
+  await expect(quantity).toHaveText('2');
+  await expect(mugTotal).toHaveAttribute('aria-expanded', 'false');
+  await expect(cart.getByTestId('cart-total')).toHaveText('€60.68');
+  await page.waitForTimeout(600);
+  await expect(quantity).toHaveText('2');
+  await mugTotal.click();
+  await remove.click();
+  await expect(mug).toHaveCount(0);
+  await expect(cart.getByTestId('cart-total')).toHaveText('€41.64');
+});
 
 test('a demo cashier adds a fee, removes one and sells with a Reduced-class fee', async ({ page }) => {
   await page.goto('/demo');

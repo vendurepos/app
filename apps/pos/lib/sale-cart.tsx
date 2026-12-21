@@ -104,10 +104,14 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
     unlockedNow.current = !locked;
     return () => { unlockedNow.current = false; };
   }, [locked]);
-  const stripRemove = (kind: StripKind, id: string) => {
-    const { refusal, kept } = removeFromStrip(sale, { kind, id, saleId: order.id, unlocked: unlockedNow.current });
-    if (typeof refusal === 'string' || (kind !== 'line' && !kept)) setRemoveError(refusal);
+  const stripRemove = (kind: StripKind, id: string, quantity?: number) => {
+    const { refusal, kept } = removeFromStrip(sale, { kind, id, quantity, saleId: order.id, unlocked: unlockedNow.current });
+    setRemoveError(refusal);
     return kept ? 'refused' : null;
+  };
+  const removeLine = (id: string) => {
+    setRemoveError(null);
+    sale.remove(id);
   };
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [taxExemptRefused, setTaxExemptRefused] = useState(false);
@@ -231,13 +235,13 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
             onSplit={locked ? undefined : () => setRemoveError(sale.splitLine(line.id))} picking={picker !== undefined}
             quantitySlot={picker ? (pickable(line) ? <PickStepper picker={picker} id={line.id} name={line.name} unpaid={unpaid(line)}
               currency={order.currency} /> : undefined) : locked ? undefined : <LinePopover kind="quantity" lineName={line.name} currency={order.currency} value={line.quantity}
-              commit="close" onRemove={() => sale.remove(line.id)}
+              commit="close" onRemove={() => removeLine(line.id)}
               onApply={(quantity) => { sale.setQuantity(line.id, quantity); return null; }}
               actions={lineActionIds({ canEditPrice, priceShown: showPrice }).map((id) => {
                 switch (id) {
                   case 'discount': return { id, label: t('vendurepos.cart.discount'), onPress: () => setForm({ lineId: line.id }) };
                   case 'price': return { id, label: t('vendurepos.cart.price'), onPress: () => setForm({ lineId: line.id, kind: 'price' }) };
-                  case 'remove': return { id, label: t('vendurepos.cart.remove'), destructive: true, onPress: () => sale.remove(line.id) };
+                  case 'remove': return { id, label: t('vendurepos.cart.remove'), destructive: true, onPress: () => removeLine(line.id) };
                 }
               })} />}
             priceSlot={!locked && canEditPrice ? <LinePopover kind="price" lineName={line.name} currency={order.currency} value={line.unitPriceMinor}
@@ -245,7 +249,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
               onApply={(minor) => sale.setUnitPrice(line.id, minor)} /> : undefined} />
         );
         return <VStack testID={`cart-line-${line.sku || line.id}`} space="none" className="border-b border-border">
-          {locked ? renderLine() : <CartLineStrip name={line.name} onRemove={() => stripRemove('line', line.id)}>
+          {locked ? renderLine() : <CartLineStrip name={line.name} onRemove={() => stripRemove('line', line.id, line.quantity)}>
             {renderLine}
           </CartLineStrip>}
           {highlightSku && line.sku && line.sku === highlightSku ? (
