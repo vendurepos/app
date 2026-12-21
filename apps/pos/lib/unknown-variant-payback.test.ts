@@ -550,8 +550,10 @@ it('FC4 completes a sale with a fee and a carried coupon at its parked total', a
   expect(stored?.totalMinor).toBe(parked.totalMinor);
   const { payload } = pos.toOrderCreateEnvelope(stored!.toMutableJSON(), 'device-1', 1, { maxVersion: 10 });
   expect(payload.totalMinor).toBe(1452);
+  expect(payload.discountMinor).toBe(80);
   expect(payload.lines).toMatchObject([{ discountMinor: 80 }]);
   expect(payload.fees).toMatchObject([{ name: 'Gift wrap', amountMinor: 500 }]);
   expect(payload).not.toHaveProperty('coupons');
   expect(payload.display?.orderDiscountMinor).toBe(80);
+  expect(payload.display).not.toHaveProperty('coupons');
 });
