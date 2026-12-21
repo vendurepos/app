@@ -96,6 +96,13 @@ it('summarizes USB without an address', () => {
   expect(printerSummary({ id: 'usb', name: 'USB printer', connectionType: 'usb', columns: 32 }, englishT)).toBe('USB · 58 mm');
 });
 
+it('shows the make in place of a WebUSB address and keeps a typed USB address', () => {
+  const usb: PrinterProfile = { ...printer, connectionType: 'usb', address: 'webusb:1208:42:A' };
+  expect(printerSummary(usb, englishT)).toBe('USB · Epson · 80 mm');
+  expect(printerSummary({ ...usb, vendor: undefined }, englishT)).toBe('USB · Other · 80 mm');
+  expect(printerSummary({ ...usb, address: '/dev/usb/lp0' }, englishT)).toBe('USB · /dev/usb/lp0 · 80 mm');
+});
+
 it('names each connection and make as v2 does', () => {
   expect(PRINTER_CONNECTIONS.map(({ value }) => connectionLabel(value, englishT))).toEqual(['Network', 'Bluetooth', 'USB']);
   expect(PRINTER_VENDORS.map(({ value }) => vendorLabel(value, englishT))).toEqual(['Epson', 'Star', 'Other']);

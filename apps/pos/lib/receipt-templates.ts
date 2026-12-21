@@ -1,6 +1,7 @@
 import type { ReceiptTemplate } from '@tallyui/core';
-import { networkSinkFor, resolvePrinter, SYSTEM_PRINTER_ID, type PrinterProfile } from '@tallyui/pos';
+import { resolvePrinter, SYSTEM_PRINTER_ID, type PrinterProfile } from '@tallyui/pos';
 import type { AppT } from './app-strings';
+import { directSinkFor } from './usb-printer';
 
 /** TallyUI's routing shape for a template: no body here, as Standard prints TallyUI's own template body, not the on-screen receipt (ADR 0012). */
 export type AppReceiptTemplate = Pick<ReceiptTemplate, 'id' | 'kind' | 'engine' | 'paper'>;
@@ -26,9 +27,9 @@ export function printerName(printer: PrinterProfile, t: AppT): string {
   return printer === PRINT_DIALOG ? t('vendurepos.receipt_templates.print_dialog') : printer.name;
 }
 
-/** The printers a template can go to: the dialog and the printers the app can reach directly (networkSinkFor). */
+/** The printers a template can go to: the dialog and the printers the app can reach directly. */
 export function routablePrinters(profiles: readonly PrinterProfile[]): PrinterProfile[] {
-  return [PRINT_DIALOG, ...profiles.filter((profile) => networkSinkFor(profile) !== null)];
+  return [PRINT_DIALOG, ...profiles.filter((profile) => directSinkFor(profile) !== null)];
 }
 
 /** resolvePrinter over routablePrinters: null and PRINT_DIALOG both mean the dialog. */
