@@ -257,6 +257,27 @@ it("lists the order's discount, fee, rounding and shipping under Items, and they
   expect(view.total).toBe(money(2511));
 });
 
+it.each([
+  { reason: 'D1 recorded name', recorded: '{"name":"Courier"}', methods: ['In-store collection'], expected: ['Courier'] },
+  { reason: 'D2 null field', recorded: null, methods: ['Post'], expected: ['Post'] },
+  { reason: 'D2 bad JSON', recorded: '{', methods: ['Post'], expected: ['Post'] },
+  { reason: 'D2 JSON null', recorded: 'null', methods: ['Post'], expected: ['Post'] },
+  { reason: 'D2 empty name', recorded: '{"name":""}', methods: ['Post'], expected: ['Post'] },
+  { reason: 'D3 two lines', recorded: '{"name":"Courier"}', methods: ['Post', 'Express'], expected: ['Post', 'Express'] },
+])('$reason lists shipping as $expected', ({ recorded, methods, expected }) => {
+  const order = bareOrder({
+    customFields: {
+      tallySaleAt: null, tallyCashierRef: null, tallyRegisterId: null, tallyClientOrderId: null,
+      tallySessionId: null, tallyRejected: null, tallyRejectedClientOrderId: null,
+      tallyPayments: null, tallySnapshot: null, tallyShipping: recorded,
+    },
+    shippingLines: methods.map(name => ({
+      shippingMethod: { name }, price: 500, priceWithTax: 595, discountedPrice: 500, discountedPriceWithTax: 595,
+    })),
+  });
+  expect(orderDetailView(order, englishT).lineItems.map(item => item.name)).toEqual(expected);
+});
+
 it('says an order that is gone, a refused read and a failed read in words', () => {
   expect(orderDetailNotice(new ConnectorUnauthorizedError('x', 403), englishT))
     .toEqual({ text: "This till can't read the store's orders: its role lacks the Read order permission. Ask the store's admin to add it.", retry: false });

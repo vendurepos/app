@@ -21,6 +21,8 @@ export const DEMO_INFO = {
   receiptEmail: { v: 1 }, // the demo answers the receipt-email route (lib/receipt-email.ts), sending and storing nothing
   // 10.2n: the demo answers the product edit route (fetch.ts); the plugin advertises it from vendurepos/app#878
   productEdit: { v: 1 },
+  // The channel's shipping methods (shipping-methods.service.ts).
+  shippingMethods: [{ id: 'standard-shipping', name: 'Standard shipping' }, { id: 'express-shipping', name: 'Express shipping' }],
   // The channel's Tally POS tender methods (3.2a-2, payment-methods.service.ts): the till's tender tiles.
   paymentMethods: [
     { code: 'cash', name: 'Cash', kind: 'cash' }, { code: 'card-terminal', name: 'Card terminal', kind: 'card' },

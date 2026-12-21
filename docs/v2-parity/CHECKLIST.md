@@ -77,6 +77,8 @@ This file is the screen-by-screen, flow-by-flow list behind that goal. `AUDIT.md
   - Without the capability (plugin 0.5.0 or older), the till sends exactly what it sent before, and the switch shows only in a tax-inclusive store. The demo store does not advertise it, so the demo's tax-exclusive till shows no switch.
   - Smoke e2e: "with chargeTaxMode, a fee entered including tax in a tax-exclusive channel reaches the store as entered, its gross kept", and "with chargeTaxMode, in a tax-inclusive channel, a fee and shipping entered without tax reach the store as entered, a cent-exact".
 
+  Done (2.10c, H24): Add charge › Shipping offers the store's shipping methods in a Shipping Method select, as v2's Add Shipping does; the choice is optional, changes neither name nor amount, shows under the cart row and goes on the order as `methodId` (plugin `/info` `shippingMethods`, app#1207; demo e2e "Add charge offers the store's shipping methods, and the chosen one goes on the order"). v2 has no picture of its Add Shipping form, so the pair uses its Add Fee form.
+
   *Left:* none for fees and shipping.
 - [x] **2.11 Order details dialog:** customer note, tax exempt, void. VendurePOS has only an order discount. Partly done (#265): a ⋮ beside Checkout opens Order details with Void. Done (#284, P2.11a): the customer note, sent in order.create v7, which the plugin now takes (versions 6 and 7), with a demo shot of Order details holding the note. Done (2.11b, this PR): Print in Order details prints the open sale as a bill titled "Bill — not paid", with no payment, change or order number and no change to the sale (shots 04i-cart-print-bill). Done (#567, with plugin 0.8.0's order.create 13): Order details has the tax-exempt switch and its reason fields, and the receipt and a reprint show the Tax exempt row (#569); a till without TallyPosTaxExempt refuses a kept exempt sale (#568, #572). *Left:* none.
 - [x] **2.12 Toast when an item is added.** Done (spec B9): every add the sale takes, by tap or scan, shows "<item> added to cart" at the top of the till for 2.5 s; a refused add shows none, and the toast never takes a tap (demo e2e "a toast when an item is added"). *App.*
@@ -86,6 +88,7 @@ This file is the screen-by-screen, flow-by-flow list behind that goal. `AUDIT.md
 | ![](demo-pairs/04j-cart-open-orders-wcpos.webp) | ![](demo-pairs/04j-cart-open-orders-vendurepos.webp) |
 | ![](demo-pairs/04d-cart-price-keypad-wcpos.webp) | ![](demo-pairs/04d-cart-price-keypad-vendurepos.webp) |
 | ![](demo-pairs/04i-cart-order-details-wcpos.webp) | ![](demo-pairs/04i-cart-order-details-vendurepos.webp) |
+| ![](demo-pairs/04f-cart-add-fee-wcpos.webp) | ![](demo-pairs/04f-cart-charge-shipping-method-vendurepos.webp) |
 
 ## 3. Checkout and tender (every sale)
 

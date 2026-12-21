@@ -89,6 +89,7 @@ export function refundStateLabel(state: string, t: AppT): string {
 /**
  * The order's own figures as text; the only arithmetic is tax = totalWithTax - total.
  * Items lists the lines, then each surcharge (the till's discount, fees, rounding), then each shipping line.
+ * The plugin prices every till shipping charge through its own "In-store collection" method, so use the recorded name.
  * Subtotal is Vendure's subTotalWithTax: the lines and surcharges, not shipping.
  * Paid counts Settled and Authorized payments; Refunded counts Settled and Pending refunds (a Pending one is shown as In progress). Remaining is totalWithTax - Paid, never below 0:
  * Vendure keeps totalWithTax after a refund, so a refund never makes money due again.
@@ -97,6 +98,11 @@ export function refundStateLabel(state: string, t: AppT): string {
 export function orderDetailView(order: VendureOrder, t: AppT): OrderDetailView {
   const money = (amount: number) => formatMoney({ amount, currency: order.currencyCode }) ?? '';
   const payments = order.payments ?? [];
+  let shippingName: unknown;
+  const recorded = order.customFields?.tallyShipping;
+  if (order.shippingLines.length === 1 && recorded) {
+    try { shippingName = JSON.parse(recorded)?.name; } catch { /* Use the method's name. */ }
+  }
   const paid = payments.filter(p => p.state === 'Settled' || p.state === 'Authorized').reduce((sum, p) => sum + p.amount, 0);
   const refunded = payments.flatMap(p => p.refunds).filter(r => r.state === 'Settled' || r.state === 'Pending').reduce((sum, r) => sum + r.total, 0);
   return {
@@ -110,7 +116,7 @@ export function orderDetailView(order: VendureOrder, t: AppT): OrderDetailView {
       })),
       ...order.surcharges.map(surcharge => ({ name: surcharge.description, quantity: 1, total: money(surcharge.priceWithTax) })),
       ...order.shippingLines.map(shippingLine => ({
-        name: shippingLine.shippingMethod.name, quantity: 1, total: money(shippingLine.discountedPriceWithTax),
+        name: typeof shippingName === 'string' && shippingName || shippingLine.shippingMethod.name, quantity: 1, total: money(shippingLine.discountedPriceWithTax),
       })),
     ],
     subtotal: money(order.subTotalWithTax),
