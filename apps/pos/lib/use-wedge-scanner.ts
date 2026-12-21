@@ -62,6 +62,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
     // The money field or keypad, and the keys kept out of it until the run proves not to be a scan.
     let field: HTMLElement | null = null;
     let replayTarget: HTMLElement | null = null;
+    let replayPanel: HTMLElement | null = null;
     let replaying = false;
     let held = '';
     let release: ReturnType<typeof setTimeout> | undefined;
@@ -76,8 +77,11 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         const keys = held;
         held = '';
         flushed = true;
-        // Line popovers take keys wherever the focus is, so their panel can stand in for a remounted button. The payment pane never does.
-        const to = replayTarget?.isConnected ? replayTarget : field.matches(POPOVER_PANELS) ? field : null;
+        // Every open popover listens on the whole document, so replay digits only into the line popover they were
+        // typed in and only while it is open. Its panel stands in for a remounted button. The payment pane never falls back.
+        const popover = replayPanel?.matches(POPOVER_PANELS) ? replayPanel : null;
+        const open = popover?.isConnected && getComputedStyle(popover).pointerEvents !== 'none';
+        const to = popover && !open ? null : replayTarget?.isConnected ? replayTarget : open ? popover : null;
         if (!to?.isConnected || keypad(to) !== field) return;
         replaying = true;
         for (const key of keys) {
@@ -155,6 +159,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           if (!money) {
             event.stopPropagation();
             replayTarget = target;
+            replayPanel = field;
             if (fast && !event.repeat) stopped.add(event.key);
           }
         } else if (fast && !event.repeat) {

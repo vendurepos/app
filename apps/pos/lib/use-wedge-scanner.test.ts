@@ -617,3 +617,32 @@ it('a digit typed just before the quantity keypad remounts its buttons still goe
   vi.advanceTimersByTime(100);
   expect(value()).toBe('34');
 });
+
+it("a digit held for one line's quantity never lands in another line's price, its buttons remounted", () => {
+  const A = keypad('quantity-popover-panel', false);
+  type('3', WEDGE_GAP_MS, A.button, false);
+  A.button.remove();
+  A.panel.appendChild(document.createElement('button'));
+  A.panel.style.pointerEvents = 'none';
+  const B = keypad('price-popover-panel', false);
+  vi.advanceTimersByTime(100);
+  expect(A.value()).toBe('');
+  expect(B.value()).toBe('');
+});
+
+it("a digit held for one line's quantity never lands in another line's price, its button still there", () => {
+  const A = keypad('quantity-popover-panel', false);
+  type('3', WEDGE_GAP_MS, A.button, false);
+  A.panel.style.pointerEvents = 'none';
+  const B = keypad('price-popover-panel', false);
+  vi.advanceTimersByTime(100);
+  expect(A.value()).toBe('');
+  expect(B.value()).toBe('');
+});
+
+it('a digit typed into an open quantity keypad goes in after the replay', () => {
+  const { button, value } = keypad('quantity-popover-panel', false);
+  type('3', WEDGE_GAP_MS, button, false);
+  vi.advanceTimersByTime(100);
+  expect(value()).toBe('3');
+});
