@@ -7,6 +7,7 @@ import { barcodeOf, CATALOGUE, type CatalogueProduct } from './catalogue';
 import { demoFacetValues } from './facets';
 import { demoCategoryImage, demoProductImage } from './product-images';
 import type { TallyClosureRead } from '../closure-history';
+import type { CouponPricingRequest } from '../coupon-pricing';
 import type { SalesReportV2, SalesReportV3, SalesReportV5, SalesReportV6 } from '../sales-report';
 import type { ListedRegister } from '../register-choice';
 
@@ -16,6 +17,7 @@ export const DEMO_STORAGE_KEY = 'vendurepos.demo-store.v1';
 export const DEMO_INFO = {
   contracts: { 'order.create': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], register: [1], 'order.refund': [1] },
   maxShippingLines: 1,
+  coupons: true,
   lineTax: { none: true, classes: true },
   taxRounding: { granularity: 'per_rate_group_items', mode: 'half_up' },
   receiptEmail: { v: 1 }, // the demo answers the receipt-email route (lib/receipt-email.ts), sending and storing nothing
@@ -33,6 +35,9 @@ export const DEMO_INFO = {
 export const DEMO_INFO_NO_REFUND_KEY = 'vendurepos.demo.info_no_refund';
 // e2e only: the demo's /info without paymentMethods, as a store on a plugin before 3.2a answers.
 export const DEMO_INFO_NO_METHODS_KEY = 'vendurepos.demo.info_no_methods';
+// e2e only: a store that does not advertise coupon pricing.
+export const DEMO_INFO_NO_COUPONS_KEY = 'vendurepos.demo.info_no_coupons';
+export const DEMO_COUPON = { code: 'welcome10', id: 'demo-welcome10', percent: 10 } as const;
 /** The demo's second register (CHECKLIST 6.6), listed by GET /tally/v1/registers so the register picker has another to choose. */
 export const DEMO_FRONT_COUNTER = { id: 'demo-front-counter', name: 'Front counter' } as const;
 // The demo exposes the seed's tax-exclusive EUR shop-floor channel.
@@ -272,10 +277,40 @@ export class DemoStore {
 
   info() {
     const noRefund = this.storage?.getItem(DEMO_INFO_NO_REFUND_KEY) === '1', noMethods = this.storage?.getItem(DEMO_INFO_NO_METHODS_KEY) === '1';
-    if (!noRefund && !noMethods) return DEMO_INFO;
+    const noCoupons = this.storage?.getItem(DEMO_INFO_NO_COUPONS_KEY) === '1';
+    if (!noRefund && !noMethods && !noCoupons) return DEMO_INFO;
     const { 'order.refund': _refund, ...contracts } = DEMO_INFO.contracts;
-    const { paymentMethods: _methods, ...withoutMethods } = DEMO_INFO;
-    return { ...(noMethods ? withoutMethods : DEMO_INFO), contracts: noRefund ? contracts : DEMO_INFO.contracts };
+    const { paymentMethods, coupons, ...info } = DEMO_INFO;
+    return { ...info, contracts: noRefund ? contracts : DEMO_INFO.contracts,
+      ...(!noMethods ? { paymentMethods } : {}), ...(!noCoupons ? { coupons } : {}) };
+  }
+
+  priceCoupons(body: unknown): { status: number; body: unknown } {
+    const invalid = { status: 400, body: { code: 'invalid_payload', message: 'Expected a sale to price' } };
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return invalid;
+    const { currency, codes, lines } = body as CouponPricingRequest;
+    if (currency !== DEMO_CHANNEL.defaultCurrencyCode || !Array.isArray(codes) || codes.length < 1 || codes.length > 10
+      || codes.some(code => typeof code !== 'string' || !code.length)
+      || !Array.isArray(lines) || lines.length < 1 || lines.length > 100
+      || lines.some(line => typeof line?.clientLineId !== 'string' || !line.clientLineId.length
+        || !Number.isInteger(line.quantity) || line.quantity < 1
+        || !Number.isInteger(line.unitPriceMinor) || line.unitPriceMinor < 0
+        || (line.discountMinor !== undefined && (!Number.isInteger(line.discountMinor) || line.discountMinor < 0)))) return invalid;
+    const unknown = codes.find(code => code.toLowerCase() !== DEMO_COUPON.code);
+    if (unknown) return { status: 200, body: { refusal: `Coupon ${unknown} isn't valid` } };
+    const amounts = [];
+    for (const line of lines) {
+      const price = line.unitPriceMinor * line.quantity;
+      const amountMinor = Math.round(price * DEMO_COUPON.percent / PERCENT);
+      if (!amountMinor) continue;
+      if (amountMinor + (line.discountMinor ?? 0) > price) {
+        return { status: 200, body: { refusal: `Coupon ${codes[0]} and the line's discount together exceed its price` } };
+      }
+      amounts.push({ lineId: line.clientLineId, amountMinor });
+    }
+    if (!amounts.length) return { status: 200, body: { refusal: `Coupon ${codes[0]} doesn't apply to this sale` } };
+    const coupon = { couponId: DEMO_COUPON.id, code: DEMO_COUPON.code, lines: amounts };
+    return { status: 200, body: { priced: Object.fromEntries(codes.map(code => [code, coupon])) } };
   }
 
   reset(): void {
@@ -533,7 +568,7 @@ export class DemoStore {
     if (!payload) return null;
     const summary = this.orderSummaries()[Number(id) - 1];
     const info = this.info();
-    const listedCodes: string[] = 'paymentMethods' in info ? info.paymentMethods.map(listed => listed.code) : [];
+    const listedCodes = info.paymentMethods?.map(listed => listed.code) ?? [];
     const surcharges = (payload.fees ?? []).map((fee, index) => {
       const gross = payload.pricesIncludeTax ? fee.amountMinor : fee.amountMinor + fee.taxMinor;
       return { id: `${id}-fee-${index}`, description: fee.name, sku: '', price: gross - fee.taxMinor, priceWithTax: gross };
@@ -547,7 +582,12 @@ export class DemoStore {
     const charges = [...surcharges, ...shippingLines];
     const goodsGross = payload.totalMinor - charges.reduce((sum, charge) => sum + charge.priceWithTax, 0);
     const goodsNet = payload.totalMinor - payload.taxMinor - charges.reduce((sum, charge) => sum + charge.price, 0);
-    const weights = payload.lines.map(line => Math.max(0, line.unitPriceMinor * line.quantity - (line.discountMinor ?? 0)));
+    const allocations = (payload.coupons ?? []).flatMap(coupon => coupon.lines ?? []);
+    const weights = payload.lines.map(line => {
+      const coupons = allocations.filter(share => share.clientLineId === line.clientLineId)
+        .reduce((sum, share) => sum + share.discountMinor + (payload.pricesIncludeTax ? share.discountTaxMinor : 0), 0);
+      return Math.max(0, line.unitPriceMinor * line.quantity - (line.discountMinor ?? 0) - coupons);
+    });
     const grossShares = largestRemainder(goodsGross, weights);
     const netShares = largestRemainder(goodsNet, weights);
     const variants = this.products().flatMap(product => product.variants);
@@ -577,7 +617,7 @@ export class DemoStore {
       };
     });
     return {
-      ...summary, active: false, couponCodes: [], discounts: [],
+      ...summary, active: false, couponCodes: (payload.coupons ?? []).map(c => c.code), discounts: [],
       fulfillments: payload.clientOrderId === DEMO_WEB_ORDER.clientOrderId ? DEMO_WEB_ORDER.fulfillments : [],
       customFields: { ...summary.customFields as Record<string, unknown>, tallyPayments: JSON.stringify(payload.payments), tallyShipping: null,
         tallySnapshot: JSON.stringify({ display: payload.display, taxByRate: payload.taxByRate }) },
@@ -791,6 +831,14 @@ export class DemoStore {
         const product = products.find(product => product.variants.some(variant => variant.id === line.variantId));
         if (!product || product.enabled === false) {
           result = refuse('unknown_variant', `Variant ${line.variantId} is missing or disabled`);
+          break;
+        }
+      }
+    }
+    if (isOrder && result.status === 'applied') {
+      for (const { code } of p.coupons ?? []) {
+        if (code.toLowerCase() !== DEMO_COUPON.code) {
+          result = refuse('coupon_invalid', `Coupon ${code} isn't valid`, { couponCode: code });
           break;
         }
       }

@@ -106,3 +106,13 @@ export const StoreIcon = createSvgIcon('StoreIcon', () => (
     <Path d="M9 21v-4a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v4" />
   </>
 ));
+
+// Tabler's `circle-percentage` outline is v2's coupon chip glyph.
+export const DiscountIcon = createSvgIcon('DiscountIcon', () => (
+  <>
+    <Path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" />
+    <Path d="M9 15.075l6 -6.075" />
+    <Path d="M9 9.105v.015" />
+    <Path d="M15 15.12v.015" />
+  </>
+));

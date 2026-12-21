@@ -32,6 +32,7 @@
  * POST /tally/v1/commands (register.movement.void) — apps/pos/app/index.tsx via order-transport.ts.
  * POST /tally/v1/commands (register.closure.submit) — apps/pos/lib/closure-hold.ts via order-transport.ts.
  * POST /tally/v1/commands (order.refund) — apps/pos/lib/refund-sheet.tsx via till-refund.ts and order-transport.ts.
+ * POST /tally/v1/coupons/price — apps/pos/lib/coupon-pricing.ts.
  * POST /tally/v1/orders/:code/receipt-email — apps/pos/lib/receipt-email.ts.
  * GET and POST /tally/v1/products/:id/edit — the till's product edit via @tallyui/connector-vendure productEdit (10.2n).
  * GET /tally/v1/reports/sales/v5 — apps/pos/lib/sales-report.ts via lib/use-store-sales.ts.
@@ -96,6 +97,7 @@ const ADMIN_PATH = '/admin-api';
 const INFO_PATH = '/tally/v1/info';
 // The plugin's register list (CHECKLIST 6.6).
 const REGISTERS_PATH = '/tally/v1/registers';
+const COUPON_PRICING_PATH = '/tally/v1/coupons/price';
 // The plugin's receipt-email route (CHECKLIST 12.1), with the order code as its one captured segment.
 const RECEIPT_EMAIL_ROUTE = /^\/tally\/v1\/orders\/([^/]+)\/receipt-email$/;
 // The plugin's product edit route, with the product id as its one captured segment.
@@ -196,6 +198,10 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
     if (route === COMMANDS_PATH) {
       const { commands } = await request.json();
       return reply({ results: commands.map((command: Parameters<DemoStore['apply']>[0]) => store.apply(command)) });
+    }
+    if (request.method === 'POST' && route === COUPON_PRICING_PATH) {
+      const result = store.priceCoupons(await request.json().catch(() => null));
+      return reply(result.body, undefined, result.status);
     }
     const receipt = request.method === 'POST' ? RECEIPT_EMAIL_ROUTE.exec(route) : null;
     if (receipt) {

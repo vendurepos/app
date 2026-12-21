@@ -260,11 +260,11 @@ v2 paths below are under `monorepo/`; "core" means `packages/core/src`.
   - Line and order discounts.
   - Line price edit.
   - Fees, one shipping line and custom items (order.create v5).
+  - Coupon codes, i.e. Vendure promotions, priced and recorded by the store (order.create v6; CHECKLIST 2.13).
   - E2E: "a discounted sale"; "fees, a shipping charge and a custom item…".
 - **Gap:**
   - **shared:** several open orders in `@tallyui/pos`'s order manager, with a tab strip in `@tallyui/components`.
   - **shared + plugin:** an order note. `CartNoteInput` ships, but order.create v5 has no note field: it needs an order.create v6 `note` in `@tallyui/core`, and the plugin must apply it as a Vendure order note.
-  - **plugin + shared:** coupons, i.e. Vendure promotions on POS orders (off by ADR 0002, so a contract question first).
   - **shared:** quick discount keys (`DiscountForm` presets).
 
 ### 14. Products: grid, variants, filters

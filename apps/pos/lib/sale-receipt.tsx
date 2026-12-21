@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
-import { Button, discountLabel, orderReference, PaidHeadline, Text, VStack } from '@tallyui/components';
+import { Button, orderReference, PaidHeadline, Text, VStack } from '@tallyui/components';
 import type { PaymentMethodDescriptor, ServerCapabilities, SyncContext } from '@tallyui/core';
 import { buildReceiptData, useCurrencyFormatter, type PosOrder, type PrinterProfile, type useSale } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { loadAutoPrint } from './auto-print-setting';
+import { lineDiscountLabel } from './line-discount-label';
 import { canEmailReceipt } from './receipt-email';
 import { EmailReceiptAction, ReceiptEmailPanel, receiptEmailDefault, useReceiptEmailToggle, useStoredOrderCode } from './receipt-email-action';
 import { autoPrintDue, receiptActions, useReceiptHold } from './receipt-hold';
@@ -75,11 +76,12 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   const emailTo = actions.email && canEmailReceipt(capabilities) && code !== null && context !== undefined ? { code, context } : null;
   const view = {
     receipt,
+    coupons: order.display.coupons,
     orderLine: till
       ? t('vendurepos.sale_receipt.order_line_till', { number: orderReference(posOrder), cashier: String(receipt.header.cashier) })
       : t('vendurepos.sale_receipt.order_line', { number: orderReference(posOrder), cashier: String(receipt.header.cashier) }),
     customer: order.customer?.name,
-    lineDiscountLabel: (i: number, j: number) => t('vendurepos.sale_receipt.discount_off', { discount: discountLabel(order.lineItems[i].discounts[j], receipt.currency) }),
+    lineDiscountLabel: lineDiscountLabel(order, receipt, t),
   };
   return (
     <>
@@ -147,7 +149,7 @@ export function useSaleBillPrint(order: ReturnType<typeof useSale>['order'], sto
     const receipt = buildReceiptData(order, { storeName: store });
     void printStandardBill(receipt, locale, {
       title: t('vendurepos.receipt.bill_title'),
-      lineDiscountLabel: (i, j) => t('vendurepos.sale_receipt.discount_off', { discount: discountLabel(order.lineItems[i].discounts[j], receipt.currency) }),
+      lineDiscountLabel: lineDiscountLabel(order, receipt, t),
     });
   };
 }

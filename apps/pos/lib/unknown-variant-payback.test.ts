@@ -10,14 +10,16 @@ import { act, createElement, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { APP_CATALOGUES } from './app-strings';
+import { feeCouponBlock } from './coupon-fee';
 import { DEMO_INFO } from './demo/store';
 import { parseTenderMethods } from './tender-methods';
 
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
 vi.mock('react-native', () => createRequire(import.meta.url)('react-native-web'));
+vi.mock('react-native-svg', () => ({ Line: () => null, Path: () => null, Rect: () => null }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const web = pathToFileURL(createRequire(import.meta.url).resolve('react-native-web')).href;
 const svg = 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,Defs=n,G=n,Line=n,Mask=n,Path=n,Polyline=n,Rect=n;';
@@ -76,7 +78,8 @@ afterEach(async () => {
   await store.close();
 });
 
-type TillProps = { paymentMethods?: readonly PaymentMethodDescriptor[]; orders?: RxCollection<PosOrder>; capabilities?: ServerCapabilities };
+type TillProps = { paymentMethods?: readonly PaymentMethodDescriptor[]; orders?: RxCollection<PosOrder>; capabilities?: ServerCapabilities }
+  & Pick<Parameters<Pos['useSale']>[1], 'discountCodes' | 'onSaleCompleted'>;
 function Till({ renderSale, ...props }: TillProps & { renderSale?: (liveSale: typeof sale) => ReactElement }) {
   sale = pos.useSale(settings, { ...identity, capabilities, drafts, session: { id: session.id, sessions: register.sessions }, ...props });
   return renderSale?.(sale) ?? null;
@@ -464,4 +467,85 @@ it('R5 hides the cash hint behind a pay gate and hides the reader refusal in a l
   expect(byId('cart-subtotal')).not.toBeNull();
   expect(hint()).toBeNull();
   expect(refusal()).toBeNull();
+});
+
+async function resumeCouponDraft(kind: 'fee' | 'part-paid' | 'shipping' | 'carried') {
+  const { createTillDiscountCodes } = await import('./coupon-pricing');
+  const builder = pos.createOrderBuilder({ currency: 'EUR', taxContext });
+  const lineId = builder.addLine(mug);
+  if (kind === 'shipping') builder.addShipping({ name: 'Courier', amountMinor: 500 });
+  else builder.addFee({ name: 'Gift wrap', amountMinor: 500 });
+  const welcome10 = { couponId: 'promo', lines: [{ lineId, amountMinor: 80 }] };
+  builder.setCoupons(['welcome10'], { kind: 'store-priced', carried: kind === 'carried' ? true : undefined,
+    priced: new Map([['welcome10', welcome10]]), basis: pos.couponPricingBasis(builder.getSnapshot()) });
+  if (kind === 'part-paid') builder.addPayment({ ...cash(500), sessionId: session.id });
+  const parked = builder.getSnapshot();
+  await drafts.insert({ id: parked.id, data: JSON.stringify(parked), customerName: '', itemCount: 1,
+    total: parked.totalMinor, parkedAt: new Date().toISOString() });
+
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ priced: { welcome10 } })));
+  vi.stubGlobal('fetch', fetch);
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const discountCodes = createTillDiscountCodes(() => ({
+    context: { connectorId: 'vendure', baseUrl: 'https://store.test', headers: {} },
+    units: { currency: 'EUR', precision: 2, capabilities: { moneyUnits: 'store' } }, t: englishT,
+  }));
+  const props: TillProps = { paymentMethods, capabilities: { ...capabilities, coupons: true }, discountCodes,
+    onSaleCompleted: async order => { await store.orders.insert(order); } };
+  await act(async () => root.render(createElement(pos.TaxProvider, pos.taxProviderProps(settings) as Parameters<Pos['TaxProvider']>[0],
+    createElement(Till, props))));
+  await act(async () => { expect(await sale.resume(parked.id)).toBeNull(); });
+  return { fetch, props, parked };
+}
+
+it('FC1 removes the coupon without pricing it when an unpaid sale resumes with a fee', async () => {
+  const { fetch } = await resumeCouponDraft('fee');
+  expect(sale.order.fees).toMatchObject([{ amountMinor: 500 }]);
+  expect(sale.order.coupons ?? []).toHaveLength(0);
+  expect(sale.error).toContain('Coupon welcome10 was removed: Remove the fee from this sale to use a coupon.');
+  expect(fetch).not.toHaveBeenCalled();
+  expect(feeCouponBlock(sale.order, englishT)).toBeNull();
+});
+
+it('FC2 blocks checkout when a live payment keeps the parked coupon beside a fee', async () => {
+  const { beginCheckout } = await import('./sale-address');
+  const { FeeCouponGate } = await import('./coupon-rows');
+  const { props, fetch } = await resumeCouponDraft('part-paid');
+  expect(sale.order.fees).toMatchObject([{ amountMinor: 500 }]);
+  expect(sale.order.coupons).toMatchObject([{ code: 'welcome10', discountMinor: 80 }]);
+  expect(sale.order.payments).toMatchObject([{ method: 'cash', amountMinor: 500 }]);
+  expect(fetch).not.toHaveBeenCalled();
+  const blocked = feeCouponBlock(sale.order, englishT);
+  const message = 'Remove the fee or the coupon from this sale to take payment.';
+  const start = vi.fn(async () => { sale.startTender('cash'); return undefined; });
+  const setError = vi.fn();
+  await act(async () => beginCheckout({ settle: () => {}, blocked, start, setError }));
+  expect(setError).toHaveBeenCalledWith(message);
+  expect(start).not.toHaveBeenCalled();
+  expect(sale.stage.kind).toBe('cart');
+  await renderCart(props, { payGate: blocked !== null ? createElement(FeeCouponGate, { text: blocked }) : undefined });
+  expect(byId('fee-coupon-block')?.textContent).toBe(message);
+  expect(byId('checkout')).toBeNull();
+});
+
+it('FC3 prices the parked coupon again and keeps it with shipping', async () => {
+  const { fetch } = await resumeCouponDraft('shipping');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(sale.order.shipping).toMatchObject([{ amountMinor: 500 }]);
+  expect(sale.order.coupons).toMatchObject([{ code: 'welcome10', discountMinor: 80 }]);
+  expect(feeCouponBlock(sale.order, englishT)).toBeNull();
+});
+
+it('FC4 completes a sale with a fee and a carried coupon at its parked total', async () => {
+  const { parked, fetch } = await resumeCouponDraft('carried');
+  expect(sale.order.fees).toMatchObject([{ amountMinor: 500 }]);
+  expect(sale.order.coupons).toMatchObject([{ code: 'welcome10', discountMinor: 80, carried: true }]);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(feeCouponBlock(sale.order, englishT)).toBeNull();
+  await act(async () => { sale.startTender('cash'); });
+  expect(sale.stage.kind).toBe('tender');
+  await act(async () => { sale.setTender({ method: 'cash', amountMinor: sale.order.totalMinor }); });
+  const { posOrder } = await complete();
+  const stored = await store.orders.findOne(posOrder.id).exec();
+  expect(stored?.totalMinor).toBe(parked.totalMinor);
 });
