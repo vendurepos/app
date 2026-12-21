@@ -4394,11 +4394,11 @@ test('With Complete sale when paid off, a fully paid sale survives a reload, can
   const cart = page.getByTestId('cart');
   await expect(cart.getByTestId('cart-restored')).toBeVisible();
   await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
-  await expect(cart.getByTestId('cart-paid')).toHaveText('€9.52');
   expect((await demoState(page))!.orders.length).toBe(before);
 
   await checkout(page);
   await expect(tender.getByTestId('tender-complete')).toBeEnabled();
+  await expect(cart.getByTestId('cart-paid')).toHaveText('€9.52');
   await expect(tender.getByTestId('tender-methods')).toHaveCount(0);
   await expect(tender.getByTestId('tender-take')).toHaveCount(0);
   await tender.getByTestId('tender-complete').click();
