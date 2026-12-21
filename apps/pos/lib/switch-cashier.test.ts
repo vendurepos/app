@@ -144,10 +144,10 @@ describe('parkForSignOut (#831)', () => {
   });
 });
 
-it('saves the prefill and signs out once without parking an empty sale', async () => {
-  const park = vi.fn(async () => null), signOut = vi.fn();
+it('calls park once for an empty sale, ignores its refusal, saves the prefill and signs out once', async () => {
+  const park = vi.fn(async () => 'There is nothing to park'), signOut = vi.fn();
   expect(await switchCashier({ sale: { order: { lineItems: [] }, park }, prefill, signOut }, store)).toBeNull();
-  expect(park).not.toHaveBeenCalled();
+  expect(park).toHaveBeenCalledTimes(1);
   expect(loadHandOverPrefill(store)).toEqual(prefill);
   expect(signOut).toHaveBeenCalledTimes(1);
 });
