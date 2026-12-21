@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { formatMoney } from '@tallyui/core';
 import type { SyncContext } from '@tallyui/core';
 import { englishT } from './__fixtures__/app-t-en';
-import { blindClosureText, blindFrom, registerBlind } from './register-blind';
+import { blindClosureText, blindFrom, closerBlindOn, registerBlind, tillBlind } from './register-blind';
 
 afterEach(() => vi.unstubAllGlobals());
 const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
@@ -16,6 +16,32 @@ it('unblinds only permissions that hold the approve permission; unknown permissi
   expect(blindFrom(['ReadOrder'])).toBe(true);
   expect(blindFrom([])).toBe(true);
   expect(blindFrom(undefined)).toBe(true);
+});
+
+it('keeps the closer\'s blind state from the close until Done, and nothing while counting (#1191)', () => {
+  // Counting: nothing kept, the till uses the live value in the same render.
+  expect(closerBlindOn(null, 'counting', true, false)).toBeNull();
+  expect(closerBlindOn(false, 'counting', true, false)).toBeNull();
+  // Closed: the first value seen is kept when the live value flips.
+  expect(closerBlindOn(null, 'closed', true, false)).toBe(true);
+  expect(closerBlindOn(true, 'closed', false, false)).toBe(true);
+  expect(closerBlindOn(null, 'closed', false, false)).toBe(false);
+  // Closure written: the register has no session, the sheet is shown, the counted value stays.
+  expect(closerBlindOn(true, undefined, false, true)).toBe(true);
+  // Done: no sheet, no session.
+  expect(closerBlindOn(true, undefined, false, false)).toBeNull();
+  // Back to selling.
+  expect(closerBlindOn(true, 'open', false, false)).toBeNull();
+});
+
+it('is never less blind than the live identity; a blind closer adds the restriction (#1191)', () => {
+  // A blind closer, the till key may approve: stays blind until Done.
+  expect(tillBlind(true, false)).toBe(true);
+  // An approver closed, a blind cashier checks in during Finish closing: blind.
+  expect(tillBlind(false, true)).toBe(true);
+  expect(tillBlind(false, false)).toBe(false);
+  expect(tillBlind(null, true)).toBe(true);
+  expect(tillBlind(null, false)).toBe(false);
 });
 
 it("reads the approver from /tally/v1/info's permissions, and counts blind without it", async () => {
