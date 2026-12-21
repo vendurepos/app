@@ -48,7 +48,7 @@ const SOURCES = {
   'vendurepos.products.': './products-panel.tsx',
   'vendurepos.product_edit.': './product-edit.ts',
   'vendurepos.stock_status.': './product-rows.ts',
-  'vendurepos.cart.': './sale-cart.tsx',
+  'vendurepos.cart.': ['./sale-cart.tsx', './coupon-rows.tsx'],
   'vendurepos.sale_customer.': './sale-customer.tsx',
   'vendurepos.reports.': './reports-panel.tsx',
   'vendurepos.reports_drawer.': './reports-drawer-card.tsx',

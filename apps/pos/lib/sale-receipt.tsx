@@ -75,6 +75,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   const emailTo = actions.email && canEmailReceipt(capabilities) && code !== null && context !== undefined ? { code, context } : null;
   const view = {
     receipt,
+    coupons: order.display.coupons,
     orderLine: till
       ? t('vendurepos.sale_receipt.order_line_till', { number: orderReference(posOrder), cashier: String(receipt.header.cashier) })
       : t('vendurepos.sale_receipt.order_line', { number: orderReference(posOrder), cashier: String(receipt.header.cashier) }),

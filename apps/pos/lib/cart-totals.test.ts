@@ -9,9 +9,25 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { cartItemCount, cartTabLabel, cartTotals, chargeTaxClasses, taxRateName, taxRowKey } from './cart-totals';
+import { cartItemCount, cartTabLabel, cartTotals, chargeTaxClasses, discountRows, taxRateName, taxRowKey } from './cart-totals';
 
 const keyT = ((key: string) => key) as AppT;
+
+describe('discountRows', () => {
+  const a = { code: 'A', amountMinor: 90 };
+  const b = { code: 'B', amountMinor: 10 };
+  const zero = { code: 'A', amountMinor: 0 };
+  it.each([
+    ['no discounts', { discountMinor: 0 }, [], 0],
+    ['order discount only', { discountMinor: 333 }, [], 333],
+    ['coupon only', { discountMinor: 90, coupons: [a] }, [a], 0],
+    ['order discount and coupon', { discountMinor: 423, coupons: [a] }, [a], 333],
+    ['order and line discounts and two coupons', { discountMinor: 483, coupons: [a, b] }, [a, b], 383],
+    ['zero-value coupon', { discountMinor: 0, coupons: [zero] }, [zero], 0],
+  ])('%s', (_, display, coupons, discountMinor) => {
+    expect(discountRows(display)).toEqual({ coupons, discountMinor });
+  });
+});
 
 // The dev store (dev/vendure-store/src/seed.ts): Germany, Standard 19 % (category 1, the default) and Reduced 7 %
 // (category 2), prices excluding tax, and /info's per_rate_group_items / half_up (vendurepos #60).

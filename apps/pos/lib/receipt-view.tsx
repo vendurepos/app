@@ -1,13 +1,15 @@
 import { useEffect, type JSX, type ReactNode } from 'react';
 import { HStack, injectPrintStyle, Text, VStack } from '@tallyui/components';
 import { useCurrencyFormatter, type ReceiptData } from '@tallyui/pos';
-import { taxRateName, taxRowKey } from './cart-totals';
+import { discountRows, taxRateName, taxRowKey } from './cart-totals';
+import { CouponRows } from './coupon-rows';
 import { MoneyRow, TaxRows } from './sale-cart';
 import { useAppT } from './use-app-t';
 
 /** A receipt's layout, shared by the live sale's receipt and a stored order's reprint; every testid is built from testID. */
-export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscountLabel, actions }: {
+export function ReceiptView({ receipt, testID, orderLine, customer, coupons, lineDiscountLabel, actions }: {
   receipt: ReceiptData; testID: string; orderLine?: string; customer?: string;
+  coupons?: { code: string; amountMinor: number }[];
   lineDiscountLabel(lineIndex: number, discountIndex: number): string; actions?: ReactNode;
 }): JSX.Element {
   const t = useAppT();
@@ -16,6 +18,7 @@ export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscount
   useEffect(injectPrintStyle, []);
   const money = (amount: number) => format({ amount, currency: receipt.currency });
   const { totals } = receipt;
+  const discounts = discountRows({ discountMinor: totals.discountMinor, coupons });
   const taxLabel = totals.taxInclusive ? t('vendurepos.receipt.tax_inclusive') : t('vendurepos.receipt.tax');
   return (
     <VStack testID={testID} space="none" className="gap-1.5 p-3">
@@ -42,7 +45,8 @@ export function ReceiptView({ receipt, testID, orderLine, customer, lineDiscount
       {receipt.orderDiscountMinor > 0
         ? <MoneyRow label={t('vendurepos.receipt.order_discount')} amount={`−${money(receipt.orderDiscountMinor)}`} testID={`${testID}-order-discount`} /> : null}
       <MoneyRow label={t('vendurepos.receipt.subtotal')} amount={money(totals.subtotalMinor)} testID={`${testID}-subtotal`} />
-      {totals.discountMinor > 0 ? <MoneyRow label={t('vendurepos.receipt.discount')} amount={`−${money(totals.discountMinor)}`} testID={`${testID}-discount`} /> : null}
+      <CouponRows coupons={discounts.coupons} money={money} testID={`${testID}-coupon`} />
+      {discounts.discountMinor > 0 ? <MoneyRow label={t('vendurepos.receipt.discount')} amount={`−${money(discounts.discountMinor)}`} testID={`${testID}-discount`} /> : null}
       {/* The subtotal excludes charges (TallyUI ADR-075), so they sit between it and the tax. */}
       {receipt.fees.map((charge, index) => <MoneyRow key={`fee-${index}`} label={charge.name} amount={money(charge.amountMinor)} testID={`${testID}-fee-${index}`} />)}
       {receipt.shipping.map((charge, index) => <MoneyRow key={`shipping-${index}`} label={charge.name} amount={money(charge.amountMinor)} testID={`${testID}-shipping-${index}`} />)}

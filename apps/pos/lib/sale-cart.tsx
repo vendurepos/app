@@ -6,10 +6,12 @@ import {
 } from '@tallyui/components';
 import { capturedMinor, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, TAX_EXEMPT_REASON_NOT_EXEMPT,
   TAX_EXEMPT_REASON_UNAVAILABLE, useCurrencyFormatter, type useSale } from '@tallyui/pos';
+import { AddDiscountSheet } from './add-discount-sheet';
 import { lineActionIds } from './cart-line-actions';
 import { cartShowsPrice } from './cart-price-column';
-import { cartTotals } from './cart-totals';
+import { cartTotals, discountRows } from './cart-totals';
 import { applyToBoundSale, chargeFormOnSaleChange, type BoundSale } from './charge-form-binding';
+import { CouponRows } from './coupon-rows';
 import { OrderDetailsSheet } from './order-details-sheet';
 import { goneLineText } from './reopen-refused';
 import { useSaleBillPrint } from './sale-receipt';
@@ -22,6 +24,8 @@ import { loadCartSort, sortCartLines } from './cart-sort-setting';
 
 // Vendure keeps one ShippingLine per order, and the plugin refuses a second as `shipping_single` (docs/adr/0005-order-create-v5.md).
 const MAX_SHIPPING_LINES = 1;
+// useSale requires order.create v6 or later to apply coupons.
+const MIN_ORDER_CREATE_COUPONS = 6;
 
 /** A label and its amount on one line, as the cart, tender and receipt show their figures. */
 export function MoneyRow({ label, amount, testID, strong = false }: { label: string; amount: string; testID: string; strong?: boolean }) {
@@ -86,6 +90,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const showPrice = cartShowsPrice({ cartWidth, windowWidth, windowHeight });
   const totals = cartTotals(order, t);
+  const { coupons, discountMinor } = discountRows(order.display);
   const row = (label: string, amount: number, testID: string, strong = false) =>
     <MoneyRow key={testID} label={label} amount={money(amount)} testID={testID} strong={strong} />;
   const empty = !order.lineItems.length; // Checkout stays disabled: the plugin refuses a fees-only order (ADR 0005).
@@ -94,6 +99,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const columns = loadCartColumns();
   const sort = loadCartSort();
   const chargesOffered = (sale.capabilities?.orderCreate ?? 0) >= MIN_ORDER_CREATE_CHARGES;
+  const couponsOffered = sale.capabilities?.coupons === true && (sale.capabilities.orderCreate ?? 0) >= MIN_ORDER_CREATE_COUPONS;
   const noteOffered = (sale.capabilities?.orderCreate ?? 0) >= MIN_ORDER_CREATE_NOTE;
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -117,7 +123,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   // v2's cart chords (AUDIT §21). TallyUI's own Cart registers these; this app's cart is its own, so it does too.
   const checkoutNow = () => { if (sale.taxExemptReasonMissing) setReasonAlert(true); else onCheckout(); };
   useShortcut('sale.checkout', checkoutNow, { enabled: shortcuts !== false && !locked && !empty && !payGate });
-  useShortcut('cart.discount', () => setForm({ lineId: null }), { enabled: shortcuts !== false && !locked && !empty });
+  useShortcut('cart.discount', () => setForm({ lineId: null, autoFocus: true }), { enabled: shortcuts !== false && !locked && !empty });
   useShortcut('cart.void', () => setRemoveError(sale.closeSale()), { enabled: shortcuts !== false && !locked && !empty });
   const display = (lineId: string) => order.display.lines.find((line) => line.lineId === lineId)!;
   // TallyUI's own Cart rules for its picker: whole, unpaid units of a line that is not a refund.
@@ -127,7 +133,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const pickable = (line: Line) => Number.isInteger(line.quantity) && line.quantity > 0 && display(line.id).amountMinor >= 0 && unpaid(line) > 0;
   // As TallyUI's own Cart: the open discount form, a line's or the order's (lineId null); useSale applies it or says
   // why not. The order discounts are one display figure, so only a single one's chip carries an amount.
-  const [form, setForm] = useState<{ lineId: string | null; kind?: 'price' | 'charge'; saleId?: string } | null>(null);
+  const [form, setForm] = useState<{ lineId: string | null; kind?: 'price' | 'charge'; saleId?: string; autoFocus?: boolean } | null>(null);
   // Never apply a form filled for one sale to another. Only Add charge rebinds from empty to empty (desk ruling 2026-12-21).
   const lastSale = useRef<BoundSale>({ saleId: order.id, empty: cartBare });
   useEffect(() => {
@@ -173,7 +179,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
                   prefix={t('vendurepos.cart.order_discount')} />
               </View>
             ) : null}
-            {!locked && (discountForm(null, t('vendurepos.cart.order_discount')) ?? (
+            {!locked && ((couponsOffered ? null : discountForm(null, t('vendurepos.cart.order_discount'))) ?? (
               <Button testID="order-discount" variant="outline" size="sm" className="mx-3 self-start" onPress={() => setForm({ lineId: null })}>
                 <Text>{t('vendurepos.cart.order_discount')}</Text>
               </Button>
@@ -253,14 +259,22 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
             // This app has its own cart; the discard-and-pay-back button belongs to TallyUI's TenderPane.
             : <Text testID="cart-discard-pay-back-hint" className="px-3 text-sm text-muted-foreground">{t('vendurepos.reopen.discard_pay_back_hint')}</Text>)}
           {removeError || sale.error || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{removeError || sale.error ? saleErrorText(tc, (removeError || sale.error)!) : payError}</Text> : null}
+          {!locked && order.couponPricesStale && !sale.couponsRepricing && sale.error && !order.coupons?.some((coupon) => coupon.carried) ? (
+            <Button testID="coupons-retry" variant="outline" size="sm" className="self-start" onPress={() => {
+              setRemoveError(null);
+              void sale.repriceCoupons();
+            }}><Text>{tc('common.retry')}</Text></Button>
+          ) : null}
           {reasonAlert && sale.taxExemptReasonMissing ? <>
             <Text accessibilityRole="alert" testID="cart-tax-exempt-reason-alert" className="text-sm text-destructive">{t('vendurepos.cart.tax_exempt_reason_alert')}</Text>
             <Button testID="cart-tax-exempt-reason-open" variant="outline" size="sm" className="self-start" onPress={() => openDetails(true)}><Text>{t('vendurepos.cart.order_details')}</Text></Button>
           </> : null}
           {row(t('vendurepos.cart.subtotal'), totals.subtotalMinor, 'cart-subtotal')}
           {/* TallyUI's display figures (ADR-063), exclusive: subtotal − discount + tax = total. */}
-          {order.display.discountMinor > 0
-            ? <MoneyRow label={t('vendurepos.cart.discount')} amount={`−${money(order.display.discountMinor)}`} testID="cart-discount" /> : null}
+          <CouponRows coupons={coupons} money={money} testID="cart-coupon"
+            onRemove={locked ? undefined : (code) => setRemoveError(sale.removeCoupon(code))} />
+          {discountMinor > 0
+            ? <MoneyRow label={t('vendurepos.cart.discount')} amount={`−${money(discountMinor)}`} testID="cart-discount" /> : null}
           <TaxRows label={totals.taxLabel} amount={money(totals.taxMinor)} testID="cart-tax"
             rates={totals.taxRows.map((tax) => ({ key: tax.label, name: tax.name, amount: money(tax.amountMinor) }))} />
           <HStack space="none" className="mt-1 border-t border-border pt-2" />
@@ -283,6 +297,11 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
         </VStack>
       }
     />
+    {couponsOffered && (
+      <AddDiscountSheet open={!locked && !empty && form?.lineId === null && form.kind === undefined}
+        autoFocus={form?.autoFocus === true} currency={order.currency} onClose={() => setForm(null)}
+        onApply={(discount) => sale.applyDiscount(null, discount)} onApplyCoupon={sale.applyCouponDetailed} />
+    )}
     <OrderDetailsSheet open={detailsOpen} onOpenChange={openDetails} onVoid={() => {
       const refusal = sale.closeSale();
       return refusal ? saleErrorText(tc, refusal) : null;
