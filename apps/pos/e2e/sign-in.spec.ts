@@ -971,7 +971,7 @@ test('a discounted sale: line and order discounts, paid, and applied by the plug
 });
 
 async function startCouponSale(page: Page) {
-  const sent: { payload: { clientOrderId: string; coupons: { code: string }[] } }[] = [];
+  const sent: { id: string; payload: { clientOrderId: string; coupons: { code: string }[] } }[] = [];
   await page.route('**/tally/v1/commands', (route) => {
     if (route.request().method() === 'POST') {
       sent.push(...route.request().postDataJSON().commands.filter(({ type }: { type: string }) => type === 'order.create'));
@@ -1040,6 +1040,11 @@ test('a Vendure coupon code: priced by the store, paid, and recorded on the orde
 
 test('a coupon the store refuses at send is reopened and recorded at the price paid', async ({ page }) => {
   const { sent, couponCode, code, removePromotion, storeOrders } = await startCouponSale(page);
+  const results = new Map<string, CommandResult>();
+  page.on('response', async (response) => {
+    if (response.request().method() !== 'POST' || !response.url().endsWith('/tally/v1/commands')) return;
+    for (const result of ((await response.json().catch(() => ({}))).results ?? []) as CommandResult[]) results.set(result.id, result);
+  });
   let deleted = false;
   try {
     await page.getByTestId('product-tile-Tally Fixture Mug').click();
@@ -1055,7 +1060,14 @@ test('a coupon the store refuses at send is reopened and recorded at the price p
     await tender.getByTestId('tender-complete').click();
     const receipt = page.getByTestId('receipt');
     await expect(receipt.getByTestId('receipt-total')).toHaveText('€8.57');
+    await expect(receipt.getByTestId('receipt-change')).toHaveText('€1.43');
     await page.getByTestId('new-sale').click();
+    await expect.poll(() => sent.length).toBeGreaterThan(0);
+    expect(sent[0].payload.coupons).toHaveLength(1);
+    expect(sent[0].payload.coupons[0].code).toBe(code);
+    await expect.poll(() => results.get(sent[0].id)).toMatchObject({
+      status: 'rejected', error: { code: 'coupon_invalid' },
+    });
 
     await page.getByTestId('store-health-open').click();
     const panel = page.getByTestId('store-health-panel');
@@ -1067,6 +1079,7 @@ test('a coupon the store refuses at send is reopened and recorded at the price p
     await tender.getByTestId('tender-complete').click();
     await expect(receipt).toBeVisible();
     await expect(receipt.getByTestId('receipt-total')).toHaveText('€8.57');
+    await expect(receipt.getByTestId('receipt-change')).toHaveText('€1.43');
     await expect(receipt.getByText(`coupon ${code} not accepted at send`, { exact: true })).toHaveCount(1);
 
     await expect.poll(() => sent.length).toBe(2);
