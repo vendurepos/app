@@ -10,6 +10,7 @@ import { loadAutoShowReceipt, saveAutoShowReceipt } from '../lib/auto-show-recei
 import { CartSideSettings } from '../lib/cart-side-settings';
 import { CardReaderSettings } from '../lib/card-reader-settings';
 import { resetCartSettings } from '../lib/cart-settings-reset';
+import { loadCompleteWhenPaid, saveCompleteWhenPaid } from '../lib/complete-when-paid-setting';
 import type { TillCustomerDisplay } from '../lib/customer-display';
 import { displayPageUrl } from '../lib/display-url';
 import { loadDefaultCustomer, saveDefaultCustomer } from '../lib/default-customer';
@@ -117,6 +118,7 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
   const [defaultCustomer, setDefaultCustomer] = useState(() => loadDefaultCustomer(session));
   const [pickingCustomer, setPickingCustomer] = useState(false);
   const [autoPrint, setAutoPrint] = useState(() => loadAutoPrint());
+  const [completeWhenPaid, setCompleteWhenPaid] = useState(() => loadCompleteWhenPaid());
   const [autoShowReceipt, setAutoShowReceipt] = useState(() => loadAutoShowReceipt());
   const [openOrdersPosition, setOpenOrdersPosition] = useState(() => loadOpenOrdersPosition());
   const [restoreOpen, setRestoreOpen] = useState(false);
@@ -301,6 +303,7 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
               setOpenOrdersPosition(loadOpenOrdersPosition());
               setQuickText(formatQuickDiscounts(loadQuickDiscounts()));
               setQuickSaved(null);
+              setCompleteWhenPaid(loadCompleteWhenPaid());
               setAutoShowReceipt(loadAutoShowReceipt());
               setAutoPrint(loadAutoPrint());
               setCartKey(k => k + 1);
@@ -354,6 +357,9 @@ export function SettingsPanel({ session, onClose, tillUpdatesPending, customerDi
           <CardContent>
             <VStack space="lg">
               <PrinterSettings />
+              <SettingsRow label={t('vendurepos.settings_printing.complete_when_paid')} description={t('vendurepos.settings_printing.complete_when_paid_help')}
+                action={<Switch testID="complete-when-paid-toggle" accessibilityLabel={t('vendurepos.settings_printing.complete_when_paid')} checked={completeWhenPaid}
+                  onCheckedChange={(on) => { saveCompleteWhenPaid(on); setCompleteWhenPaid(on); }} />} />
               <SettingsRow label={t('vendurepos.settings_printing.show_receipt')} description={t('vendurepos.settings_printing.show_receipt_help')}
                 action={<Switch testID="auto-show-receipt-toggle" accessibilityLabel={t('vendurepos.settings_printing.show_receipt')} checked={autoShowReceipt}
                   onCheckedChange={(on) => { saveAutoShowReceipt(on); setAutoShowReceipt(on); }} />} />

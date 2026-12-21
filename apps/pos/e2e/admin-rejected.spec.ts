@@ -1,6 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import { checkout, takePayment } from './checkout';
+import { checkout, takePayment, twoStepCheckout } from './checkout';
 import { chooseTillOrders, openRegister } from './register';
+
+test.beforeEach(async ({ context }, testInfo) => {
+  if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
+});
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 type Sent = { id: string; type: string; payload: { clientOrderId: string } };

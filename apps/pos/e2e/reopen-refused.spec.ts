@@ -1,8 +1,12 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import type { AnyCommandEnvelope, OrderCreateEnvelope, OrderCreatePayload } from '@tallyui/core';
 import { lineAction } from './cart-line';
-import { checkout, takePayment, typeAmount } from './checkout';
+import { checkout, takePayment, twoStepCheckout, typeAmount } from './checkout';
 import { chooseTillOrders, openAllProducts, openRegister, openRegisterPanel } from './register';
+
+test.beforeEach(async ({ context }, testInfo) => {
+  if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
+});
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 const CHANNEL_TOKEN = 'vendurepos-dev-pos';

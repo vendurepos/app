@@ -1,4 +1,13 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
+
+export const COMPLETE_WHEN_PAID_KEY = 'vendurepos.till.completeWhenPaid';
+
+/** H4: the till completes a paid sale by default; this test's pages keep the two-step flow (Complete), unless the test set the key. */
+export async function twoStepCheckout(context: BrowserContext): Promise<void> {
+  await context.addInitScript((key) => {
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, '0');
+  }, COMPLETE_WHEN_PAID_KEY);
+}
 
 export async function checkout(page: Page) {
   await page.getByTestId('cart').getByTestId('checkout').click();

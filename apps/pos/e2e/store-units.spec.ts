@@ -1,7 +1,11 @@
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 import { lineAction } from './cart-line';
-import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
+import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmount } from './checkout';
 import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openRegisterPanel } from './register';
+
+test.beforeEach(async ({ context }, testInfo) => {
+  if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
+});
 
 // #1004 step D, part 2: the whole money path on a store that keeps JPY at precision 2, so k = 2 - 0 = +2 and the store
 // keeps yen in hundredths (raw 100 = ¥1). The till shows ISO yen; the store and the register wire carry raw. A fresh
@@ -186,6 +190,7 @@ async function refund(page: Page, quantities: Record<string, string>, total: str
 test('u1 sale: a JPY-p2 till signs in, opens with ¥10,000, sells ¥2,343 for ¥2,345 cash and the store keeps it raw', async ({ browser }) => {
   test.setTimeout(3 * 60_000);
   const context = await browser.newContext();
+  await twoStepCheckout(context);
   const page = await context.newPage();
   till = { context, page, ...captureCommands(page) };
   await signIn(page);
@@ -381,6 +386,7 @@ test('u5 reads in ISO: Orders › This till lists u1 at ¥2,345, u2 at ¥1,666 a
 test('u5c a second JPY till: till A prints its X report in yen, and after its close it reprints u4\'s Z from the store in yen', async ({ browser }) => {
   test.setTimeout(3 * 60_000);
   const context = await browser.newContext();
+  await twoStepCheckout(context);
   try {
     const page = await context.newPage();
     const { commands, results } = captureCommands(page);
@@ -596,6 +602,7 @@ test('u6 EUR control (k = 0): €100.00 float and a €9.52 mug go on the wire a
   await till?.context.close();
   await restoreCurrency();
   const context = await browser.newContext();
+  await twoStepCheckout(context);
   try {
     const page = await context.newPage();
     const { commands, results } = captureCommands(page);
