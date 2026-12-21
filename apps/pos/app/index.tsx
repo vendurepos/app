@@ -328,7 +328,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       variantGone: variantGoneLookup(catalogue.loadedProducts ?? [], catalogue.loadedProducts !== null) }, options);
     resumeSale(orderId);
   } : undefined;
-  // #1191: the closer's blind state, kept from the count to the closure sheet's Done (closerBlindOn), so ending the checked cashier at close cannot unblind their own Z.
+  // #1191: the closer's blind state, kept from the close to the closure sheet's Done (closerBlindOn), so ending the checked cashier at close cannot unblind their own Z; while counting the live value is used.
   const [closerBlind, setCloserBlind] = useState<boolean | null>(null);
   const liveBlind = useRegisterBlind(session, cashierPermissions);
   const blind = closerBlind ?? liveBlind;

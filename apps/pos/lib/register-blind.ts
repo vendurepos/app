@@ -21,9 +21,8 @@ export function useRegisterBlind(session: Session, cashier: readonly string[] | 
   }, [session, cashier]);
   return blind;
 }
-/** #1191: the blind state the till keeps for the closer. While counting it follows the live value; once the session is closed, and while its closure sheet is shown (the written closure's session is no longer the register's session), it keeps the last counted value until Done; anything else drops it. */
+/** #1191: the blind state the till keeps for the closer. Nothing while counting, so the till uses the live value in the same render; once the session is closed, and while its closure sheet is shown (the written closure's session is no longer the register's session), it keeps the value it first saw until Done. The first value is the counter's: the effect that calls this runs before the one that ends the checked cashier, and the live value changes only on a later render. Anything else drops it. */
 export function closerBlindOn(kept: boolean | null, status: string | undefined, liveBlind: boolean, closureShown: boolean): boolean | null {
-  if (status === 'counting') return liveBlind;
   if (status === 'closed' || closureShown) return kept ?? liveBlind;
   return null;
 }

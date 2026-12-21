@@ -18,10 +18,12 @@ it('unblinds only permissions that hold the approve permission; unknown permissi
   expect(blindFrom(undefined)).toBe(true);
 });
 
-it('keeps the closer\'s blind state from the count until Done (#1191)', () => {
-  expect(closerBlindOn(null, 'counting', true, false)).toBe(true);
-  expect(closerBlindOn(true, 'counting', false, false)).toBe(false);
-  // Closed, closure not yet written: keeps what was counted when the live value flips.
+it('keeps the closer\'s blind state from the close until Done, and nothing while counting (#1191)', () => {
+  // Counting: nothing kept, the till uses the live value in the same render.
+  expect(closerBlindOn(null, 'counting', true, false)).toBeNull();
+  expect(closerBlindOn(false, 'counting', true, false)).toBeNull();
+  // Closed: the first value seen is kept when the live value flips.
+  expect(closerBlindOn(null, 'closed', true, false)).toBe(true);
   expect(closerBlindOn(true, 'closed', false, false)).toBe(true);
   expect(closerBlindOn(null, 'closed', false, false)).toBe(false);
   // Closure written: the register has no session, the sheet is shown, the counted value stays.

@@ -3357,6 +3357,13 @@ test('a blind checked cashier keeps a blind closure sheet when the till key may 
   await expect(count.getByTestId('count-close')).not.toHaveText('Close & print');
   const infos: Response[] = [];
   page.on('response', r => { if (r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/tally/v1/info')) infos.push(r); });
+  // Fails on a disclosure at any moment of the close, not only at the end.
+  await page.evaluate(() => {
+    const w = window as unknown as { __closureLeak?: string[] };
+    w.__closureLeak = [];
+    const look = () => { for (const id of ['closure-figures', 'closure-print']) if (document.querySelector(`[data-testid="${id}"]`) && !w.__closureLeak!.includes(id)) w.__closureLeak!.push(id); };
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true });
+  });
   await count.getByTestId('count-close').click();
   await expect(page.getByTestId('closure-sheet')).toBeVisible();
   await expect(page.getByTestId('register-bar-cashier')).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
@@ -3367,6 +3374,7 @@ test('a blind checked cashier keeps a blind closure sheet when the till key may 
   await expect(page.getByTestId('closure-blind-counted')).toContainText('€100.00');
   await expect(page.getByTestId('closure-figures')).toHaveCount(0);
   await expect(page.getByTestId('closure-print')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __closureLeak?: string[] }).__closureLeak)).toEqual([]);
   await page.getByTestId('closure-done').click();
   await expect(page.getByTestId('closure-sheet')).toHaveCount(0);
 });
