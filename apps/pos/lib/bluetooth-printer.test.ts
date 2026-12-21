@@ -193,7 +193,7 @@ it('writes nothing on a late connection and drops it after one idle minute', asy
 
 it('lets only the retry print when both connections finish after the first job times out', async () => {
   const pending: (() => void)[] = [];
-  const { device, writes } = printer('MTP-II', false, pending);
+  const { device, writes, gatt } = printer('MTP-II', false, pending);
   chooser(device);
   const sink = bluetoothSinkFor(profile('late-retry'))!;
   const first = expect(sink.write(Uint8Array.of(99))).rejects.toThrow('Bluetooth print job timed out');
@@ -207,6 +207,10 @@ it('lets only the retry print when both connections finish after the first job t
   await vi.advanceTimersByTimeAsync(340);
   await retry;
   expect(writes).toEqual([...bytes]);
+  await vi.advanceTimersByTimeAsync(59_998);
+  expect(gatt.connected).toBe(true);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(gatt.connected).toBe(false);
 });
 
 it('cancels the idle drop during a second job, disconnects after one idle minute and reconnects', async () => {
