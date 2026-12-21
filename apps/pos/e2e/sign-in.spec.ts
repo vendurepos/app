@@ -2453,6 +2453,138 @@ test('a double tap on Sign out on the receipt signs out once (#1188)', async ({ 
   expect(logouts).toBe(1);
 });
 
+async function expectSaleWaitsForSuperAdmin(page: Page, second: { email: string; password: string }) {
+  await page.getByTestId('sign-in-url').fill(STORE_URL);
+  await page.getByTestId('sign-in-email').fill(second.email);
+  await page.getByTestId('sign-in-password').fill(second.password);
+  await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await page.getByTestId('register-bar-cashier').click();
+  await expect(page.getByTestId('hand-to-0')).toContainText('Super Admin');
+  await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
+  await expect(page.getByTestId('parked-open')).toHaveText('Park');
+  await expect(page.locator(CART_LINES)).toHaveCount(0);
+}
+
+async function scanAndClick(page: Page, testId: string) {
+  const button = page.getByTestId(testId);
+  await expect(button).toBeEnabled();
+  // The scan and the press must land in the same browser task, before the new sale renders.
+  await button.evaluate((element: HTMLElement) => {
+    for (const key of [...'DRK-TUMBLER', 'Enter']) {
+      const init = { key, bubbles: true, cancelable: true };
+      document.body.dispatchEvent(new KeyboardEvent('keydown', init));
+      document.body.dispatchEvent(new KeyboardEvent('keyup', init));
+    }
+    element.click();
+  });
+}
+
+async function handBackAndResumeScannedSale(page: Page) {
+  await page.getByTestId('hand-to-0').click();
+  await expect(page.getByTestId('switch-confirm-title')).toHaveText('Hand the till to Super Admin?');
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(page.getByTestId('sign-in-email')).toHaveValue(USERNAME);
+  await page.getByTestId('sign-in-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+  await page.getByTestId('parked-open').click();
+  await page.locator('[data-testid^="parked-resume-"]').click();
+  await expect(page.getByTestId('cart-line-DRK-TUMBLER')).toBeVisible();
+  await expect(page.locator(CART_LINES)).toHaveCount(1);
+}
+
+test('Sign out during a resume that waits on the store leaves the sale parked for its own cashier (#1188)', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const second = await createSecondCashier(page);
+  const { couponCode, code } = await startCouponSale(page);
+  let release!: () => void;
+  try {
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await addCoupon(page, couponCode);
+    const cart = page.getByTestId('cart');
+    await expect(cart.getByTestId(`cart-coupon-${code}`)).toHaveText('−€0.80');
+    const parked = page.getByTestId('parked-open');
+    await parked.click();
+    await page.getByTestId('parked-sales-park').click();
+    await page.getByTestId('parked-sales-dismiss').click();
+    await expect(parked).toHaveText('Parked (1)');
+
+    let held: ReturnType<Route['request']> | undefined;
+    const settled = new Promise<void>((resolve) => {
+      const onSettled = (request: ReturnType<Route['request']>) => {
+        if (request === held) resolve();
+      };
+      page.on('requestfinished', onSettled);
+      page.on('requestfailed', onSettled);
+    });
+    await page.route('**/tally/v1/coupons/price', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      held = route.request();
+      await released;
+      try {
+        await route.continue();
+      } catch (error) {
+        if (!route.request().failure()) throw error;
+      }
+    });
+    await parked.click();
+    await page.locator('[data-testid^="parked-resume-"]').click();
+    await expect.poll(() => held).toBeDefined();
+    await page.getByTestId('parked-sales-dismiss').click();
+    await page.getByTestId('register-bar-cashier').click();
+    const signOut = page.getByTestId('sign-out');
+    await expect(signOut).toBeDisabled();
+    await expect(signOut).toBeEnabled({ timeout: 15_000 });
+    await signOut.click();
+    await expect(page.getByTestId('sign-in-submit')).toBeVisible();
+    // Sign out finished while the store still had the request.
+    expect(held!.failure()).toBeNull();
+    release();
+    await settled;
+    await expectSaleWaitsForSuperAdmin(page, second);
+  } finally {
+    release();
+    const admin = await superadmin(page);
+    const { promotions } = await admin(`query ($code: String!) {
+      promotions(options: { filter: { couponCode: { eq: $code } } }) { items { id } }
+    }`, { code: couponCode });
+    const { deletePromotion } = await admin('mutation ($id: ID!) { deletePromotion(id: $id) { result } }', { id: promotions.items[0].id });
+    expect(deletePromotion.result).toBe('DELETED');
+  }
+});
+
+test('Sign out in the same moment as a scan on the receipt keeps the scanned sale for its own cashier (#1188)', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const second = await createSecondCashier(page);
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await sellOneMug(page);
+  await page.getByTestId('register-bar-cashier').click();
+  await scanAndClick(page, 'sign-out');
+  await expect(page.getByTestId('sign-in-submit')).toBeVisible();
+  await expectSaleWaitsForSuperAdmin(page, second);
+  await handBackAndResumeScannedSale(page);
+});
+
+test('Handing the till over in the same moment as a scan into an empty cart keeps the scanned sale for its own cashier (#1223)', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const second = await createSecondCashier(page);
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('hand-over').click();
+  await scanAndClick(page, 'switch-confirm-confirm');
+  await expect(page.getByTestId('sign-in-url')).toHaveValue(STORE_URL);
+  await expectSaleWaitsForSuperAdmin(page, second);
+  await handBackAndResumeScannedSale(page);
+});
+
 test("a manager hands another cashier's parked sale to the cashier signed in", async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const { email, password } = await createSecondCashier(page);

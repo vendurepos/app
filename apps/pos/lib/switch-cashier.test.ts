@@ -62,10 +62,21 @@ it.each([null, undefined])('does not require a sale to park (%s)', async sale =>
   expect(await parkForSwitch(sale)).toBeNull();
 });
 
-it('does not call park for an empty sale', async () => {
-  const park = vi.fn(async () => null);
+it('calls park once for an empty sale and ignores a refusal or error', async () => {
+  const park = vi.fn(async () => 'There is nothing to park');
   expect(await parkForSwitch({ order: { lineItems: [] }, park })).toBeNull();
+  expect(park).toHaveBeenCalledTimes(1);
+  const throwingPark = vi.fn(async () => { throw new Error('boom'); });
+  expect(await parkForSwitch({ order: { lineItems: [] }, park: throwingPark })).toBeNull();
+  expect(throwingPark).toHaveBeenCalledTimes(1);
+});
+
+it('skips only an empty sale while switching', async () => {
+  const park = vi.fn(async () => 'Payment pending');
+  expect(await parkForSwitch({ order: { lineItems: [] }, switching: true, park })).toBeNull();
   expect(park).not.toHaveBeenCalled();
+  expect(await parkForSwitch({ order: { lineItems: [{} as never] }, switching: true, park })).toBe('Payment pending');
+  expect(park).toHaveBeenCalledTimes(1);
 });
 
 it.each([null, 'Payment pending'])('parks a sale with a line once and returns the result (%s)', async result => {
@@ -104,10 +115,10 @@ describe('parkForSignOut (#831)', () => {
     expect(await parkForSignOut({ ...sale, park })).toBe('boom');
   });
 
-  it('does not park an empty sale', async () => {
-    const park = vi.fn(async () => null);
+  it('calls park once for an empty sale and ignores its refusal', async () => {
+    const park = vi.fn(async () => 'There is nothing to park');
     expect(await parkForSignOut({ order: { lineItems: [] }, switching: false, park })).toBeNull();
-    expect(park).not.toHaveBeenCalled();
+    expect(park).toHaveBeenCalledTimes(1);
   });
 
   it('allows sign-out at maxMs when parking never settles', async () => {
@@ -141,10 +152,10 @@ describe('parkForSignOut (#831)', () => {
   });
 });
 
-it('saves the prefill and signs out once without parking an empty sale', async () => {
-  const park = vi.fn(async () => null), signOut = vi.fn();
+it('calls park once for an empty sale, ignores its refusal, saves the prefill and signs out once', async () => {
+  const park = vi.fn(async () => 'There is nothing to park'), signOut = vi.fn();
   expect(await switchCashier({ sale: { order: { lineItems: [] }, park }, prefill, signOut }, store)).toBeNull();
-  expect(park).not.toHaveBeenCalled();
+  expect(park).toHaveBeenCalledTimes(1);
   expect(loadHandOverPrefill(store)).toEqual(prefill);
   expect(signOut).toHaveBeenCalledTimes(1);
 });
