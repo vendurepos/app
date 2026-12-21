@@ -7313,6 +7313,48 @@ async function newestOrderPaymentAmounts(page: Page) {
   return (store.order(String(count))?.payments as { amount: number }[] | undefined)?.map((payment) => payment.amount);
 }
 
+test('a demo cashier pays a percent of the sale, then a percent of the rest', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  const cart = page.getByTestId('cart');
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€9.52');
+
+  await tender.getByTestId('tender-method-cash').click();
+  await tender.getByTestId('tender-split-chip').click();
+  await tender.getByTestId('tender-percent').click();
+  await expect(tender.getByTestId('tender-percent-heading')).toBeVisible();
+  await tender.getByTestId('tender-percent-25').click();
+  await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€2.38');
+  await page.screenshot({ path: 'test-results/05c-checkout-split-percent-vendurepos.png' });
+  await takePayment(page);
+  await expect(cart.getByTestId('cart-paid')).toHaveText('€2.38');
+  await expect(cart.getByTestId('cart-remaining')).toHaveText('€7.14');
+  await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€7.14');
+  await expect(tender.getByTestId('tender-percent-heading')).toHaveCount(0);
+
+  await tender.getByTestId('tender-method-voucher').click();
+  await tender.getByTestId('tender-split-chip').click();
+  await tender.getByTestId('tender-percent').click();
+  await tender.getByTestId('tender-percent-type').click();
+  await typeAmount(page, '33');
+  await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€2.36');
+  await takePayment(page);
+  await expect(cart.getByTestId('cart-remaining')).toHaveText('€4.78');
+
+  await tender.getByTestId('tender-method-card-terminal').click();
+  await expect(tender.getByTestId('tender-entry-amount')).toHaveText('€4.78');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await expect.poll(() => newestOrderPaymentAmounts(page)).toEqual([238, 236, 478]);
+  expect(await newestOrderPaymentMethods(page)).toEqual(['cash', 'voucher', 'card-terminal']);
+});
+
 test("a demo cashier pays with the channel's Gift voucher tender tile, and the store records it under voucher", async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
