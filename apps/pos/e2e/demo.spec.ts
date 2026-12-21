@@ -7394,35 +7394,106 @@ for (const screen of ['wide', 'phone']) {
   });
 }
 
-test('a mug scanned while its line slides away stays on the sale', async ({ page }) => {
+test('a mug added while its removed line slides away is a new line', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
   await openRegister(page);
   await (await productTile(page, 'Canvas Apron')).click();
-  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const mugTile = await productTile(page, 'Tally Fixture Mug');
+  await mugTile.click();
+  await mugTile.click();
 
   const cart = page.getByTestId('cart').filter({ visible: true });
   const mug = cart.getByTestId('cart-line-TALLY-MUG');
   const mugTotal = mug.getByTestId('cart-line-total');
   const remove = mug.getByTestId('cart-line-remove');
   const quantity = mug.getByTestId('quantity-popover-trigger');
+  await expect(quantity).toHaveText('2');
+  await expect(cart.getByTestId('cart-total')).toHaveText('€60.68');
   await mugTotal.click();
   await expect(remove).toBeInViewport();
   await page.evaluate(() => {
     document.querySelector<HTMLElement>('[data-testid="cart-line-TALLY-MUG"] [data-testid="cart-line-remove"]')!.click();
     document.querySelector<HTMLElement>('[data-testid="product-tile-Tally Fixture Mug"]')!.click();
   });
-  await expect(quantity).toHaveText('2');
+  await expect(mug).toHaveCount(1);
+  await expect(quantity).toHaveText('1');
   await expect(mugTotal).toHaveAttribute('aria-expanded', 'false');
-  await expect(cart.getByTestId('cart-total')).toHaveText('€60.68');
+  await expect(cart.getByTestId('cart-total')).toHaveText('€51.16');
   await page.waitForTimeout(600);
-  await expect(quantity).toHaveText('2');
-  await mugTotal.click();
-  await remove.click();
-  await expect(mug).toHaveCount(0);
-  await expect(cart.getByTestId('cart-total')).toHaveText('€41.64');
+  await expect(mug).toHaveCount(1);
+  await expect(quantity).toHaveText('1');
+  await expect(cart.getByTestId('cart-total')).toHaveText('€51.16');
+});
+
+for (const screen of ['wide', 'phone']) {
+  test(`Checkout pressed while a removed line slides away charges without it at ${screen} width`, async ({ page }) => {
+    const phone = screen === 'phone';
+    await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1280, height: 800 });
+    await page.goto('/demo');
+    await page.getByTestId('demo-enter').click();
+    await expectSignedIn(page);
+    if (phone) await page.getByTestId('tab-cart').click();
+    await openRegister(page);
+    if (phone) {
+      await page.getByTestId('tab-products').click();
+      await page.getByRole('searchbox').fill('Apron');
+    }
+    await (await productTile(page, 'Canvas Apron')).click();
+    if (phone) await page.getByRole('searchbox').fill('Mug');
+    await (await productTile(page, 'Tally Fixture Mug')).click();
+    if (phone) await page.getByTestId('tab-cart').click();
+
+    const cart = page.getByTestId('cart').filter({ visible: true });
+    const mug = cart.getByTestId('cart-line-TALLY-MUG');
+    await expect(cart.getByTestId('cart-total')).toHaveText('€51.16');
+    await mug.getByTestId('cart-line-total').click();
+    await expect(mug.getByTestId('cart-line-remove')).toBeInViewport();
+    await page.evaluate(() => {
+      const cart = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="cart"]')).find(el => el.checkVisibility())!;
+      cart.querySelector<HTMLElement>('[data-testid="cart-line-TALLY-MUG"] [data-testid="cart-line-remove"]')!.click();
+      cart.querySelector<HTMLElement>('[data-testid="checkout"]')!.click();
+    });
+    const tender = page.getByTestId('tender-pane');
+    await expect(tender).toBeVisible();
+    await expectBalanceAsEntry(page, '€41.64');
+    await tender.getByTestId('tender-method-cash').click();
+    await takePayment(page);
+    await tender.getByTestId('tender-complete').click();
+    const receipt = page.getByTestId('receipt');
+    await expect(receipt.getByText('1 × Canvas Apron', { exact: true })).toBeVisible();
+    await expect(receipt).not.toContainText('Tally Fixture Mug');
+    await expect(receipt.getByTestId('receipt-total')).toHaveText('€41.64');
+  });
+}
+
+test('Checkout pressed right after a fee is removed charges without the fee', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Canvas Apron')).click();
+  const cart = page.getByTestId('cart').filter({ visible: true });
+  const form = cart.getByRole('group', { name: 'Add charge' });
+  await cart.getByTestId('add-charge').click();
+  await form.getByRole('button', { name: 'Fee', exact: true }).click();
+  await form.getByLabel(CHARGE_NAME_LABEL.Fee, { exact: true }).fill('Bag');
+  await form.getByLabel('Amount', { exact: true }).fill('5.00');
+  await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
+  const fee = cart.getByTestId('cart-fee-0');
+  await expect(fee.getByTestId('cart-fee-0-amount')).toHaveText('€5.00');
+  await fee.getByTestId('cart-line-total').click();
+  await expect(fee.getByTestId('cart-line-remove')).toBeInViewport();
+  await page.evaluate(() => {
+    const cart = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="cart"]')).find(el => el.checkVisibility())!;
+    cart.querySelector<HTMLElement>('[data-testid="cart-fee-0"] [data-testid="cart-line-remove"]')!.click();
+    cart.querySelector<HTMLElement>('[data-testid="checkout"]')!.click();
+  });
+  await expect(page.getByTestId('tender-pane')).toBeVisible();
+  await expectBalanceAsEntry(page, '€41.64');
 });
 
 test('a Split refused while another line slides away keeps its message', async ({ page }) => {

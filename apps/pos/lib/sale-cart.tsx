@@ -25,8 +25,6 @@ import { loadCartSort, sortCartLines } from './cart-sort-setting';
 // Vendure keeps one ShippingLine per order, and the plugin refuses a second as `shipping_single` (docs/adr/0005-order-create-v5.md).
 const MAX_SHIPPING_LINES = 1;
 
-const refusalMessage = (text: string | null) => text === null ? null : { text };
-
 /** A label and its amount on one line, as the cart, tender and receipt show their figures. */
 export function MoneyRow({ label, amount, testID, strong = false }: { label: string; amount: string; testID: string; strong?: boolean }) {
   return (
@@ -99,20 +97,11 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const sort = loadCartSort();
   const chargesOffered = (sale.capabilities?.orderCreate ?? 0) >= MIN_ORDER_CREATE_CHARGES;
   const noteOffered = (sale.capabilities?.orderCreate ?? 0) >= MIN_ORDER_CREATE_NOTE;
-  const [removeError, setRemoveError] = useState<{ text: string } | null>(null);
-  const cartError = removeError?.text || sale.error;
-  // The strip finishes its slide after the press, possibly after checkout locked or unmounted this cart.
-  const unlockedNow = useRef(!locked);
-  useEffect(() => {
-    unlockedNow.current = !locked;
-    return () => { unlockedNow.current = false; };
-  }, [locked]);
-  const stripRemove = (kind: StripKind, id: string, quantity?: number) => {
-    const { refusal, kept } = removeFromStrip(sale, { kind, id, quantity, saleId: order.id, unlocked: unlockedNow.current });
-    if (refusal !== null) setRemoveError(refusalMessage(refusal));
-    // A newer refusal during the slide can have the same text as the one at the press.
-    else setRemoveError(current => current === removeError ? null : current);
-    return kept ? 'refused' : null;
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const stripRemove = (kind: StripKind, id: string) => {
+    const refusal = removeFromStrip(sale, kind, id);
+    setRemoveError(kind === 'line' ? null : refusal);
+    return refusal;
   };
   const removeLine = (id: string) => {
     setRemoveError(null);
@@ -140,7 +129,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const checkoutNow = () => { if (sale.taxExemptReasonMissing) setReasonAlert(true); else onCheckout(); };
   useShortcut('sale.checkout', checkoutNow, { enabled: shortcuts !== false && !locked && !empty && !payGate });
   useShortcut('cart.discount', () => setForm({ lineId: null }), { enabled: shortcuts !== false && !locked && !empty });
-  useShortcut('cart.void', () => setRemoveError(refusalMessage(sale.closeSale())), { enabled: shortcuts !== false && !locked && !empty });
+  useShortcut('cart.void', () => setRemoveError(sale.closeSale()), { enabled: shortcuts !== false && !locked && !empty });
   const display = (lineId: string) => order.display.lines.find((line) => line.lineId === lineId)!;
   // TallyUI's own Cart rules for its picker: whole, unpaid units of a line that is not a refund.
   const picker = locked ? pickerProp : undefined;
@@ -237,7 +226,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
             regularUnitPrice={line.regularUnitPriceMinor === undefined ? undefined : amount(line.regularUnitPriceMinor)}
             lineTotal={amount(display(line.id).amountMinor)} showPrice={showPrice}
             columns={columns} sku={line.sku || undefined} imageUrl={line.imageUrl}
-            onSplit={locked ? undefined : () => setRemoveError(refusalMessage(sale.splitLine(line.id)))} picking={picker !== undefined}
+            onSplit={locked ? undefined : () => setRemoveError(sale.splitLine(line.id))} picking={picker !== undefined}
             quantitySlot={picker ? (pickable(line) ? <PickStepper picker={picker} id={line.id} name={line.name} unpaid={unpaid(line)}
               currency={order.currency} /> : undefined) : locked ? undefined : <LinePopover kind="quantity" lineName={line.name} currency={order.currency} value={line.quantity}
               commit="close" onRemove={() => removeLine(line.id)}
@@ -254,7 +243,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
               onApply={(minor) => sale.setUnitPrice(line.id, minor)} /> : undefined} />
         );
         return <VStack testID={`cart-line-${line.sku || line.id}`} space="none" className="border-b border-border">
-          {locked ? renderLine() : <CartLineStrip name={line.name} onRemove={() => stripRemove('line', line.id, line.quantity)}>
+          {locked ? renderLine() : <CartLineStrip name={line.name} onRemove={() => stripRemove('line', line.id)}>
             {renderLine}
           </CartLineStrip>}
           {highlightSku && line.sku && line.sku === highlightSku ? (
@@ -284,7 +273,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
             ? <Text testID="cart-discard-pay-back-refused" className="px-3 text-sm text-destructive">{saleErrorText(tc, discard.refusal)}</Text>
             // This app has its own cart; the discard-and-pay-back button belongs to TallyUI's TenderPane.
             : <Text testID="cart-discard-pay-back-hint" className="px-3 text-sm text-muted-foreground">{t('vendurepos.reopen.discard_pay_back_hint')}</Text>)}
-          {cartError || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{cartError ? saleErrorText(tc, cartError) : payError}</Text> : null}
+          {removeError || sale.error || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{removeError || sale.error ? saleErrorText(tc, (removeError || sale.error)!) : payError}</Text> : null}
           {reasonAlert && sale.taxExemptReasonMissing ? <>
             <Text accessibilityRole="alert" testID="cart-tax-exempt-reason-alert" className="text-sm text-destructive">{t('vendurepos.cart.tax_exempt_reason_alert')}</Text>
             <Button testID="cart-tax-exempt-reason-open" variant="outline" size="sm" className="self-start" onPress={() => openDetails(true)}><Text>{t('vendurepos.cart.order_details')}</Text></Button>
