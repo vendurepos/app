@@ -29,7 +29,7 @@ import { catalogueJoin } from '../till-reports';
 import { listCollectionImages } from '../collection-categories';
 import { DEMO_CATALOGUE_READONLY_KEY, DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_CUSTOMER_NOTE_REFUSED_KEY, DEMO_REPORT_FORBIDDEN_KEY, DEMO_REPORT_VERSION_KEY, DEMO_STORE_ORIGIN, DEMO_TILL_ROLE_KEY, installDemoStore } from './fetch';
 import { demoCategoryImage, demoProductImage } from './product-images';
-import { DEMO_CUSTOMER_NOTE, DEMO_INFO, DEMO_INFO_NO_REFUND_KEY, DEMO_STORAGE_KEY, DemoStore, largestRemainder, type DemoStorage } from './store';
+import { DEMO_CUSTOMER_NOTE, DEMO_INFO, DEMO_INFO_NO_COUPONS_KEY, DEMO_INFO_NO_REFUND_KEY, DEMO_STORAGE_KEY, DemoStore, largestRemainder, type DemoStorage } from './store';
 
 // A valid client timestamp shared by the test's order and register commands.
 const TIME = '2026-10-01T10:00:00.000Z';
@@ -401,7 +401,7 @@ it('reads the plugin versions and tax rounding through the app and real connecto
   expect(DEMO_INFO).toMatchObject({ contracts: { 'order.create': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 'order.refund': [1] }, maxShippingLines: 1, lineTax: { none: true, classes: true }, receiptEmail: { v: 1 } });
   expect(await readCapabilities(await signedIn(), createVendureConnector())).toEqual({
     orderCreate: 10, orderRefund: 1, register: 1, taxRounding: { granularity: 'per_rate_group_items', mode: 'half_up' },
-    lineTax: { none: true, classes: true }, receiptEmail: 1,
+    lineTax: { none: true, classes: true }, receiptEmail: 1, coupons: true,
   });
 });
 
@@ -1248,6 +1248,78 @@ it("answers /info without the order.refund contract only while the e2e switch is
   storage.setItem(DEMO_INFO_NO_REFUND_KEY, '1');
   expect(Object.keys(store.info().contracts)).not.toContain('order.refund');
   expect(Object.keys(DEMO_INFO.contracts)).toContain('order.refund');
+});
+
+it('omits coupons from /info only while the e2e switch is set', async () => {
+  const info = async () => (await fetch(`${DEMO_STORE_ORIGIN}/tally/v1/info`)).json();
+  storage.setItem(DEMO_INFO_NO_COUPONS_KEY, '1');
+  expect(await info()).not.toHaveProperty('coupons');
+  storage.removeItem(DEMO_INFO_NO_COUPONS_KEY);
+  expect(await info()).toHaveProperty('coupons', true);
+  expect(new DemoStore(storage).info()).toBe(DEMO_INFO);
+});
+
+it('prices welcome10 before till discounts, skips zero amounts and stores nothing', async () => {
+  const post = async (body: unknown) => {
+    const response = await fetch(`${DEMO_STORE_ORIGIN}/tally/v1/coupons/price`, {
+      method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+    return [response.status, await response.json()];
+  };
+  const before = storage.getItem(DEMO_STORAGE_KEY);
+  const line = { clientLineId: 'mug', unitPriceMinor: 335, quantity: 3, discountMinor: 100 };
+  const zero = { clientLineId: 'free', unitPriceMinor: 0, quantity: 1 };
+  const sale = { currency: 'EUR', codes: ['Welcome10'], lines: [line, zero] };
+  expect(await post(sale)).toEqual([200, { priced: { Welcome10: {
+    couponId: 'demo-welcome10', code: 'welcome10', lines: [{ lineId: 'mug', amountMinor: 101 }],
+  } } }]);
+  expect(await post({ ...sale, codes: ['welcome10', 'Unknown', 'other'] }))
+    .toEqual([200, { refusal: "Coupon Unknown isn't valid" }]);
+  expect(await post({ ...sale, lines: [zero] }))
+    .toEqual([200, { refusal: "Coupon Welcome10 doesn't apply to this sale" }]);
+  expect(await post({ ...sale, lines: [{ ...line, discountMinor: 905 }] }))
+    .toEqual([200, { refusal: "Coupon Welcome10 and the line's discount together exceed its price" }]);
+  for (const bad of ['{', null, {}, { ...sale, currency: 'USD' }, { ...sale, codes: [] }, { ...sale, codes: [''] },
+    { ...sale, codes: [1] }, { ...sale, codes: Array(11).fill('welcome10') }, { ...sale, lines: [] },
+    { ...sale, lines: Array(101).fill(line) }, { ...sale, lines: [null] },
+    ...[{ clientLineId: '' }, { quantity: 0 }, { quantity: 1.5 }, { unitPriceMinor: -1 }, { unitPriceMinor: 1.5 },
+      { discountMinor: -1 }, { discountMinor: 0.5 }].map(change => ({ ...sale, lines: [{ ...line, ...change }] }))]) {
+    expect(await post(bad)).toEqual([400, { code: 'invalid_payload', message: 'Expected a sale to price' }]);
+  }
+  expect(storage.getItem(DEMO_STORAGE_KEY)).toBe(before);
+});
+
+it('applies a v9 coupon to the order detail and refuses an unknown code', async () => {
+  const session = await signedIn();
+  const coupon = { code: 'welcome10', couponId: 'demo-welcome10', discountMinor: 200, discountTaxMinor: 19, lines: [
+    { clientLineId: 'line', discountMinor: 100, discountTaxMinor: 19 },
+    { clientLineId: 'custom', discountMinor: 100, discountTaxMinor: 0 },
+  ] };
+  const command: CommandEnvelope<OrderCreatePayload> = { ...ORDER, version: 9, payload: {
+    ...ORDER.payload, pricesIncludeTax: true, coupons: [coupon],
+    lines: [{ ...ORDER.payload.lines[0], quantity: 1, unitPriceMinor: 1190 },
+      { clientLineId: 'custom', custom: { name: 'Gift', taxStatus: 'none' }, quantity: 1, unitPriceMinor: 1000, discountMinor: 100 }],
+    subtotalMinor: 1700, discountMinor: 100, taxMinor: 171, totalMinor: 1871,
+    payments: [{ clientPaymentId: 'payment', method: 'cash', amountMinor: 1871 }],
+    display: { ...ORDER.payload.display!, taxInclusive: true, subtotalMinor: 2190, discountMinor: 319, taxMinor: 171, totalMinor: 1871,
+      coupons: [{ code: 'welcome10', amountMinor: 219 }], lines: [{ clientLineId: 'line', amountMinor: 1190, discounts: [] },
+        { clientLineId: 'custom', amountMinor: 1000, discounts: [{ discountId: 'till', amountMinor: 100 }] }] },
+    taxByRate: [{ ratePpm: 190000, netMinor: 900, taxMinor: 171, grossMinor: 1071 },
+      { ratePpm: 0, netMinor: 800, taxMinor: 0, grossMinor: 800 }],
+  } };
+  const [applied] = await send(session, command);
+  expect(applied.status).toBe('applied');
+  const order = await detail(session, applied.serverRefs!.orderId);
+  expect(order.couponCodes).toEqual(['welcome10']);
+  const amounts = order.lines.map(line => line.proratedLinePriceWithTax);
+  expect(amounts).toEqual([1071, 800]);
+  expect(amounts.reduce((sum, amount) => sum + amount, 0)).toBe(order.totalWithTax);
+  const [invalid] = await send(session, { ...command, id: 'invalid', payload: {
+    ...command.payload, coupons: [{ ...coupon, code: 'Other' }],
+  } });
+  expect(invalid).toMatchObject({ status: 'rejected', error: {
+    code: 'coupon_invalid', message: "Coupon Other isn't valid", data: { couponCode: 'Other' },
+  } });
 });
 
 it('answers the receipt-email route for a known order and a plain address, keeping nothing', async () => {
