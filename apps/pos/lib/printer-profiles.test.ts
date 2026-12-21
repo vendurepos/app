@@ -103,6 +103,12 @@ it('shows the make in place of a WebUSB address and keeps a typed USB address', 
   expect(printerSummary({ ...usb, address: '/dev/usb/lp0' }, englishT)).toBe('USB · /dev/usb/lp0 · 80 mm');
 });
 
+it('shows the make for a chosen Bluetooth printer and keeps a typed Bluetooth address', () => {
+  const bluetooth: PrinterProfile = { ...printer, connectionType: 'bluetooth', vendor: 'generic', address: 'webbluetooth:MTP-II' };
+  expect(printerSummary(bluetooth, englishT)).toBe('Bluetooth · Other · 80 mm');
+  expect(printerSummary({ ...bluetooth, address: '00:11:22:33:44:55' }, englishT)).toBe('Bluetooth · 00:11:22:33:44:55 · 80 mm');
+});
+
 it('names each connection and make as v2 does', () => {
   expect(PRINTER_CONNECTIONS.map(({ value }) => connectionLabel(value, englishT))).toEqual(['Network', 'Bluetooth', 'USB']);
   expect(PRINTER_VENDORS.map(({ value }) => vendorLabel(value, englishT))).toEqual(['Epson', 'Star', 'Other']);

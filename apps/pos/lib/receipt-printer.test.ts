@@ -28,7 +28,7 @@ beforeEach(() => {
   fetchMock = vi.fn(async () => new Response(EPOS_OK, { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 // ePOS-Print carries the ESC/POS bytes as hex in <command>.
 const hex = (text: string) => Buffer.from(text, 'latin1').toString('hex');
@@ -174,6 +174,51 @@ it('names the unavailable USB printer and gives USB instructions before and afte
   expect(await printTestTo(usb, englishT)).toBe(failure);
   expect(await printReceiptTo(usb, receipt, englishT, LOCALE)).toBe(failure);
   expect(printFailedAfterClose(usb, englishT)).toBe(englishT('vendurepos.receipt_printer.failed_after_close_usb', { name: 'Front counter' }));
+});
+
+it.each([
+  ['esc-pos', epson, '1b7400'],
+  ['star-line', star, '1b1d7401'],
+] as const)('sends Bluetooth test pages and receipts in the %s printer language', async (language, base, codePage) => {
+  vi.useFakeTimers();
+  const profile: PrinterProfile = { ...base, id: 'bt-' + base.id, connectionType: 'bluetooth', address: 'webbluetooth:MTP-II' };
+  const writes: Uint8Array[] = [];
+  async function write(chunk: Uint8Array) {
+    if (!gatt.connected) throw new DOMException('Disconnected', 'NetworkError');
+    writes.push(chunk);
+  }
+  const characteristic = {
+    properties: { write: true, writeWithoutResponse: true },
+    writeValueWithResponse: write, writeValueWithoutResponse: write,
+  };
+  const gatt = {
+    connected: false,
+    async connect() { this.connected = true; },
+    disconnect() { this.connected = false; },
+    async getPrimaryService() { return { getCharacteristic: async () => characteristic }; },
+  };
+  vi.stubGlobal('navigator', { bluetooth: { requestDevice: async () => ({ name: 'MTP-II', gatt }) } });
+  const testJob = printTestTo(profile, englishT);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(await testJob).toBeNull();
+  const testPage = Buffer.concat(writes).toString('hex');
+  expect(testPage).toContain(codePage);
+  expect(testPage).toContain(hex('VendurePOS test print'));
+  writes.length = 0;
+  const receiptJob = printReceiptTo(profile, receipt, englishT, LOCALE);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(await receiptJob).toBeNull();
+  expect(Buffer.concat(writes)).toEqual(Buffer.from(thermalReceiptBytes({ ...profile, language }, receipt, LOCALE)));
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('gives Bluetooth instructions before and after close when the chooser is cancelled', async () => {
+  const profile: PrinterProfile = { ...epson, id: 'bt-cancel', connectionType: 'bluetooth', address: 'webbluetooth:MTP-II' };
+  vi.stubGlobal('navigator', { bluetooth: { requestDevice: async () => { throw new DOMException('Cancelled', 'NotFoundError'); } } });
+  const failure = englishT('vendurepos.receipt_printer.failed_bluetooth', { name: 'Front counter' });
+  expect(await printTestTo(profile, englishT)).toBe(failure);
+  expect(await printReceiptTo(profile, receipt, englishT, LOCALE)).toBe(failure);
+  expect(printFailedAfterClose(profile, englishT)).toBe(englishT('vendurepos.receipt_printer.failed_after_close_bluetooth', { name: 'Front counter' }));
 });
 
 it('says it cannot print, once, when the printer does not answer', async () => {
