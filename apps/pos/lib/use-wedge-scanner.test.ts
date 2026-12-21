@@ -511,6 +511,7 @@ function keypad(testId = 'tender-pane', honourDefaultPrevented = true) {
   let digits = '';
   function onKeyDown(event: KeyboardEvent) {
     if (honourDefaultPrevented && event.defaultPrevented) return;
+    if (testId === 'tender-pane' && (!(event.target instanceof Node) || !panel.contains(event.target))) return;
     if (/^[0-9]$/.test(event.key)) digits += event.key;
     else if (event.key === 'Backspace') digits = digits.slice(0, -1);
   }
