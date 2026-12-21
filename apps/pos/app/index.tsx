@@ -39,6 +39,7 @@ import { CloseWarningsCard } from '../lib/close-warnings-card';
 import { ClosureHistory, ClosureList } from '../lib/closure-history-sheet';
 import { holdClosuresForOrders, pendingSessionOrders, useClosureWaiting, useFlushOnDrain } from '../lib/closure-hold';
 import { countDescription } from '../lib/count-heading';
+import { createTillDiscountCodes } from '../lib/coupon-pricing';
 import { useDefaultCustomer } from '../lib/default-customer';
 import { discardParkedSale } from '../lib/discard-parked';
 import { DropCommandsSheet } from '../lib/drop-commands-sheet';
@@ -898,6 +899,9 @@ function Sale({
   const productColumns = useMemo(() => posProductColumns(facetPills.traits, traitContext, tableColumns), [facetPills.traits, traitContext, tableColumns]);
   const approvalSheet = useApprovalSheet({ session, register, capabilities, units });
   const receiptContext = useMemo(() => sessionContext(session), [session]);
+  const couponInputs = useRef({ context: receiptContext, units, t });
+  couponInputs.current = { context: receiptContext, units, t };
+  const discountCodes = useMemo(() => createTillDiscountCodes(() => couponInputs.current), []);
   const [tenderDrawer, setTenderDrawer] = useState<string | null>(null);
   // The sale's register: the drawer its tender pinned (pay-gate), else the bound one (Front desk, 2026-11-20).
   const saleRegisterId = tenderDrawer ?? boundRegisterId;
@@ -908,6 +912,7 @@ function Sale({
   const drivers = usePaymentDrivers(session, () => saleOrder.current, terminalFind);
   // The session's orders go to its own store's outbox, each stamped with the register session it was taken in.
   const sale = useSale(session.settings, {
+    discountCodes,
     registerId: saleRegisterId, cashierRef: identity, capabilities, session: register.saleSession,
     paymentMethods: tenderMethods,
     // TallyUI#2466: check restored card legs with the store.

@@ -633,6 +633,8 @@ export const APP_EN = {
   'vendurepos.receipt_printer.test_title': 'VendurePOS test print',
   'vendurepos.receipt_printer.test_paper_narrow': '58 mm paper',
   'vendurepos.receipt_printer.test_paper_wide': '80 mm paper',
+  'vendurepos.coupon_pricing.sale_unsupported': "This store can't price a coupon for this sale",
+  'vendurepos.coupon_pricing.amount_unsupported': "Coupon {code} gives an amount smaller than the currency's smallest coin, which the till can't apply",
   'vendurepos.receipt_email.button': 'Email receipt',
   'vendurepos.receipt_email.invalid': 'Enter one email address, such as name@example.com.',
   'vendurepos.receipt_email.disabled': "This store doesn't email receipts. The store's admin can turn it on in the VendurePOS plugin.",
