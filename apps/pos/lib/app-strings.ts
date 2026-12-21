@@ -1116,7 +1116,6 @@ export const APP_EN = {
   'vendurepos.till_screen.tab_cart': 'Cart',
   'vendurepos.till_screen.syncing_catalogue': 'Syncing catalogue…',
   'vendurepos.till_screen.product_settings': 'Product settings',
-  'vendurepos.till_screen.showing': 'Showing {shown} of {total}',
   'vendurepos.till_screen.opening_register': 'Opening the register…',
   'vendurepos.till_screen.sale_complete': 'Sale complete',
   'vendurepos.store_url.empty': 'Enter your Vendure server URL.',

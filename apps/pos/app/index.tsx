@@ -878,7 +878,6 @@ function Sale({
   const locale = useDateLocale();
   const methodTitle = useCallback((method: string) => tenderLabel(method, t), [t]);
   const { connector, products, lastSyncedAt, error, stockOverlayAsOf } = catalogue;
-  const [shownCount, setShownCount] = useState<number | null>(null);
   const { tableColumns, ...catalogueView } = useCatalogueView(settingsOpen);
   const catalogueFilters = useCatalogueFilters(settingsOpen);
   const categories = useCollectionCategories(products, shownTraits, collections);
@@ -1170,7 +1169,6 @@ function Sale({
           products={products}
           searchText={catalogue.searchText}
           searchDebounceMs={SEARCH_DEBOUNCE_MS}
-          onResultsChange={setShownCount}
           // Show each collection's featured image (1.5b) and leave private collections out once the read lands (1.5c).
           categories={categories}
           traits={facetPills.traits}
@@ -1182,12 +1180,6 @@ function Sale({
           statusText={error ?? (lastSyncedAt ? undefined : t('vendurepos.till_screen.syncing_catalogue'))}
           searchAccessory={<IconButton testID="product-settings-open" variant="ghost" size="sm" accessibilityLabel={t('vendurepos.till_screen.product_settings')} onPress={() => onSettingsCard('products')}><SlidersIcon size={18} /></IconButton>}
         />
-        {/* v2's grid foot (CHECKLIST 1.8): n comes from Catalogue's onResultsChange and N is the size of the local catalogue. */}
-        {products.length > 0 && shownCount !== null && (
-          <View testID="catalogue-foot" className="flex-row justify-end border-t border-border px-3 py-1.5">
-            <Text testID="catalogue-count" className="text-xs text-muted-foreground">{t('vendurepos.till_screen.showing', { shown: shownCount, total: products.length })}</Text>
-          </View>
-        )}
       </View>
       {wide && stage.kind === 'tender' ? (
         <View dataSet={{ print: 'hide' }} className="flex-1">
