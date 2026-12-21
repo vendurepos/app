@@ -6,7 +6,7 @@ import Constants from 'expo-constants';
 import {
   AppShell, Button, Catalogue, ClosureSheet, ConnectivityToast, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel,
   SyncStatus, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
-  IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useTender,
+  IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useScale, useTender,
 } from '@tallyui/components';
 import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
@@ -179,6 +179,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const { width, height } = useWindowDimensions();
+  const unit = useScale().variables['--spacing'];
   const t = useAppT();
   const locale = useDateLocale();
   const wide = width >= WIDE_MIN_WIDTH;
@@ -551,8 +552,10 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     else closePanels();
   };
   const saleHidden = ordersOpen || reportsOpen || customersOpen || productsOpen || healthOpen || settingsOpen;
+  // The catalogue foot needs room for the store, last sync, Sync now and the product count.
+  const catalogueFootFits = width >= 192 * unit;
   // In v2's wide layout the bar heads the cart. The tender, receipt and panels keep it on top.
-  const barInCart = !framePhone && saleSettings.status === 'ready' && !saleHidden && !tenderInProgress && !receiptShown;
+  const barInCart = !framePhone && catalogueFootFits && saleSettings.status === 'ready' && !saleHidden && !tenderInProgress && !receiptShown;
   const storeText = (className: string) => (
     <Text testID="signed-in-store" numberOfLines={1} className={className}>
       {t('vendurepos.till_screen.signed_in_to', { store })}
