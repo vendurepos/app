@@ -6,9 +6,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { CouponRows } from './coupon-rows';
 
+vi.mock('react-native', () => ({
+  View: ({ children }: { children: ReactNode }) => createElement('div', null, children),
+}));
+vi.mock('./nav-icons', () => ({ DiscountIcon: () => null }));
 vi.mock('@tallyui/components', () => ({
   HStack: ({ children }: { children: ReactNode }) => createElement('div', null, children),
-  DiscountBadge: ({ label }: { label: string }) => createElement('span', null, label),
   Text: ({ testID, children }: { testID: string; children: ReactNode }) => createElement('span', { 'data-testid': testID }, children),
   IconButton: ({ testID, accessibilityLabel, onPress }: { testID: string; accessibilityLabel: string; onPress(): void }) =>
     createElement('button', { 'data-testid': testID, 'aria-label': accessibilityLabel, onClick: onPress }),

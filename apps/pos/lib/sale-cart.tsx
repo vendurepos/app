@@ -181,7 +181,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
             ) : null}
             {!locked && ((couponsOffered ? null : discountForm(null, t('vendurepos.cart.order_discount'))) ?? (
               <Button testID="order-discount" variant="outline" size="sm" className="mx-3 self-start" onPress={() => setForm({ lineId: null })}>
-                <Text>{t('vendurepos.cart.order_discount')}</Text>
+                <Text>{couponsOffered ? t('vendurepos.cart.add_discount') : t('vendurepos.cart.order_discount')}</Text>
               </Button>
             ))}
           </>}

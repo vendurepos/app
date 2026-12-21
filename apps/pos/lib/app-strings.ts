@@ -472,6 +472,7 @@ export const APP_EN = {
   'vendurepos.cart.remove_coupon': 'Remove coupon {code}',
   'vendurepos.cart.remove': 'Remove',
   'vendurepos.cart.order_discount': 'Order discount',
+  'vendurepos.cart.add_discount': 'Add discount',
   'vendurepos.cart.add_charge': 'Add charge',
   'vendurepos.cart.discount': 'Discount',
   'vendurepos.cart.price': 'Price',

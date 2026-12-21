@@ -7257,11 +7257,12 @@ test('a demo cashier adds a coupon code, changes the cart and pays', async ({ pa
   const coupon = cart.getByTestId('cart-coupon-welcome10');
   const total = cart.getByTestId('cart-total');
   await mug.click();
+  await expect(cart.getByTestId('order-discount')).toHaveText('Add discount');
   await addCoupon(page, 'WELCOME10');
   await expect(coupon).toHaveText('−€0.80');
   await expect(cart.getByTestId('cart-discount')).toHaveCount(0);
   await expect(total).toHaveText('€8.57');
-  await page.screenshot({ path: test.info().outputPath('04k-cart-coupon-vendurepos.png') });
+  await page.screenshot({ path: test.info().outputPath('04k-cart-coupon-vendurepos.png'), animations: 'disabled' });
 
   await mug.click();
   await expect(coupon).toHaveText('−€1.60');
@@ -7307,7 +7308,7 @@ test('an order discount and a coupon show apart, on a phone', async ({ page }) =
   await sheet.getByTestId('add-discount-kind-coupon').click();
   await expect(sheet.getByTestId('add-coupon-combobox')).toBeVisible();
   expect((await sheet.boundingBox())?.width).toBe(390);
-  await page.screenshot({ path: test.info().outputPath('04k-cart-coupon-sheet-phone-vendurepos.png') });
+  await page.screenshot({ path: test.info().outputPath('04k-cart-coupon-sheet-phone-vendurepos.png'), animations: 'disabled' });
   await addCoupon(page, 'WELCOME10');
   await expect(cart.getByTestId('cart-coupon-welcome10')).toHaveText('−€0.80');
   await expect(cart.getByTestId('cart-discount')).toHaveText('−€1.00');
@@ -7400,6 +7401,7 @@ test('a store that prices no coupons keeps the inline order discount', async ({ 
   const cart = page.getByTestId('cart');
   const form = cart.getByRole('group', { name: 'Order discount' });
   const sheet = page.getByTestId('add-discount-sheet');
+  await expect(cart.getByTestId('order-discount')).toHaveText('Order discount');
   await cart.getByTestId('order-discount').click();
   await expect(form).toBeVisible();
   await expect(sheet).toHaveCount(0);
