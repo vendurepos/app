@@ -8,7 +8,7 @@ import {
 const profile = (id: string): PrinterProfile => ({ id, name: 'Counter', connectionType: 'bluetooth', address: 'webbluetooth:MTP-II' });
 const bytes = Uint8Array.from({ length: 41 }, (_, i) => i);
 
-function printer(name = 'MTP-II', hang = false) {
+function printer(name = 'MTP-II', hang = false, pending?: (() => void)[]) {
   const writes: number[] = [];
   let connected = false;
   let generation = 0;
@@ -17,8 +17,11 @@ function printer(name = 'MTP-II', hang = false) {
     get connected() { return connected; },
     connect: vi.fn(async () => {
       const start = generation;
-      await Promise.resolve();
-      if (start !== generation) throw new DOMException('Disconnected', 'NetworkError');
+      if (pending) await new Promise<void>(resolve => pending.push(resolve));
+      else {
+        await Promise.resolve();
+        if (start !== generation) throw new DOMException('Disconnected', 'NetworkError');
+      }
       connected = true;
     }),
     disconnect: vi.fn(() => {
@@ -165,6 +168,44 @@ it.each([[20, 30_100], [41, 30_300]])('aborts a stuck %i-byte job at %i ms and r
   await next;
   expect(request).toHaveBeenCalledTimes(1);
   expect(gatt.connect).toHaveBeenCalledTimes(2);
+  expect(writes).toEqual([...bytes]);
+});
+
+it('writes nothing on a late connection and drops it after one idle minute', async () => {
+  const pending: (() => void)[] = [];
+  const { device, writes, gatt } = printer('MTP-II', false, pending);
+  chooser(device);
+  const failed = vi.fn();
+  const job = bluetoothSinkFor(profile('late'))!.write(bytes).catch(failed);
+  await vi.advanceTimersByTimeAsync(30_299);
+  expect(pending).toHaveLength(1);
+  expect(failed).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(failed).toHaveBeenCalledWith(expect.objectContaining({ code: 'unavailable', message: 'Bluetooth print job timed out' }));
+  await job;
+  pending[0]();
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(writes).toEqual([]);
+  expect(gatt.connected).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(gatt.connected).toBe(false);
+});
+
+it('lets only the retry print when both connections finish after the first job times out', async () => {
+  const pending: (() => void)[] = [];
+  const { device, writes } = printer('MTP-II', false, pending);
+  chooser(device);
+  const sink = bluetoothSinkFor(profile('late-retry'))!;
+  const first = expect(sink.write(Uint8Array.of(99))).rejects.toThrow('Bluetooth print job timed out');
+  await vi.advanceTimersByTimeAsync(30_100);
+  await first;
+  const retry = sink.write(bytes);
+  expect(pending).toHaveLength(2);
+  pending[1]();
+  await vi.advanceTimersByTimeAsync(1);
+  pending[0]();
+  await vi.advanceTimersByTimeAsync(340);
+  await retry;
   expect(writes).toEqual([...bytes]);
 });
 

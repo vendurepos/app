@@ -25,6 +25,12 @@ const IDLE_MS = 60_000;
 const devices = new Map<string, BluetoothPrinterDevice>();
 const idleTimers = new WeakMap<BluetoothPrinterDevice, ReturnType<typeof setTimeout>>();
 
+// v2's keep-alive: a connected printer stops advertising, so no other till can find it.
+function scheduleIdleDisconnect(device: BluetoothPrinterDevice): void {
+  clearTimeout(idleTimers.get(device));
+  idleTimers.set(device, setTimeout(() => device.gatt?.disconnect(), IDLE_MS));
+}
+
 export function bluetoothAddress(device: BluetoothPrinterDevice): string {
   // Save the name because the browser's device id can change after a reload.
   return BLUETOOTH_ADDRESS_PREFIX + (device.name ?? '');
@@ -61,20 +67,34 @@ export function bluetoothSinkFor(profile: PrinterProfile): EscPosSink | null {
       clearTimeout(idleTimers.get(device));
       const limit = CONNECT_TIMEOUT_MS + Math.ceil(bytes.length / BYTES_PER_WRITE) * TIMEOUT_PER_WRITE_MS;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let timeoutError: PrintError | undefined;
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
-          reject(new PrintError('unavailable', 'Bluetooth print job timed out'));
+          timeoutError = new PrintError('unavailable', 'Bluetooth print job timed out');
+          reject(timeoutError);
           device.gatt?.disconnect();
         }, limit);
       });
+      const print = async () => {
+        // disconnect() can leave connect() pending. Check for timeout before the sink can start writing.
+        if (device.gatt && !device.gatt.connected) {
+          try {
+            await device.gatt.connect();
+          } catch (error) {
+            throw new PrintError('failed', `${device.name || 'Bluetooth printer'}: connect failed: ${error instanceof Error ? error.message : error}`, { cause: error });
+          }
+          if (timeoutError) {
+            scheduleIdleDisconnect(device); // A retry may already be using the link.
+            throw timeoutError;
+          }
+        }
+        return createWebBluetoothSink({ device }).write(bytes);
+      };
       try {
-        await Promise.race([createWebBluetoothSink({ device }).write(bytes), timeout]);
+        await Promise.race([print(), timeout]);
       } finally {
         clearTimeout(timer);
-        // v2's keep-alive: a connected printer stops advertising, so no other till can find it.
-        if (device.gatt?.connected) {
-          idleTimers.set(device, setTimeout(() => device.gatt?.disconnect(), IDLE_MS));
-        }
+        if (device.gatt?.connected) scheduleIdleDisconnect(device);
       }
     },
   };

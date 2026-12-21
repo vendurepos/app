@@ -177,9 +177,9 @@ it('names the unavailable USB printer and gives USB instructions before and afte
 });
 
 it.each([
-  [epson, 'esc-pos', '1b7400'],
-  [star, 'star-line', '1b1d7401'],
-] as const)('sends Bluetooth test pages and receipts in the $0.vendor printer language', async (base, language, codePage) => {
+  ['esc-pos', epson, '1b7400'],
+  ['star-line', star, '1b1d7401'],
+] as const)('sends Bluetooth test pages and receipts in the %s printer language', async (language, base, codePage) => {
   vi.useFakeTimers();
   const profile: PrinterProfile = { ...base, id: 'bt-' + base.id, connectionType: 'bluetooth', address: 'webbluetooth:MTP-II' };
   const writes: Uint8Array[] = [];

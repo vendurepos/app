@@ -6379,28 +6379,23 @@ test('Settings › Printing finds a Bluetooth printer, and receipts go straight 
   await page.reload();
   await expectSignedIn(page);
   await recordPrints(page);
-  await openSettings(page, 'printing');
-  expect(await page.evaluate(() => window.bluetoothChoices)).toBe(0);
-  await page.getByTestId('printer-test').click();
-  await expect(page.getByTestId('printer-test-status')).toHaveText('Sent to MTP-II.');
-  expect(await page.evaluate(() => window.bluetoothChoices)).toBe(1);
-  const firstPrint = await page.evaluate(() => window.bluetoothWrites);
-  expect(firstPrint).toContain('VendurePOS test print');
-  await page.getByTestId('printer-test').click();
-  await expect(page.getByTestId('printer-test-status')).toHaveText('Sent to MTP-II.');
-  expect(await page.evaluate(() => window.bluetoothChoices)).toBe(1);
-  const testPrints = await page.evaluate(() => window.bluetoothWrites);
-  expect(testPrints.slice(firstPrint.length)).toContain('VendurePOS test print');
-  await page.getByTestId('settings-back').click();
   await openRegister(page);
   await sellMug(page);
   await page.getByTestId('receipt').getByTestId('receipt-print').click();
   await expect(page.getByTestId('receipt-dialog')).toBeVisible();
+  expect(await page.evaluate(() => window.bluetoothChoices)).toBe(0);
   await page.getByTestId('receipt-print-button').click();
   await expect(page.getByTestId('receipt-print-status')).toHaveText('Sent to MTP-II.');
-  expect(await page.evaluate(() => window.bluetoothWrites.length)).toBeGreaterThan(testPrints.length);
   expect(await page.evaluate(() => window.bluetoothChoices)).toBe(1);
+  const receiptLength = await page.evaluate(() => window.bluetoothWrites.length);
+  expect(receiptLength).toBeGreaterThan(0);
   expect(await page.evaluate(() => window.printJobs)).toBe(0);
+
+  await openSettings(page, 'printing');
+  await page.getByTestId('printer-test').click();
+  await expect(page.getByTestId('printer-test-status')).toHaveText('Sent to MTP-II.');
+  expect(await page.evaluate(start => window.bluetoothWrites.slice(start), receiptLength)).toContain('VendurePOS test print');
+  expect(await page.evaluate(() => window.bluetoothChoices)).toBe(1);
 
   await page.reload();
   await expectSignedIn(page);
