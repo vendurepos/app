@@ -19,7 +19,7 @@ export function SyncNowControl({ lastSyncedAt, outboxes, above }: {
   );
   return (
     <>
-      {above == null ? lastSynced : <VStack className="min-w-0 max-w-[70%] shrink">{above}{lastSynced}</VStack>}
+      {above == null ? lastSynced : <VStack space="xs" className="min-w-0 max-w-[70%] shrink">{above}{lastSynced}</VStack>}
       <Button testID="sync-now" variant="ghost" size="sm" className="px-2" disabled={busy} onPress={() => {
         setBusy(true);
         void syncNow(outboxes, refreshCatalogue).finally(() => setBusy(false));
