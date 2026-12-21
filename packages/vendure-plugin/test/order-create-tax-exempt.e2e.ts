@@ -153,9 +153,9 @@ describe('order.create per-sale tax exemption', () => {
 
   it('E8: an exempt sale with coupons is refused', async () => {
     const command = cart(true);
-    Object.assign(command.payload, { coupons: [{ code: 'SAVE' }] });
+    Object.assign(command.payload, { coupons: [{ code: 'SAVE', couponId: '1', discountMinor: 0, discountTaxMinor: 0 }] });
     expect(await run(command)).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
-      message: 'coupons: not supported by this server; taxExempt with coupons: not supported by this server' } });
+      message: 'taxExempt with coupons: not supported by this server' } });
   });
 
   it('E9: an exempt sale the store would tax is refused store_configuration, unstored', async () => {

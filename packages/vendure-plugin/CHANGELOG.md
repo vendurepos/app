@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-### Added
-
+- `order.create` now records coupon promotions from version 6 and counts sales against Vendure's usage limits. `/tally/v1/info` advertises `coupons: true`.
+- Coupon pricing now returns 503 instead of 500 when a custom item needs the missing “POS no tax” category.
+- The server logs only the first three characters of a code that no enabled promotion of the channel has. It counts attempts per till session and logs a warning from the second attempt on.
 - `GET /tally/v1/info` adds `shippingMethods` for the till's channel. Tills that ignore the new field are unaffected. No migration is needed.
 
 ## 0.14.0 (2026-12-18)

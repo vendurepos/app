@@ -37,6 +37,8 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   paymentMethods: Array<TenderMethod | StripeTenderMethod>;
   /** TallyUI ADR-094: order.create accepts `cashRoundings` at every content version (docs/adr 0009). */
   cashRounding: { v: 1 };
+  /** The till can price coupon codes and send them with order.create from version 6. */
+  coupons: true;
   /** 10.2n: GET and POST /tally/v1/products/:id/edit exist (TallyUI ProductEdit contract). */
   productEdit: { v: 1 };
   /** TallyUI 2.10b: fees[] and shipping[] may carry amountIncludesTax. */
@@ -110,7 +112,7 @@ export class TallyInfoController {
       droppedCommands: { v: 1, maxCommands: MAX_DROPPED_COMMANDS, maxBytes: MAX_DROPPED_COMMANDS_BYTES, maxRowBytes: COMMANDS_BODY_MAX_BYTES }, // #1102: whatever the registerApproval option says
       // Match the exemption gate for this channel and session (#542).
       taxExempt, ...(taxExempt && TAX_EXEMPT_SUPPORT.taxExemptReason ? { taxExemptReason: TAX_EXEMPT_SUPPORT.taxExemptReason } : {}),
-      taxExemptCoupons: TAX_EXEMPT_SUPPORT.taxExemptCoupons, permissions: sessionChannelPermissions(ctx),
+      taxExemptCoupons: TAX_EXEMPT_SUPPORT.taxExemptCoupons, coupons: true, permissions: sessionChannelPermissions(ctx),
     };
     const name = await this.deviceName(ctx);
     if (name !== undefined) info.device = { name };
