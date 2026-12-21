@@ -56,14 +56,16 @@ describe('order.create v8, v9 and v10: shape only', () => {
     }
   });
 
-  it('a v9 sale with coupons[0].lines is refused as coupons not supported, never as an unknown field', async () => {
+  it('a v9 sale with coupons[0].lines reaches coupon validation on each attempt', async () => {
     const command = sale(9);
     const payload = payloadOf(command);
     payload.coupons = [{ code: 'TEN', couponId: 'c1', discountMinor: 0, discountTaxMinor: 0,
       lines: [{ clientLineId: payload.lines[0].clientLineId, discountMinor: 0, discountTaxMinor: 0 }] }];
-    await expectRefused(command, 'coupons: not supported by this server');
-    const result = await send(command);
-    expect(result.error!.message).toBe('coupons: not supported by this server');
+    for (const attempt of [1, 2]) {
+      expect(await send({ ...command, attempt })).toMatchObject({ status: 'rejected',
+        error: { code: 'coupon_invalid', message: "Coupon TEN isn't valid", data: { couponCode: 'TEN' } } });
+      expect(await stored(command.id)).toBe(0);
+    }
   });
 
   it('(c) 3.2a-2: a v10 sale with payments[0].methodId tally-pos is applied under tally-pos', async () => {
