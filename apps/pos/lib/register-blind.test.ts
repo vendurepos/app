@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { formatMoney } from '@tallyui/core';
 import type { SyncContext } from '@tallyui/core';
 import { englishT } from './__fixtures__/app-t-en';
-import { blindClosureText, blindFrom, registerBlind } from './register-blind';
+import { blindClosureText, blindFrom, closerBlindOn, registerBlind } from './register-blind';
 
 afterEach(() => vi.unstubAllGlobals());
 const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
@@ -16,6 +16,16 @@ it('unblinds only permissions that hold the approve permission; unknown permissi
   expect(blindFrom(['ReadOrder'])).toBe(true);
   expect(blindFrom([])).toBe(true);
   expect(blindFrom(undefined)).toBe(true);
+});
+
+it('keeps the closer\'s blind state from the count until Done (#1191)', () => {
+  expect(closerBlindOn(null, 'counting', true, true)).toBe(true);
+  expect(closerBlindOn(true, 'counting', false, true)).toBe(false);
+  expect(closerBlindOn(true, 'closed', false, true)).toBe(true);
+  expect(closerBlindOn(null, 'closed', false, true)).toBe(false);
+  expect(closerBlindOn(true, 'closed', false, false)).toBeNull();
+  expect(closerBlindOn(true, 'open', false, true)).toBeNull();
+  expect(closerBlindOn(true, undefined, false, true)).toBeNull();
 });
 
 it("reads the approver from /tally/v1/info's permissions, and counts blind without it", async () => {

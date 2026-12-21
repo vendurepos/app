@@ -21,6 +21,12 @@ export function useRegisterBlind(session: Session, cashier: readonly string[] | 
   }, [session, cashier]);
   return blind;
 }
+/** #1191: the blind state the till keeps for the closer. While counting it follows the live value; once closed it keeps the last counted value until the closure sheet's Done (no closing session); anything else drops it. */
+export function closerBlindOn(kept: boolean | null, status: string | undefined, liveBlind: boolean, closing: boolean): boolean | null {
+  if (status === 'counting') return liveBlind;
+  if (status === 'closed' && closing) return kept ?? liveBlind;
+  return null;
+}
 /** The blind cashier's closure line, worded with t (9.3bt); the amount is formatted exactly as before. */
 export function blindClosureText(countedCashMinor: number, currency: string, t: AppT): string {
   return t('vendurepos.register_blind.counted', { amount: String(formatMoney({ amount: countedCashMinor, currency })) });
