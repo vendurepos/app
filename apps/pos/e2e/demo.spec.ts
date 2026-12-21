@@ -3997,6 +3997,8 @@ test('Settings › General › Products keeps Browse by and Variations for this 
   await search.fill('T-Shirt');
   // The search lands 250 ms after the last keystroke (1.10): click once it has, or the popover opens on a tile the filter then remounts.
   await expect(page.getByTestId('catalogue-count')).toHaveText(`Showing 1 of ${CATALOGUE.length}`);
+  // Under Chips TallyUI draws no tally, so the app's own count is the one line under the grid (#1204).
+  await expect(page.getByText(/^Showing \d+ of \d+$/)).toHaveCount(1);
   await tee.click();
   const overlay = page.getByTestId('variation-popover-overlay');
   await expect(overlay).toBeVisible();
@@ -7691,7 +7693,7 @@ test('The till opens on v2\'s category tiles, with All products first and a sear
   await expect(page.locator('[data-testid^="product-tile-"]:not([data-testid*="-stack"])')).toHaveCount(0);
 });
 
-test('the grid foot shows "Showing n of N", as v2: n follows the search and filters, N is the whole catalogue', async ({ page }) => {
+test('the grid foot shows "Showing n of N" once, as v2: n follows the search and filters, N is the whole catalogue', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   // Reduced motion stills TallyUI's category deal, so the shot shows the tiles, not the deal in flight.
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -7700,8 +7702,10 @@ test('the grid foot shows "Showing n of N", as v2: n follows the search and filt
   await expectSignedIn(page);
   await openRegister(page);
 
-  const count = page.getByTestId('catalogue-count');
+  const count = page.getByTestId('category-browse-footer');
   await expect(count).toHaveText(new RegExp(`^Showing \\d+ of ${CATALOGUE.length}$`));
+  // TallyUI's Catalogue draws v2's footer tally; the app draws no second count under it (#1204).
+  await expect(page.getByText(/^Showing \d+ of \d+$/)).toHaveCount(1);
   await page.screenshot({ path: test.info().outputPath('02b-sell-showing-count-vendurepos.png') });
 
   await page.getByTestId('filter-chip-inStock').click();
@@ -7710,7 +7714,8 @@ test('the grid foot shows "Showing n of N", as v2: n follows the search and filt
   await search.fill('Tally Fixture Mug');
   await expect(count).toHaveText(`Showing 1 of ${CATALOGUE.length}`);
   await search.fill('');
-  await expect(count).toHaveText(`Showing ${CATALOGUE.length} of ${CATALOGUE.length}`);
+  // A search typed inside All products leaves it, as v2, so the cleared search lands on the category root's tally.
+  await expect(count).toHaveText(/^\d+ categories · \d+ products$/);
 });
 
 test('the product search waits for a pause in typing before it filters, as v2 (1.10)', async ({ page }) => {
@@ -7720,7 +7725,7 @@ test('the product search waits for a pause in typing before it filters, as v2 (1
   await expectSignedIn(page);
   await openRegister(page);
 
-  const count = page.getByTestId('catalogue-count');
+  const count = page.getByTestId('category-browse-footer');
   const fullCount = `Showing ${CATALOGUE.length} of ${CATALOGUE.length}`;
   const search = page.getByPlaceholder('Search products');
   await page.getByTestId('filter-chip-inStock').click();
@@ -7731,12 +7736,13 @@ test('the product search waits for a pause in typing before it filters, as v2 (1
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Tally Fixture Mug');
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise(resolve => window.setTimeout(resolve, 100));
-    return document.querySelector('[data-testid="catalogue-count"]')!.textContent;
+    return document.querySelector('[data-testid="category-browse-footer"]')!.textContent;
   });
-  expect(countAfter100Ms).toBe(fullCount);
+  // Typing leaves All products at once; until the search lands, the tally is the category root's, never the filtered count.
+  expect(countAfter100Ms).toMatch(/^\d+ categories · \d+ products$/);
   await expect(count).toHaveText(`Showing 1 of ${CATALOGUE.length}`);
   await search.fill('');
-  await expect(count).toHaveText(fullCount);
+  await expect(count).toHaveText(/^\d+ categories · \d+ products$/);
 });
 
 test('A product with variants opens its variant tiles in place, with option chips and the product as Back', async ({ page }) => {
