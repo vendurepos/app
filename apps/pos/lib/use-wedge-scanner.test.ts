@@ -358,6 +358,28 @@ it('digits held in a money field still go in when the focus moves and no scan fo
   expect(onScan).not.toHaveBeenCalled();
 });
 
+it('digits typed quickly into a second money field never land in the first', () => {
+  const first = moneyInput('');
+  const second = moneyInput('');
+  type('12', WEDGE_GAP_MS, first, false);
+  type('3', WEDGE_GAP_MS, second, false);
+  vi.advanceTimersByTime(100);
+  expect(first.value).toBe('12');
+  expect(second.value).toBe('');
+  expect(onScan).not.toHaveBeenCalled();
+});
+
+it('digits typed quickly into a money field never land in the keypad the run began in', () => {
+  const { button, value } = keypad();
+  const input = moneyInput('');
+  type('12', WEDGE_GAP_MS, button, false);
+  type('3', WEDGE_GAP_MS, input, false);
+  vi.advanceTimersByTime(100);
+  expect(value()).toBe('12');
+  expect(input.value).toBe('');
+  expect(onScan).not.toHaveBeenCalled();
+});
+
 it('with a prefix and suffix stored, a fast burst wrapped in them scans the code inside', () => {
   saveScannerAffixes({ prefix: '*', suffix: '#' });
   try {
