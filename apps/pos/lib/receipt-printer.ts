@@ -15,14 +15,16 @@ import type { AppT } from './app-strings';
 export const printedOn = (name: string, t: AppT) => t('vendurepos.receipt_printer.sent_to', { name });
 /** The cashier's line for any failed job, whatever its PrintError code. */
 export const printFailed = ({ connectionType, name }: PrinterProfile, t: AppT) => connectionType === 'usb'
-  ? t('vendurepos.receipt_printer.failed_usb', { name }) : t('vendurepos.receipt_printer.failed', { name });
+  ? t('vendurepos.receipt_printer.failed_usb', { name }) : connectionType === 'bluetooth'
+    ? t('vendurepos.receipt_printer.failed_bluetooth', { name }) : t('vendurepos.receipt_printer.failed', { name });
 /** The till's notice for a failed job once its receipt has gone, so there is no dialog button to offer. */
 export const printFailedAfterClose = ({ connectionType, name }: PrinterProfile, t: AppT) => connectionType === 'usb'
-  ? t('vendurepos.receipt_printer.failed_after_close_usb', { name }) : t('vendurepos.receipt_printer.failed_after_close', { name });
+  ? t('vendurepos.receipt_printer.failed_after_close_usb', { name }) : connectionType === 'bluetooth'
+    ? t('vendurepos.receipt_printer.failed_after_close_bluetooth', { name }) : t('vendurepos.receipt_printer.failed_after_close', { name });
 
 /**
- * The till's receipt printer: the printer the receipt templates go to (Epson ePOS, Star WebPRNT or WebUSB, the default one
- * first), as routed in Settings › Printing; null sends receipts to the print dialog.
+ * The till's receipt printer: the printer the receipt templates go to (Epson ePOS, Star WebPRNT, WebUSB or Web Bluetooth,
+ * the default one first), as routed in Settings › Printing; null sends receipts to the print dialog.
  */
 export function directPrinter(profiles: readonly PrinterProfile[], overrides: Readonly<Record<string, string>> = {}): PrinterProfile | null {
   return receiptPrinter(profiles, overrides);

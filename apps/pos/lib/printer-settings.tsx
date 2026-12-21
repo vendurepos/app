@@ -3,6 +3,9 @@ import { Platform } from 'react-native';
 import { Button, HStack, Input, InputField, Label, Text, ToggleGroup, ToggleGroupItem, VStack } from '@tallyui/components';
 import { mintUuid, PAPER_COLUMNS, SYSTEM_PRINTER_ID, type EscPosCodePageName, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
 import {
+  bluetoothAddress, bluetoothSupported, chooseBluetoothPrinter, isBluetoothAddress, rememberBluetoothPrinter, type BluetoothPrinterDevice,
+} from './bluetooth-printer';
+import {
   codePageLabel, PRINTER_CODE_PAGES, printerCodePage,
   connectionLabel, DEFAULT_PRINTER_PORT, loadPrinterProfiles, loadTemplatePrinters, PRINTER_CONNECTIONS, PRINTER_VENDORS, printerPaper,
   printerSummary, removePrinterProfile, savePrinterProfile, saveTemplatePrinter, type SavedPrinterConnection,
@@ -25,19 +28,23 @@ export function PrinterSettings(): JSX.Element {
   const [connection, setConnection] = useState<SavedPrinterConnection>('network');
   const [vendor, setVendor] = useState<SavedPrinterVendor>('epson');
   const [usbMake, setUsbMake] = useState<SavedPrinterVendor>('generic');
+  const [bluetoothMake, setBluetoothMake] = useState<SavedPrinterVendor>('generic');
   // Each printer's Test print: busy while it runs, then its status line.
   const [tests, setTests] = useState<Record<string, { busy: boolean; text?: string }>>({});
   const testing = useRef(new Set<string>());
   const [address, setAddress] = useState('');
   const [usbKey, setUsbKey] = useState<string>();
   const [chosenName, setChosenName] = useState<string>();
+  const [bluetoothKey, setBluetoothKey] = useState<string>();
+  const [bluetoothDevice, setBluetoothDevice] = useState<BluetoothPrinterDevice>();
   const [port, setPort] = useState(String(DEFAULT_PRINTER_PORT));
   const [codePage, setCodePage] = useState<EscPosCodePageName>('cp437');
   const webUsb = connection === 'usb' && usbKey !== undefined;
-  const make = webUsb ? usbMake : vendor;
-  const setMake = webUsb ? setUsbMake : setVendor;
-  const showVendor = connection === 'network' || webUsb;
-  const showCodePage = webUsb || (connection === 'network' && (vendor === 'epson' || vendor === 'star'));
+  const webBluetooth = connection === 'bluetooth' && bluetoothKey !== undefined;
+  const make = webUsb ? usbMake : webBluetooth ? bluetoothMake : vendor;
+  const setMake = webUsb ? setUsbMake : webBluetooth ? setBluetoothMake : setVendor;
+  const showVendor = connection === 'network' || webUsb || webBluetooth;
+  const showCodePage = webUsb || webBluetooth || (connection === 'network' && (vendor === 'epson' || vendor === 'star'));
   const [paper, setPaper] = useState<ReceiptPaper>('80mm');
   function openForm(profile?: PrinterProfile) {
     setEditing(profile ?? null);
@@ -45,7 +52,10 @@ export function PrinterSettings(): JSX.Element {
     setConnection((profile?.connectionType as SavedPrinterConnection) ?? 'network');
     setVendor(profile ? profile.vendor ?? 'generic' : 'epson');
     setUsbMake(profile?.vendor ?? 'generic');
-    setAddress(profile?.connectionType === 'network' || profile?.connectionType === 'bluetooth' ? profile.address ?? '' : '');
+    setBluetoothMake(profile?.vendor ?? 'generic');
+    setBluetoothKey(profile?.connectionType === 'bluetooth' && isBluetoothAddress(profile.address) ? profile.address : undefined);
+    setBluetoothDevice(undefined);
+    setAddress(profile?.connectionType === 'network' ? profile.address ?? '' : '');
     setUsbKey(profile?.connectionType === 'usb' && isUsbAddress(profile.address) ? profile.address : undefined);
     setChosenName(undefined);
     setPort(String(profile?.port ?? DEFAULT_PRINTER_PORT));
@@ -73,12 +83,15 @@ export function PrinterSettings(): JSX.Element {
       vendor: showVendor ? make : undefined,
       address: connection === 'usb'
         ? usbKey ?? (editing?.connectionType === 'usb' ? editing.address : undefined)
-        : address.trim() || undefined,
+        : connection === 'bluetooth'
+          ? bluetoothKey ?? (editing?.connectionType === 'bluetooth' ? editing.address : undefined)
+          : address.trim() || undefined,
       port: connection === 'network'
         ? (Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535 ? portNumber : DEFAULT_PRINTER_PORT) : undefined,
       ...(showCodePage && { codePage }),
       columns: PAPER_COLUMNS[paper],
     });
+    if (connection === 'bluetooth' && bluetoothDevice) rememberBluetoothPrinter(id, bluetoothDevice);
     setPrinters(loadPrinterProfiles());
     // A test page's line is about the printer as it was; an edit clears it.
     setTests(({ [id]: _, ...rest }) => rest);
@@ -125,11 +138,27 @@ export function PrinterSettings(): JSX.Element {
               className={make === item.value ? 'bg-secondary' : undefined}><Text>{vendorLabel(item.value, t)}</Text></ToggleGroupItem>)}
           </ToggleGroup>
         </>}
-        {connection !== 'usb' ? <>
-          <Label nativeID="printer-address-label">{connection === 'network' ? t('vendurepos.settings_printers.address_network') : t('vendurepos.settings_printers.address_bluetooth')}</Label>
+        {connection === 'network' && <>
+          <Label nativeID="printer-address-label">{t('vendurepos.settings_printers.address_network')}</Label>
           <Input><InputField testID="printer-address" accessibilityLabelledBy="printer-address-label"
             autoCapitalize="none" autoCorrect={false} value={address} onChangeText={setAddress} /></Input>
-        </> : usbSupported() ? <>
+        </>}
+        {connection === 'bluetooth' && (bluetoothSupported() ? <>
+          <Button testID="printer-bluetooth-find" variant="outline" onPress={async () => {
+            const device = await chooseBluetoothPrinter();
+            if (!device) return;
+            const key = bluetoothAddress(device);
+            if (key !== bluetoothKey) setBluetoothMake('generic');
+            setBluetoothKey(key);
+            setBluetoothDevice(device);
+            if (name.trim() === '' && device.name) setName(device.name.slice(0, 40));
+          }}><Text>{t('vendurepos.settings_printers.usb_find')}</Text></Button>
+          <Text testID="printer-bluetooth-status">{bluetoothDevice
+            ? t('vendurepos.settings_printers.usb_chosen', { name: bluetoothDevice.name || t('vendurepos.settings_printers.bluetooth_unnamed') })
+            : webBluetooth ? t('vendurepos.settings_printers.usb_saved') : t('vendurepos.settings_printers.usb_none')}</Text>
+          <Text testID="printer-bluetooth-help">{t('vendurepos.settings_printers.bluetooth_help')}</Text>
+        </> : <Text testID="printer-bluetooth-unsupported">{t('vendurepos.settings_printers.bluetooth_unsupported')}</Text>)}
+        {connection === 'usb' && (usbSupported() ? <>
           <Button testID="printer-usb-find" variant="outline" onPress={async () => {
             const device = await chooseUsbPrinter();
             if (!device) return;
@@ -141,7 +170,7 @@ export function PrinterSettings(): JSX.Element {
           <Text testID="printer-usb-status">{chosenName !== undefined
             ? t('vendurepos.settings_printers.usb_chosen', { name: chosenName || t('vendurepos.settings_printers.usb_unnamed') })
             : webUsb ? t('vendurepos.settings_printers.usb_saved') : t('vendurepos.settings_printers.usb_none')}</Text>
-        </> : <Text testID="printer-usb-unsupported">{t('vendurepos.settings_printers.usb_unsupported')}</Text>}
+        </> : <Text testID="printer-usb-unsupported">{t('vendurepos.settings_printers.usb_unsupported')}</Text>)}
         {connection === 'network' && <>
           <Label nativeID="printer-port-label">{t('vendurepos.settings_printers.port')}</Label>
           <Input><InputField testID="printer-port" accessibilityLabelledBy="printer-port-label"

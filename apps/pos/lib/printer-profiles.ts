@@ -1,5 +1,6 @@
 import { ESCPOS_CODE_PAGES, PAPER_COLUMNS, type EscPosCodePageName, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
 import type { AppT } from './app-strings';
+import { isBluetoothAddress } from './bluetooth-printer';
 import { defaultStore, type KeyValueStore } from './session';
 import { isUsbAddress } from './usb-printer';
 
@@ -95,11 +96,12 @@ export function printerPaper(profile: PrinterProfile): ReceiptPaper {
 
 export function printerSummary(profile: PrinterProfile, t: AppT): string {
   const network = profile.connectionType === 'network';
-  const webUsb = profile.connectionType === 'usb' && isUsbAddress(profile.address);
+  const chosen = (profile.connectionType === 'usb' && isUsbAddress(profile.address))
+    || (profile.connectionType === 'bluetooth' && isBluetoothAddress(profile.address));
   const address = profile.address && network && profile.port ? `${profile.address}:${profile.port}` : profile.address;
   const connection = PRINTER_CONNECTIONS.find(({ value }) => value === profile.connectionType)?.value;
-  const vendor = network || webUsb ? PRINTER_VENDORS.find(({ value }) => value === (profile.vendor ?? 'generic'))?.value : undefined;
-  return [connection && connectionLabel(connection, t), vendor && vendorLabel(vendor, t), webUsb ? undefined : address,
+  const vendor = network || chosen ? PRINTER_VENDORS.find(({ value }) => value === (profile.vendor ?? 'generic'))?.value : undefined;
+  return [connection && connectionLabel(connection, t), vendor && vendorLabel(vendor, t), chosen ? undefined : address,
     printerPaper(profile) === '58mm' ? t('vendurepos.printer_profiles.paper_narrow') : t('vendurepos.printer_profiles.paper_wide')]
     .filter(Boolean).join(' · ');
 }

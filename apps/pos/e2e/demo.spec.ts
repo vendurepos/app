@@ -39,6 +39,10 @@ declare global {
     Serial: { prototype: { requestPort(options?: unknown): Promise<unknown> } };
     USBDevice: { prototype: object };
     usbWrites: string;
+    BluetoothDevice: { prototype: object };
+    BluetoothRemoteGATTServer: { prototype: object };
+    bluetoothWrites: string;
+    bluetoothChoices: number;
     fakeScanner: EventTarget;
     ordersRequests: number; releaseOrders: () => void;
     orderRequestBodies: string[];
@@ -6447,6 +6451,148 @@ test("the browser's USBDevice has the members the till uses", async ({ page }) =
       ...['getDevices', 'requestDevice'].filter(key => !(key in usb))];
   });
   expect(missing).toEqual([]);
+});
+
+test('Settings › Printing finds a Bluetooth printer, and receipts go straight to it', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.bluetoothWrites = '';
+    window.bluetoothChoices = 0;
+    const value = {
+      async requestDevice() {
+        if (!navigator.userActivation.isActive) throw new DOMException('User gesture required', 'SecurityError');
+        if (localStorage.getItem('e2e.bt.cancel') === '1') throw new DOMException('Cancelled', 'NotFoundError');
+        window.bluetoothChoices++;
+        async function write(chunk: Uint8Array) {
+          if (!gatt.connected) throw new DOMException('Disconnected', 'NetworkError');
+          window.bluetoothWrites += String.fromCharCode(...chunk);
+        }
+        const characteristic = {
+          properties: { write: true, writeWithoutResponse: true },
+          writeValueWithResponse: write, writeValueWithoutResponse: write,
+        };
+        const gatt = {
+          connected: false,
+          async connect() { this.connected = true; },
+          disconnect() { this.connected = false; },
+          async getPrimaryService() { return { getCharacteristic: async () => characteristic }; },
+        };
+        return { name: 'MTP-II', gatt };
+      },
+    };
+    Object.defineProperty(navigator, 'bluetooth', { configurable: true, value });
+  });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openSettings(page, 'printing');
+  await page.getByTestId('printer-add').click();
+  await page.getByTestId('printer-connection-bluetooth').click();
+  await expect(page.getByTestId('printer-address')).toHaveCount(0);
+  await expect(page.getByTestId('printer-bluetooth-help')).toHaveText('After this page reloads, the first print asks you to choose this printer again.');
+  await page.evaluate(() => localStorage.setItem('e2e.bt.cancel', '1'));
+  await page.getByTestId('printer-bluetooth-find').click();
+  await expect(page.getByTestId('printer-bluetooth-status')).toHaveText('Without a chosen printer, receipts print through the print dialog.');
+  await page.evaluate(() => localStorage.removeItem('e2e.bt.cancel'));
+  await page.getByTestId('printer-bluetooth-find').click();
+  await expect(page.getByTestId('printer-bluetooth-status')).toHaveText('Chosen: MTP-II');
+  await expect(page.getByTestId('printer-name')).toHaveValue('MTP-II');
+  await expect(page.getByTestId('printer-vendor-generic')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('printer-code-page')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('11-settings-printing-bluetooth-vendurepos.png') });
+  await page.getByTestId('printer-save').click();
+  await expect(page.getByTestId('printer-summary')).toHaveText('Bluetooth · Other · 80 mm');
+  await page.getByTestId('printer-test').click();
+  await expect(page.getByTestId('printer-test-status')).toHaveText('Sent to MTP-II.');
+  expect(await page.evaluate(() => window.bluetoothChoices)).toBe(1);
+  expect(await page.evaluate(() => window.bluetoothWrites)).toContain('VendurePOS test print');
+
+  await page.reload();
+  await expectSignedIn(page);
+  await recordPrints(page);
+  await openRegister(page);
+  await sellMug(page);
+  await page.getByTestId('receipt').getByTestId('receipt-print').click();
+  await expect(page.getByTestId('receipt-dialog')).toBeVisible();
+  expect(await page.evaluate(() => window.bluetoothChoices)).toBe(0);
+  await page.getByTestId('receipt-print-button').click();
+  await expect(page.getByTestId('receipt-print-status')).toHaveText('Sent to MTP-II.');
+  expect(await page.evaluate(() => window.bluetoothChoices)).toBe(1);
+  const receiptLength = await page.evaluate(() => window.bluetoothWrites.length);
+  expect(receiptLength).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.printJobs)).toBe(0);
+
+  await openSettings(page, 'printing');
+  await page.getByTestId('printer-test').click();
+  await expect(page.getByTestId('printer-test-status')).toHaveText('Sent to MTP-II.');
+  expect(await page.evaluate(start => window.bluetoothWrites.slice(start), receiptLength)).toContain('VendurePOS test print');
+  expect(await page.evaluate(() => window.bluetoothChoices)).toBe(1);
+
+  await page.reload();
+  await expectSignedIn(page);
+  await page.evaluate(() => localStorage.setItem('e2e.bt.cancel', '1'));
+  await openSettings(page, 'printing');
+  await page.getByTestId('printer-test').click();
+  await expect(page.getByTestId('printer-test-status')).toHaveText(
+    "Can't print on MTP-II. Check that it is on and nearby, then try again and choose it if the browser asks, or print with the dialog. If that doesn't help, choose the printer again in Settings.");
+});
+
+test('a printer saved with a typed Bluetooth address keeps it when edited', async ({ page }) => {
+  await page.addInitScript(() => {
+    const key = 'vendurepos.printer.profiles';
+    if (localStorage.getItem(key) === null) {
+      localStorage.setItem(key, JSON.stringify([
+        { id: 'old-bt', name: 'Old Bluetooth', connectionType: 'bluetooth', address: '00:11:22:33:44:55', columns: 48 },
+      ]));
+    }
+  });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openSettings(page, 'printing');
+  await expect(page.getByTestId('printer-summary')).toHaveText('Bluetooth · 00:11:22:33:44:55 · 80 mm');
+  await expect(page.getByTestId('printer-test')).toHaveCount(0);
+
+  await page.getByTestId('printer-edit').click();
+  await page.getByTestId('printer-name').fill('Old Bluetooth 2');
+  await page.getByTestId('printer-save').click();
+  await expect(page.getByTestId('printer-name-text')).toHaveText('Old Bluetooth 2');
+  await expect(page.getByTestId('printer-summary')).toHaveText('Bluetooth · 00:11:22:33:44:55 · 80 mm');
+
+  await page.getByTestId('printer-edit').click();
+  await page.getByTestId('printer-connection-network').click();
+  await expect(page.getByTestId('printer-address')).toHaveValue('');
+});
+
+test('a browser without Web Bluetooth says so', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: undefined });
+  });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openSettings(page, 'printing');
+  await page.getByTestId('printer-add').click();
+  await page.getByTestId('printer-connection-bluetooth').click();
+  await expect(page.getByTestId('printer-bluetooth-unsupported')).toHaveText(
+    "This browser can't print to a Bluetooth printer directly. Use Chrome or Edge on a computer or an Android device; here, receipts print through the print dialog.");
+  await expect(page.getByTestId('printer-bluetooth-find')).toHaveCount(0);
+});
+
+test.describe('with experimental web platform features', () => {
+  const bluetoothTest = test.extend({ launchOptions: { args: ['--enable-experimental-web-platform-features'] } });
+
+  bluetoothTest("the browser's Bluetooth classes have the members the till uses", async ({ page }) => {
+    await page.goto('/demo');
+    const missing = await page.evaluate(() => {
+      const bluetooth = (navigator as Navigator & { bluetooth: object }).bluetooth;
+      return [
+        ...['requestDevice'].filter(key => !(key in bluetooth)),
+        ...['name', 'gatt'].filter(key => !(key in window.BluetoothDevice.prototype)),
+        ...['connected', 'connect', 'disconnect', 'getPrimaryService'].filter(key => !(key in window.BluetoothRemoteGATTServer.prototype)),
+      ];
+    });
+    expect(missing).toEqual([]);
+  });
 });
 
 test.describe('with a network printer', () => {

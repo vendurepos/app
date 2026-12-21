@@ -39,6 +39,18 @@ it('routes only browser USB addresses and only with WebUSB', ({ onTestFinished }
   expect(receiptPrinter([usb], {})).toBeNull();
 });
 
+it('routes only browser Bluetooth addresses and only with Web Bluetooth', ({ onTestFinished }) => {
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const typed: PrinterProfile = { ...usb, id: 'bt', connectionType: 'bluetooth', address: '00:11:22:33:44:55' };
+  const direct = { ...typed, id: 'direct', address: 'webbluetooth:MTP-II' };
+  vi.stubGlobal('navigator', {});
+  expect(routablePrinters([direct, typed])).toEqual([PRINT_DIALOG]);
+  vi.stubGlobal('navigator', { bluetooth: {} });
+  expect(routablePrinters([direct, typed])).toEqual([PRINT_DIALOG, direct]);
+  expect(receiptPrinter([direct], {})).toBe(direct);
+  expect(receiptPrinter([typed], {})).toBeNull();
+});
+
 it('a saved choice wins over Auto, and the dialog can be chosen', () => {
   expect(templatePrinter(thermal80, [epson80, star58], { 'thermal-80mm': SYSTEM_PRINTER_ID })).toBe(PRINT_DIALOG);
   expect(templatePrinter(thermal80, [epson80, star58], { 'thermal-80mm': star58.id })).toBe(star58);
