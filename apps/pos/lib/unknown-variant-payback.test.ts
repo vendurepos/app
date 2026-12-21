@@ -18,6 +18,7 @@ import { parseTenderMethods } from './tender-methods';
 
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
 vi.mock('react-native', () => createRequire(import.meta.url)('react-native-web'));
+vi.mock('react-native-svg', () => ({ Line: () => null, Path: () => null, Rect: () => null }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const web = pathToFileURL(createRequire(import.meta.url).resolve('react-native-web')).href;
 const svg = 'data:text/javascript,const n=()=>null;export default n;export const Circle=n,Defs=n,G=n,Line=n,Mask=n,Path=n,Polyline=n,Rect=n;';

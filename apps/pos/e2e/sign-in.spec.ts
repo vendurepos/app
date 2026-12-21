@@ -970,7 +970,7 @@ test('a discounted sale: line and order discounts, paid, and applied by the plug
   expect(cspConsole).toEqual([]);
 });
 
-test('a Vendure coupon code: priced by the store, paid, and recorded on the order', async ({ page }) => {
+async function startCouponSale(page: Page) {
   const sent: { payload: { clientOrderId: string; coupons: { code: string }[] } }[] = [];
   await page.route('**/tally/v1/commands', (route) => {
     if (route.request().method() === 'POST') {
@@ -1000,6 +1000,18 @@ test('a Vendure coupon code: priced by the store, paid, and recorded on the orde
     actions: [{ code: 'order_percentage_discount', arguments: [{ name: 'discount', value: '10' }] }],
   } });
   expect(createPromotion.id, JSON.stringify(createPromotion)).toBeTruthy();
+  const removePromotion = async () => {
+    const { deletePromotion } = await admin('mutation ($id: ID!) { deletePromotion(id: $id) { result } }', { id: createPromotion.id });
+    expect(deletePromotion.result).toBe('DELETED');
+  };
+  const storeOrders = async (clientOrderId: string) => (await admin(`query ($id: String!) {
+    orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items { totalWithTax couponCodes } }
+  }`, { id: clientOrderId })).orders.items;
+  return { sent, couponCode, code, removePromotion, storeOrders };
+}
+
+test('a Vendure coupon code: priced by the store, paid, and recorded on the order', async ({ page }) => {
+  const { sent, couponCode, code, removePromotion, storeOrders } = await startCouponSale(page);
   try {
     await page.getByTestId('product-tile-Tally Fixture Mug').click();
     await addCoupon(page, couponCode);
@@ -1017,15 +1029,53 @@ test('a Vendure coupon code: priced by the store, paid, and recorded on the orde
     const { clientOrderId, coupons } = sent[0].payload;
     expect(coupons).toHaveLength(1);
     expect(coupons[0].code).toBe(code);
-    const onStore = async () => (await admin(`query ($id: String!) {
-      orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items { totalWithTax couponCodes } }
-    }`, { id: clientOrderId })).orders.items;
+    const onStore = () => storeOrders(clientOrderId);
     await expect.poll(onStore).toEqual([{ totalWithTax: 857, couponCodes: [couponCode] }]);
     expect(await cspViolations(page)).toEqual([]);
     expect(cspConsole).toEqual([]);
   } finally {
-    const { deletePromotion } = await admin('mutation ($id: ID!) { deletePromotion(id: $id) { result } }', { id: createPromotion.id });
-    expect(deletePromotion.result).toBe('DELETED');
+    await removePromotion();
+  }
+});
+
+test('a coupon the store refuses at send is reopened and recorded at the price paid', async ({ page }) => {
+  const { sent, couponCode, code, removePromotion, storeOrders } = await startCouponSale(page);
+  let deleted = false;
+  try {
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await addCoupon(page, couponCode);
+    const cart = page.getByTestId('cart');
+    await expect(cart.getByTestId('cart-total')).toHaveText('€8.57');
+    await checkout(page);
+    await typeAmount(page, '10.00');
+    await takePayment(page);
+    await removePromotion();
+    deleted = true;
+    const tender = page.getByTestId('tender-pane');
+    await tender.getByTestId('tender-complete').click();
+    const receipt = page.getByTestId('receipt');
+    await expect(receipt.getByTestId('receipt-total')).toHaveText('€8.57');
+    await page.getByTestId('new-sale').click();
+
+    await page.getByTestId('store-health-open').click();
+    const panel = page.getByTestId('store-health-panel');
+    await panel.getByTestId(/^store-health-attention-reopen-/).click();
+    await expect(cart.getByTestId(`cart-coupon-${code}`)).toHaveText('−€0.80');
+    await expect(cart.getByTestId('cart-total')).toHaveText('€8.57');
+    await checkout(page);
+    await expect(tender.getByTestId('tender-ledger').getByTestId(/^tender-leg-/).filter({ hasText: 'Cash' })).toBeVisible();
+    await tender.getByTestId('tender-complete').click();
+    await expect(receipt).toBeVisible();
+    await expect(receipt.getByTestId('receipt-total')).toHaveText('€8.57');
+    await expect(receipt.getByText(`coupon ${code} not accepted at send`, { exact: true })).toHaveCount(1);
+
+    await expect.poll(() => sent.length).toBe(2);
+    const { clientOrderId, coupons = [] } = sent[1].payload;
+    expect(coupons).toEqual([]);
+    await expect.poll(() => storeOrders(clientOrderId)).toEqual([{ totalWithTax: 857, couponCodes: [] }]);
+    expect(await storeOrders(sent[0].payload.clientOrderId)).toEqual([]);
+  } finally {
+    if (!deleted) await removePromotion();
   }
 });
 
