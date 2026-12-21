@@ -25,7 +25,7 @@ const POPOVER_PANELS = '[data-testid="quantity-popover-panel"], [data-testid="pr
 function isOpen(panel: HTMLElement) { return getComputedStyle(panel).pointerEvents !== 'none'; }
 /** The open quantity or price keypad (not one closing) takes keys wherever the focus is. The payment keypad takes them inside its pane. */
 function keypad(target: HTMLElement | null): HTMLElement | null {
-  return [...document.querySelectorAll<HTMLElement>(POPOVER_PANELS)].find(isOpen)
+  return Array.from(document.querySelectorAll<HTMLElement>(POPOVER_PANELS)).find(isOpen)
     ?? (target instanceof HTMLElement ? target.closest<HTMLElement>('[data-testid="tender-pane"]') : null);
 }
 

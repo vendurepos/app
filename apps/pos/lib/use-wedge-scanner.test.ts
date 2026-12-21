@@ -515,7 +515,7 @@ function keypad(testId = 'tender-pane', honourDefaultPrevented = true) {
     else if (event.key === 'Backspace') digits = digits.slice(0, -1);
   }
   document.addEventListener('keydown', onKeyDown);
-  cleanups.push(() => document.removeEventListener('keydown', onKeyDown));
+  cleanups.push(() => { document.removeEventListener('keydown', onKeyDown); panel.remove(); });
   return { panel, button, value: () => digits };
 }
 
