@@ -7420,6 +7420,7 @@ test('a coupon and a fee refuse each other, and shipping goes with a coupon', as
   await sheet.getByRole('button', { name: 'Cancel' }).click();
   await expect(sheet).toHaveCount(0);
 
+  await cart.getByTestId('cart-fee-0').getByTestId('cart-line-total').click();
   await cart.getByRole('button', { name: 'Remove Gift wrap', exact: true }).click();
   await expect(cart.getByTestId('cart-fee-0')).toHaveCount(0);
   await addCoupon(page, 'WELCOME10');
