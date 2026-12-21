@@ -7473,6 +7473,51 @@ test('a coupon and a fee refuse each other, and shipping goes with a coupon', as
   await expectSaleStored(page);
 });
 
+test('a fee and a coupon in one sale block payment on the till screen', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await addCoupon(page, 'WELCOME10');
+  const cart = page.getByTestId('cart');
+  const checkoutButton = cart.getByTestId('checkout');
+  const block = cart.getByTestId('fee-coupon-block');
+  const message = 'Remove the fee or the coupon from this sale to take payment.';
+  await expect(checkoutButton).toBeVisible();
+
+  // The form refuses a fee beside a coupon, so no click can reach this state. Call SaleCart's live React props.
+  function callCart(action: 'addFee' | 'onCheckout') {
+    return page.evaluate((action) => {
+      const id = action === 'addFee' ? 'cart-coupon-welcome10' : 'fee-coupon-block';
+      const element = document.querySelector(`[data-testid="cart"] [data-testid="${id}"]`);
+      const key = element && Object.keys(element).find((name) => name.startsWith('__reactFiber$'));
+      for (let fiber = key ? (element as any)[key] : null; fiber; fiber = fiber.return) {
+        const props = fiber.memoizedProps;
+        if (typeof props?.sale?.addFee !== 'function' || typeof props.onCheckout !== 'function') continue;
+        if (action === 'onCheckout') return props.onCheckout();
+        const fee = props.sale.addFee({ name: 'Gift wrap', amountMinor: 500 });
+        return typeof fee === 'object' && fee !== null && 'id' in fee;
+      }
+      throw new Error(`Could not find SaleCart props for ${action}`);
+    }, action);
+  }
+  expect(await callCart('addFee')).toBe(true);
+  await expect(cart.getByTestId('cart-fee-0')).toBeVisible();
+  await expect(cart.getByTestId('cart-coupon-welcome10')).toHaveText('−€0.80');
+  await expect(block).toHaveText(message);
+  await expect(checkoutButton).toHaveCount(0);
+
+  await callCart('onCheckout');
+  await expect(cart.getByRole('alert')).toHaveText(message);
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+
+  await cart.getByTestId('cart-coupon-welcome10-remove').click();
+  await expect(block).toHaveCount(0);
+  await expect(checkoutButton).toBeVisible();
+  await expect(cart.getByTestId('cart-total')).toHaveText('€15.47');
+});
+
 test('a store that prices no coupons keeps the inline order discount', async ({ page }) => {
   await page.addInitScript(key => localStorage.setItem(key, '1'), DEMO_INFO_NO_COUPONS_KEY);
   await page.goto('/demo');

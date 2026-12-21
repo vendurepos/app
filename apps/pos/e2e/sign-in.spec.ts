@@ -972,7 +972,7 @@ test('a discounted sale: line and order discounts, paid, and applied by the plug
 });
 
 async function startCouponSale(page: Page) {
-  const sent: { id: string; payload: { clientOrderId: string; coupons: { code: string }[] } }[] = [];
+  const sent: { id: string; payload: { clientOrderId: string; coupons: { code: string }[]; shipping?: { name: string; amountMinor: number }[] } }[] = [];
   await page.route('**/tally/v1/commands', (route) => {
     if (route.request().method() === 'POST') {
       sent.push(...route.request().postDataJSON().commands.filter(({ type }: { type: string }) => type === 'order.create'));
@@ -1008,7 +1008,7 @@ async function startCouponSale(page: Page) {
   const storeOrders = async (clientOrderId: string) => (await admin(`query ($id: String!) {
     orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items { totalWithTax couponCodes } }
   }`, { id: clientOrderId })).orders.items;
-  return { sent, couponCode, code, removePromotion, storeOrders };
+  return { sent, couponCode, code, removePromotion, storeOrders, admin };
 }
 
 test('a Vendure coupon code: priced by the store, paid, and recorded on the order', async ({ page }) => {
@@ -1032,6 +1032,47 @@ test('a Vendure coupon code: priced by the store, paid, and recorded on the orde
     expect(coupons[0].code).toBe(code);
     const onStore = () => storeOrders(clientOrderId);
     await expect.poll(onStore).toEqual([{ totalWithTax: 857, couponCodes: [couponCode] }]);
+    expect(await cspViolations(page)).toEqual([]);
+    expect(cspConsole).toEqual([]);
+  } finally {
+    await removePromotion();
+  }
+});
+
+test('a Vendure coupon with a shipping charge: the store records both at the receipt\'s total', async ({ page }) => {
+  const { sent, couponCode, code, removePromotion, admin } = await startCouponSale(page);
+  try {
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await addCoupon(page, couponCode);
+    const cart = page.getByTestId('cart');
+    const form = cart.getByRole('group', { name: 'Add charge' });
+    await cart.getByTestId('add-charge').click();
+    await form.getByRole('button', { name: 'Shipping', exact: true }).click();
+    await form.getByLabel(CHARGE_NAME_LABEL.Shipping, { exact: true }).fill('Courier');
+    await form.getByLabel('Amount', { exact: true }).fill('5.00');
+    await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
+    await expect(form).toHaveCount(0);
+    await expect(cart.getByTestId(`cart-coupon-${code}`)).toHaveText('−€0.80');
+    await expect(cart.getByTestId('cart-shipping-0-amount')).toHaveText('€5.00');
+    await expect(cart.getByTestId('cart-total')).toHaveText('€14.52');
+    await checkout(page);
+    await typeAmount(page, '20.00');
+    await takePayment(page);
+    await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+    const receipt = page.getByTestId('receipt');
+    await expect(receipt.getByTestId(`receipt-coupon-${code}`)).toHaveText('−€0.80');
+    await expect(receipt.getByTestId('receipt-shipping-0')).toHaveText('€5.00');
+    await expect(receipt.getByTestId('receipt-total')).toHaveText('€14.52');
+    await expect(receipt.getByTestId('receipt-change')).toHaveText('€5.48');
+    await expect.poll(() => sent.length).toBeGreaterThan(0);
+    const { clientOrderId, coupons, shipping } = sent[0].payload;
+    expect(coupons).toHaveLength(1);
+    expect(coupons[0].code).toBe(code);
+    expect(shipping).toMatchObject([{ name: 'Courier', amountMinor: 500 }]);
+    const onStore = async () => (await admin(`query ($id: String!) {
+      orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items { totalWithTax shippingWithTax couponCodes } }
+    }`, { id: clientOrderId })).orders.items;
+    await expect.poll(onStore, { timeout: 30_000 }).toEqual([{ totalWithTax: 1452, shippingWithTax: 595, couponCodes: [couponCode] }]);
     expect(await cspViolations(page)).toEqual([]);
     expect(cspConsole).toEqual([]);
   } finally {
