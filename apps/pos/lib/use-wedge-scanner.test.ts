@@ -605,3 +605,15 @@ it('a scan with a price popover open types nothing into it', () => {
   expect(onScan.mock.calls).toEqual([[CODE]]);
   expect(enters).not.toHaveBeenCalled();
 });
+
+it('a digit typed just before the quantity keypad remounts its buttons still goes in', () => {
+  const { panel, button, value } = keypad('quantity-popover-panel', false);
+  type('3', WEDGE_GAP_MS, button, false);
+  button.remove();
+  const newButton = panel.appendChild(document.createElement('button'));
+  vi.advanceTimersByTime(100);
+  vi.advanceTimersByTime(150);
+  type('4', WEDGE_GAP_MS, newButton, false);
+  vi.advanceTimersByTime(100);
+  expect(value()).toBe('34');
+});

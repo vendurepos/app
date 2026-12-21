@@ -20,9 +20,10 @@ function moneyField(target: HTMLElement | null) {
   return target instanceof HTMLInputElement && target.getAttribute('inputmode') === 'decimal' ? target : null;
 }
 
+const POPOVER_PANELS = '[data-testid="quantity-popover-panel"], [data-testid="price-popover-panel"]';
 /** The mounted quantity or price keypad takes keys wherever the focus is; the payment keypad takes them inside its pane. */
 function keypad(target: HTMLElement | null): HTMLElement | null {
-  return document.querySelector<HTMLElement>('[data-testid="quantity-popover-panel"], [data-testid="price-popover-panel"]')
+  return document.querySelector<HTMLElement>(POPOVER_PANELS)
     ?? (target instanceof HTMLElement ? target.closest<HTMLElement>('[data-testid="tender-pane"]') : null);
 }
 
@@ -75,10 +76,12 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         const keys = held;
         held = '';
         flushed = true;
-        if (!replayTarget?.isConnected || keypad(replayTarget) !== field) return;
+        // Line popovers take keys wherever the focus is, so their panel can stand in for a remounted button. The payment pane never does.
+        const to = replayTarget?.isConnected ? replayTarget : field.matches(POPOVER_PANELS) ? field : null;
+        if (!to?.isConnected || keypad(to) !== field) return;
         replaying = true;
         for (const key of keys) {
-          replayTarget.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+          to.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
         }
         replaying = false;
         return;
