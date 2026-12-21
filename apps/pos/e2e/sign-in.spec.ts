@@ -2,6 +2,7 @@ import { devices, expect, test, type Page, type Response, type Route } from '@pl
 import { APP_EN } from '../lib/app-strings';
 import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmount } from './checkout';
+import { addCoupon, addOrderDiscount } from './order-discount';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
 import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openRegisterPanel, waitForBoxSettled } from './register';
@@ -897,9 +898,8 @@ test('a discounted sale: line and order discounts, paid, and applied by the plug
   const cart = page.getByTestId('cart');
   await openRegister(page);
   // TallyUI's DiscountForm: Percent or Amount, the value, Apply.
-  const discount = async (open: string | (() => Promise<void>), form: string, type: 'Percent' | 'Amount', value: string) => {
-    if (typeof open === 'string') await cart.getByTestId(open).click();
-    else await open();
+  const discount = async (open: () => Promise<void>, form: string, type: 'Percent' | 'Amount', value: string) => {
+    await open();
     const group = cart.getByRole('group', { name: form });
     await group.getByRole('button', { name: type }).click();
     await group.getByLabel('Discount value').fill(value);
@@ -914,7 +914,7 @@ test('a discounted sale: line and order discounts, paid, and applied by the plug
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
   await page.getByTestId('product-tile-Filter Coffee').click();
   await discount(() => lineAction(page, 'TALLY-MUG', 'discount'), 'Discount on Tally Fixture Mug', 'Percent', '10');
-  await discount('order-discount', 'Order discount', 'Amount', '1.00');
+  await addOrderDiscount(page, 'Amount', '1.00');
   await expect(cart.getByTestId('line-discounts-TALLY-MUG').getByRole('button')).toHaveAccessibleName('Remove discount 10% −€1.60');
   await expect(cart.getByTestId('line-discounts-FIL-500')).toHaveCount(0);
   await expect(cart.getByTestId('order-discounts').getByRole('button')).toHaveAccessibleName('Remove discount Order discount −€1.00');
@@ -956,7 +956,7 @@ test('a discounted sale: line and order discounts, paid, and applied by the plug
   await page.getByTestId('product-tile-Tally Fixture Mug').click();
   await expectFigures('cart', { total: '€9.52' });
   await discount(() => lineAction(page, 'TALLY-MUG', 'discount'), 'Discount on Tally Fixture Mug', 'Percent', '10');
-  await discount('order-discount', 'Order discount', 'Amount', '1.00');
+  await addOrderDiscount(page, 'Amount', '1.00');
   // 800 − 80 − 100 = 620, tax 117.8 -> 118: 738.
   await expectFigures('cart', { discount: '−€1.80', total: '€7.38' });
   await cart.getByTestId('line-discounts-TALLY-MUG').getByRole('button').click();
@@ -968,6 +968,65 @@ test('a discounted sale: line and order discounts, paid, and applied by the plug
   await expect(cart.getByTestId('order-discounts')).toHaveCount(0);
   expect(await cspViolations(page)).toEqual([]);
   expect(cspConsole).toEqual([]);
+});
+
+test('a Vendure coupon code: priced by the store, paid, and recorded on the order', async ({ page }) => {
+  const sent: { payload: { clientOrderId: string; coupons: { code: string }[] } }[] = [];
+  await page.route('**/tally/v1/commands', (route) => {
+    if (route.request().method() === 'POST') {
+      sent.push(...route.request().postDataJSON().commands.filter(({ type }: { type: string }) => type === 'order.create'));
+    }
+    return route.continue();
+  });
+  await signIn(page);
+  await openRegister(page);
+  const token = JSON.parse((await page.evaluate(() => localStorage.getItem('vendurepos.session')))!).token;
+  const headers = { Authorization: `Bearer ${token}`, 'vendure-token': CHANNEL_TOKEN };
+  const admin = async (query: string, variables: Record<string, unknown>) => {
+    const response = await page.request.post(`${STORE_URL}/admin-api`, { headers, data: { query, variables } });
+    expect(response.ok()).toBe(true);
+    const body = await response.json();
+    expect(body.errors).toBeUndefined();
+    return body.data;
+  };
+  const couponCode = `E2E${Date.now()}`;
+  const code = couponCode.toLowerCase();
+  const { createPromotion } = await admin(`mutation ($input: CreatePromotionInput!) {
+    createPromotion(input: $input) { ... on Promotion { id couponCode } ... on ErrorResult { message } }
+  }`, { input: {
+    enabled: true, couponCode,
+    translations: [{ languageCode: 'en', name: couponCode, description: '' }],
+    conditions: [],
+    actions: [{ code: 'order_percentage_discount', arguments: [{ name: 'discount', value: '10' }] }],
+  } });
+  expect(createPromotion.id, JSON.stringify(createPromotion)).toBeTruthy();
+  try {
+    await page.getByTestId('product-tile-Tally Fixture Mug').click();
+    await addCoupon(page, couponCode);
+    const cart = page.getByTestId('cart');
+    await expect(cart.getByTestId(`cart-coupon-${code}`)).toHaveText('−€0.80');
+    await expect(cart.getByTestId('cart-total')).toHaveText('€8.57');
+    await checkout(page);
+    await typeAmount(page, '10.00');
+    await takePayment(page);
+    await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+    const receipt = page.getByTestId('receipt');
+    await expect(receipt.getByTestId(`receipt-coupon-${code}`)).toHaveText('−€0.80');
+    await expect(receipt.getByTestId('receipt-total')).toHaveText('€8.57');
+    await expect.poll(() => sent.length).toBeGreaterThan(0);
+    const { clientOrderId, coupons } = sent[0].payload;
+    expect(coupons).toHaveLength(1);
+    expect(coupons[0].code).toBe(code);
+    const onStore = async () => (await admin(`query ($id: String!) {
+      orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items { totalWithTax couponCodes } }
+    }`, { id: clientOrderId })).orders.items;
+    await expect.poll(onStore).toEqual([{ totalWithTax: 857, couponCodes: [couponCode] }]);
+    expect(await cspViolations(page)).toEqual([]);
+    expect(cspConsole).toEqual([]);
+  } finally {
+    const { deletePromotion } = await admin('mutation ($id: ID!) { deletePromotion(id: $id) { result } }', { id: createPromotion.id });
+    expect(deletePromotion.result).toBe('DELETED');
+  }
 });
 
 test("a closure waits for its session's orders: the Z notes them, the next session sells, and the closure goes after them", async ({ page }) => {
