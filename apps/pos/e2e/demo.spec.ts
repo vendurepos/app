@@ -4349,6 +4349,30 @@ test('Complete sale when paid, turned off in Settings › Printing, keeps the Co
   await expect(page.getByTestId('receipt')).toBeVisible();
 });
 
+test('With Complete sale when paid off, Back on a paid sale completes it once', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender.getByTestId('tender-complete')).toBeEnabled();
+  await expect(page.getByTestId('receipt')).toHaveCount(0);
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt).toBeVisible();
+  await expect(receipt.getByTestId('receipt-total')).toHaveText('€9.52');
+  await expect(page.getByTestId('tender-cancel-view')).toHaveCount(0);
+  await page.getByTestId('new-sale').click();
+  await openRegisterPanel(page);
+  const panel = page.getByTestId('register-panel');
+  await expect(panel.getByTestId('register-panel-session-sales')).toContainText('1 sale');
+  await expect(panel.getByTestId('register-panel-expected')).toContainText('€109.52');
+});
+
 test('Settings › General picks the register this device is at, and the till follows it', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
@@ -7721,8 +7745,16 @@ test('Checkout pressed right after a fee is removed charges without the fee', as
     cart.querySelector<HTMLElement>('[data-testid="cart-fee-0"] [data-testid="cart-line-remove"]')!.click();
     cart.querySelector<HTMLElement>('[data-testid="checkout"]')!.click();
   });
-  await expect(page.getByTestId('tender-pane')).toBeVisible();
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender).toBeVisible();
   await expectBalanceAsEntry(page, '€41.64');
+  await tender.getByTestId('tender-method-cash').click();
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt.getByText('1 × Canvas Apron', { exact: true })).toBeVisible();
+  await expect(receipt).not.toContainText('Bag');
+  await expect(receipt.getByTestId('receipt-total')).toHaveText('€41.64');
 });
 
 test('a Split refused while another line slides away keeps its message', async ({ page }) => {
