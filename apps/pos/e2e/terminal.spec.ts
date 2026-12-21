@@ -69,6 +69,9 @@ async function completeToReceipt(page: Page) {
 }
 async function complete(page: Page, creates = 1) {
   await completeToReceipt(page);
+  return checkCompletion(page, creates);
+}
+async function checkCompletion(page: Page, creates = 1) {
   await expect(page.getByTestId('receipt-print')).toBeEnabled({ timeout });
   await expect(page.getByTestId('receipt-hold-notice')).toHaveCount(0);
   // TallyUI's receiptHold enables Print for a cash-ending sale before the outbox POSTs the order, so wait for the command.
@@ -221,6 +224,21 @@ describe('live Stripe Terminal at the till', () => {
     expect(collects).toHaveLength(1);
     expect(await intent(pi)).toMatchObject({ status: 'succeeded', amount_received: amount, currency });
     await expect.poll(() => ordersFor(pi), { timeout }).toMatchObject([[{ ...settledCard, transactionId: pi }]]);
+  });
+
+  test("c21 with Complete sale when paid on, a reader approval completes the sale by itself: one order, one capture", { tag: '@one-step' }, async ({ page }) => {
+    const amount = minor(await sale(page)), { pi } = await collect(page);
+    await present();
+    await expect(page.getByTestId('receipt')).toBeVisible({ timeout });
+    await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+    await expect(page.getByTestId('paid-headline')).toHaveCount(0);
+    const payload = await checkCompletion(page);
+    expect(payload.totalMinor).toBe(amount);
+    expect(payload.payments).toMatchObject([{ ...card, amountMinor: amount, reference: pi }]);
+    expect(collects).toHaveLength(1);
+    expect(await intent(pi)).toMatchObject({ status: 'succeeded', amount_received: amount, currency });
+    await expect.poll(() => ordersFor(pi), { timeout }).toMatchObject([[{ ...settledCard, transactionId: pi }]]);
+    expect(sent).toHaveLength(1);
   });
 
   test('c3 by-items decline restores the pick; retry settles alongside cash', async ({ page }) => {
