@@ -3998,6 +3998,9 @@ test('Settings › General › Products keeps Browse by and Variations for this 
   await search.fill('T-Shirt');
   // The search lands 250 ms after the last keystroke (1.10): click once it has, or the popover opens on a tile the filter then remounts.
   await expect(page.getByTestId('catalogue-count')).toHaveText(`Showing 1 of ${CATALOGUE.length}`);
+  await expect(page.getByTestId('catalogue-foot').getByTestId('signed-in-store')).toBeVisible();
+  await expect(page.getByTestId('catalogue-foot').getByTestId('sync-now')).toBeVisible();
+  await expect(page.getByTestId('catalogue-footer')).toHaveCount(0);
   // Under Chips TallyUI draws no tally, so the app's own count is the one line under the grid (#1204).
   await expect(page.getByText(/^Showing \d+ of \d+$/)).toHaveCount(1);
   await tee.click();
@@ -4108,6 +4111,10 @@ test('on a wide till the register bar heads the cart column, and goes back on to
     await expect(catalogue.getByTestId('signed-in-store')).toBeInViewport();
     await expect(catalogue.getByTestId('last-synced')).toBeInViewport();
     await expect(catalogue.getByTestId('sync-now')).toBeInViewport();
+    const storeBox = await rect('signed-in-store');
+    const lastSyncedBox = await rect('last-synced');
+    expect(storeBox.y + storeBox.height).toBeLessThanOrEqual(lastSyncedBox.y + 1);
+    expect((await rect('sync-now')).x).toBeGreaterThanOrEqual(lastSyncedBox.x + lastSyncedBox.width);
     await expect(page.getByTestId('signed-in-store')).toHaveCount(1);
     await expect(page.getByTestId('sync-now')).toHaveCount(1);
   };
@@ -4122,6 +4129,10 @@ test('on a wide till the register bar heads the cart column, and goes back on to
   };
 
   await expectBarInCart();
+  await page.setViewportSize({ width: 960, height: 600 });
+  await expectBarInCart();
+  expect((await rect('catalogue-footer')).height).toBeLessThanOrEqual(60);
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByTestId('orders-open').click();
   const ordersBarBottom = await expectBarOnTop();
   expect((await rect('orders-panel')).y).toBeGreaterThanOrEqual(ordersBarBottom);
