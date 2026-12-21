@@ -1,5 +1,5 @@
-import { toVendureStoreOrder, vendureLineRefundWithTax, vendureRefundable, vendureRefundToStore, type VendureOrder } from '@tallyui/connector-vendure';
-import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundPayload, type OrderRefundResult, type OrderRefundWire, type ServerCapabilities, type SyncContext } from '@tallyui/core';
+import { toIsoMinor, toVendureStoreOrder, vendureLineRefundWithTax, vendureRefundable, vendureRefundToStore, type VendureOrder } from '@tallyui/connector-vendure';
+import { ConnectorUnauthorizedError, formatMoney, minorUnitDigits, type OrderRefundEnvelope, type OrderRefundPayload, type OrderRefundResult, type OrderRefundWire, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import {
   mintUuid, RefundAnswerPendingError, refundNeedsAdminLine, submitOrderRefund,
   type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
@@ -8,7 +8,8 @@ import type { AppT } from './app-strings';
 import { orderStateLabel } from './order-history';
 
 export type RefundTill = { sessionId: string; registerId: string; deviceId: string; cashierRef: string };
-export type RefundDraft = { quantities: Readonly<Record<string, number>>; reason: string; restock: boolean };
+export type RefundDraft = { quantities: Readonly<Record<string, number>>; reason: string; restock: boolean; shippingMinor?: number; adjustmentMinor?: number };
+type RefundAmounts = Pick<RefundDraft, 'quantities' | 'shippingMinor' | 'adjustmentMinor'>;
 
 export type RefundDiscount = { id: string; priceWithTax: number };
 /** fetchTillDiscounts reads the ids of the order's TALLY-DISCOUNT surcharges. */
@@ -129,6 +130,30 @@ export function refundTotalMinor(order: TillOrder, quantities: RefundDraft['quan
   return total;
 }
 
+export function refundLimits(order: TillOrder, precision: number): { shippingMinor: number; moneyMinor: number } {
+  const { shippingWithTax, moneyWithTax } = vendureRefundable(order);
+  const digits = minorUnitDigits(order.currencyCode);
+  return { shippingMinor: toIsoMinor(shippingWithTax, precision, digits), moneyMinor: toIsoMinor(moneyWithTax, precision, digits) };
+}
+
+export function draftTotalMinor(order: TillOrder, draft: RefundAmounts, precision: number): number {
+  return refundTotalMinor(order, draft.quantities, precision) + (draft.shippingMinor ?? 0) + (draft.adjustmentMinor ?? 0);
+}
+
+export function refundDraftProblem(order: TillOrder, draft: RefundAmounts, precision: number): 'empty' | 'shipping' | 'too_little' | 'too_much' | null {
+  const { quantities, shippingMinor = 0, adjustmentMinor = 0 } = draft;
+  const count = Object.values(quantities).filter(quantity => quantity > 0).length;
+  if (!count && !shippingMinor && !adjustmentMinor) return 'empty';
+  const limits = refundLimits(order, precision);
+  if (shippingMinor < 0 || shippingMinor > limits.shippingMinor) return 'shipping';
+  if (!shippingMinor && !adjustmentMinor) return null;
+  const total = draftTotalMinor(order, draft, precision);
+  if (total <= 0) return 'too_little';
+  // At another precision each line's ISO share can be one unit off, and the wire carries the store's recomputed total.
+  const slack = precision === minorUnitDigits(order.currencyCode) ? 0 : count + 1;
+  return total > limits.moneyMinor + slack ? 'too_much' : null;
+}
+
 /** The order.refund envelope: v1, or v2 with the sale's cash rounding. The plugin is authoritative. */
 export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: RefundTill, precision: number,
   ids?: { id?: string; clientRefundId?: string; now?: string }, version: 1 | 2 = 1): OrderRefundEnvelope {
@@ -144,9 +169,9 @@ export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: 
     lines: order.lines
       .filter((line) => (draft.quantities[line.id] ?? 0) > 0)
       .map((line) => ({ orderLineId: line.id, quantity: draft.quantities[line.id], restock: draft.restock })),
-    shippingMinor: 0, adjustmentMinor: 0,
+    shippingMinor: draft.shippingMinor ?? 0, adjustmentMinor: draft.adjustmentMinor ?? 0,
     ...(cashRoundingMinor !== 0 ? { cashRoundingMinor } : {}),
-    totalMinor: refundTotalMinor(order, draft.quantities, precision),
+    totalMinor: draftTotalMinor(order, draft, precision),
     destination: 'original_method',
     reason: draft.reason.trim(),
     registerId: till.registerId, sessionId: till.sessionId, cashierRef: till.cashierRef,

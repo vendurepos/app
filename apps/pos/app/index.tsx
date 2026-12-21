@@ -4,7 +4,7 @@ import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Redirect, Stack, useFocusEffect } from 'expo-router';
 import Constants from 'expo-constants';
 import {
-  AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel,
+  AppShell, Button, Catalogue, ClosureSheet, ConnectivityToast, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel,
   SyncStatus, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
   IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useTender,
 } from '@tallyui/components';
@@ -121,6 +121,7 @@ import { tillNotices } from '../lib/notices';
 import { boundRegisterId as mintBoundRegisterId, deviceId, rebindRegister } from '../lib/till-ids';
 import { tenderTyped } from '../lib/till-tender';
 import { useCatalogue } from '../lib/use-catalogue';
+import { useConnectivity } from '../lib/use-connectivity';
 import { useCatalogueView } from '../lib/use-catalogue-view';
 import { useCatalogueFilters } from '../lib/use-catalogue-filters';
 import { MIN_REGISTER, readCapabilities, refreshSaleCapabilities, useSaleSettings, type MoneyHold, type MoneyRecheck } from '../lib/use-sale-settings';
@@ -135,6 +136,7 @@ import { createScanDedupe } from '../lib/device-scanner';
 import { useDeviceScans } from '../lib/use-device-scans';
 import { tenderLabel } from '../lib/tender-label';
 import { unsyncedNote, zReportLines } from '../lib/z-report';
+import { useZOnClose } from '../lib/use-z-on-close';
 
 // Stamped on each closure; the plugin needs a non-empty softwareVersion.
 const APP_VERSION = Constants.expoConfig?.version ?? 'unknown';
@@ -179,6 +181,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   // Mirror the refusal because sale settings needs the catalogue's connector before it can check the store money.
   const [moneyHeld, setMoneyHeld] = useState(false);
   const catalogue = useCatalogue(session, moneyHeld);
+  const connectivity = useConnectivity(moneyHeld || catalogue.refusal !== null);
   const customersShown = useCustomersReadable(session);
   const { connector, stockOverlay, stockOverlayAsOf } = catalogue;
   const collections = useCollections(session);
@@ -408,6 +411,10 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     await printLines(t('vendurepos.print_title.z_report', { number: closure.number }),
       zReportLines(closure, { store: storeLabel(session), currency, timezone: TIMEZONE, locale, printedAt: new Date().toISOString() }, t));
   };
+  const zOnClose = useZOnClose({
+    shownClosureId: closureShown && closingSessionId ? closingSessionId : null,
+    print: printZ,
+  });
 
   async function handleSignOut() {
     checkRun.current += 1;
@@ -537,8 +544,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const registerBar = (
     <View dataSet={{ print: 'hide' }}>
       <RegisterBar register={register} registerId={boundRegisterId} multiRegister={place.multiRegister} registerName={place.registerName} storeName="VendurePOS"
-        // The till's online signal (as lib/sale-customer.tsx): the browser's, read at render.
-        online={typeof navigator === 'undefined' || navigator.onLine !== false}
+        // The bar reads Offline for both offline and degraded connections.
+        online={connectivity === 'online'}
         onOpenPanel={() => setRegisterOpen(true)} cashier={{ name: shownName, onPress: () => setCashierOpen(true) }}
         className="[&_[data-testid=register-bar-open-panel]]:hidden"
         syncStatus={<>
@@ -660,6 +667,14 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {registerStore ? <DropCommandsSheet session={session} commands={registerStore.commands} sessions={registerStore.sessions}
         open={dropOpen} rows={droppable} cashierRef={identity} currency={currency}
         registerName={(id) => id === boundRegisterId && registerName ? registerName : id} onClose={() => setDropOpen(false)} /> : null}
+      <View className="flex-1">
+        {/* In the page flow the toast starts where the till's own toasts are measured from, whatever rows show above.
+            top-28 plus its own top-4 puts it below them, except a pay-back toast that lists several card refunds, which is taller. */}
+        <View testID="connectivity-anchor" pointerEvents="box-none" dataSet={{ print: 'hide' }} className="relative z-50 h-0">
+          <View pointerEvents="box-none" className="absolute inset-x-0 top-28">
+            <ConnectivityToast state={connectivity} />
+          </View>
+        </View>
       {ordersOpen ? panelStoreMoney ?? (
         <VStack testID="orders-panel" className="flex-1">
           {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}
@@ -726,6 +741,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
                   outbox={outbox} drafts={ownDrafts} onSaving={setSaving} onHeldPayment={setHeldPayment} register={register} boundRegisterId={boundRegisterId}
                   countRegisterName={registerTitle(listedRegisters, boundRegisterId)}
+                  onCloseAndPrint={Platform.OS === 'web' && !register.blind ? zOnClose.request : undefined}
                   liveSale={liveSale} onHolds={setSaleHolds}
                   onRebindRegister={() => setBoundRegisterId(rebindRegister(defaultStore()))}
                   registerReady={!!registerStore} onTender={setTenderInProgress} onReceipt={setReceiptShown} panelOpen={ordersOpen || reportsOpen || customersOpen || productsOpen || healthOpen || settingsOpen || registerPanelShown || closuresOpen || cashierOpen || handOverOpen || supportOpen || notificationsOpen || checkOpen}
@@ -754,6 +770,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           ) : <Text className="p-4 text-sm text-muted-foreground">{t('vendurepos.till_screen.settings_loading')}</Text>}
         </ConnectorProvider>
       </View>
+      </View>
       {/* Dialogs, drawn through the root PortalHost. */}
       {/* Mounted only while open, so a scan that closes it closes a cash-movement sheet within it for good. */}
       {registerPanelShown ? <RegisterPanel register={register} currency={currency} open onOpenChange={setRegisterOpen} presentation="side" storeName={store} registerName={registerName}
@@ -762,13 +779,14 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {approvalSheet.dialog}
       {closureShown && register.lastClosure ? (
         <>
-          <ClosureSheet register={register} currency={currency} onPrint={printZ} onDone={() => setClosingSessionId(null)} />
+          <ClosureSheet register={register} currency={currency} onPrint={zOnClose.printAgain} onDone={() => setClosingSessionId(null)} />
           {/* Drawn after the sheet, so above it: the store's figures may lag this Z until these orders are sent. */}
-          {register.lastClosure.unsynced_count > 0 || register.blind ? (
+          {register.lastClosure.unsynced_count > 0 || register.blind || zOnClose.failed ? (
             <Portal name="closure-unsynced">
               <View className="fixed left-1/2 top-4 z-50 -translate-x-1/2 rounded-md border border-border bg-background px-4 py-2">
                 <VStack>
                   {register.lastClosure.unsynced_count > 0 ? <Text testID="closure-unsynced">{unsyncedNote(register.lastClosure.unsynced_count, t)}</Text> : null}
+                  {zOnClose.failed ? <Text testID="closure-print-failed" role="alert">{t('vendurepos.closure_print.failed')}</Text> : null}
                   {/* A blind cashier sees what they counted, never the expected figure or the variance (Front desk ruling, 2026-11-21). */}
                   {register.blind ? <Text testID="closure-blind-counted">{blindClosureText(register.lastClosure.counted.cash ?? 0, currency, t)}</Text> : null}
                 </VStack>
@@ -813,7 +831,7 @@ function outboxNotice({ authRequired, refused }: OutboxState, t: AppT): string |
 }
 
 function Sale({
-  countRegisterName, identity, parkedByCashier, canTakeOver,
+  countRegisterName, onCloseAndPrint, identity, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
   onSettingsCard, onCardReaderSettings, tenderMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
@@ -836,6 +854,7 @@ function Sale({
   boundRegisterId: string; registerReady: boolean; onTender(inProgress: boolean): void;
   /** The bound register's name for the close count's title (lib/register-choice.ts registerTitle). */
   countRegisterName?: string;
+  onCloseAndPrint?(sessionId: string): void;
   /** Reports whether the sale's receipt is shown (the catalogue hides it under a full panel). */
   onReceipt(shown: boolean): void;
   onRebindRegister(): void;
@@ -949,6 +968,7 @@ function Sale({
   useCardReaderConnection(drivers, session);
   const currency = session.settings.currency;
   const configuredFloatMinor = loadOpeningFloatMinor(boundRegisterId);
+  const countSession = register.session;
   // The register refuses to count or close under a tender.
   useEffect(() => {
     onTender(stage.kind === 'tender');
@@ -964,13 +984,16 @@ function Sale({
       start: () => startTenderInSession(register, sale, 'cash', t, (id) => setTenderDrawer((current) => current ?? id)) });
   }
   const format = useCurrencyFormatter();
-  // Narrow only. The cashier picks the tab: an add, a scan or a tender never switches it (but for a scan that closes a
-  // panel, and a sale brought back after a restart, which opens the Cart tab so its notice is seen: #1114), and the Cart
-  // tab shows whatever stage the sale is at. A restore on a wide layout sets the tab unseen, so a later narrowing shows
-  // the Cart.
+  // Narrow only. The cashier picks the tab. An add or a scan never switches it unless the scan closes a panel.
+  // After a restart, only a sale restored with a notice opens the Cart tab (#1114).
+  // An unpaid cart comes back without a notice. Starting checkout also
+  // selects Cart because checkout is drawn in the cart column and the phone's tab bar is hidden during checkout.
+  // The Cart tab shows whatever stage the sale is at. On a wide layout, restoring a sale with a notice
+  // sets the tab unseen, so a later narrowing shows the Cart.
   const [tab, setTab] = useState<'products' | 'cart'>('products');
   const restoredAt = sale.restored?.at;
   useEffect(() => { if (restoredAt) setTab('cart'); }, [restoredAt]);
+  useEffect(() => { if (stage.kind === 'tender') setTab('cart'); }, [stage.kind]);
   // The Cart tab, or the SKU of the cart line an add just landed on.
   const [highlight, setHighlight] = useState<'tab' | { sku: string | undefined } | null>(null);
   // A scanned code no product has, or a scan while this sale is being paid or the register closed: shown on either tab
@@ -1198,6 +1221,7 @@ function Sale({
             countSlot={<>
               {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidMinor)} /> : null}
               <RegisterCount register={register} currency={currency} approve={approvalSheet.approve}
+                onPrint={onCloseAndPrint && countSession ? () => onCloseAndPrint(countSession.id) : undefined}
                 registerName={countRegisterName}
                 description={countDescription(storeLabel(session), register.session?.opened_at_gmt, identity, new Date(), locale)} />
             </>} cartEmpty={!sale.order.lineItems.length}>
@@ -1209,7 +1233,7 @@ function Sale({
           ? <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
       </View>
-      {wide ? null : (
+      {wide || stage.kind === 'tender' ? null : (
         <PhoneTabBar tab={tab} onTab={setTab} count={cartItemCount(sale.order)}
           cartName={cartTabLabel(sale.order, format, t)} lit={highlight === 'tab'} t={t} />
       )}

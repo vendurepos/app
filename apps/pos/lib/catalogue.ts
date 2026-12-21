@@ -1,6 +1,7 @@
 import { createVendureConnector } from '@tallyui/connector-vendure';
 import type { ServerCapabilities, TallyConnector } from '@tallyui/core';
-import type { TallyDatabase, TallyReplicationState, STOCK_LEVELS_COLLECTION, getStorageHealth } from '@tallyui/database';
+import type { ConnectivityTracker, TallyDatabase, TallyReplicationState, STOCK_LEVELS_COLLECTION, getStorageHealth } from '@tallyui/database';
+import { setConnectivityTracker } from './use-connectivity';
 import { sessionContext, storeKeyHash, type Session } from './session';
 import { sessionMoneyPrecision } from './store-money';
 import { appStorage } from './app-storage';
@@ -20,6 +21,7 @@ const SIGN_OUT_WAIT_MS = 5_000;
 
 let database: Promise<TallyDatabase> | undefined;
 let databaseBase: string | undefined;
+let connectivity: { key: string; tracker: ConnectivityTracker } | undefined;
 let sync: { replication: TallyReplicationState<any, any>; controller: AbortController; timer: ReturnType<typeof setInterval>; runners: { stop(): void; runNow(): Promise<unknown> }[]; unlisten: () => void; refresh: () => void } | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -81,7 +83,7 @@ export function refreshCatalogue(): boolean {
 
 async function startUnqueued(session: Session, connector: TallyConnector, searchFields?: SearchFields) {
   await stopUnqueued();
-  const { createTallyDatabase, startReplication, startStockReconcile, startIdReconcile, startFingerprintReconcile, STOCK_LEVELS_COLLECTION, getStorageHealth } = await import('@tallyui/database');
+  const { createConnectivityTracker, createTallyDatabase, startReplication, startStockReconcile, startIdReconcile, startFingerprintReconcile, STOCK_LEVELS_COLLECTION, getStorageHealth } = await import('@tallyui/database');
   const name = databaseName({ ...session, searchFields });
   if (database) {
     const db = await database;
@@ -109,7 +111,11 @@ async function startUnqueued(session: Session, connector: TallyConnector, search
   const controller = new AbortController();
   const context = { ...sessionContext(session), signal: controller.signal };
   const cadence = loadSyncCadence();
+  const key = databaseName(session);
+  if (connectivity?.key !== key) connectivity = { key, tracker: createConnectivityTracker() };
+  setConnectivityTracker(connectivity.tracker);
   const replication = startReplication({
+    connectivity: connectivity.tracker,
     collection: db.products,
     adapter: connector.replication!.products!,
     context,

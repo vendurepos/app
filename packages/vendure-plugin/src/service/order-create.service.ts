@@ -6,7 +6,7 @@ import {
   StockLocationService, StockMovementService, Surcharge, TaxCategory, TaxRate, TaxRateService, TransactionalConnection, ZoneService,
   idsAreEqual, isGraphQlErrorResult, manualFulfillmentHandler, normalizeEmailAddress,
 } from '@vendure/core';
-import type { CurrencyCode, Payment } from '@vendure/core';
+import type { CurrencyCode, Payment, Promotion } from '@vendure/core';
 import { In, IsNull } from 'typeorm';
 import { tallyPosTaxExempt } from '../config/permissions';
 import { lockStripePaymentIntent, stripePaymentIntentHeldElsewhere } from '../config/stripe-terminal-handler';
@@ -29,6 +29,8 @@ import {
 import { cashRoundingPayloadErrors, cashRoundingRefusal, cashRoundingSum, cashRoundingUnexplained, withoutCashRounding } from './cash-rounding';
 import { isMarkedFailed } from './channel-refunds';
 import { classify } from './classification';
+import { compareVariantIds, CouponCodesService, inPriorityOrder } from './coupon-codes';
+import { couponFailures, couponPayloadErrors, type OrderCoupon, withoutCoupons } from './coupon-order';
 import { bridgeBoundMinor, isoResolutionFactor, rateToleranceMinor } from './bridge-bound';
 import {
   CLAIM_LOCK_TIMEOUT, CREATED_AT_SKEW_MS, RECIPE_LOCK_TIMEOUT, claim as claimCommand, clientTimeRefusal, loneSurrogateRefusal, nulPath, refuse, replayRead,
@@ -147,6 +149,7 @@ export class OrderCreateService {
     private taxRateService: TaxRateService,
     private zoneService: ZoneService,
     private tenderMethods: PaymentMethodsService,
+    private couponCodes: CouponCodesService,
   ) {}
 
   private get taxRounding(): TaxRounding {
@@ -555,6 +558,7 @@ export class OrderCreateService {
     // Ruling 17: strict per version, by path; here, not in step 1, so a stored answer always wins (#36 review).
     const errors = strictShapeErrors(command as unknown as Record<string, unknown>, command.version, TAX_EXEMPT_SUPPORT);
     errors.push(...valueRangeErrors(command.payload, maxMoney, command.version));
+    errors.push(...couponPayloadErrors(command.payload, maxMoney));
     // TallyUI ADR-094: the vendored fiscal check predates cashRoundings, so it checks the goods figures.
     errors.push(...cashRoundingPayloadErrors(command.payload));
     errors.push(...taxExemptPayloadErrors(command.payload));
@@ -562,7 +566,7 @@ export class OrderCreateService {
     if (!errors.length && command.version >= 3) {
       // money cutover P2: display is ISO, payload at the store's precision.
       const precision = this.config.entityOptions.moneyStrategy.precision ?? 2;
-      errors.push(...fiscalFiguresErrors(withoutCashRounding(command.payload, precision), { precision }));
+      errors.push(...fiscalFiguresErrors(withoutCashRounding(withoutCoupons(command.payload), precision), { precision }));
     }
     return errors.length ? refuse(command.id, 'invalid_payload', errors.join('; ')) : undefined;
   }
@@ -853,13 +857,13 @@ export class OrderCreateService {
     const given = payload.customer?.customerId;
     const customerId = given ? this.decodeId(given) : undefined;
     let customer = customerId !== undefined ? await this.customers.findOne(ctx, customerId) : undefined;
+    const walkIn = !customer && !payload.customer?.email;
     const ignored: CustomerIgnored[] = given && !customer
       ? [{ code: 'customer_ignored', customerId: given, reason: 'unknown' }] : [];
     await this.runTestHook('beforeFirstWrite', command.id);
     if (!customer) {
       // Review: createOrUpdate matches a customer of any channel and overwrites its names, so find it the
       // same way first (and add this channel, as createOrUpdate did); create only a missing one.
-      const walkIn = !payload.customer?.email;
       const emailAddress = normalizeEmailAddress(payload.customer?.email || WALK_IN_EMAIL);
       const customers = this.connection.getRepository(ctx, Customer);
       // Ruling 16: the walk-in's cached id, checked by primary key on every use; a deleted or changed row falls back to the lookup.
@@ -934,6 +938,23 @@ export class OrderCreateService {
         throw new SetupRefusal(refuse(command.id, 'tax_zone_mismatch',
           `The sale's address puts it in tax zone ${addressZone?.name ?? 'none'}, but the till priced it in ${tillZone?.name ?? 'none'}`, data));
       }
+    }
+    const { coupons } = payload as { coupons?: OrderCoupon[] };
+    let promotions: Promotion[] = [];
+    const invalidCoupon = (couponCode: string, storeCode: string, message: string) => {
+      Logger.warn(`order.create ${command.id} refused coupon_invalid: ${JSON.stringify({
+        clientOrderId: payload.clientOrderId, version: command.version, storeCode, index: coupons!.findIndex(c => c.code === couponCode),
+      })}`, loggerCtx);
+      return new SetupRefusal(refuse(command.id, 'coupon_invalid', message, { couponCode, storeCode }));
+    };
+    if (coupons?.length) {
+      const requestedCodes = coupons.map(coupon => coupon.code);
+      // Vendure's storefront also locks promotions before stock. Keep both sets locked through the sale.
+      await this.couponCodes.lockPromotions(ctx, requestedCodes);
+      const resolved = await this.couponCodes.resolveCodes(ctx, requestedCodes, walkIn ? undefined : customer);
+      if ('refusal' in resolved) throw invalidCoupon(resolved.code, resolved.storeCode, resolved.refusal);
+      if ('duplicate' in resolved) throw invalidCoupon(requestedCodes[resolved.duplicate], 'duplicate', `codes[${resolved.duplicate}]: duplicate code`);
+      promotions = resolved.promotions;
     }
     const requested = new Map<string, { variant: ProductVariant; quantity: number }>();
     for (const line of payload.lines) {
@@ -1075,9 +1096,31 @@ export class OrderCreateService {
     }
     // calculateOrderTotals reads surcharge.price/priceWithTax; these getters compute tax
     // from taxLines. applyTaxes only visits product lines, so attach surcharges above.
-    order = await this.calculator.applyPriceAdjustments(ctx, order, []);
+    if (coupons?.length) {
+      order.couponCodes = promotions.map(promotion => promotion.couponCode);
+      const positions = new Map(payload.lines.map((line, index) => [line.clientLineId, index]));
+      order.lines.sort((a, b) => compareVariantIds(a.productVariantId, b.productVariantId)
+        || positions.get(a.customFields.tallyClientLineId!)! - positions.get(b.customFields.tallyClientLineId!)!);
+    }
+    order = await this.calculator.applyPriceAdjustments(ctx, order, coupons?.length ? inPriorityOrder(promotions) : []);
     if (exempt && order.totalWithTax !== order.total) {
       throw new StoreConfigurationRefusal(`Tax-exempt order ${payload.clientOrderId} would carry tax ${order.totalWithTax - order.total}: the "${TALLY_NO_TAX_CATEGORY}" tax category has a rate in this zone`);
+    }
+    // #911 (desk 2026-12-15): size the bridge and per-rate allowances at ISO resolution; store raw amounts.
+    const F = isoResolutionFactor(this.config.entityOptions.moneyStrategy.precision ?? 2, payload.currency);
+    if (coupons?.length) {
+      const { invalid, fields } = couponFailures(coupons, promotions, order,
+        this.taxRounding.granularity === 'per_line_items', rateToleranceMinor(payload) * F);
+      if (invalid !== undefined) throw invalidCoupon(invalid, "doesn't-apply", `Coupon ${invalid} doesn't apply to this sale`);
+      if (fields.length) {
+        Logger.warn(`order.create ${command.id} refused total_mismatch: ${JSON.stringify({
+          clientOrderId: payload.clientOrderId, version: command.version,
+          fields: fields.map(({ field, tillMinor, serverMinor }) => ({
+            index: coupons.findIndex(coupon => field === `coupon:${coupon.code}`), tillMinor, serverMinor,
+          })),
+        })}`, loggerCtx);
+        throw new SetupRefusal(refuse(command.id, 'total_mismatch', "The POS coupon amounts differ from the server's", { fields }));
+      }
     }
     // #495: the default tax line strategy ignores the address. This probe does not cover
     // a promotion condition that reads the address; the bridge bound holds the total.
@@ -1089,8 +1132,6 @@ export class OrderCreateService {
     // TallyUI ADR-094: the bridge reaches the goods total; the cash rounding is its own surcharge, saved below.
     const cashMinor = cashRoundingSum(payload);
     const goodsMinor = payload.totalMinor - cashMinor;
-    // #911 (desk 2026-12-15): size the bridge and per-rate allowances at ISO resolution; store raw amounts.
-    const F = isoResolutionFactor(this.config.entityOptions.moneyStrategy.precision ?? 2, payload.currency);
     const bridgeMinor = goodsMinor - serverMinor;
     // Money P3 #7 (Front desk ruling, 2026-11-23): a bridge over the bound is not rounding. Refused, not stored: the
     // sale rolls back with its claim (re-ruling 3: nothing raised after the first write is stored), so a resend checks

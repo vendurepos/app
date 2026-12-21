@@ -26,6 +26,7 @@ async function openSettings(page: Page, section: string) {
 
 declare global {
   interface Window {
+    originalCreateElement: typeof document.createElement;
     scanTones: number[];
     __demoCollectionsRefused?: number;
     __demoFacetsRefused?: number;
@@ -3271,6 +3272,95 @@ test('a demo cashier refunds a mug from the order sheet; stock comes back and ex
   await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€100.00');
 });
 
+test('a demo cashier refunds the shipping and a custom amount, and keeps some back', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const cart = page.getByTestId('cart');
+  const form = cart.getByRole('group', { name: 'Add charge' });
+  await cart.getByTestId('add-charge').click();
+  await form.getByRole('button', { name: 'Shipping', exact: true }).click();
+  await form.getByLabel(CHARGE_NAME_LABEL.Shipping, { exact: true }).fill('Courier');
+  await form.getByLabel('Amount', { exact: true }).fill('5.00');
+  await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await checkout(page);
+  await expectBalanceAsEntry(page, '€24.99');
+  await typeAmount(page, '24.99');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+
+  await page.getByTestId('orders-open').click();
+  await chooseTillOrders(page);
+  const panel = page.getByTestId('orders-panel');
+  await expect(panel.getByText(/· Synced$/)).toHaveCount(1);
+  await panel.getByTestId(/^order-open-/).first().click();
+  const sheet = page.getByTestId('refund-sheet');
+  const start = sheet.getByTestId('refund-start');
+  const total = sheet.getByTestId('refund-total');
+  const submit = sheet.getByTestId('refund-submit');
+  const shipping = sheet.getByTestId('refund-shipping');
+  const adjustment = sheet.getByTestId('refund-adjustment');
+  const quantity = sheet.getByTestId(/^refund-qty-/).first();
+  const reason = sheet.getByTestId('refund-reason');
+  const message = sheet.getByTestId('refund-message');
+  await start.click();
+  await expect(total).toHaveText('Pick items or enter an amount to refund.');
+  await expect(submit).toBeDisabled();
+  await expect(sheet.getByTestId('refund-form')).toContainText('Up to €5.95');
+  await reason.fill('Damaged');
+  await shipping.fill('6.00');
+  await expect(total).toHaveText('Only €5.95 of shipping is left to refund.');
+  await expect(submit).toBeDisabled();
+  await shipping.fill('5.95');
+  await adjustment.fill('abc');
+  await expect(total).toHaveText('Enter the amount as a number.');
+  await quantity.fill('1');
+  await sheet.getByTestId('refund-cancel').click();
+  await start.click();
+  await expect(quantity).toHaveValue('');
+  await expect(shipping).toHaveValue('');
+  await expect(adjustment).toHaveValue('');
+  await expect(reason).toHaveValue('');
+  await reason.fill('Damaged');
+  await shipping.fill('5.95');
+  await quantity.fill('1');
+  await adjustment.fill('-1.00');
+  await expect(total).toHaveText('Refund €14.47');
+  await page.screenshot({ path: test.info().outputPath('07r-refund-shipping-amount-vendurepos.png') });
+  await submit.click();
+  await expect(message).toHaveText('Refunded €14.47 to the original payment.');
+
+  await start.click();
+  await expect(shipping).toHaveCount(0);
+  await expect(adjustment).toHaveValue('');
+  await reason.fill('Damaged');
+  await adjustment.fill('11.00');
+  await expect(total).toHaveText('Only €10.52 is left to refund on this order.');
+  await expect(submit).toBeDisabled();
+  await adjustment.fill('');
+  await quantity.fill('1');
+  await expect(total).toHaveText('Refund €9.52');
+  await submit.click();
+  await expect(message).toHaveText('Refunded €9.52 to the original payment.');
+
+  await expect(start).toBeVisible();
+  await start.click();
+  await expect(sheet.getByTestId('refund-restock')).toHaveCount(0);
+  await adjustment.fill('1.00');
+  await reason.fill('Goodwill');
+  await submit.click();
+  await expect(message).toHaveText('Refunded €1.00 to the original payment.');
+  await expect(start).toHaveCount(0);
+  await page.getByTestId('orders-open').click();
+  await openRegisterPanel(page);
+  await expect(page.getByTestId('register-panel').getByTestId('register-panel-expected')).toContainText('€100.00');
+});
+
 test('the demo signs in with one click, sells, runs a register day, keeps it over a reload and resets, all in the page', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const requests: string[] = [];
@@ -3349,18 +3439,21 @@ test('the demo signs in with one click, sells, runs a register day, keeps it ove
   await panel.getByTestId('register-panel-close').click();
   const count = page.getByTestId('register-count');
   await count.getByTestId('count-amount').fill('119.04');
+  await expect(count.getByTestId('count-close')).toHaveText('Close & print');
   await count.getByTestId('count-close').click();
   const sheet = page.getByTestId('closure-sheet');
   await expectClosureCash(page, 'Expected', '€119.04');
   await expectClosureCash(page, 'Counted', '€119.04');
   await expect(page.getByTestId('closure-blind-counted')).toHaveCount(0);
-  await sheet.getByTestId('closure-print').click();
-  const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
   await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', 'Z report #1');
+  const printed = await page.frameLocator('#vendurepos-print').locator('p').allTextContents();
   expect(printed).toEqual(expect.arrayContaining([
     'Z report · Closure #1', 'Sales 1', 'Sales total €19.04', 'Opening float €100.00', 'Cash sales €19.04',
     'Cash expected €119.04', 'Cash counted €119.04', 'Cash variance €0.00',
   ]));
+  await page.evaluate(() => document.getElementById('vendurepos-print')!.remove());
+  await sheet.getByTestId('closure-print').click();
+  await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', 'Z report #1');
   // The simulated store applied the closure (held until the session's order went, lib/closure-hold.ts).
   await expect.poll(async () => (await demoState(page))?.closures.length, { timeout: 30_000 }).toBe(1);
   await sheet.getByTestId('closure-done').click();
@@ -3385,6 +3478,53 @@ test('the demo signs in with one click, sells, runs a register day, keeps it ove
   expect(consoleErrors).toEqual([]);
 });
 
+test('a second close prints its own Z report, and a print that fails says so', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  const sheet = page.getByTestId('closure-sheet');
+  const frame = page.locator('#vendurepos-print');
+  const lines = page.frameLocator('#vendurepos-print').locator('p');
+  const failed = page.getByTestId('closure-print-failed');
+
+  await openRegister(page, '100.00');
+  await openRegisterPanel(page);
+  await page.getByTestId('register-panel-close').click();
+  await page.getByTestId('count-amount').fill('100.00');
+  await page.getByTestId('count-close').click();
+  await expect(frame).toHaveAttribute('title', 'Z report #1');
+  await sheet.getByTestId('closure-done').click();
+
+  await openRegister(page, '50.00');
+  await openRegisterPanel(page);
+  await page.getByTestId('register-panel-close').click();
+  await page.getByTestId('count-amount').fill('50.00');
+  await page.evaluate(() => {
+    window.originalCreateElement = document.createElement;
+    document.createElement = (tag: string, options?: ElementCreationOptions) => {
+      if (tag === 'iframe') throw new Error('Print failed');
+      return window.originalCreateElement.call(document, tag, options);
+    };
+  });
+  await page.getByTestId('count-close').click();
+  await expect(failed).toHaveText("The Z report didn't print. Use Print the Z report to try again.");
+  await expect(sheet).toBeVisible();
+  await page.evaluate(() => { document.createElement = window.originalCreateElement; });
+  await sheet.getByTestId('closure-print').click();
+  await expect(failed).toHaveCount(0);
+  await expect(frame).toHaveAttribute('title', 'Z report #2');
+  expect(await lines.allTextContents()).toContain('Cash counted €50.00');
+  await sheet.getByTestId('closure-done').click();
+
+  await openRegister(page, '20.00');
+  await openRegisterPanel(page);
+  await page.getByTestId('register-panel-close').click();
+  await page.getByTestId('count-amount').fill('20.00');
+  await page.getByTestId('count-close').click();
+  await expect(frame).toHaveAttribute('title', 'Z report #3');
+  expect(await lines.allTextContents()).toContain('Cash counted €20.00');
+});
+
 test('a till without the approve permission counts blind; after closing it sees what it counted, sent for review, and no expected figure', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('vendurepos.demo.till_role', '1'));
   await page.goto('/demo');
@@ -3401,6 +3541,7 @@ test('a till without the approve permission counts blind; after closing it sees 
   await count.getByTestId('count-amount').fill('100.00');
   await expect(count.getByTestId('count-variance')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('09j-register-count-blind-vendurepos.png') });
+  await expect(count.getByTestId('count-close')).toHaveText('Close register');
   await count.getByTestId('count-close').click();
 
   const sheet = page.getByTestId('closure-sheet');
@@ -3409,6 +3550,7 @@ test('a till without the approve permission counts blind; after closing it sees 
   await expect(sheet.getByTestId('closure-expected-cash')).toHaveCount(0);
   await expect(sheet.getByTestId('closure-print')).toHaveCount(0);
   await expect(sheet).not.toContainText(/Expected|variance/i);
+  await expect(page.locator('#vendurepos-print')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('09k-register-closed-blind-vendurepos.png') });
   await sheet.getByTestId('closure-done').click();
   const card = page.getByTestId('open-register-card');
@@ -3468,6 +3610,36 @@ test("at phone width the Products and Cart tabs are a bar at the foot, with the 
   await page.emulateMedia({ media: 'screen' });
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(bar).toHaveCount(0);
+});
+
+test('checkout at phone width has no Products and Cart bar, also when the window narrows during it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  const bar = page.getByTestId('phone-tab-bar');
+  await expect(tender).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(tender).toBeVisible();
+  await expect(bar).toHaveCount(0);
+
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(bar).toBeVisible();
+  await expect(page.getByTestId('tab-cart')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+
+  await checkout(page);
+  await expect(bar).toHaveCount(0);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await expect(bar).toBeVisible();
 });
 
 test('one click from a fresh visit at phone width', async ({ page }) => {
@@ -4249,6 +4421,7 @@ test("over the till's limit, a close needs a typed approver, recorded as typed",
   await page.getByTestId('approver-confirm').click();
   const sheet = page.getByTestId('closure-sheet');
   await expect(sheet.getByTestId('closure-approved-by')).toHaveText('Approved by Sam (typed)');
+  await expect(page.locator('#vendurepos-print')).toHaveAttribute('title', 'Z report #1');
   await sheet.getByTestId('closure-done').click();
 
   await openSettings(page, 'register');
@@ -4256,6 +4429,72 @@ test("over the till's limit, a close needs a typed approver, recorded as typed",
   await page.getByTestId('variance-save').click();
   await expect(page.getByTestId('variance-saved')).toBeVisible();
   await page.getByTestId('settings-back').click();
+});
+
+test('the till says it went offline and came back, on the bar and in a toast', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  const pill = page.getByTestId('register-bar-pill');
+  const toast = page.getByTestId('connectivity-toast');
+  await expect(pill).toHaveCount(0);
+  await page.context().setOffline(true);
+  await expect(pill).toHaveText('Offline');
+  await expect(toast).toContainText('Device went offline', { timeout: 10_000 });
+  await expect(toast).toContainText('Nothing to do — keep selling. Changes send automatically when the connection returns.', { timeout: 10_000 });
+  await page.screenshot({ path: test.info().outputPath('12-offline-toast-vendurepos.png') });
+  await expect(pill).toHaveText('Offline');
+  await page.getByTestId('product-tile-Canvas Apron').click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-APP-APRON')).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(pill).toHaveCount(0);
+  await expect(toast).toContainText('Connection restored', { timeout: 15_000 });
+  await page.getByTestId('orders-open').click();
+  await expect(page.getByTestId('orders-panel')).toBeVisible();
+  await expect(toast).toBeVisible();
+});
+
+test("the offline toast leaves the till's own toasts in view while orders wait to send", async ({ page }) => {
+  // The demo store runs in the page, so hold order.create to keep the sync row up when the link drops.
+  await page.addInitScript(() => {
+    window.heldSales = 0;
+    window.releaseSales = () => {};
+    const hold = (pass: typeof fetch): typeof fetch => async (input, init) => {
+      if (typeof init?.body === 'string' && init.body.includes('order.create')) {
+        window.heldSales++;
+        await new Promise<void>((resolve) => { window.releaseSales = resolve; });
+      }
+      return pass(input, init);
+    };
+    let current = window.fetch;
+    Object.defineProperty(window, 'fetch', { configurable: true, get: () => current, set: (next: typeof fetch) => { current = hold(next); } });
+  });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect.poll(() => page.evaluate(() => window.heldSales)).toBe(1);
+  await page.getByTestId('new-sale').click();
+  const sync = page.getByTestId('sync-status');
+  await expect(sync).toBeVisible();
+  await page.context().setOffline(true);
+  const toast = page.getByTestId('connectivity-toast');
+  await expect(toast).toContainText('Device went offline', { timeout: 10_000 });
+  await page.getByTestId('product-tile-Canvas Apron').click();
+  await expect.poll(async () => {
+    const [add, offline, syncVisible] = await Promise.all([
+      page.getByTestId('add-toast').boundingBox(), toast.boundingBox(), sync.isVisible(),
+    ]);
+    return syncVisible && add !== null && offline !== null && add.y + add.height <= offline.y;
+  }).toBe(true);
+  await page.context().setOffline(false);
+  await page.evaluate(() => window.releaseSales());
 });
 
 // TallyUI 6.27.0: a close-by time at or before the opening is due the next day, so the register opens before it.

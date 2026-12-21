@@ -36,6 +36,7 @@ import { TallyReceiptEmailWindow } from './entities/receipt-email.entities';
 import { REGISTER_ENTITIES } from './entities/register.entities';
 import { TallyCommand } from './entities/tally-command.entity';
 import { APPROVALS_BODY_MAX_BYTES, COMMANDS_BODY_MAX_BYTES } from './service/constants';
+import { CouponCodesService } from './service/coupon-codes';
 import { CouponPricingService } from './service/coupon-pricing';
 import {
   DisplayRefusal, DisplaySignallingService, SNAPSHOT_MAX_BYTES, TALLY_DISPLAY_OPTIONS,
@@ -143,7 +144,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
     TallyStockEditController, TallyProductEditController, TallyCouponsController, TallyTerminalController, CashierCheckController],
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, MoneyUnitsService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
     PendingRefundReconciler, StoreEpochService, CashierCheckService,
-    CouponPricingService, TallyTerminalService, ProductEditService,
+    CouponCodesService, CouponPricingService, TallyTerminalService, ProductEditService,
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },
     { provide: TALLY_RECEIPT_EMAIL, useFactory: () => receiptEmailCaps(TallyPosPlugin.options.receiptEmail) }],
