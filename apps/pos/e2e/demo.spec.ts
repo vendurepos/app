@@ -35,6 +35,8 @@ declare global {
     chooserCalls: { kind: string; options: unknown }[];
     HID: { prototype: { requestDevice(options: unknown): Promise<unknown[]>; getDevices(): Promise<unknown[]> } };
     Serial: { prototype: { requestPort(options?: unknown): Promise<unknown> } };
+    USBDevice: { prototype: object };
+    usbWrites: string;
     fakeScanner: EventTarget;
     ordersRequests: number; releaseOrders: () => void;
     orderRequestBodies: string[];
@@ -3995,6 +3997,8 @@ test('Settings › General › Products keeps Browse by and Variations for this 
   await search.fill('T-Shirt');
   // The search lands 250 ms after the last keystroke (1.10): click once it has, or the popover opens on a tile the filter then remounts.
   await expect(page.getByTestId('catalogue-count')).toHaveText(`Showing 1 of ${CATALOGUE.length}`);
+  // Under Chips TallyUI draws no tally, so the app's own count is the one line under the grid (#1204).
+  await expect(page.getByText(/^Showing \d+ of \d+$/)).toHaveCount(1);
   await tee.click();
   const overlay = page.getByTestId('variation-popover-overlay');
   await expect(overlay).toBeVisible();
@@ -5899,19 +5903,23 @@ test('Settings › Printing adds, edits and removes a printer kept on this devic
   await expect(page.getByTestId('printer-code-page-cp858')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('printer-name').fill('Back office');
   await page.getByTestId('printer-connection-usb').click();
+  await expect(page.getByTestId('printer-address')).toHaveCount(0);
+  await expect(page.getByTestId('printer-usb-find')).toBeVisible();
+  await expect(page.getByTestId('printer-usb-status')).toBeVisible();
+  await expect(page.getByTestId('printer-usb-status')).toHaveText('Without a chosen printer, receipts print through the print dialog.');
   await expect(page.getByTestId('printer-code-page')).toHaveCount(0);
-  await page.getByTestId('printer-address').fill('/dev/usb/lp0');
+  await expect(page.getByTestId('printer-vendor')).toHaveCount(0);
   await page.getByTestId('printer-paper-58mm').click();
   await expect(page.getByTestId('printer-port')).toHaveCount(0);
   await page.getByTestId('printer-save').click();
   await expect(page.getByTestId('printer-row')).toHaveCount(1);
   await expect(page.getByTestId('printer-name-text')).toHaveText('Back office');
-  await expect(page.getByTestId('printer-summary')).toHaveText('USB · /dev/usb/lp0 · 58 mm');
+  await expect(page.getByTestId('printer-summary')).toHaveText('USB · 58 mm');
   await page.reload();
   await expectSignedIn(page);
   await openSettings(page, 'printing');
   await expect(page.getByTestId('printer-name-text')).toHaveText('Back office');
-  await expect(page.getByTestId('printer-summary')).toHaveText('USB · /dev/usb/lp0 · 58 mm');
+  await expect(page.getByTestId('printer-summary')).toHaveText('USB · 58 mm');
   await page.getByTestId('printer-remove').click();
   await expect(page.getByTestId('printer-row')).toHaveCount(0);
   await expect(page.getByTestId('printers-empty')).toBeVisible();
@@ -5974,6 +5982,172 @@ async function sellMug(page: Page, receiptShown = true /* receiptShown is false 
   if (receiptShown) await expectSaleStored(page);
 }
 
+test('Settings › Printing finds a USB printer, and receipts go straight to it', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.usbWrites = '';
+    const printerInterface = {
+      interfaceNumber: 0, claimed: false,
+      alternate: { interfaceClass: 7, endpoints: [{ endpointNumber: 1, direction: 'out', type: 'bulk' }] },
+    };
+    const device = {
+      vendorId: 0x04b8, productId: 0x0e15, serialNumber: 'X1', productName: 'TM-T20II',
+      opened: false,
+      configuration: null as { interfaces: typeof printerInterface[] } | null,
+      async open() { this.opened = true; },
+      async close() { this.opened = false; printerInterface.claimed = false; },
+      async selectConfiguration() { this.configuration = { interfaces: [printerInterface] }; },
+      async claimInterface(number: number) { printerInterface.claimed = number === printerInterface.interfaceNumber; },
+      async clearHalt() {},
+      async transferOut(_endpoint: number, data: Uint8Array) {
+        if (!this.opened || !printerInterface.claimed) throw new DOMException('Printer not ready', 'InvalidStateError');
+        window.usbWrites += String.fromCharCode(...data);
+        return { status: 'ok', bytesWritten: data.byteLength };
+      },
+    };
+    const value = {
+      async requestDevice() {
+        if (!navigator.userActivation.isActive) throw new DOMException('User gesture required', 'SecurityError');
+        if (localStorage.getItem('e2e.usb.cancel') === '1') throw new DOMException('Cancelled', 'NotFoundError');
+        localStorage.setItem('e2e.usb.granted', '1');
+        return device;
+      },
+      async getDevices() {
+        return localStorage.getItem('e2e.usb.granted') === '1' && localStorage.getItem('e2e.usb.unplugged') !== '1' ? [device] : [];
+      },
+    };
+    Object.defineProperty(navigator, 'usb', { configurable: true, value });
+  });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await recordPrints(page);
+  await openSettings(page, 'printing');
+  await page.getByTestId('printer-add').click();
+  await page.getByTestId('printer-vendor-generic').click();
+  await expect(page.getByTestId('printer-vendor-generic')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-connection-usb').click();
+  await page.evaluate(() => localStorage.setItem('e2e.usb.cancel', '1'));
+  await page.getByTestId('printer-usb-find').click();
+  await expect(page.getByTestId('printer-usb-status')).toHaveText('Without a chosen printer, receipts print through the print dialog.');
+  await page.evaluate(() => localStorage.removeItem('e2e.usb.cancel'));
+  await page.getByTestId('printer-usb-find').click();
+  await expect(page.getByTestId('printer-usb-status')).toHaveText('Chosen: TM-T20II');
+  await expect(page.getByTestId('printer-name')).toHaveValue('TM-T20II');
+  await expect(page.getByTestId('printer-vendor-epson')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-connection-network').click();
+  await expect(page.getByTestId('printer-vendor-generic')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-connection-usb').click();
+  await expect(page.getByTestId('printer-vendor-epson')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-code-page-cp858').click();
+  await page.screenshot({ path: test.info().outputPath('11-settings-printing-usb-vendurepos.png') });
+  await page.getByTestId('printer-save').click();
+  await expect(page.getByTestId('printer-summary')).toHaveText('USB · Epson · 80 mm');
+  await page.reload();
+  await expectSignedIn(page);
+  await recordPrints(page);
+  await openSettings(page, 'printing');
+  await page.getByTestId('printer-test').click();
+  await expect(page.getByTestId('printer-test-status')).toHaveText('Sent to TM-T20II.');
+  const firstPrint = await page.evaluate(() => window.usbWrites);
+  expect(firstPrint).toContain('VendurePOS test print');
+  expect(firstPrint).toContain('\x1bt\x13');
+  expect(await page.evaluate(() => window.printJobs)).toBe(0);
+  await page.getByTestId('printer-edit').click();
+  await expect(page.getByTestId('printer-usb-status')).toHaveText('A printer is chosen.');
+  await page.getByTestId('printer-vendor-star').click();
+  await page.getByTestId('printer-usb-find').click();
+  await expect(page.getByTestId('printer-usb-status')).toHaveText('Chosen: TM-T20II');
+  await expect(page.getByTestId('printer-vendor-star')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-vendor-epson').click();
+  await expect(page.getByTestId('printer-code-page-cp858')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('printer-save').click();
+  await expect(page.getByTestId('printer-summary')).toHaveText('USB · Epson · 80 mm');
+  await page.getByTestId('printer-test').click();
+  await expect(page.getByTestId('printer-test-status')).toHaveText('Sent to TM-T20II.');
+  const testPrints = await page.evaluate(() => window.usbWrites);
+  expect(testPrints.slice(firstPrint.length)).toContain('VendurePOS test print');
+  await page.getByTestId('settings-back').click();
+  await openRegister(page);
+  await sellMug(page);
+  const receipt = page.getByTestId('receipt');
+  await receipt.getByTestId('receipt-print').click();
+  await expect(page.getByTestId('receipt-dialog')).toBeVisible();
+  await page.getByTestId('receipt-print-button').click();
+  await expect(page.getByTestId('receipt-print-status')).toHaveText('Sent to TM-T20II.');
+  expect(await page.evaluate(() => window.usbWrites.length)).toBeGreaterThan(testPrints.length);
+  expect(await page.evaluate(() => window.printJobs)).toBe(0);
+  await page.evaluate(() => localStorage.setItem('e2e.usb.unplugged', '1'));
+  await receipt.getByTestId('receipt-print').click();
+  await expect(page.getByTestId('receipt-dialog')).toBeVisible();
+  await page.getByTestId('receipt-print-button').click();
+  await expect(page.getByTestId('receipt-print-status')).toHaveText(
+    "Can't print on TM-T20II. Check that it is on and plugged in, then try again, or print with the dialog. If that doesn't help, choose the printer again in Settings.");
+});
+
+test('a printer saved with a typed USB path keeps it when edited', async ({ page }) => {
+  await page.addInitScript(() => {
+    const key = 'vendurepos.printer.profiles';
+    if (localStorage.getItem(key) === null) {
+      localStorage.setItem(key, JSON.stringify([
+        { id: 'old-usb', name: 'Old USB', connectionType: 'usb', address: '/dev/usb/lp0', columns: 48 },
+      ]));
+    }
+  });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openSettings(page, 'printing');
+  await expect(page.getByTestId('printer-summary')).toHaveText('USB · /dev/usb/lp0 · 80 mm');
+  await expect(page.getByTestId('printer-test')).toHaveCount(0);
+
+  await page.getByTestId('printer-edit').click();
+  await page.getByTestId('printer-name').fill('Old USB 2');
+  await page.getByTestId('printer-save').click();
+  await expect(page.getByTestId('printer-name-text')).toHaveText('Old USB 2');
+  await expect(page.getByTestId('printer-summary')).toHaveText('USB · /dev/usb/lp0 · 80 mm');
+
+  await page.getByTestId('printer-edit').click();
+  await page.getByTestId('printer-connection-network').click();
+  await expect(page.getByTestId('printer-address')).toHaveValue('');
+});
+
+test('a browser without WebUSB says so, and receipts use the print dialog', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'usb', { configurable: true, value: undefined });
+  });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await recordPrints(page);
+  await openSettings(page, 'printing');
+  await page.getByTestId('printer-add').click();
+  await page.getByTestId('printer-connection-usb').click();
+  await expect(page.getByTestId('printer-usb-unsupported')).toBeVisible();
+  await expect(page.getByTestId('printer-usb-unsupported')).toHaveText(
+    "This browser can't print to a USB printer directly. Use Chrome or Edge on a computer or an Android device; here, receipts print through the print dialog.");
+  await expect(page.getByTestId('printer-usb-find')).toHaveCount(0);
+  await page.getByTestId('printer-name').fill('Back office');
+  await page.getByTestId('printer-save').click();
+  await page.getByTestId('settings-back').click();
+  await openRegister(page);
+  await sellMug(page);
+  await page.getByTestId('receipt').getByTestId('receipt-print').click();
+  await page.getByTestId('receipt-print-button').click();
+  await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
+});
+
+test("the browser's USBDevice has the members the till uses", async ({ page }) => {
+  await page.goto('/demo');
+  const missing = await page.evaluate(() => {
+    const members = ['open', 'close', 'selectConfiguration', 'claimInterface', 'transferOut', 'clearHalt',
+      'vendorId', 'productId', 'serialNumber', 'productName', 'opened', 'configuration'];
+    const usb = (navigator as Navigator & { usb: object }).usb;
+    return [...members.filter(key => !(key in window.USBDevice.prototype)),
+      ...['getDevices', 'requestDevice'].filter(key => !(key in usb))];
+  });
+  expect(missing).toEqual([]);
+});
+
 test.describe('with a network printer', () => {
   // The demo's CSP lets the page reach https: and loopback only; a till that prints to a LAN printer over plain http is
   // the VENDUREPOS_WEB_ALLOW_LAN_HTTP build (connect-src http:). These tests lift the CSP in place of that build.
@@ -6004,7 +6178,7 @@ test.describe('with a network printer', () => {
     await page.getByTestId('printer-edit').click();
     await page.getByTestId('printer-vendor-generic').click();
     await expect(page.getByTestId('printer-vendor-help')).toHaveText(
-      'Receipts go to Epson and Star network printers directly. Other printers print through the print dialog.');
+      'Receipts go to Epson and Star network printers directly. Other network printers print through the print dialog.');
     await page.getByTestId('printer-save').click();
     await expect(page.getByTestId('printer-summary')).toHaveText(`Network · Other · ${PRINTER_HOST}:9100 · 80 mm`);
     await expect(page.getByTestId('printer-test')).toHaveCount(0);
@@ -7612,7 +7786,7 @@ test('The till opens on v2\'s category tiles, with All products first and a sear
   await expect(page.locator('[data-testid^="product-tile-"]:not([data-testid*="-stack"])')).toHaveCount(0);
 });
 
-test('the grid foot shows "Showing n of N", as v2: n follows the search and filters, N is the whole catalogue', async ({ page }) => {
+test('the grid foot shows "Showing n of N" once, as v2: n follows the search and filters, N is the whole catalogue', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   // Reduced motion stills TallyUI's category deal, so the shot shows the tiles, not the deal in flight.
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -7621,8 +7795,10 @@ test('the grid foot shows "Showing n of N", as v2: n follows the search and filt
   await expectSignedIn(page);
   await openRegister(page);
 
-  const count = page.getByTestId('catalogue-count');
+  const count = page.getByTestId('category-browse-footer');
   await expect(count).toHaveText(new RegExp(`^Showing \\d+ of ${CATALOGUE.length}$`));
+  // TallyUI's Catalogue draws v2's footer tally; the app draws no second count under it (#1204).
+  await expect(page.getByText(/^Showing \d+ of \d+$/)).toHaveCount(1);
   await page.screenshot({ path: test.info().outputPath('02b-sell-showing-count-vendurepos.png') });
 
   await page.getByTestId('filter-chip-inStock').click();
@@ -7631,7 +7807,8 @@ test('the grid foot shows "Showing n of N", as v2: n follows the search and filt
   await search.fill('Tally Fixture Mug');
   await expect(count).toHaveText(`Showing 1 of ${CATALOGUE.length}`);
   await search.fill('');
-  await expect(count).toHaveText(`Showing ${CATALOGUE.length} of ${CATALOGUE.length}`);
+  // A search typed inside All products leaves it, as v2, so the cleared search lands on the category root's tally.
+  await expect(count).toHaveText(/^\d+ categories · \d+ products$/);
 });
 
 test('the product search waits for a pause in typing before it filters, as v2 (1.10)', async ({ page }) => {
@@ -7641,7 +7818,7 @@ test('the product search waits for a pause in typing before it filters, as v2 (1
   await expectSignedIn(page);
   await openRegister(page);
 
-  const count = page.getByTestId('catalogue-count');
+  const count = page.getByTestId('category-browse-footer');
   const fullCount = `Showing ${CATALOGUE.length} of ${CATALOGUE.length}`;
   const search = page.getByPlaceholder('Search products');
   await page.getByTestId('filter-chip-inStock').click();
@@ -7652,12 +7829,13 @@ test('the product search waits for a pause in typing before it filters, as v2 (1
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Tally Fixture Mug');
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise(resolve => window.setTimeout(resolve, 100));
-    return document.querySelector('[data-testid="catalogue-count"]')!.textContent;
+    return document.querySelector('[data-testid="category-browse-footer"]')!.textContent;
   });
-  expect(countAfter100Ms).toBe(fullCount);
+  // Typing leaves All products at once; until the search lands, the tally is the category root's, never the filtered count.
+  expect(countAfter100Ms).toMatch(/^\d+ categories · \d+ products$/);
   await expect(count).toHaveText(`Showing 1 of ${CATALOGUE.length}`);
   await search.fill('');
-  await expect(count).toHaveText(fullCount);
+  await expect(count).toHaveText(/^\d+ categories · \d+ products$/);
 });
 
 test('A product with variants opens its variant tiles in place, with option chips and the product as Back', async ({ page }) => {

@@ -1188,8 +1188,8 @@ function Sale({
           statusText={error ?? (lastSyncedAt ? undefined : t('vendurepos.till_screen.syncing_catalogue'))}
           searchAccessory={<IconButton testID="product-settings-open" variant="ghost" size="sm" accessibilityLabel={t('vendurepos.till_screen.product_settings')} onPress={() => onSettingsCard('products')}><SlidersIcon size={18} /></IconButton>}
         />
-        {/* v2's grid foot (CHECKLIST 1.8): n comes from Catalogue's onResultsChange and N is the size of the local catalogue. */}
-        {products.length > 0 && shownCount !== null && (
+        {/* v2's grid foot (CHECKLIST 1.8) under Browse by Chips: TallyUI's Catalogue draws v2's tally itself only when it browses by tiles, so the app draws the count only otherwise (#1204). n comes from Catalogue's onResultsChange and N is the size of the local catalogue. */}
+        {catalogueView.categoryBrowse !== 'tiles' && products.length > 0 && shownCount !== null && (
           <View testID="catalogue-foot" className="flex-row justify-end border-t border-border px-3 py-1.5">
             <Text testID="catalogue-count" className="text-xs text-muted-foreground">{t('vendurepos.till_screen.showing', { shown: shownCount, total: products.length })}</Text>
           </View>

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { SYSTEM_PRINTER_ID, type PrinterProfile } from '@tallyui/pos';
 import { englishT } from './__fixtures__/app-t-en';
 import {
@@ -26,6 +26,17 @@ it('never routes a template to a printer the app cannot reach', () => {
   expect(templatePrinter(thermal80, [usb, generic], {})).toBeNull();
   expect(templatePrinter(thermal58, [usb, generic], {})).toBeNull();
   expect(routablePrinters([usb, generic])).toEqual([PRINT_DIALOG]);
+});
+
+it('routes only browser USB addresses and only with WebUSB', ({ onTestFinished }) => {
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const direct = { ...usb, id: 'direct', address: 'webusb:1208:42:A' };
+  vi.stubGlobal('navigator', {});
+  expect(routablePrinters([direct, usb])).toEqual([PRINT_DIALOG]);
+  vi.stubGlobal('navigator', { usb: {} });
+  expect(routablePrinters([direct, usb])).toEqual([PRINT_DIALOG, direct]);
+  expect(receiptPrinter([direct], {})).toBe(direct);
+  expect(receiptPrinter([usb], {})).toBeNull();
 });
 
 it('a saved choice wins over Auto, and the dialog can be chosen', () => {

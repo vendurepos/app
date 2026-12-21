@@ -341,10 +341,22 @@ it('the printing labels read their English', () => {
   expect(englishT('vendurepos.printer_profiles.paper_wide')).toBe('80 mm');
 });
 
+it('the USB printer chooser and network make help read their English', () => {
+  expect(englishT('vendurepos.settings_printers.usb_find')).toBe('Find printer');
+  expect(englishT('vendurepos.settings_printers.usb_chosen', { name: 'TM-T20II' })).toBe('Chosen: TM-T20II');
+  expect(englishT('vendurepos.settings_printers.usb_unnamed')).toBe('USB printer');
+  expect(englishT('vendurepos.settings_printers.usb_saved')).toBe('A printer is chosen.');
+  expect(englishT('vendurepos.settings_printers.usb_none')).toBe('Without a chosen printer, receipts print through the print dialog.');
+  expect(englishT('vendurepos.settings_printers.usb_unsupported')).toBe("This browser can't print to a USB printer directly. Use Chrome or Edge on a computer or an Android device; here, receipts print through the print dialog.");
+  expect(englishT('vendurepos.settings_printers.vendor_help')).toBe('Receipts go to Epson and Star network printers directly. Other network printers print through the print dialog.');
+});
+
 it('the print status lines read their English', () => {
   expect(englishT('vendurepos.receipt_printer.sent_to', { name: 'Front counter' })).toBe('Sent to Front counter.');
   expect(englishT('vendurepos.receipt_printer.failed', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and on this network, then try again, or print with the dialog.");
   expect(englishT('vendurepos.receipt_printer.failed_after_close', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and on this network, then reprint it from Orders.");
+  expect(englishT('vendurepos.receipt_printer.failed_usb', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and plugged in, then try again, or print with the dialog. If that doesn't help, choose the printer again in Settings.");
+  expect(englishT('vendurepos.receipt_printer.failed_after_close_usb', { name: 'Front counter' })).toBe("Can't print on Front counter. Check that it is on and plugged in, then reprint it from Orders.");
 });
 
 it("the till screen's count sentences read their English form by count", () => {
