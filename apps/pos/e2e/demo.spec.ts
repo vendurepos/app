@@ -1488,7 +1488,8 @@ test("the Products panel sorts by its headers, across every page, as v2's produc
   await page.setViewportSize(devices['Desktop Chrome'].viewport);
   await panel.getByTestId('product-table-sort-price').click();
   await expect(rows.first()).toHaveAttribute('data-testid', unsortedFirst ?? '');
-  await expect(panel.locator('[data-testid^="product-table-sort-price-"]')).toHaveCount(0);
+  await expect(panel.getByTestId('product-table-sort-price-asc')).toHaveCount(0);
+  await expect(panel.getByTestId('product-table-sort-price-desc')).toHaveCount(0);
   await panel.getByTestId('product-table-sort-name').click();
   await expect(panel.getByTestId('product-table-sort-name-asc')).toBeVisible();
   // The alphabetically last product is the last unsorted row, beyond the first 25: Name ▼ brings it to the top.
@@ -4346,6 +4347,30 @@ test('Complete sale when paid, turned off in Settings › Printing, keeps the Co
   await takePayment(page);
   await tender.getByTestId('tender-complete').click();
   await expect(page.getByTestId('receipt')).toBeVisible();
+});
+
+test('With Complete sale when paid off, Back on a paid sale completes it once', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender.getByTestId('tender-complete')).toBeEnabled();
+  await expect(page.getByTestId('receipt')).toHaveCount(0);
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt).toBeVisible();
+  await expect(receipt.getByTestId('receipt-total')).toHaveText('€9.52');
+  await expect(page.getByTestId('tender-cancel-view')).toHaveCount(0);
+  await page.getByTestId('new-sale').click();
+  await openRegisterPanel(page);
+  const panel = page.getByTestId('register-panel');
+  await expect(panel.getByTestId('register-panel-session-sales')).toContainText('1 sale');
+  await expect(panel.getByTestId('register-panel-expected')).toContainText('€109.52');
 });
 
 test('Settings › General picks the register this device is at, and the till follows it', async ({ page }) => {
@@ -7420,6 +7445,7 @@ test('a coupon and a fee refuse each other, and shipping goes with a coupon', as
   await sheet.getByRole('button', { name: 'Cancel' }).click();
   await expect(sheet).toHaveCount(0);
 
+  await cart.getByTestId('cart-fee-0').getByTestId('cart-line-total').click();
   await cart.getByRole('button', { name: 'Remove Gift wrap', exact: true }).click();
   await expect(cart.getByTestId('cart-fee-0')).toHaveCount(0);
   await addCoupon(page, 'WELCOME10');
@@ -7559,6 +7585,232 @@ test('a demo cashier who closes the register during a checkout is told to finish
   await expect(tender).toBeVisible();
 });
 
+for (const screen of ['wide', 'phone']) {
+  test(`a demo cashier removes the mug from its Total at ${screen} width`, async ({ page }) => {
+    const phone = screen === 'phone';
+    await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1280, height: 800 });
+    await page.goto('/demo');
+    await page.getByTestId('demo-enter').click();
+    await expectSignedIn(page);
+    if (phone) await page.getByTestId('tab-cart').click();
+    await openRegister(page);
+    if (phone) {
+      await page.getByTestId('tab-products').click();
+      await page.getByRole('searchbox').fill('Apron');
+    }
+    await (await productTile(page, 'Canvas Apron')).click();
+    if (phone) await page.getByRole('searchbox').fill('Mug');
+    await (await productTile(page, 'Tally Fixture Mug')).click();
+    if (phone) await page.getByTestId('tab-cart').click();
+
+    const cart = page.getByTestId('cart').filter({ visible: true });
+    const mug = cart.getByTestId('cart-line-TALLY-MUG');
+    const apron = cart.getByTestId('cart-line-APP-APRON');
+    const mugTotal = mug.getByTestId('cart-line-total');
+    const remove = mug.getByRole('button', { name: 'Remove Tally Fixture Mug', exact: true });
+    await expect(mug).toBeVisible();
+    await expect(apron).toBeVisible();
+    await expect(cart.getByRole('button', { name: /^Remove / })).toHaveCount(0);
+    await mugTotal.click();
+    if (!phone) {
+      await expect(mugTotal).toHaveAttribute('aria-expanded', 'true');
+      const apronTotal = apron.getByTestId('cart-line-total');
+      await apronTotal.click();
+      await expect(mugTotal).toHaveAttribute('aria-expanded', 'false');
+      await expect(apronTotal).toHaveAttribute('aria-expanded', 'true');
+      await page.keyboard.press('Escape');
+      await expect(mugTotal).toHaveAttribute('aria-expanded', 'false');
+      await expect(apronTotal).toHaveAttribute('aria-expanded', 'false');
+      await mugTotal.focus();
+      await page.keyboard.press('Enter');
+      await expect(mugTotal).toHaveAttribute('aria-expanded', 'true');
+      await apronTotal.focus();
+      await page.keyboard.press('Enter');
+      await expect(mugTotal).toHaveAttribute('aria-expanded', 'false');
+      await expect(apronTotal).toHaveAttribute('aria-expanded', 'true');
+      await mugTotal.click();
+    }
+    await expect(remove).toBeVisible();
+    await expect(remove).toBeInViewport();
+    await remove.click();
+    await expect(mug).toHaveCount(0);
+    await expect(apron).toBeVisible();
+    await expect(cart.getByTestId('cart-total')).toHaveText('€41.64');
+
+    if (!phone) {
+      await checkout(page);
+      await expect(page.getByTestId('tender-pane')).toBeVisible();
+      await expect(apron).toBeVisible();
+      await expect(cart.getByTestId('cart-line-total')).toHaveCount(0);
+      await expect(cart.getByTestId('cart-line-strip')).toHaveCount(0);
+    }
+  });
+}
+
+test('a mug added while its removed line slides away is a new line', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Canvas Apron')).click();
+  const mugTile = await productTile(page, 'Tally Fixture Mug');
+  await mugTile.click();
+  await mugTile.click();
+
+  const cart = page.getByTestId('cart').filter({ visible: true });
+  const mug = cart.getByTestId('cart-line-TALLY-MUG');
+  const mugTotal = mug.getByTestId('cart-line-total');
+  const remove = mug.getByTestId('cart-line-remove');
+  const quantity = mug.getByTestId('quantity-popover-trigger');
+  await expect(quantity).toHaveText('2');
+  await expect(cart.getByTestId('cart-total')).toHaveText('€60.68');
+  await mugTotal.click();
+  await expect(remove).toBeInViewport();
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('[data-testid="cart-line-TALLY-MUG"] [data-testid="cart-line-remove"]')!.click();
+    document.querySelector<HTMLElement>('[data-testid="product-tile-Tally Fixture Mug"]')!.click();
+  });
+  await expect(mug).toHaveCount(1);
+  await expect(quantity).toHaveText('1');
+  await expect(mugTotal).toHaveAttribute('aria-expanded', 'false');
+  await expect(cart.getByTestId('cart-total')).toHaveText('€51.16');
+  await page.waitForTimeout(600);
+  await expect(mug).toHaveCount(1);
+  await expect(quantity).toHaveText('1');
+  await expect(cart.getByTestId('cart-total')).toHaveText('€51.16');
+});
+
+for (const screen of ['wide', 'phone']) {
+  test(`Checkout pressed while a removed line slides away charges without it at ${screen} width`, async ({ page }) => {
+    const phone = screen === 'phone';
+    await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1280, height: 800 });
+    await page.goto('/demo');
+    await page.getByTestId('demo-enter').click();
+    await expectSignedIn(page);
+    if (phone) await page.getByTestId('tab-cart').click();
+    await openRegister(page);
+    if (phone) {
+      await page.getByTestId('tab-products').click();
+      await page.getByRole('searchbox').fill('Apron');
+    }
+    await (await productTile(page, 'Canvas Apron')).click();
+    if (phone) await page.getByRole('searchbox').fill('Mug');
+    await (await productTile(page, 'Tally Fixture Mug')).click();
+    if (phone) await page.getByTestId('tab-cart').click();
+
+    const cart = page.getByTestId('cart').filter({ visible: true });
+    const mug = cart.getByTestId('cart-line-TALLY-MUG');
+    await expect(cart.getByTestId('cart-total')).toHaveText('€51.16');
+    await mug.getByTestId('cart-line-total').click();
+    await expect(mug.getByTestId('cart-line-remove')).toBeInViewport();
+    await page.evaluate(() => {
+      const cart = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="cart"]')).find(el => el.checkVisibility())!;
+      cart.querySelector<HTMLElement>('[data-testid="cart-line-TALLY-MUG"] [data-testid="cart-line-remove"]')!.click();
+      cart.querySelector<HTMLElement>('[data-testid="checkout"]')!.click();
+    });
+    const tender = page.getByTestId('tender-pane');
+    await expect(tender).toBeVisible();
+    await expectBalanceAsEntry(page, '€41.64');
+    await tender.getByTestId('tender-method-cash').click();
+    await takePayment(page);
+    await tender.getByTestId('tender-complete').click();
+    const receipt = page.getByTestId('receipt');
+    await expect(receipt.getByText('1 × Canvas Apron', { exact: true })).toBeVisible();
+    await expect(receipt).not.toContainText('Tally Fixture Mug');
+    await expect(receipt.getByTestId('receipt-total')).toHaveText('€41.64');
+  });
+}
+
+test('Checkout pressed right after a fee is removed charges without the fee', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Canvas Apron')).click();
+  const cart = page.getByTestId('cart').filter({ visible: true });
+  const form = cart.getByRole('group', { name: 'Add charge' });
+  await cart.getByTestId('add-charge').click();
+  await form.getByRole('button', { name: 'Fee', exact: true }).click();
+  await form.getByLabel(CHARGE_NAME_LABEL.Fee, { exact: true }).fill('Bag');
+  await form.getByLabel('Amount', { exact: true }).fill('5.00');
+  await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
+  const fee = cart.getByTestId('cart-fee-0');
+  await expect(fee.getByTestId('cart-fee-0-amount')).toHaveText('€5.00');
+  await fee.getByTestId('cart-line-total').click();
+  await expect(fee.getByTestId('cart-line-remove')).toBeInViewport();
+  await page.evaluate(() => {
+    const cart = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="cart"]')).find(el => el.checkVisibility())!;
+    cart.querySelector<HTMLElement>('[data-testid="cart-fee-0"] [data-testid="cart-line-remove"]')!.click();
+    cart.querySelector<HTMLElement>('[data-testid="checkout"]')!.click();
+  });
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender).toBeVisible();
+  await expectBalanceAsEntry(page, '€41.64');
+  await tender.getByTestId('tender-method-cash').click();
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt.getByText('1 × Canvas Apron', { exact: true })).toBeVisible();
+  await expect(receipt).not.toContainText('Bag');
+  await expect(receipt.getByTestId('receipt-total')).toHaveText('€41.64');
+});
+
+test('a Split refused while another line slides away keeps its message', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  const apronTile = await productTile(page, 'Canvas Apron');
+  await apronTile.click();
+  const mugTile = await productTile(page, 'Tally Fixture Mug');
+  await mugTile.click();
+  await mugTile.click();
+  await openSettings(page, 'general');
+  await page.getByTestId('cart-column-quantity-split').click();
+  await expect(page.getByTestId('cart-column-quantity-split')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('settings-back').click();
+
+  const cart = page.getByTestId('cart').filter({ visible: true });
+  const mug = cart.getByTestId('cart-line-TALLY-MUG');
+  const apron = cart.getByTestId('cart-line-APP-APRON');
+  const apronTotal = apron.getByTestId('cart-line-total');
+  const remove = apron.getByTestId('cart-line-remove');
+  await lineAction(page, 'TALLY-MUG', 'discount');
+  const group = cart.getByRole('group', { name: 'Discount on Tally Fixture Mug' });
+  await group.getByRole('button', { name: 'Amount' }).click();
+  await group.getByLabel('Discount value').fill('1');
+  await group.getByRole('button', { name: 'Apply' }).click();
+  await expect(group).toHaveCount(0);
+
+  const message = cart.getByRole('alert').and(cart.getByText('Remove the line’s fixed discount before splitting it', { exact: true }));
+  await mug.getByTestId('cart-line-split').click();
+  await expect(message).toBeVisible();
+  await expect(mug).toHaveCount(1);
+  await apronTotal.click();
+  await remove.click();
+  await expect(apron).toHaveCount(0);
+  await expect(message).toHaveCount(0);
+
+  // The second slide starts with the same refusal already showing.
+  for (let i = 0; i < 2; i++) {
+    await apronTile.click();
+    await apronTotal.click();
+    await expect(remove).toBeInViewport();
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>('[data-testid="cart-line-APP-APRON"] [data-testid="cart-line-remove"]')!.click();
+      document.querySelector<HTMLElement>('[data-testid="cart-line-TALLY-MUG"] [data-testid="cart-line-split"]')!.click();
+    });
+    await expect(apron).toHaveCount(0);
+    await page.waitForTimeout(600);
+    await expect(message).toBeVisible();
+  }
+  await expect(mug).toHaveCount(1);
+  await expect(mug.getByTestId('quantity-popover-trigger')).toHaveText('2');
+});
+
 test('a demo cashier adds a fee, removes one and sells with a Reduced-class fee', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
@@ -7573,8 +7825,10 @@ test('a demo cashier adds a fee, removes one and sells with a Reduced-class fee'
   await form.getByLabel('Amount', { exact: true }).fill('0.10');
   await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
   await expect(cart.getByTestId('cart-fee-0')).toContainText('Bag');
+  await cart.getByTestId('cart-fee-0').getByTestId('cart-line-total').click();
   await cart.getByRole('button', { name: 'Remove Bag', exact: true }).click();
   await expect(cart.getByTestId('cart-fee-0')).toHaveCount(0);
+  await expect(cart.getByTestId('cart-total')).toHaveText('€9.52');
   await cart.getByTestId('add-charge').click();
   await form.getByRole('button', { name: 'Fee', exact: true }).click();
   await form.getByLabel(CHARGE_NAME_LABEL.Fee, { exact: true }).fill('Gift wrap');

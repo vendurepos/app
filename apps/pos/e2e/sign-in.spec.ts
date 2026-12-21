@@ -805,11 +805,12 @@ test('a register day: open with a float, sell, move cash, count and close; the Z
     await sheet.getByTestId('movement-confirm').click();
     await expect(sheet).toHaveCount(0);
   }
-  await panel.getByTestId('register-panel-movements').click();
-  const paidIn = panel.getByTestId(/^movement-row-/).filter({ hasText: 'Paid in' });
+  await panel.getByTestId('register-panel-expected').click();
+  const paidIn = panel.getByTestId(/^movement-row-/).filter({ hasText: 'Change from the bank' });
   const paidInId = (await paidIn.getAttribute('data-testid'))!.replace('movement-row-', '');
   await panel.getByTestId(`movement-void-${paidInId}`).click();
   await expect(paidIn).toHaveCount(0);
+  await expect(panel.getByTestId(/^movement-row-/).filter({ hasText: 'Milk' })).toBeVisible();
   await expect(panel.getByTestId('register-panel-session-sales')).toContainText('2 sales');
   // €100.00 + €9.52 − €5.00.
   await expect(panel.getByTestId('register-panel-expected')).toContainText('€104.52');

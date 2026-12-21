@@ -261,7 +261,6 @@ it('each product-edit refusal and stock status reads its English', () => {
 
 it("the cart's placeholder strings read their English", () => {
   expect(englishT('vendurepos.cart.checkout', { amount: '$12.50' })).toBe('Checkout $12.50');
-  expect(englishT('vendurepos.cart.remove_charge', { name: 'Courier' })).toBe('Remove Courier');
   expect(englishT('vendurepos.cart.line_discount', { name: 'Blue mug' })).toBe('Discount on Blue mug');
   expect(englishT('vendurepos.cart.tax_incl', { name: 'Standard VAT' })).toBe('incl. Standard VAT');
 });

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import {
-  Button, CartColumnHeads, CartLine, CartPanel, ChargeForm, DiscountChips, DiscountForm, HStack, LinePopover, PickStepper, PriceForm, Text, VStack,
+  Button, CartColumnHeads, CartLine, type CartLineProps, CartLineStrip, CartLineStripGroup, CartPanel, ChargeForm,
+  DiscountChips, DiscountForm, HStack, LinePopover, PickStepper, PriceForm, Text, VStack,
   saleErrorText, useShortcut, useT, type TenderPicker,
 } from '@tallyui/components';
 import { capturedMinor, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, TAX_EXEMPT_REASON_NOT_EXEMPT,
@@ -9,6 +10,7 @@ import { capturedMinor, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, 
 import { AddDiscountSheet } from './add-discount-sheet';
 import { lineActionIds } from './cart-line-actions';
 import { cartShowsPrice } from './cart-price-column';
+import { removeFromStrip, type StripKind } from './cart-strip-remove';
 import { cartTotals, discountRows } from './cart-totals';
 import { applyToBoundSale, chargeFormOnSaleChange, type BoundSale } from './charge-form-binding';
 import { feeRefusedByCoupon } from './coupon-fee';
@@ -103,6 +105,15 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const couponsOffered = sale.capabilities?.coupons === true && (sale.capabilities.orderCreate ?? 0) >= MIN_ORDER_CREATE_COUPONS;
   const noteOffered = (sale.capabilities?.orderCreate ?? 0) >= MIN_ORDER_CREATE_NOTE;
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const stripRemove = (kind: StripKind, id: string) => {
+    const refusal = removeFromStrip(sale, kind, id);
+    setRemoveError(kind === 'line' ? null : refusal);
+    return refusal;
+  };
+  const removeLine = (id: string) => {
+    setRemoveError(null);
+    sale.remove(id);
+  };
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [taxExemptRefused, setTaxExemptRefused] = useState(false);
   const [reasonDraft, setReasonDraft] = useState({ text: '', certificateId: '' });
@@ -153,26 +164,31 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   return (
     <View className="flex-1 min-h-0" onLayout={(event) => setCartWidth(event.nativeEvent.layout.width)}>
     <CartColumnHeads showPrice={showPrice} columns={columns} picking={picker !== undefined} />
-    <CartPanel testID="cart" items={sortCartLines(order.lineItems, sort)}
+    <CartLineStripGroup>{(closeOpen) =>
+    <CartPanel testID="cart" items={sortCartLines(order.lineItems, sort)} onLinesScroll={closeOpen}
       emptyState={<Text className="p-3 text-sm text-muted-foreground">{t('vendurepos.cart.empty')}</Text>}
       afterItems={empty && !chargesOffered ? undefined : (
         <VStack space="none" className="gap-2 py-2">
-          {(['fees', 'shipping'] as const).map((kind) => order[kind]?.map((charge, index) => (
-            <HStack key={charge.id} testID={`cart-${kind === 'fees' ? 'fee' : 'shipping'}-${index}`} space="sm" className="items-center px-3 py-2">
+          {(['fees', 'shipping'] as const).map((kind) => order[kind]?.map((charge, index) => {
+            const stripKind = kind === 'fees' ? 'fee' : 'shipping';
+            const testID = `cart-${stripKind}-${index}`;
+            const chargeAmount = <Text testID={`${testID}-amount`} className="text-sm">
+              {money(order.display[kind]!.find((row) => row.id === charge.id)!.amountMinor)}
+            </Text>;
+            const renderCharge = (wrapTotal?: CartLineProps['wrapTotal']) => <HStack space="sm" className="items-center px-3 py-2">
               {kind === 'shipping' && shippingLabels?.[index] && shippingLabels[index] !== charge.name ? (
                 <View className="flex-1"><Text className="text-sm">{charge.name}</Text>
                   <Text testID={`cart-shipping-${index}-method`} className="text-xs text-muted-foreground">{shippingLabels[index]}</Text>
                 </View>
               ) : <Text className="flex-1 text-sm">{charge.name}</Text>}
-              <Text testID={`cart-${kind === 'fees' ? 'fee' : 'shipping'}-${index}-amount`} className="text-sm">
-                {money(order.display[kind]!.find((row) => row.id === charge.id)!.amountMinor)}
-              </Text>
-              {!locked && <Button variant="outline" size="sm" accessibilityLabel={t('vendurepos.cart.remove_charge', { name: charge.name })} onPress={() => {
-                const refusal = kind === 'fees' ? sale.removeFee(charge.id) : sale.removeShipping(charge.id);
-                setRemoveError(typeof refusal === 'string' ? refusal : null);
-              }}><Text>{t('vendurepos.cart.remove')}</Text></Button>}
-            </HStack>
-          )))}
+              {wrapTotal ? wrapTotal(chargeAmount) : chargeAmount}
+            </HStack>;
+            return <View key={charge.id} testID={testID}>
+              {locked ? renderCharge() : <CartLineStrip name={charge.name} onRemove={() => stripRemove(stripKind, charge.id)}>
+                {renderCharge}
+              </CartLineStrip>}
+            </View>;
+          }))}
           {!empty && <>
             {order.discounts.length ? (
               <View testID="order-discounts" pointerEvents={locked ? 'none' : undefined}>
@@ -212,33 +228,38 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
           ))}
         </VStack>
       )}
-      renderItem={(line) => (
-        <VStack testID={`cart-line-${line.sku || line.id}`} space="none" className="border-b border-border">
-          {highlightSku && line.sku && line.sku === highlightSku ? (
-            <View testID={`cart-line-highlight-${line.sku || line.id}`} pointerEvents="none" className="absolute inset-0 border border-primary bg-primary/10" />
-          ) : null}
-          {/* The quantity keypad carries the line's Discount and Remove, because the keypad writes nothing for 0.
+      renderItem={(line) => {
+        const renderLine = (wrapTotal?: CartLineProps['wrapTotal']) => (
+          /* The quantity keypad carries the line's Discount and Remove, because the keypad writes nothing for 0.
               The total is before any discount: the line's own discounts are its chips, as TallyUI ADR-063 shows them.
-              It is v2's grow keypad, so its steppers write at once, any close writes and Escape discards. */}
-          <CartLine name={line.name} attributes={line.attributes} quantity={line.quantity} unitPrice={amount(line.unitPriceMinor)}
+              It is v2's grow keypad, so its steppers write at once, any close writes and Escape discards. */
+          <CartLine wrapTotal={wrapTotal} name={line.name} attributes={line.attributes} quantity={line.quantity} unitPrice={amount(line.unitPriceMinor)}
             regularUnitPrice={line.regularUnitPriceMinor === undefined ? undefined : amount(line.regularUnitPriceMinor)}
             lineTotal={amount(display(line.id).amountMinor)} showPrice={showPrice}
             columns={columns} sku={line.sku || undefined} imageUrl={line.imageUrl}
             onSplit={locked ? undefined : () => setRemoveError(sale.splitLine(line.id))} picking={picker !== undefined}
             quantitySlot={picker ? (pickable(line) ? <PickStepper picker={picker} id={line.id} name={line.name} unpaid={unpaid(line)}
               currency={order.currency} /> : undefined) : locked ? undefined : <LinePopover kind="quantity" lineName={line.name} currency={order.currency} value={line.quantity}
-              commit="close" onRemove={() => sale.remove(line.id)}
+              commit="close" onRemove={() => removeLine(line.id)}
               onApply={(quantity) => { sale.setQuantity(line.id, quantity); return null; }}
               actions={lineActionIds({ canEditPrice, priceShown: showPrice }).map((id) => {
                 switch (id) {
                   case 'discount': return { id, label: t('vendurepos.cart.discount'), onPress: () => setForm({ lineId: line.id }) };
                   case 'price': return { id, label: t('vendurepos.cart.price'), onPress: () => setForm({ lineId: line.id, kind: 'price' }) };
-                  case 'remove': return { id, label: t('vendurepos.cart.remove'), destructive: true, onPress: () => sale.remove(line.id) };
+                  case 'remove': return { id, label: t('vendurepos.cart.remove'), destructive: true, onPress: () => removeLine(line.id) };
                 }
               })} />}
             priceSlot={!locked && canEditPrice ? <LinePopover kind="price" lineName={line.name} currency={order.currency} value={line.unitPriceMinor}
               regularValue={line.regularUnitPriceMinor} quickDiscounts={quickDiscounts} textClassName="text-right text-muted-foreground"
               onApply={(minor) => sale.setUnitPrice(line.id, minor)} /> : undefined} />
+        );
+        return <VStack testID={`cart-line-${line.sku || line.id}`} space="none" className="border-b border-border">
+          {locked ? renderLine() : <CartLineStrip name={line.name} onRemove={() => stripRemove('line', line.id)}>
+            {renderLine}
+          </CartLineStrip>}
+          {highlightSku && line.sku && line.sku === highlightSku ? (
+            <View testID={`cart-line-highlight-${line.sku || line.id}`} pointerEvents="none" className="absolute inset-0 border border-primary bg-primary/10" />
+          ) : null}
           {line.unavailable ? (
             <Text testID={`cart-line-${line.id}-unavailable`} className="px-3 pb-2 text-sm text-destructive">{saleErrorText(tc, goneLineText(order))}</Text>
           ) : null}
@@ -254,8 +275,8 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
               onApply={(minor) => { const refusal = sale.setUnitPrice(line.id, minor); if (!refusal) setForm(null); return refusal; }}
               onClose={() => setForm(null)} />
           )}
-        </VStack>
-      )}
+        </VStack>;
+      }}
       footer={
         <VStack space="none" className="gap-1.5 py-1">
           <SaleRestoreNotices sale={sale} onOpenParked={onOpenParked} />
@@ -301,7 +322,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
           )}
         </VStack>
       }
-    />
+    />}</CartLineStripGroup>
     {couponsOffered && (
       <AddDiscountSheet open={!locked && !empty && form?.lineId === null && form.kind === undefined}
         autoFocus={form?.autoFocus === true} currency={order.currency} onClose={() => setForm(null)}
