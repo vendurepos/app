@@ -96,7 +96,10 @@ it.each(matrix)('$granularity/$mode/$cell prices the same lines the till sends',
   expect(payload.totalMinor).toBe(payload.payments.reduce((sum, payment) => sum + payment.amountMinor, 0));
   expect(payload.totalMinor).toBe(totalMinor);
   expect(payload.totalMinor).toBeLessThan(order.totalMinor);
-  expect(fiscalFiguresErrors(payload)).toEqual([]);
+  // The plugin takes display.coupons off before its fiscal check (withoutCoupons, coupon-order.ts).
+  const { coupons: displayCoupons, ...display } = payload.display!;
+  expect(fiscalFiguresErrors({ ...payload, display })).toEqual([]);
+  expect(displayCoupons).toEqual([{ code, amountMinor: expect.any(Number) }]);
 
   expect(request.codes).toEqual([code]);
   expect(request.lines.map(line => line.clientLineId)).toEqual(order.lineItems.map(line => line.id));
