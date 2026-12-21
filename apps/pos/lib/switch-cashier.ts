@@ -29,7 +29,7 @@ export function parkedByAnother(parked: readonly Pick<ParkedOrderSummary, 'id'>[
   return parked.some(d => d.id === draftId) && !mine.some(d => d.id === draftId);
 }
 
-export interface SwitchSale { park(): Promise<string | null>; order: Pick<Order, 'lineItems' | 'fees' | 'shipping'> }
+export interface SwitchSale { park(): Promise<string | null>; order: Pick<Order, 'lineItems' | 'fees' | 'shipping'>; switching?: boolean }
 export function saleToPark(sale: SwitchSale | null): boolean {
   return !!sale && !!(sale.order.lineItems.length || sale.order.fees?.length || sale.order.shipping?.length);
 }
@@ -37,6 +37,8 @@ export function saleToPark(sale: SwitchSale | null): boolean {
 export async function parkForSwitch(sale: SwitchSale | null | undefined): Promise<string | null> {
   if (!sale) return null;
   // A scan may have filled the live sale since this render, and an empty cart never blocks the cashier.
+  // Parking an empty cart while a sale is resuming would show a saving error.
+  if (sale.switching && !saleToPark(sale)) return null;
   let refusal: string | null;
   try {
     refusal = await sale.park();

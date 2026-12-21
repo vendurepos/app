@@ -71,6 +71,14 @@ it('calls park once for an empty sale and ignores a refusal or error', async () 
   expect(throwingPark).toHaveBeenCalledTimes(1);
 });
 
+it('skips only an empty sale while switching', async () => {
+  const park = vi.fn(async () => 'Payment pending');
+  expect(await parkForSwitch({ order: { lineItems: [] }, switching: true, park })).toBeNull();
+  expect(park).not.toHaveBeenCalled();
+  expect(await parkForSwitch({ order: { lineItems: [{} as never] }, switching: true, park })).toBe('Payment pending');
+  expect(park).toHaveBeenCalledTimes(1);
+});
+
 it.each([null, 'Payment pending'])('parks a sale with a line once and returns the result (%s)', async result => {
   const park = vi.fn(async () => result);
   expect(await parkForSwitch({ order: { lineItems: [{} as never] }, park })).toBe(result);
