@@ -1,11 +1,37 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 (2026-12-21)
 
-- `order.create` now records coupon promotions from version 6 and counts sales against Vendure's usage limits. `/tally/v1/info` advertises `coupons: true`.
-- Coupon pricing now returns 503 instead of 500 when a custom item needs the missing “POS no tax” category.
-- The server logs only the first three characters of a code that no enabled promotion of the channel has. It counts attempts per till session and logs a warning from the second attempt on.
-- `GET /tally/v1/info` adds `shippingMethods` for the till's channel. Tills that ignore the new field are unaffected. No migration is needed.
+**Coupon codes on till sales, the channel's shipping methods for the till, and larger dropped till updates.**
+- No migration and no new option.
+- New in `/tally/v1/info`: `coupons: true`, `shippingMethods` and `droppedCommands.maxRowBytes`.
+- **Changed behaviour:** `order.create` accepts coupon codes from version 6. Until now every sale with a code was refused.
+
+### Upgrading
+
+1. **Release the plugin before the app.** Update the plugin first, then the tills. A till that does not know the new `/info` fields works as before.
+2. **Check your coupon promotions.** Once the plugin and the till are both updated, cashiers can use any enabled coupon code of the till's channel, and till sales count towards its usage limits.
+   - **A per-customer limit does not bind walk-in sales.** A sale without a customer counts towards the promotion's total limit only, because Vendure does not count all walk-ins as one customer. Set a total limit on a code that must not be used freely.
+   - A refund does not give a use back.
+3. **Rolling back to 0.14.0.** There is nothing to undo in the database, and orders already recorded keep their codes. Let every till send its waiting sales first: 0.14.0 refuses a sale that carries a coupon code.
+
+### Added
+
+- **Till sales can carry coupon codes (#1199, #1200).** `order.create` versions 6 to 15 record up to 10 codes as Vendure promotions on the order, and the sale counts towards their usage limits. Only the promotions of the codes sent are applied; automatic promotions stay off till orders. `/tally/v1/info` advertises `coupons: true`.
+  - A code that is invalid or no longer applies is refused as `coupon_invalid`. A discount that differs from the server's by more than the rounding allowance is refused as `total_mismatch`. Nothing is stored in either case, and the till can send the sale again with the amount as its own discount.
+  - The promotions are locked before the usage check, so two tills cannot both take the last use.
+  - Tax-exempt sales with codes are still refused. So is any code that discounts shipping, mixes item and order discounts, or adds items to the order.
+  - A sale with a code and a fee can be refused, because Vendure may count the fee in an order-percentage discount.
+- **The channel's shipping methods (#1207).** `/tally/v1/info` adds `shippingMethods`, a list of `{ id, name }`, so a cashier can choose a method when adding a shipping charge. The order records the chosen method. The cashier's typed amount is the price; the method's calculator and checker do not run. Any session that can read `/info` sees these codes and names.
+- **One large dropped till update (#1174, #1181).** A manager can now drop a single till update of up to 1 MiB, such as the closure of a very long register session. A list of two or more keeps the 64 KiB limit. `droppedCommands` adds `maxRowBytes: 1048576`. A body over the route's limit answers 413 `drop_too_large` and records no attempt.
+
+### Changed
+
+- **Unknown coupon codes are counted (#1199).** The server counts codes that no enabled promotion of the channel has, per till session, and logs a warning from the second attempt on. It logs only the first three characters of such a code. The count refuses nothing, is kept in memory for up to 1,000 sessions, and starts again when the server restarts.
+
+### Fixed
+
+- **A missing “POS no tax” category (#1199).** Coupon pricing now answers 503 `store_setup` instead of 500 when a custom item needs that category and the store does not have it.
 
 ## 0.14.0 (2026-12-18)
 
