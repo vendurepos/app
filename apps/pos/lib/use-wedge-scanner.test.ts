@@ -494,19 +494,19 @@ it('a scanner made active again scans', () => {
   expect(enters).toHaveBeenCalledTimes(1);
 });
 
-function keypad(testId = 'tender-pane') {
+function keypad(testId = 'tender-pane', honourDefaultPrevented = true) {
   const panel = document.body.appendChild(document.createElement('div'));
   panel.setAttribute('data-testid', testId);
   const button = panel.appendChild(document.createElement('button'));
   let digits = '';
   function onKeyDown(event: KeyboardEvent) {
-    if (event.defaultPrevented) return;
+    if (honourDefaultPrevented && event.defaultPrevented) return;
     if (/^[0-9]$/.test(event.key)) digits += event.key;
     else if (event.key === 'Backspace') digits = digits.slice(0, -1);
   }
   document.addEventListener('keydown', onKeyDown);
   cleanups.push(() => document.removeEventListener('keydown', onKeyDown));
-  return { button, value: () => digits };
+  return { panel, button, value: () => digits };
 }
 
 it('a scan into the payment keypad types nothing into it', () => {
@@ -557,7 +557,7 @@ it('a scan the release timer cut in two still ends as a scan, and its Enter goes
 });
 
 it('a scan with a quantity popover open types nothing into it, wherever the focus is', () => {
-  const { value } = keypad('quantity-popover-panel');
+  const { value } = keypad('quantity-popover-panel', false);
   type(CODE, WEDGE_GAP_MS, document.body);
   expect(value()).toBe('');
   expect(onScan.mock.calls).toEqual([[CODE]]);
@@ -569,4 +569,37 @@ it('a scan that starts with a letter is a scan in the payment keypad', () => {
   type('ABC12345', WEDGE_GAP_MS, button);
   expect(onScan.mock.calls).toEqual([['ABC12345']]);
   expect(value()).toBe('');
+});
+
+it('a press right after a digit puts the digit in the keypad first', () => {
+  const { button, value } = keypad();
+  type('1', WEDGE_GAP_MS, button, false);
+  vi.advanceTimersByTime(5);
+  button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(value()).toBe('1');
+});
+
+it('a scan whose focus moves into the payment keypad halfway is still a scan, and its Enter goes no further', () => {
+  const { button, value } = keypad();
+  type(CODE.slice(0, 6), WEDGE_GAP_MS, document.body, false);
+  type(CODE.slice(6), WEDGE_GAP_MS, button);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(value()).toBe('');
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it('held digits whose keypad is gone are dropped', () => {
+  const { panel, button, value } = keypad();
+  type('1', WEDGE_GAP_MS, button, false);
+  panel.remove();
+  vi.advanceTimersByTime(100);
+  expect(value()).toBe('');
+});
+
+it('a scan with a price popover open types nothing into it', () => {
+  const { value } = keypad('price-popover-panel', false);
+  type(CODE, WEDGE_GAP_MS, document.body);
+  expect(value()).toBe('');
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).not.toHaveBeenCalled();
 });

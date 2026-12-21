@@ -20,7 +20,7 @@ function moneyField(target: HTMLElement | null) {
   return target instanceof HTMLInputElement && target.getAttribute('inputmode') === 'decimal' ? target : null;
 }
 
-/** The open quantity or price keypad takes keys wherever the focus is; the payment keypad takes them inside its pane. */
+/** The mounted quantity or price keypad takes keys wherever the focus is; the payment keypad takes them inside its pane. */
 function keypad(target: HTMLElement | null): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-testid="quantity-popover-panel"], [data-testid="price-popover-panel"]')
     ?? (target instanceof HTMLElement ? target.closest<HTMLElement>('[data-testid="tender-pane"]') : null);
@@ -60,7 +60,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
     let gapMs = WEDGE_KEY_GAP_MS;
     // The money field or keypad, and the keys kept out of it until the run proves not to be a scan.
     let field: HTMLElement | null = null;
-    let replayTarget: EventTarget | null = null;
+    let replayTarget: HTMLElement | null = null;
     let replaying = false;
     let held = '';
     let release: ReturnType<typeof setTimeout> | undefined;
@@ -75,9 +75,11 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         const keys = held;
         held = '';
         flushed = true;
+        const target = replayTarget?.isConnected ? replayTarget : field;
+        if (!field.isConnected || keypad(target) !== field) return;
         replaying = true;
         for (const key of keys) {
-          replayTarget?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+          target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
         }
         replaying = false;
         return;
@@ -110,12 +112,12 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       }
       const into = money ?? keypad(target);
       if (!burst) gapMs = loadScannerKeyGapMs();
-      const fast = event.timeStamp - lastKeyAt < gapMs && into === field;
+      const fast = event.timeStamp - lastKeyAt < gapMs && money === (field instanceof HTMLInputElement ? field : null);
       if (event.key === 'Enter') {
         const code = stripScanAffixes(burst, loadScannerAffixes());
         burst = '';
-        // A flush into a money input makes the burst typing: no restore undoes its onChangeText. A scan into a keypad
-        // stays a scan after a flush, so its Enter never presses Take payment with a changed amount.
+        // A flush into a money input makes the burst typing: no restore undoes its onChangeText. A stall can put part
+        // of a scan into a keypad, but we still stop Enter if the burst qualifies as a scan.
         if (!fast || code.length < loadScannerMinLength() || (flushed && field instanceof HTMLInputElement)) {
           flush();
           return;
@@ -145,12 +147,13 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           clearTimeout(release);
           release = setTimeout(settleRun, gapMs);
         }
-        if (field && (money || (/^[0-9.,]$/.test(event.key) && !event.altKey))) {
+        if (field && (money || (/^[0-9.,]$/.test(event.key) && !event.altKey && !event.isComposing))) {
           event.preventDefault();
           held += event.key;
           if (!money) {
             event.stopPropagation();
-            replayTarget = event.target;
+            replayTarget = target;
+            if (fast && !event.repeat) stopped.add(event.key);
           }
         } else if (fast && !event.repeat) {
           // A held key's auto-repeat is not a scan key: stopping it would swallow the keyup that ends its press.
@@ -177,11 +180,13 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
     // Capture, so keys can be stopped before a focused control or a keypad's document listener sees them.
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('keyup', onKeyUp, true);
+    document.addEventListener('pointerdown', flush, true);
     return () => {
       clearTimeout(release);
       clearTimeout(settle);
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('keyup', onKeyUp, true);
+      document.removeEventListener('pointerdown', flush, true);
     };
   }, []);
 }
