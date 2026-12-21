@@ -1,6 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import { checkout, takePayment } from './checkout';
+import { checkout, takePayment, twoStepCheckout } from './checkout';
 import { openRegister } from './register';
+
+test.beforeEach(async ({ context }, testInfo) => {
+  if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
+});
 
 // scripts/e2e.sh provides E2E_STORE_URL (the e2e store on :3100).
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';

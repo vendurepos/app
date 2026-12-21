@@ -1,7 +1,7 @@
 import { devices, expect, test, type Page, type Response, type Route } from '@playwright/test';
 import { APP_EN } from '../lib/app-strings';
 import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
-import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
+import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
 import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openRegisterPanel, waitForBoxSettled } from './register';
@@ -18,7 +18,8 @@ let cspConsole: string[] = [];
 // TallyUI #315's one-connector-two-databases warning is dev-only and this is a production build, so the per-session guard is the unit test in lib/catalogue.test.ts.
 
 // public/index.html's CSP meta must hold for the whole flow. A reload starts a new array, so read it before each one.
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ context, page }, testInfo) => {
+  if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
   // An invalid CSP source is a build mistake and a refusal is a violation, so either console message fails the smoke.
   const messages: string[] = [];
   cspConsole = messages;
@@ -850,6 +851,7 @@ test('a register day: open with a float, sell, move cash, count and close; the Z
   expect(cspConsole).toEqual([]);
 
   const context = await browser.newContext();
+  await twoStepCheckout(context);
   try {
     const other = await context.newPage();
     await signIn(other);
@@ -1212,6 +1214,7 @@ test("a customer display pairs on a second page, shows the till's cart, and a fo
   // Its own context, so its own storage: the display has no session and never sees the till's. The rewrite below serves
   // the page from Playwright, not from the loopback server, so Chrome's Local Network Access needs the grant to reach the store.
   const displayContext = await browser.newContext({ permissions: ['local-network-access'] });
+  await twoStepCheckout(displayContext);
   try {
     // CI's `expo serve` 404s deep links into this single-output export, so the test does the host's rewrite for /display.
     await displayContext.route((url) => url.pathname === '/display', async (route) => {
@@ -3737,6 +3740,7 @@ for (const rewriteInfo of [false, true]) { test(rewriteInfo
   try {
     await admin(UPDATE_CHANNEL, { input: { id: channel.id, pricesIncludeTax: true } });
     const context = await browser.newContext();
+    await twoStepCheckout(context);
     try {
       const till = await context.newPage();
       const advertised: unknown[] = [];
@@ -3881,6 +3885,7 @@ for (const withCapability of [false, true]) { test(withCapability
     await admin(UPDATE_CHANNEL, { input: { id: channel.id, pricesIncludeTax: true } });
     // A new context is a new till: it signs in and reads the channel's tax mode afresh.
     const context = await browser.newContext();
+    await twoStepCheckout(context);
     try {
       const till = await context.newPage();
       const sent: SentOrder[] = [];
@@ -4021,6 +4026,7 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
   test('a till that lost its local state resumes its own open session', async ({ browser, page: a }) => {
     test.setTimeout(180_000);
     const contextC = await browser.newContext();
+    await twoStepCheckout(contextC);
     try {
       const aCapture = captureCommands(a);
       await signIn(a);
@@ -4071,6 +4077,7 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
   test('another till takes the register over; the first till is told; a third chooses another register', async ({ browser, page: a }) => {
     test.setTimeout(180_000);
     const contextB = await browser.newContext();
+    await twoStepCheckout(contextB);
     try {
       const aCapture = captureCommands(a);
       await signIn(a);
@@ -4119,6 +4126,7 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
       await expect(a.getByTestId('open-register-card')).toBeVisible();
       await expect(a.getByTestId('register-open-panel')).toHaveCount(0);
       const contextD = await browser.newContext();
+      await twoStepCheckout(contextD);
       try {
         await contextD.addInitScript(({ key, value }) => {
           if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
@@ -4154,6 +4162,7 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
   test('a till that picks a register open on another till in Settings gets the conflict card, never a second drawer', async ({ browser, page: a }) => {
     test.setTimeout(180_000);
     const contextB = await browser.newContext();
+    await twoStepCheckout(contextB);
     try {
       const aCapture = captureCommands(a);
       await signIn(a);
@@ -5084,6 +5093,7 @@ test('the Products panel writes a one-cent price edit as the price the merchant 
       expect(updateChannel).toEqual({ __typename: 'Channel', pricesIncludeTax: mode });
       // A new context is a new till: it signs in and reads the channel's tax mode afresh.
       const context = await browser.newContext();
+      await twoStepCheckout(context);
       try {
         const till = await context.newPage();
         const { price } = await openProductsRow(till, sku, seeded.id);
