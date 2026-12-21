@@ -7391,6 +7391,62 @@ test("a sale waits for its coupon's new price", async ({ page }) => {
   await expectBalanceAsEntry(page, '€25.70');
 });
 
+test('a coupon and a fee refuse each other, and shipping goes with a coupon', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const cart = page.getByTestId('cart');
+  const form = cart.getByRole('group', { name: 'Add charge' });
+  const coupon = cart.getByTestId('cart-coupon-welcome10');
+  const total = cart.getByTestId('cart-total');
+  async function addCharge(kind: 'Fee' | 'Shipping') {
+    await cart.getByTestId('add-charge').click();
+    await form.getByRole('button', { name: kind, exact: true }).click();
+    await form.getByLabel(CHARGE_NAME_LABEL[kind], { exact: true }).fill(kind === 'Fee' ? 'Gift wrap' : 'Courier');
+    await form.getByLabel('Amount', { exact: true }).fill('5.00');
+    await form.getByRole('button', { name: 'Add to Cart', exact: true }).click();
+  }
+
+  await addCharge('Fee');
+  await expect(form).toHaveCount(0);
+  await enterCoupon(page, 'WELCOME10');
+  const sheet = page.getByTestId('add-discount-sheet');
+  await expect(sheet.getByRole('alert')).toHaveText('Remove the fee from this sale to use a coupon');
+  await expect(sheet).toBeVisible();
+  await expect(coupon).toHaveCount(0);
+  await expect(total).toHaveText('€15.47');
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(sheet).toHaveCount(0);
+
+  await cart.getByRole('button', { name: 'Remove Gift wrap', exact: true }).click();
+  await expect(cart.getByTestId('cart-fee-0')).toHaveCount(0);
+  await addCoupon(page, 'WELCOME10');
+  await expect(coupon).toHaveText('−€0.80');
+  await expect(total).toHaveText('€8.57');
+
+  await addCharge('Fee');
+  await expect(form.getByRole('alert')).toHaveText('Remove the coupon from this sale to add a fee.');
+  await expect(form).toBeVisible();
+  await expect(total).toHaveText('€8.57');
+  await page.screenshot({ path: test.info().outputPath('04k-cart-coupon-fee-refused-vendurepos.png'), animations: 'disabled' });
+  await form.getByTestId('charge-form-cancel').click();
+  await expect(form).toHaveCount(0);
+
+  await addCharge('Shipping');
+  await expect(form).toHaveCount(0);
+  await expect(cart.getByTestId('cart-shipping-0')).toContainText('Courier');
+  await expect(coupon).toHaveText('−€0.80');
+  await expect(total).toHaveText('€14.52');
+  await checkout(page);
+  await typeAmount(page, '14.52');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt').getByTestId('receipt-total')).toHaveText('€14.52');
+  await expectSaleStored(page);
+});
+
 test('a store that prices no coupons keeps the inline order discount', async ({ page }) => {
   await page.addInitScript(key => localStorage.setItem(key, '1'), DEMO_INFO_NO_COUPONS_KEY);
   await page.goto('/demo');
