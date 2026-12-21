@@ -1,7 +1,15 @@
 import { View } from 'react-native';
-import { HStack, IconButton, Text, XIcon } from '@tallyui/components';
+import { HStack, IconButton, Text, VStack, XIcon } from '@tallyui/components';
 import { DiscountIcon } from './nav-icons';
 import { useAppT } from './use-app-t';
+
+export function FeeCouponGate({ text }: { text: string }) {
+  return (
+    <VStack className="gap-2 rounded-md border border-destructive bg-destructive/10 p-3">
+      <Text testID="fee-coupon-block" className="text-sm">{text}</Text>
+    </VStack>
+  );
+}
 
 export function CouponRows({ coupons, money, testID, onRemove }: {
   coupons: { code: string; amountMinor: number }[]; money(minor: number): string; testID: string; onRemove?: (code: string) => void;

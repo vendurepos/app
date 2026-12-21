@@ -11,6 +11,7 @@ import { lineActionIds } from './cart-line-actions';
 import { cartShowsPrice } from './cart-price-column';
 import { cartTotals, discountRows } from './cart-totals';
 import { applyToBoundSale, chargeFormOnSaleChange, type BoundSale } from './charge-form-binding';
+import { feeRefusedByCoupon } from './coupon-fee';
 import { CouponRows } from './coupon-rows';
 import { OrderDetailsSheet } from './order-details-sheet';
 import { goneLineText } from './reopen-refused';
@@ -194,6 +195,10 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
               allowPercent pricesIncludeTax={order.pricesIncludeTax || sale.capabilities?.chargeTaxMode ? order.pricesIncludeTax : undefined}
               onClose={() => setForm(null)} onApply={(input) => applyToBoundSale(sale.registerView().saleId, form.saleId!, () => {
                 const { kind, name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax, methodId } = input;
+                if (kind === 'fee') {
+                  const refusal = feeRefusedByCoupon(order, t);
+                  if (refusal !== null) return refusal;
+                }
                 if (kind === 'shipping' && (order.shipping?.length ?? 0) >= MAX_SHIPPING_LINES) return t('vendurepos.cart.shipping_single');
                 const result = kind === 'custom' ? sale.addCustomLine({ name, priceMinor: amountMinor, taxStatus, taxClass })
                   : kind === 'fee' ? sale.addFee({ name, amountMinor, taxStatus, taxClass, percent, amountIncludesTax })

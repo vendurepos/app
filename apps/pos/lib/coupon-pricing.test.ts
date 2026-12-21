@@ -49,7 +49,6 @@ it.each([null, '1', 'x'.repeat(64), '', 'x'.repeat(65)])('posts the exact sale w
   builder.addLine({
     id: 'd', custom: true, productId: 'custom', name: 'Extra', taxStatus: 'none', unitPrice: { amount: 200, currency: 'EUR' },
   });
-  builder.addFee({ name: 'Fee', amountMinor: 5 });
   builder.addShipping({ name: 'Delivery', amountMinor: 10 });
   builder.applyLineDiscount('a', { type: 'fixed', value: 75 });
   builder.applyLineDiscount('b', { type: 'percentage', value: 10 });
@@ -80,6 +79,29 @@ it.each([null, '1', 'x'.repeat(64), '', 'x'.repeat(65)])('posts the exact sale w
   expect(result).toStrictEqual({ found: { coupon: coupon(100), pricing: {
     codes: ['first', 'welcome10'], priced: new Map([['first', first], ['welcome10', coupon(100)]]), basis: couponPricingBasis(state.order),
   } } });
+});
+
+it.each([inputs().units, null])('refuses a coupon beside a fee without posting with units %j', async units => {
+  const builder = cart();
+  builder.addFee({ name: 'Fee', amountMinor: 5 });
+  const fetch = respond(answer(100));
+  const codes = createTillDiscountCodes(() => ({ ...inputs(), units }));
+  expect(await codes.find('welcome10', sale(builder.getSnapshot()))).toStrictEqual({
+    refusal: 'Remove the fee from this sale to use a coupon',
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('checks for a fee added while the store is pricing the coupon', async () => {
+  const builder = cart();
+  const before = sale(builder.getSnapshot());
+  respond(answer(100));
+  const pending = client.find('welcome10', before);
+  builder.addFee({ name: 'Fee', amountMinor: 5 });
+  const result = await pending;
+  if (!('found' in result)) throw new Error(result.refusal);
+  expect(client.check('welcome10', result.found, sale(builder.getSnapshot()))).toBe('Remove the fee from this sale to use a coupon');
+  expect(client.check('welcome10', result.found, before)).toBeNull();
 });
 
 it('needs a connection while store units are unknown, without posting', async () => {

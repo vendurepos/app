@@ -89,24 +89,26 @@ describe('addressBlocked (u2)', () => {
 });
 
 describe('beginCheckout (u8)', () => {
-  const run = async (blocked: boolean) => {
+  const run = async (blocked: string | null) => {
     const calls: unknown[][] = [];
     await beginCheckout({
-      settle: () => { calls.push(['settle']); }, blocked, t: englishT,
+      settle: () => { calls.push(['settle']); }, blocked,
       start: async () => { calls.push(['start']); return 'tender refused'; },
       setError: (error) => { calls.push(['setError', error]); },
     });
     return calls;
   };
   it('refuses a blocked sale after settling, and never starts a tender', async () => {
-    expect(await run(true)).toEqual([['settle'], ['setError', "This sale's address is outside this till's tax area, so the store would refuse the sale. Tap Remove address to take payment."]]);
+    expect(await run(addressZoneBlockText(englishT))).toEqual([['settle'], ['setError', "This sale's address is outside this till's tax area, so the store would refuse the sale. Tap Remove address to take payment."]]);
+    const block = 'Remove the fee or the coupon from this sale to take payment.';
+    expect(await run(block)).toEqual([['settle'], ['setError', block]]);
   });
   it('reads the address-zone sentence from the catalogue', () => {
     const keyT = ((key: string) => key) as AppT;
     expect(addressZoneBlockText(keyT)).toBe('vendurepos.sale_address.zone_block');
   });
   it('settles, clears the error, starts the tender and shows its result', async () => {
-    expect(await run(false)).toEqual([['settle'], ['setError', undefined], ['start'], ['setError', 'tender refused']]);
+    expect(await run(null)).toEqual([['settle'], ['setError', undefined], ['start'], ['setError', 'tender refused']]);
   });
 });
 

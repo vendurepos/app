@@ -39,7 +39,9 @@ import { CloseWarningsCard } from '../lib/close-warnings-card';
 import { ClosureHistory, ClosureList } from '../lib/closure-history-sheet';
 import { holdClosuresForOrders, pendingSessionOrders, useClosureWaiting, useFlushOnDrain } from '../lib/closure-hold';
 import { countDescription } from '../lib/count-heading';
+import { feeCouponBlock } from '../lib/coupon-fee';
 import { createTillDiscountCodes } from '../lib/coupon-pricing';
+import { FeeCouponGate } from '../lib/coupon-rows';
 import { useDefaultCustomer } from '../lib/default-customer';
 import { discardParkedSale } from '../lib/discard-parked';
 import { DropCommandsSheet } from '../lib/drop-commands-sheet';
@@ -96,7 +98,7 @@ import { RegisterSwitchRows } from '../lib/register-switch';
 import { ReportsDrawerCard } from '../lib/reports-drawer-card';
 import { ReportsPanel } from '../lib/reports-panel';
 import { SaleCart } from '../lib/sale-cart';
-import { addressBlocked, beginCheckout, liveSaleAddresses, retryOrders, useSaleAddressPrefill, useTaxZone } from '../lib/sale-address';
+import { addressBlocked, addressZoneBlockText, beginCheckout, liveSaleAddresses, retryOrders, useSaleAddressPrefill, useTaxZone } from '../lib/sale-address';
 import { AddressZoneGate, SaleCustomer } from '../lib/sale-customer';
 import { SaleReceipt } from '../lib/sale-receipt';
 import { loadCameraPanelHeight, saveCameraPanelHeight } from '../lib/scanner-settings';
@@ -931,6 +933,7 @@ function Sale({
   // A store that taxes by address would refuse this sale after payment: no tender until the address is removed.
   const saleAddr = liveSaleAddresses(sale.order);
   const addressBlock = addressBlocked(taxZone, capabilities?.orderCreate, saleAddr.billing, saleAddr.shipping);
+  const feeBlock = feeCouponBlock(sale.order, t);
   const [parkedOpen, setParkedOpen] = useState(false);
   const [parked, setParked] = useState<ParkedOrderSummary[]>([]);
   useEffect(() => {
@@ -996,7 +999,7 @@ function Sale({
   }, [stage.kind, onReceipt]);
   const [payError, setPayError] = useState<string>();
   async function checkout() {
-    await beginCheckout({ settle: prefill.settle, blocked: addressBlock, setError: setPayError, t,
+    await beginCheckout({ settle: prefill.settle, blocked: addressBlock ? addressZoneBlockText(t) : feeBlock, setError: setPayError,
       start: () => startTenderInSession(register, sale, 'cash', t, (id) => setTenderDrawer((current) => current ?? id)) });
   }
   const format = useCurrencyFormatter();
@@ -1094,7 +1097,8 @@ function Sale({
       </>) : null}
       <SaleCustomer sale={sale} connector={connector} session={session} onSettings={() => onSettingsCard('cart')} orderCreate={capabilities?.orderCreate} taxZone={taxZone} />
       {/* Narrow, on the Products tab, the cart is mounted but hidden: its chords stay off, so none acts on a sale out of sight. */}
-      <SaleCart sale={sale} taxClasses={taxClasses} canEditPrice={loadPriceEditAllowed()} onCheckout={() => void checkout()} payGate={payGate ?? (addressBlock ? <AddressZoneGate sale={sale} /> : undefined)} payError={payError}
+      <SaleCart sale={sale} taxClasses={taxClasses} canEditPrice={loadPriceEditAllowed()} onCheckout={() => void checkout()}
+        payGate={payGate ?? (addressBlock ? <AddressZoneGate sale={sale} /> : feeBlock !== null ? <FeeCouponGate text={feeBlock} /> : undefined)} payError={payError}
         shippingMethods={shippingMethods}
         shortcuts={!onProducts}
         onOpenParked={drafts ? () => setParkedOpen(true) : undefined}

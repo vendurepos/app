@@ -5,6 +5,7 @@ import {
   type Order, type SaleDiscountCodes, type StorePricedAccepted, type StorePricedCoupon,
 } from '@tallyui/pos';
 import type { AppT } from './app-strings';
+import { couponRefusedByFee } from './coupon-fee';
 
 export const COUPON_PRICING_TIMEOUT_MS = 20_000;
 export type CouponPricingInputs = { context: SyncContext; units: VendureMoneyUnits | null; t: AppT };
@@ -61,9 +62,11 @@ export function couponPricingRequest(codes: readonly string[], order: Order, uni
 
 /** The store's own coupon codes for useSale. `inputs` is read at each call, so a new sign-in or late settings are used. */
 export function createTillDiscountCodes(inputs: () => CouponPricingInputs): SaleDiscountCodes<StorePricedAccepted> {
-  return createStorePricedDiscountCodes({
+  const storeCodes = createStorePricedDiscountCodes({
     async price(codes, { order }) {
       const { context, units, t } = inputs();
+      const feeRefusal = couponRefusedByFee(order, t);
+      if (feeRefusal !== null) return { refusal: feeRefusal };
       if (!units) throw new Error('Store money units unavailable');
       let request: CouponPricingRequest;
       try {
@@ -106,10 +109,23 @@ export function createTillDiscountCodes(inputs: () => CouponPricingInputs): Sale
             return { refusal: t('vendurepos.coupon_pricing.amount_unsupported', { code }) };
           }
         }
+        const totals = new Map<string, { amount: number; code: string }>();
+        for (const [code, coupon] of result) {
+          for (const { lineId, amountMinor } of coupon.lines) {
+            if (amountMinor > 0) totals.set(lineId, { amount: (totals.get(lineId)?.amount ?? 0) + amountMinor, code });
+          }
+        }
+        for (const line of order.lineItems) {
+          const total = totals.get(line.id);
+          if (total && total.amount > lineGrossMinor(line.unitPriceMinor, line.quantity) - line.discountMinor) {
+            return { refusal: t('vendurepos.coupon_pricing.exceeds_line', { code: total.code }) };
+          }
+        }
         return { priced: result };
       } finally {
         clearTimeout(timer);
       }
     },
   });
+  return { ...storeCodes, check: (_code, _found, state) => couponRefusedByFee(state.order, inputs().t) };
 }

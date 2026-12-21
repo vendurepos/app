@@ -1,7 +1,7 @@
 import { createVendureConnector } from '@tallyui/connector-vendure';
 import type { StoreSettings } from '@tallyui/core';
 import {
-  addEntryToCart, catalogueEntries, createOrderBuilder, finalizeOrder, TaxProvider, taxProviderProps,
+  addEntryToCart, catalogueEntries, createOrderBuilder, createTaxContext, finalizeOrder, TaxProvider, taxProviderProps,
   toOrderCreateEnvelope, useTax, type StorePricedAccepted, type TaxContext, type TaxProviderProps,
 } from '@tallyui/pos';
 import { createElement } from 'react';
@@ -10,6 +10,7 @@ import { renderToString } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fiscalFiguresErrors } from '../../../packages/vendure-plugin/src/vendored/fiscal-figures';
 import { englishT } from './__fixtures__/app-t-en';
+import { feeCouponBlock, feeRefusedByCoupon } from './coupon-fee';
 import { createTillDiscountCodes, type CouponPricingRequest } from './coupon-pricing';
 
 const cells = [
@@ -122,4 +123,76 @@ it.each(matrix)('$granularity/$mode/$cell prices the same lines the till sends',
     expect(priced.taxInclusive ?? request.pricesIncludeTax).toBe(sent.taxInclusive ?? payload.pricesIncludeTax);
     expect(priced.discountMinor ?? 0).toBe(sent.discountMinor ?? 0);
   }
+});
+
+it('line 100.00, fee 10.00, 10% coupon: refused before payment both ways round (#1217)', async () => {
+  const taxContext = createTaxContext({ pricesIncludeTax: false, ratesPpm: { default: 190_000 } });
+  const builder = createOrderBuilder({ currency: 'EUR', taxContext });
+  builder.addLine({ id: 'a', productId: 'cup', name: 'Cup', unitPrice: { amount: 10000, currency: 'EUR' } });
+  const fee = { name: 'Fee', amountMinor: 1000 };
+  const feeId = builder.addFee(fee);
+  const fetch = vi.fn(async () => Response.json({ priced: {
+    welcome10: { couponId: 'promo', lines: [{ lineId: 'a', amountMinor: 1000 }] },
+  } }));
+  vi.stubGlobal('fetch', fetch);
+  const codes = createTillDiscountCodes(() => ({
+    context: { connectorId: 'vendure', baseUrl: 'https://store.test', headers: {} },
+    units: { currency: 'EUR', precision: 2, capabilities: { moneyUnits: 'store' } }, t: englishT,
+  }));
+  const sale = { order: builder.getSnapshot(), accepted: new Map<string, StorePricedAccepted>(), categories: new Map(), settings: {} };
+  expect(await codes.find('welcome10', sale)).toStrictEqual({ refusal: 'Remove the fee from this sale to use a coupon' });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(builder.getSnapshot().coupons ?? []).toHaveLength(0);
+  expect(builder.getSnapshot().totalMinor).toBe(13090);
+
+  builder.removeFee(feeId);
+  sale.order = builder.getSnapshot();
+  const result = await codes.find('welcome10', sale);
+  if (!('found' in result)) throw new Error(result.refusal);
+  sale.accepted.set('welcome10', result.found);
+  codes.apply(builder, sale);
+  const order = builder.getSnapshot();
+  expect(order.coupons).toMatchObject([{ code: 'welcome10', discountMinor: 1000 }]);
+  expect(feeRefusedByCoupon(order, englishT)).toBe('Remove the coupon from this sale to add a fee.');
+  expect(feeCouponBlock(order, englishT)).toBeNull();
+  builder.addFee(fee);
+  expect(feeCouponBlock(builder.getSnapshot(), englishT)).toBe('Remove the fee or the coupon from this sale to take payment.');
+});
+
+it.each([
+  { precision: 2, amounts: [101], refused: 'first' },
+  { precision: 2, amounts: [100], refused: null },
+  { precision: 2, amounts: [60, 41], refused: 'second' },
+  { precision: 2, amounts: [60, 40], refused: null },
+  { precision: 3, amounts: [1000], refused: null },
+])('100 ISO cents left on a tax-inclusive line, store precision $precision, coupons $amounts', async ({ precision, amounts, refused }) => {
+  const taxContext = createTaxContext({ pricesIncludeTax: true, ratesPpm: { default: 190_000 } });
+  const builder = createOrderBuilder({ currency: 'EUR', taxContext });
+  builder.addLine({ id: 'a', productId: 'cup', variantId: 'blue', name: 'Cup', unitPrice: { amount: 1005, currency: 'EUR' } });
+  builder.applyLineDiscount('a', { type: 'fixed', value: 905 });
+  const codes = createTillDiscountCodes(() => ({
+    context: { connectorId: 'vendure', baseUrl: 'https://store.test', headers: {} },
+    units: { currency: 'EUR', precision, capabilities: { moneyUnits: 'store' } }, t: englishT,
+  }));
+  const accepted = new Map<string, StorePricedAccepted>();
+  const priced: Record<string, { couponId: string; lines: { lineId: string; amountMinor: number }[] }> = {};
+  vi.stubGlobal('fetch', async () => Response.json({ priced }));
+  for (const [index, amountMinor] of amounts.entries()) {
+    const code = index === 0 ? 'first' : 'second';
+    priced[code] = { couponId: code, lines: [{ lineId: 'a', amountMinor }] };
+    const sale = { order: builder.getSnapshot(), accepted, categories: new Map(), settings: {} };
+    const result = await codes.find(code, sale);
+    if (code === refused) {
+      expect(result).toStrictEqual({ refusal: `Coupon ${code} and the line's discount together exceed its price` });
+      return;
+    }
+    if (!('found' in result)) throw new Error(result.refusal);
+    accepted.set(code, result.found);
+    codes.apply(builder, sale);
+  }
+  const finalized = finalizeOrder(builder.getSnapshot(), { capabilities: { orderCreate: 9, coupons: true } });
+  const { payload } = toOrderCreateEnvelope(finalized, 'device_matrix', 1, { maxVersion: 9 });
+  expect(payload.coupons!.map(coupon => coupon.discountMinor + coupon.discountTaxMinor))
+    .toEqual(precision === 3 ? [100] : amounts);
+  expect(payload.totalMinor).toBe(0);
 });
