@@ -466,7 +466,6 @@ export const APP_EN = {
   'vendurepos.cart.shipping_single': 'This store takes one shipping charge per order.',
   'vendurepos.cart.tax_incl': 'incl. {name}',
   'vendurepos.cart.empty': 'Tap a product to add it to the sale.',
-  'vendurepos.cart.remove_charge': 'Remove {name}',
   'vendurepos.cart.remove': 'Remove',
   'vendurepos.cart.order_discount': 'Order discount',
   'vendurepos.cart.add_charge': 'Add charge',
