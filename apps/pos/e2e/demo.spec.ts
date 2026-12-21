@@ -8,7 +8,7 @@ import { DEMO_PUBLIC_NOTE, DEMO_STAFF_NOTE } from '../lib/demo/order-notes';
 import { DEMO_CUSTOMER_NOTE, DEMO_FRONT_COUNTER, DEMO_INFO_NO_METHODS_KEY, DEMO_STORAGE_KEY, DemoStore } from '../lib/demo/store';
 import { APP_EN } from '../lib/app-strings';
 import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
-import { checkout, expectBalanceAsEntry, takePayment, typeAmount } from './checkout';
+import { checkout, COMPLETE_WHEN_PAID_KEY, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmount } from './checkout';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
 import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openRegisterPanel, productTile } from './register';
@@ -67,7 +67,8 @@ const SEEDED_ORDERS = [/DEMO-000003.*€17\.84/, /DEMO-000002.*€23\.52/, /DEMO
 
 // On demo.vendurepos.com (pnpm e2e:hosted) the demo records events at PostHog: answer them here, so no test run
 // ever counts as a visitor.
-test.beforeEach(async ({ context, page }) => {
+test.beforeEach(async ({ context, page }, testInfo) => {
+  if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
   await context.route(DEMO_CAPTURE_URL, (route) => route.fulfill({ status: 200, body: '' }));
   await installPressLog(page);
 });
@@ -4215,6 +4216,7 @@ test('Settings › General › Restore default cart settings puts every cart set
   await page.getByTestId('quick-discounts-save').click();
 
   await page.getByTestId('settings-section-printing').click();
+  await expect(page.getByTestId('complete-when-paid-toggle')).toHaveAttribute('aria-checked', 'false');
   const showDefault = await page.getByTestId('auto-show-receipt-toggle').getAttribute('aria-checked');
   await page.getByTestId('auto-show-receipt-toggle').click();
   const printDefault = await page.getByTestId('auto-print-toggle').getAttribute('aria-checked');
@@ -4235,6 +4237,7 @@ test('Settings › General › Restore default cart settings puts every cart set
   await expect(page.getByTestId('cart-column-image')).toHaveAttribute('aria-checked', 'false');
   await expect(page.getByTestId('quick-discounts')).toHaveValue(quickDefault);
   await page.getByTestId('settings-section-printing').click();
+  await expect(page.getByTestId('complete-when-paid-toggle')).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByTestId('auto-show-receipt-toggle')).toHaveAttribute('aria-checked', showDefault!);
   await expect(page.getByTestId('auto-print-toggle')).toHaveAttribute('aria-checked', printDefault!);
   await page.getByTestId('settings-back').click();
@@ -4244,6 +4247,81 @@ test('Settings › General › Restore default cart settings puts every cart set
     return cart && catalogue ? cart.x < catalogue.x : null;
   };
   await expect.poll(cartLeft).toBe(false);
+});
+
+test("Complete sale when paid (default on): cash over the total completes the sale, and the change is the paid screen's headline", { tag: '@one-step' }, async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await typeAmount(page, '10.00');
+  await takePayment(page);
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  const change = await page.getByTestId('receipt-change').innerText();
+  await expect(page.getByTestId('paid-headline').getByTestId('tender-change')).toHaveText(`Change due ${change}`);
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  await page.getByTestId('new-sale').click();
+  await expect(page.getByTestId('cart-total')).toHaveText('€0.00');
+});
+
+test('Complete sale when paid: an exact payment completes with no change headline', { tag: '@one-step' }, async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await expect(page.getByTestId('receipt-total')).toBeVisible();
+  await expect(page.getByTestId('paid-headline')).toHaveCount(0);
+});
+
+test('Complete sale when paid with Show receipt off: change holds the paid screen; no change goes straight to a new sale', { tag: '@one-step' }, async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('vendurepos.till.autoShowReceipt', '0'));
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await typeAmount(page, '10.00');
+  await takePayment(page);
+  await expect(page.getByTestId('paid-headline').getByTestId('tender-change')).toHaveText('Change due €0.48');
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await page.getByTestId('new-sale').click();
+
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await expect(page.getByTestId('cart-total')).toHaveText('€0.00');
+  await expect(page.getByTestId('receipt')).toHaveCount(0);
+});
+
+test('Complete sale when paid, turned off in Settings › Printing, keeps the Complete step', { tag: '@one-step' }, async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openSettings(page, 'printing');
+  const toggle = page.getByTestId('complete-when-paid-toggle');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await toggle.click();
+  expect(await page.evaluate((key) => localStorage.getItem(key), COMPLETE_WHEN_PAID_KEY)).toBe('0');
+  await page.getByTestId('settings-back').click();
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender).toBeVisible();
+  await expect(tender.getByTestId('tender-complete')).toBeEnabled();
+  await expect(page.getByTestId('receipt')).toHaveCount(0);
+  await tender.getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
 });
 
 test('Settings › General picks the register this device is at, and the till follows it', async ({ page }) => {

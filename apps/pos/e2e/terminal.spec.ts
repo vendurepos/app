@@ -3,10 +3,14 @@ import { APP_EN } from '../lib/app-strings';
 import { UNKNOWN_READER_ID } from '../lib/server-terminal-client';
 import { SESSION_KEY, sessionContext } from '../lib/session';
 import { CART_LINES } from './cart-line';
-import { checkout, expectBalanceAsEntry, takePayment } from './checkout';
+import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout } from './checkout';
 import { recordPrints } from './print-recorder';
 import { chooseTillOrders, openRegister } from './register';
 import { channel, cleanup, currency, deleteGoneReader, goneLabel, intent, intents, label, live, ordersFor, present, readerId, registerGoneReader, setup, store, stripe } from './stripe';
+
+test.beforeEach(async ({ context }, testInfo) => {
+  if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
+});
 // The receipt-hold notices as the app catalogue words them (9.3bs).
 const RECEIPT_WAIT_NOTICE = APP_EN['vendurepos.receipt_hold.wait'];
 const RECEIPT_NOT_PAID_NOTICE = APP_EN['vendurepos.receipt_hold.not_paid'];

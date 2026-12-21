@@ -1,6 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import { checkout, takePayment } from './checkout';
+import { checkout, takePayment, twoStepCheckout } from './checkout';
 import { openAllProducts, openRegister } from './register';
+
+test.beforeEach(async ({ context }, testInfo) => {
+  if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
+});
 
 const STORE_URL = process.env.E2E_HOSTED_STORE_URL ?? 'https://demo-api.vendurepos.com';
 const USERNAME = process.env.E2E_HOSTED_USERNAME;

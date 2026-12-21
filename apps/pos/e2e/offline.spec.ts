@@ -1,7 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
-import { checkout, takePayment } from './checkout';
+import { checkout, takePayment, twoStepCheckout } from './checkout';
 import { CART_LINES, openQuantityPopover } from './cart-line';
 import { openAllProducts } from './register';
+
+test.beforeEach(async ({ context }, testInfo) => {
+  if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
+});
 
 // The MVP acceptance (plan §1, VA7), run by pnpm e2e (scripts/e2e.sh) against its own fresh store on :3100: 25 sales,
 // 20 of them offline, land as exactly 25 orders at the POS totals, settled, fulfilled and stamped with the sale time.

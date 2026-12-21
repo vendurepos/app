@@ -1,6 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { loadAutoPrint, saveAutoPrint } from './auto-print-setting';
 import { loadAutoShowReceipt, saveAutoShowReceipt } from './auto-show-receipt-setting';
+import { loadCompleteWhenPaid, saveCompleteWhenPaid } from './complete-when-paid-setting';
 import { CART_COLUMN_ORDER, loadCartColumns, moveCartColumn, saveCartColumns } from './cart-columns-setting';
 import { resetCartSettings } from './cart-settings-reset';
 import { loadCartSide, saveCartSide } from './cart-side-setting';
@@ -15,7 +16,7 @@ beforeEach(() => {
   store = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value); }, removeItem: (key) => { data.delete(key); } };
 });
 
-it('restores all seven cart settings to the defaults read from an empty store', () => {
+it('restores all eight cart settings to the defaults read from an empty store', () => {
   const data = new Map<string, string>();
   const empty: KeyValueStore = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value); }, removeItem: (key) => { data.delete(key); } };
   const columns = { image: { show: true }, order: ['total', 'quantity', 'image', 'name', 'sku', 'price'] as const };
@@ -26,6 +27,7 @@ it('restores all seven cart settings to the defaults read from an empty store', 
   saveCartColumns(columns, store);
   saveOpenOrdersPosition(position, store);
   saveQuickDiscounts([7], store);
+  saveCompleteWhenPaid(false, store);
   saveAutoShowReceipt(showReceipt, store);
   saveAutoPrint(true, store);
   expect(loadCartSide(store)).toEqual('left');
@@ -33,6 +35,7 @@ it('restores all seven cart settings to the defaults read from an empty store', 
   expect(loadCartColumns(store)).toEqual(columns);
   expect(loadOpenOrdersPosition(store)).toEqual(position);
   expect(loadQuickDiscounts(store)).toEqual([7]);
+  expect(loadCompleteWhenPaid(store)).toEqual(false);
   expect(loadAutoShowReceipt(store)).toEqual(showReceipt);
   expect(loadAutoPrint(store)).toEqual(true);
 
@@ -43,6 +46,7 @@ it('restores all seven cart settings to the defaults read from an empty store', 
   expect(loadCartColumns(store)).toEqual(loadCartColumns(empty));
   expect(loadOpenOrdersPosition(store)).toEqual(loadOpenOrdersPosition(empty));
   expect(loadQuickDiscounts(store)).toEqual(loadQuickDiscounts(empty));
+  expect(loadCompleteWhenPaid(store)).toEqual(loadCompleteWhenPaid(empty));
   expect(loadAutoShowReceipt(store)).toEqual(loadAutoShowReceipt(empty));
   expect(loadAutoPrint(store)).toEqual(loadAutoPrint(empty));
 });
