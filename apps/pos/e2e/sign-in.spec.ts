@@ -3361,8 +3361,9 @@ test('a blind checked cashier keeps a blind closure sheet when the till key may 
   await page.evaluate(() => {
     const w = window as unknown as { __closureLeak?: string[] };
     w.__closureLeak = [];
-    const look = () => { for (const id of ['closure-figures', 'closure-print']) if (document.querySelector(`[data-testid="${id}"]`) && !w.__closureLeak!.includes(id)) w.__closureLeak!.push(id); };
-    new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true });
+    // Added nodes too, so an element inserted and removed within one batch is still seen.
+    const seen = (root: ParentNode) => { for (const id of ['closure-figures', 'closure-print']) { const sel = `[data-testid="${id}"]`; if (((root instanceof Element && root.matches(sel)) || root.querySelector(sel)) && !w.__closureLeak!.includes(id)) w.__closureLeak!.push(id); } };
+    new MutationObserver(records => { for (const r of records) for (const n of Array.from(r.addedNodes)) if (n instanceof Element) seen(n); seen(document); }).observe(document.body, { childList: true, subtree: true, attributes: true });
   });
   await count.getByTestId('count-close').click();
   await expect(page.getByTestId('closure-sheet')).toBeVisible();

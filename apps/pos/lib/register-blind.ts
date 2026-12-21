@@ -26,6 +26,10 @@ export function closerBlindOn(kept: boolean | null, status: string | undefined, 
   if (status === 'closed' || closureShown) return kept ?? liveBlind;
   return null;
 }
+/** #1191: the till's blind state: never less blind than the live identity; a blind closer's kept state adds the restriction until Done, so ending their cashier cannot unblind their Z, and nobody checked in after them inherits a closer's figures. */
+export function tillBlind(kept: boolean | null, liveBlind: boolean): boolean {
+  return liveBlind || kept === true;
+}
 /** The blind cashier's closure line, worded with t (9.3bt); the amount is formatted exactly as before. */
 export function blindClosureText(countedCashMinor: number, currency: string, t: AppT): string {
   return t('vendurepos.register_blind.counted', { amount: String(formatMoney({ amount: countedCashMinor, currency })) });

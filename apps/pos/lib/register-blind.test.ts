@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { formatMoney } from '@tallyui/core';
 import type { SyncContext } from '@tallyui/core';
 import { englishT } from './__fixtures__/app-t-en';
-import { blindClosureText, blindFrom, closerBlindOn, registerBlind } from './register-blind';
+import { blindClosureText, blindFrom, closerBlindOn, registerBlind, tillBlind } from './register-blind';
 
 afterEach(() => vi.unstubAllGlobals());
 const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
@@ -32,6 +32,16 @@ it('keeps the closer\'s blind state from the close until Done, and nothing while
   expect(closerBlindOn(true, undefined, false, false)).toBeNull();
   // Back to selling.
   expect(closerBlindOn(true, 'open', false, false)).toBeNull();
+});
+
+it('is never less blind than the live identity; a blind closer adds the restriction (#1191)', () => {
+  // A blind closer, the till key may approve: stays blind until Done.
+  expect(tillBlind(true, false)).toBe(true);
+  // An approver closed, a blind cashier checks in during Finish closing: blind.
+  expect(tillBlind(false, true)).toBe(true);
+  expect(tillBlind(false, false)).toBe(false);
+  expect(tillBlind(null, true)).toBe(true);
+  expect(tillBlind(null, false)).toBe(false);
 });
 
 it("reads the approver from /tally/v1/info's permissions, and counts blind without it", async () => {
