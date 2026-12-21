@@ -120,7 +120,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       }
       const into = money ?? keypad(target);
       if (!burst) gapMs = loadScannerKeyGapMs();
-      const fast = event.timeStamp - lastKeyAt < gapMs && money === (field instanceof HTMLInputElement ? field : null);
+      const fast = event.timeStamp - lastKeyAt < gapMs;
       if (event.key === 'Enter') {
         const code = stripScanAffixes(burst, loadScannerAffixes());
         burst = '';
@@ -148,14 +148,16 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         }
         burst = fast ? burst + event.key : event.key;
         lastKeyAt = event.timeStamp;
-        // Every key into a money field, and every digit into a keypad, the first included, is held until the run is known:
+        // Hold the starting money field's keys or the starting keypad's digits until the run is known:
         // a key that typed would change an amount or a quantity, which no later restore undoes. Any key of the run, a letter
         // too, keeps the held ones waiting.
         if (field) {
           clearTimeout(release);
           release = setTimeout(settleRun, gapMs);
         }
-        if (field && (money || (/^[0-9.,]$/.test(event.key) && !event.altKey && !event.isComposing && event.keyCode !== 229))) {
+        if (field && (field instanceof HTMLInputElement
+          ? money === field
+          : !money && /^[0-9.,]$/.test(event.key) && !event.altKey && !event.isComposing && event.keyCode !== 229)) {
           event.preventDefault();
           held += event.key;
           if (!money) {

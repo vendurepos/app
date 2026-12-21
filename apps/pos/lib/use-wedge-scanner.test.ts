@@ -289,6 +289,75 @@ it('a press in the middle of a scan leaves a money field as it was, and the scan
   expect(enters).not.toHaveBeenCalled();
 });
 
+it('a scan whose focus moves from a money field to a button is still a scan', () => {
+  const input = moneyInput('8.00');
+  const button = document.body.appendChild(document.createElement('button'));
+  const inputs = vi.fn();
+  input.addEventListener('input', inputs);
+  type('400638', WEDGE_GAP_MS, input, false);
+  type('133393', WEDGE_GAP_MS, button);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([['400638133393']]);
+  expect(input.value).toBe('8.00');
+  expect(inputs).not.toHaveBeenCalled();
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it('a scan whose focus moves from a button into a money field is still a scan', () => {
+  const input = moneyInput('8.00');
+  const button = document.body.appendChild(document.createElement('button'));
+  const inputs = vi.fn();
+  input.addEventListener('input', inputs);
+  type('400638', WEDGE_GAP_MS, button, false);
+  type('133393', WEDGE_GAP_MS, input);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([['400638133393']]);
+  expect(input.value).toBe('8.00');
+  expect(inputs).not.toHaveBeenCalled();
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it('a scan whose focus moves from one money field to another changes neither', () => {
+  const first = moneyInput('8.00');
+  const second = moneyInput('5.00');
+  const inputs = vi.fn();
+  first.addEventListener('input', inputs);
+  second.addEventListener('input', inputs);
+  type('400638', WEDGE_GAP_MS, first, false);
+  type('133393', WEDGE_GAP_MS, second);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([['400638133393']]);
+  expect(first.value).toBe('8.00');
+  expect(second.value).toBe('5.00');
+  expect(inputs).not.toHaveBeenCalled();
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it('a scan whose focus moves from the payment keypad into a money field changes neither', () => {
+  const { button, value } = keypad();
+  const input = moneyInput('8.00');
+  const inputs = vi.fn();
+  input.addEventListener('input', inputs);
+  type(CODE.slice(0, 6), WEDGE_GAP_MS, button, false);
+  type(CODE.slice(6), WEDGE_GAP_MS, input);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(value()).toBe('');
+  expect(input.value).toBe('8.00');
+  expect(inputs).not.toHaveBeenCalled();
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it('digits held in a money field still go in when the focus moves and no scan follows', () => {
+  const input = moneyInput('');
+  const button = document.body.appendChild(document.createElement('button'));
+  type('12', WEDGE_GAP_MS, input, false);
+  type('3', WEDGE_GAP_MS, button, false);
+  vi.advanceTimersByTime(100);
+  expect(input.value).toBe('12');
+  expect(onScan).not.toHaveBeenCalled();
+});
+
 it('with a prefix and suffix stored, a fast burst wrapped in them scans the code inside', () => {
   saveScannerAffixes({ prefix: '*', suffix: '#' });
   try {
