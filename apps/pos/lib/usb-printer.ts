@@ -1,4 +1,5 @@
 import { createWebUsbSink, networkSinkFor, PrintError, type EscPosSink, type PrinterProfile, type WebUsbDevice } from '@tallyui/pos';
+import { bluetoothSinkFor } from './bluetooth-printer';
 
 export interface UsbPrinterDevice extends WebUsbDevice {
   readonly vendorId: number;
@@ -71,5 +72,5 @@ export function usbSinkFor(profile: PrinterProfile): EscPosSink | null {
 }
 
 export function directSinkFor(profile: PrinterProfile): EscPosSink | null {
-  return networkSinkFor(profile) ?? usbSinkFor(profile);
+  return networkSinkFor(profile) ?? usbSinkFor(profile) ?? bluetoothSinkFor(profile);
 }
