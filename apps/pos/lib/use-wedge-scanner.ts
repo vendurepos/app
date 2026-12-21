@@ -75,11 +75,10 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         const keys = held;
         held = '';
         flushed = true;
-        const target = replayTarget?.isConnected ? replayTarget : field;
-        if (!field.isConnected || keypad(target) !== field) return;
+        if (!replayTarget?.isConnected || keypad(replayTarget) !== field) return;
         replaying = true;
         for (const key of keys) {
-          target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+          replayTarget.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
         }
         replaying = false;
         return;
@@ -117,7 +116,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         const code = stripScanAffixes(burst, loadScannerAffixes());
         burst = '';
         // A flush into a money input makes the burst typing: no restore undoes its onChangeText. A stall can put part
-        // of a scan into a keypad, but we still stop Enter if the burst qualifies as a scan.
+        // of a scan into a keypad, but the scan's Enter is still stopped.
         if (!fast || code.length < loadScannerMinLength() || (flushed && field instanceof HTMLInputElement)) {
           flush();
           return;
@@ -147,7 +146,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           clearTimeout(release);
           release = setTimeout(settleRun, gapMs);
         }
-        if (field && (money || (/^[0-9.,]$/.test(event.key) && !event.altKey && !event.isComposing))) {
+        if (field && (money || (/^[0-9.,]$/.test(event.key) && !event.altKey && !event.isComposing && event.keyCode !== 229))) {
           event.preventDefault();
           held += event.key;
           if (!money) {
@@ -180,13 +179,11 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
     // Capture, so keys can be stopped before a focused control or a keypad's document listener sees them.
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('keyup', onKeyUp, true);
-    document.addEventListener('pointerdown', flush, true);
     return () => {
       clearTimeout(release);
       clearTimeout(settle);
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('keyup', onKeyUp, true);
-      document.removeEventListener('pointerdown', flush, true);
     };
   }, []);
 }

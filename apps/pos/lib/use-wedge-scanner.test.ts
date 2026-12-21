@@ -279,6 +279,16 @@ it('takes a scanner-fast burst into a money field as a scan, and not one of its 
   expect(enters).not.toHaveBeenCalled();
 });
 
+it('a press in the middle of a scan leaves a money field as it was, and the scan still scans', () => {
+  const input = moneyInput('8.00');
+  type(CODE.slice(0, 4), WEDGE_GAP_MS, input, false);
+  input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  type(CODE.slice(4), WEDGE_GAP_MS, input);
+  expect(input.value).toBe('8.00');
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).not.toHaveBeenCalled();
+});
+
 it('with a prefix and suffix stored, a fast burst wrapped in them scans the code inside', () => {
   saveScannerAffixes({ prefix: '*', suffix: '#' });
   try {
@@ -571,14 +581,6 @@ it('a scan that starts with a letter is a scan in the payment keypad', () => {
   expect(value()).toBe('');
 });
 
-it('a press right after a digit puts the digit in the keypad first', () => {
-  const { button, value } = keypad();
-  type('1', WEDGE_GAP_MS, button, false);
-  vi.advanceTimersByTime(5);
-  button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-  expect(value()).toBe('1');
-});
-
 it('a scan whose focus moves into the payment keypad halfway is still a scan, and its Enter goes no further', () => {
   const { button, value } = keypad();
   type(CODE.slice(0, 6), WEDGE_GAP_MS, document.body, false);
@@ -588,10 +590,10 @@ it('a scan whose focus moves into the payment keypad halfway is still a scan, an
   expect(enters).not.toHaveBeenCalled();
 });
 
-it('held digits whose keypad is gone are dropped', () => {
-  const { panel, button, value } = keypad();
+it("held digits are dropped when their key's target is gone, even if the pane is still there", () => {
+  const { button, value } = keypad();
   type('1', WEDGE_GAP_MS, button, false);
-  panel.remove();
+  button.remove();
   vi.advanceTimersByTime(100);
   expect(value()).toBe('');
 });
