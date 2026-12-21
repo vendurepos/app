@@ -4260,7 +4260,7 @@ test("Complete sale when paid (default on): cash over the total completes the sa
   await takePayment(page);
   await expect(page.getByTestId('receipt')).toBeVisible();
   const change = await page.getByTestId('receipt-change').innerText();
-  await expect(page.getByTestId('paid-headline').getByTestId('tender-change')).toHaveText(`Change due ${change}`);
+  await expect(page.getByTestId('paid-headline').getByTestId('tender-change')).toHaveText(`Change ${change}`);
   await expect(page.getByTestId('tender-pane')).toHaveCount(0);
   await page.getByTestId('new-sale').click();
   await expect(page.getByTestId('cart-total')).toHaveText('€0.00');
@@ -4279,6 +4279,25 @@ test('Complete sale when paid: an exact payment completes with no change headlin
   await expect(page.getByTestId('paid-headline')).toHaveCount(0);
 });
 
+test('Complete sale when paid: a split payment completes on the leg that pays it off', { tag: '@one-step' }, async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await typeAmount(page, '5.00');
+  await takePayment(page);
+  await expectBalanceAsEntry(page, '€4.52');
+  await expect(page.getByTestId('receipt')).toHaveCount(0);
+  await typeAmount(page, '5.00');
+  await takePayment(page);
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  await expect(page.getByTestId('paid-headline').getByTestId('tender-change')).toHaveText('Change €0.48');
+  await expect(page.getByTestId('receipt-change')).toHaveText('€0.48');
+});
+
 test('Complete sale when paid with Show receipt off: change holds the paid screen; no change goes straight to a new sale', { tag: '@one-step' }, async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('vendurepos.till.autoShowReceipt', '0'));
   await page.goto('/demo');
@@ -4289,7 +4308,9 @@ test('Complete sale when paid with Show receipt off: change holds the paid scree
   await checkout(page);
   await typeAmount(page, '10.00');
   await takePayment(page);
-  await expect(page.getByTestId('paid-headline').getByTestId('tender-change')).toHaveText('Change due €0.48');
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  await expect(page.getByTestId('paid-headline').getByTestId('tender-change')).toHaveText('Change €0.48');
   await expect(page.getByTestId('receipt')).toBeVisible();
   await page.getByTestId('new-sale').click();
 
@@ -4320,6 +4341,10 @@ test('Complete sale when paid, turned off in Settings › Printing, keeps the Co
   await expect(tender).toBeVisible();
   await expect(tender.getByTestId('tender-complete')).toBeEnabled();
   await expect(page.getByTestId('receipt')).toHaveCount(0);
+  await page.locator('[data-testid^="tender-leg-"][data-testid$="-void"]').click();
+  await expectBalanceAsEntry(page, '€9.52');
+  await typeAmount(page, '9.52');
+  await takePayment(page);
   await tender.getByTestId('tender-complete').click();
   await expect(page.getByTestId('receipt')).toBeVisible();
 });

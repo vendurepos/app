@@ -81,7 +81,7 @@ import { startTenderInSession } from '../lib/pay-gate';
 import { loadPriceEditAllowed } from '../lib/price-edit-setting';
 import { printLines } from '../lib/print-lines';
 import { printXReport } from '../lib/print-x-report';
-import { receiptSkipDue } from '../lib/receipt-hold';
+import { receiptChangeMinor, receiptSkipDue } from '../lib/receipt-hold';
 import { RefundSheet } from '../lib/refund-sheet';
 import { loadVarianceLimitMinor } from '../lib/register-approval';
 import { blindClosureText, useRegisterBlind } from '../lib/register-blind';
@@ -1030,7 +1030,7 @@ function Sale({
   const [confirmedReceipt, setConfirmedReceipt] = useState<string | null>(null);
   useEffect(() => {
     if (stage.kind !== 'receipt' || !receiptSkipDue(stage.order, stage.order.id, loadAutoShowReceipt(), skippedReceipt.current, confirmedReceipt,
-      loadCompleteWhenPaid() && stage.order.changeDueMinor > 0)) return;
+      loadCompleteWhenPaid() && receiptChangeMinor(stage.order, stage.posOrder) > 0)) return;
     skippedReceipt.current = stage.order.id;
     saleDone.show(stage.order.id);
     sale.newSale();

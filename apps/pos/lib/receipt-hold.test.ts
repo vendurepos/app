@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-import type { PosOrder, ReceiptHold } from '@tallyui/pos';
+import { createOrderBuilder, type PosOrder, type ReceiptHold } from '@tallyui/pos';
 import { act, createElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
 import type { RxCollection } from 'rxdb';
 import { BehaviorSubject } from 'rxjs';
 import { afterEach, expect, it } from 'vitest';
-import { autoPrintDue, receiptActions, receiptSkipDue, receiptSkippable, storedOrderNotPaid, useReceiptHold } from './receipt-hold';
+import { autoPrintDue, receiptActions, receiptChangeMinor, receiptSkipDue, receiptSkippable, storedOrderNotPaid, useReceiptHold } from './receipt-hold';
 import { englishT } from './__fixtures__/app-t-en';
 
 it('a1 offers receipt actions and auto-prints only when due', () => {
@@ -48,6 +48,28 @@ it('k2 skips once with auto-show off, waiting for confirmation of this card sale
   expect(receiptSkipDue(cardOrder, 'o1', false, null, null, false)).toBe(false);
   expect(receiptSkipDue(cardOrder, 'o1', false, null, 'o1', false)).toBe(true);
   expect(receiptSkipDue(cardOrder, 'o1', false, null, 'o2', false)).toBe(false);
+});
+
+it('reads the change from the receipt, where a cash leg keeps its own', () => {
+  const builder = createOrderBuilder({ currency: 'EUR', taxContext: { getTaxRatePpm: () => 190_000, pricesIncludeTax: false } });
+  builder.addLine({ productId: 'mug', name: 'Tally Fixture Mug', sku: 'TALLY-MUG', unitPrice: { amount: 800, currency: 'EUR', taxInclusive: false }, quantity: 1 });
+  const over = builder.addPayment({ method: 'cash', amountMinor: 952, tenderedMinor: 1000, changeMinor: 48 });
+  expect(builder.getSnapshot().changeDueMinor).toBe(0);
+  expect(receiptChangeMinor(builder.getSnapshot())).toBe(48);
+  builder.removePayment(over);
+
+  const exact = builder.addPayment({ method: 'cash', amountMinor: 952 });
+  expect(receiptChangeMinor(builder.getSnapshot())).toBe(0);
+  builder.removePayment(exact);
+
+  const orderChange = builder.addPayment({ method: 'cash', amountMinor: 982 });
+  expect(builder.getSnapshot().changeDueMinor).toBe(30);
+  expect(receiptChangeMinor(builder.getSnapshot())).toBe(30);
+  builder.removePayment(orderChange);
+
+  builder.addPayment({ method: 'cash', amountMinor: 500 });
+  builder.addPayment({ method: 'cash', amountMinor: 452, tenderedMinor: 500, changeMinor: 48 });
+  expect(receiptChangeMinor(builder.getSnapshot())).toBe(48);
 });
 
 it('keeps a skippable cash receipt while held for change', () => {
