@@ -4379,6 +4379,7 @@ test('With Complete sale when paid off, a fully paid sale survives a reload, can
   await expectSignedIn(page);
   await openRegister(page);
   await (await productTile(page, 'Tally Fixture Mug')).click();
+  const before = (await demoState(page))!.orders.length;
   await checkout(page);
   await typeAmount(page, '9.52');
   await takePayment(page);
@@ -4386,7 +4387,6 @@ test('With Complete sale when paid off, a fully paid sale survives a reload, can
   await expect(tender.getByTestId('tender-complete')).toBeEnabled();
   await expect(page.getByTestId('receipt')).toHaveCount(0);
 
-  const before = (await demoState(page))!.orders.length;
   // The live-draft write is async; let it finish before reloading the till.
   await page.waitForTimeout(1500);
   await page.reload();
