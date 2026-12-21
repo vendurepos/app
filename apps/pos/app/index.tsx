@@ -4,7 +4,7 @@ import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Redirect, Stack, useFocusEffect } from 'expo-router';
 import Constants from 'expo-constants';
 import {
-  AppShell, Button, Catalogue, ClosureSheet, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel,
+  AppShell, Button, Catalogue, ClosureSheet, ConnectivityToast, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel,
   SyncStatus, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
   IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useTender,
 } from '@tallyui/components';
@@ -121,6 +121,7 @@ import { tillNotices } from '../lib/notices';
 import { boundRegisterId as mintBoundRegisterId, deviceId, rebindRegister } from '../lib/till-ids';
 import { tenderTyped } from '../lib/till-tender';
 import { useCatalogue } from '../lib/use-catalogue';
+import { useConnectivity } from '../lib/use-connectivity';
 import { useCatalogueView } from '../lib/use-catalogue-view';
 import { useCatalogueFilters } from '../lib/use-catalogue-filters';
 import { MIN_REGISTER, readCapabilities, refreshSaleCapabilities, useSaleSettings, type MoneyHold, type MoneyRecheck } from '../lib/use-sale-settings';
@@ -180,6 +181,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   // Mirror the refusal because sale settings needs the catalogue's connector before it can check the store money.
   const [moneyHeld, setMoneyHeld] = useState(false);
   const catalogue = useCatalogue(session, moneyHeld);
+  const connectivity = useConnectivity(moneyHeld || catalogue.refusal !== null);
   const customersShown = useCustomersReadable(session);
   const { connector, stockOverlay, stockOverlayAsOf } = catalogue;
   const collections = useCollections(session);
@@ -542,8 +544,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const registerBar = (
     <View dataSet={{ print: 'hide' }}>
       <RegisterBar register={register} registerId={boundRegisterId} multiRegister={place.multiRegister} registerName={place.registerName} storeName="VendurePOS"
-        // The till's online signal (as lib/sale-customer.tsx): the browser's, read at render.
-        online={typeof navigator === 'undefined' || navigator.onLine !== false}
+        // The bar reads Offline for both offline and degraded connections.
+        online={connectivity === 'online'}
         onOpenPanel={() => setRegisterOpen(true)} cashier={{ name: shownName, onPress: () => setCashierOpen(true) }}
         className="[&_[data-testid=register-bar-open-panel]]:hidden"
         syncStatus={<>
@@ -665,6 +667,14 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {registerStore ? <DropCommandsSheet session={session} commands={registerStore.commands} sessions={registerStore.sessions}
         open={dropOpen} rows={droppable} cashierRef={identity} currency={currency}
         registerName={(id) => id === boundRegisterId && registerName ? registerName : id} onClose={() => setDropOpen(false)} /> : null}
+      <View className="flex-1">
+        {/* In the page flow the toast starts where the till's own toasts are measured from, whatever rows show above.
+            top-28 plus its own top-4 puts it below them, except a pay-back toast that lists several card refunds, which is taller. */}
+        <View testID="connectivity-anchor" pointerEvents="box-none" dataSet={{ print: 'hide' }} className="relative z-50 h-0">
+          <View pointerEvents="box-none" className="absolute inset-x-0 top-28">
+            <ConnectivityToast state={connectivity} />
+          </View>
+        </View>
       {ordersOpen ? panelStoreMoney ?? (
         <VStack testID="orders-panel" className="flex-1">
           {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}
@@ -759,6 +769,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             <Text testID="sale-settings-retrying" className="p-4 text-sm text-muted-foreground">{t('vendurepos.till_screen.settings_retrying')}</Text>
           ) : <Text className="p-4 text-sm text-muted-foreground">{t('vendurepos.till_screen.settings_loading')}</Text>}
         </ConnectorProvider>
+      </View>
       </View>
       {/* Dialogs, drawn through the root PortalHost. */}
       {/* Mounted only while open, so a scan that closes it closes a cash-movement sheet within it for good. */}

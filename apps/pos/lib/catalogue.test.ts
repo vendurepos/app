@@ -13,6 +13,7 @@ vi.mock('@tallyui/connector-vendure', async (importActual) => {
 });
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
 vi.mock('./use-app-t', () => ({ useAppT: () => (key: string) => 't:' + key }));
+vi.mock('./use-connectivity', () => ({ setConnectivityTracker: vi.fn() }));
 vi.mock('react', async (importActual) => ({
   ...await importActual<typeof import('react')>(),
   useEffect: vi.fn(), useMemo: vi.fn((create) => create()), useState: vi.fn(),
@@ -144,6 +145,25 @@ afterEach(async () => {
 
 describe('catalogue sync lifecycle', () => {
   afterEach(() => vi.useRealTimers());
+
+  it('passes the same connectivity tracker on restart and a fresh one for a different store', async () => {
+    const { catalogueConnector, startCatalogueSync } = await import('./catalogue');
+    const { setConnectivityTracker } = await import('./use-connectivity');
+    const other = { ...session, url: 'http://127.0.0.1:2' };
+    await startCatalogueSync(session, catalogueConnector(session));
+    await startCatalogueSync(session, catalogueConnector(session));
+    await startCatalogueSync(other, catalogueConnector(other));
+    const [first, restarted, changed] = vi.mocked(startReplication).mock.calls.map(([options]) => options.connectivity);
+    expect(first).toBeDefined();
+    expect(restarted).toBe(first);
+    expect(changed).toBeDefined();
+    expect(changed).not.toBe(first);
+    const calls = vi.mocked(setConnectivityTracker).mock.calls;
+    expect(calls).toHaveLength(3);
+    expect(calls[0][0]).toBe(first);
+    expect(calls[1][0]).toBe(restarted);
+    expect(calls[2][0]).toBe(changed);
+  });
 
   it('with no stored cadence, starts the replication with no page size and re-pulls every 60 s', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });

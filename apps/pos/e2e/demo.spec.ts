@@ -4429,6 +4429,72 @@ test("over the till's limit, a close needs a typed approver, recorded as typed",
   await page.getByTestId('settings-back').click();
 });
 
+test('the till says it went offline and came back, on the bar and in a toast', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  const pill = page.getByTestId('register-bar-pill');
+  const toast = page.getByTestId('connectivity-toast');
+  await expect(pill).toHaveCount(0);
+  await page.context().setOffline(true);
+  await expect(pill).toHaveText('Offline');
+  await expect(toast).toContainText('Device went offline', { timeout: 10_000 });
+  await expect(toast).toContainText('Nothing to do — keep selling. Changes send automatically when the connection returns.', { timeout: 10_000 });
+  await page.screenshot({ path: test.info().outputPath('12-offline-toast-vendurepos.png') });
+  await expect(pill).toHaveText('Offline');
+  await page.getByTestId('product-tile-Canvas Apron').click();
+  await expect(page.getByTestId('cart').getByTestId('cart-line-APP-APRON')).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(pill).toHaveCount(0);
+  await expect(toast).toContainText('Connection restored', { timeout: 15_000 });
+  await page.getByTestId('orders-open').click();
+  await expect(page.getByTestId('orders-panel')).toBeVisible();
+  await expect(toast).toBeVisible();
+});
+
+test("the offline toast leaves the till's own toasts in view while orders wait to send", async ({ page }) => {
+  // The demo store runs in the page, so hold order.create to keep the sync row up when the link drops.
+  await page.addInitScript(() => {
+    window.heldSales = 0;
+    window.releaseSales = () => {};
+    const hold = (pass: typeof fetch): typeof fetch => async (input, init) => {
+      if (typeof init?.body === 'string' && init.body.includes('order.create')) {
+        window.heldSales++;
+        await new Promise<void>((resolve) => { window.releaseSales = resolve; });
+      }
+      return pass(input, init);
+    };
+    let current = window.fetch;
+    Object.defineProperty(window, 'fetch', { configurable: true, get: () => current, set: (next: typeof fetch) => { current = hold(next); } });
+  });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect.poll(() => page.evaluate(() => window.heldSales)).toBe(1);
+  await page.getByTestId('new-sale').click();
+  const sync = page.getByTestId('sync-status');
+  await expect(sync).toBeVisible();
+  await page.context().setOffline(true);
+  const toast = page.getByTestId('connectivity-toast');
+  await expect(toast).toContainText('Device went offline', { timeout: 10_000 });
+  await page.getByTestId('product-tile-Canvas Apron').click();
+  await expect.poll(async () => {
+    const [add, offline, syncVisible] = await Promise.all([
+      page.getByTestId('add-toast').boundingBox(), toast.boundingBox(), sync.isVisible(),
+    ]);
+    return syncVisible && add !== null && offline !== null && add.y + add.height <= offline.y;
+  }).toBe(true);
+  await page.context().setOffline(false);
+  await page.evaluate(() => window.releaseSales());
+});
+
 // TallyUI 6.27.0: a close-by time at or before the opening is due the next day, so the register opens before it.
 test('a register opened before its Close by time becomes overdue once the clock passes it, and its Close register starts the count', async ({ page }) => {
   await page.clock.install({ time: new Date(2026, 0, 15, 9, 0) });
