@@ -2467,6 +2467,35 @@ async function expectSaleWaitsForSuperAdmin(page: Page, second: { email: string;
   await expect(page.locator(CART_LINES)).toHaveCount(0);
 }
 
+async function scanAndClick(page: Page, testId: string) {
+  const button = page.getByTestId(testId);
+  await expect(button).toBeEnabled();
+  // The scan and the press must land in the same browser task, before the new sale renders.
+  await button.evaluate((element: HTMLElement) => {
+    for (const key of [...'DRK-TUMBLER', 'Enter']) {
+      const init = { key, bubbles: true, cancelable: true };
+      document.body.dispatchEvent(new KeyboardEvent('keydown', init));
+      document.body.dispatchEvent(new KeyboardEvent('keyup', init));
+    }
+    element.click();
+  });
+}
+
+async function handBackAndResumeScannedSale(page: Page) {
+  await page.getByTestId('hand-to-0').click();
+  await expect(page.getByTestId('switch-confirm-title')).toHaveText('Hand the till to Super Admin?');
+  await page.getByTestId('switch-confirm-confirm').click();
+  await expect(page.getByTestId('sign-in-email')).toHaveValue(USERNAME);
+  await page.getByTestId('sign-in-password').fill(PASSWORD);
+  await page.getByTestId('sign-in-submit').click();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+  await page.getByTestId('parked-open').click();
+  await page.locator('[data-testid^="parked-resume-"]').click();
+  await expect(page.getByTestId('cart-line-DRK-TUMBLER')).toBeVisible();
+  await expect(page.locator(CART_LINES)).toHaveCount(1);
+}
+
 test('Sign out during a resume that waits on the store leaves the sale parked for its own cashier (#1188)', async ({ page }) => {
   test.setTimeout(3 * 60_000);
   const second = await createSecondCashier(page);
@@ -2512,6 +2541,8 @@ test('Sign out during a resume that waits on the store leaves the sale parked fo
     await expect(signOut).toBeEnabled({ timeout: 15_000 });
     await signOut.click();
     await expect(page.getByTestId('sign-in-submit')).toBeVisible();
+    // Sign out finished while the store still had the request.
+    expect(held!.failure()).toBeNull();
     release();
     await settled;
     await expectSaleWaitsForSuperAdmin(page, second);
@@ -2534,19 +2565,24 @@ test('Sign out in the same moment as a scan on the receipt keeps the scanned sal
   await openRegister(page);
   await sellOneMug(page);
   await page.getByTestId('register-bar-cashier').click();
-  const signOut = page.getByTestId('sign-out');
-  await expect(signOut).toBeEnabled();
-  // The scan and the press must land in the same browser task, before the new sale renders.
-  await signOut.evaluate((element: HTMLElement) => {
-    for (const key of [...'TALLY-MUG', 'Enter']) {
-      const init = { key, bubbles: true, cancelable: true };
-      document.body.dispatchEvent(new KeyboardEvent('keydown', init));
-      document.body.dispatchEvent(new KeyboardEvent('keyup', init));
-    }
-    element.click();
-  });
+  await scanAndClick(page, 'sign-out');
   await expect(page.getByTestId('sign-in-submit')).toBeVisible();
   await expectSaleWaitsForSuperAdmin(page, second);
+  await handBackAndResumeScannedSale(page);
+});
+
+test('Handing the till over in the same moment as a scan into an empty cart keeps the scanned sale for its own cashier (#1223)', async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  const second = await createSecondCashier(page);
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await openRegister(page);
+  await page.getByTestId('register-bar-cashier').click();
+  await page.getByTestId('hand-over').click();
+  await scanAndClick(page, 'switch-confirm-confirm');
+  await expect(page.getByTestId('sign-in-url')).toHaveValue(STORE_URL);
+  await expectSaleWaitsForSuperAdmin(page, second);
+  await handBackAndResumeScannedSale(page);
 });
 
 test("a manager hands another cashier's parked sale to the cashier signed in", async ({ page }) => {

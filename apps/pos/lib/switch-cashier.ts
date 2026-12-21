@@ -35,14 +35,15 @@ export function saleToPark(sale: SwitchSale | null): boolean {
 }
 
 export async function parkForSwitch(sale: SwitchSale | null | undefined): Promise<string | null> {
-  if (sale && saleToPark(sale)) {
-    try {
-      return await sale.park();
-    } catch (error) {
-      return error instanceof Error ? error.message : String(error);
-    }
+  if (!sale) return null;
+  // A scan may have filled the live sale since this render, and an empty cart never blocks the cashier.
+  let refusal: string | null;
+  try {
+    refusal = await sale.park();
+  } catch (error) {
+    refusal = error instanceof Error ? error.message : String(error);
   }
-  return null;
+  return saleToPark(sale) ? refusal : null;
 }
 
 /** Park for the outgoing cashier (ADR 0014 §5), but let Sign out recover a hung switch or park (#831). */

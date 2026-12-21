@@ -62,10 +62,13 @@ it.each([null, undefined])('does not require a sale to park (%s)', async sale =>
   expect(await parkForSwitch(sale)).toBeNull();
 });
 
-it('does not call park for an empty sale', async () => {
-  const park = vi.fn(async () => null);
+it('calls park once for an empty sale and ignores a refusal or error', async () => {
+  const park = vi.fn(async () => 'There is nothing to park');
   expect(await parkForSwitch({ order: { lineItems: [] }, park })).toBeNull();
-  expect(park).not.toHaveBeenCalled();
+  expect(park).toHaveBeenCalledTimes(1);
+  const throwingPark = vi.fn(async () => { throw new Error('boom'); });
+  expect(await parkForSwitch({ order: { lineItems: [] }, park: throwingPark })).toBeNull();
+  expect(throwingPark).toHaveBeenCalledTimes(1);
 });
 
 it.each([null, 'Payment pending'])('parks a sale with a line once and returns the result (%s)', async result => {
@@ -104,10 +107,10 @@ describe('parkForSignOut (#831)', () => {
     expect(await parkForSignOut({ ...sale, park })).toBe('boom');
   });
 
-  it('does not park an empty sale', async () => {
-    const park = vi.fn(async () => null);
+  it('calls park once for an empty sale and ignores its refusal', async () => {
+    const park = vi.fn(async () => 'There is nothing to park');
     expect(await parkForSignOut({ order: { lineItems: [] }, switching: false, park })).toBeNull();
-    expect(park).not.toHaveBeenCalled();
+    expect(park).toHaveBeenCalledTimes(1);
   });
 
   it('allows sign-out at maxMs when parking never settles', async () => {
