@@ -1,7 +1,9 @@
 import { buildReceiptData, couponPricingBasis, createOrderBuilder } from '@tallyui/pos';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { lineDiscountLabel } from './line-discount-label';
+
+vi.mock('@tallyui/components', () => ({ discountLabel: ({ value }: { value: number }) => `${value}%` }));
 
 it('labels carried coupons after a line discount and on a line with no discount of its own', () => {
   const builder = createOrderBuilder({ currency: 'EUR', taxContext: { getTaxRatePpm: () => 190_000, pricesIncludeTax: false } });
