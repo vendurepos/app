@@ -4079,6 +4079,89 @@ test('Settings › General puts the cart on the left or the right of the till', 
   await expect.poll(cartLeft).toBe(false);
 });
 
+test('on a wide till the register bar heads the cart column, and goes back on top for a panel, the tender, the receipt and a phone', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+
+  const cart = page.getByTestId('till-cart');
+  const catalogue = page.getByTestId('till-catalogue');
+  const bar = page.getByTestId('register-bar');
+  const rect = async (id: string) => {
+    const element = page.getByTestId(id);
+    await expect(element).toBeVisible();
+    const box = await element.boundingBox();
+    expect(box).not.toBeNull();
+    return box!;
+  };
+  const expectBarInCart = async () => {
+    await expect(cart.getByTestId('register-bar')).toBeVisible();
+    const barBox = await rect('register-bar');
+    const cartBox = await rect('till-cart');
+    expect(barBox.y).toBe(cartBox.y);
+    expect(barBox.y).toBe((await rect('till-catalogue')).y);
+    expect(Math.abs(barBox.width - cartBox.width)).toBeLessThanOrEqual(2);
+    await expect(cart.getByTestId('register-open-panel')).toBeInViewport();
+    await expect(cart.getByTestId('register-bar-cashier')).toBeInViewport();
+    await expect(catalogue.getByTestId('signed-in-store')).toBeInViewport();
+    await expect(catalogue.getByTestId('last-synced')).toBeInViewport();
+    await expect(catalogue.getByTestId('sync-now')).toBeInViewport();
+    await expect(page.getByTestId('signed-in-store')).toHaveCount(1);
+    await expect(page.getByTestId('sync-now')).toHaveCount(1);
+  };
+  const expectBarOnTop = async () => {
+    await expect(cart.getByTestId('register-bar')).toHaveCount(0);
+    await expect(bar).toHaveCount(1);
+    await expect(bar.getByTestId('signed-in-store')).toBeVisible();
+    await expect(bar.getByTestId('sync-now')).toBeVisible();
+    const barBox = await rect('register-bar');
+    expect(barBox.width).toBeGreaterThan(600);
+    return barBox.y + barBox.height;
+  };
+
+  await expectBarInCart();
+  await page.getByTestId('orders-open').click();
+  const ordersBarBottom = await expectBarOnTop();
+  expect((await rect('orders-panel')).y).toBeGreaterThanOrEqual(ordersBarBottom);
+  await page.getByTestId('orders-open').click();
+  await expectBarInCart();
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+
+  await openSettings(page, 'general');
+  await expect(page.getByTestId('cart-side-right')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('cart-side-left').click();
+  await expect(page.getByTestId('cart-side-left')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('settings-back').click();
+  await expectBarInCart();
+  await expect.poll(async () => (await rect('till-cart')).x < (await rect('till-catalogue')).x).toBe(true);
+  await openSettings(page, 'general');
+  await page.getByTestId('cart-side-right').click();
+  await page.getByTestId('settings-back').click();
+  await expect.poll(async () => (await rect('till-cart')).x > (await rect('till-catalogue')).x).toBe(true);
+
+  await checkout(page);
+  const tenderBarBottom = await expectBarOnTop();
+  expect((await rect('tender-pane')).y).toBeGreaterThanOrEqual(tenderBarBottom);
+  await typeAmount(page, '10.00');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt')).toBeVisible();
+  await expectBarOnTop();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+  await expectBarInCart();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId('register-bar-menu')).toBeVisible();
+  await expect.poll(async () => (await rect('register-bar')).width).toBe(390);
+  await expect(page.getByTestId('signed-in-store')).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1024, height: 440 });
+  await expect(cart.getByTestId('register-bar')).toHaveCount(0);
+  await expect(bar).toHaveCount(1);
+});
+
 test("Settings › General › Cart columns show an item's image and SKU, and Split splits a line", async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/demo');

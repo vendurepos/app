@@ -549,6 +549,17 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     else if (id === 'register') setRegisterOpen(true);
     else closePanels();
   };
+  const saleHidden = ordersOpen || reportsOpen || customersOpen || productsOpen || healthOpen || settingsOpen;
+  // In v2's wide layout the bar heads the cart. The tender, receipt and panels keep it on top.
+  const barInCart = !framePhone && saleSettings.status === 'ready' && !saleHidden && !tenderInProgress && !receiptShown;
+  const storeStatus = framePhone ? null : (
+    <>
+      <Text testID="signed-in-store" numberOfLines={1} className="min-w-0 max-w-[45%] shrink text-xs text-muted-foreground">
+        {t('vendurepos.till_screen.signed_in_to', { store })}
+      </Text>
+      {sync}
+    </>
+  );
   // The bar and its notes: one row on screen, none on paper. The bar's built-in Register door is hidden for ours, which
   // keeps today's rule (an open session) and the `register-open-panel` id the e2e specs press; TallyUI fixes its id.
   const registerBar = (
@@ -559,10 +570,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         onOpenPanel={() => setRegisterOpen(true)} cashier={{ name: shownName, onPress: () => setCashierOpen(true) }}
         className="[&_[data-testid=register-bar-open-panel]]:hidden"
         syncStatus={<>
-          {framePhone ? null : <Text testID="signed-in-store" numberOfLines={1} className="min-w-0 max-w-[45%] shrink text-xs text-muted-foreground">
-            {t('vendurepos.till_screen.signed_in_to', { store })}
-          </Text>}
-          {framePhone ? null : sync}
+          {barInCart ? null : storeStatus}
           {sessionStatus === 'open' ? (
             <Button testID="register-open-panel" variant="ghost" size="sm" className="px-2" accessibilityLabel={t('vendurepos.till_screen.open_register_panel')}
               onPress={() => setRegisterOpen(true)}>
@@ -587,7 +595,6 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     </View>
   );
 
-  const saleHidden = ordersOpen || reportsOpen || customersOpen || productsOpen || healthOpen || settingsOpen;
   const storeMoneyText = saleSettings.status !== 'store_money' ? null : saleSettings.reason === 'precision' && saleSettings.money
     ? t('vendurepos.till_screen.store_precision', { ...saleSettings.money, digits: minorUnitDigits(saleSettings.money.currency) })
     : t('vendurepos.till_screen.store_money_changed');
@@ -599,7 +606,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     <CashierPermissionsContext.Provider value={cashierPermissions}>
     <AppShell navItems={tillNavItems(tillNavEntries({ ordersShown: outbox.orders !== null, customersShown: customersShown && cashierHolds(cashierPermissions, 'ReadCustomer'), registerShown: sessionStatus === 'open',
       rejected: outbox.state.rejected ?? 0, notices: notices.length, unreadErrors }, t))} activeId={activeTillNav({ ordersOpen, productsOpen, customersOpen, reportsOpen, healthOpen, registerOpen: registerPanelShown, notificationsOpen, settingsOpen })}
-      onNavigate={navigate} registerBar={registerBar} className="print:[&>[data-testid=nav-rail]]:hidden"
+      onNavigate={navigate} registerBar={barInCart ? null : registerBar} className="print:[&>[data-testid=nav-rail]]:hidden"
       navFooter={<Text testID="nav-version" className="text-xs text-muted-foreground">{`v${APP_VERSION}`}</Text>}>
     <VStack className="flex-1 bg-background">
       <Stack.Screen options={{ headerShown: false }} />
@@ -745,6 +752,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             <CurrencyProvider currencyCode={saleSettings.settings.currency}>
               <TaxProvider {...taxProviderProps(saleSettings.settings)}>
                 <Sale units={storeUnits} session={session} identity={identity} canTakeOver={passwordTill || chosenCashier !== null} parkedByCashier={passwordTill || deviceSwitching || chosenCashier !== null || (session.kind === 'api-key' && cashierCheck === null)} capabilities={saleSettings.capabilities} catalogue={catalogue}
+                  cartHead={barInCart ? registerBar : null}
+                  catalogueFoot={barInCart ? <HStack className="flex-wrap items-center" space="sm">{storeStatus}</HStack> : null}
                   tenderMethods={tenderMethods}
                   shippingMethods={shippingMethods}
                   collections={collections} shownTraits={shownTraits}
@@ -842,11 +851,16 @@ function outboxNotice({ authRequired, refused }: OutboxState, t: AppT): string |
 }
 
 function Sale({
+  cartHead, catalogueFoot,
   countRegisterName, onCloseAndPrint, identity, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
   onSettingsCard, onCardReaderSettings, tenderMethods, shippingMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
 }: {
+  /** The register bar above the cart while selling on a wide till. */
+  cartHead: ReactNode;
+  /** The store and sync controls beside the catalogue tally when the bar heads the cart. */
+  catalogueFoot: ReactNode;
   session: Session; units: VendureMoneyUnits | null; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
   identity: string; parkedByCashier: boolean; canTakeOver: boolean;
   /** The store's tender methods, shared with the Card readers section. */
@@ -1175,6 +1189,7 @@ function Sale({
         <Catalogue
           {...catalogueView}
           {...catalogueFilters}
+          footer={catalogueFoot}
           cameraScan={cameraScanShown(Platform.OS, nativeCamera)}
           // The panel unmounts while the catalogue is hidden, so the camera is let go.
           cameraScanner={catalogueHidden ? undefined : { ...camera, height: cameraHeight, onHeightChange: (height) => saveCameraPanelHeight(height),
@@ -1218,6 +1233,7 @@ function Sale({
         </View>
       ) : null}
       <View testID="till-cart" dataSet={sale.stage.kind === 'receipt' ? undefined : { print: 'hide' }} className={wide ? (cartSide === 'left' ? 'w-96 border-r border-border' : 'w-96 border-l border-border') : 'flex-1'} style={onProducts ? { display: 'none' } : undefined}>
+        {cartHead}
         {openSaleError ? (
           <View dataSet={{ print: 'hide' }}>
             <Text testID="open-sale-error" className="px-4 py-2 text-sm text-destructive">{openSaleError}</Text>
