@@ -129,10 +129,42 @@ it("an approver who finishes a blind closer's close does not unblind it", async 
   expect(store.getItem(key)).toBe('1');
 });
 
+it("a blind cashier who retries an approver's failed close is kept blind", async () => {
+  render(false, 'counting');
+  const error = new Error();
+  await act(async () => {
+    await expect(closer.close('counting', async () => { throw error; })).rejects.toBe(error);
+  });
+  render(true, 'counting');
+  renders.length = 0;
+  await act(async () => { await closer.close('counting', async () => {}); });
+  expect(store.getItem(key)).toBe('1');
+  render(false, 'counting');
+  render(false, undefined, true);
+  expectBlindUntilDone();
+});
+
+it("a blind cashier who finishes an approver's interrupted close is kept blind", async () => {
+  render(false, 'closed');
+  render(true, 'closed');
+  renders.length = 0;
+  await act(async () => { await closer.close('closed', async () => {}); });
+  expect(store.getItem(key)).toBe('1');
+  render(false, 'closed');
+  render(false, undefined, true);
+  expectBlindUntilDone();
+});
+
 it("a second press during a close keeps the first closer's record", async () => {
   render(true, 'counting');
   const finish = pressPending();
   render(false, 'counting');
+  const error = new Error();
+  error.name = 'RegisterTenderInProgressError';
+  await act(async () => {
+    await expect(closer.close('counting', async () => { throw error; })).rejects.toBe(error);
+  });
+  expect(closer.pressed).toBe(true);
   await act(async () => {
     expect(await closer.close('counting', async () => 'joined')).toBe('joined');
   });

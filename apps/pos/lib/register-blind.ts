@@ -76,9 +76,9 @@ export function useCloserBlind(registerId: string, liveBlind: boolean, store: Ke
     async close(status, run) {
       if (inFlight.current) return run();
       inFlight.current = true;
-      const closerIsBlind = kept ?? liveBlind;
-      // A cashier finishing an interrupted close must keep the original closer's record.
-      if (status !== 'closed') {
+      const closerIsBlind = tillBlind(kept, liveBlind);
+      // A blind cashier always adds the restriction. An approver finishing an interrupted close never removes it.
+      if (closerIsBlind || status !== 'closed') {
         try {
           if (closerIsBlind) store.setItem(key, '1');
           else store.removeItem(key);
