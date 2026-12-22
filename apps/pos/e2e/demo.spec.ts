@@ -466,6 +466,26 @@ test('a scan at checkout leaves a typed payment amount alone, and the keyboard s
   await expect(page.getByTestId('tender-entry-amount')).toHaveText('€2.00');
 });
 
+test('a scanner that sends Enter twice does not take the payment', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await page.getByTestId('tender-method-cash').click();
+  await page.keyboard.type('200', { delay: 60 });
+  await expect(page.getByTestId('tender-entry-amount')).toHaveText('€2.00');
+  await crossingKeys(page, [{ on: 'tender-take', keys: [...'400638133393', 'Enter', 'Enter'] }], 'tender-pane');
+  await expect(page.getByTestId('scan-not-found')).toContainText('400638133393');
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId('tender-entry-amount')).toHaveText('€2.00');
+  const legs = page.locator('[data-testid^="tender-leg-"]');
+  await expect(legs).toHaveCount(0);
+  await takePayment(page);
+  await expect(legs.first()).toBeVisible();
+});
+
 test('a scan with the quantity keypad open leaves the quantity alone', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
@@ -4964,11 +4984,11 @@ test('an opening float set in Settings prefills Open register and offers it as a
   await page.getByTestId('settings-back').click();
 });
 
-async function crossingKeys(page: Page, steps: { on: string; keys: string[] }[]) {
+async function crossingKeys(page: Page, steps: { on: string; keys: string[] }[], container = 'open-register-card') {
   // Keep focus changes and keys synchronous so Playwright round trips cannot exceed the scanner's key gap.
-  await page.evaluate((steps) => {
+  await page.evaluate(({ steps, container }) => {
     for (const { on, keys } of steps) {
-      document.querySelector<HTMLElement>(`[data-testid="open-register-card"] [data-testid="${on}"]`)!.focus();
+      document.querySelector<HTMLElement>(`[data-testid="${container}"] [data-testid="${on}"]`)!.focus();
       for (const key of keys) {
         const target = document.activeElement ?? document.body;
         const init = { key, bubbles: true, cancelable: true };
@@ -4981,7 +5001,7 @@ async function crossingKeys(page: Page, steps: { on: string; keys: string[] }[])
         target.dispatchEvent(new KeyboardEvent('keyup', init));
       }
     }
-  }, steps);
+  }, { steps, container });
 }
 
 test('Tab in the opening float in the middle of a scan: the whole code scans and the register stays shut', async ({ page }) => {
