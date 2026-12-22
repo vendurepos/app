@@ -3,19 +3,19 @@ import { act, createElement, useEffect } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { BLIND_CLOSE_KEY_PREFIX, type CloserBlind, useCloserBlind } from './register-blind';
+import { BLIND_CLOSE_KEY_PREFIX, type CloserBlind, registerWasRead, useCloserBlind } from './register-blind';
 import type { KeyValueStore } from './session';
 
-const key = BLIND_CLOSE_KEY_PREFIX + 'reg-a';
+const key = BLIND_CLOSE_KEY_PREFIX + 'store-a.reg-a';
 const records = new Map<string, string>();
 let store: KeyValueStore;
 let root: ReturnType<typeof createRoot>;
 let closer: CloserBlind;
 const renders: boolean[] = [];
 
-type Props = { liveBlind: boolean; status: string | undefined; closureShown: boolean; loaded: boolean; registerId: string };
-function Till({ liveBlind, status, closureShown, loaded, registerId }: Props) {
-  const current = useCloserBlind(registerId, liveBlind, store);
+type Props = { liveBlind: boolean; status: string | undefined; closureShown: boolean; loaded: boolean; registerId: string; storeKey: string };
+function Till({ liveBlind, status, closureShown, loaded, registerId, storeKey }: Props) {
+  const current = useCloserBlind(storeKey, registerId, liveBlind, store);
   closer = current;
   renders.push(current.blind);
   useEffect(() => { current.follow(status, closureShown, loaded); }, [status, liveBlind, closureShown, current.pressed, loaded]);
@@ -38,8 +38,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(liveBlind: boolean, status: string | undefined, closureShown = false, loaded = true, registerId = 'reg-a') {
-  act(() => root.render(createElement(Till, { liveBlind, status, closureShown, loaded, registerId })));
+function render(liveBlind: boolean, status: string | undefined, closureShown = false, loaded = true, registerId = 'reg-a', storeKey = 'store-a') {
+  act(() => root.render(createElement(Till, { liveBlind, status, closureShown, loaded, registerId, storeKey })));
 }
 
 function unmountTill() {
@@ -261,4 +261,29 @@ it('the record is read again when the till comes back to a register', () => {
   render(false, undefined, false, false, 'reg-a');
   render(false, 'closed', false, true, 'reg-a');
   expect(renders).not.toContain(false);
+});
+
+it("a close in another store with the same register id keeps this store's record", async () => {
+  store.setItem(key, '1');
+  render(false, 'counting', false, true, 'reg-a', 'store-b');
+  expect(closer.blind).toBe(false);
+  await act(async () => { await closer.close('counting', async () => {}); });
+  expect(store.getItem(key)).toBe('1');
+  renders.length = 0;
+  render(false, undefined, false, false, 'reg-a', 'store-a');
+  expect(renders[0]).toBe(true);
+  expect(renders).not.toContain(false);
+});
+
+it('stays blind when the first register read fails after a reload mid-close', async () => {
+  render(true, 'counting');
+  const finish = pressPending();
+  unmountTill();
+  render(false, undefined, false, false);
+  render(false, undefined, false, registerWasRead({ enabled: true, loading: false, session: null, lastClosed: null }));
+  expect(closer.blind).toBe(true);
+  expect(renders).not.toContain(false);
+  render(false, undefined, false, registerWasRead({ enabled: true, loading: false, session: null, lastClosed: {} }));
+  expect(closer.blind).toBe(false);
+  await finish();
 });

@@ -87,7 +87,7 @@ import { printXReport } from '../lib/print-x-report';
 import { receiptChangeMinor, receiptSkipDue } from '../lib/receipt-hold';
 import { RefundSheet } from '../lib/refund-sheet';
 import { loadVarianceLimitMinor } from '../lib/register-approval';
-import { blindClosureText, useCloserBlind, useRegisterBlind, withCloserBlind } from '../lib/register-blind';
+import { blindClosureText, registerWasRead, useCloserBlind, useRegisterBlind, withCloserBlind } from '../lib/register-blind';
 import { loadCloseBy } from '../lib/register-close-by';
 import { loadOpeningFloatMinor } from '../lib/register-float';
 import { fetchRegisters, headerPlace, holdsRegister, registerTitle, setTillHoldsSession, type ListedRegister } from '../lib/register-choice';
@@ -337,7 +337,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   } : undefined;
   // #1191, #1209: keep a blind closer blind from Close to Done, even across sign-out or reload.
   const liveBlind = useRegisterBlind(session, cashierPermissions);
-  const closer = useCloserBlind(boundRegisterId, liveBlind);
+  const closer = useCloserBlind(ordersDatabaseName(session), boundRegisterId, liveBlind);
   // The sale on screen, published by Sale (lib/live-sale.ts): its taken legs and parked sales' count on the session's Z.
   const liveSale = useRef<LiveSale | null>(null);
   const ownDrafts = useOwnedDrafts(drafts, outbox.orders, identity, liveSale);
@@ -387,7 +387,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const { id: sessionId, status: sessionStatus } = register.session ?? {};
   useEffect(() => { if (sessionId && isClosingStatus(sessionStatus)) setClosingSessionId(sessionId); }, [sessionId, sessionStatus]);
   const closureShown = !!closingSessionId && register.lastClosure?.id === closingSessionId;
-  const registerLoaded = register.enabled && !register.loading;
+  const registerLoaded = registerWasRead(register);
   useEffect(() => { closer.follow(sessionStatus, closureShown, registerLoaded); }, [sessionStatus, liveBlind, closureShown, closer.pressed, registerLoaded]);
   // Settings refuses another register while this till holds its session, a closing one until its closure is written (lib/register-choice.ts holdsRegister).
   useEffect(() => { setTillHoldsSession(holdsRegister(sessionStatus, closureShown)); }, [sessionStatus, closureShown]);
