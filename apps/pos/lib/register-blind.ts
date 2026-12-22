@@ -38,38 +38,58 @@ export function tillBlind(kept: boolean | null, liveBlind: boolean): boolean {
 export type CloserBlind = {
   /** The till's blind state: tillBlind(kept, liveBlind). */
   blind: boolean;
-  /** True from a press on Close until that close fails, Done, or a session is open again. */
+  /** True from a press on Close until a refusal, Done, or a session is open again. */
   pressed: boolean;
   close<T>(status: string | undefined, run: () => Promise<T>): Promise<T>;
   follow(status: string | undefined, closureShown: boolean, loaded: boolean): void;
   done(): void;
 };
 
+// TallyUI throws these before it stores the session closed. After any other error the session may already be closed.
+const CLOSE_REFUSALS = [
+  'RegisterApprovalRequiredError',
+  'RegisterTenderInProgressError',
+  'RegisterSaleSavingError',
+  'RegisterSessionRequiredError',
+];
+
 export function useCloserBlind(registerId: string, liveBlind: boolean, store: KeyValueStore = defaultStore()): CloserBlind {
   const key = BLIND_CLOSE_KEY_PREFIX + registerId;
-  const [kept, setKept] = useState<boolean | null>(() => {
+  function readRecord() {
     try { return store.getItem(key) === '1' ? true : null; }
     catch { return null; }
-  });
-  const [pressed, setPressed] = useState(false);
+  }
+  const [keptRegisterId, setKeptRegisterId] = useState(registerId);
+  const [storedKept, setKept] = useState<boolean | null>(readRecord);
+  const [wasPressed, setPressed] = useState(false);
   const inFlight = useRef(false);
+  const switched = keptRegisterId !== registerId;
+  const kept = switched ? readRecord() : storedKept;
+  const pressed = !switched && wasPressed;
+  if (switched) {
+    setKeptRegisterId(registerId);
+    setKept(kept);
+    setPressed(false);
+  }
   return {
     blind: tillBlind(kept, liveBlind), pressed,
     async close(status, run) {
       if (inFlight.current) return run();
       inFlight.current = true;
+      const closerIsBlind = kept ?? liveBlind;
       // A cashier finishing an interrupted close must keep the original closer's record.
       if (status !== 'closed') {
         try {
-          if (liveBlind) store.setItem(key, '1');
+          if (closerIsBlind) store.setItem(key, '1');
           else store.removeItem(key);
         } catch { /* Device storage must never block a close. */ }
       }
-      setKept(value => value ?? liveBlind);
+      setKept(closerIsBlind);
       setPressed(true);
       try { return await run(); }
       catch (error) {
-        setPressed(false);
+        const name = (error as { name?: string } | null)?.name;
+        if (name && CLOSE_REFUSALS.includes(name)) setPressed(false);
         throw error;
       } finally { inFlight.current = false; }
     },

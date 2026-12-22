@@ -129,7 +129,7 @@ it("an approver who finishes a blind closer's close does not unblind it", async 
   expect(store.getItem(key)).toBe('1');
 });
 
-it('a second press joins the first and keeps its closer', async () => {
+it("a second press during a close keeps the first closer's record", async () => {
   render(true, 'counting');
   const finish = pressPending();
   render(false, 'counting');
@@ -148,15 +148,58 @@ it('the record is written before the close starts', async () => {
   });
 });
 
-it('a refused close gives the count back to the live identity', async () => {
+it('a close that fails after the session was closed stays blind until Done', async () => {
+  render(true, 'counting');
+  const error = new Error();
+  await act(async () => {
+    await expect(closer.close('counting', async () => { throw error; })).rejects.toBe(error);
+  });
+  render(false, 'counting');
+  render(false, 'closed');
+  await act(async () => { await closer.close('closed', async () => {}); });
+  render(false, undefined, true);
+  expectBlindUntilDone();
+  expect(store.getItem(key)).toBe('1');
+});
+
+it('a failed close is released when the session is open again', async () => {
+  render(true, 'counting');
+  const error = new Error();
+  await act(async () => {
+    await expect(closer.close('counting', async () => { throw error; })).rejects.toBe(error);
+  });
+  render(false, 'open');
+  expect(closer.blind).toBe(false);
+  expect(closer.pressed).toBe(false);
+});
+
+it.each([
+  'RegisterApprovalRequiredError',
+  'RegisterTenderInProgressError',
+  'RegisterSaleSavingError',
+  'RegisterSessionRequiredError',
+])('a refused close gives the count back to the live identity (%s)', async name => {
   render(true, 'counting');
   const error = new Error('refused');
+  error.name = name;
   await act(async () => {
     await expect(closer.close('counting', async () => { throw error; })).rejects.toBe(error);
   });
   expect(closer.pressed).toBe(false);
   render(false, 'counting');
   expect(closer.blind).toBe(false);
+});
+
+it('an approver who retries a failed close stays blind, and so does the record', async () => {
+  render(true, 'counting');
+  const error = new Error();
+  await act(async () => {
+    await expect(closer.close('counting', async () => { throw error; })).rejects.toBe(error);
+  });
+  render(false, 'counting');
+  await act(async () => { await closer.close('counting', async () => {}); });
+  expect(store.getItem(key)).toBe('1');
+  expect(closer.blind).toBe(true);
 });
 
 it('a storage that throws does not stop a close', async () => {
@@ -175,4 +218,15 @@ it("another register's record is not read", () => {
   store.setItem(key, '1');
   render(false, 'closed', false, true, 'reg-b');
   expect(closer.blind).toBe(false);
+});
+
+it('the record is read again when the till comes back to a register', () => {
+  store.setItem(key, '1');
+  render(false, undefined, false, false, 'reg-a');
+  render(false, undefined, false, true, 'reg-b');
+  expect(closer.blind).toBe(false);
+  renders.length = 0;
+  render(false, undefined, false, false, 'reg-a');
+  render(false, 'closed', false, true, 'reg-a');
+  expect(renders).not.toContain(false);
 });
