@@ -3673,6 +3673,7 @@ test('a blind checked cashier keeps a blind closure sheet when the till key may 
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(page.getByTestId('closure-blind-counted')).toBeVisible();
   await expect(page.getByTestId('closure-blind-counted')).toContainText('€100.00');
+  expect(await page.evaluate(key => Object.keys(localStorage).filter(name => name.startsWith('vendurepos.register.blindClose.') && name.endsWith('.' + localStorage.getItem(key))).map(name => localStorage.getItem(name)), BOUND_REGISTER_ID_KEY)).toEqual(['1']);
   await expect(page.getByTestId('closure-figures')).toHaveCount(0);
   await expect(page.getByTestId('closure-print')).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { __closureLeak?: string[] }).__closureLeak)).toEqual([]);
