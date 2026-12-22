@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TallyRegister, TallyRegisterClosure, TallyRegisterMovement, TallyRegisterSession } from '../src';
 import { REGISTER_LOCK_NAMESPACE } from '../src/service/constants';
 import type { AnyCommandEnvelope, CommandResult, OrderRefundEnvelope, RegisterCommandType } from '../src/vendored/commands';
-import { SECOND_INSTANCE, bootstrapSecondInstance, createPluginTestEnvironment } from './env';
+import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 const environment = createPluginTestEnvironment();
@@ -102,8 +102,8 @@ async function waitFor(count: number) {
   const start = performance.now();
   while (performance.now() - start < 5000) {
     const rows = await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity
-      WHERE datname = current_database() AND application_name = $1
-        AND wait_event_type = 'Lock' AND wait_event = 'advisory' AND state = 'active'`, [SECOND_INSTANCE]);
+      WHERE datname = current_database()
+        AND wait_event_type = 'Lock' AND wait_event = 'advisory' AND state = 'active'`);
     if (rows.length === count) return true;
     await new Promise(resolve => setTimeout(resolve, 25));
   }
@@ -122,14 +122,14 @@ describe.each(['repeatable read', 'serializable'])('overlapping commands on one 
       .toEqual({ default_transaction_isolation: level });
   });
 
-  async function overlap(registerId: string, first: AnyCommandEnvelope, second: AnyCommandEnvelope) {
+  async function overlap(registerId: string, first: AnyCommandEnvelope, second: AnyCommandEnvelope, firstUrl = url) {
     const resent: string[] = [];
-    async function send(command: AnyCommandEnvelope): Promise<CommandResult> {
-      let response = await post(url, command);
+    async function send(command: AnyCommandEnvelope, targetUrl: string): Promise<CommandResult> {
+      let response = await post(targetUrl, command);
       if (response.status === 503) {
         expect(await response.json()).toMatchObject({ code: 'transient', id: command.id });
         resent.push(command.id);
-        response = await post(url, command);
+        response = await post(targetUrl, command);
       }
       expect(response.status).toBe(200);
       return (await response.json()).results[0];
@@ -140,9 +140,9 @@ describe.each(['repeatable read', 'serializable'])('overlapping commands on one 
     try {
       await holder.query('SELECT pg_advisory_xact_lock($1, hashtext($2))',
         [REGISTER_LOCK_NAMESPACE, JSON.stringify([String(channelId), registerId])]);
-      a = send(first);
+      a = send(first, firstUrl);
       const one = await waitFor(1);
-      b = send(second);
+      b = send(second, url);
       const two = await waitFor(2);
       queued = one && two;
     } finally {
@@ -170,11 +170,17 @@ describe.each(['repeatable read', 'serializable'])('overlapping commands on one 
     expect(resent).toEqual([movement.id]);
   });
 
-  it('V2: a refund that waited behind the closure of its session is refused', async () => {
+  it.each([
+    { server: 'same server', onBase: false },
+    { server: 'READ COMMITTED harness server', onBase: true },
+  ])('V2: a refund that waited behind the closure of its session on the $server is refused', async ({ onBase }) => {
     const session = await openSession();
     const order = await sell();
     const refund = refundFor(order, session);
-    const { results, resent, queued } = await overlap(session.registerId, closure(session), refund);
+    const registers = connection.rawConnection.getRepository(TallyRegister);
+    const { receivedAt } = await registers.findOneByOrFail({ channelId, id: session.registerId });
+    const { results, resent, queued } = await overlap(session.registerId, closure(session), refund, onBase ? base : url);
+    expect((await registers.findOneByOrFail({ channelId, id: session.registerId })).receivedAt).toEqual(receivedAt);
     expect((await readOrder(order.id)).payments.flatMap(payment => payment.refunds)).toEqual([]);
     expect(queued).toBe(true);
     expect(results[0].status).toBe('applied');
@@ -182,11 +188,14 @@ describe.each(['repeatable read', 'serializable'])('overlapping commands on one 
     expect(resent).toEqual([refund.id]);
   });
 
-  it('V3: a closure that waited behind a refund deducts it from expected cash', async () => {
+  it.each([
+    { server: 'same server', onBase: false },
+    { server: 'READ COMMITTED harness server', onBase: true },
+  ])('V3: a closure that waited behind a refund on the $server deducts it from expected cash', async ({ onBase }) => {
     const session = await openSession();
     const refund = refundFor(await sell(), session);
     const close = closure(session);
-    const { results, resent, queued } = await overlap(session.registerId, refund, close);
+    const { results, resent, queued } = await overlap(session.registerId, refund, close, onBase ? base : url);
     const row = await connection.rawConnection.getRepository(TallyRegisterClosure).findOneByOrFail({ sessionId: session.sessionId });
     expect(row.expected.cash).toBe(10000 - refund.payload.totalMinor);
     expect(queued).toBe(true);
@@ -220,4 +229,25 @@ describe.each(['repeatable read', 'serializable'])('overlapping commands on one 
     expect(results[1]).toMatchObject({ status: 'rejected', error: { code: 'register_session_already_open', data: { sessionId: a.payload.sessionId } } });
     expect(resent).toEqual([b.id]);
   });
+
+  it('V6: a refund that waited behind the first open of its register is paid', async () => {
+    const order = await sell();
+    const session = { registerId: randomUUID(), sessionId: randomUUID() };
+    const refund = refundFor(order, session);
+    const { results, resent, queued } = await overlap(session.registerId, open(session), refund);
+    expect(queued).toBe(true);
+    expect(results.map(result => result.status)).toEqual(['applied', 'applied']);
+    expect((await readOrder(order.id)).payments.flatMap(payment => payment.refunds)).toHaveLength(1);
+    expect(resent).toEqual([refund.id]);
+  });
+});
+
+it('V7: a refund on a register that was never opened is refused and leaves no register', async () => {
+  const order = await sell();
+  const session = { registerId: randomUUID(), sessionId: randomUUID() };
+  const response = await post(base, refundFor(order, session));
+  expect(response.status).toBe(200);
+  expect((await response.json()).results[0]).toMatchObject({ status: 'rejected', error: { code: 'no_open_session' } });
+  expect((await readOrder(order.id)).payments.flatMap(payment => payment.refunds)).toEqual([]);
+  expect(await connection.rawConnection.getRepository(TallyRegister).countBy({ id: session.registerId })).toBe(0);
 });
