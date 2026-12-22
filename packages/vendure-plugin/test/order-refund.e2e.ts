@@ -11,7 +11,7 @@ import { RegisterService } from '../src/service/register.service';
 import * as strictShape from '../src/service/strict-shape';
 import { refundEnvelopeStrictErrors } from '../src/service/strict-shape';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload } from '../src/vendored/commands';
-import { createPluginTestEnvironment } from './env';
+import { SECOND_INSTANCE, bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 type ReadOrder = {
@@ -32,8 +32,10 @@ async function bounded<T>(work: Promise<T>, ms: number) {
 
 describe('order.refund v1', () => {
   // A non-Tally handler beside the plugin's, for (w)'s method that shares a Tally method's code.
-  const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [dummyPaymentHandler] } });
+  const paymentOptions = { paymentMethodHandlers: [dummyPaymentHandler] };
+  const environment = createPluginTestEnvironment({ paymentOptions });
   const { server, adminClient, shopClient, variantIds } = environment;
+  let second: Awaited<ReturnType<typeof bootstrapSecondInstance>> | undefined;
   let connection: TransactionalConnection;
   let reconciler: PendingRefundReconciler;
   let base: string;
@@ -52,11 +54,14 @@ describe('order.refund v1', () => {
     seller = await tokenWith(['TallyPosSell']);
     auditor = await tokenWith(['TallyPosSell', 'TallyPosRefund', 'ApproveTallyPosVariance']);
   });
-  afterAll(() => server.destroy());
+  afterAll(async () => {
+    await second?.app.close();
+    await server.destroy();
+  });
 
   const headers = (token: Record<string, string>) => ({ 'Content-Type': 'application/json', 'X-Tally-Protocol': '1', ...token });
-  async function post(command: unknown, token = refunder): Promise<CommandResult> {
-    const response = await fetch(`${base}/tally/v1/commands`, {
+  async function post(command: unknown, token = refunder, baseUrl = base): Promise<CommandResult> {
+    const response = await fetch(`${baseUrl}/tally/v1/commands`, {
       method: 'POST', headers: headers(token), body: JSON.stringify({ commands: [command] }),
     });
     expect(response.status).toBe(200);
@@ -1267,5 +1272,43 @@ describe('order.refund v1', () => {
         expect(await post(refundFor(order, session))).toMatchObject({ status: 'applied', refund: { totalMinor: line.proratedLinePriceWithTax } });
       }
     });
+  });
+
+  it('#1251: two whole-order refunds queued on one order at REPEATABLE READ: one applies, the other is refused', async () => {
+    second = await bootstrapSecondInstance(connection.rawConnection.options.database as string, {
+      paymentOptions, dbConnectionOptions: { extra: { options: '-c default_transaction_isolation=repeatable\\ read' } },
+    });
+    const { app, url } = second;
+    expect(await app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))
+      .toEqual([{ default_transaction_isolation: 'repeatable read' }]);
+
+    const sessions = [await openSession(), await openSession()];
+    const { order } = await sell(2);
+    const lines = order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity, restock: false }));
+    const commands = sessions.map(session => refundFor(order, session, { lines }));
+    let pending: Promise<CommandResult[]>;
+    let waiting = false;
+    // Hold the order row so each refund takes its snapshot before either commits.
+    const holder = connection.rawConnection.createQueryRunner();
+    await holder.startTransaction();
+    try {
+      await holder.query('SELECT id FROM "order" WHERE id = $1 FOR UPDATE', [environment.decode(order.id)]);
+      pending = Promise.all(commands.map(command => post(command, refunder, url)));
+      for (const start = performance.now(); !waiting && performance.now() - start < 3000;) {
+        waiting = (await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+          AND application_name = $1 AND wait_event_type = 'Lock' AND state = 'active'`, [SECOND_INSTANCE])).length === 2;
+        if (!waiting) await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    } finally {
+      try { await holder.commitTransaction(); } finally { await holder.release(); }
+    }
+    const results = await bounded(pending, 15000);
+    const paid = order.payments.reduce((sum, payment) => sum + payment.amount, 0);
+    const refunded = (await readOrder(order.id)).payments.flatMap(payment => payment.refunds)
+      .filter(refund => refund.state !== 'Failed').reduce((sum, refund) => sum + refund.total, 0);
+    expect(refunded).toBe(paid);
+    expect(waiting).toBe(true);
+    expect(results.filter(result => result.status === 'applied')).toHaveLength(1);
+    expect(results.filter(result => result.status === 'rejected')).toMatchObject([{ error: { code: 'quantity_exceeds' } }]);
   });
 });
