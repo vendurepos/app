@@ -572,6 +572,66 @@ it('reads v5 detail with charges separate from the exact goods allocation and ma
   expect(order).toMatchObject(summary!);
 });
 
+const TWO_RATE_ORDERS = [
+  ['tax-exclusive', { pricesIncludeTax: false, units: [900, 900], discountMinor: 0,
+    taxMinor: 234, totalMinor: 2034, gross: [1071, 963], net: [900, 900] }],
+  ['tax-exclusive with a line discount', { pricesIncludeTax: false, units: [900, 900], discountMinor: 100,
+    taxMinor: 215, totalMinor: 1915, gross: [952, 963], net: [800, 900] }],
+  ['tax-inclusive', { pricesIncludeTax: true, units: [1190, 1070], discountMinor: 0,
+    taxMinor: 260, totalMinor: 2260, gross: [1190, 1070], net: [1000, 1000] }],
+  ['tax-inclusive with a line discount', { pricesIncludeTax: true, units: [1190, 1070], discountMinor: 119,
+    taxMinor: 241, totalMinor: 2141, gross: [1071, 1070], net: [900, 1000] }],
+] as const;
+
+function twoRateOrder(row: typeof TWO_RATE_ORDERS[number][1]): CommandEnvelope<OrderCreatePayload> {
+  const { pricesIncludeTax, units, discountMinor, taxMinor, totalMinor, gross, net } = row;
+  const discount = discountMinor ? { discountMinor } : {};
+  return {
+    ...ORDER, version: 5,
+    payload: {
+      ...ORDER.payload, pricesIncludeTax,
+      lines: [
+        { clientLineId: 'standard', custom: { name: 'Standard', taxStatus: 'taxable', taxClass: '1' },
+          quantity: 1, unitPriceMinor: units[0], ...discount },
+        { clientLineId: 'reduced', custom: { name: 'Reduced', taxStatus: 'taxable', taxClass: '2' },
+          quantity: 1, unitPriceMinor: units[1] },
+      ],
+      subtotalMinor: totalMinor - taxMinor, ...discount, taxMinor, totalMinor,
+      payments: [{ clientPaymentId: 'payment', method: 'cash', amountMinor: totalMinor }],
+      display: { ...ORDER.payload.display!, taxInclusive: pricesIncludeTax, subtotalMinor: units[0] + units[1],
+        discountMinor, taxMinor, totalMinor, lines: [
+          { clientLineId: 'standard', amountMinor: units[0],
+            discounts: discountMinor ? [{ discountId: 'discount', amountMinor: discountMinor }] : [] },
+          { clientLineId: 'reduced', amountMinor: units[1], discounts: [] },
+        ] },
+      taxByRate: [
+        { ratePpm: 190000, code: 'Standard DE', netMinor: net[0], taxMinor: gross[0] - net[0], grossMinor: gross[0] },
+        { ratePpm: 70000, code: 'Reduced DE', netMinor: net[1], taxMinor: gross[1] - net[1], grossMinor: gross[1] },
+      ],
+    },
+  };
+}
+
+it.each(TWO_RATE_ORDERS)("#1216: shares a two-rate order by each line's own tax rate: %s", async (_, row) => {
+  const session = await signedIn();
+  expect((await send(session, twoRateOrder(row)))[0].status).toBe('applied');
+  const order = await detail(session, '4');
+  const gross = order.lines.map(line => line.proratedLinePriceWithTax);
+  const net = order.lines.map(line => line.proratedLinePrice);
+  expect(gross).toEqual(row.gross);
+  expect(net).toEqual(row.net);
+  expect(order.lines.map(line => line.taxRate)).toEqual([19, 7]);
+  expect(gross.reduce((sum, amount) => sum + amount, 0)).toBe(order.totalWithTax);
+  expect(net.reduce((sum, amount) => sum + amount, 0)).toBe(order.total);
+});
+
+it("#1216: refunds one line of a two-rate sale at that line's own gross", async () => {
+  const session = await signedIn();
+  expect((await send(session, OPEN, twoRateOrder(TWO_RATE_ORDERS[0][1]))).map(result => result.status)).toEqual(['applied', 'applied']);
+  const [result] = await send(session, refundEnvelope(await detail(session, '4'), 1, 'standard'));
+  expect(result).toMatchObject({ status: 'applied', refund: { totalMinor: 1071 } });
+});
+
 it('returns null through the real connector for an order that does not exist', async () => {
   const session = await signedIn();
   expect(await getVendureOrder(sessionContext(session), '99')).toBeNull();
