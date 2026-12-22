@@ -380,6 +380,39 @@ it('digits typed quickly into a money field never land in the keypad the run beg
   expect(onScan).not.toHaveBeenCalled();
 });
 
+it('a digit typed right after Tab goes into the next money field', () => {
+  const first = moneyInput('');
+  const second = moneyInput('');
+  type('1', WEDGE_GAP_MS, first, false);
+  press('Tab', first);
+  type('2', WEDGE_GAP_MS, second, false);
+  vi.advanceTimersByTime(100);
+  expect(first.value).toBe('1');
+  expect(second.value).toBe('2');
+  expect(onScan).not.toHaveBeenCalled();
+});
+
+it('a scan right after an amount and its Enter is still a scan', () => {
+  const input = moneyInput('');
+  const button = document.body.appendChild(document.createElement('button'));
+  type('5', WEDGE_GAP_MS, input);
+  type(CODE, WEDGE_GAP_MS, button);
+  expect(input.value).toBe('5');
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).toHaveBeenCalledTimes(1);
+});
+
+it('a scan right after Tab out of a money field is still a scan', () => {
+  const input = moneyInput('');
+  const button = document.body.appendChild(document.createElement('button'));
+  type('12', WEDGE_GAP_MS, input, false);
+  press('Tab', input);
+  type(CODE, WEDGE_GAP_MS, button);
+  expect(input.value).toBe('12');
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).not.toHaveBeenCalled();
+});
+
 it('with a prefix and suffix stored, a fast burst wrapped in them scans the code inside', () => {
   saveScannerAffixes({ prefix: '*', suffix: '#' });
   try {

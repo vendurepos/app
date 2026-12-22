@@ -120,7 +120,8 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       }
       const into = money ?? keypad(target);
       if (!burst) gapMs = loadScannerKeyGapMs();
-      const fast = event.timeStamp - lastKeyAt < gapMs;
+      // Once keys have gone into a money field, a key elsewhere starts a new burst.
+      const fast = event.timeStamp - lastKeyAt < gapMs && !(flushed && field instanceof HTMLInputElement && money !== field);
       if (event.key === 'Enter') {
         const code = stripScanAffixes(burst, loadScannerAffixes());
         burst = '';
