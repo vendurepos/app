@@ -413,6 +413,58 @@ it('a scan right after Tab out of a money field is still a scan', () => {
   expect(enters).not.toHaveBeenCalled();
 });
 
+it('a digit typed right after a scan that moved into a money field is kept', () => {
+  const input = moneyInput('');
+  const button = document.body.appendChild(document.createElement('button'));
+  type(CODE.slice(0, 6), WEDGE_GAP_MS, button, false);
+  type(CODE.slice(6), WEDGE_GAP_MS, input);
+  type('1', WEDGE_GAP_MS, input, false);
+  vi.advanceTimersByTime(150);
+  type('2', WEDGE_GAP_MS, input, false);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(input.value).toBe('12');
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it('a digit typed right after a too short code that moved into a money field is kept', () => {
+  const input = moneyInput('');
+  const button = document.body.appendChild(document.createElement('button'));
+  type('40', WEDGE_GAP_MS, button, false);
+  type('06', WEDGE_GAP_MS, input);
+  type('1', WEDGE_GAP_MS, input, false);
+  vi.advanceTimersByTime(100);
+  expect(onScan).not.toHaveBeenCalled();
+  expect(input.value).toBe('1');
+});
+
+it('Tab inside a scan that has left a money field does not let its Enter through', () => {
+  const input = moneyInput('');
+  const first = document.body.appendChild(document.createElement('button'));
+  const second = document.body.appendChild(document.createElement('button'));
+  type(CODE.slice(0, 1), WEDGE_GAP_MS, input, false);
+  type(CODE.slice(1, 9), WEDGE_GAP_MS, first, false);
+  keyPresses(['Tab'], WEDGE_GAP_MS, first);
+  type(CODE.slice(9), WEDGE_GAP_MS, second);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).not.toHaveBeenCalled();
+  expect(input.value).toBe(CODE.slice(0, 1));
+});
+
+it('a stall inside a scan that has left a money field does not let its Enter through', () => {
+  const input = moneyInput('');
+  const button = document.body.appendChild(document.createElement('button'));
+  type(CODE.slice(0, 1), WEDGE_GAP_MS, input, false);
+  type(CODE.slice(1, 9), WEDGE_GAP_MS, button, false);
+  const last = performance.now();
+  vi.advanceTimersByTime(WEDGE_KEY_GAP_MS);
+  vi.runOnlyPendingTimers();
+  queued([...CODE.slice(9), 'Enter'], last + 1, button);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).not.toHaveBeenCalled();
+  expect(input.value).toBe(CODE.slice(0, 1));
+});
+
 it('with a prefix and suffix stored, a fast burst wrapped in them scans the code inside', () => {
   saveScannerAffixes({ prefix: '*', suffix: '#' });
   try {
