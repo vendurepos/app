@@ -9,6 +9,7 @@ import { productFacets, usePublicFacetIds } from './product-facets';
 import { refreshCatalogue } from './catalogue';
 import { FolderIcon, ProductsIcon, RefreshIcon, StoreIcon } from './nav-icons';
 import { sessionContext, type Session } from './session';
+import { afterHeldKeys } from './use-wedge-scanner';
 import { checkStockEdit, productEditCashier, productEditSheetAllowed, productEditTarget, productEditText, productLevelTarget, refreshingProductEdit, saveStock, saveVariantUpdate, useCatalogueEditable, useProductEditAdvertised, useProductEditSelection, variantUpdateInput, type ProductEdit, type ProductEditError } from './product-edit';
 
 // Rows shown at a time, as the Customers panel's page.
@@ -32,18 +33,22 @@ function EditField({ testID, label, value, prefix, keyboardType, disabled, onSav
   testID: string; label: string; value: string; prefix?: string; keyboardType: 'decimal-pad' | 'number-pad'; disabled?: boolean; onSave(text: string): Promise<boolean>;
 }): JSX.Element {
   const [draft, setDraft] = useState<string | null>(null);
+  // The newest draft: a digit the scanner held goes in after the blur, so the blur's own render has not seen it (#1244).
+  const newest = useRef<string | null>(null);
   const sent = useRef<string | null>(null);
-  useEffect(() => { setDraft(null); sent.current = null; }, [value]);
+  function change(text: string | null) { newest.current = text; setDraft(text); }
+  useEffect(() => { change(null); sent.current = null; }, [value]);
   function commit() {
-    if (draft === null || draft === value || draft === sent.current) return;
-    sent.current = draft;
-    void onSave(draft).then(saved => { if (!saved) { sent.current = null; setDraft(null); } });
+    const text = newest.current;
+    if (text === null || text === value || text === sent.current) return;
+    sent.current = text;
+    void onSave(text).then(saved => { if (!saved) { sent.current = null; change(null); } });
   }
   return <Input disabled={disabled} className="h-9 w-24">
     {prefix ? <Input.Left><Text className="mr-1 text-sm text-muted-foreground">{prefix}</Text></Input.Left> : null}
     {/* min-w-0: a web <input> has an intrinsic ~20ch width and will not shrink into the 96 px box without it. */}
-    <InputField testID={testID} accessibilityLabel={label} value={draft ?? value} onChangeText={setDraft}
-      onBlur={commit} onSubmitEditing={commit} keyboardType={keyboardType} className="min-w-0 text-right" />
+    <InputField testID={testID} accessibilityLabel={label} value={draft ?? value} onChangeText={change}
+      onBlur={() => afterHeldKeys(commit)} onSubmitEditing={commit} keyboardType={keyboardType} className="min-w-0 text-right" />
   </Input>;
 }
 
