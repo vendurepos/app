@@ -251,6 +251,10 @@ function sameEmail(a: string, b: string | undefined): boolean {
   return a.trim().toLowerCase() === b?.trim().toLowerCase();
 }
 
+function couponAmountMinor(line: { unitPriceMinor: number; quantity: number }): number {
+  return Math.round(line.unitPriceMinor * line.quantity * DEMO_COUPON.percent / PERCENT);
+}
+
 export function largestRemainder(total: number, weights: number[]): number[] {
   const sum = weights.reduce((sum, weight) => sum + weight, 0);
   const exact = weights.map(weight => total * (sum === 0 ? 1 : weight) / (sum || weights.length));
@@ -301,7 +305,7 @@ export class DemoStore {
     const amounts = [];
     for (const line of lines) {
       const price = line.unitPriceMinor * line.quantity;
-      const amountMinor = Math.round(price * DEMO_COUPON.percent / PERCENT);
+      const amountMinor = couponAmountMinor(line);
       if (!amountMinor) continue;
       if (amountMinor + (line.discountMinor ?? 0) > price) {
         return { status: 200, body: { refusal: `Coupon ${codes[0]} and the line's discount together exceed its price` } };
@@ -845,9 +849,23 @@ export class DemoStore {
       }
     }
     if (isOrder && result.status === 'applied') {
-      for (const { code } of p.coupons ?? []) {
+      for (const { code, discountMinor, discountTaxMinor } of p.coupons ?? []) {
         if (code.toLowerCase() !== DEMO_COUPON.code) {
           result = refuse('coupon_invalid', `Coupon ${code} isn't valid`, { couponCode: code });
+          break;
+        }
+        let serverMinor = 0;
+        for (const line of p.lines) serverMinor += couponAmountMinor(line);
+        if (serverMinor === 0) {
+          result = refuse('coupon_invalid', `Coupon ${code} doesn't apply to this sale`, { couponCode: code });
+          break;
+        }
+        // The plugin compares one amount per coupon in the order's tax mode. The demo compares exactly because its prices exclude tax.
+        const tillMinor = discountMinor + (p.pricesIncludeTax ? discountTaxMinor : 0);
+        if (tillMinor !== serverMinor) {
+          result = refuse('total_mismatch', "The POS coupon amounts differ from the server's", {
+            fields: [{ field: `coupon:${code}`, tillMinor, serverMinor }],
+          });
           break;
         }
       }
