@@ -14,10 +14,13 @@ export const WEDGE_MIN_LENGTH = 8;
 /**
  * A money field: every TallyUI amount input (cash tendered, the counted cash and tenders, the float, a movement amount,
  * a discount value) takes keyboardType="decimal-pad" or inputMode="decimal", which react-native-web renders as
- * inputmode="decimal"; no text field (search, reason, note, sign-in, customer) does.
+ * inputmode="decimal". Quantity fields (the stock count, a refund quantity) count too. React Native Web renders
+ * keyboardType="number-pad" as inputmode="numeric". No text field (search, reason, note, sign-in, customer) uses either.
  */
 function moneyField(target: HTMLElement | null) {
-  return target instanceof HTMLInputElement && target.getAttribute('inputmode') === 'decimal' ? target : null;
+  if (!(target instanceof HTMLInputElement)) return null;
+  const mode = target.getAttribute('inputmode');
+  return mode === 'decimal' || mode === 'numeric' ? target : null;
 }
 
 const POPOVER_PANELS = '[data-testid="quantity-popover-panel"], [data-testid="price-popover-panel"]';

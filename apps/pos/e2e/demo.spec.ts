@@ -1617,6 +1617,26 @@ test("the Products panel edits the mug's price and stock inline, and the sell sc
   await expect(page.getByTestId('product-tile-Tally Fixture Mug')).toContainText('€9.50');
 });
 
+test('a scan with the focus in a stock quantity never becomes the stock count (#1232)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('products-open').click();
+  const panel = page.getByTestId('products-panel');
+  await page.getByTestId('products-search').fill('TALLY-MUG');
+  const stock = panel.getByTestId(`product-stock-${MUG_VARIANT_ID}`);
+  await stock.focus();
+  await wedgeScan(page, '40063813');
+  await expect(page.getByTestId('scan-not-found')).toBeVisible();
+  await expect(panel).toHaveCount(0);
+
+  await page.getByTestId('products-open').click();
+  await page.getByTestId('products-search').fill('TALLY-MUG');
+  await expect(stock).toHaveValue(String(MUG_SEED_STOCK));
+  expect(await mugStock(page)).toBe(MUG_SEED_STOCK);
+});
+
 test('the Products panel edits one variant of a multi-variant product, and its sibling keeps its price and stock', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();

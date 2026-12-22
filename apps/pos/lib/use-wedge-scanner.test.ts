@@ -279,6 +279,33 @@ it('takes a scanner-fast burst into a money field as a scan, and not one of its 
   expect(enters).not.toHaveBeenCalled();
 });
 
+it('a scan in a quantity field leaves the quantity unchanged and prevents Enter', () => {
+  const input = moneyInput('8');
+  input.setAttribute('inputmode', 'numeric');
+  input.focus();
+  type(CODE, WEDGE_GAP_MS, input, false);
+  vi.advanceTimersByTime(WEDGE_GAP_MS);
+  const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  input.dispatchEvent(enter);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(input.value).toBe('8');
+  expect(enter.defaultPrevented).toBe(true);
+});
+
+it('typing 12 at human speed in a quantity field keeps the digits and lets Enter through', () => {
+  const input = moneyInput('');
+  input.setAttribute('inputmode', 'numeric');
+  input.focus();
+  type('12', 150, input, false);
+  vi.advanceTimersByTime(150);
+  const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  input.dispatchEvent(enter);
+  expect(input.value).toBe('12');
+  expect(enter.defaultPrevented).toBe(false);
+  expect(onScan).not.toHaveBeenCalled();
+});
+
 it('a press in the middle of a scan leaves a money field as it was, and the scan still scans', () => {
   const input = moneyInput('8.00');
   type(CODE.slice(0, 4), WEDGE_GAP_MS, input, false);
