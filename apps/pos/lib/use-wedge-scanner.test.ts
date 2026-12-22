@@ -570,6 +570,65 @@ it('the first key of a scan right after another presses no focused control', () 
   expect(seen.some((event) => event.key === ' ')).toBe(false);
 });
 
+it.each([true, undefined, null])('a second fast Enter presses no focused control when onScan returns %s', (result) => {
+  onScan.mockReturnValueOnce(result);
+  const { control, seen } = focusedControl();
+  keyPresses([...CODE, 'Enter'], WEDGE_GAP_MS, control);
+  expect(seen.filter((event) => event.key === 'Enter').map((event) => event.type)).toEqual(['keyup']);
+  keyPresses(['Enter'], WEDGE_GAP_MS, control);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(seen.filter((event) => event.key === 'Enter').map((event) => event.type)).toEqual(['keyup']);
+});
+
+it('three fast Enters after a scan press no focused control', () => {
+  const { control, seen } = focusedControl();
+  type(CODE, WEDGE_GAP_MS, control);
+  keyPresses(['Enter', 'Enter', 'Enter'], WEDGE_KEY_GAP_MS - 1, control);
+  expect(seen.some((event) => event.key === 'Enter' && event.type === 'keydown')).toBe(false);
+});
+
+it('an Enter exactly one gap after a scan reaches the control on keydown and keyup', () => {
+  const { control, seen } = focusedControl();
+  type(CODE, WEDGE_GAP_MS, control);
+  keyPresses(['Enter'], WEDGE_KEY_GAP_MS, control);
+  expect(seen.filter((event) => event.key === 'Enter').map((event) => event.type)).toEqual(['keydown', 'keyup']);
+});
+
+it('a second fast Enter with no keyup leaves a later slow Enter alone', () => {
+  const { control, seen } = focusedControl();
+  type(CODE, WEDGE_GAP_MS, control);
+  type('', WEDGE_GAP_MS, control);
+  keyPresses(['Enter'], 100, control);
+  expect(seen.filter((event) => event.key === 'Enter').map((event) => event.type)).toEqual(['keydown', 'keyup']);
+});
+
+it('both fast Enters after typing 12 reach the control', () => {
+  const { control, seen } = focusedControl();
+  keyPresses([...'12', 'Enter', 'Enter'], WEDGE_GAP_MS, control);
+  expect(onScan).not.toHaveBeenCalled();
+  expect(seen.filter((event) => event.key === 'Enter').map((event) => event.type)).toEqual([
+    'keydown', 'keyup', 'keydown', 'keyup',
+  ]);
+});
+
+it('both fast Enters after a 5 typed right after a scan reach the control', () => {
+  const { control, seen } = focusedControl();
+  type(CODE, WEDGE_GAP_MS, control);
+  keyPresses(['5', 'Enter', 'Enter'], WEDGE_GAP_MS, control);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(seen.filter((event) => event.key === 'Enter').map((event) => event.type)).toEqual([
+    'keydown', 'keyup', 'keydown', 'keyup',
+  ]);
+});
+
+it('a scan with a second fast Enter in a money field leaves the amount alone and stops both Enters', () => {
+  const input = moneyInput('2.00');
+  type(CODE, WEDGE_GAP_MS, input);
+  type('', WEDGE_GAP_MS, input);
+  expect(enters).not.toHaveBeenCalled();
+  expect(input.value).toBe('2.00');
+});
+
 it('a composing digit in a money field is left to the input method', () => {
   const input = moneyInput('');
   const inputs = vi.fn();
