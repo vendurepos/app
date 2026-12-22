@@ -1,7 +1,7 @@
 import { toIsoMinor, type VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { minorUnitDigits, type SyncContext } from '@tallyui/core';
 import {
-  createStorePricedDiscountCodes, lineGrossMinor, MICROS_PER_MINOR, roundMicrosToMinor, taxMicros,
+  createStorePricedDiscountCodes, lineGrossMinor, MICROS_PER_MINOR, roundMicrosToMinor, saleLogger, taxMicros,
   type Order, type SaleDiscountCodes, type StorePricedAccepted, type StorePricedCoupon,
 } from '@tallyui/pos';
 import type { AppT } from './app-strings';
@@ -84,17 +84,27 @@ export function createTillDiscountCodes(inputs: () => CouponPricingInputs): Sale
         });
         if (response.status === 400) return { refusal: t('vendurepos.coupon_pricing.sale_unsupported') };
         if (response.status !== 200) throw new Error('Coupon pricing failed');
-        const { refusal, priced }: { refusal?: unknown; priced: Record<string, StorePricedCoupon> } = await response.json();
-        if (typeof refusal === 'string' && refusal.length > 0) return { refusal };
-        if (!priced || typeof priced !== 'object' || Array.isArray(priced)) throw new Error('Invalid coupon prices');
-        for (const code of codes) {
-          if (!Object.hasOwn(priced, code)) throw new Error('Missing coupon');
-          const { couponId, lines } = priced[code];
-          if (typeof couponId !== 'string' || !couponId || !Array.isArray(lines)) throw new Error('Invalid coupon');
-          const remaining = new Set(request.lines.map(line => line.clientLineId));
-          for (const { lineId, amountMinor } of lines) {
-            if (!remaining.delete(lineId) || !Number.isSafeInteger(amountMinor) || amountMinor < 0) throw new Error('Invalid coupon line');
+        const body = await response.text();
+        let priced: Record<string, StorePricedCoupon>;
+        try {
+          let refusal: unknown;
+          ({ refusal, priced } = JSON.parse(body));
+          if (typeof refusal === 'string' && refusal.length > 0) return { refusal };
+          if (!priced || typeof priced !== 'object' || Array.isArray(priced)) throw new Error('Invalid coupon prices');
+          for (const code of codes) {
+            if (!Object.hasOwn(priced, code)) throw new Error('Missing coupon');
+            const { couponId, lines } = priced[code];
+            if (typeof couponId !== 'string' || !couponId || !Array.isArray(lines)) throw new Error('Invalid coupon');
+            const remaining = new Set(request.lines.map(line => line.clientLineId));
+            for (const { lineId, amountMinor } of lines) {
+              if (!remaining.delete(lineId) || !Number.isSafeInteger(amountMinor) || amountMinor < 0) throw new Error('Invalid coupon line');
+            }
           }
+        } catch (error) {
+          const reason = error instanceof Error && !(error instanceof SyntaxError) ? error.message : 'Not JSON';
+          saleLogger.warn('unreadable coupon price answer', { orderId: order.id, error: reason });
+          const code = codes.at(-1)!;
+          return { refusal: t('vendurepos.coupon_pricing.unreadable', { code }), transient: true };
         }
         const result = new Map<string, StorePricedCoupon>();
         const exponent = minorUnitDigits(order.currency);
