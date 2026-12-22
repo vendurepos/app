@@ -584,7 +584,7 @@ it('three fast Enters after a scan press no focused control', () => {
   const { control, seen } = focusedControl();
   type(CODE, WEDGE_GAP_MS, control);
   keyPresses(['Enter', 'Enter', 'Enter'], WEDGE_KEY_GAP_MS - 1, control);
-  expect(seen.some((event) => event.key === 'Enter' && event.type === 'keydown')).toBe(false);
+  expect(seen.some((event) => event.key === 'Enter')).toBe(false);
 });
 
 it('an Enter exactly one gap after a scan reaches the control on keydown and keyup', () => {
