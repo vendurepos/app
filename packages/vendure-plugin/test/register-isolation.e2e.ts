@@ -251,3 +251,33 @@ it('V7: a refund on a register that was never opened is refused and leaves no re
   expect((await readOrder(order.id)).payments.flatMap(payment => payment.refunds)).toEqual([]);
   expect(await connection.rawConnection.getRepository(TallyRegister).countBy({ id: session.registerId })).toBe(0);
 });
+
+it.each([
+  { name: 'its id', alias: false },
+  { name: 'an alias of it', alias: true },
+])('V8: an open refused because its session was taken over, named by $name, leaves no empty register (#1253)', async ({ alias }) => {
+  const registerId = randomUUID(), sessionId = randomUUID();
+  await setup({ ...open({ registerId, sessionId }), version: 2 });
+  const namedId = alias ? randomUUID() : sessionId;
+  if (alias) {
+    const resumed = await setup({ ...open({ registerId, sessionId: namedId }), version: 2 });
+    expect(resumed).toMatchObject({ register: { session: { id: sessionId }, resumed: { fromSessionId: namedId } } });
+  }
+  await setup({ ...envelope('register.session.open', {
+    registerId, sessionId: randomUUID(), openedAt: at, countedFloatMinor: 10000, supersedes: sessionId,
+  }), version: 2, deviceId: 'till-2' });
+
+  const registers = connection.rawConnection.getRepository(TallyRegister);
+  const unusedId = randomUUID();
+  const refusal = { status: 'rejected', error: { code: 'register_session_superseded' } };
+  const response = await post(base, { ...open({ registerId: unusedId, sessionId: namedId }), version: 2 });
+  expect(response.status).toBe(200);
+  expect((await response.json()).results[0]).toMatchObject(refusal);
+  expect(await registers.countBy({ channelId, id: unusedId })).toBe(0);
+  expect(await registers.countBy({ channelId, id: registerId })).toBe(1);
+
+  const repeat = await post(base, { ...open({ registerId, sessionId: namedId }), version: 2 });
+  expect(repeat.status).toBe(200);
+  expect((await repeat.json()).results[0]).toMatchObject(refusal);
+  expect(await registers.countBy({ channelId, id: registerId })).toBe(1);
+});
