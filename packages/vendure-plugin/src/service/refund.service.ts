@@ -103,13 +103,11 @@ export class RefundService {
           .createQueryBuilder('order').setLock('for_no_key_update').where('order.id = :id', { id: orderId }).getOne();
         if (locked) {
           const orders = this.connection.getRepository(tx, Order);
-          const [isolation] = await orders.query('SHOW transaction_isolation');
-          if (isolation.transaction_isolation !== 'read committed') {
-            // #1251: Above READ COMMITTED a waiting refund keeps its old snapshot and misses the refund it waited for.
-            // Changing the row makes Postgres fail the waiter (40001) so the till resends.
-            await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' })
-              .where({ id: locked.id }).callListeners(false).execute();
-          }
+          // #1251: Above READ COMMITTED a waiting refund keeps its old snapshot and misses the refund it waited for.
+          // Changing the row makes Postgres fail the waiter (40001) so the till resends.
+          // Write at every level because the waiter may be on another server with a different isolation level.
+          await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' })
+            .where({ id: locked.id }).callListeners(false).execute();
         }
         const order = locked ? await this.orderService.findOne(tx, locked.id) : undefined;
         if (!order) throw new Unstored(refuse(id, 'invalid_payload', `orderId: no order ${payload.orderId} in this channel`));
