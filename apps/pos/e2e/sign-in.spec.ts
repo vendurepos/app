@@ -1434,6 +1434,7 @@ test("a customer display pairs on a second page, shows the till's cart, and a fo
     const state = page.locator('[data-testid^="display-state-"]');
     await expect(state).toHaveCount(1);
     const displayId = (await state.getAttribute('data-testid'))!.slice('display-state-'.length);
+    await page.getByTestId(`display-menu-${displayId}`).click();
     await page.getByTestId(`forget-${displayId}`).click();
     await page.getByTestId(`forget-confirm-${displayId}`).click();
     // A forgotten display's token is refused, so it is back at pairing (Front desk ruling 5).
