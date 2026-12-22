@@ -777,7 +777,7 @@ describe('live Stripe Terminal at the till', () => {
   });
 
   test('c22 a declined percent payment is retried at the same amount, never the rest of the sale (TallyUI#3056)', async ({ page }) => {
-    const total = await sale(page), half = Math.round(minor(total) / 2);
+    const total = await sale(page, true), half = Math.round(minor(total) / 2);
     const tender = page.getByTestId('tender-pane');
     await tender.getByTestId('tender-split-chip').click();
     await tender.getByTestId('tender-percent').click();
@@ -788,7 +788,12 @@ describe('live Stripe Terminal at the till', () => {
     expect((await intent(declined.pi)).amount).toBe(half);
     await present(true);
     await expect(page.getByTestId('terminal-leg-status')).toContainText(/failed|declined/i, { timeout });
-    // Try again itself, not Choose another way and Take: the retry must carry the declined payment's own amount.
+    const mug = page.getByTestId('cart-line-TALLY-MUG');
+    await mug.getByTestId(/-pick-plus$/).click();
+    await expect(mug.getByTestId(/-pick-units$/)).toHaveText('1 of 1');
+    expect(minor(await mug.getByTestId(/-pick-amount$/).innerText())).not.toBe(half);
+    expect(minor(await page.getByTestId('terminal-leg-amount').innerText())).toBe(half);
+    // The pick is what tells the two apart: before TallyUI 6.52.0, Try again asked for the picked item's price, not the declined amount.
     await page.getByTestId('terminal-leg-retry').click();
     await expect.poll(() => collects.length, { timeout }).toBe(2);
     const retried = collects[1];
