@@ -11,7 +11,7 @@ import { RegisterService } from '../src/service/register.service';
 import * as strictShape from '../src/service/strict-shape';
 import { refundEnvelopeStrictErrors } from '../src/service/strict-shape';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload } from '../src/vendored/commands';
-import { SECOND_INSTANCE, bootstrapSecondInstance, createPluginTestEnvironment } from './env';
+import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 type ReadOrder = {
@@ -1274,17 +1274,22 @@ describe('order.refund v1', () => {
     });
   });
 
-  it.each(['repeatable read', 'serializable'])('#1251: two whole-order refunds queued on one order at %s: one applies, the other is refused', async isolation => {
+  it.each([
+    ['repeatable read', 'repeatable read'],
+    ['serializable', 'serializable'],
+    ['read committed', 'repeatable read'],
+    ['read committed', 'serializable'],
+  ])('#1251: two whole-order refunds queued on one order, the first at %s and the second at %s: the first applies, the second is refused', async (firstLevel, secondLevel) => {
     const second = await bootstrapSecondInstance(connection.rawConnection.options.database as string, {
-      paymentOptions, dbConnectionOptions: { extra: { options: `-c default_transaction_isolation=${isolation.replace(' ', '\\ ')}` } },
+      paymentOptions, dbConnectionOptions: { extra: { options: `-c default_transaction_isolation=${secondLevel.replace(' ', '\\ ')}` } },
     });
     secondInstances.push(second);
-    const { app, url } = second;
+    const { app, url: secondUrl } = second;
     expect(await app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))
-      .toEqual([{ default_transaction_isolation: isolation }]);
+      .toEqual([{ default_transaction_isolation: secondLevel }]);
 
     const resent: string[] = [];
-    async function send(command: RefundCommand): Promise<CommandResult> {
+    async function send(command: RefundCommand, url: string): Promise<CommandResult> {
       const request = { method: 'POST', headers: headers(refunder), body: JSON.stringify({ commands: [command] }) };
       let response = await fetch(`${url}/tally/v1/commands`, request);
       if (response.status === 503) {
@@ -1294,6 +1299,16 @@ describe('order.refund v1', () => {
       }
       expect(response.status).toBe(200);
       return (await response.json()).results[0];
+    }
+
+    async function waitFor(count: number): Promise<boolean> {
+      for (const start = performance.now(); performance.now() - start < 3000;) {
+        const rows = await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+          AND wait_event_type = 'Lock' AND state = 'active'`);
+        if (rows.length === count) return true;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      return false;
     }
 
     const sessions = [await openSession(), await openSession()];
@@ -1308,12 +1323,12 @@ describe('order.refund v1', () => {
     await holder.startTransaction();
     try {
       await holder.query('SELECT id FROM "order" WHERE id = $1 FOR UPDATE', [environment.decode(order.id)]);
-      pending = Promise.all(commands.map(send));
-      for (const start = performance.now(); !waiting && performance.now() - start < 3000;) {
-        waiting = (await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-          AND application_name = $1 AND wait_event_type = 'Lock' AND state = 'active'`, [SECOND_INSTANCE])).length === 2;
-        if (!waiting) await new Promise(resolve => setTimeout(resolve, 25));
-      }
+      const first = send(commands[0], firstLevel === 'read committed' ? base : secondUrl);
+      void first.catch(() => undefined);
+      const firstWaiting = await waitFor(1);
+      pending = Promise.all([first, send(commands[1], secondUrl)]);
+      void pending.catch(() => undefined);
+      waiting = await waitFor(2) && firstWaiting;
     } finally {
       try { await holder.commitTransaction(); } finally { await holder.release(); }
     }
@@ -1323,6 +1338,8 @@ describe('order.refund v1', () => {
       .filter(refund => refund.state !== 'Failed').reduce((sum, refund) => sum + refund.total, 0);
     expect(refunded).toBe(paid);
     expect(waiting).toBe(true);
+    expect(results[0].status).toBe('applied');
+    expect(results[1].status).toBe('rejected');
     expect(results.filter(result => result.status === 'applied')).toHaveLength(1);
     const rejected = results.filter(result => result.status === 'rejected');
     expect(rejected).toMatchObject([{ error: { code: 'quantity_exceeds' } }]);
