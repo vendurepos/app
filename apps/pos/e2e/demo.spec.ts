@@ -7858,6 +7858,41 @@ test('a demo cashier adds a coupon code, changes the cart and pays', async ({ pa
   expect(orders[0].payload.coupons[0].code).toBe('welcome10');
 });
 
+test('a sale whose coupon amount is wrong is refused and shows in Store health (#1219)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.evaluate(() => {
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (init?.method === 'POST' && url.endsWith('/tally/v1/commands')) {
+        const body = JSON.parse(String(init.body));
+        for (const command of body.commands) {
+          if (command.type !== 'order.create') continue;
+          const coupon = command.payload.coupons[0];
+          coupon.discountMinor += 1;
+          coupon.lines[0].discountMinor += 1;
+          return inner(input, { ...init, body: JSON.stringify(body) });
+        }
+      }
+      return inner(input, init);
+    };
+  });
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await addCoupon(page, 'WELCOME10');
+  await expect(page.getByTestId('cart').getByTestId('cart-coupon-welcome10')).toHaveText('−€0.80');
+  await checkout(page);
+  await typeAmount(page, '8.57');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect(page.getByTestId('orders-rejected')).toHaveText('1 order needs attention');
+  await page.getByTestId('store-health-open').click();
+  await expect(page.getByTestId('store-health-stuck-orders')).toHaveText('1 stuck');
+  expect(await mugStock(page)).toBe(MUG_SEED_STOCK);
+});
+
 test('an order discount and a coupon show apart, on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/demo');

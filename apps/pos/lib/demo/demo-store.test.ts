@@ -1382,6 +1382,51 @@ it('applies a v9 coupon to the order detail and refuses an unknown code', async 
   } });
 });
 
+it.each([
+  ['tax-inclusive, one short', true, 199, 19, 'total_mismatch', 218],
+  ['tax-exclusive, right', false, 219, 19, 'applied', 219],
+  ['tax-exclusive, one over', false, 220, 19, 'total_mismatch', 220],
+  ['worth nothing', false, 0, 0, 'coupon_invalid', 0],
+] as const)('#1219: checks the coupon amount the till sends: %s', async (_, pricesIncludeTax, discountMinor, discountTaxMinor, expected, tillMinor) => {
+  const session = await signedIn();
+  const before = new DemoStore(storage).orderSummaries().length;
+  const variantPrice = discountMinor ? 1190 : 4;
+  const customPrice = discountMinor ? 1000 : 4;
+  const customDiscount = discountMinor ? 100 : 0;
+  const coupon = { code: 'welcome10', couponId: 'demo-welcome10', discountMinor, discountTaxMinor, lines: [
+    { clientLineId: 'line', discountMinor: discountMinor - customDiscount, discountTaxMinor },
+    { clientLineId: 'custom', discountMinor: customDiscount, discountTaxMinor: 0 },
+  ] };
+  const variantNet = (pricesIncludeTax ? 1000 : variantPrice) - coupon.lines[0].discountMinor;
+  const customNet = customPrice - customDiscount - coupon.lines[1].discountMinor;
+  const taxMinor = Math.round(variantNet * 0.19);
+  const subtotalMinor = variantNet + customNet;
+  const totalMinor = subtotalMinor + taxMinor;
+  const command: CommandEnvelope<OrderCreatePayload> = { ...ORDER, version: 9, payload: {
+    ...ORDER.payload, pricesIncludeTax, coupons: [coupon],
+    lines: [{ ...ORDER.payload.lines[0], quantity: 1, unitPriceMinor: variantPrice },
+      { clientLineId: 'custom', custom: { name: 'Gift', taxStatus: 'none' }, quantity: 1, unitPriceMinor: customPrice, discountMinor: customDiscount }],
+    subtotalMinor, discountMinor: customDiscount, taxMinor, totalMinor,
+    payments: [{ clientPaymentId: 'payment', method: 'cash', amountMinor: totalMinor }],
+    display: { ...ORDER.payload.display!, taxInclusive: pricesIncludeTax, subtotalMinor: variantPrice + customPrice,
+      discountMinor: customDiscount + tillMinor, taxMinor, totalMinor, coupons: [{ code: 'welcome10', amountMinor: tillMinor }],
+      lines: [{ clientLineId: 'line', amountMinor: variantPrice, discounts: [] }, { clientLineId: 'custom', amountMinor: customPrice,
+        discounts: customDiscount ? [{ discountId: 'till', amountMinor: customDiscount }] : [] }] },
+    taxByRate: [{ ratePpm: 190000, netMinor: variantNet, taxMinor, grossMinor: variantNet + taxMinor },
+      { ratePpm: 0, netMinor: customNet, taxMinor: 0, grossMinor: customNet }],
+  } };
+  const [result] = await send(session, command);
+  expect(result.status).toBe(expected === 'applied' ? 'applied' : 'rejected');
+  if (expected === 'total_mismatch') {
+    expect(result.error).toEqual({ code: 'total_mismatch', message: "The POS coupon amounts differ from the server's",
+      data: { fields: [{ field: 'coupon:welcome10', tillMinor, serverMinor: 219 }] } });
+  } else if (expected === 'coupon_invalid') {
+    expect(result.error).toEqual({ code: 'coupon_invalid', message: "Coupon welcome10 doesn't apply to this sale",
+      data: { couponCode: 'welcome10' } });
+  }
+  expect(new DemoStore(storage).orderSummaries()).toHaveLength(before + (expected === 'applied' ? 1 : 0));
+});
+
 it('answers the receipt-email route for a known order and a plain address, keeping nothing', async () => {
   const summaries = new DemoStore().orderSummaries() as { code: string; customFields: { tallyClientOrderId: string | null } }[];
   const code = summaries.find(summary => summary.customFields.tallyClientOrderId)!.code;
