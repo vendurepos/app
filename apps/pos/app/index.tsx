@@ -1287,8 +1287,9 @@ function Sale({
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
       </View>
       {wide || stage.kind === 'tender' ? null : (
-        <PhoneTabBar tab={tab} onTab={setTab} count={cartItemCount(sale.order)}
-          cartName={cartTabLabel(sale.order, format, t)} lit={highlight === 'tab'} t={t} />
+        <PhoneTabBar tab={tab} onTab={setTab} count={stage.kind === 'receipt' ? 0 : cartItemCount(sale.order)}
+          cartName={stage.kind === 'receipt' ? t('vendurepos.till_screen.tab_cart') : cartTabLabel(sale.order, format, t)}
+          lit={highlight === 'tab'} t={t} />
       )}
       {approvalSheet.dialog}
       <ParkedSales sale={sale} parked={mine}

@@ -251,6 +251,10 @@ function sameEmail(a: string, b: string | undefined): boolean {
   return a.trim().toLowerCase() === b?.trim().toLowerCase();
 }
 
+function couponAmountMinor(line: { unitPriceMinor: number; quantity: number }): number {
+  return Math.round(line.unitPriceMinor * line.quantity * DEMO_COUPON.percent / PERCENT);
+}
+
 export function largestRemainder(total: number, weights: number[]): number[] {
   const sum = weights.reduce((sum, weight) => sum + weight, 0);
   const exact = weights.map(weight => total * (sum === 0 ? 1 : weight) / (sum || weights.length));
@@ -301,7 +305,7 @@ export class DemoStore {
     const amounts = [];
     for (const line of lines) {
       const price = line.unitPriceMinor * line.quantity;
-      const amountMinor = Math.round(price * DEMO_COUPON.percent / PERCENT);
+      const amountMinor = couponAmountMinor(line);
       if (!amountMinor) continue;
       if (amountMinor + (line.discountMinor ?? 0) > price) {
         return { status: 200, body: { refusal: `Coupon ${codes[0]} and the line's discount together exceed its price` } };
@@ -582,16 +586,8 @@ export class DemoStore {
     const charges = [...surcharges, ...shippingLines];
     const goodsGross = payload.totalMinor - charges.reduce((sum, charge) => sum + charge.priceWithTax, 0);
     const goodsNet = payload.totalMinor - payload.taxMinor - charges.reduce((sum, charge) => sum + charge.price, 0);
-    const allocations = (payload.coupons ?? []).flatMap(coupon => coupon.lines ?? []);
-    const weights = payload.lines.map(line => {
-      const coupons = allocations.filter(share => share.clientLineId === line.clientLineId)
-        .reduce((sum, share) => sum + share.discountMinor + (payload.pricesIncludeTax ? share.discountTaxMinor : 0), 0);
-      return Math.max(0, line.unitPriceMinor * line.quantity - (line.discountMinor ?? 0) - coupons);
-    });
-    const grossShares = largestRemainder(goodsGross, weights);
-    const netShares = largestRemainder(goodsNet, weights);
     const variants = this.products().flatMap(product => product.variants);
-    const lines = payload.lines.map((line, index) => {
+    const lineDetails = payload.lines.map(line => {
       const variant = variants.find(variant => variant.id === line.variantId);
       const taxClass = line.custom?.taxClass;
       const category = (variant ? DEMO_CATEGORIES.find(category => category.id === variant.taxCategory.id)
@@ -599,6 +595,23 @@ export class DemoStore {
         ?? DEMO_CATEGORIES.find(category => category.isDefault)!;
       const taxRate = !variant && line.custom?.taxStatus === 'none' ? 0
         : zoneRate(category.id);
+      return { variant, taxRate };
+    });
+    const allocations = (payload.coupons ?? []).flatMap(coupon => coupon.lines ?? []);
+    const weights = payload.lines.map(line => {
+      const coupons = allocations.filter(share => share.clientLineId === line.clientLineId)
+        .reduce((sum, share) => sum + share.discountMinor + (payload.pricesIncludeTax ? share.discountTaxMinor : 0), 0);
+      return Math.max(0, line.unitPriceMinor * line.quantity - (line.discountMinor ?? 0) - coupons);
+    });
+    // Share the total on the other tax basis using each line's own rate (#1216).
+    const grossWeights = payload.pricesIncludeTax ? weights
+      : weights.map((weight, index) => weight * (PERCENT + lineDetails[index].taxRate));
+    const netWeights = payload.pricesIncludeTax
+      ? weights.map((weight, index) => weight / (PERCENT + lineDetails[index].taxRate)) : weights;
+    const grossShares = largestRemainder(goodsGross, grossWeights);
+    const netShares = largestRemainder(goodsNet, netWeights);
+    const lines = payload.lines.map((line, index) => {
+      const { variant, taxRate } = lineDetails[index];
       const unitPrice = line.unitPriceMinor;
       const linePrice = unitPrice * line.quantity;
       return {
@@ -836,9 +849,23 @@ export class DemoStore {
       }
     }
     if (isOrder && result.status === 'applied') {
-      for (const { code } of p.coupons ?? []) {
+      for (const { code, discountMinor, discountTaxMinor } of p.coupons ?? []) {
         if (code.toLowerCase() !== DEMO_COUPON.code) {
           result = refuse('coupon_invalid', `Coupon ${code} isn't valid`, { couponCode: code });
+          break;
+        }
+        let serverMinor = 0;
+        for (const line of p.lines) serverMinor += couponAmountMinor(line);
+        if (serverMinor === 0) {
+          result = refuse('coupon_invalid', `Coupon ${code} doesn't apply to this sale`, { couponCode: code });
+          break;
+        }
+        // The plugin compares one amount per coupon in the order's tax mode. The demo compares exactly because its prices exclude tax.
+        const tillMinor = discountMinor + (p.pricesIncludeTax ? discountTaxMinor : 0);
+        if (tillMinor !== serverMinor) {
+          result = refuse('total_mismatch', "The POS coupon amounts differ from the server's", {
+            fields: [{ field: `coupon:${code}`, tillMinor, serverMinor }],
+          });
           break;
         }
       }

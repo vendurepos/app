@@ -466,6 +466,26 @@ test('a scan at checkout leaves a typed payment amount alone, and the keyboard s
   await expect(page.getByTestId('tender-entry-amount')).toHaveText('€2.00');
 });
 
+test('a scanner that sends Enter twice does not take the payment', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await page.getByTestId('tender-method-cash').click();
+  await page.keyboard.type('200', { delay: 60 });
+  await expect(page.getByTestId('tender-entry-amount')).toHaveText('€2.00');
+  await crossingKeys(page, [{ on: 'tender-take', keys: [...'400638133393', 'Enter', 'Enter'] }], 'tender-pane');
+  await expect(page.getByTestId('scan-not-found')).toContainText('400638133393');
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId('tender-entry-amount')).toHaveText('€2.00');
+  const legs = page.locator('[data-testid^="tender-leg-"]');
+  await expect(legs).toHaveCount(0);
+  await takePayment(page);
+  await expect(legs.first()).toBeVisible();
+});
+
 test('a scan with the quantity keypad open leaves the quantity alone', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
@@ -1595,6 +1615,98 @@ test("the Products panel edits the mug's price and stock inline, and the sell sc
 
   await page.getByTestId('products-open').click();
   await expect(page.getByTestId('product-tile-Tally Fixture Mug')).toContainText('€9.50');
+});
+
+test('a scan with the focus in a stock quantity never becomes the stock count (#1232)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await page.getByTestId('products-open').click();
+  const panel = page.getByTestId('products-panel');
+  await page.getByTestId('products-search').fill('TALLY-MUG');
+  const stock = panel.getByTestId(`product-stock-${MUG_VARIANT_ID}`);
+  await stock.focus();
+  await wedgeScan(page, '40063813');
+  await expect(page.getByTestId('scan-not-found')).toBeVisible();
+  await expect(panel).toHaveCount(0);
+
+  await page.getByTestId('products-open').click();
+  await page.getByTestId('products-search').fill('TALLY-MUG');
+  await expect(stock).toHaveValue(String(MUG_SEED_STOCK));
+  expect(await mugStock(page)).toBe(MUG_SEED_STOCK);
+});
+
+/** Opens the Products panel on the mug and returns the panel with its stock and price fields. */
+async function mugInProducts(page: Page) {
+  await page.getByTestId('products-open').click();
+  const panel = page.getByTestId('products-panel');
+  await page.getByTestId('products-search').fill('TALLY-MUG');
+  const stock = panel.getByTestId(`product-stock-${MUG_VARIANT_ID}`);
+  await expect(stock).toBeVisible();
+  return { panel, stock, price: panel.getByTestId(`product-price-${MUG_VARIANT_ID}`) };
+}
+
+async function demoTill(page: Page) {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+}
+
+test('a scan ending in Tab with the focus in a stock quantity or a price changes neither (#1244)', async ({ page }) => {
+  await demoTill(page);
+  for (const end of [['Tab'], ['Tab', 'Enter']]) {
+    const { panel, stock } = await mugInProducts(page);
+    await stock.focus();
+    await wedgeScan(page, '40063813', end);
+    await expect(page.getByTestId('scan-not-found')).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    await mugInProducts(page);
+    await expect(stock).toHaveValue(String(MUG_SEED_STOCK));
+    expect(await mugStock(page)).toBe(MUG_SEED_STOCK);
+    await page.getByTestId('products-open').click();
+    await expect(panel).toHaveCount(0);
+  }
+
+  const { panel, price } = await mugInProducts(page);
+  await price.focus();
+  await wedgeScan(page, '40063813', ['Tab']);
+  await expect(page.getByTestId('scan-not-found')).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await mugInProducts(page);
+  await expect(price).toHaveValue('8.00');
+});
+
+test('a digit typed into a stock quantity just before the focus leaves is saved with the rest (#1244)', async ({ page }) => {
+  await demoTill(page);
+  const { stock } = await mugInProducts(page);
+  await stock.fill('1');
+  // One synchronous step, so the focus leaves while the listener still holds the 2.
+  await page.evaluate((id) => {
+    const field = document.querySelector<HTMLInputElement>(`[data-testid="${id}"]`)!;
+    field.setSelectionRange(field.value.length, field.value.length);
+    const typed = field.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }));
+    if (typed) document.execCommand('insertText', false, '2');
+    document.querySelector<HTMLElement>('[data-testid="products-search"]')!.focus();
+  }, `product-stock-${MUG_VARIANT_ID}`);
+  await expect.poll(() => mugStock(page)).toBe(12);
+  await expect(stock).toHaveValue('12');
+  await expect(page.getByTestId('products-save-error')).toHaveCount(0);
+});
+
+test('a scan whose focus leaves a stock quantity halfway never becomes the stock count (#1244)', async ({ page }) => {
+  await demoTill(page);
+  const { panel, stock } = await mugInProducts(page);
+  await crossingKeys(page, [
+    { on: `product-stock-${MUG_VARIANT_ID}`, keys: [...'4006'] },
+    { on: 'products-refresh', keys: [...'3813', 'Enter'] },
+  ], 'products-panel');
+  await expect(page.getByTestId('scan-not-found')).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await mugInProducts(page);
+  await expect(stock).toHaveValue(String(MUG_SEED_STOCK));
+  expect(await mugStock(page)).toBe(MUG_SEED_STOCK);
 });
 
 test('the Products panel edits one variant of a multi-variant product, and its sibling keeps its price and stock', async ({ page }) => {
@@ -3681,6 +3793,45 @@ test("at phone width the Products and Cart tabs are a bar at the foot, with the 
   await expect(bar).toHaveCount(0);
 });
 
+test('at phone width the Cart tab does not count the finished sale on the paid screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  const cart = page.getByTestId('tab-cart');
+  const products = page.getByTestId('tab-products');
+  const count = page.getByTestId('tab-cart-count');
+  await cart.click();
+  await openRegister(page);
+  await products.click();
+  const search = page.getByRole('searchbox');
+  await search.fill('Mug');
+  const mug = await productTile(page, 'Tally Fixture Mug');
+  await mug.click();
+  await expectInCart(count, 1);
+
+  await cart.click();
+  await checkout(page);
+  await typeAmount(page, '20.00');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt).toBeVisible();
+  await expect(count).toHaveCount(0);
+  await expect(cart).toHaveAccessibleName('Cart');
+
+  await products.click();
+  await expect(receipt).toBeHidden();
+  await cart.click();
+  await expect(receipt).toBeVisible();
+  await receipt.getByTestId('new-sale').click();
+  await products.click();
+  await search.fill('Mug');
+  await mug.click();
+  await expectInCart(count, 1);
+  await expect(cart).toHaveAccessibleName(/^Cart \(1\)/);
+});
+
 test('checkout at phone width has no Products and Cart bar, also when the window narrows during it', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/demo');
@@ -4925,11 +5076,11 @@ test('an opening float set in Settings prefills Open register and offers it as a
   await page.getByTestId('settings-back').click();
 });
 
-async function crossingKeys(page: Page, steps: { on: string; keys: string[] }[]) {
+async function crossingKeys(page: Page, steps: { on: string; keys: string[] }[], container = 'open-register-card') {
   // Keep focus changes and keys synchronous so Playwright round trips cannot exceed the scanner's key gap.
-  await page.evaluate((steps) => {
+  await page.evaluate(({ steps, container }) => {
     for (const { on, keys } of steps) {
-      document.querySelector<HTMLElement>(`[data-testid="open-register-card"] [data-testid="${on}"]`)!.focus();
+      document.querySelector<HTMLElement>(`[data-testid="${container}"] [data-testid="${on}"]`)!.focus();
       for (const key of keys) {
         const target = document.activeElement ?? document.body;
         const init = { key, bubbles: true, cancelable: true };
@@ -4942,7 +5093,7 @@ async function crossingKeys(page: Page, steps: { on: string; keys: string[] }[])
         target.dispatchEvent(new KeyboardEvent('keyup', init));
       }
     }
-  }, steps);
+  }, { steps, container });
 }
 
 test('Tab in the opening float in the middle of a scan: the whole code scans and the register stays shut', async ({ page }) => {
@@ -7777,6 +7928,41 @@ test('a demo cashier adds a coupon code, changes the cart and pays', async ({ pa
   expect(orders[0].version).toBeGreaterThanOrEqual(6);
   expect(orders[0].payload.coupons).toHaveLength(1);
   expect(orders[0].payload.coupons[0].code).toBe('welcome10');
+});
+
+test('a sale whose coupon amount is wrong is refused and shows in Store health (#1219)', async ({ page }) => {
+  await page.goto('/demo');
+  await page.evaluate(() => {
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (init?.method === 'POST' && url.endsWith('/tally/v1/commands')) {
+        const body = JSON.parse(String(init.body));
+        for (const command of body.commands) {
+          if (command.type !== 'order.create') continue;
+          const coupon = command.payload.coupons[0];
+          coupon.discountMinor += 1;
+          coupon.lines[0].discountMinor += 1;
+          return inner(input, { ...init, body: JSON.stringify(body) });
+        }
+      }
+      return inner(input, init);
+    };
+  });
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await addCoupon(page, 'WELCOME10');
+  await expect(page.getByTestId('cart').getByTestId('cart-coupon-welcome10')).toHaveText('−€0.80');
+  await checkout(page);
+  await typeAmount(page, '8.57');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await expect(page.getByTestId('orders-rejected')).toHaveText('1 order needs attention');
+  await page.getByTestId('store-health-open').click();
+  await expect(page.getByTestId('store-health-stuck-orders')).toHaveText('1 stuck');
+  expect(await mugStock(page)).toBe(MUG_SEED_STOCK);
 });
 
 test('an order discount and a coupon show apart, on a phone', async ({ page }) => {

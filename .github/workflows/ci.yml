@@ -142,17 +142,17 @@ jobs:
   # Accepted risk: a build error inside rxdb-premium would print a code frame
   # of it to this public log; a healthy build never does.
   web-smoke:
-    name: Web smoke (Vendure dev store + Playwright) (shard ${{ matrix.shard }}/2)
+    name: Web smoke (Vendure dev store + Playwright) (shard ${{ matrix.shard }}/4)
     # Fork PRs get no RXDB_PREMIUM secret, so the licensed install cannot run there.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    # The suite took about 15.5 min in one job (Dec 2026, #627), so it runs as two shards, as demo-e2e does.
+    # Four shards since 2026-12-22 (#1180): two took 10 to 13 minutes against the 14-minute limit, and three put the slowest tests in one shard.
     # --fully-parallel lets --shard split the one spec file, and each shard has its own fresh dev store.
     timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -188,7 +188,7 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm --filter @vendurepos/pos exec playwright install chromium
       - name: Web smoke
-        run: pnpm smoke:web --fully-parallel --shard=${{ matrix.shard }}/2
+        run: pnpm smoke:web --fully-parallel --shard=${{ matrix.shard }}/4
       - name: Vendure log on failure
         if: failure()
         run: tail -n 150 dev/vendure-store/.run/vendure.log || true
@@ -261,17 +261,18 @@ jobs:
 
   # Plan VA9, not a required check: the demo build (EXPO_PUBLIC_VENDUREPOS_DEMO=1) with its CSP and e2e/demo.spec.ts, no Vendure store.
   # The web smoke's secret and artifact rules apply.
-  # Two shards since 2026-12-09 (app#771): one run was 190 tests in 10.7m plus ~1.6m of setup, so ~7m a shard against the
-  # 12-minute limit. --fully-parallel lets --shard split the one spec file; the gate keeps the old check name and turns a cancelled shard red.
+  # Three shards since 2026-12-22, because two shards of about 133 tests each took 9 to 12 minutes against the 12-minute limit.
+  # Two shards since 2026-12-09 (app#771).
+  # --fully-parallel lets --shard split the one spec file; the gate keeps the old check name and turns a cancelled shard red.
   demo-e2e:
-    name: Demo e2e (no backend) (shard ${{ matrix.shard }}/2)
+    name: Demo e2e (no backend) (shard ${{ matrix.shard }}/3)
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -308,7 +309,7 @@ jobs:
         run: pnpm --filter @vendurepos/pos exec playwright install chromium
       # Filtered like the install: the demo web export's build can print the licence token.
       - name: Demo e2e
-        run: '{ pnpm e2e:demo --fully-parallel --shard=${{ matrix.shard }}/2; } 2>&1 | grep -vi accessToken'
+        run: '{ pnpm e2e:demo --fully-parallel --shard=${{ matrix.shard }}/3; } 2>&1 | grep -vi accessToken'
         shell: bash
         # The bundle check compares the export with the licence token; it never prints it.
         env:
