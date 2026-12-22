@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **Two tills can no longer both take a coupon's last use at REPEATABLE READ (#1221).** On a store whose database connections default to REPEATABLE READ, two till sales at the same moment could each be recorded with the last use. The second sale now fails with a retryable error, and is refused when the till sends it again. Stores at READ COMMITTED, Postgres's default, were not affected and do not change.
+- **Two tills can no longer both take a coupon's last use at REPEATABLE READ (#1221).** On a store whose database connections default to REPEATABLE READ, two till sales at the same moment could each be recorded with the last use. This could happen even if only one of the store's servers was above READ COMMITTED. The second sale now fails with a retryable error, and is refused when the till sends it again. Stores where every server is at READ COMMITTED, Postgres's default, were not affected.
 
 ## 0.15.0 (2026-12-21)
 
