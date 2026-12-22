@@ -60,10 +60,16 @@ export class CouponCodesService {
     for (const code of codes) {
       for (const promotion of await this.matchingPromotions(ctx, code)) ids.add(promotion.id);
     }
+    const repo = this.connection.getRepository(ctx, Promotion);
     // Take the same row locks as Vendure's revalidateCouponCodesForOrder before checking usage.
     for (const id of [...ids].sort(compareVariantIds)) {
-      await this.connection.getRepository(ctx, Promotion).createQueryBuilder('promotion')
+      await repo.createQueryBuilder('promotion')
         .select('promotion.id').where({ id }).setLock('pessimistic_write').getOne();
+      // #1221: Above READ COMMITTED a waiting sale keeps its old snapshot and would count one use too few.
+      // Write at every level since the waiter may be on another server at a higher level. The row change makes
+      // Postgres fail it (40001) so the till resends. Disable listeners or TypeORM calls store subscribers without an entity.
+      await repo.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id })
+        .callListeners(false).execute();
     }
   }
 
