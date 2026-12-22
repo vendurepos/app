@@ -403,21 +403,25 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     expect((await app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))[0])
       .toEqual({ default_transaction_isolation: defaultIsolation });
     const service = app.get(OrderCreateService);
-    let resends = 0;
+    const resends: Array<{ id: string; code: string }> = [];
     const runAt: typeof run = async command => {
       const ctx = markTallyRoute(await app.get(RequestContextService).create({ apiType: 'custom' }));
       try {
         return await service.create(ctx, command);
       } catch (error) {
-        if (!(error instanceof TransientCommandError)) throw error;
-        resends++;
+        if (!(error instanceof TransientCommandError) || error.cause == null) throw error;
+        const cause = error.cause as { driverError?: { code?: string }; code?: string };
+        const code = cause.driverError?.code ?? cause.code;
+        if (code !== '40001') throw error;
+        resends.push({ id: command.id, code });
         return service.create(ctx, command);
       }
     };
     const { winner, loser, waiting, isolation } = await overlap(first, second, service, runAt);
     expect(await uses(p)).toBe(1);
-    expect(isolation).toBe(row === 'R9' ? 'read committed' : 'serializable');
-    if (row === 'R9') expect(resends).toBe(0);
+    expect(isolation).toBe(defaultIsolation);
+    expect(resends).toEqual([{ id: second.id, code: '40001' }]);
+    expect((await connection.getRepository(ctx, Promotion).findOneByOrFail({ id: p.id })).updatedAt).toEqual(p.updatedAt);
     expect(waiting).toBe(true);
     expect(winner.status).toBe('applied');
     expect(loser).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',

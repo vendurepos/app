@@ -199,13 +199,6 @@ export class OrderCreateService {
       });
       if (isTallyRoute(ctx)) markTallyRoute(commandCtx);
       outcome = await this.connection.withTransaction(commandCtx, async txCtx => {
-        // #1221: the count after the promotion lock must see the use committed while it waited.
-        // Leave SERIALIZABLE alone because Postgres detects the conflict itself.
-        if ((payload as { coupons?: OrderCoupon[] }).coupons?.length) {
-          const repo = this.connection.getRepository(txCtx, TallyCommand);
-          const [{ transaction_isolation: isolation }] = await repo.query('SHOW transaction_isolation');
-          if (isolation === 'repeatable read') await repo.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-        }
         // 5. The claim (its conflict handling is the safety net for a concurrent request), and the collision guard.
         const concurrent = await this.claim(txCtx, command);
         if (concurrent) return { result: concurrent };
