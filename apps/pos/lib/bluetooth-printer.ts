@@ -1,5 +1,5 @@
 import { BLUETOOTH_PRINT_SERVICES, createWebBluetoothSink, PrintError, type EscPosSink, type PrinterProfile, type WebBluetoothDevice } from '@tallyui/pos';
-import { inPrinterTurn } from './printer-turn';
+import { guardPrinter, inPrinterTurn } from './printer-turn';
 
 export type BluetoothPrinterDevice = WebBluetoothDevice & {
   readonly gatt?: (NonNullable<WebBluetoothDevice['gatt']> & { disconnect(): void }) | null;
@@ -93,7 +93,8 @@ export function bluetoothSinkFor(profile: PrinterProfile): EscPosSink | null {
               throw timeoutError;
             }
           }
-          return createWebBluetoothSink({ device }).write(bytes);
+          const gatt = device.gatt && guardPrinter(device.gatt, () => timeoutError);
+          return createWebBluetoothSink({ device: { name: device.name, gatt } }).write(bytes);
         };
         try {
           await Promise.race([print(), timeout]);
