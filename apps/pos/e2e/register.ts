@@ -108,6 +108,13 @@ export async function openRegisterPanel(page: Page) {
   await waitForBoxSettled(page.getByTestId('register-panel'), 'Expected the register panel to finish sliding in');
 }
 
+/** Press the register bar's cashier button once its box has stopped moving: a press straight after a sign-in landed while the layout changed (#928, #1255). */
+export async function openCashierSheet(page: Page) {
+  const cashier = page.getByTestId('register-bar-cashier');
+  await waitForBoxSettled(cashier, 'Expected the register bar cashier button to keep the same box for three consecutive reads');
+  await cashier.click();
+}
+
 /** Press Orders' "This till" scope once its box has stopped moving, and check it took (#928: a press during layout went to orders-panel). */
 export async function chooseTillOrders(page: Page) {
   const scope = page.getByTestId('orders-scope-till');

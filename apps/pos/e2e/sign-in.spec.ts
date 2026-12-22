@@ -5,7 +5,7 @@ import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmoun
 import { addCoupon, addOrderDiscount } from './order-discount';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openRegisterPanel, waitForBoxSettled } from './register';
+import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openCashierSheet, openRegister, openRegisterPanel, waitForBoxSettled } from './register';
 import { wedgeScan } from './wedge';
 
 // TallyUI 6.46.0 charge-form.tsx labels the name field by charge kind.
@@ -2351,7 +2351,7 @@ test('a sale parked on a hand-over waits for the cashier who parked it: the next
   await page.getByTestId('sign-in-password').fill(password);
   await page.getByTestId('sign-in-submit').click();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
-  await page.getByTestId('register-bar-cashier').click();
+  await openCashierSheet(page);
   await expect(page.getByTestId('hand-to-0')).toContainText('Super Admin');
   await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
@@ -2386,7 +2386,7 @@ test('a sale open at sign-out waits for its own cashier: the next one to sign in
   await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
   await page.getByTestId('sign-in-submit').click();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
-  await page.getByTestId('register-bar-cashier').click();
+  await openCashierSheet(page);
   await expect(page.getByTestId('hand-to-0')).toContainText('Super Admin');
   await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
@@ -2412,7 +2412,7 @@ test('a cart left when the till stopped without signing out waits for its own ca
   await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
   await page.getByTestId('sign-in-submit').click();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
-  await page.getByTestId('register-bar-cashier').click();
+  await openCashierSheet(page);
   await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
   // The restore at mount is asynchronous.
@@ -2461,7 +2461,7 @@ async function expectSaleWaitsForSuperAdmin(page: Page, second: { email: string;
   await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
   await page.getByTestId('sign-in-submit').click();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
-  await page.getByTestId('register-bar-cashier').click();
+  await openCashierSheet(page);
   await expect(page.getByTestId('hand-to-0')).toContainText('Super Admin');
   await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
@@ -3674,6 +3674,7 @@ test('a blind checked cashier keeps a blind closure sheet when the till key may 
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(page.getByTestId('closure-blind-counted')).toBeVisible();
   await expect(page.getByTestId('closure-blind-counted')).toContainText('€100.00');
+  expect(await page.evaluate(key => Object.keys(localStorage).filter(name => name.startsWith('vendurepos.register.blindClose.') && name.endsWith('.' + localStorage.getItem(key))).map(name => localStorage.getItem(name)), BOUND_REGISTER_ID_KEY)).toEqual(['1']);
   await expect(page.getByTestId('closure-figures')).toHaveCount(0);
   await expect(page.getByTestId('closure-print')).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { __closureLeak?: string[] }).__closureLeak)).toEqual([]);

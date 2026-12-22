@@ -101,6 +101,14 @@ export class RefundService {
         const locked = orderId === undefined ? undefined : await this.connection.getRepository(tx, Order)
           // ADR 0010: NO KEY UPDATE still serialises refunds of one order, but lets Vendure's admin refundOrder, which holds the PaymentIntent lock, insert rows that reference this order, so the two cannot deadlock.
           .createQueryBuilder('order').setLock('for_no_key_update').where('order.id = :id', { id: orderId }).getOne();
+        if (locked) {
+          const orders = this.connection.getRepository(tx, Order);
+          // #1251: Above READ COMMITTED a waiting refund keeps its old snapshot and misses the refund it waited for.
+          // Changing the row makes Postgres fail the waiter (40001) so the till resends.
+          // Write at every level because the waiter may be on another server with a different isolation level.
+          await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' })
+            .where({ id: locked.id }).callListeners(false).execute();
+        }
         const order = locked ? await this.orderService.findOne(tx, locked.id) : undefined;
         if (!order) throw new Unstored(refuse(id, 'invalid_payload', `orderId: no order ${payload.orderId} in this channel`));
         if (payload.clientOrderId !== undefined && payload.clientOrderId !== order.customFields.tallyClientOrderId) {
