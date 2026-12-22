@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Overlapping commands on the same register.** On a store at REPEATABLE READ or SERIALIZABLE, a refund, a cash movement, an open or a closure that waited for another command on the same register could act on the register's old state. For example, a refund could be recorded in a session that had just closed. The command that waited is now asked to try again and then gets the right answer (#1253).
+
 ## 0.15.0 (2026-12-21)
 
 **Coupon codes on till sales, the channel's shipping methods for the till, and larger dropped till updates.**

@@ -175,6 +175,14 @@ export class RegisterService {
   async lockRegister(tx: RequestContext, registerId: string): Promise<void> {
     await this.connection.getRepository(tx, TallyCommand).query('SELECT pg_advisory_xact_lock($1, hashtext($2))',
       [REGISTER_LOCK_NAMESPACE, JSON.stringify([String(tx.channelId), registerId])]);
+    const registers = this.connection.getRepository(tx, TallyRegister);
+    const [row] = await registers.query('SHOW transaction_isolation');
+    if (row.transaction_isolation !== 'read committed') {
+      // Write the row unchanged so Postgres raises 40001 if the wait left us with a stale snapshot.
+      // Disable listeners because TypeORM would call the store's subscribers without an entity.
+      await registers.createQueryBuilder().update().set({ receivedAt: () => '"receivedAt"' })
+        .where({ channelId: String(tx.channelId), id: registerId }).callListeners(false).execute();
+    }
   }
 
   /** ADR 0007 d4.2: the session (or the session an alias names) when it is a session of registerId that is neither closed,

@@ -3,7 +3,7 @@ import { TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { Not } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { TallyRegisterClosure, TallyRegisterMovement, TallyRegisterSession } from '../src';
+import { TallyRegister, TallyRegisterClosure, TallyRegisterMovement, TallyRegisterSession } from '../src';
 import { REGISTER_LOCK_NAMESPACE } from '../src/service/constants';
 import type { AnyCommandEnvelope, CommandResult, OrderRefundEnvelope, RegisterCommandType } from '../src/vendored/commands';
 import { SECOND_INSTANCE, bootstrapSecondInstance, createPluginTestEnvironment } from './env';
@@ -198,9 +198,23 @@ describe.each(['repeatable read', 'serializable'])('overlapping commands on one 
     const previous = await openSession();
     await setup(closure(previous));
     const { registerId } = previous;
+    const registers = connection.rawConnection.getRepository(TallyRegister);
+    const { receivedAt } = await registers.findOneByOrFail({ channelId, id: registerId });
     const a = open({ registerId, sessionId: randomUUID() }), b = open({ registerId, sessionId: randomUUID() });
     const { results, resent, queued } = await overlap(registerId, a, b);
+    expect((await registers.findOneByOrFail({ channelId, id: registerId })).receivedAt).toEqual(receivedAt);
     expect(await connection.rawConnection.getRepository(TallyRegisterSession).countBy({ registerId, id: Not(previous.sessionId) })).toBe(1);
+    expect(queued).toBe(true);
+    expect(results[0].status).toBe('applied');
+    expect(results[1]).toMatchObject({ status: 'rejected', error: { code: 'register_session_already_open', data: { sessionId: a.payload.sessionId } } });
+    expect(resent).toEqual([b.id]);
+  });
+
+  it('V5: two first opens of a new register: the second is refused and names the open session', async () => {
+    const registerId = randomUUID();
+    const a = open({ registerId, sessionId: randomUUID() }), b = open({ registerId, sessionId: randomUUID() });
+    const { results, resent, queued } = await overlap(registerId, a, b);
+    expect(await connection.rawConnection.getRepository(TallyRegisterSession).countBy({ registerId })).toBe(1);
     expect(queued).toBe(true);
     expect(results[0].status).toBe('applied');
     expect(results[1]).toMatchObject({ status: 'rejected', error: { code: 'register_session_already_open', data: { sessionId: a.payload.sessionId } } });
