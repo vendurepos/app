@@ -15,9 +15,15 @@ export VENDURE_PLUGIN_PACKED=1
 WEB_PORT=8099
 
 store=$(mktemp -d "${TMPDIR:-/tmp}/vendurepos-e2e.XXXXXX")
+touch "$store/.started"
 web_pid=
 teardown() {
   local status=$?
+  # The runner is temporary, so Playwright's page snapshot goes with it (#1177).
+  if [ "$status" != 0 ]; then
+    find apps/pos/test-results -type f -name error-context.md -newer "$store/.started" \
+      -exec printf 'e2e: %s\n' {} \; -exec head -n 300 {} \; 2>/dev/null || true
+  fi
   # The store is temporary, so its log goes with it: show the end of it on a failure.
   if [ "$status" != 0 ] && [ -f "$store/.run/vendure.log" ]; then
     tail -n 80 "$store/.run/vendure.log"

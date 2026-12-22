@@ -1,9 +1,9 @@
-import { couponPricingBasis, createOrderBuilder, createTaxContext, type Order, type StorePricedAccepted } from '@tallyui/pos';
+import { couponPricingBasis, createOrderBuilder, createTaxContext, saleLogger, type Order, type StorePricedAccepted } from '@tallyui/pos';
 import { afterEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { COUPON_PRICING_TIMEOUT_MS, createTillDiscountCodes, type CouponPricingInputs } from './coupon-pricing';
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const context = { connectorId: 'vendure', baseUrl: 'https://store.test', headers: { Authorization: 'Bearer t' } };
 const inputs = (currency = 'EUR', precision = 2): CouponPricingInputs => ({
@@ -120,10 +120,21 @@ it('treats a network error as transient and clears the timer without retrying', 
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('keeps the connection refusal when the body fails to arrive', async () => {
+  const warn = vi.spyOn(saleLogger, 'warn');
+  vi.stubGlobal('fetch', async () => Object.assign(new Response(), {
+    text: vi.fn().mockRejectedValue(new TypeError('offline')),
+  }));
+  expect(await client.find('welcome10', sale())).toStrictEqual(transient);
+  expect(warn).not.toHaveBeenCalled();
+});
+
 it.each([201, 202, 400, 401, 403, 404, 408, 429, 500, 502, 503, 504])('handles HTTP %i', async status => {
   vi.useFakeTimers();
+  const warn = vi.spyOn(saleLogger, 'warn');
   const fetch = respond({ refusal: 'ignored' }, status);
   expect(await client.find('welcome10', sale())).toStrictEqual(status === 400 ? unsupported : transient);
+  expect(warn).not.toHaveBeenCalled();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -161,9 +172,17 @@ it.each<[string, unknown]>([
   ['negative amount', answer(-1)],
   ['fractional amount', answer(0.5)],
   ['unsafe amount', answer(Number.MAX_SAFE_INTEGER + 1)],
-])('treats %s as a transient bad answer', async (_, body) => {
+])('treats %s as a transient bad answer', async (kind, body) => {
+  const warn = vi.spyOn(saleLogger, 'warn');
+  const state = sale();
   respond(body);
-  expect(await client.find('welcome10', sale())).toStrictEqual(transient);
+  expect(await client.find('welcome10', state)).toStrictEqual({
+    refusal: "The store couldn't price coupon welcome10", transient: true,
+  });
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn).toHaveBeenCalledWith('unreadable coupon price answer', {
+    orderId: state.order.id, error: kind === 'non-JSON' ? 'Not JSON' : expect.stringMatching(/.+/),
+  });
 });
 
 it.each([
@@ -171,7 +190,21 @@ it.each([
   ['constructor', {}],
 ] as const)('rejects %s unless priced by an own key of a plain object', async (code, priced) => {
   respond({ priced });
-  expect(await client.find(code, sale())).toStrictEqual(transient);
+  expect(await client.find(code, sale())).toStrictEqual({
+    refusal: `The store couldn't price coupon ${code}`, transient: true,
+  });
+});
+
+it('names the second code when its answer is unreadable after accepting the first', async () => {
+  const state = sale();
+  respond(answer(100));
+  const result = await client.find('welcome10', state);
+  if (!('found' in result)) throw new Error(result.refusal);
+  state.accepted.set('welcome10', result.found);
+  respond(answer(100));
+  expect(await client.find('second', state)).toStrictEqual({
+    refusal: "The store couldn't price coupon second", transient: true,
+  });
 });
 
 it.each(['request', 'body'])('aborts a stalled %s at the original deadline', async stage => {
@@ -181,7 +214,7 @@ it.each(['request', 'body'])('aborts a stalled %s at the original deadline', asy
       init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
     if (stage === 'request') return stalled();
     await new Promise(resolve => setTimeout(resolve, 500));
-    return Object.assign(new Response(), { json: stalled });
+    return Object.assign(new Response(), { text: stalled });
   });
   vi.stubGlobal('fetch', fetch);
   const result = client.find('welcome10', sale());

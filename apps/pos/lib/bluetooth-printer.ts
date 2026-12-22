@@ -1,4 +1,5 @@
 import { BLUETOOTH_PRINT_SERVICES, createWebBluetoothSink, PrintError, type EscPosSink, type PrinterProfile, type WebBluetoothDevice } from '@tallyui/pos';
+import { guardPrinter, inPrinterTurn } from './printer-turn';
 
 export type BluetoothPrinterDevice = WebBluetoothDevice & {
   readonly gatt?: (NonNullable<WebBluetoothDevice['gatt']> & { disconnect(): void }) | null;
@@ -66,40 +67,43 @@ export function bluetoothSinkFor(profile: PrinterProfile): EscPosSink | null {
         throw new PrintError('unavailable', 'Bluetooth printer not chosen');
       }
       rememberBluetoothPrinter(profile.id, device);
-      clearTimeout(idleTimers.get(device));
-      runningJobs.set(device, (runningJobs.get(device) ?? 0) + 1);
-      const limit = CONNECT_TIMEOUT_MS + Math.ceil(bytes.length / BYTES_PER_WRITE) * TIMEOUT_PER_WRITE_MS;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let timeoutError: PrintError | undefined;
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          timeoutError = new PrintError('unavailable', 'Bluetooth print job timed out');
-          reject(timeoutError);
-          device.gatt?.disconnect();
-        }, limit);
-      });
-      const print = async () => {
-        // disconnect() can leave connect() pending. Check for timeout before the sink can start writing.
-        if (device.gatt && !device.gatt.connected) {
-          try {
-            await device.gatt.connect();
-          } catch (error) {
-            throw new PrintError('failed', `${device.name || 'Bluetooth printer'}: connect failed: ${error instanceof Error ? error.message : error}`, { cause: error });
+      return inPrinterTurn(device, async () => {
+        clearTimeout(idleTimers.get(device));
+        runningJobs.set(device, (runningJobs.get(device) ?? 0) + 1);
+        const limit = CONNECT_TIMEOUT_MS + Math.ceil(bytes.length / BYTES_PER_WRITE) * TIMEOUT_PER_WRITE_MS;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let timeoutError: PrintError | undefined;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            timeoutError = new PrintError('unavailable', 'Bluetooth print job timed out');
+            reject(timeoutError);
+            device.gatt?.disconnect();
+          }, limit);
+        });
+        const print = async () => {
+          // disconnect() can leave connect() pending. Check for timeout before the sink can start writing.
+          if (device.gatt && !device.gatt.connected) {
+            try {
+              await device.gatt.connect();
+            } catch (error) {
+              throw new PrintError('failed', `${device.name || 'Bluetooth printer'}: connect failed: ${error instanceof Error ? error.message : error}`, { cause: error });
+            }
+            if (timeoutError) {
+              scheduleIdleDisconnect(device); // An active retry will start the timer when it finishes.
+              throw timeoutError;
+            }
           }
-          if (timeoutError) {
-            scheduleIdleDisconnect(device); // An active retry will start the timer when it finishes.
-            throw timeoutError;
-          }
+          const gatt = device.gatt && guardPrinter(device.gatt, () => timeoutError);
+          return createWebBluetoothSink({ device: { name: device.name, gatt } }).write(bytes);
+        };
+        try {
+          await Promise.race([print(), timeout]);
+        } finally {
+          clearTimeout(timer);
+          runningJobs.set(device, runningJobs.get(device)! - 1);
+          if (device.gatt?.connected) scheduleIdleDisconnect(device);
         }
-        return createWebBluetoothSink({ device }).write(bytes);
-      };
-      try {
-        await Promise.race([print(), timeout]);
-      } finally {
-        clearTimeout(timer);
-        runningJobs.set(device, runningJobs.get(device)! - 1);
-        if (device.gatt?.connected) scheduleIdleDisconnect(device);
-      }
+      });
     },
   };
 }

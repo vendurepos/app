@@ -261,3 +261,53 @@ it('cancels the idle drop during a second job, disconnects after one idle minute
   expect(gatt.connect).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it('a timeout on one saved printer does not cut off the same printer saved twice', async () => {
+  const { device, writes, gatt } = printer('MTP-II', true);
+  chooser(device);
+  rememberBluetoothPrinter('stuck', device);
+  rememberBluetoothPrinter('waiting', device);
+  const first = expect(bluetoothSinkFor(profile('stuck'))!.write(Uint8Array.of(99))).rejects.toMatchObject({ code: 'unavailable' });
+  const second = bluetoothSinkFor(profile('waiting'))!.write(bytes);
+  await vi.advanceTimersByTimeAsync(30_099);
+  expect(gatt.disconnect).not.toHaveBeenCalled();
+  expect(writes).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  await first;
+  expect(gatt.disconnect).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(340);
+  await second;
+  expect(writes).toEqual([...bytes]);
+});
+
+it("a job that timed out while finding the print service never prints on the next job's connection", async () => {
+  const { device, writes, gatt } = printer();
+  chooser(device);
+  rememberBluetoothPrinter('searching', device);
+  rememberBluetoothPrinter('next', device);
+  const held = Promise.withResolvers<never>();
+  vi.spyOn(gatt, 'getPrimaryService').mockImplementationOnce(() => held.promise);
+  const first = expect(bluetoothSinkFor(profile('searching'))!.write(Uint8Array.of(99))).rejects.toThrow('Bluetooth print job timed out');
+  const second = bluetoothSinkFor(profile('next'))!.write(bytes);
+  await vi.advanceTimersByTimeAsync(30_100);
+  await first;
+  await vi.advanceTimersByTimeAsync(1);
+  expect(writes).toEqual([...bytes.slice(0, 20)]);
+  held.reject(new DOMException('Disconnected', 'NetworkError'));
+  await vi.advanceTimersByTimeAsync(340);
+  await second;
+  expect(writes).toEqual([...bytes]);
+});
+
+it('prints two receipts for one printer saved twice one after the other', async () => {
+  const { device, writes } = printer();
+  chooser(device);
+  rememberBluetoothPrinter('first', device);
+  rememberBluetoothPrinter('second', device);
+  const receipt = new Uint8Array(41).fill(99);
+  const first = bluetoothSinkFor(profile('first'))!.write(receipt);
+  const second = bluetoothSinkFor(profile('second'))!.write(bytes);
+  await vi.advanceTimersByTimeAsync(680);
+  await Promise.all([first, second]);
+  expect(writes).toEqual([...receipt, ...bytes]);
+});
