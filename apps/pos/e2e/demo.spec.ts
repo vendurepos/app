@@ -1642,7 +1642,9 @@ async function mugInProducts(page: Page) {
   await page.getByTestId('products-open').click();
   const panel = page.getByTestId('products-panel');
   await page.getByTestId('products-search').fill('TALLY-MUG');
-  return { panel, stock: panel.getByTestId(`product-stock-${MUG_VARIANT_ID}`), price: panel.getByTestId(`product-price-${MUG_VARIANT_ID}`) };
+  const stock = panel.getByTestId(`product-stock-${MUG_VARIANT_ID}`);
+  await expect(stock).toBeVisible();
+  return { panel, stock, price: panel.getByTestId(`product-price-${MUG_VARIANT_ID}`) };
 }
 
 async function demoTill(page: Page) {
