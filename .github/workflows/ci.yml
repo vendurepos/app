@@ -142,17 +142,17 @@ jobs:
   # Accepted risk: a build error inside rxdb-premium would print a code frame
   # of it to this public log; a healthy build never does.
   web-smoke:
-    name: Web smoke (Vendure dev store + Playwright) (shard ${{ matrix.shard }}/3)
+    name: Web smoke (Vendure dev store + Playwright) (shard ${{ matrix.shard }}/4)
     # Fork PRs get no RXDB_PREMIUM secret, so the licensed install cannot run there.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    # Three shards since 2026-12-22 (#1180): two took 10 to 13 minutes against the 14-minute limit, so one slow build cancelled a run.
+    # Four shards since 2026-12-22 (#1180): two took 10 to 13 minutes against the 14-minute limit, and three put the slowest tests in one shard.
     # --fully-parallel lets --shard split the one spec file, and each shard has its own fresh dev store.
     timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -188,7 +188,7 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm --filter @vendurepos/pos exec playwright install chromium
       - name: Web smoke
-        run: pnpm smoke:web --fully-parallel --shard=${{ matrix.shard }}/3
+        run: pnpm smoke:web --fully-parallel --shard=${{ matrix.shard }}/4
       - name: Vendure log on failure
         if: failure()
         run: tail -n 150 dev/vendure-store/.run/vendure.log || true
