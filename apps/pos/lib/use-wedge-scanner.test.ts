@@ -465,6 +465,23 @@ it('a stall inside a scan that has left a money field does not let its Enter thr
   expect(input.value).toBe(CODE.slice(0, 1));
 });
 
+it('a digit typed right after Tab goes into the next money field after an earlier scan left one', () => {
+  const first = moneyInput('');
+  const second = moneyInput('');
+  const button = document.body.appendChild(document.createElement('button'));
+  type(CODE.slice(0, 6), WEDGE_GAP_MS, first, false);
+  type(CODE.slice(6), WEDGE_GAP_MS, button);
+  vi.advanceTimersByTime(150);
+
+  type('1', WEDGE_GAP_MS, first, false);
+  keyPresses(['Tab'], WEDGE_GAP_MS, first);
+  type('2', WEDGE_GAP_MS, second, false);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(first.value).toBe('1');
+  expect(second.value).toBe('2');
+});
+
 it('with a prefix and suffix stored, a fast burst wrapped in them scans the code inside', () => {
   saveScannerAffixes({ prefix: '*', suffix: '#' });
   try {
