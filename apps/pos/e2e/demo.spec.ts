@@ -3651,6 +3651,45 @@ test("at phone width the Products and Cart tabs are a bar at the foot, with the 
   await expect(bar).toHaveCount(0);
 });
 
+test('at phone width the Cart tab does not count the finished sale on the paid screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  const cart = page.getByTestId('tab-cart');
+  const products = page.getByTestId('tab-products');
+  const count = page.getByTestId('tab-cart-count');
+  await cart.click();
+  await openRegister(page);
+  await products.click();
+  const search = page.getByRole('searchbox');
+  await search.fill('Mug');
+  const mug = await productTile(page, 'Tally Fixture Mug');
+  await mug.click();
+  await expectInCart(count, 1);
+
+  await cart.click();
+  await checkout(page);
+  await typeAmount(page, '20.00');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt).toBeVisible();
+  await expect(count).toHaveCount(0);
+  await expect(cart).toHaveAccessibleName('Cart');
+
+  await products.click();
+  await expect(receipt).toBeHidden();
+  await cart.click();
+  await expect(receipt).toBeVisible();
+  await receipt.getByTestId('new-sale').click();
+  await products.click();
+  await search.fill('Mug');
+  await mug.click();
+  await expectInCart(count, 1);
+  await expect(cart).toHaveAccessibleName(/^Cart \(1\)/);
+});
+
 test('checkout at phone width has no Products and Cart bar, also when the window narrows during it', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/demo');
