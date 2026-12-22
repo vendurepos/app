@@ -4925,6 +4925,86 @@ test('an opening float set in Settings prefills Open register and offers it as a
   await page.getByTestId('settings-back').click();
 });
 
+async function crossingKeys(page: Page, steps: { on: string; keys: string[] }[]) {
+  // Keep focus changes and keys synchronous so Playwright round trips cannot exceed the scanner's key gap.
+  await page.evaluate((steps) => {
+    for (const { on, keys } of steps) {
+      document.querySelector<HTMLElement>(`[data-testid="open-register-card"] [data-testid="${on}"]`)!.focus();
+      for (const key of keys) {
+        const target = document.activeElement ?? document.body;
+        const init = { key, bubbles: true, cancelable: true };
+        const typed = target.dispatchEvent(new KeyboardEvent('keydown', init));
+        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+          if (typed && key.length === 1) document.execCommand('insertText', false, key);
+        } else if (typed && key === 'Enter' && target instanceof HTMLElement) {
+          target.click();
+        }
+        target.dispatchEvent(new KeyboardEvent('keyup', init));
+      }
+    }
+  }, steps);
+}
+
+test('Tab in the opening float in the middle of a scan: the whole code scans and the register stays shut', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  const card = page.getByTestId('open-register-card');
+  const amount = card.getByTestId('open-register-amount');
+  await amount.fill('');
+  await crossingKeys(page, [
+    { on: 'open-register-amount', keys: [...'4006', 'Tab'] },
+    { on: 'open-register-button', keys: [...'38133393', 'Enter'] },
+  ]);
+  await expect(page.getByTestId('scan-not-found')).toContainText('400638133393');
+  await expect(amount).toHaveValue('4006');
+  await expect(card).toBeVisible();
+});
+
+test('a scan that leaves the opening float before Tab changes no amount', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  const card = page.getByTestId('open-register-card');
+  const amount = card.getByTestId('open-register-amount');
+  await amount.fill('90.00');
+  await crossingKeys(page, [
+    { on: 'open-register-amount', keys: [...'4006'] },
+    { on: 'open-register-button', keys: ['Tab', ...'38133393', 'Enter'] },
+  ]);
+  await expect(page.getByTestId('scan-not-found')).toContainText('400638133393');
+  await expect(amount).toHaveValue('90.00');
+  await expect(card).toBeVisible();
+});
+
+test("a digit typed just before a float chip is pressed does not join the chip's amount", async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openSettings(page, 'register');
+  await page.getByTestId('opening-float').fill('150');
+  await page.getByTestId('opening-float-save').click();
+  await expect(page.getByTestId('opening-float-saved')).toBeVisible();
+  await expect(page.getByTestId('opening-float')).toHaveValue('150.00');
+  await page.getByTestId('settings-back').click();
+
+  const card = page.getByTestId('open-register-card');
+  const amount = card.getByTestId('open-register-amount');
+  await amount.fill('90.00');
+  await amount.selectText();
+  await page.evaluate(() => {
+    const card = document.querySelector('[data-testid="open-register-card"]')!;
+    const input = card.querySelector<HTMLInputElement>('[data-testid="open-register-amount"]')!;
+    const init = { key: '5', bubbles: true, cancelable: true };
+    if (input.dispatchEvent(new KeyboardEvent('keydown', init))) document.execCommand('insertText', false, '5');
+    input.dispatchEvent(new KeyboardEvent('keyup', init));
+    card.querySelector<HTMLElement>('[data-testid="open-register-chip-configured"]')!.click();
+  });
+  // Wait past the held digit's release time to check it never reaches the amount set by the chip.
+  await page.waitForTimeout(300);
+  await expect(amount).toHaveValue('150.00');
+});
+
 test('a demo till prints an X report mid-shift and stays open', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
