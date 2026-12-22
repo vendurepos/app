@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A coupon's last use can no longer be taken twice at REPEATABLE READ (#1221).** On a store whose database connections default to REPEATABLE READ, two till sales at the same moment could both take the last use. A sale with a coupon code now runs at READ COMMITTED there, so the second till is refused. READ COMMITTED, Postgres's default, was never affected.
+
 ## 0.15.0 (2026-12-21)
 
 **Coupon codes on till sales, the channel's shipping methods for the till, and larger dropped till updates.**
