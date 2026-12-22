@@ -385,9 +385,11 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
   });
 
   it.each([
-    ['R9', 'repeatable read'],
-    ['R10', 'serializable'],
-  ])('%s: one use across overlapping tills at %s (#1221)', async (row, defaultIsolation) => {
+    ['R9', 'repeatable read', 'repeatable read'],
+    ['R10', 'serializable', 'serializable'],
+    ['R11', 'repeatable read', 'read committed'],
+    ['R12', 'serializable', 'read committed'],
+  ])('%s: one use across overlapping tills at %s, the first till at %s (#1221)', async (row, defaultIsolation, firstIsolation) => {
     const p = await promotion(row, { usageLimit: 1 });
     // Different products keep a shared stock row lock from masking a double use.
     const { command: first } = await sale([row], [mug()]);
@@ -417,9 +419,25 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
         return service.create(ctx, command);
       }
     };
-    const { winner, loser, waiting, isolation } = await overlap(first, second, service, runAt);
+    const updates: unknown[] = [];
+    const subscribers = connection.rawConnection.subscribers;
+    const subscriber: typeof subscribers[number] = {
+      listenTo: () => Promotion,
+      beforeUpdate: event => { updates.push(event.entity); },
+    };
+    app.get(TransactionalConnection).rawConnection.subscribers.push(subscriber);
+    subscribers.push(subscriber);
+    let result: Awaited<ReturnType<typeof overlap>>;
+    try {
+      result = firstIsolation === 'read committed'
+        ? await overlap(first, second, recipe, command => command.id === first.id ? run(command) : runAt(command))
+        : await overlap(first, second, service, runAt);
+    } finally {
+      subscribers.splice(subscribers.indexOf(subscriber), 1);
+    }
+    const { winner, loser, waiting, isolation } = result;
     expect(await uses(p)).toBe(1);
-    expect(isolation).toBe(defaultIsolation);
+    expect(isolation).toBe(firstIsolation);
     expect(resends).toEqual([{ id: second.id, code: '40001' }]);
     expect((await connection.getRepository(ctx, Promotion).findOneByOrFail({ id: p.id })).updatedAt).toEqual(p.updatedAt);
     expect(waiting).toBe(true);
@@ -427,6 +445,7 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     expect(loser).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',
       data: { couponCode: row, storeCode: 'COUPON_CODE_LIMIT_ERROR' } } });
     await unstored(second);
+    expect(updates).toEqual([]);
   });
 
   it('R8: malformed coupons, allocations and display rows are invalid_payload over HTTP and never stored', async () => {
