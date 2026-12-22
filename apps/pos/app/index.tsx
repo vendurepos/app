@@ -1185,13 +1185,13 @@ function Sale({
   // v2's sale-screen shortcuts (AUDIT §21): only while the till is on screen; TallyUI's dialogs and TenderPane silence them.
   return (
     <ShortcutProvider enabled={focused && !settingsOpen && !panelOpen && !registerClosing}>
-    <View className={wide ? (cartSide === 'left' ? 'flex-1 flex-row-reverse' : 'flex-1 flex-row') : 'flex-1'}>
       {notice && overSheet ? (
         // Drawn after the Z sheet, so above it, and below its unsynced note: a scan is never silent.
         <Portal name="scan-notice">
           <View className="fixed left-1/2 top-20 z-50 -translate-x-1/2 rounded-md border border-border bg-background px-4 py-2">{notice}</View>
         </Portal>
       ) : notice ? <View dataSet={{ print: 'hide' }} className="border-b border-border px-4 py-2">{notice}</View> : null}
+    <View className={wide ? (cartSide === 'left' ? 'flex-1 flex-row-reverse' : 'flex-1 flex-row') : 'flex-1'}>
       {/* The tab not shown is hidden, never unmounted: the catalogue keeps its search and the cart its stage. */}
       <View testID="till-catalogue" dataSet={{ print: 'hide' }} className="flex-1" style={catalogueHidden ? { display: 'none' } : undefined}>
         {/* A failed first pull is not loading despite having no sync timestamp. */}

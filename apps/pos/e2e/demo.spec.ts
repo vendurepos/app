@@ -485,6 +485,36 @@ test('a scan with the quantity keypad open leaves the quantity alone', async ({ 
   await expect(line.getByTestId('quantity-popover-trigger')).toHaveText('3');
 });
 
+test("an unmatched scan's notice is a line above the catalogue and the cart, however long the code", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  const catalogue = page.getByTestId('till-catalogue');
+  const cart = page.getByTestId('till-cart');
+  const notice = page.getByTestId('scan-not-found');
+  const catalogueBefore = (await catalogue.boundingBox())!;
+  const cartBefore = (await cart.boundingBox())!;
+
+  for (const code of ['4006381333931', '1234567890'.repeat(15)]) {
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await wedgeScan(page, code);
+    await expect(notice).toContainText(code);
+    const catalogueBox = (await catalogue.boundingBox())!;
+    const cartBox = (await cart.boundingBox())!;
+    const noticeBox = (await notice.boundingBox())!;
+    expect(catalogueBox.x).toBe(catalogueBefore.x);
+    expect(catalogueBox.width).toBe(catalogueBefore.width);
+    expect(cartBox.x).toBe(cartBefore.x);
+    expect(cartBox.width).toBe(cartBefore.width);
+    expect(noticeBox.y + noticeBox.height).toBeLessThanOrEqual(catalogueBox.y);
+    expect(noticeBox.y + noticeBox.height).toBeLessThanOrEqual(cartBox.y);
+    expect(noticeBox.x + noticeBox.width).toBeLessThanOrEqual(960);
+  }
+  await page.screenshot({ path: test.info().outputPath('1226-scan-notice-vendurepos.png') });
+});
+
 async function orderEntries(page: Page) {
   await page.getByTestId('orders-open').click();
   await chooseTillOrders(page);
