@@ -609,6 +609,31 @@ it('Tab after a scan has left a money field delivers nothing to it', () => {
   expect(enters).not.toHaveBeenCalled();
 });
 
+it("Tab in a second money field delivers only that field's keys", () => {
+  const first = moneyInput('');
+  const second = moneyInput('');
+  type(CODE.slice(0, 4), WEDGE_GAP_MS, first, false);
+  type(CODE.slice(4, 6), WEDGE_GAP_MS, second, false);
+  press('Tab', second);
+  type(CODE.slice(6), WEDGE_GAP_MS, second);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(first.value).toBe('');
+  expect(second.value).toBe(CODE.slice(4, 6));
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it('a digit typed well before a scan that a stall queued behind it is kept', () => {
+  const input = moneyInput('');
+  type('5', WEDGE_GAP_MS, input, false);
+  const last = performance.now();
+  queued([...CODE, 'Enter'], last + 100, input);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(input.value).toBe('5');
+  expect(enters).not.toHaveBeenCalled();
+});
+
 it('with a prefix and suffix stored, a fast burst wrapped in them scans the code inside', () => {
   saveScannerAffixes({ prefix: '*', suffix: '#' });
   try {
