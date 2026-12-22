@@ -176,13 +176,12 @@ export class RegisterService {
     await this.connection.getRepository(tx, TallyCommand).query('SELECT pg_advisory_xact_lock($1, hashtext($2))',
       [REGISTER_LOCK_NAMESPACE, JSON.stringify([String(tx.channelId), registerId])]);
     const registers = this.connection.getRepository(tx, TallyRegister);
-    const [row] = await registers.query('SHOW transaction_isolation');
-    if (row.transaction_isolation !== 'read committed') {
-      // Write the row unchanged so Postgres raises 40001 if the wait left us with a stale snapshot.
-      // Disable listeners because TypeORM would call the store's subscribers without an entity.
-      await registers.createQueryBuilder().update().set({ receivedAt: () => '"receivedAt"' })
-        .where({ channelId: String(tx.channelId), id: registerId }).callListeners(false).execute();
-    }
+    // ADR-068 d8: an unknown register id creates the register. Write an existing row unchanged
+    // so a waiting command above READ COMMITTED fails with 40001 and is resent instead of acting on its old snapshot.
+    // Write at every level because the waiter may be on another server at a different isolation level.
+    // Disable listeners because the write leaves existing register data unchanged.
+    await registers.createQueryBuilder().insert().values({ channelId: String(tx.channelId), id: registerId })
+      .orUpdate(['channelId'], ['channelId', 'id']).updateEntity(false).callListeners(false).execute();
   }
 
   /** ADR 0007 d4.2: the session (or the session an alias names) when it is a session of registerId that is neither closed,
@@ -326,8 +325,6 @@ export class RegisterService {
       }
       if (takeover) await repo(TallyRegisterSessionStatus).insert({ channelId, sessionId: live.id, status: 'superseded', at: p.openedAt,
         counted: null, closedBy: null, approvedBy: null, commandId });
-      // ADR-068 d8: an unknown register id creates the register.
-      await repo(TallyRegister).createQueryBuilder().insert().values({ channelId, id: p.registerId }).orIgnore().execute();
       const opened = repo(TallyRegisterSession).create({
         channelId, id: p.sessionId, registerId: p.registerId, storeKey: p.storeKey ?? null, businessDay: p.businessDay ?? null,
         openedAt: p.openedAt, openedBy: p.openedBy ?? null, expectedFloatMinor: p.expectedFloatMinor ?? null,
