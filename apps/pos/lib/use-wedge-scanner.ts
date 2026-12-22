@@ -71,6 +71,8 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
     let settle: ReturnType<typeof setTimeout> | undefined;
     // Whether this burst's held keys have gone into the field already.
     let flushed = false;
+    // A burst that has already left its money field continues when its held keys go in.
+    let left = false;
     // Typing reaches a keypad through its document listener, or a money field at the caret, replacing a selection.
     function flush() {
       clearTimeout(release);
@@ -96,7 +98,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       setValue(field, field.value.slice(0, start) + held + field.value.slice(field.selectionEnd ?? start));
       field.setSelectionRange(start + held.length, start + held.length);
       held = '';
-      flushed = true;
+      flushed = !left;
     }
     // The release timer runs on the wall clock: a main thread stalled mid-scan fires it before the scan's queued keys
     // are handled (#88). So it yields once, letting queued input in first, and flushes only if no key came meanwhile.
@@ -120,10 +122,12 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       }
       const into = money ?? keypad(target);
       if (!burst) gapMs = loadScannerKeyGapMs();
-      const fast = event.timeStamp - lastKeyAt < gapMs && money === (field instanceof HTMLInputElement ? field : null);
+      // Once keys have gone into a money field, a key elsewhere starts a new burst.
+      const fast = event.timeStamp - lastKeyAt < gapMs && !(flushed && field instanceof HTMLInputElement && money !== field);
       if (event.key === 'Enter') {
         const code = stripScanAffixes(burst, loadScannerAffixes());
         burst = '';
+        lastKeyAt = -Infinity;
         // A flush into a money input makes the burst typing: no restore undoes its onChangeText. A stall can put part
         // of a scan into a keypad, but the scan's Enter is still stopped.
         if (!fast || code.length < loadScannerMinLength() || (flushed && field instanceof HTMLInputElement)) {
@@ -145,17 +149,21 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           stopped.clear();
           field = into;
           flushed = false;
+          left = false;
         }
+        if (field instanceof HTMLInputElement && money !== field) left = true;
         burst = fast ? burst + event.key : event.key;
         lastKeyAt = event.timeStamp;
-        // Every key into a money field, and every digit into a keypad, the first included, is held until the run is known:
+        // Hold the starting money field's keys or the starting keypad's digits until the run is known:
         // a key that typed would change an amount or a quantity, which no later restore undoes. Any key of the run, a letter
         // too, keeps the held ones waiting.
         if (field) {
           clearTimeout(release);
           release = setTimeout(settleRun, gapMs);
         }
-        if (field && (money || (/^[0-9.,]$/.test(event.key) && !event.altKey && !event.isComposing && event.keyCode !== 229))) {
+        if (field && (field instanceof HTMLInputElement
+          ? money === field
+          : !money && /^[0-9.,]$/.test(event.key) && !event.altKey && !event.isComposing && event.keyCode !== 229)) {
           event.preventDefault();
           held += event.key;
           if (!money) {
