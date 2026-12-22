@@ -294,7 +294,13 @@ export class RegisterService {
       const live = await this.openSessionOf(tx, p.registerId);
       if (command.version >= 2) {
         const recorded = await this.resolveSession(tx, p.sessionId);
-        if (recorded && (await this.sessionState(tx, recorded)).status === 'superseded') return this.supersededRefusal(tx, commandId, recorded);
+        if (recorded && (await this.sessionState(tx, recorded)).status === 'superseded') {
+          // The lock created the register; a refused open must not leave one with no session.
+          if (await repo(TallyRegisterSession).countBy({ channelId, registerId: p.registerId }) === 0) {
+            await repo(TallyRegister).delete({ channelId, id: p.registerId });
+          }
+          return this.supersededRefusal(tx, commandId, recorded);
+        }
       }
       if (command.version === 1 && live && p.sessionId === live.id && live.deviceId === command.deviceId) {
         const { status } = await this.sessionState(tx, live);
