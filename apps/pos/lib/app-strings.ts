@@ -642,6 +642,7 @@ export const APP_EN = {
   'vendurepos.coupon_fee.fee_refused': 'Remove the coupon from this sale to add a fee.',
   'vendurepos.coupon_fee.block': 'Remove the fee or the coupon from this sale to take payment.',
   'vendurepos.coupon_pricing.sale_unsupported': "This store can't price a coupon for this sale",
+  'vendurepos.coupon_pricing.unreadable': "The store couldn't price coupon {code}",
   'vendurepos.coupon_pricing.exceeds_line': "Coupon {code} and the line's discount together exceed its price",
   'vendurepos.coupon_pricing.amount_unsupported': "Coupon {code} gives an amount smaller than the currency's smallest coin, which the till can't apply",
   'vendurepos.receipt_email.button': 'Email receipt',
