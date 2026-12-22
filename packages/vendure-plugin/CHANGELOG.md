@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Two tills can no longer both refund the same order at REPEATABLE READ (#1251).** On a store whose database connections default to REPEATABLE READ, two till refunds of one order at the same moment could both pay out. The second refund now fails with a retryable error, and is refused when the till sends it again. Stores at READ COMMITTED, Postgres's default, were not affected and do not change.
+
 ## 0.15.0 (2026-12-21)
 
 **Coupon codes on till sales, the channel's shipping methods for the till, and larger dropped till updates.**

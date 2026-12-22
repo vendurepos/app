@@ -35,7 +35,7 @@ describe('order.refund v1', () => {
   const paymentOptions = { paymentMethodHandlers: [dummyPaymentHandler] };
   const environment = createPluginTestEnvironment({ paymentOptions });
   const { server, adminClient, shopClient, variantIds } = environment;
-  let second: Awaited<ReturnType<typeof bootstrapSecondInstance>> | undefined;
+  const secondInstances: Awaited<ReturnType<typeof bootstrapSecondInstance>>[] = [];
   let connection: TransactionalConnection;
   let reconciler: PendingRefundReconciler;
   let base: string;
@@ -55,13 +55,13 @@ describe('order.refund v1', () => {
     auditor = await tokenWith(['TallyPosSell', 'TallyPosRefund', 'ApproveTallyPosVariance']);
   });
   afterAll(async () => {
-    await second?.app.close();
+    for (const second of secondInstances) await second.app.close();
     await server.destroy();
   });
 
   const headers = (token: Record<string, string>) => ({ 'Content-Type': 'application/json', 'X-Tally-Protocol': '1', ...token });
-  async function post(command: unknown, token = refunder, baseUrl = base): Promise<CommandResult> {
-    const response = await fetch(`${baseUrl}/tally/v1/commands`, {
+  async function post(command: unknown, token = refunder): Promise<CommandResult> {
+    const response = await fetch(`${base}/tally/v1/commands`, {
       method: 'POST', headers: headers(token), body: JSON.stringify({ commands: [command] }),
     });
     expect(response.status).toBe(200);
@@ -1274,16 +1274,31 @@ describe('order.refund v1', () => {
     });
   });
 
-  it('#1251: two whole-order refunds queued on one order at REPEATABLE READ: one applies, the other is refused', async () => {
-    second = await bootstrapSecondInstance(connection.rawConnection.options.database as string, {
-      paymentOptions, dbConnectionOptions: { extra: { options: '-c default_transaction_isolation=repeatable\\ read' } },
+  it.each(['repeatable read', 'serializable'])('#1251: two whole-order refunds queued on one order at %s: one applies, the other is refused', async isolation => {
+    const second = await bootstrapSecondInstance(connection.rawConnection.options.database as string, {
+      paymentOptions, dbConnectionOptions: { extra: { options: `-c default_transaction_isolation=${isolation.replace(' ', '\\ ')}` } },
     });
+    secondInstances.push(second);
     const { app, url } = second;
     expect(await app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))
-      .toEqual([{ default_transaction_isolation: 'repeatable read' }]);
+      .toEqual([{ default_transaction_isolation: isolation }]);
+
+    const resent: string[] = [];
+    async function send(command: RefundCommand): Promise<CommandResult> {
+      const request = { method: 'POST', headers: headers(refunder), body: JSON.stringify({ commands: [command] }) };
+      let response = await fetch(`${url}/tally/v1/commands`, request);
+      if (response.status === 503) {
+        expect(await response.json()).toMatchObject({ code: 'transient', id: command.id });
+        resent.push(command.id);
+        response = await fetch(`${url}/tally/v1/commands`, request);
+      }
+      expect(response.status).toBe(200);
+      return (await response.json()).results[0];
+    }
 
     const sessions = [await openSession(), await openSession()];
     const { order } = await sell(2);
+    const { updatedAt } = await storedOrder(order);
     const lines = order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity, restock: false }));
     const commands = sessions.map(session => refundFor(order, session, { lines }));
     let pending: Promise<CommandResult[]>;
@@ -1293,7 +1308,7 @@ describe('order.refund v1', () => {
     await holder.startTransaction();
     try {
       await holder.query('SELECT id FROM "order" WHERE id = $1 FOR UPDATE', [environment.decode(order.id)]);
-      pending = Promise.all(commands.map(command => post(command, refunder, url)));
+      pending = Promise.all(commands.map(send));
       for (const start = performance.now(); !waiting && performance.now() - start < 3000;) {
         waiting = (await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
           AND application_name = $1 AND wait_event_type = 'Lock' AND state = 'active'`, [SECOND_INSTANCE])).length === 2;
@@ -1309,6 +1324,9 @@ describe('order.refund v1', () => {
     expect(refunded).toBe(paid);
     expect(waiting).toBe(true);
     expect(results.filter(result => result.status === 'applied')).toHaveLength(1);
-    expect(results.filter(result => result.status === 'rejected')).toMatchObject([{ error: { code: 'quantity_exceeds' } }]);
+    const rejected = results.filter(result => result.status === 'rejected');
+    expect(rejected).toMatchObject([{ error: { code: 'quantity_exceeds' } }]);
+    expect(resent).toEqual([rejected[0].id]);
+    expect((await storedOrder(order)).updatedAt).toEqual(updatedAt);
   });
 });
