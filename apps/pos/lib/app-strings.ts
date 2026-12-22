@@ -82,7 +82,7 @@ export const APP_EN = {
   'vendurepos.settings_barcode.key_gap_help': "From {min} to {max}; {usual} suits most scanners. Raise it if a slow scanner's codes are typed instead of scanned.",
   'vendurepos.settings_barcode.key_gap_error': 'Enter a gap from {min} to {max} ms.',
   'vendurepos.settings_barcode.min_length': 'Shortest barcode the scanner reads',
-  'vendurepos.settings_barcode.min_length_help': 'From {min} to {max} characters. A shorter fast burst is treated as typing.',
+  'vendurepos.settings_barcode.min_length_help': 'From {min} to {max} characters. A shorter fast burst is treated as typing. The prefix and suffix count.',
   'vendurepos.settings_barcode.min_length_error': 'Enter a whole number from {min} to {max}.',
   'vendurepos.settings_barcode.barcode_field': 'Barcode custom field: {field}. Set when signing in.',
   'vendurepos.settings_barcode.barcode_field_none': 'none',

@@ -37,14 +37,18 @@ function setValue(input: HTMLInputElement, value: string) {
 
 /**
  * Calls `onScan(code)` for a keyboard-wedge scan wherever the focus is: a burst of scanner-fast printable keys at least
- * as long as the till's scanner setting (WEDGE_MIN_LENGTH by default), ended by a scanner-fast Enter.
- * The scan's Enter, and outside a field or keypad every scanner-fast key of the burst (keydown and keyup), go no further,
- * so a scanned space or letter never presses a focused row, switch, tab or button (#798); the burst's first key,
- * typed at any speed, still does.
+ * as long as the till's scanner setting (WEDGE_MIN_LENGTH by default) including affixes, ended by a scanner-fast Enter.
+ * The scan's Enter goes no further. To keep a space or letter from pressing a focused control (#798), stop fast
+ * characters there on keydown and keyup, including the first within a gap of Enter. Auto-repeats during a run pass.
+ * Composing characters pass but count towards the run.
  * As in WCPOS, a key typed into a text input, textarea or contenteditable belongs to the typist whatever its
  * speed, and drops any burst begun outside it: a field handles its own Enter (the catalogue's search looks the code up).
  * A money field is the exception (Front desk, 2026-09-30: a barcode in an amount is a money error). A money field and
- * the payment, quantity and price keypads hold their keys back until the run proves to be typing or a scan.
+ * the payment, quantity and price keypads each hold their own keys. Focus changes and early delivery keep the run
+ * intact. Enter drops any keys still held for a scan or delivers them for typing.
+ * No timing rule can tell these cases apart: a digit typed within a gap before a scan is read with it, so the code
+ * is not found and the digit is lost. Tab in a money field mid-scan or a full stall there leaves the preceding
+ * digits in the amount. The whole code still scans and its Enter is stopped.
  * Web only: a native hardware keyboard is out of scope, so on native this does nothing.
  * While `active` is false the listener leaves every key alone: it prevents nothing, scans nothing and plays nothing.
  * An `onScan` that returns null dropped the scan as a duplicate of a direct one (lib/device-scanner.ts): no sound.
@@ -56,49 +60,40 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
   useEffect(() => { activeRef.current = active; });
   useEffect(() => {
     if (Platform.OS !== 'web') return;
-    let burst = '';
+    let state: 'IDLE' | 'RUN' | 'AFTER' = 'IDLE';
+    let text = '';
     // Keys stopped on both keydown and keyup: a role="button" presses on the keyup (#798).
     const stopped = new Set<string>();
     let lastKeyAt = -Infinity;
     let gapMs = WEDGE_KEY_GAP_MS;
-    // The money field or keypad, and the keys kept out of it until the run proves not to be a scan.
-    let field: HTMLElement | null = null;
-    let replayTarget: HTMLElement | null = null;
-    let replayPanel: HTMLElement | null = null;
+    const held = new Map<HTMLElement, { keys: string; value?: string; target: HTMLElement | null }>();
     let replaying = false;
-    let held = '';
     let release: ReturnType<typeof setTimeout> | undefined;
     let settle: ReturnType<typeof setTimeout> | undefined;
-    // Whether this burst's held keys have gone into the field already.
-    let flushed = false;
-    // A burst that has already left its money field continues when its held keys go in.
-    let left = false;
-    // Typing reaches a keypad through its document listener, or a money field at the caret, replacing a selection.
-    function flush() {
-      clearTimeout(release);
-      if (!field || !held) return;
-      if (!(field instanceof HTMLInputElement)) {
-        const keys = held;
-        held = '';
-        flushed = true;
+    function flush(only?: HTMLElement) {
+      for (const [field, { keys, value, target }] of held) {
+        if (only && field !== only) continue;
+        held.delete(field);
+        if (field instanceof HTMLInputElement) {
+          if (!field.isConnected || field.value !== value) continue;
+          const start = field.selectionStart ?? field.value.length;
+          setValue(field, field.value.slice(0, start) + keys + field.value.slice(field.selectionEnd ?? start));
+          field.setSelectionRange(start + keys.length, start + keys.length);
+          continue;
+        }
         // Every open popover listens on the whole document, so replay digits only into the line popover they were
         // typed in and only while it is open. Its panel stands in for a remounted button. The payment pane never falls back.
-        const popover = replayPanel?.matches(POPOVER_PANELS) ? replayPanel : null;
+        const popover = field.matches(POPOVER_PANELS) ? field : null;
         const open = popover?.isConnected && isOpen(popover);
-        const to = popover && !open ? null : replayTarget?.isConnected ? replayTarget : open ? popover : null;
-        if (!to?.isConnected || keypad(to) !== field) return;
+        const to = popover && !open ? null : target?.isConnected ? target : open ? popover : null;
+        if (!to?.isConnected || keypad(to) !== field) continue;
         replaying = true;
         for (const key of keys) {
           to.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
         }
         replaying = false;
-        return;
       }
-      const start = field.selectionStart ?? field.value.length;
-      setValue(field, field.value.slice(0, start) + held + field.value.slice(field.selectionEnd ?? start));
-      field.setSelectionRange(start + held.length, start + held.length);
-      held = '';
-      flushed = !left;
+      if (!held.size) clearTimeout(release);
     }
     // The release timer runs on the wall clock: a main thread stalled mid-scan fires it before the scan's queued keys
     // are handled (#88). So it yields once, letting queued input in first, and flushes only if no key came meanwhile.
@@ -110,83 +105,76 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       if (replaying) return;
       if (!activeRef.current) {
         flush();
-        burst = '';
+        state = 'IDLE';
         stopped.clear();
         return;
+      }
+      if (state !== 'RUN') gapMs = loadScannerKeyGapMs();
+      if (state !== 'IDLE' && event.timeStamp - lastKeyAt >= gapMs) {
+        if (state === 'RUN') {
+          flush();
+          gapMs = loadScannerKeyGapMs();
+        }
+        state = 'IDLE';
       }
       const target = event.target as HTMLElement | null;
       const money = moneyField(target);
       if (!money && (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable)) {
-        burst = '';
+        flush();
+        state = 'IDLE';
         return;
       }
-      const into = money ?? keypad(target);
-      if (!burst) gapMs = loadScannerKeyGapMs();
-      // Once keys have gone into a money field, a key elsewhere starts a new burst.
-      const fast = event.timeStamp - lastKeyAt < gapMs && !(flushed && field instanceof HTMLInputElement && money !== field);
       if (event.key === 'Enter') {
-        const code = stripScanAffixes(burst, loadScannerAffixes());
-        burst = '';
-        lastKeyAt = -Infinity;
-        // A flush into a money input makes the burst typing: no restore undoes its onChangeText. A stall can put part
-        // of a scan into a keypad, but the scan's Enter is still stopped.
-        if (!fast || code.length < loadScannerMinLength() || (flushed && field instanceof HTMLInputElement)) {
+        const scan = state === 'RUN' && text.length >= loadScannerMinLength();
+        state = 'AFTER';
+        lastKeyAt = event.timeStamp;
+        if (!scan) {
           flush();
           return;
         }
         event.preventDefault();
         event.stopPropagation();
-        // Drop the scan's held keys.
         clearTimeout(release);
-        held = '';
-        const added = latest.current(code);
+        held.clear();
+        const added = latest.current(stripScanAffixes(text, loadScannerAffixes()));
         if (added !== null && loadScanSounds()) playScanSound(added === true ? 'hit' : 'miss');
-      } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
-        if (!fast) {
-          flush();
-          if (burst) gapMs = loadScannerKeyGapMs();
-          // A new burst: a key stopped in an earlier one whose keyup never came no longer swallows a keyup.
-          stopped.clear();
-          field = into;
-          flushed = false;
-          left = false;
-        }
-        if (field instanceof HTMLInputElement && money !== field) left = true;
-        burst = fast ? burst + event.key : event.key;
-        lastKeyAt = event.timeStamp;
-        // Hold the starting money field's keys or the starting keypad's digits until the run is known:
-        // a key that typed would change an amount or a quantity, which no later restore undoes. Any key of the run, a letter
-        // too, keeps the held ones waiting.
-        if (field) {
-          clearTimeout(release);
-          release = setTimeout(settleRun, gapMs);
-        }
-        if (field && (field instanceof HTMLInputElement
-          ? money === field
-          : !money && /^[0-9.,]$/.test(event.key) && !event.altKey && !event.isComposing && event.keyCode !== 229)) {
+        return;
+      }
+      const field = money ?? keypad(target);
+      if (event.key.length !== 1 || event.ctrlKey || event.metaKey) {
+        if (state === 'RUN' && field && event.key !== 'Shift') flush(field);
+        return;
+      }
+      if (state === 'IDLE') stopped.clear();
+      text = state === 'RUN' ? text + event.key : event.key;
+      lastKeyAt = event.timeStamp;
+      if (!event.isComposing && event.keyCode !== 229) {
+        if (field && (money || (/^[0-9.,]$/.test(event.key) && !event.altKey))) {
           event.preventDefault();
-          held += event.key;
+          const entry = held.get(field) ?? { keys: '', value: money?.value, target };
+          entry.keys += event.key;
+          entry.target = target;
+          held.set(field, entry);
           if (!money) {
             event.stopPropagation();
-            replayTarget = target;
-            replayPanel = field;
-            if (fast && !event.repeat) stopped.add(event.key);
+            if (state !== 'IDLE' && !event.repeat) stopped.add(event.key);
           }
-        } else if (fast && !event.repeat) {
-          // A held key's auto-repeat is not a scan key: stopping it would swallow the keyup that ends its press.
-          // Outside a text field, a scanner-fast key would press the focused control (a row, a switch, a tab) (#798).
+        } else if (state === 'AFTER' || (state === 'RUN' && !event.repeat)) {
           event.preventDefault();
           event.stopPropagation();
           stopped.add(event.key);
         }
-      } else if (event.key !== 'Shift') {
-        // The named keys and shortcuts (Backspace, Delete, the arrows, Cmd+A) neither extend nor end a burst, but act on
-        // what the field shows, so the held keys go in first. Shift, which a scanner sends for a capital, changes nothing.
-        flush();
+      }
+      state = 'RUN';
+      if (held.size) {
+        clearTimeout(release);
+        release = setTimeout(settleRun, gapMs);
       }
     }
     function onKeyUp(event: KeyboardEvent) {
       if (!activeRef.current) {
+        flush();
+        state = 'IDLE';
         stopped.clear();
         return;
       }
