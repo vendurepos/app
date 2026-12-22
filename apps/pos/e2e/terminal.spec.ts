@@ -775,4 +775,40 @@ describe('live Stripe Terminal at the till', () => {
     expect(payload.payments).toMatchObject([{ ...card, reference: pi, amountMinor: minor(total) }]);
     await expect.poll(async () => (await intent(pi)).status, { timeout }).toBe('succeeded');
   });
+
+  test('c22 a declined percent payment is retried at the same amount, never the rest of the sale (TallyUI#3056)', async ({ page }) => {
+    const total = await sale(page), half = Math.round(minor(total) / 2);
+    const tender = page.getByTestId('tender-pane');
+    await tender.getByTestId('tender-split-chip').click();
+    await tender.getByTestId('tender-percent').click();
+    await tender.getByTestId('tender-percent-50').click();
+    await expect.poll(async () => minor(await tender.getByTestId('tender-entry-amount').innerText())).toBe(half);
+    expect(half).toBeLessThan(minor(total));
+    const declined = await collect(page);
+    expect((await intent(declined.pi)).amount).toBe(half);
+    await present(true);
+    await expect(page.getByTestId('terminal-leg-status')).toContainText(/failed|declined/i, { timeout });
+    // Try again itself, not Choose another way and Take: the retry must carry the declined payment's own amount.
+    await page.getByTestId('terminal-leg-retry').click();
+    await expect.poll(() => collects.length, { timeout }).toBe(2);
+    const retried = collects[1];
+    expect(retried.pi).not.toBe(declined.pi);
+    expect((await intent(retried.pi)).amount).toBe(half);
+    expect(minor(await page.getByTestId('terminal-leg-amount').innerText())).toBe(half);
+    await present();
+    await expect(page.getByTestId(`tender-leg-${retried.leg}-status`)).toHaveText('Captured', { timeout });
+    expect(minor(await page.getByTestId('cart').getByTestId('cart-remaining').innerText())).toBe(minor(total) - half);
+    await page.getByTestId('tender-method-cash').click();
+    await takePayment(page);
+    const payload = await complete(page);
+    expect(payload.payments).toHaveLength(2);
+    expect(payload.payments).toMatchObject([{ ...card, reference: retried.pi, amountMinor: half },
+      { method: 'cash', amountMinor: minor(total) - half }]);
+    expect(payload.payments.map(payment => payment.reference)).not.toContain(declined.pi);
+    // A cash-ending sale enables Print before the store answers, so wait for the settled order before reading the capture.
+    await expect.poll(async () => (await ordersFor(retried.pi)).map(payments => payments.sort((left, right) => left.method.localeCompare(right.method))), { timeout })
+      .toMatchObject([[{ method: 'cash', state: 'Settled' }, { ...settledCard, transactionId: retried.pi }]]);
+    expect(await intent(retried.pi)).toMatchObject({ status: 'succeeded', amount_received: half });
+    expect(['canceled', 'requires_payment_method']).toContain((await intent(declined.pi)).status);
+  });
 });
