@@ -5,9 +5,10 @@ import {
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
+import { markTallyRoute } from '../src/config/strategies';
 import type { CommandResult } from '../src/vendored/commands';
 import { roundMicrosToMinor, taxMicros } from '../src/vendored/tax-exact';
-import { createPluginTestEnvironment } from './env';
+import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 type Sale = ReturnType<typeof orderCommand>;
@@ -311,30 +312,22 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     expect(await uses(p)).toBe(3);
   });
 
-  it.each(['R6', 'R7'])('%s: one use across overlapping tills, then R7 resends with a till discount', async row => {
-    const p = await promotion(row, { usageLimit: 1 });
-    // R6: the till that takes the lock sends another letter case, so the promotion lookup must ignore case.
-    const first = await sale([row === 'R6' ? row.toLowerCase() : row]), second = await sale([row]);
-    first.command.deviceId = 'till-1';
-    second.command.deviceId = 'till-2';
-    // Use distinct customers so even a first walk-in sale cannot serialise these transactions by email.
-    first.command.payload.customer = { email: `${row}-a@example.com` };
-    second.command.payload.customer = { email: `${row}-b@example.com` };
+  async function overlap(first: Sale, second: Sale, service: OrderCreateService, runAt: typeof run) {
     let entered!: () => void, release!: () => void;
     const reached = new Promise<void>(resolve => { entered = resolve; });
     const released = new Promise<void>(resolve => { release = resolve; });
-    recipe.testObserver = async (stage, _ctx, order) => {
-      if (stage === 'addItemToOrder' && order.customFields.tallyClientOrderId === first.command.payload.clientOrderId) {
+    service.testObserver = async (stage, _ctx, order) => {
+      if (stage === 'addItemToOrder' && order.customFields.tallyClientOrderId === first.payload.clientOrderId) {
         entered();
         await released;
       }
     };
-    const a = run(first.command);
-    let b: ReturnType<typeof run>;
+    const a = runAt(first);
+    let b: ReturnType<typeof runAt>;
     let waiting = false;
     try {
       await Promise.race([reached, a.then(result => { throw new Error(JSON.stringify(result)); })]);
-      b = run(second.command);
+      b = runAt(second);
       const start = performance.now();
       while (performance.now() - start < 3000) {
         const rows = await connection.rawConnection.query(`SELECT query FROM pg_stat_activity
@@ -345,9 +338,22 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
       }
     } finally {
       release();
-      recipe.testObserver = undefined;
+      service.testObserver = undefined;
     }
     const [winner, loser] = await Promise.all([a, b]);
+    return { winner, loser, waiting };
+  }
+
+  it.each(['R6', 'R7'])('%s: one use across overlapping tills, then R7 resends with a till discount', async row => {
+    const p = await promotion(row, { usageLimit: 1 });
+    // R6: the till that takes the lock sends another letter case, so the promotion lookup must ignore case.
+    const first = await sale([row === 'R6' ? row.toLowerCase() : row]), second = await sale([row]);
+    first.command.deviceId = 'till-1';
+    second.command.deviceId = 'till-2';
+    // Use distinct customers so even a first walk-in sale cannot serialise these transactions by email.
+    first.command.payload.customer = { email: `${row}-a@example.com` };
+    second.command.payload.customer = { email: `${row}-b@example.com` };
+    const { winner, loser, waiting } = await overlap(first.command, second.command, recipe, run);
     expect(waiting).toBe(true);
     expect(winner.status).toBe('applied');
     expect(loser).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',
@@ -369,6 +375,38 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
       expect(order.couponCodes).toEqual([]);
       expect(order.surcharges.map(s => [s.sku, s.listPrice])).toEqual([['TALLY-DISCOUNT', -discountMinor]]);
       expect(await uses(p)).toBe(1);
+    }
+  });
+
+  it('R9: one use across overlapping tills at REPEATABLE READ (#1221)', async () => {
+    const p = await promotion('R9', { usageLimit: 1 });
+    // Different products keep a shared stock row lock from masking a double use.
+    const { command: first } = await sale(['R9'], [mug()]);
+    const { command: second } = await sale(['R9'], [beans()]);
+    first.deviceId = 'till-1';
+    second.deviceId = 'till-2';
+    first.payload.customer = { email: 'R9-a@example.com' };
+    second.payload.customer = { email: 'R9-b@example.com' };
+    const { app } = await bootstrapSecondInstance(connection.rawConnection.options.database as string, {
+      dbConnectionOptions: { extra: { options: '-c default_transaction_isolation=repeatable\\ read' } },
+    });
+    try {
+      expect((await app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))[0])
+        .toEqual({ default_transaction_isolation: 'repeatable read' });
+      const service = app.get(OrderCreateService);
+      const runAt: typeof run = async command => {
+        const ctx = markTallyRoute(await app.get(RequestContextService).create({ apiType: 'custom' }));
+        return service.create(ctx, command);
+      };
+      const { winner, loser, waiting } = await overlap(first, second, service, runAt);
+      expect(await uses(p)).toBe(1);
+      expect(waiting).toBe(true);
+      expect(winner.status).toBe('applied');
+      expect(loser).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',
+        data: { couponCode: 'R9', storeCode: 'COUPON_CODE_LIMIT_ERROR' } } });
+      await unstored(second);
+    } finally {
+      await app.close();
     }
   });
 
