@@ -11,7 +11,7 @@ import { RegisterService } from '../src/service/register.service';
 import * as strictShape from '../src/service/strict-shape';
 import { refundEnvelopeStrictErrors } from '../src/service/strict-shape';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload } from '../src/vendored/commands';
-import { createPluginTestEnvironment } from './env';
+import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 type ReadOrder = {
@@ -32,8 +32,10 @@ async function bounded<T>(work: Promise<T>, ms: number) {
 
 describe('order.refund v1', () => {
   // A non-Tally handler beside the plugin's, for (w)'s method that shares a Tally method's code.
-  const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [dummyPaymentHandler] } });
+  const paymentOptions = { paymentMethodHandlers: [dummyPaymentHandler] };
+  const environment = createPluginTestEnvironment({ paymentOptions });
   const { server, adminClient, shopClient, variantIds } = environment;
+  const secondInstances: Awaited<ReturnType<typeof bootstrapSecondInstance>>[] = [];
   let connection: TransactionalConnection;
   let reconciler: PendingRefundReconciler;
   let base: string;
@@ -52,7 +54,10 @@ describe('order.refund v1', () => {
     seller = await tokenWith(['TallyPosSell']);
     auditor = await tokenWith(['TallyPosSell', 'TallyPosRefund', 'ApproveTallyPosVariance']);
   });
-  afterAll(() => server.destroy());
+  afterAll(async () => {
+    for (const second of secondInstances) await second.app.close();
+    await server.destroy();
+  });
 
   const headers = (token: Record<string, string>) => ({ 'Content-Type': 'application/json', 'X-Tally-Protocol': '1', ...token });
   async function post(command: unknown, token = refunder): Promise<CommandResult> {
@@ -1267,5 +1272,78 @@ describe('order.refund v1', () => {
         expect(await post(refundFor(order, session))).toMatchObject({ status: 'applied', refund: { totalMinor: line.proratedLinePriceWithTax } });
       }
     });
+  });
+
+  it.each([
+    ['repeatable read', 'repeatable read'],
+    ['serializable', 'serializable'],
+    ['read committed', 'repeatable read'],
+    ['read committed', 'serializable'],
+  ])('#1251: two whole-order refunds queued on one order, the first at %s and the second at %s: the first applies, the second is refused', async (firstLevel, secondLevel) => {
+    const second = await bootstrapSecondInstance(connection.rawConnection.options.database as string, {
+      paymentOptions, dbConnectionOptions: { extra: { options: `-c default_transaction_isolation=${secondLevel.replace(' ', '\\ ')}` } },
+    });
+    secondInstances.push(second);
+    const { app, url: secondUrl } = second;
+    expect(await app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))
+      .toEqual([{ default_transaction_isolation: secondLevel }]);
+
+    const resent: string[] = [];
+    async function send(command: RefundCommand, url: string): Promise<CommandResult> {
+      const request = { method: 'POST', headers: headers(refunder), body: JSON.stringify({ commands: [command] }) };
+      let response = await fetch(`${url}/tally/v1/commands`, request);
+      if (response.status === 503) {
+        expect(await response.json()).toMatchObject({ code: 'transient', id: command.id });
+        resent.push(command.id);
+        response = await fetch(`${url}/tally/v1/commands`, request);
+      }
+      expect(response.status).toBe(200);
+      return (await response.json()).results[0];
+    }
+
+    async function waitFor(count: number): Promise<boolean> {
+      for (const start = performance.now(); performance.now() - start < 3000;) {
+        const rows = await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+          AND wait_event_type = 'Lock' AND state = 'active'`);
+        if (rows.length === count) return true;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      return false;
+    }
+
+    const sessions = [await openSession(), await openSession()];
+    const { order } = await sell(2);
+    const { updatedAt } = await storedOrder(order);
+    const lines = order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity, restock: false }));
+    const commands = sessions.map(session => refundFor(order, session, { lines }));
+    let pending: Promise<CommandResult[]>;
+    let waiting = false;
+    // Hold the order row so each refund takes its snapshot before either commits.
+    const holder = connection.rawConnection.createQueryRunner();
+    await holder.startTransaction();
+    try {
+      await holder.query('SELECT id FROM "order" WHERE id = $1 FOR UPDATE', [environment.decode(order.id)]);
+      const first = send(commands[0], firstLevel === 'read committed' ? base : secondUrl);
+      void first.catch(() => undefined);
+      const firstWaiting = await waitFor(1);
+      pending = Promise.all([first, send(commands[1], secondUrl)]);
+      void pending.catch(() => undefined);
+      waiting = await waitFor(2) && firstWaiting;
+    } finally {
+      try { await holder.commitTransaction(); } finally { await holder.release(); }
+    }
+    const results = await bounded(pending, 15000);
+    const paid = order.payments.reduce((sum, payment) => sum + payment.amount, 0);
+    const refunded = (await readOrder(order.id)).payments.flatMap(payment => payment.refunds)
+      .filter(refund => refund.state !== 'Failed').reduce((sum, refund) => sum + refund.total, 0);
+    expect(refunded).toBe(paid);
+    expect(waiting).toBe(true);
+    expect(results[0].status).toBe('applied');
+    expect(results[1].status).toBe('rejected');
+    expect(results.filter(result => result.status === 'applied')).toHaveLength(1);
+    const rejected = results.filter(result => result.status === 'rejected');
+    expect(rejected).toMatchObject([{ error: { code: 'quantity_exceeds' } }]);
+    expect(resent).toEqual([rejected[0].id]);
+    expect((await storedOrder(order)).updatedAt).toEqual(updatedAt);
   });
 });
