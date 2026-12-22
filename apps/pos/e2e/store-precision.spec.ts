@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { CART_LINES } from './cart-line';
-import { openRegister } from './register';
+import { openCashierSheet, openRegister } from './register';
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 const CHANNEL_TOKEN = 'vendurepos-dev-pos';
@@ -218,7 +218,7 @@ test('a cart left behind a store money hold waits for its own cashier (#1186)', 
   await page.getByTestId('sign-in-channel_token').fill(CHANNEL_TOKEN);
   await page.getByTestId('sign-in-submit').click();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
-  await page.getByTestId('register-bar-cashier').click();
+  await openCashierSheet(page);
   await expect(page.getByTestId('hand-to-0-open-carts')).toHaveText('1 open cart');
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
   // The restore at mount is asynchronous.
