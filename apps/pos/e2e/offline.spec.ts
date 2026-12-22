@@ -3,6 +3,9 @@ import { checkout, takePayment, twoStepCheckout } from './checkout';
 import { CART_LINES, openQuantityPopover } from './cart-line';
 import { openAllProducts } from './register';
 
+// A step that never becomes possible fails here, not at the test's 10-minute limit (#1177).
+test.use({ actionTimeout: 30_000 });
+
 test.beforeEach(async ({ context }, testInfo) => {
   if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
 });

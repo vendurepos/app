@@ -8,7 +8,7 @@ import {
 } from './scanner-settings';
 import { playScanSound } from './scan-sound';
 import { defaultStore } from './session';
-import { useWedgeScanner, WEDGE_KEY_GAP_MS, WEDGE_MIN_LENGTH } from './use-wedge-scanner';
+import { afterHeldKeys, useWedgeScanner, WEDGE_KEY_GAP_MS, WEDGE_MIN_LENGTH } from './use-wedge-scanner';
 
 // The hook runs outside a component here: its effects run at once, and each one's cleanup is kept for unmount().
 vi.mock('react', async (importActual) => ({
@@ -470,9 +470,9 @@ it('Tab inside a scan that has left a money field does not let its Enter through
   const first = document.body.appendChild(document.createElement('button'));
   const second = document.body.appendChild(document.createElement('button'));
   type(CODE.slice(0, 1), WEDGE_GAP_MS, input, false);
-  type(CODE.slice(1, 9), WEDGE_GAP_MS, first, false);
+  type(CODE.slice(1, 6), WEDGE_GAP_MS, first, false);
   keyPresses(['Tab'], WEDGE_GAP_MS, first);
-  type(CODE.slice(9), WEDGE_GAP_MS, second);
+  type(CODE.slice(6), WEDGE_GAP_MS, second);
   expect(onScan.mock.calls).toEqual([[CODE]]);
   expect(enters).not.toHaveBeenCalled();
   expect(input.value).toBe('');
@@ -1088,4 +1088,122 @@ it("a digit typed into a line's price while another line's quantity is closing g
   type('4', WEDGE_GAP_MS, B.button, false);
   vi.advanceTimersByTime(100);
   expect(B.value()).toBe('34');
+});
+
+/** Presses Tab at `target` and returns its event: not prevented, the browser would move the focus. */
+function tab(target: Element = document.body, gapMs = WEDGE_GAP_MS, init: KeyboardEventInit = {}) {
+  vi.advanceTimersByTime(gapMs);
+  const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event;
+}
+
+it.each(['decimal', 'numeric'])('a scan ended by Tab in a %s field changes nothing there, and a fast Enter after it is stopped (#1244)', (mode) => {
+  const input = moneyInput('8');
+  input.setAttribute('inputmode', mode);
+  type(CODE, WEDGE_GAP_MS, input, false);
+  expect(tab(input).defaultPrevented).toBe(true);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  type('', WEDGE_GAP_MS, input);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(input.value).toBe('8');
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it('a scan ended by Tab on a focused button is a scan, and the focus stays', () => {
+  const { control, seen } = focusedControl();
+  type(CODE, WEDGE_GAP_MS, control, false);
+  expect(tab(control).defaultPrevented).toBe(true);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(seen.some((event) => event.key === 'Tab')).toBe(false);
+});
+
+it('a scan ended by Tab with a quantity popover open types nothing into it', () => {
+  const { button, value } = keypad('quantity-popover-panel', false);
+  type(CODE, WEDGE_GAP_MS, button, false);
+  expect(tab(button).defaultPrevented).toBe(true);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(value()).toBe('');
+});
+
+it.each([['12 typed fast', '12', WEDGE_GAP_MS, {}], ['a code at human speed', CODE, 150, {}], ['a fast code and Shift', CODE, WEDGE_GAP_MS, { shiftKey: true }]] as const)(
+  'Tab after %s in a money field is a normal Tab', (_name, keys, gapMs, init) => {
+    const input = moneyInput('');
+    type(keys, gapMs, input, false);
+    expect(tab(input, gapMs, init).defaultPrevented).toBe(false);
+    vi.advanceTimersByTime(100);
+    expect(input.value).toBe(keys);
+    expect(onScan).not.toHaveBeenCalled();
+  },
+);
+
+it('Tab after a fast code in a text field is a normal Tab', () => {
+  const search = document.body.appendChild(document.createElement('input'));
+  type(CODE, WEDGE_GAP_MS, search, false);
+  expect(tab(search).defaultPrevented).toBe(false);
+  expect(search.value).toBe(CODE);
+  expect(onScan).not.toHaveBeenCalled();
+});
+
+it('with a prefix and suffix stored, a wrapped code ended by Tab scans the code inside', () => {
+  saveScannerAffixes({ prefix: '*', suffix: '#' });
+  try {
+    type(`*${CODE}#`, WEDGE_GAP_MS, document.body, false);
+    tab();
+    expect(onScan.mock.calls).toEqual([[CODE]]);
+  } finally {
+    defaultStore().removeItem(SCANNER_PREFIX_KEY);
+    defaultStore().removeItem(SCANNER_SUFFIX_KEY);
+  }
+});
+
+it('an inactive scanner leaves a fast code and its Tab alone', () => {
+  unmount();
+  useWedgeScanner(onScan, false);
+  type(CODE, WEDGE_GAP_MS, document.body, false);
+  expect(tab().defaultPrevented).toBe(false);
+  expect(onScan).not.toHaveBeenCalled();
+});
+
+it('afterHeldKeys runs at once when nothing is held', () => {
+  const run = vi.fn();
+  afterHeldKeys(run);
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it('afterHeldKeys waits for a digit held in a money field to go in, and runs once', () => {
+  const input = moneyInput('1');
+  input.setSelectionRange(1, 1);
+  const run = vi.fn(() => input.value);
+  type('2', WEDGE_GAP_MS, input, false);
+  afterHeldKeys(run);
+  expect(run).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(100);
+  type('3', 150, input, false);
+  vi.advanceTimersByTime(100);
+  expect(run.mock.results.map((result) => result.value)).toEqual(['12']);
+});
+
+it('afterHeldKeys runs once a scan has dropped the held keys, before the scan is handled', () => {
+  const input = moneyInput('8');
+  const run = vi.fn(() => input.value);
+  type(CODE.slice(0, 6), WEDGE_GAP_MS, input, false);
+  afterHeldKeys(run);
+  type(CODE.slice(6), WEDGE_GAP_MS, input);
+  vi.advanceTimersByTime(100);
+  expect(run.mock.results.map((result) => result.value)).toEqual(['8']);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(run.mock.invocationCallOrder[0]).toBeLessThan(onScan.mock.invocationCallOrder[0]);
+});
+
+it('afterHeldKeys runs once when the listener holding a digit unmounts', () => {
+  const run = vi.fn();
+  type('2', WEDGE_GAP_MS, moneyInput('1'), false);
+  afterHeldKeys(run);
+  expect(run).not.toHaveBeenCalled();
+  unmount();
+  vi.advanceTimersByTime(100);
+  expect(run).toHaveBeenCalledTimes(1);
 });
