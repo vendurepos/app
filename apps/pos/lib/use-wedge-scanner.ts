@@ -38,7 +38,8 @@ function setValue(input: HTMLInputElement, value: string) {
 /**
  * Calls `onScan(code)` for a keyboard-wedge scan wherever the focus is: a burst of scanner-fast printable keys at least
  * as long as the till's scanner setting (WEDGE_MIN_LENGTH by default) including affixes, ended by a scanner-fast Enter.
- * The scan's Enter goes no further. To keep a space or letter from pressing a focused control (#798), stop fast
+ * The scan's Enter stops on keydown, and each consecutive Enter within a gap stops on keydown and keyup.
+ * To keep a space or letter from pressing a focused control (#798), stop fast
  * characters there on keydown and keyup, including the first within a gap of Enter. Auto-repeats during a run pass.
  * Composing characters pass but count towards the run.
  * As in WCPOS, a key typed into a text input, textarea or contenteditable belongs to the typist whatever its
@@ -61,6 +62,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     let state: 'IDLE' | 'RUN' | 'AFTER' = 'IDLE';
+    let lastEnterStopped = false;
     let text = '';
     // Keys stopped on both keydown and keyup: a role="button" presses on the keyup (#798).
     const stopped = new Set<string>();
@@ -126,14 +128,20 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       }
       if (event.key === 'Enter') {
         const scan = state === 'RUN' && text.length >= loadScannerMinLength();
+        lastEnterStopped = scan || (state === 'AFTER' && lastEnterStopped);
         state = 'AFTER';
         lastKeyAt = event.timeStamp;
-        if (!scan) {
+        stopped.delete(event.key);
+        if (!lastEnterStopped) {
           flush();
           return;
         }
         event.preventDefault();
         event.stopPropagation();
+        if (!scan) {
+          stopped.add(event.key);
+          return;
+        }
         clearTimeout(release);
         held.clear();
         const added = latest.current(stripScanAffixes(text, loadScannerAffixes()));

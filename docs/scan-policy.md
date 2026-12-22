@@ -18,6 +18,7 @@ the tab is highlighted (`tab-cart-highlight`) while the Products tab stays shown
 button, the first character passes unless it arrives within a gap of Enter. The listener stops subsequent fast
 characters on keydown and keyup so a space or letter cannot press the control (#798). Auto-repeats during the run
 and composing characters pass. Both count towards the scan length.
+After a scan's Enter, the listener stops each consecutive Enter within a gap of the previous one on keydown and keyup.
 
 A camera scan (web, the Products search's camera button, TallyUI's `CameraScannerPanel`) goes through the same
 `onScan` in `Sale` as a wedge scan, so every row below applies. It is not affix-stripped. A partial read under the
