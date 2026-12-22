@@ -1637,6 +1637,78 @@ test('a scan with the focus in a stock quantity never becomes the stock count (#
   expect(await mugStock(page)).toBe(MUG_SEED_STOCK);
 });
 
+/** Opens the Products panel on the mug and returns the panel with its stock and price fields. */
+async function mugInProducts(page: Page) {
+  await page.getByTestId('products-open').click();
+  const panel = page.getByTestId('products-panel');
+  await page.getByTestId('products-search').fill('TALLY-MUG');
+  const stock = panel.getByTestId(`product-stock-${MUG_VARIANT_ID}`);
+  await expect(stock).toBeVisible();
+  return { panel, stock, price: panel.getByTestId(`product-price-${MUG_VARIANT_ID}`) };
+}
+
+async function demoTill(page: Page) {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+}
+
+test('a scan ending in Tab with the focus in a stock quantity or a price changes neither (#1244)', async ({ page }) => {
+  await demoTill(page);
+  for (const end of [['Tab'], ['Tab', 'Enter']]) {
+    const { panel, stock } = await mugInProducts(page);
+    await stock.focus();
+    await wedgeScan(page, '40063813', end);
+    await expect(page.getByTestId('scan-not-found')).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    await mugInProducts(page);
+    await expect(stock).toHaveValue(String(MUG_SEED_STOCK));
+    expect(await mugStock(page)).toBe(MUG_SEED_STOCK);
+    await page.getByTestId('products-open').click();
+    await expect(panel).toHaveCount(0);
+  }
+
+  const { panel, price } = await mugInProducts(page);
+  await price.focus();
+  await wedgeScan(page, '40063813', ['Tab']);
+  await expect(page.getByTestId('scan-not-found')).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await mugInProducts(page);
+  await expect(price).toHaveValue('8.00');
+});
+
+test('a digit typed into a stock quantity just before the focus leaves is saved with the rest (#1244)', async ({ page }) => {
+  await demoTill(page);
+  const { stock } = await mugInProducts(page);
+  await stock.fill('1');
+  // One synchronous step, so the focus leaves while the listener still holds the 2.
+  await page.evaluate((id) => {
+    const field = document.querySelector<HTMLInputElement>(`[data-testid="${id}"]`)!;
+    field.setSelectionRange(field.value.length, field.value.length);
+    const typed = field.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }));
+    if (typed) document.execCommand('insertText', false, '2');
+    document.querySelector<HTMLElement>('[data-testid="products-search"]')!.focus();
+  }, `product-stock-${MUG_VARIANT_ID}`);
+  await expect.poll(() => mugStock(page)).toBe(12);
+  await expect(stock).toHaveValue('12');
+  await expect(page.getByTestId('products-save-error')).toHaveCount(0);
+});
+
+test('a scan whose focus leaves a stock quantity halfway never becomes the stock count (#1244)', async ({ page }) => {
+  await demoTill(page);
+  const { panel, stock } = await mugInProducts(page);
+  await crossingKeys(page, [
+    { on: `product-stock-${MUG_VARIANT_ID}`, keys: [...'4006'] },
+    { on: 'products-refresh', keys: [...'3813', 'Enter'] },
+  ], 'products-panel');
+  await expect(page.getByTestId('scan-not-found')).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await mugInProducts(page);
+  await expect(stock).toHaveValue(String(MUG_SEED_STOCK));
+  expect(await mugStock(page)).toBe(MUG_SEED_STOCK);
+});
+
 test('the Products panel edits one variant of a multi-variant product, and its sibling keeps its price and stock', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();

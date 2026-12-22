@@ -38,10 +38,24 @@ function setValue(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+// The mounted listeners holding keys now (each one's own `held` map), and what waits for them to let go.
+const holders = new Set<object>();
+const waiting: (() => void)[] = [];
+/** Runs `run` once no listener holds keys: at once, or when the held ones have gone into their field or been dropped. */
+export function afterHeldKeys(run: () => void) {
+  if (holders.size) waiting.push(run);
+  else run();
+}
+function letGo(holder: object) {
+  holders.delete(holder);
+  if (!holders.size) for (const run of waiting.splice(0)) run();
+}
+
 /**
  * Calls `onScan(code)` for a keyboard-wedge scan wherever the focus is: a burst of scanner-fast printable keys at least
- * as long as the till's scanner setting (WEDGE_MIN_LENGTH by default) including affixes, ended by a scanner-fast Enter.
- * The scan's Enter stops on keydown, and each consecutive Enter within a gap stops on keydown and keyup.
+ * as long as the till's scanner setting (WEDGE_MIN_LENGTH by default) including affixes, ended by a scanner-fast Enter
+ * or Tab (without Shift, Ctrl, Alt or Meta). The scan's Enter or Tab stops on keydown, so a Tab moves no focus (#1244), and
+ * each consecutive Enter within a gap stops on keydown and keyup. A Tab after fewer keys is a normal Tab.
  * To keep a space or letter from pressing a focused control (#798), stop fast
  * characters there on keydown and keyup, including the first within a gap of Enter. Auto-repeats during a run pass.
  * Composing characters pass but count towards the run.
@@ -51,8 +65,8 @@ function setValue(input: HTMLInputElement, value: string) {
  * the payment, quantity and price keypads each hold their own keys. Focus changes and early delivery keep the run
  * intact. Enter drops any keys still held for a scan or delivers them for typing.
  * No timing rule can tell these cases apart: a digit typed within a gap before a scan is read with it, so the code
- * is not found and the digit is lost. Tab in a money field mid-scan or a full stall there leaves the preceding
- * digits in the amount. The whole code still scans and its Enter is stopped.
+ * is not found and the digit is lost. Tab in a money field mid-scan, before the shortest length, or a full stall there
+ * leaves the preceding digits in the amount. The whole code still scans and its Enter is stopped.
  * Web only: a native hardware keyboard is out of scope, so on native this does nothing.
  * While `active` is false the listener leaves every key alone: it prevents nothing, scans nothing and plays nothing.
  * An `onScan` that returns null dropped the scan as a duplicate of a direct one (lib/device-scanner.ts): no sound.
@@ -98,7 +112,9 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         }
         replaying = false;
       }
-      if (!held.size) clearTimeout(release);
+      if (held.size) return;
+      clearTimeout(release);
+      letGo(held);
     }
     // The release timer runs on the wall clock: a main thread stalled mid-scan fires it before the scan's queued keys
     // are handled (#88). So it yields once, letting queued input in first, and flushes only if no key came meanwhile.
@@ -129,8 +145,9 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         state = 'IDLE';
         return;
       }
-      if (event.key === 'Enter') {
-        const scan = state === 'RUN' && text.length >= loadScannerMinLength();
+      const tab = event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+      const scan = (event.key === 'Enter' || tab) && state === 'RUN' && text.length >= loadScannerMinLength();
+      if (event.key === 'Enter' || scan) {
         lastEnterStopped = scan || (state === 'AFTER' && lastEnterStopped);
         state = 'AFTER';
         lastKeyAt = event.timeStamp;
@@ -147,6 +164,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         }
         clearTimeout(release);
         held.clear();
+        letGo(held);
         const added = latest.current(stripScanAffixes(text, loadScannerAffixes()));
         if (added !== null && loadScanSounds()) playScanSound(added === true ? 'hit' : 'miss');
         return;
@@ -166,6 +184,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           entry.keys += event.key;
           entry.target = target;
           held.set(field, entry);
+          holders.add(held);
           if (!money) {
             event.stopPropagation();
             if (state !== 'IDLE' && !event.repeat) stopped.add(event.key);
@@ -201,6 +220,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       clearTimeout(settle);
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('keyup', onKeyUp, true);
+      letGo(held);
     };
   }, []);
 }

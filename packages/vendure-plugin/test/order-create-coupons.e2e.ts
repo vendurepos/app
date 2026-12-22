@@ -4,10 +4,11 @@ import {
 } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { OrderCreateService, TallyCommand } from '../src';
+import { OrderCreateService, TallyCommand, TransientCommandError } from '../src';
+import { markTallyRoute } from '../src/config/strategies';
 import type { CommandResult } from '../src/vendored/commands';
 import { roundMicrosToMinor, taxMicros } from '../src/vendored/tax-exact';
-import { createPluginTestEnvironment } from './env';
+import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 type Sale = ReturnType<typeof orderCommand>;
@@ -17,6 +18,7 @@ type Price = { couponId: string; code: string; lines: Array<{ lineId: string; am
 describe('CPN-2b: order.create with Vendure coupon promotions', () => {
   const environment = createPluginTestEnvironment();
   const { server, adminClient, variantIds, decode, encode, run } = environment;
+  const instances: Awaited<ReturnType<typeof bootstrapSecondInstance>>['app'][] = [];
   let connection: TransactionalConnection;
   let ctx: RequestContext;
   let recipe: OrderCreateService;
@@ -31,7 +33,10 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     }`), { input: [variantIds.mug[0], variantIds.beans[0]].map(id => ({ id, stockOnHand: 100 })) });
     ten = await promotion('TEN');
   });
-  afterAll(() => server.destroy());
+  afterAll(async () => {
+    for (const app of instances) await app.close();
+    await server.destroy();
+  });
 
   const minimum = (value: string) => [{ code: 'minimum_order_amount', arguments: [
     { name: 'amount', value }, { name: 'taxInclusive', value: 'false' },
@@ -311,30 +316,24 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     expect(await uses(p)).toBe(3);
   });
 
-  it.each(['R6', 'R7'])('%s: one use across overlapping tills, then R7 resends with a till discount', async row => {
-    const p = await promotion(row, { usageLimit: 1 });
-    // R6: the till that takes the lock sends another letter case, so the promotion lookup must ignore case.
-    const first = await sale([row === 'R6' ? row.toLowerCase() : row]), second = await sale([row]);
-    first.command.deviceId = 'till-1';
-    second.command.deviceId = 'till-2';
-    // Use distinct customers so even a first walk-in sale cannot serialise these transactions by email.
-    first.command.payload.customer = { email: `${row}-a@example.com` };
-    second.command.payload.customer = { email: `${row}-b@example.com` };
+  async function overlap(first: Sale, second: Sale, service: OrderCreateService, runAt: typeof run) {
     let entered!: () => void, release!: () => void;
     const reached = new Promise<void>(resolve => { entered = resolve; });
     const released = new Promise<void>(resolve => { release = resolve; });
-    recipe.testObserver = async (stage, _ctx, order) => {
-      if (stage === 'addItemToOrder' && order.customFields.tallyClientOrderId === first.command.payload.clientOrderId) {
+    let isolation: string | undefined;
+    service.testObserver = async (stage, ctx, order) => {
+      if (stage === 'addItemToOrder' && order.customFields.tallyClientOrderId === first.payload.clientOrderId) {
+        isolation = (await connection.getRepository(ctx, TallyCommand).query('SHOW transaction_isolation'))[0].transaction_isolation;
         entered();
         await released;
       }
     };
-    const a = run(first.command);
-    let b: ReturnType<typeof run>;
+    const a = runAt(first);
+    let b: ReturnType<typeof runAt>;
     let waiting = false;
     try {
       await Promise.race([reached, a.then(result => { throw new Error(JSON.stringify(result)); })]);
-      b = run(second.command);
+      b = runAt(second);
       const start = performance.now();
       while (performance.now() - start < 3000) {
         const rows = await connection.rawConnection.query(`SELECT query FROM pg_stat_activity
@@ -345,9 +344,22 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
       }
     } finally {
       release();
-      recipe.testObserver = undefined;
+      service.testObserver = undefined;
     }
     const [winner, loser] = await Promise.all([a, b]);
+    return { winner, loser, waiting, isolation };
+  }
+
+  it.each(['R6', 'R7'])('%s: one use across overlapping tills, then R7 resends with a till discount', async row => {
+    const p = await promotion(row, { usageLimit: 1 });
+    // R6: the till that takes the lock sends another letter case, so the promotion lookup must ignore case.
+    const first = await sale([row === 'R6' ? row.toLowerCase() : row]), second = await sale([row]);
+    first.command.deviceId = 'till-1';
+    second.command.deviceId = 'till-2';
+    // Use distinct customers so even a first walk-in sale cannot serialise these transactions by email.
+    first.command.payload.customer = { email: `${row}-a@example.com` };
+    second.command.payload.customer = { email: `${row}-b@example.com` };
+    const { winner, loser, waiting } = await overlap(first.command, second.command, recipe, run);
     expect(waiting).toBe(true);
     expect(winner.status).toBe('applied');
     expect(loser).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',
@@ -370,6 +382,70 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
       expect(order.surcharges.map(s => [s.sku, s.listPrice])).toEqual([['TALLY-DISCOUNT', -discountMinor]]);
       expect(await uses(p)).toBe(1);
     }
+  });
+
+  it.each([
+    ['R9', 'repeatable read', 'repeatable read'],
+    ['R10', 'serializable', 'serializable'],
+    ['R11', 'repeatable read', 'read committed'],
+    ['R12', 'serializable', 'read committed'],
+  ])('%s: one use across overlapping tills at %s, the first till at %s (#1221)', async (row, defaultIsolation, firstIsolation) => {
+    const p = await promotion(row, { usageLimit: 1 });
+    // Different products keep a shared stock row lock from masking a double use.
+    const { command: first } = await sale([row], [mug()]);
+    const { command: second } = await sale([row], [beans()]);
+    first.deviceId = 'till-1';
+    second.deviceId = 'till-2';
+    first.payload.customer = { email: `${row}-a@example.com` };
+    second.payload.customer = { email: `${row}-b@example.com` };
+    const { app } = await bootstrapSecondInstance(connection.rawConnection.options.database as string, {
+      dbConnectionOptions: { extra: { options: `-c default_transaction_isolation=${defaultIsolation.replace(' ', '\\ ')}` } },
+    });
+    instances.push(app);
+    expect((await app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))[0])
+      .toEqual({ default_transaction_isolation: defaultIsolation });
+    const service = app.get(OrderCreateService);
+    const resends: Array<{ id: string; code: string }> = [];
+    const runAt: typeof run = async command => {
+      const ctx = markTallyRoute(await app.get(RequestContextService).create({ apiType: 'custom' }));
+      try {
+        return await service.create(ctx, command);
+      } catch (error) {
+        if (!(error instanceof TransientCommandError) || error.cause == null) throw error;
+        const cause = error.cause as { driverError?: { code?: string }; code?: string };
+        const code = cause.driverError?.code ?? cause.code;
+        if (code !== '40001') throw error;
+        resends.push({ id: command.id, code });
+        return service.create(ctx, command);
+      }
+    };
+    const updates: unknown[] = [];
+    const subscribers = connection.rawConnection.subscribers;
+    const subscriber: typeof subscribers[number] = {
+      listenTo: () => Promotion,
+      beforeUpdate: event => { updates.push(event.entity); },
+    };
+    app.get(TransactionalConnection).rawConnection.subscribers.push(subscriber);
+    subscribers.push(subscriber);
+    let result: Awaited<ReturnType<typeof overlap>>;
+    try {
+      result = firstIsolation === 'read committed'
+        ? await overlap(first, second, recipe, command => command.id === first.id ? run(command) : runAt(command))
+        : await overlap(first, second, service, runAt);
+    } finally {
+      subscribers.splice(subscribers.indexOf(subscriber), 1);
+    }
+    const { winner, loser, waiting, isolation } = result;
+    expect(await uses(p)).toBe(1);
+    expect(isolation).toBe(firstIsolation);
+    expect(resends).toEqual([{ id: second.id, code: '40001' }]);
+    expect((await connection.getRepository(ctx, Promotion).findOneByOrFail({ id: p.id })).updatedAt).toEqual(p.updatedAt);
+    expect(waiting).toBe(true);
+    expect(winner.status).toBe('applied');
+    expect(loser).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',
+      data: { couponCode: row, storeCode: 'COUPON_CODE_LIMIT_ERROR' } } });
+    await unstored(second);
+    expect(updates).toEqual([]);
   });
 
   it('R8: malformed coupons, allocations and display rows are invalid_payload over HTTP and never stored', async () => {

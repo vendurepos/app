@@ -7,8 +7,9 @@ import type { Page } from '@playwright/test';
  * input inserts its character, an uncancelled Enter clicks a focused <button> (react-native-web leaves a native button's
  * press to that click), and the keyup always follows (it presses any other control), so a key the listener fails to
  * hold still reaches the field or presses the control.
+ * `end` is the keys sent after the code; an uncancelled Tab blurs the focused element, as the browser would.
  */
-export async function wedgeScan(page: Page, code: string) {
+export async function wedgeScan(page: Page, code: string, end: string[] = ['Enter']) {
   await page.evaluate((keys) => {
     for (const key of keys) {
       const target = document.activeElement ?? document.body;
@@ -18,8 +19,10 @@ export async function wedgeScan(page: Page, code: string) {
         document.execCommand('insertText', false, key);
       } else if (typed && key === 'Enter' && target instanceof HTMLButtonElement) {
         target.click();
+      } else if (typed && key === 'Tab' && target instanceof HTMLElement) {
+        target.blur();
       }
       target.dispatchEvent(new KeyboardEvent('keyup', init));
     }
-  }, [...code, 'Enter']);
+  }, [...code, ...end]);
 }
