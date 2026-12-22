@@ -140,3 +140,129 @@ it('aborts a stuck transfer at 20 seconds and reopens the same device for the ne
   await sink.write(bytes);
   expect(device.transferOut).toHaveBeenCalledTimes(2);
 });
+
+class HeldPrinter implements UsbPrinterDevice {
+  readonly vendorId = 0x04b8;
+  readonly productId = 42;
+  readonly serialNumber = 'A';
+  #opened = false;
+  #closing = false;
+  #port = {
+    interfaceNumber: 1, claimed: false,
+    alternate: { interfaceClass: 7, endpoints: [{ endpointNumber: 2, direction: 'out', type: 'bulk' }] } as const,
+  };
+  #transfers: Uint8Array[] = [];
+  #hold: 'open' | 'claimInterface' | 'transferOut' | undefined;
+  #pending?: PromiseWithResolvers<void>;
+
+  constructor(hold: 'open' | 'claimInterface' | 'transferOut') { this.#hold = hold; }
+  get opened() { return this.#opened; }
+  get configuration() { return { interfaces: [this.#port] }; }
+  get transfers() { return this.#transfers; }
+  release() { this.#pending!.resolve(); }
+
+  async #wait() {
+    this.#pending = Promise.withResolvers<void>();
+    try {
+      await this.#pending.promise;
+    } finally {
+      this.#pending = undefined;
+      this.#hold = undefined;
+    }
+  }
+
+  async open() {
+    if (this.#closing) throw new DOMException('Closing', 'InvalidStateError');
+    if (this.#pending && this.#hold !== 'transferOut') throw new DOMException('Busy', 'InvalidStateError');
+    if (this.#hold === 'open') await this.#wait();
+    this.#opened = true;
+  }
+  async selectConfiguration() {}
+  async clearHalt() {}
+  async claimInterface() {
+    if (this.#closing) throw new DOMException('Closing', 'InvalidStateError');
+    if (!this.#opened) throw new DOMException('Closed', 'InvalidStateError');
+    if (this.#hold === 'claimInterface') await this.#wait();
+    this.#port.claimed = true;
+  }
+  async transferOut(_endpoint: number, data: Uint8Array) {
+    if (this.#closing) throw new DOMException('Closing', 'InvalidStateError');
+    if (!this.#opened || !this.#port.claimed) throw new DOMException('Not claimed', 'InvalidStateError');
+    this.#transfers.push(data);
+    if (this.#hold === 'transferOut') await this.#wait();
+    return { status: 'ok' as const, bytesWritten: data.length };
+  }
+  async close() {
+    if (this.#pending && this.#hold !== 'transferOut') throw new DOMException('Busy', 'InvalidStateError');
+    if (!this.#opened) return;
+    if (this.#closing) throw new DOMException('Closing', 'InvalidStateError');
+    this.#closing = true;
+    this.#pending?.reject(new DOMException('Closed', 'AbortError'));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    this.#opened = false;
+    this.#port.claimed = false;
+    this.#closing = false;
+  }
+}
+
+it('a job that timed out while opening never prints, and the next print comes out once', async () => {
+  vi.useFakeTimers();
+  const device = new HeldPrinter('open');
+  connect(device);
+  const sink = usbSinkFor(profile)!;
+  const first = expect(sink.write(Uint8Array.of(99))).rejects.toMatchObject({ code: 'unavailable' });
+  await vi.advanceTimersByTimeAsync(20_000);
+  await first;
+  const retry = sink.write(bytes);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(device.transfers).toEqual([]);
+  device.release();
+  await retry;
+  expect(device.transfers).toEqual([bytes]);
+});
+
+it('a job that timed out while claiming the printer never prints', async () => {
+  vi.useFakeTimers();
+  const device = new HeldPrinter('claimInterface');
+  connect(device);
+  const first = expect(usbSinkFor(profile)!.write(bytes)).rejects.toMatchObject({ code: 'unavailable' });
+  await vi.advanceTimersByTimeAsync(20_000);
+  await first;
+  device.release();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(device.transfers).toEqual([]);
+});
+
+it('a timeout on one saved printer does not cut off the same printer saved twice', async () => {
+  vi.useFakeTimers();
+  const device = new HeldPrinter('transferOut');
+  connect(device);
+  const receipt = Uint8Array.of(99);
+  const first = expect(usbSinkFor(profile)!.write(receipt)).rejects.toMatchObject({ code: 'unavailable' });
+  const second = usbSinkFor({ ...profile, id: 'usb-copy' })!.write(bytes);
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(device.transfers).toEqual([receipt]);
+  await vi.advanceTimersByTimeAsync(1);
+  await first;
+  await vi.advanceTimersByTimeAsync(49);
+  expect(device.transfers).toEqual([receipt]);
+  await vi.advanceTimersByTimeAsync(1);
+  await second;
+  expect(device.transfers).toEqual([receipt, bytes]);
+});
+
+it('a retry that also times out never prints', async () => {
+  vi.useFakeTimers();
+  const device = new HeldPrinter('open');
+  connect(device);
+  const sink = usbSinkFor(profile)!;
+  const first = expect(sink.write(Uint8Array.of(99))).rejects.toMatchObject({ code: 'unavailable' });
+  await vi.advanceTimersByTimeAsync(20_000);
+  await first;
+  const retry = expect(sink.write(bytes)).rejects.toMatchObject({ code: 'unavailable' });
+  await vi.advanceTimersByTimeAsync(20_000);
+  await retry;
+  device.release();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(device.transfers).toEqual([]);
+});
