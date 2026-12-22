@@ -5112,7 +5112,7 @@ test('the cashier sheet shows the register and since in its header, your sales t
   await sheet.getByTestId('cashier-shift-pay-in').click();
   const movement = page.getByTestId('movement-sheet');
   // v2's paid-in reason chips, in v2's order (CHECKLIST 6.3); the shot is v2's 09c, amount still empty.
-  await expect(movement.getByTestId('movement-reason-chips').locator('> *')).toHaveText(['Float', 'Change', 'Bank', 'Other…']);
+  await expect(movement.getByTestId('movement-reason-chips').getByRole('button')).toHaveText(['Float', 'Change', 'Bank', 'Other…']);
   await page.setViewportSize({ width: 960, height: 600 });
   await page.mouse.move(480, 0);
   // Let the dialog's fade-in settle before the shot.
