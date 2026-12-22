@@ -87,7 +87,7 @@ import { printXReport } from '../lib/print-x-report';
 import { receiptChangeMinor, receiptSkipDue } from '../lib/receipt-hold';
 import { RefundSheet } from '../lib/refund-sheet';
 import { loadVarianceLimitMinor } from '../lib/register-approval';
-import { blindClosureText, closerBlindOn, tillBlind, useRegisterBlind } from '../lib/register-blind';
+import { blindClosureText, useCloserBlind, useRegisterBlind, withCloserBlind } from '../lib/register-blind';
 import { loadCloseBy } from '../lib/register-close-by';
 import { loadOpeningFloatMinor } from '../lib/register-float';
 import { fetchRegisters, headerPlace, holdsRegister, registerTitle, setTillHoldsSession, type ListedRegister } from '../lib/register-choice';
@@ -335,10 +335,9 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       variantGone: variantGoneLookup(catalogue.loadedProducts ?? [], catalogue.loadedProducts !== null) }, options);
     resumeSale(orderId);
   } : undefined;
-  // #1191: the closer's blind state, kept from the close to the closure sheet's Done (closerBlindOn); it only adds the blind restriction (tillBlind), so ending the checked cashier at close cannot unblind their own Z.
-  const [closerBlind, setCloserBlind] = useState<boolean | null>(null);
+  // #1191, #1209: keep a blind closer blind from Close to Done, even across sign-out or reload.
   const liveBlind = useRegisterBlind(session, cashierPermissions);
-  const blind = tillBlind(closerBlind, liveBlind);
+  const closer = useCloserBlind(boundRegisterId, liveBlind);
   // The sale on screen, published by Sale (lib/live-sale.ts): its taken legs and parked sales' count on the session's Z.
   const liveSale = useRef<LiveSale | null>(null);
   const ownDrafts = useOwnedDrafts(drafts, outbox.orders, identity, liveSale);
@@ -352,11 +351,11 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     deviceName: session.kind === 'api-key' ? session.device ?? null : null,
     enabled: (readSettingsCapabilities?.register ?? 0) >= MIN_REGISTER, actor, timezone: TIMEZONE, softwareVersion: APP_VERSION, tenderInProgress,
     varianceThreshold: loadVarianceLimitMinor(),
-    expectedCloseTime: loadCloseBy(boundRegisterId), blind,
+    expectedCloseTime: loadCloseBy(boundRegisterId), blind: closer.blind,
     currency, drafts, liveSale: () => liveSaleView(liveSale),
   });
   // #1102: remember which store epoch served each session this till opens.
-  const register = useMemo(() => withSessionEpoch(registerHook, session), [registerHook, session]);
+  const register = useMemo(() => withCloserBlind(withSessionEpoch(registerHook, session), closer), [registerHook, session, closer]);
   // #332: the "approval needed again" card's button, only where the store has the approval route.
   const approvalSheet = useApprovalSheet({ session, register, capabilities: readSettingsCapabilities, units: storeUnits });
   const storeApproves = (readSettingsCapabilities?.register ?? 0) >= 3 && readSettingsCapabilities?.registerApproval !== undefined;
@@ -388,7 +387,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const { id: sessionId, status: sessionStatus } = register.session ?? {};
   useEffect(() => { if (sessionId && isClosingStatus(sessionStatus)) setClosingSessionId(sessionId); }, [sessionId, sessionStatus]);
   const closureShown = !!closingSessionId && register.lastClosure?.id === closingSessionId;
-  useEffect(() => { setCloserBlind(kept => closerBlindOn(kept, sessionStatus, liveBlind, closureShown)); }, [sessionStatus, liveBlind, closureShown]);
+  const registerLoaded = register.enabled && !register.loading;
+  useEffect(() => { closer.follow(sessionStatus, closureShown, registerLoaded); }, [sessionStatus, liveBlind, closureShown, closer.pressed, registerLoaded]);
   // Settings refuses another register while this till holds its session, a closing one until its closure is written (lib/register-choice.ts holdsRegister).
   useEffect(() => { setTillHoldsSession(holdsRegister(sessionStatus, closureShown)); }, [sessionStatus, closureShown]);
   const registerPanelShown = registerOpen && sessionStatus === 'open';
@@ -808,7 +808,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {approvalSheet.dialog}
       {closureShown && register.lastClosure ? (
         <>
-          <ClosureSheet register={register} currency={currency} onPrint={zOnClose.printAgain} onDone={() => setClosingSessionId(null)} />
+          <ClosureSheet register={register} currency={currency} onPrint={zOnClose.printAgain} onDone={() => { closer.done(); setClosingSessionId(null); }} />
           {/* Drawn after the sheet, so above it: the store's figures may lag this Z until these orders are sent. */}
           {register.lastClosure.unsynced_count > 0 || register.blind || zOnClose.failed ? (
             <Portal name="closure-unsynced">

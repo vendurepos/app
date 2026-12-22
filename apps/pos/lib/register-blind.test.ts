@@ -34,6 +34,14 @@ it('keeps the closer\'s blind state from the close until Done, and nothing while
   expect(closerBlindOn(true, 'open', false, false)).toBeNull();
 });
 
+it('keeps the first value after the press and waits for the register to load before dropping it', () => {
+  expect(closerBlindOn(true, 'counting', false, false, true)).toBe(true);
+  expect(closerBlindOn(false, 'counting', true, false, true)).toBe(false);
+  expect(closerBlindOn(true, undefined, false, false, false, false)).toBe(true);
+  expect(closerBlindOn(null, undefined, true, false, false, false)).toBeNull();
+  expect(closerBlindOn(true, undefined, false, false, false, true)).toBeNull();
+});
+
 it('is never less blind than the live identity; a blind closer adds the restriction (#1191)', () => {
   // A blind closer, the till key may approve: stays blind until Done.
   expect(tillBlind(true, false)).toBe(true);
