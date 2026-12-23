@@ -243,6 +243,29 @@ describe('Stripe refunds that no Refund row stands for (#1294)', () => {
     expect(await brief(sale)).toEqual([[300, 'Settled', 'BANK-1']]);
   });
 
+  it('a refund that failed at Stripe takes up none of the payment', async () => {
+    const sale = await cardSale();
+    const failed = atStripe(sale.pi, 1000, { status: 'pending', age: 9 * MINUTE });
+    await run(sale);
+    failed.status = 'failed';
+    await run(sale);
+    const paid = atStripe(sale.pi, 1000);
+    await run(sale);
+    expect(await brief(sale)).toEqual([[1000, 'Failed', failed.id], [1000, 'Settled', paid.id]]);
+  });
+
+  it('a row that names its Stripe refund only in its metadata stands for it', async () => {
+    const sale = await cardSale();
+    const refund = atStripe(sale.pi, 300);
+    await run(sale);
+    const [row] = await rows(sale);
+    await connection.rawConnection.getRepository(Refund).update(row.id, { transactionId: 'BANK-2' });
+    expect(row.metadata).toMatchObject({ stripeRefundId: refund.id });
+    expect(row.metadata).not.toHaveProperty('tallyRefundKey');
+    expect(await run(sale)).toEqual([]);
+    expect(await brief(sale)).toEqual([[300, 'Settled', 'BANK-2']]);
+  });
+
   it('(16) on a split sale only the card payment gets the row', async () => {
     const sale = await cardSale({ cashMinor: 400 });
     const refund = atStripe(sale.pi, 300);

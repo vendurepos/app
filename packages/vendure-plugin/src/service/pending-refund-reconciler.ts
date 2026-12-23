@@ -98,15 +98,20 @@ export class PendingRefundReconciler {
     return undefined;
   }
 
-  /** #1306: the live Stripe refund an earlier attempt of this till refund made on this payment, if any. Writes nothing and takes no lock; a failed lookup throws, so it is never read as "no refund". */
-  async findTillRefund(ctx: RequestContext, payment: Payment, clientRefundId: string): Promise<StripeRefund | 'no_method' | undefined> {
+  /** #1306: `own`, the live Stripe refund an earlier attempt of this till refund made on this payment, if any; `stray`, the newest other one that the handler would refuse as refund_mismatch (ADR 0015). Writes nothing and takes no lock, so the caller holds the PaymentIntent's; a failed lookup throws, so it is never read as "no refund". */
+  async findTillRefund(ctx: RequestContext, payment: Payment, clientRefundId: string): Promise<{ own?: StripeRefund; stray?: StripeRefund } | 'no_method'> {
     const method = await this.stripeMethodOf(ctx, payment, true);
     if (!method) return 'no_method';
     const secretKey = secretKeyOf(method);
     try {
       const list = await this.clientFor(secretKey).listRefunds(payment.transactionId);
       if (list.has_more) throw new Error('Stripe lists more than 100 refunds');
-      return list.data.find(refund => refund.metadata?.tally_refund_key === tillRefundKey(clientRefundId, payment) && refund.status !== 'failed' && refund.status !== 'canceled');
+      const live = list.data.filter(refund => refund.status !== 'failed' && refund.status !== 'canceled');
+      const own = live.find(refund => refund.metadata?.tally_refund_key === tillRefundKey(clientRefundId, payment));
+      // Read here, under the lock: an admin refund may have committed since the caller read the payment.
+      const rows = (await this.connection.getRepository(ctx, Refund).findBy({ paymentId: payment.id })).filter(row => row.state !== 'Failed');
+      const recorded = new Set(rows.map(row => row.metadata?.stripeRefundId ?? row.transactionId)); // As the handler reads them.
+      return { own, stray: live.find(refund => refund !== own && !recorded.has(refund.id)) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`refund_uncertain: could not read the refunds of ${payment.transactionId}: ${secretKey ? message.replaceAll(secretKey, '[redacted]') : message}`);
