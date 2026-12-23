@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { ConfigService, Logger, Order, OrderService, Payment, PaymentService, Refund, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
+import { ConfigService, Logger, Order, OrderService, Payment, PaymentService, Refund, RequestContextService, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
 import { parse } from 'graphql';
 import { In } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TallyCommand } from '../src';
-import { tallyPaymentHandler, tallyPendingRefundProcess } from '../src/config/strategies';
+import { isTallyRoute, tallyPaymentHandler, tallyPendingRefundProcess } from '../src/config/strategies';
 import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE } from '../src/service/refund-line-totals';
 import { RegisterService } from '../src/service/register.service';
@@ -1274,6 +1274,29 @@ describe('order.refund v1', () => {
     });
   });
 
+  // Sends a refund, and once more when the first answer is a retryable 503; resent lists those.
+  async function send(command: RefundCommand, url: string, resent: string[]): Promise<CommandResult> {
+    const request = { method: 'POST', headers: headers(refunder), body: JSON.stringify({ commands: [command] }) };
+    let response = await fetch(`${url}/tally/v1/commands`, request);
+    if (response.status === 503) {
+      expect(await response.json()).toMatchObject({ code: 'transient', id: command.id });
+      resent.push(command.id);
+      response = await fetch(`${url}/tally/v1/commands`, request);
+    }
+    expect(response.status).toBe(200);
+    return (await response.json()).results[0];
+  }
+
+  async function waitFor(count: number): Promise<boolean> {
+    for (const start = performance.now(); performance.now() - start < 3000;) {
+      const rows = await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+        AND wait_event_type = 'Lock' AND state = 'active'`);
+      if (rows.length === count) return true;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    return false;
+  }
+
   it.each([
     ['repeatable read', 'repeatable read'],
     ['serializable', 'serializable'],
@@ -1289,28 +1312,6 @@ describe('order.refund v1', () => {
       .toEqual([{ default_transaction_isolation: secondLevel }]);
 
     const resent: string[] = [];
-    async function send(command: RefundCommand, url: string): Promise<CommandResult> {
-      const request = { method: 'POST', headers: headers(refunder), body: JSON.stringify({ commands: [command] }) };
-      let response = await fetch(`${url}/tally/v1/commands`, request);
-      if (response.status === 503) {
-        expect(await response.json()).toMatchObject({ code: 'transient', id: command.id });
-        resent.push(command.id);
-        response = await fetch(`${url}/tally/v1/commands`, request);
-      }
-      expect(response.status).toBe(200);
-      return (await response.json()).results[0];
-    }
-
-    async function waitFor(count: number): Promise<boolean> {
-      for (const start = performance.now(); performance.now() - start < 3000;) {
-        const rows = await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-          AND wait_event_type = 'Lock' AND state = 'active'`);
-        if (rows.length === count) return true;
-        await new Promise(resolve => setTimeout(resolve, 25));
-      }
-      return false;
-    }
-
     const sessions = [await openSession(), await openSession()];
     const { order } = await sell(2);
     const { updatedAt } = await storedOrder(order);
@@ -1323,10 +1324,10 @@ describe('order.refund v1', () => {
     await holder.startTransaction();
     try {
       await holder.query('SELECT id FROM "order" WHERE id = $1 FOR UPDATE', [environment.decode(order.id)]);
-      const first = send(commands[0], firstLevel === 'read committed' ? base : secondUrl);
+      const first = send(commands[0], firstLevel === 'read committed' ? base : secondUrl, resent);
       void first.catch(() => undefined);
       const firstWaiting = await waitFor(1);
-      pending = Promise.all([first, send(commands[1], secondUrl)]);
+      pending = Promise.all([first, send(commands[1], secondUrl, resent)]);
       void pending.catch(() => undefined);
       waiting = await waitFor(2) && firstWaiting;
     } finally {
@@ -1345,5 +1346,179 @@ describe('order.refund v1', () => {
     expect(rejected).toMatchObject([{ error: { code: 'quantity_exceeds' } }]);
     expect(resent).toEqual([rejected[0].id]);
     expect((await storedOrder(order)).updatedAt).toEqual(updatedAt);
+  });
+
+  describe('#1263: a dashboard refund and a till refund of one order', () => {
+    type Level = 'read committed' | 'repeatable read' | 'serializable';
+    type Answer = { data?: { refundOrder: { state?: string; metadata?: Record<string, unknown>; errorCode?: string } } | null; errors?: Array<{ message: string }> };
+    const urls = {} as Record<Level, string>;
+    beforeAll(async () => {
+      urls['read committed'] = base;
+      expect(await connection.rawConnection.query('SHOW default_transaction_isolation')).toEqual([{ default_transaction_isolation: 'read committed' }]);
+      for (const level of ['repeatable read', 'serializable'] as const) {
+        const second = await bootstrapSecondInstance(connection.rawConnection.options.database as string, {
+          paymentOptions, dbConnectionOptions: { extra: { options: `-c default_transaction_isolation=${level.replace(' ', '\\ ')}` } },
+        });
+        secondInstances.push(second);
+        expect(await second.app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))
+          .toEqual([{ default_transaction_isolation: level }]);
+        urls[level] = second.url;
+      }
+    });
+
+    const paidOf = (order: ReadOrder) => order.payments.reduce((sum, payment) => sum + payment.amount, 0);
+    async function dashboard(order: ReadOrder, level: Level, amount = paidOf(order)): Promise<Answer> {
+      const response = await fetch(`${urls[level]}/admin-api`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminClient.getAuthToken()}` },
+        body: JSON.stringify({ query: `mutation Refund($input: RefundOrderInput!) { refundOrder(input: $input) {
+          ... on Refund { id total state metadata } ... on ErrorResult { errorCode message } } }`,
+        variables: { input: { paymentId: order.payments[0].id, amount, shipping: 0, adjustment: 0, reason: 'Back office' } } }),
+      });
+      return await response.json() as Answer;
+    }
+    // Holds the first createRefund of the dashboard or the till, before or after the original handler ran.
+    function hold(caller: 'dashboard' | 'till', point: 'before' | 'after') {
+      const gate = () => { let open!: () => void; return { opened: new Promise<void>(resolve => { open = resolve; }), open: () => open() }; };
+      const reached = gate();
+      const released = gate();
+      let held = false;
+      const original = tallyPaymentHandler.createRefund.bind(tallyPaymentHandler);
+      const spy = vi.spyOn(tallyPaymentHandler, 'createRefund').mockImplementation(async (...args) => {
+        if (held || isTallyRoute(args[0]) !== (caller === 'till')) return original(...args);
+        held = true;
+        const result = point === 'after' ? await original(...args) : undefined;
+        reached.open();
+        await released.opened;
+        return result ?? original(...args);
+      });
+      return { reached: () => bounded(reached.opened, 10000), release: released.open, end: () => { released.open(); spy.mockRestore(); } };
+    }
+    // Marks a request that is awaited later, so a failed step before that is the error the test reports.
+    function started<T>(work: Promise<T>) {
+      void work.catch(() => undefined);
+      return work;
+    }
+    async function expectRefunded(order: ReadOrder, expected: number) {
+      const refunds = (await readOrder(order.id)).payments.flatMap(payment => payment.refunds);
+      const refunded = refunds.filter(refund => refund.state !== 'Failed').reduce((sum, refund) => sum + refund.total, 0);
+      expect(refunded).toBe(expected);
+      expect(refunded).toBeLessThanOrEqual(paidOf(order));
+      return refunds;
+    }
+    const failed = (reason: string) => ({ data: { refundOrder: { state: 'Failed', metadata: { tallyRefundError: expect.stringMatching(new RegExp(`^${reason}: `)) } } } });
+    const settled = { data: { refundOrder: { state: 'Settled', metadata: {} } } };
+
+    it.each<Level>(['read committed', 'repeatable read', 'serializable'])('(A) a dashboard refund at %s fails at once while a till refund holds the order', async level => {
+      const session = await openSession();
+      const { order } = await sell(1);
+      const till = hold('till', 'after');
+      let applied: Promise<CommandResult>;
+      let answer: Answer;
+      try {
+        applied = started(post(refundFor(order, session)));
+        await till.reached();
+        answer = await bounded(dashboard(order, level), 5000);
+        till.release();
+        expect(await bounded(applied, 15000)).toMatchObject({ status: 'applied' });
+      } finally { till.end(); }
+      await expectRefunded(order, paidOf(order));
+      expect(answer).toMatchObject(failed('refund_order_busy'));
+    });
+
+    it.each<Level>(['read committed', 'repeatable read', 'serializable'])('(B) a dashboard refund at %s that read the refunds before a till refund committed pays nothing out', async level => {
+      const session = await openSession();
+      const { order } = await sell(1);
+      const admin = hold('dashboard', 'before');
+      let answer: Answer;
+      try {
+        const pending = started(dashboard(order, level));
+        await admin.reached();
+        expect(await bounded(post(refundFor(order, session)), 15000)).toMatchObject({ status: 'applied' });
+        admin.release();
+        answer = await bounded(pending, 15000);
+      } finally { admin.end(); }
+      const refunds = await expectRefunded(order, paidOf(order));
+      if (level === 'read committed') {
+        const paid = paidOf(order);
+        expect(answer).toMatchObject({ data: { refundOrder: { state: 'Failed', metadata: { tallyRefundError:
+          `refund_exceeds_payment: refund ${paid} would take this payment's refunds to ${2 * paid}, above its ${paid}; nothing was refunded, reload the order` } } } });
+      } else {
+        expect(answer.errors).toMatchObject([{ message: expect.stringContaining('could not serialize access') }]);
+        expect(refunds).toMatchObject([{ state: 'Settled', metadata: { tallySessionId: session.sessionId } }]);
+      }
+    });
+
+    it.each<[Level, Level, number]>([
+      ['read committed', 'read committed', 0],
+      ['read committed', 'repeatable read', 1],
+      ['read committed', 'serializable', 1],
+      ['repeatable read', 'read committed', 0],
+    ])('(C) a till refund waits for a dashboard refund and is refused, the dashboard at %s and the till at %s', async (dashboardLevel, tillLevel, resends) => {
+      const session = await openSession();
+      const { order } = await sell(1);
+      const command = refundFor(order, session);
+      const resent: string[] = [];
+      const admin = hold('dashboard', 'after');
+      let waiting: boolean;
+      let answer: Answer;
+      let result: CommandResult;
+      try {
+        const pending = started(dashboard(order, dashboardLevel));
+        await admin.reached();
+        const till = started(send(command, urls[tillLevel], resent));
+        waiting = await waitFor(1);
+        admin.release();
+        answer = await bounded(pending, 15000);
+        result = await bounded(till, 15000);
+      } finally { admin.end(); }
+      await expectRefunded(order, paidOf(order));
+      expect(waiting).toBe(true);
+      expect(answer).toMatchObject(settled);
+      expect(result).toMatchObject({ status: 'rejected', error: { code: 'amount_mismatch' } });
+      expect(resent).toEqual(Array(resends).fill(command.id));
+    });
+
+    it('(D) a dashboard refund that still fits after the till refund settles', async () => {
+      const session = await openSession();
+      const { order } = await sell(2);
+      const command = refundFor(order, session, { lines: [{ orderLineId: order.lines[0].id, quantity: 1, restock: true }] });
+      const admin = hold('dashboard', 'before');
+      try {
+        const pending = started(dashboard(order, 'read committed', 100));
+        await admin.reached();
+        expect(await bounded(post(command), 15000)).toMatchObject({ status: 'applied' });
+        admin.release();
+        expect(await bounded(pending, 15000)).toMatchObject(settled);
+      } finally { admin.end(); }
+      await expectRefunded(order, command.payload.totalMinor + 100);
+    });
+
+    it('(E) of two dashboard refunds at once, the second fails while the first is in progress', async () => {
+      const { order } = await sell(1);
+      const admin = hold('dashboard', 'after');
+      let first: Answer;
+      let second: Answer;
+      try {
+        const pending = started(dashboard(order, 'read committed'));
+        await admin.reached();
+        second = await bounded(dashboard(order, 'read committed'), 5000);
+        admin.release();
+        first = await bounded(pending, 15000);
+      } finally { admin.end(); }
+      await expectRefunded(order, paidOf(order));
+      expect(second).toMatchObject(failed('refund_order_busy'));
+      expect(first).toMatchObject(settled);
+    });
+
+    it('(F) a refund outside a transaction settles without metadata', async () => {
+      const { order } = await sell(1);
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      const refund = await server.app.get(OrderService).refundOrder(ctx, {
+        paymentId: environment.decode(order.payments[0].id), amount: paidOf(order), lines: [], shipping: 0, adjustment: 0, reason: 'Back office',
+      });
+      expect(refund).toMatchObject({ state: 'Settled' });
+      expect((refund as Refund).metadata).toEqual({});
+      await expectRefunded(order, paidOf(order));
+    });
   });
 });
