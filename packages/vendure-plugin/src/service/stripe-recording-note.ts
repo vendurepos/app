@@ -1,8 +1,10 @@
+import { STRIPE_NON_TWO_DECIMAL_CURRENCIES } from '../config/stripe-terminal-handler';
 import { minorToMajor } from '../vendored/money';
 import type { StripeDispute, StripeRefund, StripeTerminalClient } from './stripe-terminal-client';
 
-/** #1153: the lookup runs inside the sale's transaction, so it is bounded; a sale never waits longer for a note. */
-export const STRIPE_RECORDING_LOOKUP_DEADLINE_MS = 5_000;
+/** #1153: the lookup runs inside the sale's transaction, so it is bounded; a sale never waits longer for a note.
+ * It must stay below STOCK_LOCK_TIMEOUT: the sale holds its stock rows meanwhile, and another sale of the same variant fails at that timeout. */
+export const STRIPE_RECORDING_LOOKUP_DEADLINE_MS = 3_000;
 
 type Listed = { data: Array<StripeRefund | StripeDispute>; has_more: boolean };
 
@@ -12,9 +14,13 @@ async function read(kind: 'refund' | 'dispute', currency: string, list: () => Pr
     const { data, has_more } = await list();
     const shown = data.filter(entry => entry.object === 'dispute' || (entry.status !== 'failed' && entry.status !== 'canceled'));
     if (!shown.length && has_more) throw new Error(`Stripe lists more than ${data.length} ${kind}s`);
-    // Stripe amounts reach the plugin in hundredths only; see STRIPE_AMOUNT_DECIMALS in pending-refund-reconciler.ts.
-    const text = shown.map(entry => `${kind} ${entry.id} of ${minorToMajor(entry.amount, 2)} `
-      + `${(entry.object === 'dispute' ? entry.currency : currency).toUpperCase()} (${entry.status})`).join('; ');
+    // Amounts in the order's currency are in hundredths only; see STRIPE_AMOUNT_DECIMALS in pending-refund-reconciler.ts.
+    // A dispute has its own currency, which may not be: that amount is shown as Stripe sent it, as Stripe's unit can differ from the currency's decimals.
+    const text = shown.map(entry => {
+      const code = (entry.object === 'dispute' ? entry.currency : currency).toUpperCase();
+      const raw = entry.object === 'dispute' && STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(code);
+      return `${kind} ${entry.id} of ${minorToMajor(entry.amount, raw ? 0 : 2)} ${code}${raw ? " in Stripe's minor units" : ''} (${entry.status})`;
+    }).join('; ');
     return { kind, text: has_more ? `${text} and more` : text };
   } catch (error) {
     // No secret key in a note or the log, also when the error does not come from the client, which redacts its own.
