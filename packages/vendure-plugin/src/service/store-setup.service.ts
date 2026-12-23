@@ -28,6 +28,12 @@ export class StoreSetupService {
   async ensureChannelSetup(ctx: RequestContext) {
     const shippingRepo = this.connection.getRepository(ctx, ShippingMethod);
     await shippingRepo.query("SET LOCAL lock_timeout = '5s'");
+    // Must stay the first statement that touches data. LOCK TABLE, like SET LOCAL, does not fix the transaction's view, so
+    // above READ COMMITTED the lookups below still see what another server committed while this one waited; a SELECT of
+    // the advisory lock fixes the view before it waits. The mode conflicts with itself, not with reads or ordinary
+    // inserts and updates, so an admin who edits a shipping method is not blocked (#1264).
+    const table = shippingRepo.metadata.tablePath.split('.').map(name => shippingRepo.manager.connection.driver.escape(name)).join('.');
+    await shippingRepo.query(`LOCK TABLE ${table} IN SHARE UPDATE EXCLUSIVE MODE`);
     await shippingRepo.query('SELECT pg_advisory_xact_lock($1, 0)', [SETUP_LOCK_NAMESPACE]);
     const shipping = await shippingRepo.findOne({
       where: { code: TALLY_SHIPPING_METHOD_CODE, deletedAt: IsNull() }, relations: ['channels'],
