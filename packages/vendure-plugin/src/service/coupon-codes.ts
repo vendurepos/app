@@ -3,7 +3,7 @@ import {
   ConfigService, Customer, Logger, Promotion, PromotionItemAction, PromotionLineAction, PromotionOrderAction,
   PromotionService, PromotionShippingAction, RequestContext, TransactionalConnection,
 } from '@vendure/core';
-import { loggerCtx } from './errors';
+import { BusinessRejection, loggerCtx } from './errors';
 
 // Unknown code counts are per server process and restart with it. Keep only the most recent 1000 sessions by first attempt.
 const MAX_UNKNOWN_CODE_SESSIONS = 1000;
@@ -55,7 +55,7 @@ export class CouponCodesService {
       .andWhere('LOWER(promotion.couponCode) = LOWER(:code)', { code }).getMany();
   }
 
-  async lockPromotions(ctx: RequestContext, codes: string[]) {
+  async lockPromotions(ctx: RequestContext, codes: string[]): Promise<ReadonlySet<Promotion['id']>> {
     const ids = new Set<Promotion['id']>();
     for (const code of codes) {
       for (const promotion of await this.matchingPromotions(ctx, code)) ids.add(promotion.id);
@@ -71,9 +71,10 @@ export class CouponCodesService {
       await repo.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id })
         .callListeners(false).execute();
     }
+    return ids;
   }
 
-  async resolveCodes(ctx: RequestContext, codes: string[], customer: Customer | undefined): Promise<{ promotions: Promotion[] } | { code: string; refusal: string; storeCode: string } | { duplicate: number }> {
+  async resolveCodes(ctx: RequestContext, codes: string[], customer: Customer | undefined, lockedIds?: ReadonlySet<Promotion['id']>): Promise<{ promotions: Promotion[] } | { code: string; refusal: string; storeCode: string } | { duplicate: number }> {
     const promotions: Promotion[] = [];
     for (const [index, code] of codes.entries()) {
       const matches = await this.matchingPromotions(ctx, code);
@@ -104,6 +105,11 @@ export class CouponCodesService {
           return { code, refusal: refusalTexts[kind](code), storeCode: promotion.errorCode };
         }
         return this.refuse(ctx, code, kind, promotion.errorCode);
+      }
+      // #1257: An administrator's change after the lock's lookup can bring in a promotion this sale never locked, and
+      // another sale could then take the same last use. The resend locks it. Pricing takes no lock and passes no ids.
+      if (lockedIds && !lockedIds.has(promotion.id)) {
+        throw new BusinessRejection('coupon_changed', `The promotion of coupon ${code} changed while the sale was being recorded`);
       }
       // Database LOWER can fold codes that JS toLowerCase keeps apart; one promotion is priced once.
       if (promotions.some(resolved => resolved.id === promotion.id)) {

@@ -13,7 +13,7 @@ import type { TransientKind } from './errors';
  * must stay for an admin.
  */
 export const CLASSIFICATION = {
-  rejection: 'transient', // a race on the plugin's own checks (unknown_variant, underpaid): the retry's checks answer it
+  rejection: 'transient', // a race on the plugin's own checks (unknown_variant, underpaid, coupon_changed): the retry's checks answer it
   mapped: 'transient', // a stock race (insufficient_stock despite the top-up): the retry tops up again
   permanent: 'transient', // R1: a permanent platform error after the first write rolls back fully: 503
   unlisted: 'transient', // any other ErrorResult: 503
