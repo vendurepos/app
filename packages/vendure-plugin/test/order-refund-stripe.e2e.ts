@@ -885,13 +885,15 @@ describe('order.refund on Stripe Terminal tenders', () => {
     { name: "(u9) a store rule that refuses card B's refund after both cards were paid", split: true, total: 713, refuses: 213, paid: [500, 213] },
     { name: '(u10) a store rule that refuses the refund of an order with one card after it was paid', split: false, total: 217, refuses: 217, paid: [217] },
     { name: "(u11) a store rule that refuses the first card's refund after it was paid", split: true, total: 217, refuses: 217, paid: [217] },
-  ].forEach(({ name, split, total, refuses, paid }) => it(`${name}: the till is asked to try again until the store allows it (#1309)`, async () => {
+    { name: '(u14) a store rule that refuses the refund of an order with one card while it is pending at Stripe', split: false, total: 217, refuses: 217, paid: [217], answer: 'pending', state: 'Pending' },
+  ].forEach(({ name, split, total, refuses, paid, answer = 'succeeded', state = 'Settled' }) => it(`${name}: the till is asked to try again until the store allows it (#1309)`, async () => {
     const sale = split ? await twoCardSale() : undefined;
     const single = sale ? undefined : await stripeSale();
     const order = (sale ?? single!).order;
     const cards: Card[] = sale ? [sale.a, sale.b] : [{ id: String(single!.paymentId), pi: single!.pi, encoded: single!.encoded }];
     const command = await moneyRefund(order, total);
     const atStripe = paid.map((amount, index) => [cards[index].pi, amount]);
+    status = answer;
     const warn = vi.spyOn(Logger, 'warn');
     try {
       vetoed.add(refuses);
@@ -908,8 +910,61 @@ describe('order.refund on Stripe Terminal tenders', () => {
       }
     } finally { vetoed.clear(); warn.mockRestore(); }
     expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: total,
-      refunds: paid.map((amount, index) => ({ paymentId: cards[index].encoded, totalMinor: amount, state: 'Settled' })) } });
+      refunds: paid.map((amount, index) => ({ paymentId: cards[index].encoded, totalMinor: amount, state })) } });
     expect(stripe.map(entry => [entry.payment_intent, entry.amount])).toEqual(atStripe);
-    for (const [index, card] of cards.entries()) await booked(order, card, index < paid.length ? [[paid[index], 'Settled']] : []);
+    for (const [index, card] of cards.entries()) await booked(order, card, index < paid.length ? [[paid[index], state]] : []);
   }));
+
+  it('(u12) a refund that Stripe fails, and whose move to Failed the store refuses, is refused but not stored, and can be sent again (#1309)', async () => {
+    const { order, pi, encoded } = await stripeSale();
+    const command = await moneyRefund(order, 217);
+    status = 'failed';
+    vetoed.add(217);
+    try {
+      expect(await post(command)).toEqual({ id: command.id, status: 'rejected', error: { code: 'payment_method_unavailable', data: { paymentId: encoded, method: 'stripe-terminal' },
+        message: 'Vendure refused the refund under payment method stripe-terminal (REFUND_STATE_TRANSITION_ERROR: The store refuses this refund); nothing was refunded' } });
+      expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+      expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
+    } finally { vetoed.clear(); }
+    status = 'succeeded';
+    expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: 217, refunds: [{ paymentId: encoded, totalMinor: 217, state: 'Settled' }] } });
+    expect(paidBy(command.payload.clientRefundId)).toEqual([[pi, 217]]);
+    expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toMatchObject([{ total: 217, state: 'Settled', transactionId: stripe.at(-1)!.id }]);
+  });
+
+  it("(u13) when Stripe fails card B's refund after card A was paid, and the store refuses its move to Failed, the till is asked to try again (#1309)", async () => {
+    const { order, a, b } = await twoCardSale();
+    const command = await moneyRefund(order, 713);
+    const land = fake.createRefund.getMockImplementation()!;
+    fake.createRefund.mockImplementationOnce(land).mockImplementationOnce(async (...args) => Object.assign(await land(...args), { status: 'failed' }));
+    vetoed.add(213);
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      await transient(command);
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).toContain(`already refunded at the card processor and not recorded in Vendure: ${stripe[0].id} for 500`);
+      expect(logged).not.toContain('may already have been refunded');
+      expect(logged).not.toContain('nothing else was refunded');
+      expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+      expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
+    } finally { vetoed.clear(); warn.mockRestore(); }
+    expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: 713,
+      refunds: [{ paymentId: a.encoded, totalMinor: 500, state: 'Settled' }, { paymentId: b.encoded, totalMinor: 213, state: 'Settled' }] } });
+    expect(paidBy(command.payload.clientRefundId)).toEqual([[a.pi, 500], [b.pi, 213]]);
+    expect(postedBy(command.payload.clientRefundId)).toEqual([[a.pi, 500], [b.pi, 213], [b.pi, 213]]);
+  });
+
+  it('(u15) a cash refund that the store refuses keeps its stored platform_error (#1309)', async () => {
+    const { order } = await stripeSale(true);
+    const command = await moneyRefund(order, 217);
+    command.payload.destination = 'cash';
+    vetoed.add(217);
+    try {
+      const first = await post(command);
+      expect(first).toMatchObject({ status: 'rejected', error: { code: 'platform_error', data: { platformCode: 'REFUND_STATE_TRANSITION_ERROR' } } });
+      expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toMatchObject({ status: 'rejected' });
+      expect(await post(command)).toEqual(first);
+    } finally { vetoed.clear(); }
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
 });

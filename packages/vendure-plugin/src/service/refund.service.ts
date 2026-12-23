@@ -325,13 +325,16 @@ export class RefundService {
             lines: refunds.length ? [] : lines.map(({ input, line }) => ({ orderLineId: line.id, quantity: input.quantity })),
             shipping: refunds.length ? 0 : shippingMinor, adjustment: 0,
           });
-          // #1309: an earlier card was paid, or this one was: Vendure moves the refund's state after the handler has paid, and a store's rule can refuse that.
+          // #1309: an earlier card was paid, or this one may be: Vendure moves the refund's state after the handler has answered, and a store's rule can refuse that. A refused move to Failed paid nothing.
           // A refusal would make the till drop this refund, with that money unrecorded, so the till sends the same one again until Vendure accepts it.
           if (isGraphQlErrorResult(answer)) {
-            const mayBePaid = isTallyStripePayment(payment) && answer.errorCode === 'REFUND_STATE_TRANSITION_ERROR';
+            const moveRefused = isTallyStripePayment(payment) && answer.errorCode === 'REFUND_STATE_TRANSITION_ERROR';
+            const mayBePaid = moveRefused && !('toState' in answer && answer.toState === 'Failed');
             const reason = ('transitionError' in answer && answer.transitionError) || answer.message;
-            if (paidOut.length || mayBePaid) throw new Error(`refund_uncertain: Vendure refused the refund under payment method ${payment.method} (${answer.errorCode}: ${reason})`
+            const refused = `Vendure refused the refund under payment method ${payment.method} (${answer.errorCode}: ${reason})`;
+            if (paidOut.length || mayBePaid) throw new Error(`refund_uncertain: ${refused}`
               + `${mayBePaid ? '; this card may already have been refunded at the card processor' : ''}${paidOut.length ? `; ${already()}` : ''}`);
+            if (moveRefused) throw refusal(payment, 'payment_method_unavailable', `${refused}; ${tail()}`);
           }
           const refund = unwrap(answer);
           // #601: an unsettled tender paid nothing out. Refusal rolls back earlier Vendure refunds,
