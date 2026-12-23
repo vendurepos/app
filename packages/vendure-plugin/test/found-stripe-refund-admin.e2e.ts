@@ -15,7 +15,7 @@ type Paid = { id: string; pi: string; encoded: string };
 type Sale = { id: string; cards: Paid[]; cash?: Paid; lineId: string };
 
 const gate = () => { let open!: () => void; const opened = new Promise<void>(resolve => { open = resolve; }); return { opened, open }; };
-const stopped = (money: string) => `${money} of this order was already refunded in Stripe. The refund is recorded on the order now. If you still want to pay back more, refund again.`;
+const stopped = (money: string) => `${money} of this order was already refunded in Stripe. The refund is recorded on the order now. If you still want to pay back more, wait a minute, then refund again.`;
 
 // ADR 0015 decision 7. One mug costs 1000 with tax. The row numbers are those of the combination table in the PR.
 describe('admin refunds on an order with refunds found at Stripe (#1294)', () => {
@@ -90,6 +90,10 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
   const brief = async (sale: Sale) => (await rows(sale)).map(row => [String(row.paymentId), row.total, row.state]);
   const reasons = async (sale: Sale) => (await rows(sale)).filter(row => row.state === 'Failed').map(row => row.metadata.stripeRefundError);
   const posts = () => fake.createRefund.mock.calls.map(([pi, amount]) => [pi, amount]);
+  /** Makes the marks of the sale's refunds older, by the database's own reading of them. */
+  const ageMarks = (sale: Sale, seconds: number) => connection.rawConnection.query(`UPDATE refund SET metadata = CAST(jsonb_set(CAST(metadata AS jsonb), '{tallySeenInAdminAt}',
+    to_jsonb(CAST(CAST(metadata AS jsonb) ->> 'tallySeenInAdminAt' AS timestamptz) - make_interval(secs => $1))) AS text)
+    WHERE CAST(metadata AS jsonb) ->> 'tallySeenInAdminAt' IS NOT NULL AND "paymentId" IN (SELECT id FROM payment WHERE "orderId" = $2)`, [seconds, decode(sale.id)]);
   const createMethod = async (code: string) => (await adminClient.query(parse('mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }'), { input: {
     code, enabled: true, translations: [{ languageCode: 'en', name: code, description: '' }],
     handler: { code: 'tally-stripe-terminal', arguments: [{ name: 'secretKey', value: 'sk_test_found' }, { name: 'locationId', value: 'tml_test' }] } } })).createPaymentMethod.id;
@@ -119,10 +123,12 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
       tallyFoundAtStripe: expect.any(String), tallySeenInAdminAt: expect.any(String) } });
     expect(failed.metadata).toEqual({ stripeRefundError: stopped('5.00') });
     expect(posts()).toEqual([]);
+    await ageMarks(sale, 31);
+    const [aged] = await rows(sale);
     await refund(card);
     expect(await brief(sale)).toEqual([[card.id, 500, 'Settled'], [card.id, 300, 'Failed'], [card.id, 300, 'Settled']]);
     expect(posts()).toEqual([[card.pi, 300]]);
-    expect((await rows(sale))[0]).toEqual(found);
+    expect((await rows(sale))[0]).toEqual(aged);
   });
 
   it('(5, 6) one refund of items that needs both cards pays neither; sent again it pays both', async () => {
@@ -132,6 +138,7 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     expect(posts()).toEqual([]);
     expect(await brief(sale)).toEqual([[a.id, 500, 'Settled'], [a.id, 1000, 'Failed'], [b.id, 1000, 'Failed']]);
     expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('5.00')]);
+    await ageMarks(sale, 31);
     await refundItems(sale, a, 2);
     expect(posts()).toEqual([[a.pi, 500], [b.pi, 1500]]);
   });
@@ -144,6 +151,7 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     expect(await reasons(sale)).toEqual([stopped('5.00')]);
     expect((await rows(sale))[0].metadata).toHaveProperty('tallySeenInAdminAt');
     expect(posts()).toEqual([]);
+    await ageMarks(sale, 31);
     await refund(a);
     expect(posts()).toEqual([[a.pi, 300]]);
   });
@@ -152,9 +160,9 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     const { sale, a: card } = await cardSale();
     atStripe(card.pi, 500);
     await run(sale);
-    for (const paid of [0, 1]) { await refund(card); expect(posts()).toHaveLength(paid); }
+    for (const paid of [0, 1]) { await ageMarks(sale, 31); await refund(card); expect(posts()).toHaveLength(paid); }
     atStripe(card.pi, 200);
-    for (const paid of [1, 2]) { await refund(card); expect(posts()).toHaveLength(paid); }
+    for (const paid of [1, 2]) { await ageMarks(sale, 31); await refund(card); expect(posts()).toHaveLength(paid); }
     expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('2.00')]);
     expect((await brief(sale)).map(([, total, state]) => [total, state])).toEqual([[500, 'Settled'], [300, 'Failed'], [300, 'Settled'],
       [200, 'Settled'], [300, 'Failed'], [300, 'Settled']]);
@@ -184,6 +192,7 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     await Promise.all([first, second]);
     expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('5.00')]);
     expect(posts()).toEqual([]);
+    await ageMarks(sale, 31);
     await refund(card);
     expect(posts()).toEqual([[card.pi, 300]]);
   });
@@ -196,6 +205,7 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
       await refundItems(sale, a, 2);
       expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('5.00')]);
       expect(posts()).toEqual([]);
+      await ageMarks(sale, 31);
       await refundItems(sale, a, 2);
       expect(posts()).toEqual([[a.pi, 500], [b.pi, 1500]]);
     } finally { vi.useRealTimers(); }
@@ -232,7 +242,7 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     const { sale, a, b } = await twoCards();
     fake.listRefunds.mockImplementationOnce(list).mockImplementationOnce(async () => { throw new Error('no answer for sk_test_found'); });
     await refund(a);
-    expect(await reasons(sale)).toEqual([expect.stringMatching(new RegExp(`${b.pi} .*no answer for \\[redacted\\]`))]);
+    expect(await reasons(sale)).toEqual([expect.stringMatching(new RegExp(`${b.pi} .*no answer for \\[redacted\\].* Try again\\. If it keeps failing, make the refund in Stripe\\.$`))]);
     // With two Stripe Terminal methods in the channel, none can stand in for the code that is gone.
     const spare = await createMethod('stripe-spare');
     try {
@@ -295,7 +305,7 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     const { sale, a: card } = await cardSale();
     atStripe(card.pi, 500);
     expect(await post(await tillRefund(sale, 300, { foundRefundsMinor: 500 }))).toMatchObject({ status: 'applied' });
-    for (const paid of [1, 2]) { await refund(card, 200); expect(posts()).toHaveLength(paid); }
+    for (const paid of [1, 2]) { await ageMarks(sale, 31); await refund(card, 200); expect(posts()).toHaveLength(paid); }
     expect(await reasons(sale)).toEqual([stopped('5.00')]);
   });
 
@@ -336,5 +346,67 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     await refund(mixed.cash!);
     expect(await brief(mixed)).toEqual([[mixed.cash!.id, 300, 'Settled']]);
     expect(fake.listRefunds).not.toHaveBeenCalled();
+  });
+
+  // Vendure's dashboard sends one refundOrder mutation for each ticked payment, one after the other, and goes on after a Failed one.
+  it.each([[2, 0], [2, 1], [3, 2]])('(24, 25) one mutation for each of %i cards, the refund made in Stripe on card index %i: all are stopped; 31 seconds later all are paid', async (count, found) => {
+    const sale = await sell([['card', 1000], ['card', 2000], ['card', 1000]].slice(0, count) as Array<['card', number]>);
+    atStripe(sale.cards[found].pi, 500);
+    for (const card of sale.cards) await refund(card, 500);
+    expect((await brief(sale)).filter(([, , state]) => state === 'Failed')).toEqual(sale.cards.map(card => [card.id, 500, 'Failed']));
+    expect(await reasons(sale)).toEqual(sale.cards.map(() => stopped('5.00')));
+    expect(posts()).toEqual([]);
+    await ageMarks(sale, 31);
+    for (const card of sale.cards) await refund(card, 500);
+    expect(posts()).toEqual(sale.cards.map(card => [card.pi, 500]));
+    expect((await brief(sale)).slice(-count)).toEqual(sale.cards.map(card => [card.id, 500, 'Settled']));
+  });
+
+  it('(26) two refunds in one document are both stopped', async () => {
+    const { sale, a, b } = await twoCards();
+    atStripe(a.pi, 500);
+    const input = (card: Paid) => ({ paymentId: card.encoded, amount: 300, reason: 'Back office', shipping: 0, adjustment: 0 });
+    await adminClient.query(parse(`mutation Both($a: RefundOrderInput!, $b: RefundOrderInput!) {
+      a: refundOrder(input: $a) { ... on Refund { id } } b: refundOrder(input: $b) { ... on Refund { id } } }`), { a: input(a), b: input(b) });
+    expect(await brief(sale)).toEqual([[a.id, 500, 'Settled'], [a.id, 300, 'Failed'], [b.id, 300, 'Failed']]);
+    expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('5.00')]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('(27) a request that begins after the mark is written and before it is committed, and looks after the commit, is stopped too', async () => {
+    const { sale, a: card } = await cardSale();
+    atStripe(card.pi, 500);
+    const [marked, commit, began, look] = [gate(), gate(), gate(), gate()];
+    onFailed = async () => { onFailed = async () => undefined; marked.open(); await commit.opened; };
+    const first = refund(card);
+    await marked.opened;
+    const reconciler = server.app.get(PendingRefundReconciler);
+    const real = reconciler.beforeAdminRefund.bind(reconciler);
+    const spy = vi.spyOn(reconciler, 'beforeAdminRefund').mockImplementationOnce(async (...args) => { began.open(); await look.opened; return real(...args); });
+    try {
+      const second = refund(card);
+      await began.opened;
+      commit.open();
+      await first;
+      look.open();
+      await second;
+    } finally { commit.open(); look.open(); spy.mockRestore(); }
+    expect(await brief(sale)).toEqual([[card.id, 500, 'Settled'], [card.id, 300, 'Failed'], [card.id, 300, 'Failed']]);
+    expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('5.00')]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('(28) each stop starts the 30 seconds again', async () => {
+    const { sale, a: card } = await cardSale();
+    atStripe(card.pi, 500);
+    for (const seconds of [0, 20, 20]) {
+      await ageMarks(sale, seconds);
+      await refund(card);
+      expect(posts()).toEqual([]);
+    }
+    expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('5.00'), stopped('5.00')]);
+    await ageMarks(sale, 31);
+    await refund(card);
+    expect(posts()).toEqual([[card.pi, 300]]);
   });
 });

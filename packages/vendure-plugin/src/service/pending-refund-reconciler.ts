@@ -46,6 +46,8 @@ const secretKeyOf = (method: PaymentMethod) => method.handler.args.find(arg => a
 
 /** ADR 0015 decision 7: the answer to an admin refund that would have to wait for a lock while it holds one. */
 export const REFUND_RUNNING = 'Another refund of this order is running, so this payment was not refunded. Try again in a moment.';
+// Vendure's dashboard sends one refundOrder request per ticked payment, one after the other, so nobody can have read the reason behind a mark this young.
+const ADMIN_SEEN_AFTER_SECONDS = 30;
 export type ReconciledRefund = { id: ID; state: string; needsAttention: boolean; checked: boolean };
 
 /** app#615 item 5: a convergence failure that must refuse the refund. */
@@ -415,20 +417,21 @@ export class PendingRefundReconciler {
   }
 
   /** ADR 0015 decision 7. The handler calls this for a refund ordered in the admin, before it waits for the PaymentIntent lock.
-   * `seen`: the order's refunds whose mark is committed by now and older than this transaction, both by the database's clock.
+   * `seen`: the order's refunds whose mark is committed by now and more than ADMIN_SEEN_AFTER_SECONDS older than this transaction, both by the database's clock.
    * `busy`: this transaction already holds a card's lock (Vendure goes on to the next payment after a Failed refund) and this card's is taken; the till holds one while it waits for the next, so waiting here could deadlock. */
   async beforeAdminRefund(ctx: RequestContext, payment: Payment): Promise<{ seen: Set<string>; busy: boolean }> {
     const refunds = this.connection.getRepository(ctx, Refund);
     const marked = await refunds.createQueryBuilder('refund').select('refund.id', 'id')
       .innerJoin('refund.payment', 'payment').innerJoin('payment.order', 'order').innerJoin('order.payments', 'own').where('own.id = :id', { id: payment.id })
-      .andWhere(`CAST(${jsonbOf('refund.metadata')} ->> 'tallySeenInAdminAt' AS timestamptz) < transaction_timestamp()`).getRawMany<{ id: ID }>();
+      .andWhere(`CAST(${jsonbOf('refund.metadata')} ->> 'tallySeenInAdminAt' AS timestamptz) < transaction_timestamp() - make_interval(secs => ${ADMIN_SEEN_AFTER_SECONDS})`).getRawMany<{ id: ID }>();
     const [{ holding }] = await refunds.query(`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
       AND classid = CAST($1 AS oid) AND objsubid = 2) AS holding`, [STRIPE_INTENT_LOCK_NAMESPACE]);
     return { seen: new Set(marked.map(({ id }) => String(id))), busy: holding === true && !await this.tryIntentLock(ctx, payment) };
   }
 
   /** ADR 0015 decision 7: records what Stripe has for every card of the order, and returns the reason to stop this admin refund, if any.
-   * The first refund after a found one stops, and marks it as seen. The caller holds this payment's PaymentIntent lock, so no other lock is waited for. */
+   * Refunds stop until one begins more than ADMIN_SEEN_AFTER_SECONDS after the last stop for a found refund: each such stop marks every unseen row again,
+   * so a long row of cards, one request each, does not outrun the marks. The caller holds this payment's PaymentIntent lock, so no other lock is waited for. */
   async foundRefundsStop(ctx: RequestContext, order: Order, paymentId: ID, listed: StripeRefund[], secretKey: string, seen: Set<string>): Promise<string | undefined> {
     const payment = await this.connection.getRepository(ctx, Payment).findOne({ where: { id: paymentId }, relations: ['order', 'order.payments'] });
     if (!payment?.order) return undefined;
@@ -446,7 +449,7 @@ export class PendingRefundReconciler {
         if (list.has_more) throw new Error('Stripe lists more than 100 refunds');
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        return `The refunds of card payment ${other.transactionId} of this order could not be read from Stripe (${key ? message.replaceAll(key, '[redacted]') : message}), so this payment was not refunded. Try again.`;
+        return `The refunds of card payment ${other.transactionId} of this order could not be read from Stripe (${key ? message.replaceAll(key, '[redacted]') : message}), so this payment was not refunded. Try again. If it keeps failing, make the refund in Stripe.`;
       }
       await this.applyStripeList(ctx, order, other.id, list, key);
       if (!await this.recordFoundRefunds(ctx, order, other.id, list.data, key)) return REFUND_RUNNING;
@@ -459,7 +462,7 @@ export class PendingRefundReconciler {
     const [{ at }] = await refunds.query(`SELECT to_json(clock_timestamp()) #>> '{}' AS at`);
     for (const row of unseen) row.metadata = { ...row.metadata, tallySeenInAdminAt: at };
     await refunds.save(unseen);
-    return `${minorToMajor(unseen.reduce((sum, row) => sum + row.total, 0), STRIPE_AMOUNT_DECIMALS)} of this order was already refunded in Stripe. The refund is recorded on the order now. If you still want to pay back more, refund again.`;
+    return `${minorToMajor(unseen.reduce((sum, row) => sum + row.total, 0), STRIPE_AMOUNT_DECIMALS)} of this order was already refunded in Stripe. The refund is recorded on the order now. If you still want to pay back more, wait a minute, then refund again.`;
   }
 
   async reconcileOrder(ctx: RequestContext, orderId: ID, options: { recordFound?: boolean } = {}): Promise<ReconciledRefund[]> {

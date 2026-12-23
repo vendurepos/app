@@ -62,10 +62,12 @@ ADR 0010's reconciler already reads Stripe's refund list for a payment, but only
    - The refusal is not stored with the command id. It is judged again on every resend and comes out the same until the state changes. So nothing depends on recording and refusing in one commit.
    - All Stripe payments of the order are reconciled before the first Stripe POST, and an unrecorded refund on any of them refuses the whole command, so a split refund never pays one card and then stops at the other. One exception: a Stripe refund whose key is on a row an admin settled by hand under another reference is counted in Vendure, so it refuses only a plan that reaches its own card.
 
-7. **In the admin the first card refund is refused, once.** Vendure's refund form has no field for a confirmation, but the admin sees the recorded refund on the order page.
-   - The first card refund of the order after a found refund becomes a Failed Refund with the reason, and the found row is marked as seen in the same commit. The next one goes through. A new found refund starts this again.
+7. **In the admin card refunds are refused until 30 seconds after the last refusal.** Vendure's refund form has no field for a confirmation, but the admin sees the recorded refund on the order page.
+   - The first card refund of the order after a found refund becomes a Failed Refund with the reason, and the found row is marked as seen in the same commit. A mark counts once it is more than 30 seconds old, and every refusal for a found refund writes it again. So the next refund goes through 30 seconds after the last refused one. A new found refund starts this again.
    - Vendure's older line-based `refundOrder` continues with the next payment after a Failed one. So a row marked as seen in the same request does not count as seen, for any payment of the order.
-   - A double click makes two requests, and nobody has read the answer to the first when the second runs. So a mark counts only when it is older than the start of the request's transaction, both by the database clock, **and** it was already committed when the request first looked, before it waited for any lock. The time alone is not enough: the second click can start after the mark is written and before it is committed.
+   - Vendure's refund dialog (3.7.3) sends one request for each ticked payment, one after the other, and goes on after a Failed one. Without the 30 seconds the second card was paid before anyone could read the reason (found in review, by running it). The dialog also reports success for a Failed refund, so the README tells the admin to look at the refund's state.
+   - Only a refusal for a found refund renews the mark. If requests in the middle of a long row of cards fail for another reason and take more than 30 seconds together, a later card is paid. Accepted: it takes several cards on one order and Stripe reads that time out.
+   - A double click makes two requests, and nobody has read the answer to the first when the second runs. So the 30 seconds are counted back from the start of the request's transaction, both by the database clock, **and** the mark must already have been committed when the request first looked, before it waited for any lock. That second check is for a mark whose transaction needs longer than 30 seconds to commit.
    - Seen in the admin means nothing at the till, and the other way round.
 
 8. **Dated when recorded, not when Stripe made it.** This follows ADR 0010's rule for late failures: a day already closed and printed never changes. With the task running the gap is about an hour. The Stripe date is in the note and the metadata.
@@ -75,7 +77,7 @@ ADR 0010's reconciler already reads Stripe's refund list for a payment, but only
 ## Consequences
 
 - Store reports fall by the amount on the day it is recorded. The drawer, the shift and the stock do not change.
-- After PR 1 alone, found refunds are recorded and the reports are right, but the till still refuses, as today. It can refund again when PR 2 is live and the store runs the plugin release with PR 1. In the admin the second attempt works from PR 1 on.
+- After PR 1 alone, found refunds are recorded and the reports are right, but the till still refuses, as today. It can refund again when PR 2 is live and the store runs the plugin release with PR 1. In the admin a new attempt after 30 seconds works from PR 1 on.
 - A till refund of more than the payment has left is refused for the amount, as after an amount-only admin refund today. Putting those goods back in stock is then a Vendure admin job.
 - A merchant with a mail or accounting subscriber on refund events gets the events for each found refund.
 - While Stripe cannot be reached, a found refund that is not recorded yet cannot be seen. A refund that reaches a card then fails too, because it needs Stripe. A refund of a split sale that takes only cash goes through. The changelog must say so.
@@ -94,7 +96,7 @@ ADR 0010's reconciler already reads Stripe's refund list for a payment, but only
 - Decision 6: 10.00 in Stripe, then 10.00 at the till with enough left: refused in versions 1 to 4, no Stripe POST. The same command resent, a new command, a second till, and a row recorded hours before: refused as well. With the right amount: paid once. With the amount of one found refund when there are two: refused. A version 4 command with an amount on an order that has no found refund: refused, not paid.
 - **The till as it is today refuses exactly as before**: same code, same words, no POST.
 - A split sale with the found refund on the second card: refused before the first card is paid.
-- Decision 7: first refused and marked, second paid; the line-based `refundOrder` over two cards pays neither in the first request; a new found refund refuses again. The Failed Refund it writes changes no report, drawer or shift figure.
+- Decision 7: first refused and marked, the next paid once the mark is more than 30 seconds old; one request for each of two or three cards, sent one after the other, pays none of them, wherever the found refund is; every refusal starts the 30 seconds again; the line-based `refundOrder` over two cards pays neither in the first request; a new found refund refuses again. The Failed Refund it writes changes no report, drawer or shift figure.
 - A refund whose own money already left Stripe: adopted when its legs cover the card share, refused naming the leg when only a part landed, 503 when the lookup fails. No second payout in any of them.
 - A cash-only refund from a till older than version 4 cannot take more than is really left.
 - A double click in the admin, with the first request held open until the second waits, both before and after the mark is written: neither pays.
