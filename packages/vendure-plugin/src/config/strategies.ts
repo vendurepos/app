@@ -253,6 +253,8 @@ export const tallyPaymentHandler = new PaymentMethodHandler({
     const metadata = tallyRefundMetadata(ctx, payment);
     if (metadata) return { state: 'Settled', metadata };
     const failed = (tallyRefundError: string) => ({ state: 'Failed' as const, metadata: { tallyRefundError } });
+    // #1278: no lock needed; a cancel at the same moment counts as made after the refund, which Vendure allows.
+    if (payment.state !== 'Settled') return failed(`refund_payment_not_settled: this payment is ${payment.state}; nothing was refunded, reload the order`);
     const orders = paymentConnection.getRepository(ctx, Order);
     if (orders.manager.queryRunner?.isTransactionActive) {
       const locked = await orders.createQueryBuilder('order').select('order.id').setLock('for_no_key_update').setOnLocked('skip_locked')

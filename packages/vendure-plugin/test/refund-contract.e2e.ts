@@ -62,11 +62,19 @@ it('outside a till refund, createRefund settles without metadata', async () => {
   // No active transaction and no stored refunds.
   const connection = { getRepository: () => ({ manager: {}, find: async () => [] }) };
   await tallyPaymentHandler.init(new Injector({ get: () => connection } as unknown as ConstructorParameters<typeof Injector>[0]));
-  const paid = Object.assign(new Payment({ id: 'p-1', amount: 500 }), { metadata: payment.metadata });
+  const paid = Object.assign(new Payment({ id: 'p-1', amount: 500, state: 'Settled' }), { metadata: payment.metadata });
   for (const context of [refundOnly, routeOnly, ctx]) {
     expect(await tallyPaymentHandler.createRefund(context, input, 500, order, paid, [], method))
       .toEqual({ state: 'Settled' });
   }
+});
+
+it.each(['Created', 'Authorized', 'Declined', 'Error', 'Cancelled'] as const)('outside a till refund, createRefund of a payment that is %s fails (#1278)', async state => {
+  const connection = { getRepository: () => ({ manager: {}, find: async () => [] }) };
+  await tallyPaymentHandler.init(new Injector({ get: () => connection } as unknown as ConstructorParameters<typeof Injector>[0]));
+  const unsettled = Object.assign(new Payment({ id: 'p-1', amount: 500, state }), { metadata: payment.metadata });
+  expect(await tallyPaymentHandler.createRefund(ctx, input, 500, order, unsettled, [], method)).toEqual({ state: 'Failed', metadata: {
+    tallyRefundError: `refund_payment_not_settled: this payment is ${state}; nothing was refunded, reload the order` } });
 });
 
 it('tallyRefundMethod falls back to the tally-pos code when the payment has no tender method', () => {

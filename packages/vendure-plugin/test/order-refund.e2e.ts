@@ -1387,12 +1387,12 @@ describe('order.refund v1', () => {
     });
 
     const paidOf = (order: ReadOrder) => order.payments.reduce((sum, payment) => sum + payment.amount, 0);
-    async function dashboard(order: ReadOrder, level: Level, amount = paidOf(order)): Promise<Answer> {
+    async function dashboard(order: ReadOrder, level: Level, amount = paidOf(order), payment = order.payments[0]): Promise<Answer> {
       const response = await fetch(`${urls[level]}/admin-api`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminClient.getAuthToken()}` },
         body: JSON.stringify({ query: `mutation Refund($input: RefundOrderInput!) { refundOrder(input: $input) {
           ... on Refund { id total state metadata } ... on ErrorResult { errorCode message } } }`,
-        variables: { input: { paymentId: order.payments[0].id, amount, shipping: 0, adjustment: 0, reason: 'Back office' } } }),
+        variables: { input: { paymentId: payment.id, amount, shipping: 0, adjustment: 0, reason: 'Back office' } } }),
       });
       return await response.json() as Answer;
     }
@@ -1539,6 +1539,37 @@ describe('order.refund v1', () => {
       expect(refund).toMatchObject({ state: 'Settled' });
       expect((refund as Refund).metadata).toEqual({});
       await expectRefunded(order, paidOf(order));
+    });
+
+    async function cancel(payment: ReadOrder['payments'][number]) {
+      expect(await adminClient.query(parse(`mutation Cancel($id: ID!) { cancelPayment(id: $id) {
+        ... on Payment { id state } ... on ErrorResult { errorCode message } } }`), { id: payment.id }))
+        .toEqual({ cancelPayment: { id: payment.id, state: 'Cancelled' } });
+    }
+
+    it('(G) a dashboard refund of a cancelled payment fails each time and refunds nothing (#1278)', async () => {
+      const { order } = await sell(1);
+      await cancel(order.payments[0]);
+      const first = await dashboard(order, 'read committed');
+      expect(await expectRefunded(order, 0)).toMatchObject([{ state: 'Failed' }]);
+      expect(first).toMatchObject({ data: { refundOrder: { state: 'Failed', metadata: { tallyRefundError:
+        'refund_payment_not_settled: this payment is Cancelled; nothing was refunded, reload the order' } } } });
+      expect(await dashboard(order, 'read committed')).toMatchObject(failed('refund_payment_not_settled'));
+      expect(await expectRefunded(order, 0)).toMatchObject([{ state: 'Failed' }, { state: 'Failed' }]);
+    });
+
+    it('(H) with one of two payments cancelled, a till refund of the whole order is refused and the settled payment still refunds (#1278)', async () => {
+      const session = await openSession();
+      const { order } = await sell(1, 'split');
+      const [cancelled, standing] = order.payments;
+      await cancel(cancelled);
+      const command = refundFor(order, session);
+      const { totalMinor } = command.payload;
+      await refused(command, order.id, 'amount_mismatch', `Refund total ${totalMinor} does not match the server's ${standing.amount}`,
+        { expectedMinor: totalMinor, serverMinor: standing.amount });
+      expect(await expectRefunded(order, 0)).toEqual([]);
+      expect(await dashboard(order, 'read committed', standing.amount, standing)).toMatchObject(settled);
+      expect(await expectRefunded(order, standing.amount)).toHaveLength(1);
     });
   });
 });
