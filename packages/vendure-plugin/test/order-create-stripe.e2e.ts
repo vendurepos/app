@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Logger, Order, Payment, Refund, RequestContextService, StockMovementService, TransactionalConnection } from '@vendure/core';
+import { isGraphQlErrorResult, Logger, Order, OrderService, Payment, Refund, RequestContextService, StockMovementService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
@@ -2221,8 +2221,15 @@ describe('order.create on Stripe Terminal tenders', () => {
     const original = movements.createCancellationsForOrderLines.bind(movements);
     let release!: () => void;
     const released = new Promise<void>(resolve => { release = resolve; });
-    const cancel = () => admin('mutation($input: CancelOrderInput!) { cancelOrder(input: $input) { ... on Order { state } ... on ErrorResult { errorCode } } }',
-      { input: { orderId: id, lines: [{ orderLineId: added.id, quantity: 2 }] } });
+    // As cancelInService in cancel-restock-race: without the resolver's lock (#1299), so the stock strategy has to refuse.
+    const cancel = async () => {
+      try {
+        const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+        const result = await connection.withTransaction(ctx, tx => server.app.get(OrderService).cancelOrder(tx,
+          { orderId: decode(id), lines: [{ orderLineId: decode(added.id), quantity: 2 }] }));
+        return isGraphQlErrorResult(result) ? { errorCode: result.errorCode } : { state: result.state };
+      } catch (error) { return { errors: [(error as Error).message] }; }
+    };
     let spy!: { mockRestore(): void };
     let first: Promise<unknown> | undefined, second: Promise<unknown> | undefined;
     try {
