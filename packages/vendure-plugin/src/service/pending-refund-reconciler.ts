@@ -35,6 +35,11 @@ const STRIPE_AMOUNT_DECIMALS = 2;
 /** ADR 0010 decision 1: one Stripe deadline per payment for the task, shared across the order's payments for an order read (app#615 item 3). */
 export const RECONCILE_STRIPE_DEADLINE_MS = 10_000;
 
+/** The till's Stripe key: one clientRefundId on one payment. The handler refunds under it and findTillRefund looks for it. */
+export const tillRefundKey = (clientRefundId: string, payment: Pick<Payment, 'id' | 'transactionId'>) =>
+  `tally-refund-${clientRefundId}-${payment.transactionId}-${payment.id}`;
+const secretKeyOf = (method: PaymentMethod) => method.handler.args.find(arg => arg.name === 'secretKey')!.value;
+
 export type ReconciledRefund = { id: ID; state: string; needsAttention: boolean; checked: boolean };
 
 /** app#615 item 5: a convergence failure that must refuse the refund. */
@@ -73,6 +78,36 @@ export class PendingRefundReconciler {
     return isUnreachedFailed(refund) && this.now().getTime() - uncertainSince(refund) <= LATE_ADOPTION_WINDOW_MS;
   }
 
+  /** The payment's one Stripe Terminal method in ctx's channel, or undefined when none or several match. */
+  private async stripeMethodOf(ctx: RequestContext, payment: Payment): Promise<PaymentMethod | undefined> {
+    const repository = this.connection.getRepository(ctx, PaymentMethod);
+    const channels = { id: ctx.channelId };
+    const byCode = await repository.findBy({ code: payment.method, channels });
+    const candidates = !byCode.length && isTallyStripePayment(payment) ? await repository.findBy({ channels }) : byCode;
+    const methods = candidates.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
+    if (methods.length === 1) return methods[0];
+    if (methods.length > 1) this.warn(byCode.length ? `Multiple Stripe Terminal methods match payment ${payment.id}; not reconciling its refunds` :
+      `Several Stripe Terminal methods could take payment ${payment.id}, whose method ${payment.method} no longer exists; not reconciling its refunds`, '');
+    else if (byCode.length && isTallyStripePayment(payment)) this.warn(
+      `Payment ${payment.id} was taken by Stripe Terminal, but its method code ${payment.method} now belongs to another payment handler; not reconciling its refunds`, '');
+    return undefined;
+  }
+
+  /** #1306: the live Stripe refund an earlier attempt of this till refund made on this payment, if any. Writes nothing and takes no lock; a failed lookup throws, so it is never read as "no refund". */
+  async findTillRefund(ctx: RequestContext, payment: Payment, clientRefundId: string): Promise<StripeRefund | 'no_method' | undefined> {
+    const method = await this.stripeMethodOf(ctx, payment);
+    if (!method) return 'no_method';
+    const secretKey = secretKeyOf(method);
+    try {
+      const list = await this.clientFor(secretKey).listRefunds(payment.transactionId);
+      if (list.has_more) throw new Error('Stripe lists more than 100 refunds');
+      return list.data.find(refund => refund.metadata?.tally_refund_key === tillRefundKey(clientRefundId, payment) && refund.status !== 'failed' && refund.status !== 'canceled');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`refund_uncertain: could not read the refunds of ${payment.transactionId}: ${secretKey ? message.replaceAll(secretKey, '[redacted]') : message}`);
+    }
+  }
+
   async reconcilePayment(ctx: RequestContext, paymentId: ID, deadlineAt = Date.now() + this.deadlineMs): Promise<ReconciledRefund[]> {
     const orders = this.connection.getRepository(ctx, Order);
     if (orders.manager.queryRunner?.isTransactionActive === true) {
@@ -85,20 +120,10 @@ export class PendingRefundReconciler {
       if (!payment?.order || !payment.refunds.some(refund => refund.state === 'Pending' || this.lateCandidate(refund))) return [];
       const order = await orders.findOne({ where: { id: payment.order.id }, relations: ['channels'] });
       if (!order?.channels.some(channel => String(channel.id) === String(ctx.channelId))) return [];
-      const repository = this.connection.getRepository(ctx, PaymentMethod);
-      const channels = { id: ctx.channelId };
-      const byCode = await repository.findBy({ code: payment.method, channels });
-      const candidates = !byCode.length && isTallyStripePayment(payment) ? await repository.findBy({ channels }) : byCode;
-      const methods = candidates.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
-      if (methods.length !== 1) {
-        if (methods.length > 1) this.warn(byCode.length ? `Multiple Stripe Terminal methods match payment ${paymentId}; not reconciling its refunds` :
-          `Several Stripe Terminal methods could take payment ${paymentId}, whose method ${payment.method} no longer exists; not reconciling its refunds`, secretKey);
-        else if (byCode.length && isTallyStripePayment(payment)) this.warn(
-          `Payment ${paymentId} was taken by Stripe Terminal, but its method code ${payment.method} now belongs to another payment handler; not reconciling its refunds`, secretKey);
-        return [];
-      }
+      const method = await this.stripeMethodOf(ctx, payment);
+      if (!method) return [];
       pending = payment.refunds.filter(refund => refund.state === 'Pending');
-      secretKey = methods[0].handler.args.find(arg => arg.name === 'secretKey')!.value;
+      secretKey = secretKeyOf(method);
       return await this.connection.withTransaction(ctx, async tx => {
         const refunds = this.connection.getRepository(tx, Refund);
         await refunds.query(`SET LOCAL lock_timeout = '${RECONCILE_LOCK_TIMEOUT}'`);
