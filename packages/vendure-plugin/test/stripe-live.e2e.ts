@@ -236,4 +236,18 @@ describe.skipIf(!/^sk_test_[A-Za-z0-9]+$/.test(key))('live Stripe Terminal', { t
     expect((await rows.findOneByOrFail({ id: command.id })).status).toBe('rejected');
     expect((await paymentIntent(leg.paymentIntentId)).status).toBe('canceled');
   });
+
+  it('(L6) notes a refund Stripe already shows when the sale of a captured card is recorded', async () => {
+    const leg = await collect(300);
+    await present(leg);
+    await stripe('POST', `/payment_intents/${leg.paymentIntentId}/capture`);
+    const refund = await stripe<StripeRefund>('POST', '/refunds', { payment_intent: leg.paymentIntentId, amount: '100' });
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    expect((await readOrder(result.serverRefs!.orderId)).payments).toMatchObject([{ state: 'Settled', amount: 300 }]);
+    const { order } = await environment.adminClient.query<{ order: { history: { items: Array<{ type: string; isPublic: boolean; data: { note?: string } }> } } }>(
+      parse('query Notes($id: ID!) { order(id: $id) { history { items { type isPublic data } } } }'), { id: result.serverRefs!.orderId });
+    const notes = order.history.items.filter(item => item.type === 'ORDER_NOTE' && !item.isPublic).map(item => item.data.note);
+    expect(notes).toEqual([expect.stringContaining(`refund ${refund.id} of 1.00 ${currency} (`)]);
+  });
 });

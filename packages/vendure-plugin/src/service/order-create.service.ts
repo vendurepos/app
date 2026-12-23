@@ -44,6 +44,7 @@ import type { MethodFallback, TenderPayment } from './payment-methods.service';
 import { StoreSetupService } from './store-setup.service';
 import { strictShapeErrors } from './strict-shape';
 import { isTallyStripePayment } from './stripe-marker';
+import { stripeRecordingNote } from './stripe-recording-note';
 import { StripeConfigurationError, StripeTerminalClient } from './stripe-terminal-client';
 import { resolveTaxCategory } from './tax-class';
 import { taxExemptPayloadErrors, taxExemptReasonErrors } from './tax-exempt';
@@ -1227,6 +1228,7 @@ export class OrderCreateService {
     // 3.2a R3: a method disabled or ineligible since the till listed it falls back to tally-pos, decided before createPayment.
     const fallbacks: MethodFallback[] = [];
     const authorized: Array<{ payment: Payment; tender: TenderPayment }> = [];
+    const alreadyCaptured: Parameters<typeof stripeRecordingNote>[0] = [];
     const reasons = await this.tenderMethods.fallbacks(ctx, order, codes);
     for (const [index, tender] of payload.payments.entries()) {
       if (remaining === 0) break;
@@ -1244,6 +1246,8 @@ export class OrderCreateService {
           throw new StoreConfigurationRefusal(STRIPE_TERMINAL_SETUP_REFUSAL);
         }
         else if (payment.state !== 'Settled') throw new BusinessRejection('payment_unverified', payment.errorMessage ?? `Stripe Terminal payment ${tender.clientPaymentId} was not verified`);
+        else alreadyCaptured.push({ paymentIntentId: payment.transactionId,
+          clientFor: () => this.clientFor(stripe[index]!.handler.args.find(arg => arg.name === 'secretKey')!.value) });
       } else if (payment.state !== 'Settled') throw new StoreConfigurationRefusal();
       remaining -= amount;
     }
@@ -1293,6 +1297,12 @@ export class OrderCreateService {
     if (unexplained.length) await this.orders.addNoteToOrder(ctx, { id: order.id, isPublic: false, note: 'Cash rounding out of range: the roundings on this sale add up to '
       + unexplained.map(({ sumMinor, paymentId, lowMinor, highMinor }) => `${sumMinor} at payment ${paymentId}, outside the allowed ${lowMinor} to ${highMinor}`).join('; ')
       + ". Check this sale's payments before relying on its total." });
+    // #1153: Stripe captured these before this sale, so money may have gone back already. A note only: the payment stays Settled in full.
+    const stripeNote = alreadyCaptured.length ? await stripeRecordingNote(alreadyCaptured, order.currencyCode) : undefined;
+    if (stripeNote) {
+      await this.orders.addNoteToOrder(ctx, { id: order.id, isPublic: false, note: stripeNote });
+      if (stripeNote.includes(' could not be read (')) Logger.warn(`order.create ${command.id}: ${stripeNote}`, loggerCtx);
+    }
 
     const captures: PaymentCaptureWarning[] = [];
     for (const { payment, tender } of authorized) {
