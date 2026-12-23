@@ -7,7 +7,7 @@ import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from
 import { loggerCtx } from './errors';
 import { jsonbOf } from './sql-json';
 import { isTallyStripePayment } from './stripe-marker';
-import { StripeTerminalClient, type StripeRefund } from './stripe-terminal-client';
+import { StripeRequestError, StripeTerminalClient, type StripeRefund } from './stripe-terminal-client';
 
 /** ADR 0010 decision 6: Stripe fails a refund still pending 45 days after it was created (insufficient_funds); docs.stripe.com/refunds, read 2026-12-01. */
 export const PENDING_REFUND_ATTENTION_DAYS = 45;
@@ -48,6 +48,8 @@ const secretKeyOf = (method: PaymentMethod) => method.handler.args.find(arg => a
 export const REFUND_RUNNING = 'Another refund of this order is running, so this payment was not refunded. Try again in a moment.';
 // Vendure's dashboard sends one refundOrder request per ticked payment, one after the other, so nobody can have read the reason behind a mark this young.
 const ADMIN_SEEN_AFTER_SECONDS = 30;
+/** What Postgres's to_json writes for a timestamptz; a mark in any other form does not count. */
+const DATABASE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-](0\d|1[0-5]):[0-5]\d)$/;
 export type ReconciledRefund = { id: ID; state: string; needsAttention: boolean; checked: boolean };
 
 /** app#615 item 5: a convergence failure that must refuse the refund. */
@@ -416,22 +418,32 @@ export class PendingRefundReconciler {
       .where('order.id = :id', { id }).getOne() !== null;
   }
 
+  /** The refunds of the payment's order whose mark is committed by now, or this transaction's own, and more than ADMIN_SEEN_AFTER_SECONDS older than this transaction, both by the database's clock.
+   * The mark is not cast in SQL: one that is no time would fail the query, for other orders too. Here it does not count, so the next stop writes it new. */
+  private async seenInAdmin(ctx: RequestContext, paymentId: ID): Promise<Set<string>> {
+    const rows = await this.connection.getRepository(ctx, Refund).createQueryBuilder('refund').select('refund.id', 'id')
+      .addSelect(`${jsonbOf('refund.metadata')} ->> 'tallySeenInAdminAt'`, 'mark').addSelect(`to_json(transaction_timestamp()) #>> '{}'`, 'began')
+      .innerJoin('refund.payment', 'payment').innerJoin('payment.order', 'order').innerJoin('order.payments', 'own').where('own.id = :id', { id: paymentId })
+      .getRawMany<{ id: ID; mark: string | null; began: string }>();
+    return new Set(rows.filter(({ mark, began }) => mark !== null && DATABASE_TIME.test(mark)
+      && new Date(mark.slice(0, 10)).toJSON()?.slice(0, 10) === mark.slice(0, 10) // JavaScript turns 30 February into 2 March, so the date is compared with itself.
+      && Date.parse(mark) < Date.parse(began) - ADMIN_SEEN_AFTER_SECONDS * 1000).map(({ id }) => String(id)));
+  }
+
   /** ADR 0015 decision 7. The handler calls this for a refund ordered in the admin, before it waits for the PaymentIntent lock.
-   * `seen`: the order's refunds whose mark is committed by now and more than ADMIN_SEEN_AFTER_SECONDS older than this transaction, both by the database's clock.
+   * `seen`: the first of two looks at the marks. It is needed because a mark that is committed while this request waits was not read by anyone when it began.
    * `busy`: this transaction already holds a card's lock (Vendure goes on to the next payment after a Failed refund) and this card's is taken; the till holds one while it waits for the next, so waiting here could deadlock. */
   async beforeAdminRefund(ctx: RequestContext, payment: Payment): Promise<{ seen: Set<string>; busy: boolean }> {
-    const refunds = this.connection.getRepository(ctx, Refund);
-    const marked = await refunds.createQueryBuilder('refund').select('refund.id', 'id')
-      .innerJoin('refund.payment', 'payment').innerJoin('payment.order', 'order').innerJoin('order.payments', 'own').where('own.id = :id', { id: payment.id })
-      .andWhere(`CAST(${jsonbOf('refund.metadata')} ->> 'tallySeenInAdminAt' AS timestamptz) < transaction_timestamp() - make_interval(secs => ${ADMIN_SEEN_AFTER_SECONDS})`).getRawMany<{ id: ID }>();
-    const [{ holding }] = await refunds.query(`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+    const seen = await this.seenInAdmin(ctx, payment.id);
+    const [{ holding }] = await this.connection.getRepository(ctx, Refund).query(`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
       AND classid = CAST($1 AS oid) AND objsubid = 2) AS holding`, [STRIPE_INTENT_LOCK_NAMESPACE]);
-    return { seen: new Set(marked.map(({ id }) => String(id))), busy: holding === true && !await this.tryIntentLock(ctx, payment) };
+    return { seen, busy: holding === true && !await this.tryIntentLock(ctx, payment) };
   }
 
   /** ADR 0015 decision 7: records what Stripe has for every card of the order, and returns the reason to stop this admin refund, if any.
    * Refunds stop until one begins more than ADMIN_SEEN_AFTER_SECONDS after the last stop for a found refund: each such stop marks every unseen row again,
-   * so a long row of cards, one request each, does not outrun the marks. The caller holds this payment's PaymentIntent lock, so no other lock is waited for. */
+   * so a long row of cards, one request each, does not outrun the marks. A refund counts as seen only when `seen` and a second look, after the last lock, both say so:
+   * the second is needed because a stop that commits while this request waits starts the 30 seconds again. The caller holds this payment's PaymentIntent lock, so no other lock is waited for. */
   async foundRefundsStop(ctx: RequestContext, order: Order, paymentId: ID, listed: StripeRefund[], secretKey: string, seen: Set<string>): Promise<string | undefined> {
     const payment = await this.connection.getRepository(ctx, Payment).findOne({ where: { id: paymentId }, relations: ['order', 'order.payments'] });
     if (!payment?.order) return undefined;
@@ -449,14 +461,16 @@ export class PendingRefundReconciler {
         if (list.has_more) throw new Error('Stripe lists more than 100 refunds');
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        return `The refunds of card payment ${other.transactionId} of this order could not be read from Stripe (${key ? message.replaceAll(key, '[redacted]') : message}), so this payment was not refunded. Try again. If it keeps failing, make the refund in Stripe.`;
+        return `The refunds of card payment ${other.transactionId} of this order could not be read from Stripe (${key ? message.replaceAll(key, '[redacted]') : message}), so this payment was not refunded. ${
+          error instanceof StripeRequestError && error.uncertain ? 'Try again. If it keeps failing, make' : 'Make'} the refund in Stripe.`;
       }
       await this.applyStripeList(ctx, order, other.id, list, key);
       if (!await this.recordFoundRefunds(ctx, order, other.id, list.data, key)) return REFUND_RUNNING;
     }
     const refunds = this.connection.getRepository(ctx, Refund);
+    const still = await this.seenInAdmin(ctx, paymentId);
     const unseen = (await refunds.find({ where: { payment: { order: { id: payment.order.id } } } }))
-      .filter(row => row.state !== 'Failed' && row.metadata?.tallyFoundAtStripe !== undefined && !seen.has(String(row.id)));
+      .filter(row => row.state !== 'Failed' && row.metadata?.tallyFoundAtStripe !== undefined && !(seen.has(String(row.id)) && still.has(String(row.id))));
     if (!unseen.length) return undefined;
     // As text, because a JavaScript date drops the microseconds.
     const [{ at }] = await refunds.query(`SELECT to_json(clock_timestamp()) #>> '{}' AS at`);

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { EventBus, Payment, Refund, RefundEvent, TransactionalConnection } from '@vendure/core';
+import { EventBus, Payment, Refund, RefundEvent, RequestContext, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { STRIPE_INTENT_LOCK_NAMESPACE } from '../src/service/constants';
 import { OrderCreateService } from '../src/service/order-create.service';
 import { PendingRefundReconciler, REFUND_RUNNING } from '../src/service/pending-refund-reconciler';
-import type { StripePaymentIntent, StripeRefund, StripeTerminalClient } from '../src/service/stripe-terminal-client';
+import { StripeRequestError, type StripePaymentIntent, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
 import type { CommandResult } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -21,7 +21,7 @@ const stopped = (money: string) => `${money} of this order was already refunded 
 describe('admin refunds on an order with refunds found at Stripe (#1294)', () => {
   const stripe: StripeRefund[] = [];
   const intents = new Map<string, StripePaymentIntent>();
-  const list = async (pi: string) => ({ object: 'list' as const, has_more: false as const, data: stripe.filter(entry => entry.payment_intent === pi).reverse() });
+  const list = async (pi: string) => ({ object: 'list' as const, has_more: false as boolean, data: stripe.filter(entry => entry.payment_intent === pi).reverse() });
   const pay = async (pi: string, amount: number, key: string) => atStripe(pi, amount, { metadata: { tally_refund_key: key } });
   const fake = {
     retrievePaymentIntent: vi.fn(async (pi: string) => intents.get(pi)!),
@@ -35,7 +35,7 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
   let connection: TransactionalConnection;
   let base: string;
   /** Awaited inside the transaction of each Failed refund, after its row is saved. */
-  let onFailed: () => Promise<void> = async () => undefined;
+  let onFailed: (ctx: RequestContext) => Promise<void> = async () => undefined;
 
   function atStripe(pi: string, amount: number, more: Partial<StripeRefund> = {}) {
     const refund: StripeRefund = { object: 'refund', id: 're_' + randomUUID().replaceAll('-', ''), amount, status: 'succeeded', currency: 'eur',
@@ -90,10 +90,13 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
   const brief = async (sale: Sale) => (await rows(sale)).map(row => [String(row.paymentId), row.total, row.state]);
   const reasons = async (sale: Sale) => (await rows(sale)).filter(row => row.state === 'Failed').map(row => row.metadata.stripeRefundError);
   const posts = () => fake.createRefund.mock.calls.map(([pi, amount]) => [pi, amount]);
-  /** Makes the marks of the sale's refunds older, by the database's own reading of them. */
-  const ageMarks = (sale: Sale, seconds: number) => connection.rawConnection.query(`UPDATE refund SET metadata = CAST(jsonb_set(CAST(metadata AS jsonb), '{tallySeenInAdminAt}',
+  /** Makes the marks of the sale's refunds older, by the database's own reading of them; with `ctx`, inside its transaction. */
+  const ageMarks = (sale: Sale, seconds: number, ctx?: RequestContext) => (ctx ? connection.getRepository(ctx, Refund) : connection.rawConnection).query(`UPDATE refund SET metadata = CAST(jsonb_set(CAST(metadata AS jsonb), '{tallySeenInAdminAt}',
     to_jsonb(CAST(CAST(metadata AS jsonb) ->> 'tallySeenInAdminAt' AS timestamptz) - make_interval(secs => $1))) AS text)
     WHERE CAST(metadata AS jsonb) ->> 'tallySeenInAdminAt' IS NOT NULL AND "paymentId" IN (SELECT id FROM payment WHERE "orderId" = $2)`, [seconds, decode(sale.id)]);
+  /** Sets the mark of the sale's found refunds to this JSON, as a hand edit in the database would. */
+  const setMark = (sale: Sale, json: string) => connection.rawConnection.query(`UPDATE refund SET metadata = CAST(jsonb_set(CAST(metadata AS jsonb), '{tallySeenInAdminAt}', CAST($1 AS jsonb)) AS text)
+    WHERE CAST(metadata AS jsonb) ->> 'tallyFoundAtStripe' IS NOT NULL AND "paymentId" IN (SELECT id FROM payment WHERE "orderId" = $2)`, [json, decode(sale.id)]);
   const createMethod = async (code: string) => (await adminClient.query(parse('mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }'), { input: {
     code, enabled: true, translations: [{ languageCode: 'en', name: code, description: '' }],
     handler: { code: 'tally-stripe-terminal', arguments: [{ name: 'secretKey', value: 'sk_test_found' }, { name: 'locationId', value: 'tml_test' }] } } })).createPaymentMethod.id;
@@ -107,7 +110,7 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     server.app.get(PendingRefundReconciler).clientFor = clientFor;
     server.app.get(OrderCreateService).clientFor = clientFor;
     server.app.get(EventBus).registerBlockingEventHandler({ id: 'failed-refund-gate', event: RefundEvent,
-      handler: async event => { if (event.type === 'created' && event.refund.state === 'Failed') await onFailed(); } });
+      handler: async event => { if (event.type === 'created' && event.refund.state === 'Failed') await onFailed(event.ctx); } });
     base = await server.app.getUrl();
   });
   afterAll(() => server.destroy());
@@ -238,18 +241,27 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     expect(posts()).toEqual([]);
   });
 
-  it("(11) when card B's refunds cannot be read, a refund of card A is stopped with the reason", async () => {
+  it.each([
+    ['Stripe does not answer', new StripeRequestError('no answer for sk_test_found', undefined, undefined, true), 'no answer for [redacted]', 'Try again. If it keeps failing, make the refund in Stripe.'],
+    ['Stripe does not know the card', new StripeRequestError('No such payment_intent for sk_test_found', 404, 'resource_missing', false), 'No such payment_intent for [redacted]', 'Make the refund in Stripe.'],
+    ['it has more than 100', undefined, 'Stripe lists more than 100 refunds', 'Make the refund in Stripe.'],
+  ])("(11) when card B's refunds cannot be read because %s, a refund of card A is stopped with the reason", async (_, error, why, ending) => {
     const { sale, a, b } = await twoCards();
-    fake.listRefunds.mockImplementationOnce(list).mockImplementationOnce(async () => { throw new Error('no answer for sk_test_found'); });
+    fake.listRefunds.mockImplementationOnce(list).mockImplementationOnce(async pi => { if (error) throw error; return { ...await list(pi), has_more: true }; });
     await refund(a);
-    expect(await reasons(sale)).toEqual([expect.stringMatching(new RegExp(`${b.pi} .*no answer for \\[redacted\\].* Try again\\. If it keeps failing, make the refund in Stripe\\.$`))]);
+    expect(await reasons(sale)).toEqual([`The refunds of card payment ${b.pi} of this order could not be read from Stripe (${why}), so this payment was not refunded. ${ending}`]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('(11) when no payment method can read card B, a refund of card A is stopped with the reason', async () => {
+    const { sale, a, b } = await twoCards();
     // With two Stripe Terminal methods in the channel, none can stand in for the code that is gone.
     const spare = await createMethod('stripe-spare');
     try {
       await connection.rawConnection.getRepository(Payment).update(b.id, { method: 'stripe-gone' });
       await refund(a);
     } finally { await adminClient.query(parse('mutation Delete($id: ID!) { deletePaymentMethod(id: $id) { result } }'), { id: spare }); }
-    expect((await reasons(sale))[1]).toContain('the code stripe-gone, then refund again');
+    expect(await reasons(sale)).toEqual([expect.stringContaining('the code stripe-gone, then refund again')]);
     expect(posts()).toEqual([]);
   });
 
@@ -407,6 +419,94 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('5.00'), stopped('5.00')]);
     await ageMarks(sale, 31);
     await refund(card);
+    expect(posts()).toEqual([[card.pi, 300]]);
+  });
+
+  it('(29) a request that looked at an old mark, and waited while another stop wrote it again, is stopped too', async () => {
+    const [{ sale, a: card }, marked, commit] = [await cardSale(), gate(), gate()];
+    atStripe(card.pi, 500);
+    await refund(card);
+    const found = String((await rows(sale))[0].id);
+    const look = vi.spyOn(server.app.get(PendingRefundReconciler), 'beforeAdminRefund');
+    try {
+      fake.listRefunds.mockImplementationOnce(async pi => { await ageMarks(sale, 31); return list(pi); });
+      onFailed = async () => { onFailed = async () => undefined; marked.open(); await commit.opened; };
+      const second = refund(card);
+      await Promise.race([marked.opened, second]);
+      const third = refund(card);
+      try {
+        await waiting();
+        // The third has looked, and saw the old mark, before the second commits.
+        expect(await Promise.all(look.mock.results.map(({ value }) => value))).toEqual([{ seen: new Set(), busy: false }, { seen: new Set([found]), busy: false }]);
+      } finally { commit.open(); }
+      await Promise.all([second, third]);
+    } finally { look.mockRestore(); }
+    expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('5.00'), stopped('5.00')]);
+    expect(posts()).toEqual([]);
+    await ageMarks(sale, 31);
+    await refund(card);
+    expect(posts()).toEqual([[card.pi, 300]]);
+  });
+
+  it('(30) a mark that is old by the time it is committed does not count for a request that looked before the commit', async () => {
+    const [{ sale, a: card }, marked, commit] = [await cardSale(), gate(), gate()];
+    atStripe(card.pi, 500);
+    await run(sale);
+    onFailed = async ctx => { onFailed = async () => undefined; await ageMarks(sale, 31, ctx); marked.open(); await commit.opened; };
+    const first = refund(card);
+    await Promise.race([marked.opened, first]);
+    const look = vi.spyOn(server.app.get(PendingRefundReconciler), 'beforeAdminRefund');
+    try {
+      const second = refund(card);
+      try {
+        await waiting();
+        expect(await look.mock.results[0].value).toEqual({ seen: new Set(), busy: false });
+      } finally { commit.open(); }
+      await Promise.all([first, second]);
+    } finally { look.mockRestore(); }
+    expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('5.00')]);
+    expect(posts()).toEqual([]);
+  });
+
+  it.each(['"not a date"', '5', '{}', '"2026-13-45T00:00:00Z"', '"infinity"', '"2020-01-01"', 'one hour in the future',
+    '"2026-02-30T00:00:00Z"', '"2026-04-31T00:00:00+00:00"', '"2026-01-01T00:00:00+20:00"'])('(31) the mark %s does not count: stopped and marked new; 31 seconds later paid', async mark => {
+    const { sale, a: card } = await cardSale();
+    atStripe(card.pi, 500);
+    await run(sale);
+    await setMark(sale, mark.startsWith('one hour') ? JSON.stringify(new Date(Date.now() + 3_600_000).toISOString()) : mark);
+    await refund(card);
+    expect(await reasons(sale)).toEqual([stopped('5.00')]);
+    const written = (await rows(sale))[0].metadata.tallySeenInAdminAt;
+    expect(written).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(Math.abs(Date.now() - Date.parse(written))).toBeLessThan(60_000);
+    expect(posts()).toEqual([]);
+    await ageMarks(sale, 31);
+    await refund(card);
+    expect(posts()).toEqual([[card.pi, 300]]);
+  });
+
+  it("(32) another order's mark that is no date does not touch this order's refund", async () => {
+    const [{ sale: other, a: otherCard }, { sale, a: card }] = [await cardSale(), await cardSale()];
+    atStripe(otherCard.pi, 500);
+    atStripe(card.pi, 500);
+    await run(other);
+    await setMark(other, '"not a date"');
+    const before = await rows(other);
+    await refund(card);
+    expect(await reasons(sale)).toEqual([stopped('5.00')]);
+    await ageMarks(sale, 31);
+    await refund(card);
+    expect(posts()).toEqual([[card.pi, 300]]);
+    expect(await rows(other)).toEqual(before);
+  });
+
+  it.each(['2026-01-01T05:45:00+05:45', '2026-01-01T00:00:00Z', '2024-02-29T12:00:00.123456-03:30'])('(33) the old mark %s counts: paid at once', async mark => {
+    const { sale, a: card } = await cardSale();
+    atStripe(card.pi, 500);
+    await run(sale);
+    await setMark(sale, JSON.stringify(mark));
+    await refund(card);
+    expect(await brief(sale)).toEqual([[card.id, 500, 'Settled'], [card.id, 300, 'Settled']]);
     expect(posts()).toEqual([[card.pi, 300]]);
   });
 });
