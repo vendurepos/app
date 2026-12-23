@@ -271,10 +271,14 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     return sale;
   };
 
-  it('H: a storefront order keeps what Vendure does: a part cancel, then its whole fulfilment', async () => {
-    const sale = await clearLineId(await sell(3));
+  const makeStorefront = async (sale: Sale) => {
     await connection.rawConnection.query(`UPDATE "order" SET "customFieldsTallyclientorderid" = NULL, "customFieldsTallysnapshot" = NULL,
       "customFieldsTallyrejectedclientorderid" = NULL, "customFieldsTallyrejected" = NULL WHERE id = $1`, [decode(sale.id)]);
+    return clearLineId(sale);
+  };
+
+  it('H: a storefront order keeps what Vendure does: a part cancel, then its whole fulfilment', async () => {
+    const sale = await makeStorefront(await sell(3));
     expect(await cancel(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 1 }])).toEqual({ state: 'Delivered' });
     expect(await cancelFulfilment(sale.fulfillments[0].id)).toEqual({ state: 'Cancelled' });
   });
@@ -299,9 +303,10 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     expect(await updatedAt()).toEqual(before);
   });
 
-  const fulfilAgain = (sale: Sale, quantity: number) => admin(`mutation($input: FulfillOrderInput!) { addFulfillmentToOrder(input: $input) {
-    ... on Fulfillment { id } ... on ErrorResult { errorCode } } }`, { input: { lines: [{ orderLineId: sale.lines[0].id, quantity }],
-    handler: { code: 'manual-fulfillment', arguments: [{ name: 'method', value: 'x' }, { name: 'trackingCode', value: '' }] } } }) as Promise<{ id: string }>;
+  const fulfilAgain = (sale: Sale, quantity: number, level?: Level, lines = sale.lines.slice(0, 1)) => admin(`mutation($input: FulfillOrderInput!) {
+    addFulfillmentToOrder(input: $input) { ... on Fulfillment { id } ... on ErrorResult { errorCode } } }`, { input: {
+    lines: lines.map(line => ({ orderLineId: line.id, quantity })),
+    handler: { code: 'manual-fulfillment', arguments: [{ name: 'method', value: 'x' }, { name: 'trackingCode', value: '' }] } } }, level) as Promise<{ id: string }>;
 
   // #1275: the same for a release. The quantity of a cancel that waited is as stale as in #1261.
   const allocated = async (variantId: string) => Number((await connection.rawConnection.query(
@@ -408,6 +413,84 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     const sale = await clearLineId(await sell(2, [FREE, MUG]));
     expect(await cancel(sale)).toEqual({ state: 'Cancelled' });
     expect(await stored(sale)).toEqual({ state: 'Cancelled', lines: [{ stock: 0, cancelled: 2 }, { stock: 0, cancelled: 2 }] });
+  });
+
+  // #1293: the same for a sale. What Vendure lets a fulfilment that waited take is as stale as in #1261.
+  describe('#1293: items that are allocated again are fulfilled once', () => {
+    // As test T explains.
+    const selling = () => ({ service: instances.serializable.app.get(StockMovementService), method: 'createSalesForOrder' });
+    const cancelling = (sale: Sale, quantity: number, line = sale.lines[0]) => () => cancel(sale, 'read committed', [{ orderLineId: line.id, quantity }]);
+    // Per line: the stock change since before the sale and what its fulfilments that are not cancelled hold.
+    async function sold(sale: Sale) {
+      const { lines } = await stored(sale);
+      return Promise.all(sale.lines.map(async (line, index) => ({ stock: lines[index].stock,
+        fulfilled: (await connection.rawConnection.query(`SELECT coalesce(sum(line.quantity), 0)::int AS sum FROM order_line_reference line
+          JOIN fulfillment ON fulfillment.id = line."fulfillmentId" WHERE line."orderLineId" = $1 AND fulfillment.state <> 'Cancelled'`,
+        [decode(line.id)]))[0].sum })));
+    }
+    const count = async () => (await connection.rawConnection.query('SELECT count(*)::int AS count FROM fulfillment'))[0].count;
+    const saleRefusal = (line: Line, quantity: number, left: number) => ({ errors: [`Order line ${decode(line.id)}: ${quantity} would `
+      + `be fulfilled, but only ${left} of it is left to fulfil. Nothing was changed; reload the order and try again.`] });
+    const done = { id: expect.any(String) };
+
+    // The cancel wrote the order row, so above read committed the lock of tallyFulfillmentProcess fails already. Vendure catches
+    // that error ("could not serialize access"), and the next statement reports the aborted transaction.
+    it.each([
+      ['read committed', 'till'], ['repeatable read', 'till'], ['serializable', 'till'], ['read committed', 'added'],
+    ] as const)('AA: fulfilling 3 at %s that waited behind a cancel of 2 of them (%s line) is refused, and 1 can be fulfilled', async (level, kind) => {
+      const { sale, before } = await sellAllocated(3);
+      if (kind === 'added') await clearLineId(sale);
+      const fulfilments = await count();
+      const [first, second] = await race(cancelling(sale, 2), () => fulfilAgain(sale, 3, level), releasing());
+      expect(first).toEqual({ state: 'Delivered' });
+      expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()), fulfilments: await count() })
+        .toEqual({ lines: [{ stock: 0, fulfilled: 0 }], allocated: before + 1, fulfilments });
+      expect(second).toEqual(level === 'read committed' ? saleRefusal(sale.lines[0], 3, 1)
+        : { errors: [expect.stringContaining('current transaction is aborted')] });
+      expect(await fulfilAgain(sale, 1, level)).toEqual(done);
+      expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()) }).toEqual({ lines: [{ stock: -1, fulfilled: 1 }], allocated: before });
+    });
+
+    it.each(LEVELS)('AB: of two fulfilments of 2 of 3 items at once, the second, at %s, is refused', async level => {
+      const { sale, before } = await sellAllocated(3);
+      const fulfilments = await count();
+      const [first, second] = await race(() => fulfilAgain(sale, 2), () => fulfilAgain(sale, 2, level), selling());
+      expect(first).toEqual(done);
+      expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()), fulfilments: await count() })
+        .toEqual({ lines: [{ stock: -2, fulfilled: 2 }], allocated: before + 1, fulfilments: fulfilments + 1 });
+      expect(second).toEqual(level === 'read committed' ? saleRefusal(sale.lines[0], 2, 1)
+        : { errors: [expect.stringContaining('could not serialize access')] });
+    });
+
+    it('AC: two fulfilments of 1 of 3 items at once both succeed', async () => {
+      const { sale, before } = await sellAllocated(3);
+      expect(await race(() => fulfilAgain(sale, 1), () => fulfilAgain(sale, 1), selling())).toEqual([done, done]);
+      expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()) }).toEqual({ lines: [{ stock: -2, fulfilled: 2 }], allocated: before + 1 });
+    });
+
+    it('AD: fulfilling 2 of 3 that waited behind a cancel of the other one succeeds', async () => {
+      const { sale, before } = await sellAllocated(3);
+      expect(await race(cancelling(sale, 1), () => fulfilAgain(sale, 2), releasing())).toEqual([{ state: 'Delivered' }, done]);
+      expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()) }).toEqual({ lines: [{ stock: -2, fulfilled: 2 }], allocated: before });
+    });
+
+    it('AE: fulfilling two items that waited behind a cancel of the second one is refused, and sells neither', async () => {
+      const freeBefore = await allocated(FREE.stored());
+      const { sale, before } = await sellAllocated(2, [MUG, FREE]);
+      const fulfilments = await count();
+      const [first, second] = await race(cancelling(sale, 2, sale.lines[1]), () => fulfilAgain(sale, 2, undefined, sale.lines), releasing());
+      expect(first).toEqual({ state: 'Delivered' });
+      expect({ lines: await sold(sale), mug: await allocated(MUG.stored()), free: await allocated(FREE.stored()), fulfilments: await count() })
+        .toEqual({ lines: [{ stock: 0, fulfilled: 0 }, { stock: 0, fulfilled: 0 }], mug: before + 2, free: freeBefore, fulfilments });
+      expect(second).toEqual(saleRefusal(sale.lines[1], 2, 0));
+    });
+
+    it('AF: a storefront order keeps what Vendure does: two fulfilments of the same 2 items at once both succeed', async () => {
+      const { sale, before } = await sellAllocated(2);
+      await makeStorefront(sale);
+      expect(await race(() => fulfilAgain(sale, 2), () => fulfilAgain(sale, 2), selling())).toEqual([done, done]);
+      expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()) }).toEqual({ lines: [{ stock: -4, fulfilled: 4 }], allocated: before - 2 });
+    });
   });
 
   // Vendure writes one Cancellation per location, each with the full quantity. Last in the file: it adds a stock location.
