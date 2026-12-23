@@ -26,6 +26,19 @@ it('round-trips only the chosen cashier and binds the stored value to this place
   expect(loadDeviceCashier(session, store)).toStrictEqual(chosen);
 });
 
+it("round-trips the check's id, and drops an unclean stored id without losing the cashier", () => {
+  const checkId = '3f1c1c0e-6f0b-4c43-9d5b-0a6a3d0f7b11';
+  expect(saveDeviceCashier(session, { ...cashier, checkId }, now, store)).toStrictEqual({ ...chosen, checkId });
+  expect(loadDeviceCashier(session, store)).toStrictEqual({ ...chosen, checkId });
+  for (const unclean of ['', 'a'.repeat(256), 'a\u0000b', '\ud800', 7, null]) {
+    store.setItem(DEVICE_CASHIER_KEY, JSON.stringify({ place: deviceCashierPlace(session), ...chosen, checkId: unclean }));
+    expect(loadDeviceCashier(session, store)).toStrictEqual(chosen);
+  }
+  // A cashier chosen after one with an id never inherits it.
+  saveDeviceCashier(session, cashier, now, store);
+  expect(loadDeviceCashier(session, store)).toStrictEqual(chosen);
+});
+
 it.each([{ kind: 'password' }, { url: 'other' }, { channelToken: 'other' }, { device: 'other' }] as const)(
   'does not apply the choice to %j', change => {
     saveDeviceCashier(session, cashier, now, store);

@@ -7,7 +7,7 @@ import {
 import type { AppT } from './app-strings';
 import { orderStateLabel } from './order-history';
 
-export type RefundTill = { sessionId: string; registerId: string; deviceId: string; cashierRef: string };
+export type RefundTill = { sessionId: string; registerId: string; deviceId: string; cashierRef: string; cashierCheckId?: string };
 export type RefundDraft = { quantities: Readonly<Record<string, number>>; reason: string; restock: boolean; shippingMinor?: number; adjustmentMinor?: number };
 type RefundAmounts = Pick<RefundDraft, 'quantities' | 'shippingMinor' | 'adjustmentMinor'>;
 
@@ -108,7 +108,9 @@ export function saleCashRoundingMinor(order: TillOrder, precision: number): numb
   return order.surcharges.reduce((sum, surcharge, index) => sum + (surcharge.sku === TALLY_CASH_ROUNDING_SKU ? money.surcharges[index] : 0), 0);
 }
 
-export function refundVersion(capabilities: ServerCapabilities | undefined): 1 | 2 {
+/** Version 3 only adds the cashier's check id, so a refund without one stays at 2. */
+export function refundVersion(capabilities: ServerCapabilities | undefined, cashierCheckId?: string): 1 | 2 | 3 {
+  if (cashierCheckId && (capabilities?.orderRefund ?? 0) >= 3) return 3;
   return (capabilities?.orderRefund ?? 0) >= 2 ? 2 : 1;
 }
 
@@ -154,14 +156,14 @@ export function refundDraftProblem(order: TillOrder, draft: RefundAmounts, preci
   return total > limits.moneyMinor + slack ? 'too_much' : null;
 }
 
-/** The order.refund envelope: v1, or v2 with the sale's cash rounding. The plugin is authoritative. */
+/** The order.refund envelope: v1, v2 with the sale's cash rounding, or v3 with the cashier's check id as well. The plugin is authoritative. */
 export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: RefundTill, precision: number,
-  ids?: { id?: string; clientRefundId?: string; now?: string }, version: 1 | 2 = 1): OrderRefundEnvelope {
+  ids?: { id?: string; clientRefundId?: string; now?: string }, version: 1 | 2 | 3 = 1): OrderRefundEnvelope {
   const id = ids?.id ?? mintUuid();
   const clientRefundId = ids?.clientRefundId ?? mintUuid();
   const now = ids?.now ?? new Date().toISOString();
   const clientOrderId = order.customFields?.tallyClientOrderId;
-  const cashRoundingMinor = version === 2 && roundingGoes(order, draft.quantities) ? saleCashRoundingMinor(order, precision) : 0;
+  const cashRoundingMinor = version >= 2 && roundingGoes(order, draft.quantities) ? saleCashRoundingMinor(order, precision) : 0;
   const payload: OrderRefundPayload = {
     clientRefundId, orderId: order.id,
     // Left out, never undefined or null, for an order without one: the plugin checks it against the order's when sent.
@@ -175,6 +177,7 @@ export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: 
     destination: 'original_method',
     reason: draft.reason.trim(),
     registerId: till.registerId, sessionId: till.sessionId, cashierRef: till.cashierRef,
+    ...(version >= 3 && till.cashierCheckId ? { cashierCheckId: till.cashierCheckId } : {}),
     createdAt: now,
   };
   return { id, type: 'order.refund', version, payload, createdAt: now, deviceId: till.deviceId, attempt: 1 };
@@ -191,7 +194,7 @@ export type RefundCorrection = { envelope: OrderRefundEnvelope; fromMinor: numbe
 /** Adopt the store's figure, never sent until the cashier confirms (desk 2026-11-30). */
 export function correctedRefund(envelope: OrderRefundEnvelope, outcome: OrderRefundOutcome,
   ids?: { id?: string; clientRefundId?: string; now?: string }): RefundCorrection | null {
-  if (envelope.version !== 2 || outcome.kind !== 'rejected' || outcome.error.code !== 'amount_mismatch') return null;
+  if (envelope.version === 1 || outcome.kind !== 'rejected' || outcome.error.code !== 'amount_mismatch') return null;
   // The store's rounding is off the currency's grid (the connector removed expectedRoundingMinor, #1004): the till shows the
   // rejection and never offers or sends a correction.
   if (outcome.error.data?.expectedRoundingOffGrid === true) return null;

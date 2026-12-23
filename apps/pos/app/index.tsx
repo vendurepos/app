@@ -704,7 +704,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}
             refunds={refunds} onMarkHandled={(id) => outbox.markAttentionHandled(id)}
             onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
-            session={session} cashierRef={identity} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
+            session={session} cashierRef={identity} cashierCheckId={chosenCashier?.checkId} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             capabilities={readSettingsCapabilities} onRefunded={reload} onReload={reload} />}
             receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} moneyPrecision={sessionMoneyPrecision(session)} onBack={back}
               capabilities={readSettingsCapabilities} context={sessionContext(session)} paymentMethods={tenderMethods} />} /> : null}
@@ -758,7 +758,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
           {saleSettings.status === 'ready' ? (
             <CurrencyProvider currencyCode={saleSettings.settings.currency}>
               <TaxProvider {...taxProviderProps(saleSettings.settings)}>
-                <Sale units={storeUnits} session={session} identity={identity} canTakeOver={passwordTill || chosenCashier !== null} parkedByCashier={passwordTill || deviceSwitching || chosenCashier !== null || (session.kind === 'api-key' && cashierCheck === null)} capabilities={saleSettings.capabilities} catalogue={catalogue}
+                <Sale units={storeUnits} session={session} identity={identity} cashierCheckId={chosenCashier?.checkId} canTakeOver={passwordTill || chosenCashier !== null} parkedByCashier={passwordTill || deviceSwitching || chosenCashier !== null || (session.kind === 'api-key' && cashierCheck === null)} capabilities={saleSettings.capabilities} catalogue={catalogue}
                   cartHead={barInCart ? registerBar : null}
                   catalogueFoot={barInCart ? <HStack className="flex-wrap items-center" space="sm">
                     <SyncNowControl {...syncProps} above={storeText('text-xs text-muted-foreground')} />
@@ -861,7 +861,7 @@ function outboxNotice({ authRequired, refused }: OutboxState, t: AppT): string |
 
 function Sale({
   cartHead, catalogueFoot,
-  countRegisterName, onCloseAndPrint, identity, parkedByCashier, canTakeOver,
+  countRegisterName, onCloseAndPrint, identity, cashierCheckId, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
   onSettingsCard, onCardReaderSettings, tenderMethods, shippingMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
@@ -872,6 +872,8 @@ function Sale({
   catalogueFoot: ReactNode;
   session: Session; units: VendureMoneyUnits | null; capabilities?: ServerCapabilities; catalogue: ReturnType<typeof useCatalogue>;
   identity: string; parkedByCashier: boolean; canTakeOver: boolean;
+  /** The store's password check behind `identity`; absent under the device name and from a store that gives no id. */
+  cashierCheckId?: string;
   /** The store's tender methods, shared with the Card readers section. */
   tenderMethods: PaymentMethodDescriptor[] | undefined;
   shippingMethods: ReturnType<typeof useShippingMethods>;
@@ -938,7 +940,7 @@ function Sale({
   // The session's orders go to its own store's outbox, each stamped with the register session it was taken in.
   const sale = useSale(session.settings, {
     discountCodes,
-    registerId: saleRegisterId, cashierRef: identity, capabilities, session: register.saleSession,
+    registerId: saleRegisterId, cashierRef: identity, cashierCheckId, capabilities, session: register.saleSession,
     paymentMethods: tenderMethods,
     // TallyUI#2466: check restored card legs with the store.
     restartLookup: tenderMethods ? { drivers, methods: tenderMethods } : undefined,

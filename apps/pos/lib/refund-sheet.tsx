@@ -28,8 +28,8 @@ function parseAmount(text: string, currency: string, signed: boolean, format?: M
 }
 
 /** The till's refund of an order's items to their original payment, in OrderSheet's footer. */
-export function RefundSheet({ order, session, cashierRef, refunds, registerSession, deviceId, capabilities, onRefunded, onReload }: {
-  order: TillOrder; session: Session; cashierRef: string; refunds: PosRefundCollection | null;
+export function RefundSheet({ order, session, cashierRef, cashierCheckId, refunds, registerSession, deviceId, capabilities, onRefunded, onReload }: {
+  order: TillOrder; session: Session; cashierRef: string; cashierCheckId?: string; refunds: PosRefundCollection | null;
   registerSession: RegisterSession | null; deviceId: string; capabilities: ServerCapabilities | undefined;
   onRefunded(): void;
   /** Re-reads the order from the store (OrderSheet's reload); the sheet stays mounted and keeps its form. */
@@ -138,7 +138,8 @@ export function RefundSheet({ order, session, cashierRef, refunds, registerSessi
     if (!registerSession) throw new Error('No register session');
     return buildRefundEnvelope(order, { ...draft, reason, restock }, {
       sessionId: registerSession.id, registerId: registerSession.register_id, deviceId, cashierRef,
-    }, units.precision, ids ?? undefined, refundVersion(capabilities));
+      ...(cashierCheckId ? { cashierCheckId } : {}),
+    }, units.precision, ids ?? undefined, refundVersion(capabilities, cashierCheckId));
   }, true);
 
   return (
