@@ -481,7 +481,7 @@ describe('catalogue sync lifecycle', () => {
       .mockRejectedValue(new Error('Stopped'))
       .mockImplementationOnce(() => new Promise((_, reject) => { rejectPass = reject; }));
     vi.mocked(startStockReconcile).mockReturnValueOnce({
-      reconcileStock, stop: vi.fn(() => rejectPass(new Error('Aborted'))), state$: new Subject(),
+      reconcileStock, refreshStock: vi.fn(), stop: vi.fn(() => rejectPass(new Error('Aborted'))), state$: new Subject(),
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await startCatalogueSync(session, catalogueConnector(session));
