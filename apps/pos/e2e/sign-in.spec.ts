@@ -5355,6 +5355,37 @@ test('#566 R5: after the refusal, voiding the later settle leg first lets the pi
   });
 });
 
+// TallyUI#3160: 99 % of the €1.02 left is €1.01, which 5c cash takes as €1.00; the leg must record that €1.00, not €1.01 tendered with €0.01 change.
+test('#1233: a typed percent that settles a rounded cash rest records the rounded amount with no change', async ({ page }) => {
+  test.setTimeout(120_000);
+  await withRoundingCash(page, async (methodName) => {
+    const commands: SentCommand[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/tally/v1/commands')) commands.push(...request.postDataJSON().commands);
+    });
+    const { tender, legId, rounding, finish } = await cashVoidSale(page, methodName);
+    await typeAmount(page, '22.40');
+    await takePayment(page);
+    await expect(page.getByTestId('cart').getByTestId('cart-remaining')).toHaveText('€1.02');
+    await tender.getByTestId('tender-split-chip').click();
+    await tender.getByTestId('tender-percent').click();
+    await tender.getByTestId('tender-percent-type').click();
+    await typeAmount(page, '99');
+    await expect(tender.getByTestId('tender-take')).toContainText('€1.00');
+    await takePayment(page);
+    // The paid headline shows either the change or Paid in full, so wait for it before checking that no change is shown.
+    await expect(tender.getByTestId('tender-paid-in-full')).toBeVisible();
+    await expect(tender.getByTestId('tender-change')).toHaveCount(0);
+    await expect(rounding(await legId(1))).toContainText('-€0.02');
+    await finish([2240, 100], [{ leg: 1, minor: -2 }]);
+    const receipt = page.getByTestId('receipt');
+    await expect(receipt.getByTestId('receipt-change')).toHaveText('€0.00');
+    await expect(receipt.getByTestId('receipt-payment-cash')).toHaveText(['€22.40', '€1.00']);
+    const { payments } = commands.find(({ type }) => type === 'order.create')!.payload as { payments: unknown[] };
+    expect(payments[1]).toMatchObject({ amountMinor: 100, tenderedMinor: 100, changeMinor: 0 });
+  });
+});
+
 type StoreVariant = {
   id: string; price: number; priceWithTax: number; useGlobalOutOfStockThreshold: boolean; outOfStockThreshold: number;
   stockLevels: { stockLocationId: string; stockOnHand: number; stockAllocated: number }[];
