@@ -17,7 +17,7 @@ async function read(kind: 'refund' | 'dispute', currency: string, list: () => Pr
       + `${(entry.object === 'dispute' ? entry.currency : currency).toUpperCase()} (${entry.status})`).join('; ');
     return { kind, text: has_more ? `${text} and more` : text };
   } catch (error) {
-    // The secret key goes before the cut: a cut through the key would leave a part of it that no longer matches.
+    // No secret key in a note or the log, also when the error does not come from the client, which redacts its own.
     const message = String((error as Error | undefined)?.message ?? error).replace(/(?:sk|rk)_\S+/g, '[redacted]');
     return { kind, text: '', error: message.slice(0, 200) };
   }
