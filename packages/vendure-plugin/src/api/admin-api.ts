@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { Args, Mutation, Parent, Query, ResolveField, Resolver } from '@nestjs/graphql';
-import { Allow, ChannelService, Ctx, ID, Logger, Payment, PaymentMethod, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, TransactionalConnection, UserInputError, idsAreEqual } from '@vendure/core';
+import { Allow, ChannelService, Ctx, ID, Logger, Order, OrderService, Payment, PaymentMethod, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, Transaction, TransactionalConnection, UserInputError, idsAreEqual } from '@vendure/core';
+import type { CancelOrderInput } from '@vendure/common/lib/generated-types';
 import { tallyPosResetDisplayDevice } from '../config/permissions';
 import { POS_TILL_PERMISSIONS, POS_TILL_ROLE_CODE } from '../config/pos-till-role';
 import { TallyCommand } from '../entities/tally-command.entity';
@@ -11,6 +12,7 @@ import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
 import { PendingRefundReconciler } from '../service/pending-refund-reconciler';
 import { isTallyStripePayment } from '../service/stripe-marker';
+import { isPosOrder } from './shop-api';
 
 const { parse } = createRequire(require.resolve('@vendure/core'))('graphql') as typeof import('graphql');
 
@@ -120,8 +122,23 @@ export class TallyAdminResolver {
   constructor(
     private connection: TransactionalConnection, private orderCreate: OrderCreateService,
     private roles: RoleService, private channels: ChannelService, private signalling: DisplaySignallingService,
-    private reconciler: PendingRefundReconciler,
+    private reconciler: PendingRefundReconciler, private orders: OrderService,
   ) {}
+
+  // #1299: Vendure's cancelOrder, with a till order locked first. Vendure reads the lines and later writes the quantity it
+  // read, less its own, so a second cancel has to wait before Vendure reads anything. The write takes the lock and, as
+  // #1251 in refund.service.ts, makes a waiter above READ COMMITTED fail (40001).
+  @Transaction()
+  @Mutation()
+  @Allow(Permission.UpdateOrder)
+  async cancelOrder(@Ctx() ctx: RequestContext, @Args() { input }: { input: CancelOrderInput }) {
+    const orders = this.connection.getRepository(ctx, Order);
+    const order = await orders.findOne({ where: { id: input.orderId } });
+    if (order && isPosOrder(order.customFields as Parameters<typeof isPosOrder>[0])) {
+      await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: order.id }).callListeners(false).execute();
+    }
+    return this.orders.cancelOrder(ctx, input);
+  }
 
   @Mutation()
   @Allow(Permission.UpdateOrder)
