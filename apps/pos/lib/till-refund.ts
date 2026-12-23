@@ -6,6 +6,7 @@ import {
 } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { orderStateLabel } from './order-history';
+import { recoveringRefundTransport, type RefundReaders } from './refund-versions';
 
 export type RefundTill = { sessionId: string; registerId: string; deviceId: string; cashierRef: string; cashierCheckId?: string };
 export type RefundDraft = { quantities: Readonly<Record<string, number>>; reason: string; restock: boolean; shippingMinor?: number; adjustmentMinor?: number };
@@ -231,14 +232,23 @@ export type RefundAttempt =
   | { kind: 'pending'; record: PosRefund }
   // #525: the till's own refusal; nothing stored, nothing sent.
   | { kind: 'not_sent'; code: 'rounding_exceeds_rest' };
-/** submitOrderRefund, with RefundAnswerPendingError as { kind: 'pending' }; any other error is rethrown. */
+// A caller without readers cannot learn what a resend did, so it never answers "Nothing was refunded" to one.
+const NO_READERS: RefundReaders = {
+  readVersion: async () => undefined,
+  readRefund: async () => { throw new Error('No reader for the refund'); },
+};
+/** submitOrderRefund at the version the store speaks (#1297), with RefundAnswerPendingError as { kind: 'pending' }; any other error is rethrown. */
 export async function sendTillRefund(refunds: PosRefundCollection, transport: CommandTransport<OrderRefundEnvelope>,
-  envelope: OrderRefundEnvelope, wire?: OrderRefundWire): Promise<RefundAttempt> {
+  envelope: OrderRefundEnvelope, wire?: OrderRefundWire, readers = NO_READERS): Promise<RefundAttempt> {
   // #525, desk ruling 2026-11-26: a total below 0 is the order's negative rounding taking more than the lines left
   // (shipping still on the order). The till never sends it; the plugin's invalid_payload stays the backstop.
   if (envelope.payload.totalMinor < 0) return { kind: 'not_sent', code: 'rounding_exceeds_rest' };
+  // Read before submitOrderRefund writes the record: a pending one means an earlier press may have reached the store.
+  const stored = await refunds.findOne(envelope.payload.clientRefundId).exec();
+  const resent = stored?.status === 'pending' && stored.commandId === envelope.id;
+  const recovering = recoveringRefundTransport(transport, { ...readers, resent });
   try {
-    const { outcome, record } = await submitOrderRefund({ refunds, transport, envelope, ...(wire ? { wire } : {}) });
+    const { outcome, record } = await submitOrderRefund({ refunds, transport: recovering, envelope, ...(wire ? { wire } : {}) });
     return { kind: 'answered', outcome, record };
   } catch (error) {
     if (error instanceof RefundAnswerPendingError) return { kind: 'pending', record: error.record };
