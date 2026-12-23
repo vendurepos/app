@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Logger, Order, Payment, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { Logger, Order, Payment, Refund, RequestContextService, StockMovementService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
@@ -2149,5 +2149,88 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(await note([refundOf('pi_1', 're_1', 1, 'failed')], true)).toBe(unread('pi_1', 'refunds could not be read (Stripe lists more than 1 refunds)'));
       expect(await note([refundOf('pi_1', 're_1', 1e300)], false)).toBe(unread('pi_1', 'refunds could not be read (minor must be a safe integer)'));
     });
+  });
+
+  it('(Z, #1276) of two cancels at once of a line an admin added to a till order, the second is refused', async () => {
+    const admin = async (query: string, variables: Record<string, unknown>): Promise<any> => {
+      const response = await fetch(`${base}/admin-api`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminClient.getAuthToken()}` }, body: JSON.stringify({ query, variables }) });
+      const { data, errors } = await response.json();
+      return errors ? { errors: errors.map((error: { message: string }) => error.message) } : Object.values(data)[0];
+    };
+    // Only a sale whose card is still authorized can be modified, so the capture stays uncertain.
+    const leg = await tillLeg(1000);
+    fake.capturePaymentIntent.mockImplementationOnce(async () => { fake.retrievePaymentIntent.mockRejectedValueOnce(uncertain()); throw uncertain(); });
+    const id = (await post(sale(leg))).serverRefs!.orderId;
+    const read = () => admin(`query($id: ID!) { order(id: $id) { state lines { id quantity productVariant { id } customFields { tallyClientLineId } }
+      payments { id state } } }`, { id });
+    const to = async (state: string) => expect(await admin(`mutation($id: ID!, $state: String!) { transitionOrderToState(id: $id, state: $state) {
+      ... on Order { state } ... on OrderStateTransitionError { transitionError } } }`, { id, state })).toEqual({ state });
+    const variant = decode(variantIds.beans[0]);
+    await connection.rawConnection.query('UPDATE stock_level SET "stockOnHand" = 1000 WHERE "productVariantId" = $1', [variant]);
+
+    await to('Modifying');
+    expect(await admin('mutation($input: ModifyOrderInput!) { modifyOrder(input: $input) { ... on Order { state } ... on ErrorResult { errorCode } } }',
+      { input: { dryRun: false, orderId: id, addItems: [{ productVariantId: variantIds.beans[0], quantity: 2 }] } })).toEqual({ state: 'Modifying' });
+    await to('ArrangingAdditionalPayment');
+    expect(await admin('mutation($input: ManualPaymentInput!) { addManualPaymentToOrder(input: $input) { ... on Order { id } ... on ErrorResult { errorCode } } }',
+      { input: { orderId: id, method: 'cash-desk', transactionId: 'added', metadata: {} } })).toEqual({ id });
+    await to('PaymentAuthorized');
+    const held = (await read()).payments.find((payment: { state: string }) => payment.state === 'Authorized');
+    expect(await admin('mutation($id: ID!) { settlePayment(id: $id) { ... on Payment { state } ... on ErrorResult { errorCode } } }', { id: held.id }))
+      .toEqual({ state: 'Settled' });
+    const { state, lines } = await read();
+    expect(state).toBe('PaymentSettled');
+    const fulfillment = await admin('mutation($input: FulfillOrderInput!) { addFulfillmentToOrder(input: $input) { ... on Fulfillment { id } ... on ErrorResult { errorCode } } }',
+      { input: { lines: lines.map((line: { id: string; quantity: number }) => ({ orderLineId: line.id, quantity: line.quantity })),
+        handler: { code: 'manual-fulfillment', arguments: [{ name: 'method', value: 'x' }, { name: 'trackingCode', value: '' }] } } });
+    for (const next of ['Shipped', 'Delivered']) {
+      expect(await admin(`mutation($id: ID!, $state: String!) { transitionFulfillmentToState(id: $id, state: $state) {
+        ... on Fulfillment { state } ... on ErrorResult { errorCode } } }`, { id: fulfillment.id, state: next })).toEqual({ state: next });
+    }
+    const added = lines.find((line: { productVariant: { id: string } }) => line.productVariant.id === variantIds.beans[0]);
+    expect(added.customFields).toEqual({ tallyClientLineId: null });
+    const counts = async () => (await connection.rawConnection.query(`SELECT
+      (SELECT sum("stockOnHand")::int FROM stock_level WHERE "productVariantId" = $1) AS stock,
+      (SELECT coalesce(sum(quantity), 0)::int FROM stock_movement WHERE type = 'CANCELLATION' AND "orderLineId" = $2) AS cancelled`, [variant, decode(added.id)]))[0];
+    expect(await counts()).toEqual({ stock: 998, cancelled: 0 });
+
+    // The first cancel is held after its restock, inside its transaction, until the second waits for the order.
+    const movements = server.app.get(StockMovementService);
+    const original = movements.createCancellationsForOrderLines.bind(movements);
+    let release!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; });
+    const cancel = () => admin('mutation($input: CancelOrderInput!) { cancelOrder(input: $input) { ... on Order { state } ... on ErrorResult { errorCode } } }',
+      { input: { orderId: id, lines: [{ orderLineId: added.id, quantity: 2 }] } });
+    let spy!: { mockRestore(): void };
+    let first: Promise<unknown> | undefined, second: Promise<unknown> | undefined;
+    try {
+      const reached = new Promise<void>(resolve => {
+        spy = vi.spyOn(movements, 'createCancellationsForOrderLines').mockImplementationOnce(async (...args) => {
+          const result = await original(...args);
+          resolve();
+          await released;
+          return result;
+        });
+      });
+      first = cancel();
+      await Promise.race([reached, first.then(answer => { throw new Error(`Never held: ${JSON.stringify(answer)}`); })]);
+      second = cancel();
+      let waiting = false;
+      for (let attempt = 0; attempt < 200 && !waiting; attempt++) {
+        waiting = (await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+          AND query LIKE 'SELECT "order".%' AND cardinality(pg_blocking_pids(pid)) > 0`)).length > 0;
+        if (!waiting) await delay(25);
+      }
+      expect(waiting).toBe(true);
+    } finally {
+      release();
+      await Promise.allSettled([first, second]);
+      spy.mockRestore();
+    }
+    expect(await counts()).toEqual({ stock: 1000, cancelled: 2 });
+    expect(await first).toEqual({ state: 'Delivered' });
+    expect(await second).toEqual({ errors: [`Order line ${decode(added.id)}: 2 would go back into stock, but only 0 of it is still out. `
+      + 'Nothing was changed; reload the order. If a fulfilment cannot be cancelled, cancel the order instead.'] });
   });
 });
