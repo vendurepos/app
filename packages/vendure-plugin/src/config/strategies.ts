@@ -3,6 +3,7 @@ import {
   Order, OrderLine, Refund, Release, Sale, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection,
   UserInputError, idsAreEqual, type ID,
 } from '@vendure/core';
+import { Not } from 'typeorm';
 import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
 import type { FulfillmentProcess, Injector, OrderItemPriceCalculationStrategy, Payment, PaymentMethod, ProductVariant, RequestContext, StockLocationStrategy } from '@vendure/core';
 import { isPosOrder } from '../api/shop-api';
@@ -129,7 +130,21 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
     return this.inner.forRelease(...args);
   }
   async forSale(...args: Parameters<StockLocationStrategy['forSale']>) {
-    await this.lockOrderStock('forSale', args[0], args[2]);
+    const [ctx, , orderLine, quantity] = args;
+    await this.lockOrderStock('forSale', ctx, orderLine);
+    if (!await this.isTillLine(ctx, orderLine)) return this.inner.forSale(...args);
+    // #1293: as #1275 in forRelease: a fulfilment that waited for the lock would sell the same items twice, so look again
+    // now. The rule is Vendure's own (requestedFulfillmentQuantityExceedsLineQuantity); this fulfilment's rows are already
+    // stored. Not the sums of forRelease: a sale from two locations is recorded with the full quantity at each (#1277).
+    const connection = this.injector.get(TransactionalConnection);
+    const line = await connection.getRepository(ctx, OrderLine).findOneOrFail({ where: { id: orderLine.id } });
+    const rows = await connection.getRepository(ctx, FulfillmentLine)
+      .find({ where: { orderLineId: orderLine.id, fulfillment: { state: Not('Cancelled') } } });
+    const fulfilled = rows.reduce((sum, row) => sum + row.quantity, 0);
+    if (fulfilled > line.quantity) {
+      throw new UserInputError(`Order line ${orderLine.id}: ${quantity} would be fulfilled, but only `
+        + `${Math.max(0, line.quantity - (fulfilled - quantity))} of it is left to fulfil. Nothing was changed; reload the order and try again.`);
+    }
     return this.inner.forSale(...args);
   }
   async forCancellation(...args: Parameters<StockLocationStrategy['forCancellation']>) {
