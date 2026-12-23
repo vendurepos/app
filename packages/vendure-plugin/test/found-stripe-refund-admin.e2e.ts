@@ -468,7 +468,8 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     expect(posts()).toEqual([]);
   });
 
-  it.each(['"not a date"', '5', '{}', '"2026-13-45T00:00:00Z"', '"infinity"', '"2020-01-01"', 'one hour in the future'])('(31) the mark %s does not count: stopped and marked new; 31 seconds later paid', async mark => {
+  it.each(['"not a date"', '5', '{}', '"2026-13-45T00:00:00Z"', '"infinity"', '"2020-01-01"', 'one hour in the future',
+    '"2026-02-30T00:00:00Z"', '"2026-04-31T00:00:00+00:00"', '"2026-01-01T00:00:00+20:00"'])('(31) the mark %s does not count: stopped and marked new; 31 seconds later paid', async mark => {
     const { sale, a: card } = await cardSale();
     atStripe(card.pi, 500);
     await run(sale);
@@ -497,5 +498,15 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     await refund(card);
     expect(posts()).toEqual([[card.pi, 300]]);
     expect(await rows(other)).toEqual(before);
+  });
+
+  it.each(['2026-01-01T05:45:00+05:45', '2026-01-01T00:00:00Z', '2024-02-29T12:00:00.123456-03:30'])('(33) the old mark %s counts: paid at once', async mark => {
+    const { sale, a: card } = await cardSale();
+    atStripe(card.pi, 500);
+    await run(sale);
+    await setMark(sale, JSON.stringify(mark));
+    await refund(card);
+    expect(await brief(sale)).toEqual([[card.id, 500, 'Settled'], [card.id, 300, 'Settled']]);
+    expect(posts()).toEqual([[card.pi, 300]]);
   });
 });

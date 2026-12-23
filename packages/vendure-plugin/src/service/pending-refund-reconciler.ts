@@ -49,7 +49,7 @@ export const REFUND_RUNNING = 'Another refund of this order is running, so this 
 // Vendure's dashboard sends one refundOrder request per ticked payment, one after the other, so nobody can have read the reason behind a mark this young.
 const ADMIN_SEEN_AFTER_SECONDS = 30;
 /** What Postgres's to_json writes for a timestamptz; a mark in any other form does not count. */
-const DATABASE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const DATABASE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-](0\d|1[0-5]):[0-5]\d)$/;
 export type ReconciledRefund = { id: ID; state: string; needsAttention: boolean; checked: boolean };
 
 /** app#615 item 5: a convergence failure that must refuse the refund. */
@@ -426,7 +426,8 @@ export class PendingRefundReconciler {
       .innerJoin('refund.payment', 'payment').innerJoin('payment.order', 'order').innerJoin('order.payments', 'own').where('own.id = :id', { id: paymentId })
       .getRawMany<{ id: ID; mark: string | null; began: string }>();
     return new Set(rows.filter(({ mark, began }) => mark !== null && DATABASE_TIME.test(mark)
-      && Date.parse(mark) < Date.parse(began) - ADMIN_SEEN_AFTER_SECONDS * 1000).map(({ id }) => String(id))); // An impossible date is NaN, never less.
+      && new Date(mark.slice(0, 10)).toJSON()?.slice(0, 10) === mark.slice(0, 10) // JavaScript turns 30 February into 2 March, so the date is compared with itself.
+      && Date.parse(mark) < Date.parse(began) - ADMIN_SEEN_AFTER_SECONDS * 1000).map(({ id }) => String(id)));
   }
 
   /** ADR 0015 decision 7. The handler calls this for a refund ordered in the admin, before it waits for the PaymentIntent lock.
