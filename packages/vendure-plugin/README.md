@@ -528,8 +528,9 @@ Stripe Terminal refunds (handler `tally-stripe-terminal`, registered since 0.11.
 ### Refunds made in the Vendure dashboard
 
 A dashboard refund of a till payment is recorded as `Failed`, with the reason in its metadata, when it would pay out more than
-was paid or when something else is changing the order at that moment. Nothing is refunded on that payment, and the refund can be
-made again (#1263).
+was paid, when the payment was cancelled (#1278), or when something else is changing the order at that moment. Nothing is
+refunded on that payment. A refund that met another change of the order can be made again (#1263). A cancelled payment can no
+longer be refunded: to do both, refund first and cancel after.
 
 **Known limit: a coupon-only change of an order.** When an admin modifies an order by changing only its coupons, and something
 else is changing the order at that moment, Vendure saves the change and marks it settled although its refund is `Failed`. Make that
