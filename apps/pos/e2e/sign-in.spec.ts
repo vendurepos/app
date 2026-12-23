@@ -3569,6 +3569,13 @@ async function sellOneMug(page: Page) {
   await expect(page.getByTestId('receipt')).toBeVisible();
 }
 
+const savedCheckId = (page: Page): Promise<string> => page.evaluate(() => JSON.parse(localStorage.getItem('vendurepos.device-cashier')!).checkId);
+const administratorId = async (admin: Awaited<ReturnType<typeof superadmin>>, email: string): Promise<string> => {
+  const { administrators } = await admin('query ($email: String!) { administrators(options: { filter: { emailAddress: { eq: $email } } }) { items { id } } }', { email });
+  expect(administrators.items).toHaveLength(1);
+  return administrators.items[0].id;
+};
+
 test('a refund on a device-key till while a checked cashier sells carries that cashier as cashierRef', async ({ page }) => {
   const till = await openDeviceTill(page);
   await chooseCheckedCashier(page, till);
@@ -3591,6 +3598,73 @@ test('a refund on a device-key till while a checked cashier sells carries that c
   expect(refund.payload.cashierRef).toBe(till.email);
   expect(refund.payload.cashierRef).not.toBe(till.name);
   await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €9.52 to the original payment.');
+  // #975: the refund carries the id of the cashier's password check, and the store verified it.
+  const checkId = await savedCheckId(page);
+  expect(checkId).toBeTruthy();
+  expect(refund.version).toBe(3);
+  expect(refund.payload.cashierCheckId).toBe(checkId);
+  const result = (await response.json()).results.find(({ id }: { id: string }) => id === refund.id);
+  expect(result.status).toBe('applied');
+  expect(JSON.stringify(result)).not.toContain('cashier_check_refused');
+  const admin = await superadmin(page);
+  const { order } = await admin('query ($id: ID!) { order(id: $id) { payments { refunds { metadata } } } }', { id: refund.payload.orderId });
+  const refunds = order.payments.flatMap((payment: { refunds: { metadata: Record<string, unknown> }[] }) => payment.refunds);
+  expect(refunds).toHaveLength(1);
+  expect(refunds[0].metadata).toMatchObject({ cashierAdministratorId: await administratorId(admin, till.email), cashierCheckId: checkId });
+});
+
+test('a sale by a checked cashier is verified by the store, and a refused or missing check still sells', async ({ page }) => {
+  const till = await openDeviceTill(page);
+  const admin = await superadmin(page);
+  const cashier = page.getByTestId('register-bar-cashier');
+  // Sells one Mug; returns the command sent, the store's answer to it and what the store recorded on the order.
+  const sell = async () => {
+    const sent = page.waitForResponse(response => response.url().endsWith('/tally/v1/commands')
+      && response.request().method() === 'POST' && response.request().postDataJSON().commands.some((command: SentCommand) => command.type === 'order.create'));
+    await sellOneMug(page);
+    const response = await sent;
+    const command = response.request().postDataJSON().commands.find((sentCommand: SentCommand) => sentCommand.type === 'order.create');
+    const result = (await response.json()).results.find(({ id }: { id: string }) => id === command.id);
+    expect(result.status).toBe('applied');
+    const { orders } = await admin(`query ($id: String!) { orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items {
+      customFields { tallyCashierRef tallyCashierAdministratorId tallyCashierCheckId } } } }`, { id: command.payload.clientOrderId });
+    expect(orders.items).toHaveLength(1);
+    return { command, warnings: result.warnings ?? [], recorded: orders.items[0].customFields };
+  };
+
+  await chooseCheckedCashier(page, till);
+  const checkId = await savedCheckId(page);
+  expect(checkId).toBeTruthy();
+  const verified = await sell();
+  expect(verified.command.version).toBe(15);
+  expect(verified.command.payload.cashierCheckId).toBe(checkId);
+  expect(verified.warnings).toEqual([]);
+  expect(verified.recorded).toEqual({ tallyCashierRef: till.email, tallyCashierAdministratorId: await administratorId(admin, till.email), tallyCashierCheckId: checkId });
+
+  await page.getByTestId('new-sale').click();
+  const unknownId = crypto.randomUUID();
+  await page.evaluate((id) => {
+    const saved = JSON.parse(localStorage.getItem('vendurepos.device-cashier')!);
+    localStorage.setItem('vendurepos.device-cashier', JSON.stringify({ ...saved, checkId: id }));
+  }, unknownId);
+  await page.reload();
+  await expect(page.getByTestId('signed-in-store')).toBeVisible();
+  await expect(cashier).toHaveAttribute('aria-label', 'Cashier: Dee Cashier');
+  await openAllProducts(page);
+  const refused = await sell();
+  expect(refused.command.payload.cashierCheckId).toBe(unknownId);
+  expect(refused.warnings).toEqual([{ code: 'cashier_check_refused', cashierCheckId: unknownId, reason: 'unknown' }]);
+  expect(refused.recorded).toEqual({ tallyCashierRef: till.email, tallyCashierAdministratorId: null, tallyCashierCheckId: null });
+
+  await page.getByTestId('new-sale').click();
+  await cashier.click();
+  await page.getByTestId('stop-cashier').click();
+  await expect(cashier).toHaveAttribute('aria-label', `Cashier: ${till.name}`);
+  const unchecked = await sell();
+  expect(unchecked.command.version).toBeLessThan(15);
+  expect(unchecked.command.payload).not.toHaveProperty('cashierCheckId');
+  expect(unchecked.warnings).toEqual([]);
+  expect(unchecked.recorded).toEqual({ tallyCashierRef: till.name, tallyCashierAdministratorId: null, tallyCashierCheckId: null });
 });
 
 test('a device-key till ends the checked cashier when its session ends, and signing in again does not bring them back', async ({ page }) => {

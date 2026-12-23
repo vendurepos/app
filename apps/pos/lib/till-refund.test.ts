@@ -379,6 +379,44 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
       expect(refundAnswer(envelope, attempt, 'EUR', englishT)).toEqual({ correction: null, message: refundMessage(attempt, 'EUR', englishT) });
     }
   });
+
+  describe("order.refund v3: the cashier's check id (#975)", () => {
+    const cashierCheckId = '3f1c1c0e-6f0b-4c43-9d5b-0a6a3d0f7b11';
+    const checkedTill: RefundTill = { ...till, cashierCheckId };
+    const build = (from: RefundTill, orderRefund: number | undefined, selection = whole) => buildRefundEnvelope(sale, selection, from, 2, ids,
+      refundVersion(orderRefund === undefined ? undefined : { orderCreate: 1, orderRefund }, from.cashierCheckId));
+
+    it('K1: a store at 3 gets the id right after cashierRef, and otherwise the v2 refund with its cash rounding', () => {
+      const envelope = build(checkedTill, 3);
+      expect(envelope).toStrictEqual({ ...v2(), version: 3, payload: { ...v2().payload, cashierCheckId } });
+      expect(envelope.payload).toMatchObject({ cashRoundingMinor: -2, totalMinor: 2904 - 2 });
+      const keys = Object.keys(envelope.payload);
+      expect(keys[keys.indexOf('cashierRef') + 1]).toBe('cashierCheckId');
+      expect(refundPayloadErrors(envelope.payload, 3)).toEqual([]);
+      expect(build(checkedTill, 4).version).toBe(3);
+    });
+
+    it.each([[2, 2], [1, 1], [undefined, 1]])("K2: a store at %s gets today's v%s envelope byte for byte, without the id", (orderRefund, version) => {
+      const envelope = build(checkedTill, orderRefund);
+      expect(envelope.version).toBe(version);
+      expect(envelope.payload).not.toHaveProperty('cashierCheckId');
+      expect(JSON.stringify(envelope)).toBe(JSON.stringify(build(till, orderRefund)));
+    });
+
+    it("K3: without an id a store at 3 gets today's v2 envelope byte for byte", () => {
+      expect(JSON.stringify(build(till, 3))).toBe(JSON.stringify(v2()));
+      expect(buildRefundEnvelope(sale, whole, till, 2, ids, 3).payload).not.toHaveProperty('cashierCheckId');
+    });
+
+    it('K4: a v3 refund refused for its rounding is offered corrected, still v3 with the id', () => {
+      const sent = build(checkedTill, 3, draft);
+      const { correction } = refundAnswer(sent, { kind: 'answered', outcome: mismatch(-2, 0), record: { envelope: sent, id: sent.payload.clientRefundId,
+        commandId: sent.id, orderId: sale.id, sessionId: till.sessionId, registerId: till.registerId, createdAt: NOW, updatedAt: NOW, status: 'rejected' } }, 'EUR', englishT);
+      expect(correction).toMatchObject({ fromMinor: 952, toMinor: 950,
+        envelope: { version: 3, payload: { cashierCheckId, cashierRef: 'sam', cashRoundingMinor: -2, totalMinor: 950 } } });
+      expect(refundPayloadErrors(correction!.envelope.payload, 3)).toEqual([]);
+    });
+  });
 });
 
 describe('#578: the rounding goes back once per order', () => {

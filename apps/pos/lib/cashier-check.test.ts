@@ -25,6 +25,16 @@ it('posts exactly the trimmed username and untouched password, returning only th
   expect(result).toStrictEqual({ ok: true, cashier });
 });
 
+it("returns the check's id, and accepts the cashier without one when the id is unclean", async () => {
+  const checkId = '3f1c1c0e-6f0b-4c43-9d5b-0a6a3d0f7b11';
+  const answer = (id: unknown) => {
+    fetch.mockResolvedValue(Response.json({ ...cashier, checkId: id }));
+    return checkCashier(context, 'ann', 'pw');
+  };
+  for (const id of [checkId, 'a'.repeat(255)]) expect(await answer(id)).toStrictEqual({ ok: true, cashier: { ...cashier, checkId: id } });
+  for (const id of ['', 'a'.repeat(256), 'a\u0000b', '\ud800', 7, null]) expect(await answer(id)).toStrictEqual({ ok: true, cashier });
+});
+
 it.each([{ id: undefined }, { identifier: '' }, { name: null }, { permissions: 'Sell' }, { permissions: [1] },
   { id: undefined, code: 'cashier_check_refused' }])('rejects malformed success fields %j', async fields => {
   fetch.mockResolvedValue(Response.json({ ...cashier, ...fields }));
