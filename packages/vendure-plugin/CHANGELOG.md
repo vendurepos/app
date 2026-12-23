@@ -1,11 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 (2026-12-24)
+
+**Refunds made in Stripe are recorded in Vendure, and requests at the same moment no longer spoil stock or refunds.**
+- No migration and no new option.
+- New in `/tally/v1/info`: `order.refund` version 4.
+- **Changed behaviour:** a dashboard refund or cancel that used to go through wrongly is now stopped. A stopped refund shows as `Failed` on the order.
 
 ### Upgrading
 
-- **A refund made in Stripe now stops the next card refund of that order (#1294).** See the entry under Fixed. Tills refuse such a refund until the app's next release can ask the cashier; in the dashboard they are refused until 30 seconds after the last attempt that was stopped.
-- **Going back to 0.15.0.** The recorded refunds stay in Vendure, but 0.15.0 no longer asks: it refunds what the card payment has left without saying that money already went back in Stripe.
+1. **Release the plugin before the app.** Update the plugin first, then the tills. Tills of today work as before, except as in point 2.
+2. **A refund made in Stripe now stops the next card refund of that order (#1294).** See the entry under Fixed. Tills refuse such a refund until the app's next release can ask the cashier; in the dashboard they are refused until 30 seconds after the last attempt that was stopped.
+3. **Tell everyone who makes refunds in the Vendure dashboard to look at the refund's state.** Vendure's refund dialog reports success even when the refund is `Failed`. The reason is in the refund's metadata.
+4. **Restricted Stripe keys need one more permission:** read access to disputes. Without it sales still work, but the note on an order says that disputes could not be read.
+5. **Rolling back to 0.15.0.** There is nothing to undo in the database.
+   - The recorded refunds stay in Vendure, but 0.15.0 no longer asks: it refunds what the card payment has left without saying that money already went back in Stripe.
+   - 0.15.0 does not know `order.refund` version 4. This only matters once a till or your own software sends it: let its waiting refunds go through first.
+
+### Added
+
+- **`order.refund` version 4 (#1294).** It carries `foundRefundsMinor`, the amount already refunded in Stripe that the cashier has seen. Versions 1 to 3 cannot carry it and otherwise work as before.
+
+### Changed
+
+- **`tallyReconcilePendingRefunds` also records refunds made in Stripe (#1294).** The Admin mutation still settles or fails pending refunds. It now also adds the refunds Stripe has on the order's card payments that Vendure does not, and returns both. It moves no money.
 
 ### Fixed
 
@@ -30,6 +48,23 @@
 - **A till refund now waits for a dashboard refund of the order's other card (#1309).** This affected orders paid with two or more cards on Stripe Terminal. A till refund made while a dashboard refund of one of the cards was still on its way could pay back one card and then be refused, without saying that this card had been refunded. Nobody was paid twice. The till refund now waits for the dashboard refund and counts it before any card is paid. A second fix also covers orders with one card. If Vendure refuses a refund after a card was already paid back, for example because the store's own refund rules do not allow it, the till is now asked to send the refund again. It is recorded once Vendure accepts it, as long as the refund still fits the order and the register session is still open. Before, the till was told that the refund was refused. The reason is in the server log. Refunds whose refusal was stored before the update stay refused.
 - **Two fulfilments of one till order at the same moment no longer sell the same items twice (#1293).** This affected till orders with items still to fulfil in the Vendure dashboard, for example after their fulfilment had been cancelled there. Two such requests at once could both go through and sell the same items twice. A fulfilment made at the same moment as a cancel could also sell the items that were just cancelled. Stock and allocated stock then ended too low. A fulfilment that asks for more than is left to fulfil is now refused with a message and changes nothing. On a server above READ COMMITTED the second of two such requests gets a database error instead of that message, and changes nothing either. When one request names the same line twice and asks for too much, it is refused, but the number left in the message is too low. One request for a till order and a storefront order together is refused as a whole when the till order's part is too much. Storefront orders on their own work as before. Stock counts that are already wrong are not corrected.
 - **Two cancels of parts of one till order at the same moment are both counted (#1299).** Before, two such cancels in the Vendure dashboard both went through, but the order kept the wrong quantity and total. For example, two cancels of 1 of 3 items left 2 items on the order instead of 1. The second cancel now waits for the first, and both are counted. On a server above READ COMMITTED the second one fails with a message instead and changes nothing, and it works when you make it again. Storefront orders work as before. Orders that are already wrong are not corrected.
+
+### Known gaps
+
+These were found since 0.15.0. All of them were there before, except where it says so.
+
+- **The till can say that nothing was refunded although Stripe paid (#1321).** With one card, this happens when Stripe's answer to a refund is lost and the store's Stripe key then stops working before the till sends the refund again. In a rare order of events a new refund then pays the customer twice. Look in Stripe before you refund again.
+- **A till refund over two cards can pay one card and not be recorded in Vendure (#1320).** This happens when Stripe refuses the second card for good, or when Stripe's answer is lost and the other card is refunded in the dashboard before the till sends the refund again. When Stripe refused the second card, the app says that nothing was refunded. Look in Stripe before you refund again.
+- **A refund command that was refused and arrives once more much later can pay again (#1320).** This needs a new refund in between. The POS app never sends a refused command again, so this only matters if you send commands from your own software. New in 0.16.0: it can also happen on a store whose own refund rules do not allow a refund to become `Failed`.
+- **Stock can still end wrong after some dashboard cancels (#1277).** These are faults in Vendure itself.
+  - When part of a line is fulfilled and some of its items are then cancelled, too much can go back into stock. For example, of 3 items, fulfil 2 and cancel 1: stock ends 1 too high. New in 0.16.0: two such requests at the same moment used to end right by luck, and now end wrong like the same two one after the other.
+  - When the stock of a line came from two locations and part of it was already put back, a later cancel can put too little back.
+  - An item can go back to another of the line's locations than the one it came from. Deleting a stock location deletes its cancel records.
+- **Changing a till order's quantities while another admin cancels items of it can lose the change (#1317).** Both answers say that it worked. New in 0.16.0: in rare cases one of the two fails with a database error instead and changes nothing.
+- **On a server above READ COMMITTED:**
+  - a till refund with restock that waits for a fulfilment of the same items does not put them back into stock (#1312);
+  - a cancel and a fulfilment of the same untracked items at the same moment can both go through (#1300). No stock count is wrong;
+  - one of two overlapping requests can get a retryable error once, and works when the till sends it again. Another plugin's own request on the same order can fail once too.
 
 ## 0.15.0 (2026-12-21)
 
