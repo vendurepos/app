@@ -1,7 +1,7 @@
 import {
   Cancellation, FulfillmentLine, LanguageCode, Logger, PaymentMethodEligibilityChecker, PaymentMethodHandler,
   Order, OrderLine, Refund, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection,
-  UserInputError, idsAreEqual,
+  UserInputError, idsAreEqual, type ID,
 } from '@vendure/core';
 import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
 import type { FulfillmentProcess, Injector, OrderItemPriceCalculationStrategy, Payment, PaymentMethod, ProductVariant, RequestContext, StockLocationStrategy } from '@vendure/core';
@@ -44,6 +44,17 @@ let unprotectedWrites = 0;
 /** Stock writes made without the #62 finding 5 lock because Vendure called the strategy outside a transaction. */
 export function unprotectedStockWrites() {
   return unprotectedWrites;
+}
+
+// #1261: For one cancel Vendure writes a Cancellation per stock location, each with the full quantity. Rows written in one
+// transaction share createdAt (the database's now()): add up per location, take the largest sum, add the transactions.
+function cancelledQuantity(rows: Cancellation[]) {
+  const transactions = new Map<number, Map<ID, number>>();
+  for (const { createdAt, stockLocationId, quantity } of rows) {
+    const locations = transactions.get(createdAt.getTime()) ?? new Map<ID, number>();
+    transactions.set(createdAt.getTime(), locations.set(stockLocationId, (locations.get(stockLocationId) ?? 0) + quantity));
+  }
+  return [...transactions.values()].reduce((sum, locations) => sum + Math.max(...locations.values()), 0);
 }
 
 /**
@@ -107,10 +118,10 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
     const connection = this.injector.get(TransactionalConnection);
     const fulfilled = await connection.getRepository(ctx, FulfillmentLine).find({ where: { orderLineId: orderLine.id } });
     const cancelled = await connection.getRepository(ctx, Cancellation).find({ where: { orderLine: { id: orderLine.id } } });
-    const left = fulfilled.reduce((sum, item) => sum + item.quantity, 0) - cancelled.reduce((sum, item) => sum + item.quantity, 0);
+    const left = fulfilled.reduce((sum, item) => sum + item.quantity, 0) - cancelledQuantity(cancelled);
     if (quantity > left) {
       throw new UserInputError(`Order line ${orderLine.id}: ${quantity} would go back into stock, but only ${Math.max(0, left)} of it is `
-        + 'still out. Nothing was changed; reload the order and try again.');
+        + 'still out. Nothing was changed; reload the order. If a fulfilment cannot be cancelled, cancel the order instead.');
     }
     const orders = connection.getRepository(ctx, Order);
     if (orders.manager.queryRunner?.isTransactionActive) {

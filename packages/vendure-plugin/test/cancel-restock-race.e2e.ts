@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { OrderService, StockMovementService, TransactionalConnection } from '@vendure/core';
+import {
+  Order, OrderService, RequestContextService, StockLevel, StockLocationService, StockMovementService, TransactionalConnection,
+} from '@vendure/core';
 import type { INestApplicationContext } from '@nestjs/common';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CommandResult } from '../src/vendored/commands';
@@ -116,7 +118,11 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     return { state, lines };
   }
   const refusal = (sale: Sale, quantity: number, left: number) => ({ errors: [`Order line ${decode(sale.lines[0].id)}: ${quantity} would go `
-    + `back into stock, but only ${left} of it is still out. Nothing was changed; reload the order and try again.`] });
+    + `back into stock, but only ${left} of it is still out. Nothing was changed; reload the order. `
+    + 'If a fulfilment cannot be cancelled, cancel the order instead.'] });
+
+  const cancelFulfilment = (id: string) => admin(`mutation($id: ID!) { transitionFulfillmentToState(id: $id, state: "Cancelled") {
+    ... on Fulfillment { state } ... on ErrorResult { errorCode } } }`, { id }) as Promise<Answer>;
 
   // Whether a request waits on a lock another holds, on a statement naming the order table.
   async function waitsForOrder() {
@@ -239,9 +245,90 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       levels: await connection.rawConnection.query('SELECT "stockOnHand", "stockAllocated" FROM stock_level ORDER BY id') });
     const before = await state();
     expect(before).toMatchObject({ state: 'Delivered', lines: [{ stock: 0, cancelled: 2 }], fulfillment: [{ state: 'Delivered' }] });
-    const answer = await admin(`mutation($id: ID!) { transitionFulfillmentToState(id: $id, state: "Cancelled") {
-      ... on Fulfillment { state } ... on ErrorResult { errorCode } } }`, { id: sale.fulfillments[0].id });
+    const answer = await cancelFulfilment(sale.fulfillments[0].id);
     expect(await state()).toEqual(before);
     expect(answer).toEqual(refusal(sale, 2, 0));
+  });
+
+  it('H: a line that is not a till line keeps what Vendure does: a part cancel, then its whole fulfilment', async () => {
+    const sale = await sell(3);
+    await connection.rawConnection.query('UPDATE order_line SET "customFieldsTallyclientlineid" = NULL WHERE id = $1', [decode(sale.lines[0].id)]);
+    expect(await cancel(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 1 }])).toEqual({ state: 'Delivered' });
+    expect(await cancelFulfilment(sale.fulfillments[0].id)).toEqual({ state: 'Cancelled' });
+  });
+
+  it('L: cancelling only a free line runs no Order subscriber and leaves updatedAt alone', async () => {
+    const sale = await sell(2, [FREE, MUG]);
+    const updatedAt = () => connection.rawConnection.query('SELECT "updatedAt"::text FROM "order" WHERE id = $1', [decode(sale.id)]);
+    const before = await updatedAt();
+    const updates: string[] = [];
+    const subscribers = connection.rawConnection.subscribers;
+    const subscriber: typeof subscribers[number] = {
+      listenTo: () => Order, beforeUpdate: () => { updates.push('before'); }, afterUpdate: () => { updates.push('after'); },
+    };
+    subscribers.push(subscriber);
+    try {
+      expect(await cancel(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 2 }])).toEqual({ state: 'Delivered' });
+    } finally {
+      subscribers.splice(subscribers.indexOf(subscriber), 1);
+    }
+    expect((await stored(sale)).lines).toEqual([{ stock: 0, cancelled: 2 }, { stock: -2, cancelled: 0 }]);
+    expect(updates).toEqual([]);
+    expect(await updatedAt()).toEqual(before);
+  });
+
+  // Vendure writes one Cancellation per location, each with the full quantity. Last in the file: it adds a stock location.
+  describe('a line whose stock came from two locations', () => {
+    let locations: Array<{ id: string }>;
+    beforeAll(async () => {
+      const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+      await server.app.get(StockLocationService).create(ctx, { name: 'Back room' });
+      locations = await connection.rawConnection.query('SELECT id FROM stock_location ORDER BY id');
+      expect(locations).toHaveLength(2);
+    });
+    const movements = (sale: Sale, type: string) => connection.rawConnection.query(
+      'SELECT quantity, "createdAt"::text FROM stock_movement WHERE type = $1 AND "orderLineId" = $2 ORDER BY id', [type, decode(sale.lines[0].id)]);
+    const stock = async (sale: Sale) => (await stored(sale)).lines[0].stock;
+    async function sellSplit() {
+      const levels = connection.rawConnection.getRepository(StockLevel);
+      for (const [index, stockOnHand] of [3, 50].entries()) {
+        const key = { productVariantId: MUG.stored(), stockLocationId: locations[index].id };
+        await levels.save(new StockLevel({ ...await levels.findOneBy(key), ...key, stockOnHand, stockAllocated: 0 }));
+      }
+      const sale = await sell(5);
+      expect(await movements(sale, 'ALLOCATION')).toHaveLength(2);
+      return sale;
+    }
+
+    it('I: its fulfilment is cancelled, it is fulfilled again, and that one is cancelled too', async () => {
+      const sale = await sellSplit();
+      expect(await cancelFulfilment(sale.fulfillments[0].id)).toEqual({ state: 'Cancelled' });
+      expect(await stock(sale)).toBe(0);
+      const rows = await movements(sale, 'CANCELLATION');
+      expect(rows).toEqual([{ quantity: 5, createdAt: rows[0].createdAt }, { quantity: 5, createdAt: rows[0].createdAt }]);
+      const again = await admin(`mutation($input: FulfillOrderInput!) { addFulfillmentToOrder(input: $input) {
+        ... on Fulfillment { id } ... on ErrorResult { errorCode } } }`, { input: { lines: [{ orderLineId: sale.lines[0].id, quantity: 5 }],
+        handler: { code: 'manual-fulfillment', arguments: [{ name: 'method', value: 'x' }, { name: 'trackingCode', value: '' }] } } }) as { id: string };
+      expect(await stock(sale)).toBe(-5);
+      expect(await cancelFulfilment(again.id)).toEqual({ state: 'Cancelled' });
+      expect(await stock(sale)).toBe(0);
+    });
+
+    it('J: the till put back 4 of 5 while a cancel of the last one waited: both succeed', async () => {
+      const sale = await sellSplit();
+      const [till, answer] = await race(() => post(refund(sale, 4)),
+        () => cancel(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 1 }]));
+      expect(till).toMatchObject({ status: 'applied' });
+      expect(answer).toEqual({ state: 'Delivered' });
+      expect(await stock(sale)).toBe(0);
+    });
+
+    it('K: the till put back all 5 while a cancel of the order waited: refused', async () => {
+      const sale = await sellSplit();
+      const [till, answer] = await race(() => post(refund(sale, 5)), () => cancel(sale));
+      expect(till).toMatchObject({ status: 'applied' });
+      expect(answer).toEqual(refusal(sale, 5, 0));
+      expect(await stock(sale)).toBe(0);
+    });
   });
 });
