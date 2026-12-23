@@ -325,9 +325,14 @@ export class RefundService {
             lines: refunds.length ? [] : lines.map(({ input, line }) => ({ orderLineId: line.id, quantity: input.quantity })),
             shipping: refunds.length ? 0 : shippingMinor, adjustment: 0,
           });
-          // #1309: with an earlier leg paid out, name it and store nothing, so that the same command can be sent again.
-          if (isGraphQlErrorResult(answer) && paidOut.length) throw refusal(payment, 'payment_method_unavailable',
-            `Vendure refused the refund under payment method ${payment.method} (${answer.errorCode}: ${answer.message}); ${tail()}`);
+          // #1309: an earlier card was paid, or this one was: Vendure moves the refund's state after the handler has paid, and a store's rule can refuse that.
+          // A refusal would make the till drop this refund, with that money unrecorded, so the till sends the same one again until Vendure accepts it.
+          if (isGraphQlErrorResult(answer)) {
+            const mayBePaid = isTallyStripePayment(payment) && answer.errorCode === 'REFUND_STATE_TRANSITION_ERROR';
+            const reason = ('transitionError' in answer && answer.transitionError) || answer.message;
+            if (paidOut.length || mayBePaid) throw new Error(`refund_uncertain: Vendure refused the refund under payment method ${payment.method} (${answer.errorCode}: ${reason})`
+              + `${mayBePaid ? '; this card may already have been refunded at the card processor' : ''}${paidOut.length ? `; ${already()}` : ''}`);
+          }
           const refund = unwrap(answer);
           // #601: an unsettled tender paid nothing out. Refusal rolls back earlier Vendure refunds,
           // so name any earlier legs the processor already paid out.

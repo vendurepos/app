@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Logger, OrderService, Payment, TransactionalConnection } from '@vendure/core';
+import { Logger, OrderService, Payment, TransactionalConnection, defaultRefundProcess } from '@vendure/core';
+import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
 import { RefundAmountError } from '@vendure/core/dist/common/error/generated-graphql-admin-errors';
 import { parse } from 'graphql';
 import { In } from 'typeorm';
@@ -20,6 +21,10 @@ type ReadOrder = {
   payments: Array<{ id: string; refunds: Array<{ total: number; state: string; method: string; transactionId: string; metadata: Record<string, unknown> }> }>;
 };
 
+// A store's own refund rule (#1309): Vendure asks it after the payment handler has paid. It refuses these amounts; empty unless a test fills it.
+const vetoed = new Set<number>();
+const veto: RefundProcess<never> = { onTransitionStart: (_from, _to, { refund }) => (vetoed.has(refund.total) ? 'The store refuses this refund' : true) };
+
 describe('order.refund on Stripe Terminal tenders', () => {
   const stripe: StripeRefund[] = [];
   let status = 'succeeded';
@@ -33,7 +38,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
     }),
   };
   const clientFor = vi.fn((_secretKey: string) => fake as unknown as StripeTerminalClient);
-  const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [createStripeTerminalHandler({ clientFor })] } });
+  const environment = createPluginTestEnvironment({ paymentOptions: { refundProcess: [defaultRefundProcess, veto], paymentMethodHandlers: [createStripeTerminalHandler({ clientFor })] } });
   const { server, adminClient, variantIds, encode, decode } = environment;
   let connection: TransactionalConnection;
   let base: string;
@@ -835,18 +840,22 @@ describe('order.refund on Stripe Terminal tenders', () => {
     await booked(order, b, [[50, 'Settled']]);
   });
 
-  it("(u7) when Vendure refuses card B's leg after card A was paid, the refusal names card A's refund, and the resend pays only card B (#1309)", async () => {
+  it("(u7) when Vendure refuses card B's leg after card A was paid, the till is asked to try again, and the resend pays only card B (#1309)", async () => {
     const { order, a, b } = await twoCardSale();
     const command = await moneyRefund(order, 700);
     const orderService = server.app.get(OrderService);
     const original = orderService.refundOrder.bind(orderService);
     const spy = vi.spyOn(orderService, 'refundOrder').mockImplementationOnce(original).mockResolvedValueOnce(new RefundAmountError({ maximumRefundable: 0 }));
+    const warn = vi.spyOn(Logger, 'warn');
     try {
-      const result = await post(command);
-      expect(result).toEqual({ id: command.id, status: 'rejected', error: { code: 'payment_method_unavailable', data: { paymentId: b.encoded, method: 'stripe-terminal' },
-        message: `Vendure refused the refund under payment method stripe-terminal (REFUND_AMOUNT_ERROR: REFUND_AMOUNT_ERROR); already refunded at the card processor and not recorded in Vendure: ${stripe[0].id} for 500; nothing else was refunded` } });
+      await transient(command);
       expect(spy).toHaveBeenCalledTimes(2);
-    } finally { spy.mockRestore(); }
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).toContain(`refund_uncertain: Vendure refused the refund under payment method stripe-terminal (REFUND_AMOUNT_ERROR: REFUND_AMOUNT_ERROR); already refunded at the card processor and not recorded in Vendure: ${stripe[0].id} for 500`);
+      expect(logged).not.toContain('nothing else was refunded');
+      expect(logged).not.toContain('may already have been refunded');
+    } finally { warn.mockRestore(); spy.mockRestore(); }
+    expect(paidBy(command.payload.clientRefundId)).toEqual([[a.pi, 500]]);
     expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
     expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
     expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: 700,
@@ -871,4 +880,36 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(fake.createRefund).not.toHaveBeenCalled();
     expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
   });
+
+  [
+    { name: "(u9) a store rule that refuses card B's refund after both cards were paid", split: true, total: 713, refuses: 213, paid: [500, 213] },
+    { name: '(u10) a store rule that refuses the refund of an order with one card after it was paid', split: false, total: 217, refuses: 217, paid: [217] },
+    { name: "(u11) a store rule that refuses the first card's refund after it was paid", split: true, total: 217, refuses: 217, paid: [217] },
+  ].forEach(({ name, split, total, refuses, paid }) => it(`${name}: the till is asked to try again until the store allows it (#1309)`, async () => {
+    const sale = split ? await twoCardSale() : undefined;
+    const single = sale ? undefined : await stripeSale();
+    const order = (sale ?? single!).order;
+    const cards: Card[] = sale ? [sale.a, sale.b] : [{ id: String(single!.paymentId), pi: single!.pi, encoded: single!.encoded }];
+    const command = await moneyRefund(order, total);
+    const atStripe = paid.map((amount, index) => [cards[index].pi, amount]);
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      vetoed.add(refuses);
+      for (let send = 0; send < 2; send++) {
+        warn.mockClear();
+        await transient(command);
+        expect(paidBy(command.payload.clientRefundId)).toEqual(atStripe);
+        expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+        expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
+        const logged = JSON.stringify(warn.mock.calls);
+        expect(logged).toContain('refund_uncertain: Vendure refused the refund under payment method stripe-terminal (REFUND_STATE_TRANSITION_ERROR: The store refuses this refund); this card may already have been refunded at the card processor');
+        if (paid.length > 1) expect(logged).toContain(`; already refunded at the card processor and not recorded in Vendure: ${stripe[0].id} for 500`);
+        expect(logged).not.toContain('nothing else was refunded');
+      }
+    } finally { vetoed.clear(); warn.mockRestore(); }
+    expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: total,
+      refunds: paid.map((amount, index) => ({ paymentId: cards[index].encoded, totalMinor: amount, state: 'Settled' })) } });
+    expect(stripe.map(entry => [entry.payment_intent, entry.amount])).toEqual(atStripe);
+    for (const [index, card] of cards.entries()) await booked(order, card, index < paid.length ? [[paid[index], 'Settled']] : []);
+  }));
 });
