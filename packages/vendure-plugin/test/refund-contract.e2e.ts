@@ -1,4 +1,4 @@
-import { Channel, Order, Payment, PaymentMethod, RequestContext } from '@vendure/core';
+import { Channel, Injector, Order, Payment, PaymentMethod, RequestContext } from '@vendure/core';
 import { assert, beforeEach, expect, it } from 'vitest';
 import {
   markTallyRoute, tallyPaymentHandler, tallyRefundMethod, TALLY_PAYMENT_METHOD_CODE, withTallyRefund,
@@ -59,8 +59,12 @@ it('a refund returning cash rounding records it after tallyLines, and none when 
 it('outside a till refund, createRefund settles without metadata', async () => {
   const refundOnly = withTallyRefund(ctx.copy(), { ...refund, lines: [] });
   const routeOnly = markTallyRoute(ctx.copy());
+  // No active transaction and no stored refunds.
+  const connection = { getRepository: () => ({ manager: {}, find: async () => [] }) };
+  await tallyPaymentHandler.init(new Injector({ get: () => connection } as unknown as ConstructorParameters<typeof Injector>[0]));
+  const paid = Object.assign(new Payment({ id: 'p-1', amount: 500 }), { metadata: payment.metadata });
   for (const context of [refundOnly, routeOnly, ctx]) {
-    expect(await tallyPaymentHandler.createRefund(context, input, 500, order, payment, [], method))
+    expect(await tallyPaymentHandler.createRefund(context, input, 500, order, paid, [], method))
       .toEqual({ state: 'Settled' });
   }
 });
