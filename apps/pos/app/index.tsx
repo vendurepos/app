@@ -1086,11 +1086,11 @@ function Sale({
     highlightTimer.current = setTimeout(() => setHighlight(null), CART_HIGHLIGHT_MS);
   }
   const highlightSku = typeof highlight === 'object' ? highlight?.sku : undefined;
-  // v2's Split (CHECKLIST 3.1) is TenderPane's own chip: its even ways in the pane, its pay-by-item steppers in the locked cart.
+  // v2's Split (CHECKLIST 3.1) offers even splits or a percent of the rest in TenderPane and pay-by-item steppers in the locked cart.
   const tenderPane = (
     <ScrollView>
       <ReaderUnknownNotice order={sale.order} drivers={drivers} t={t} />
-      <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} completeOnPaid={completeWhenPaid} onOpenReaderSettings={onCardReaderSettings} />
+      <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} percentSplit completeOnPaid={completeWhenPaid} onOpenReaderSettings={onCardReaderSettings} />
     </ScrollView>
   );
   const lockedCart = (
