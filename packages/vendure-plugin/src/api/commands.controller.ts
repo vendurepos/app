@@ -2,6 +2,7 @@ import { Body, Controller, Headers, HttpCode, Post, Res } from '@nestjs/common';
 import { Allow, Ctx, Logger, Permission, RequestContext } from '@vendure/core';
 import { tallyPosSell } from '../config/permissions';
 import { markTallyRoute } from '../config/strategies';
+import { CUSTOMER_LOCK_ROW_PREFIX } from '../service/constants';
 import { TransientCommandError, loggerCtx } from '../service/errors';
 import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
@@ -30,7 +31,9 @@ export function validateBatch(body: unknown): { commands: Envelope[] } | { messa
   if (commands.length < 1) return { message: `Expected 1 to ${MAX_COMMANDS} commands` };
   for (const [index, command] of commands.entries()) {
     if (!object(command)) return { message: `Invalid commands[${index}]: expected an object` };
-    const field = typeof command.id !== 'string' || !command.id.length || command.id.length > 64 ? 'id'
+    // app#1285: the plugin writes its customer lock rows under this prefix, so no command may claim such an id.
+    const field = typeof command.id !== 'string' || !command.id.length || command.id.length > 64
+      || command.id.startsWith(CUSTOMER_LOCK_ROW_PREFIX) ? 'id'
       : typeof command.type !== 'string' ? 'type'
       : !Number.isSafeInteger(command.version) || (command.version as number) < 1 ? 'version'
       : !object(command.payload) ? 'payload'
