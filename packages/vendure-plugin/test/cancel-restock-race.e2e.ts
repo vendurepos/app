@@ -462,6 +462,17 @@ describe('#1261: an admin cancel and a till refund never put the same items back
         : { errors: [expect.stringContaining('could not serialize access')] });
     });
 
+    it.each(['Shipped', 'Delivered'])('AG: with 2 of 3 items %s, the second of two fulfilments of the last one at once is refused', async state => {
+      const { sale, before } = await sellAllocated(3);
+      const { id } = await fulfilAgain(sale, 2) as { id: string };
+      expect(await admin('mutation($id: ID!, $state: String!) { transitionFulfillmentToState(id: $id, state: $state) { ... on Fulfillment { state } } }', { id, state }))
+        .toEqual({ state });
+      const [first, second] = await race(() => fulfilAgain(sale, 1), () => fulfilAgain(sale, 1), selling());
+      expect(first).toEqual(done);
+      expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()) }).toEqual({ lines: [{ stock: -3, fulfilled: 3 }], allocated: before });
+      expect(second).toEqual(saleRefusal(sale.lines[0], 1, 0));
+    });
+
     it('AC: two fulfilments of 1 of 3 items at once both succeed', async () => {
       const { sale, before } = await sellAllocated(3);
       expect(await race(() => fulfilAgain(sale, 1), () => fulfilAgain(sale, 1), selling())).toEqual([done, done]);
