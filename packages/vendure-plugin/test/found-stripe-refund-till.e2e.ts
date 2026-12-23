@@ -411,4 +411,13 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     }
     expect(posts()).toBe(0);
   });
+
+  it('a refund whose own money already left card B is paid on card A and recorded on card B, beside the one settled by hand', async () => {
+    const sale = await settledByHand();
+    const [a, b] = sale.cards;
+    const command = await refund(sale, 1500);
+    atStripe(b.pi, 500, { key: `tally-refund-${command.payload.clientRefundId}-${b.pi}-${b.id}` });
+    expect(await post(command)).toMatchObject({ status: 'applied', refund: { refunds: [{ paymentId: a.encoded, totalMinor: 1000 }, { paymentId: b.encoded, totalMinor: 500 }] } });
+    expect(posts()).toBe(1);
+  });
 });
