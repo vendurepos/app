@@ -155,12 +155,18 @@ describe('VP3-4b: concurrent customer lookups', () => {
   });
 
   it.each([
-    ['repeatable read', 'repeatable read'],
-    ['read committed', 'repeatable read'],
-    ['read committed', 'serializable'],
-    ['repeatable read', 'read committed'],
-  ])('#1262: two first sales with one new email, the first at %s and the second at %s, create one customer', async (firstLevel, secondLevel) => {
-    const email = `i1262-${firstLevel}-${secondLevel}-${Date.now()}@example.com`.replaceAll(' ', '-');
+    ['repeatable read', 'repeatable read', 'new'],
+    ['read committed', 'repeatable read', 'new'],
+    ['read committed', 'serializable', 'new'],
+    ['repeatable read', 'read committed', 'new'],
+    ['read committed', 'repeatable read', 'existing'],
+    ['repeatable read', 'repeatable read', 'existing'],
+  ])('#1262: two first sales with one new email, the first at %s and the second at %s, lock row %s, create one customer', async (firstLevel, secondLevel, lockRow) => {
+    const email = `i1262-${firstLevel}-${secondLevel}-${lockRow}-${Date.now()}@example.com`.replaceAll(' ', '-');
+    // Postgres refuses a second insert of a new row by itself; only for an existing one does the sale have to write it.
+    const lockId = `'customer-lock:' || (hashtext(lower($1)) & 255)`;
+    await connection.rawConnection.query(lockRow === 'new' ? `DELETE FROM tally_command WHERE "id" = ${lockId}`
+      : `INSERT INTO tally_command ("id", "channelId", "fingerprint", "status") VALUES (${lockId}, '', '', 'lock') ON CONFLICT DO NOTHING`, [email]);
     const a = mug(email);
     const b = print(email);
     const higher = secondLevel === 'read committed' ? firstLevel : secondLevel;
