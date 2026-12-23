@@ -36,7 +36,7 @@ export function retryDelayMs(attempt: number): number {
 }
 
 /** Runs `read` with a signal that aborts at unmount or after READ_TIMEOUT_MS, and rejects then even if `read` hangs. */
-function readWithTimeout<T>(read: (signal: AbortSignal) => Promise<T>, unmount: AbortSignal): Promise<T> {
+export function readWithTimeout<T>(read: (signal: AbortSignal) => Promise<T>, unmount: AbortSignal): Promise<T> {
   const controller = new AbortController();
   const abort = () => controller.abort(unmount.reason);
   unmount.addEventListener('abort', abort);

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { Button, HStack, Input, InputField, Label, parsePrice, Switch, Text, VStack } from '@tallyui/components';
-import { vendureRefundable } from '@tallyui/connector-vendure';
+import { getVendureOrder, vendureConnector, vendureRefundable, vendureRefundResultToIso } from '@tallyui/connector-vendure';
 import { formatMoney, useMoneyFormat, type MoneyFormat, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
 import { mintUuid, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
+import { refundFromOrder } from './refund-versions';
 import { sessionContext, type Session } from './session';
 import { SignInAgain } from './sign-in-again';
 import { sessionMoneyPrecision } from './store-money';
@@ -12,6 +13,7 @@ import {
   draftTotalMinor, refundDraftProblem, refundLimits, refundVersion, refundWire, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
 import { useAppT } from './use-app-t';
+import { readCapabilities, readWithTimeout } from './use-sale-settings';
 
 /** A whole number from 0 to max, empty meaning 0 (Number('') is 0); null when it is anything else. */
 function parseQuantity(text: string, max: number): number | null {
@@ -111,7 +113,15 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
     try {
       const envelope = build();
       const wire = fresh ? await refundWire(sessionContext(session), envelope, units) : undefined;
-      const attempt = await sendTillRefund(refunds!, storeRefundTransport(session, units), envelope, wire);
+      const attempt = await sendTillRefund(refunds!, storeRefundTransport(session, units), envelope, wire, {
+        readVersion: async () => (await readCapabilities(session, vendureConnector))?.orderRefund,
+        readRefund: async (payload) => {
+          const held = await readWithTimeout((signal) => getVendureOrder({ ...sessionContext(session), signal }, payload.orderId), new AbortController().signal);
+          if (!held) throw new Error(`Order ${payload.orderId} not found`);
+          const refund = refundFromOrder(held, payload);
+          return refund && vendureRefundResultToIso({ id: payload.clientRefundId, status: 'duplicate', refund }, units).refund!;
+        },
+      });
       const answer = refundAnswer(envelope, attempt, order.currencyCode, t);
       setCorrection(answer.correction);
       setMessage(answer.message);

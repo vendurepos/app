@@ -32,7 +32,7 @@ it("returns the check's id, and accepts the cashier without one when the id is u
     return checkCashier(context, 'ann', 'pw');
   };
   for (const id of [checkId, 'a'.repeat(255)]) expect(await answer(id)).toStrictEqual({ ok: true, cashier: { ...cashier, checkId: id } });
-  for (const id of ['', 'a'.repeat(256), 'a\u0000b', '\ud800', 7, null]) expect(await answer(id)).toStrictEqual({ ok: true, cashier });
+  for (const id of ['', 'a'.repeat(256), 'a\u0000b', '\ud800', 'abc def', 7, null]) expect(await answer(id)).toStrictEqual({ ok: true, cashier });
 });
 
 it.each([{ id: undefined }, { identifier: '' }, { name: null }, { permissions: 'Sell' }, { permissions: [1] },
