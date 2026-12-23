@@ -161,7 +161,10 @@ medusapos, and calls the two parts at this server's own stages.
       database access: `invalid_payload` or `unsupported_version`, not
       stored. The deliberate exceptions are the envelope `id` bound (≤ 64), because the id is
       the replay key itself, so no stored row can have a longer id and a replay can
-      never be refused by this bound; the duplicate-`clientLineId` refusal, because
+      never be refused by this bound; the refusal of an `id` that starts with
+      `customer-lock:` (#1290), because the plugin keeps its own rows under those ids and a
+      till never sends one (a command that another client recorded under such an id
+      before this rule is refused instead of replayed); the duplicate-`clientLineId` refusal, because
       the till mints a UUIDv7 per line, so no applied command carries a duplicate;
       and the vendored discount value checks (each `discountMinor`, when present, is a positive
       safe integer, and the order's `discountMinor` equals the sum of the lines'),

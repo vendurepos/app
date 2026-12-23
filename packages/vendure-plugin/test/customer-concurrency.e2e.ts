@@ -344,4 +344,25 @@ describe('VP3-4b: concurrent customer lookups', () => {
       { id: String(newer.id), emailAddress: 'case.twin@example.com', firstName: 'Newer', lastName: 'Twin' },
     ]);
   });
+
+  it('app#1285: a command id that starts with customer-lock: is refused with the whole batch; one that only contains it is not', async () => {
+    const post = async (commands: unknown[]) => {
+      const response = await fetch(`${await server.app.getUrl()}/tally/v1/commands`, {
+        method: 'POST', body: JSON.stringify({ commands }),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminClient.getAuthToken()}`, 'X-Tally-Protocol': '1' },
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const [a, b] = [mug(), { ...print(), id: 'customer-lock:7' }];
+    // An earlier new email in this file may have written lock row 7, so its row is compared, not expected to be absent.
+    const rows = () => connection.rawConnection.query('SELECT * FROM tally_command WHERE "id" IN ($1, $2)', [a.id, b.id]);
+    const before = await rows();
+    expect(await post([a, b])).toEqual({ status: 400, body: { code: 'invalid_payload', message: 'Invalid commands[1].id' } });
+    expect(await rows()).toEqual(before);
+    expect(before.filter((row: { id: string }) => row.id === a.id)).toEqual([]);
+    const allowed = { ...b, id: 'xcustomer-lock:7' };
+    expect(await post([a, allowed])).toMatchObject({
+      status: 200, body: { results: [{ id: a.id, status: 'applied' }, { id: allowed.id, status: 'applied' }] },
+    });
+  });
 });
