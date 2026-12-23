@@ -7,7 +7,7 @@ import { OrderCreateService, TallyCommand } from '../src';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { STRIPE_INTENT_LOCK_NAMESPACE, STRIPE_TERMINAL_SETUP_REFUSAL } from '../src/service/constants';
 import { PluginBugError } from '../src/service/errors';
-import { TEST_HOOKS_ENV, type OrderCreateResult } from '../src/service/order-create.service';
+import { STOCK_LOCK_TIMEOUT, TEST_HOOKS_ENV, type OrderCreateResult } from '../src/service/order-create.service';
 import type { TenderPayment } from '../src/service/payment-methods.service';
 import { isTallyStripePayment } from '../src/service/stripe-marker';
 import { STRIPE_RECORDING_LOOKUP_DEADLINE_MS, stripeRecordingNote } from '../src/service/stripe-recording-note';
@@ -2076,6 +2076,8 @@ describe('order.create on Stripe Terminal tenders', () => {
         pi => `${shows(pi, 'refund re_1 of 3.00 EUR (succeeded)')} Its disputes could not be read (no disputes).`],
       ['I: both unreadable', { refunds: new Error('no refunds'), disputes: new Error('no disputes') },
         pi => unread(pi, 'refunds and disputes could not be read (no refunds)')],
+      ['M: a refund, and a dispute in a currency without two decimals', { refunds: [['re_1', 300]], disputes: [['du_1', 1650, 'jpy']] },
+        pi => shows(pi, "refund re_1 of 3.00 EUR (succeeded); dispute du_1 of 1650 JPY in Stripe's minor units (needs_response)")],
     ])('(n-%s)', async (_row, given, note) => {
       const leg = capturedCard();
       stripeShows({ [leg.reference]: given });
@@ -2148,6 +2150,22 @@ describe('order.create on Stripe Terminal tenders', () => {
         .toBe(shows('pi_1', 'refund re_1 of 0.01 EUR (succeeded); refund re_2 of 0.02 EUR (succeeded) and more'));
       expect(await note([refundOf('pi_1', 're_1', 1, 'failed')], true)).toBe(unread('pi_1', 'refunds could not be read (Stripe lists more than 1 refunds)'));
       expect(await note([refundOf('pi_1', 're_1', 1e300)], false)).toBe(unread('pi_1', 'refunds could not be read (minor must be a safe integer)'));
+    });
+
+    it.each<[row: string, amount: number, currency: string, note: string]>([
+      ['1', 1650, 'jpy', shows('pi_1', "dispute du_1 of 1650 JPY in Stripe's minor units (needs_response)")],
+      ['2', 3400, 'kwd', shows('pi_1', "dispute du_1 of 3400 KWD in Stripe's minor units (needs_response)")],
+      ['5', 1e300, 'jpy', unread('pi_1', 'disputes could not be read (minor must be a safe integer)')],
+    ])('(n-N%s) a dispute of %d %s is not divided by 100', async (_row, amount, currency, note) => {
+      expect(await stripeRecordingNote([{ paymentIntentId: 'pi_1', clientFor: () => ({
+        listRefunds: async () => ({ object: 'list', data: [], has_more: false }),
+        listDisputes: async () => ({ object: 'list', data: [disputeOf('pi_1', 'du_1', amount, currency)], has_more: false }),
+      }) as unknown as StripeTerminalClient }], 'EUR')).toBe(note);
+    });
+
+    it('gives up before another sale of the same variant stops waiting for its stock rows', () => {
+      const [, seconds] = /^(\d+)s$/.exec(STOCK_LOCK_TIMEOUT)!;
+      expect(STRIPE_RECORDING_LOOKUP_DEADLINE_MS).toBeLessThan(Number(seconds) * 1000);
     });
   });
 });
