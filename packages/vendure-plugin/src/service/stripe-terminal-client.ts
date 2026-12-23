@@ -21,7 +21,8 @@ export type StripeReader = {
   object: 'terminal.reader'; id: string; label?: string | null; status?: string | null; device_type?: string | null;
   location?: string | null; action?: StripeReaderAction | null;
 };
-export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; failure_reason?: string | null; amount: number; metadata?: Record<string, string> };
+export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; failure_reason?: string | null; amount: number;
+  currency?: string; /** Unix seconds. */ created?: number; metadata?: Record<string, string> };
 export type StripeDispute = { object: 'dispute'; id: string; status: string; amount: number; currency: string; payment_intent?: string | null };
 export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string; signal?: AbortSignal }) =>
   Promise<{ status: number; headers?: { get(name: string): string | null }; json(): Promise<unknown> }>;

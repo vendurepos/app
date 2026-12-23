@@ -216,7 +216,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor, byMethod: { external: totalMinor },
       refunds: [{ paymentId: encoded, totalMinor, state }] } });
     expect(fake.createRefund.mock.calls).toEqual([[pi, totalMinor, `tally-refund-${clientRefundId}-${pi}-${paymentId}`]]);
-    expect(fake.listRefunds).toHaveBeenCalledTimes(1);
+    expect(fake.listRefunds).toHaveBeenCalledTimes(2);
     expect((await readOrder(order.id)).payments[0].refunds).toMatchObject([{ state, method: 'stripe-terminal',
       transactionId: stripe[0].id, metadata: { stripeRefundId: stripe[0].id } }]);
   }));
@@ -297,7 +297,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(result.refund!.byMethod).toEqual({ cash: 500, external });
     expect(result.refund!.refunds.map(leg => leg.state)).toEqual(['Settled', 'Settled']);
     expect(fake.createRefund.mock.calls).toEqual([[pi, external, expect.stringMatching(/^tally-refund-/)]]);
-    expect(fake.listRefunds).toHaveBeenCalledTimes(1);
+    expect(fake.listRefunds).toHaveBeenCalledTimes(2);
   });
 
   it('(s9) unmarked card tenders still refund through the Tally POS handler.', async () => {

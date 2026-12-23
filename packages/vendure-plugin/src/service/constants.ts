@@ -76,7 +76,8 @@ export const MAX_CASHIER_CHECK_FAILURES_PER_IDENTIFIER = MAX_APPROVAL_FAILURES_P
 
 // ADR 0007: the order.refund versions this plugin implements; /info advertises them and RefundService gates on them; 2 is 1 plus cashRoundingMinor (TallyUI ADR-080 amendment 4, ADR 0009 item 6).
 // 3 adds the optional cashierCheckId (ADR 0014 Amendment 1); a refused id is a warning, never a refusal.
-export const ORDER_REFUND_VERSIONS: readonly number[] = [1, 2, 3];
+// 4 adds the optional foundRefundsMinor (ADR 0015): the total of the order's refunds found at Stripe, which the cashier has seen.
+export const ORDER_REFUND_VERSIONS: readonly number[] = [1, 2, 3, 4];
 
 // ADR 0005 ruling (b): one shipping charge per order. /tally/v1/info advertises it and the strict shape check enforces it.
 export const MAX_SHIPPING_LINES = 1;
