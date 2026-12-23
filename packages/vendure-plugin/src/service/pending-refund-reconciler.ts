@@ -78,14 +78,16 @@ export class PendingRefundReconciler {
     return isUnreachedFailed(refund) && this.now().getTime() - uncertainSince(refund) <= LATE_ADOPTION_WINDOW_MS;
   }
 
-  /** The payment's one Stripe Terminal method in ctx's channel, or undefined when none or several match. */
-  private async stripeMethodOf(ctx: RequestContext, payment: Payment): Promise<PaymentMethod | undefined> {
+  /** The payment's one Stripe Terminal method in ctx's channel, or undefined when none or several match. With `preferEnabled`, the only enabled one of several with the payment's code is taken: Vendure refunds through that one. */
+  private async stripeMethodOf(ctx: RequestContext, payment: Payment, preferEnabled = false): Promise<PaymentMethod | undefined> {
     const repository = this.connection.getRepository(ctx, PaymentMethod);
     const channels = { id: ctx.channelId };
     const byCode = await repository.findBy({ code: payment.method, channels });
     const candidates = !byCode.length && isTallyStripePayment(payment) ? await repository.findBy({ channels }) : byCode;
     const methods = candidates.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
     if (methods.length === 1) return methods[0];
+    const enabled = preferEnabled && byCode.length ? methods.filter(method => method.enabled) : [];
+    if (enabled.length === 1) return enabled[0];
     if (methods.length > 1) this.warn(byCode.length ? `Multiple Stripe Terminal methods match payment ${payment.id}; not reconciling its refunds` :
       `Several Stripe Terminal methods could take payment ${payment.id}, whose method ${payment.method} no longer exists; not reconciling its refunds`, '');
     else if (byCode.length && isTallyStripePayment(payment)) this.warn(
@@ -95,7 +97,7 @@ export class PendingRefundReconciler {
 
   /** #1306: the live Stripe refund an earlier attempt of this till refund made on this payment, if any. Writes nothing and takes no lock; a failed lookup throws, so it is never read as "no refund". */
   async findTillRefund(ctx: RequestContext, payment: Payment, clientRefundId: string): Promise<StripeRefund | 'no_method' | undefined> {
-    const method = await this.stripeMethodOf(ctx, payment);
+    const method = await this.stripeMethodOf(ctx, payment, true);
     if (!method) return 'no_method';
     const secretKey = secretKeyOf(method);
     try {

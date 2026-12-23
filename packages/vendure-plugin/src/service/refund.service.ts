@@ -233,6 +233,9 @@ export class RefundService {
             `destination: cash cannot refund Stripe Terminal payment ${this.orders.encodeId(payment.id)}; refund it to original_method`));
         }
         const stripe = plan.some(({ payment }) => isTallyStripePayment(payment)) ? await this.tenderMethods.stripeTerminalMethods(tx) : undefined;
+        // #1306: once money was found at Stripe a refusal would make the till start a new refund and pay again, so the store repairs the method and the till sends this one again.
+        const blocked = (...[payment, code, message]: Parameters<typeof refusal>) => found.size
+          ? new Error(`refund_uncertain: ${message}; ${already()}`) : refusal(payment, code, message);
         // app#623: only a Stripe Terminal method may refund a Stripe Terminal tender; once unusable passes, Vendure's enabled-only lookup can resolve nothing else.
         for (const { payment } of plan) {
           // 3.2a-2 review: Vendure picks either of two enabled methods with the same code, and without one saves a Pending refund.
@@ -241,14 +244,14 @@ export class RefundService {
           if (held) {
             const own = marked ? 'Stripe Terminal' : 'Tally POS';
             const other = handlerLabel(held);
-            throw refusal(payment, 'payment_method_unavailable', `Payment method ${payment.method} is the code of an enabled ${other} payment method in this channel, but this payment needs a ${own} one; give that ${other} method another code, make sure an enabled ${own} payment method has the code ${payment.method}, then refund again${paidOut.length ? `; ${already()}` : ''}`);
+            throw blocked(payment, 'payment_method_unavailable', `Payment method ${payment.method} is the code of an enabled ${other} payment method in this channel, but this payment needs a ${own} one; give that ${other} method another code, make sure an enabled ${own} payment method has the code ${payment.method}, then refund again`);
           }
           const unusable = this.tenderMethods.unusable(marked ? stripe : methods, payment.method);
-          if (unusable) throw refusal(payment, unusable === 'disabled' ? 'payment_method_disabled' : 'payment_method_unavailable', `Payment method ${payment.method} ${{
+          if (unusable) throw blocked(payment, unusable === 'disabled' ? 'payment_method_disabled' : 'payment_method_unavailable', `Payment method ${payment.method} ${{
             disabled: 'is disabled; enable it in the store, then refund again',
             duplicate_code: 'shares its code with another payment method in this channel; give one a unique code, then refund again',
             unknown: marked ? `is not a Stripe Terminal payment method in this channel; this payment was taken by Stripe Terminal, so give a Stripe Terminal payment method the code ${payment.method}, then refund again`
-              : `no longer exists in this channel; add a Tally POS payment method with code ${payment.method}, then refund again` }[unusable]}${paidOut.length ? `; ${already()}` : ''}`);
+              : `no longer exists in this channel; add a Tally POS payment method with code ${payment.method}, then refund again` }[unusable]}`);
         }
         // #1306: a card whose refunds could not be read may already have paid; the till keeps the refund and sends it again.
         if (unchecked) throw new Error(`refund_uncertain: payment ${this.orders.encodeId(unchecked.id)} has no single Stripe Terminal method in this channel with the code ${unchecked.method}, so its Stripe refunds cannot be read; give exactly one that code`);
