@@ -224,6 +224,8 @@ A **Stripe Terminal** payment method (handler `tally-stripe-terminal`) is listed
 
 `POST /tally/v1/terminal/find` takes `{ clientPaymentId }`. For a recorded PaymentIntent it returns the same live state and amount from Stripe as `terminal/status` (pending, authorized, cancelled or declined). `authorized` means Stripe holds the PaymentIntent in `requires_capture` at that moment, with `amountMinor` from its `amount_capturable`, or has already captured it (`succeeded`), with `amountMinor` from its `amount_received`, which Stripe does not lower for a refund or a dispute. `order.create` verifies the PaymentIntent again under its lock before it records the payment, and refuses one whose capturable or received amount is not the payment's. When two collects for one leg race, the one that cannot record its PaymentIntent cancels it if it created it, and answers as `find` does for the PaymentIntent the leg recorded. If Stripe cannot find the recorded PaymentIntent or its leg metadata does not match, the answer is `409 store_configuration`, not proof of absence. If no PaymentIntent was recorded, `find` closes the leg and returns `404 unknown_payment`; a later collect cannot send that leg to a reader. A till must not call `find` unless `/info` advertises `terminalFind: { v: 1 }`.
 
+When `order.create` records a sale whose card Stripe had already captured, and Stripe shows a refund or a dispute of that payment, the order gets one private note that names them. The payment itself stays `Settled` in full (#1294), so check it in Stripe before you give money back. A restricted Stripe key also needs read access to disputes, or the note says that they could not be read.
+
 ### Shipping methods
 
 `GET /tally/v1/info` lists the channel's shipping methods as `shippingMethods` with `id` (the method's code) and
@@ -528,8 +530,9 @@ Stripe Terminal refunds (handler `tally-stripe-terminal`, registered since 0.11.
 ### Refunds made in the Vendure dashboard
 
 A dashboard refund of a till payment is recorded as `Failed`, with the reason in its metadata, when it would pay out more than
-was paid or when something else is changing the order at that moment. Nothing is refunded on that payment, and the refund can be
-made again (#1263).
+was paid, when the payment was cancelled (#1278), or when something else is changing the order at that moment. Nothing is
+refunded on that payment. A refund that met another change of the order can be made again (#1263). A cancelled payment can no
+longer be refunded: to do both, refund first and cancel after.
 
 **Known limit: a coupon-only change of an order.** When an admin modifies an order by changing only its coupons, and something
 else is changing the order at that moment, Vendure saves the change and marks it settled although its refund is `Failed`. Make that

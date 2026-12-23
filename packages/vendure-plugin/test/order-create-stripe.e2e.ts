@@ -2,15 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Logger, Order, Payment, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { STRIPE_INTENT_LOCK_NAMESPACE, STRIPE_TERMINAL_SETUP_REFUSAL } from '../src/service/constants';
 import { PluginBugError } from '../src/service/errors';
-import { TEST_HOOKS_ENV, type OrderCreateResult } from '../src/service/order-create.service';
+import { STOCK_LOCK_TIMEOUT, TEST_HOOKS_ENV, type OrderCreateResult } from '../src/service/order-create.service';
 import type { TenderPayment } from '../src/service/payment-methods.service';
 import { isTallyStripePayment } from '../src/service/stripe-marker';
-import { StripeRequestError, type StripePaymentIntent, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
+import { STRIPE_RECORDING_LOOKUP_DEADLINE_MS, stripeRecordingNote } from '../src/service/stripe-recording-note';
+import { StripeRequestError, type StripeDispute, type StripePaymentIntent, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
 import { TallyTerminalService } from '../src/service/terminal.service';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -38,6 +39,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     capturePaymentIntent: vi.fn(async (id: string, amount: number, _key: string) =>
       Object.assign(intents.get(id)!, { status: 'succeeded', amount_received: amount, amount_capturable: 0 })),
     cancelPaymentIntent: vi.fn(async (id: string, _key: string) => Object.assign(intents.get(id)!, { status: 'canceled', amount_capturable: 0 })),
+    listDisputes: vi.fn<StripeTerminalClient['listDisputes']>(),
     listRefunds: vi.fn<StripeTerminalClient['listRefunds']>(), createRefund: vi.fn<StripeTerminalClient['createRefund']>(),
   };
   const clientFor = vi.fn(() => fake as unknown as StripeTerminalClient);
@@ -475,7 +477,7 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(fake.listRefunds).not.toHaveBeenCalled();
       const result = await post(sale(leg));
       expect(result.status).toBe('applied');
-      // order.create reads neither refunds nor disputes; unchanged by #1143.
+      // order.create records the payment in full whatever Stripe shows was given back; #1153 only adds a private note.
       expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Settled', amount: 1000 }] });
     } finally { fake.listRefunds.mockReset(); }
   });
@@ -491,7 +493,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect(fake.listRefunds).not.toHaveBeenCalled();
     const result = await post(sale(leg));
     expect(result.status).toBe('applied');
-    // order.create reads neither refunds nor disputes; unchanged by #1143.
+    // order.create records the payment in full whatever Stripe shows was given back; #1153 only adds a private note.
     expect(await orderOf(result)).toMatchObject({ payments: [{ state: 'Settled', amount: 1000 }] });
   });
 
@@ -2011,5 +2013,159 @@ describe('order.create on Stripe Terminal tenders', () => {
     intents.get(hi.reference)!.status = 'canceled';
     expect(await post(saleWithQuantity(2, hi, lo))).toMatchObject({ status: 'rejected',
       error: { code: 'payment_unverified', data: { path: 'payments[1]' } } });
+  });
+
+  describe('the private note when Stripe had already captured the card (#1153)', () => {
+    afterEach(() => { fake.listRefunds.mockReset(); fake.listDisputes.mockReset(); });
+
+    const capturedCard = (amountMinor = 1000) => {
+      const leg = card(amountMinor);
+      Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_received: amountMinor, amount_capturable: 0 });
+      return leg;
+    };
+    const refundOf = (pi: string, id: string, amount: number, status = 'succeeded') => ({ ...stripeRefund(pi, amount, status), id });
+    const disputeOf = (pi: string, id: string, amount: number, currency = 'eur'): StripeDispute =>
+      ({ object: 'dispute', id, payment_intent: pi, amount, currency, status: 'needs_response' });
+    type Given = { refunds?: Array<[id: string, amount: number, status?: string]> | Error; disputes?: Array<[id: string, amount: number, currency?: string]> | Error };
+    /** Answers both lookups per PaymentIntent. */
+    function stripeShows(given: Record<string, Given>) {
+      fake.listRefunds.mockImplementation(async pi => {
+        const refunds = given[pi].refunds ?? [];
+        if (refunds instanceof Error) throw refunds;
+        return { object: 'list', data: refunds.map(refund => refundOf(pi, ...refund)), has_more: false };
+      });
+      fake.listDisputes.mockImplementation(async pi => {
+        const disputes = given[pi].disputes ?? [];
+        if (disputes instanceof Error) throw disputes;
+        return { object: 'list', data: disputes.map(dispute => disputeOf(pi, ...dispute)), has_more: false };
+      });
+    }
+    const start = (pi: string) => `Stripe had already captured card payment ${pi} when the till recorded this sale,`;
+    const shows = (pi: string, entries: string) => `${start(pi)} and Stripe shows: ${entries}. Vendure shows the payment as paid in full. Check it in Stripe before you give money back.`;
+    const unread = (pi: string, what: string) => `${start(pi)} but its ${what}. Check in Stripe whether money was given back.`;
+    async function expectRecorded(result: OrderCreateResult, legs: Array<ReturnType<typeof card>>, notes: string[]) {
+      expect(result.status).toBe('applied');
+      expect(result).not.toHaveProperty('warnings');
+      const order = await orderOf(result);
+      expect(order.state).toBe('Delivered');
+      expect(order.payments).toHaveLength(legs.length);
+      expect(order.payments).toEqual(expect.arrayContaining(legs.map(leg =>
+        expect.objectContaining({ state: 'Settled', amount: leg.amountMinor, transactionId: leg.reference }))));
+      expect(await privateNotes(result)).toEqual(notes);
+    }
+    const lookups = () => [fake.listRefunds.mock.calls, fake.listDisputes.mock.calls];
+    const oneEach = (...legs: Array<ReturnType<typeof card>>) => Array(2).fill(legs.map(leg => [leg.reference, STRIPE_RECORDING_LOOKUP_DEADLINE_MS]));
+
+    it('(n-A) a held card, the normal sale: no lookup and no note', async () => {
+      const leg = card();
+      await expectRecorded(await post(sale(leg)), [leg], []);
+      expect(lookups()).toEqual([[], []]);
+      expect(fake.capturePaymentIntent).toHaveBeenCalledTimes(1);
+    });
+
+    const failedOnly: Given = { refunds: [['re_1', 1000, 'failed'], ['re_2', 1000, 'canceled']] };
+    it.each<[row: string, given: Given, note?: (pi: string) => string]>([
+      ['B: nothing given back', {}],
+      ['C: refunded in full', { refunds: [['re_1', 1000]] }, pi => shows(pi, 'refund re_1 of 10.00 EUR (succeeded)')],
+      ['D: refunded in part, twice', { refunds: [['re_1', 300], ['re_2', 205, 'pending']] },
+        pi => shows(pi, 'refund re_1 of 3.00 EUR (succeeded); refund re_2 of 2.05 EUR (pending)')],
+      ['E: disputed', { disputes: [['du_1', 1000]] }, pi => shows(pi, 'dispute du_1 of 10.00 EUR (needs_response)')],
+      ['F: only failed and canceled refunds', failedOnly],
+      ['G: refunds unreadable', { refunds: new Error('no refunds') }, pi => unread(pi, 'refunds could not be read (no refunds)')],
+      ['H: disputes unreadable, one refund', { refunds: [['re_1', 300]], disputes: new Error('no disputes') },
+        pi => `${shows(pi, 'refund re_1 of 3.00 EUR (succeeded)')} Its disputes could not be read (no disputes).`],
+      ['I: both unreadable', { refunds: new Error('no refunds'), disputes: new Error('no disputes') },
+        pi => unread(pi, 'refunds and disputes could not be read (no refunds)')],
+      ['M: a refund, and a dispute in a currency without two decimals', { refunds: [['re_1', 300]], disputes: [['du_1', 1650, 'jpy']] },
+        pi => shows(pi, "refund re_1 of 3.00 EUR (succeeded); dispute du_1 of 1650 JPY in Stripe's minor units (needs_response)")],
+    ])('(n-%s)', async (_row, given, note) => {
+      const leg = capturedCard();
+      stripeShows({ [leg.reference]: given });
+      await expectRecorded(await post(sale(leg)), [leg], note ? [note(leg.reference)] : []);
+      expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+      // Rows B and F have no note, so the next test pins their lookups.
+      if (note) expect(lookups()).toEqual(oneEach(leg));
+    });
+
+    it.each([['B', {}], ['F', failedOnly]])('(n-%s) reads both lists once, with the short deadline', async (_row, given) => {
+      const leg = capturedCard();
+      stripeShows({ [leg.reference]: given });
+      expect((await post(sale(leg))).status).toBe('applied');
+      expect(lookups()).toEqual(oneEach(leg));
+    });
+
+    it('(n-J) one note with a sentence for each of two captured cards', async () => {
+      const first = capturedCard(400), second = capturedCard(600);
+      stripeShows({ [first.reference]: { refunds: [['re_1', 400]] }, [second.reference]: { disputes: [['du_1', 655, 'usd']] } });
+      await expectRecorded(await post(sale(first, second)), [first, second],
+        [`${shows(first.reference, 'refund re_1 of 4.00 EUR (succeeded)')} ${shows(second.reference, 'dispute du_1 of 6.55 USD (needs_response)')}`]);
+      expect(lookups()).toEqual(oneEach(first, second));
+      expect(fake.capturePaymentIntent).not.toHaveBeenCalled();
+    });
+
+    it('(n-K) a replay of the applied sale reads nothing and adds no second note', async () => {
+      const leg = capturedCard(), command = sale(leg);
+      stripeShows({ [leg.reference]: { refunds: [['re_1', 1000]] } });
+      const first = await post(command);
+      fake.listRefunds.mockClear(); fake.listDisputes.mockClear();
+      expect(await post(command)).toEqual({ ...first, status: 'duplicate' });
+      expect(lookups()).toEqual([[], []]);
+      await expectRecorded(first, [leg], [shows(leg.reference, 'refund re_1 of 10.00 EUR (succeeded)')]);
+    });
+
+    it('(n-L) a sale that rolled back after its capture and was refunded in Stripe', async () => {
+      const leg = card(), command = sale(leg), recipe = server.app.get(OrderCreateService);
+      stripeShows({ [leg.reference]: { refunds: [['re_1', 1000]] } });
+      recipe.testHooks.afterCaptures = async id => {
+        if (id !== command.id) return;
+        delete recipe.testHooks.afterCaptures;
+        throw new Error('late failure');
+      };
+      vi.stubEnv(TEST_HOOKS_ENV, '1');
+      try { await transient(command); } finally { delete recipe.testHooks.afterCaptures; vi.unstubAllEnvs(); }
+      expect(lookups()).toEqual([[], []]);
+      await expectRecorded(await post(command), [leg], [shows(leg.reference, 'refund re_1 of 10.00 EUR (succeeded)')]);
+      expect(lookups()).toEqual(oneEach(leg));
+      expect(fake.capturePaymentIntent).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the secret key out of the note and the one warning, also where the message is cut', async () => {
+      const leg = capturedCard(), command = sale(leg), filler = 'x'.repeat(190);
+      stripeShows({ [leg.reference]: { refunds: new Error(`${filler}sk_test_order was refused`) } });
+      const warn = vi.spyOn(Logger, 'warn');
+      const note = unread(leg.reference, `refunds could not be read (${filler}[redacted])`);
+      try {
+        await expectRecorded(await post(command), [leg], [note]);
+        expect(warn.mock.calls.map(([message]) => message).filter(message => message.includes(command.id))).toEqual([`order.create ${command.id}: ${note}`]);
+      } finally { warn.mockRestore(); }
+    });
+
+    it('turns every failure into text, and says when Stripe lists more', async () => {
+      const note = (refunds: StripeRefund[], has_more: boolean) => stripeRecordingNote([{ paymentIntentId: 'pi_1', clientFor: () => ({
+        listRefunds: async () => ({ object: 'list', data: refunds, has_more }), listDisputes: async () => ({ object: 'list', data: [], has_more: false }),
+      }) as unknown as StripeTerminalClient }], 'EUR');
+      expect(await stripeRecordingNote([{ paymentIntentId: 'pi_1', clientFor: () => { throw new Error('bad key'); } }], 'EUR'))
+        .toBe(unread('pi_1', 'refunds and disputes could not be read (bad key)'));
+      expect(await note([refundOf('pi_1', 're_1', 1), refundOf('pi_1', 're_2', 2)], true))
+        .toBe(shows('pi_1', 'refund re_1 of 0.01 EUR (succeeded); refund re_2 of 0.02 EUR (succeeded) and more'));
+      expect(await note([refundOf('pi_1', 're_1', 1, 'failed')], true)).toBe(unread('pi_1', 'refunds could not be read (Stripe lists more than 1 refunds)'));
+      expect(await note([refundOf('pi_1', 're_1', 1e300)], false)).toBe(unread('pi_1', 'refunds could not be read (minor must be a safe integer)'));
+    });
+
+    it.each<[row: string, amount: number, currency: string, note: string]>([
+      ['1', 1650, 'jpy', shows('pi_1', "dispute du_1 of 1650 JPY in Stripe's minor units (needs_response)")],
+      ['2', 3400, 'kwd', shows('pi_1', "dispute du_1 of 3400 KWD in Stripe's minor units (needs_response)")],
+      ['5', 1e300, 'jpy', unread('pi_1', 'disputes could not be read (minor must be a safe integer)')],
+    ])('(n-N%s) a dispute of %d %s is not divided by 100', async (_row, amount, currency, note) => {
+      expect(await stripeRecordingNote([{ paymentIntentId: 'pi_1', clientFor: () => ({
+        listRefunds: async () => ({ object: 'list', data: [], has_more: false }),
+        listDisputes: async () => ({ object: 'list', data: [disputeOf('pi_1', 'du_1', amount, currency)], has_more: false }),
+      }) as unknown as StripeTerminalClient }], 'EUR')).toBe(note);
+    });
+
+    it('gives up before another sale of the same variant stops waiting for its stock rows', () => {
+      const [, seconds] = /^(\d+)s$/.exec(STOCK_LOCK_TIMEOUT)!;
+      expect(STRIPE_RECORDING_LOOKUP_DEADLINE_MS).toBeLessThan(Number(seconds) * 1000);
+    });
   });
 });
