@@ -1,13 +1,19 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { createOrderOutbox, parkedOrderSummaries$, posRefundSchema, restoreOrderDraft, type Order, type OrderOutboxOptions, type PosOrder } from '@tallyui/pos';
-import { createRxDatabase, type RxJsonSchema } from 'rxdb';
+import {
+  createOrderOutbox, ensureRegister, parkedOrderSummaries$, posRefundSchema, readRegister, restoreOrderDraft,
+  type Order, type OrderOutboxOptions, type PosOrder, type RegisterSession,
+} from '@tallyui/pos';
+import { addRxPlugin, createRxDatabase, type RxCollection, type RxJsonSchema } from 'rxdb';
+import { RxDBLocalDocumentsPlugin } from 'rxdb/plugins/local-documents';
+import { RxDBMigrationSchemaPlugin } from 'rxdb/plugins/migration-schema';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { firstValueFrom } from 'rxjs';
 import { expect, it, vi } from 'vitest';
+import registerSessionsFixture from './__fixtures__/register-sessions-tallyui.json';
 import { appStorage } from './app-storage';
-import { openOrderStore, orderDrafts, ordersDatabaseName } from './orders-db';
+import { openOrderStore, orderDrafts, ordersDatabaseName, registerCollections } from './orders-db';
 
 vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
 
@@ -232,5 +238,82 @@ it('keeps the part-paid 5.3.0 parked cart and its cash leg', async () => {
     expect(restored.balanceDueMinor).toBe(928);
   } finally {
     await store.close();
+  }
+});
+
+// Every register_sessions field up to version 2, each with a value on at least one of the three rows.
+const registerSessionRows: Partial<RegisterSession>[] = [{
+  id: 'session-open', register_id: 'drawer-1', store_key: 'store-1', status: 'open', business_day: '2026-12-01',
+  opened_at_gmt: '2026-12-01T08:00:00.000Z', opened_by: 'cashier@example.com',
+  expected_float_minor: 20000, counted_float_minor: 19950, opening_variance_minor: -50,
+  pending_status: 'open', server_status: 'counting', status_at: '2026-12-01T09:30:00.000Z',
+  server_expected: { cash: 23450, card: 1190 }, server_sales_count: 4,
+}, {
+  id: 'session-counting', register_id: 'drawer-2', store_key: 'store-1', status: 'counting', business_day: '2026-12-01',
+  server_session_id: 'store-session-2', opened_at_gmt: '2026-12-01T08:05:00.000Z', opened_by: 'cashier@example.com',
+  expected_float_minor: null, counted_float_minor: 10000, opening_variance_minor: null,
+  counting_started_at_gmt: '2026-12-01T17:00:00.000Z', pending_status: 'counting', status_at: '2026-12-01T17:00:00.000Z',
+}, {
+  id: 'session-closed', register_id: 'drawer-3', store_key: 'store-1', status: 'closed', business_day: '2026-11-30',
+  opened_at_gmt: '2026-11-30T08:00:00.000Z', opened_by: 'cashier@example.com',
+  expected_float_minor: 15000, counted_float_minor: 15000, opening_variance_minor: 0,
+  counting_started_at_gmt: '2026-11-30T17:00:00.000Z', closed_at_gmt: '2026-11-30T17:10:00.000Z', closed_by: 'closer@example.com',
+  approval_required: true, approved_by: 'manager@example.com', approver_token: 'approval-proof-1',
+  counted: { cash: 48735, card: 12340, voucher: 0 }, count_note: 'Two euros short, recounted', closure_id: 'session-closed',
+  pending_status: 'closed', server_status: 'closed', status_at: '2026-11-30T17:10:00.000Z',
+}];
+const addedInVersion3 = { opening_counted_minor: null, opening_held_minor: null, opening_held_order_ids: null, closed_without: null };
+
+async function storedSessions(sessions: RxCollection<RegisterSession>) {
+  return (await sessions.find({ sort: [{ id: 'asc' }] }).exec()).map((doc) => doc.toJSON());
+}
+
+it.each([
+  [0, { server_session_id: null, count_note: null, ...addedInVersion3 }],
+  [1, { count_note: null, ...addedInVersion3 }],
+  [2, addedInVersion3],
+] as const)('keeps every field of the register sessions stored at schema version %i, and the register document', async (version, added) => {
+  // The seed runs before openOrderStore, which adds these itself. addRxPlugin ignores a plugin it already has.
+  addRxPlugin(RxDBLocalDocumentsPlugin);
+  addRxPlugin(RxDBMigrationSchemaPlugin);
+  const name = ordersDatabaseName({ url: 'http://127.0.0.1:1', channelToken: `upgrade-sessions-v${version}` });
+  // The schema as TallyUI published it, so its fields are the ones a till of that version stored.
+  const schema = registerSessionsFixture.schemas[version] as unknown as RxJsonSchema<RegisterSession>;
+  const seed = await createRxDatabase({
+    name, multiInstance: false, storage: wrappedValidateAjvStorage({ storage: appStorage() }),
+  });
+  let before: Awaited<ReturnType<typeof storedSessions>>;
+  let register: Awaited<ReturnType<typeof readRegister>>;
+  try {
+    await seed.addCollections({ register_sessions: {
+      schema, localDocuments: true,
+      migrationStrategies: Object.fromEntries(Array.from({ length: version }, (_, index) => [index + 1, (doc: unknown) => doc])),
+    } });
+    expect(seed.register_sessions.schema.version).toBe(version);
+    await ensureRegister(seed.register_sessions, 'web');
+    const rows = registerSessionRows.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => key in schema.properties)));
+    expect((await seed.register_sessions.bulkInsert(rows)).error).toEqual([]);
+    before = await storedSessions(seed.register_sessions);
+    register = await readRegister(seed.register_sessions);
+  } finally {
+    await seed.close();
+  }
+  const fields = Object.keys(schema.properties) as (keyof RegisterSession)[];
+  expect(fields.filter((field) => before.every((row) => (row[field] ?? null) === null)), 'fields no row fills').toEqual([]);
+  expect(register).not.toBeNull();
+
+  // The first open migrates; the second finds nothing left to migrate and changes nothing.
+  for (const open of ['first open', 'second open']) {
+    const store = await openOrderStore(name, 'web');
+    try {
+      const { sessions } = registerCollections(store.orders)!;
+      expect(sessions.schema.version, open).toBe(3);
+      const after = await storedSessions(sessions);
+      expect(after.map(({ id }) => id), open).toEqual(['session-closed', 'session-counting', 'session-open']);
+      expect(after, open).toEqual(before.map((row) => ({ ...row, ...added })));
+      expect(await readRegister(sessions), open).toEqual(register);
+    } finally {
+      await store.close();
+    }
   }
 });
