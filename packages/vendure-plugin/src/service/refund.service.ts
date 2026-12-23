@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
-  Cancellation, FulfillmentLine, Logger, Order, OrderLine, OrderService, Payment, Refund, RequestContext, StockMovementService, TransactionalConnection, idsAreEqual,
+  Cancellation, FulfillmentLine, Logger, Order, OrderLine, OrderService, Payment, Refund, RequestContext, StockMovementService, TransactionalConnection, idsAreEqual, isGraphQlErrorResult,
 } from '@vendure/core';
 import type { ID } from '@vendure/core';
 import { tallyPosRefund } from '../config/permissions';
@@ -133,7 +133,7 @@ export class RefundService {
         if (!['PaymentSettled', 'PartiallyShipped', 'Shipped', 'PartiallyDelivered', 'Delivered'].includes(order.state)) {
           throw new Unstored(refuse(id, 'order_state', `Order ${payload.orderId} is ${order.state} and cannot be refunded`, { state: order.state }));
         }
-        const payments = await this.connection.getRepository(tx, Payment).find({
+        const loadPayments = () => this.connection.getRepository(tx, Payment).find({
           where: { order: { id: order.id } }, relations: ['refunds', 'refunds.lines'], order: { id: 'ASC' },
         });
         const refusal = (payment: Payment, code: 'payment_method_disabled' | 'payment_method_unavailable', message: string) =>
@@ -142,7 +142,14 @@ export class RefundService {
           for (const intentId of [...new Set(locking.map(payment => payment.transactionId))].sort()) await lockStripePaymentIntent(this.connection, tx, intentId);
         };
         // 3.2a: a tender is a Settled payment the Tally handler created (metadata.tender), whatever its method is now.
-        const tenders = payments.filter(payment => payment.metadata?.tender && payment.state === 'Settled');
+        const isTender = (payment: Payment) => payment.metadata?.tender && payment.state === 'Settled';
+        const loaded = await loadPayments();
+        const split = loaded.filter(payment => isTender(payment) && isTallyStripePayment(payment));
+        // #1309: an admin refund that holds a card's lock commits while this waits for it. With two or more cards, wait here and read again, so that everything below counts that refund before any card is paid.
+        // #1046: sorted, and after the order row: the order order.create (#1030) and the admin rejection use, so a split-card refund cannot deadlock against them.
+        if (split.length > 1) await lockIntents(split);
+        const payments = split.length > 1 ? await loadPayments() : loaded;
+        const tenders = payments.filter(isTender);
         const cards = tenders.filter(isTallyStripePayment);
         // Stripe refunds of this clientRefundId that the refusals below name; Vendure has not recorded them.
         const paidOut: Array<{ transactionId: string; total: number }> = [];
@@ -153,7 +160,7 @@ export class RefundService {
         const unread: Payment[] = [];
         const strays: Array<{ payment: Payment; refund: StripeRefund; counted?: boolean }> = [];
         const askStripe = async () => {
-          await lockIntents(cards);
+          await lockIntents(cards); // For an order with one card; two or more are locked already.
           const lookups = await Promise.all(cards.map(payment => this.reconciler.findTillRefund(tx, payment, payload.clientRefundId)));
           for (const [index, lookup] of lookups.entries()) {
             const payment = cards[index];
@@ -305,7 +312,7 @@ export class RefundService {
             throw refusal(card, 'payment_method_unavailable', `${mismatch(card.method, newest.metadata.stripeRefundId, newest.total)}; ${tail()}`);
           }
         }
-        // #1046: lock every planned Stripe leg's PaymentIntent in sorted order before any refund, the order order.create (#1030) and the admin rejection use, so a split-card refund cannot deadlock against them. With two or more cards they are locked already, before the lookup above.
+        // An order with one card takes its PaymentIntent lock here, before the refund; two or more were locked before their refunds were read (#1309).
         if (stripe && cards.length < 2) await lockIntents(cards);
         for (const { payment, share } of plan) {
           withTallyRefund(tx, { ...tallyRefund,
@@ -313,11 +320,15 @@ export class RefundService {
             cashRoundingMinor: refunds.length ? 0 : cashRoundingMinor,
             roundingMinor: refunds.length ? 0 : roundingMinor,
           });
-          const refund = unwrap(await this.orderService.refundOrder(tx, {
+          const answer = await this.orderService.refundOrder(tx, {
             paymentId: payment.id, amount: share, reason: payload.reason,
             lines: refunds.length ? [] : lines.map(({ input, line }) => ({ orderLineId: line.id, quantity: input.quantity })),
             shipping: refunds.length ? 0 : shippingMinor, adjustment: 0,
-          }));
+          });
+          // #1309: with an earlier leg paid out, name it and store nothing, so that the same command can be sent again.
+          if (isGraphQlErrorResult(answer) && paidOut.length) throw refusal(payment, 'payment_method_unavailable',
+            `Vendure refused the refund under payment method ${payment.method} (${answer.errorCode}: ${answer.message}); ${tail()}`);
+          const refund = unwrap(answer);
           // #601: an unsettled tender paid nothing out. Refusal rolls back earlier Vendure refunds,
           // so name any earlier legs the processor already paid out.
           // #598: a Pending leg was ordered at the card processor; it counts as refunded, with its real state in the result.
