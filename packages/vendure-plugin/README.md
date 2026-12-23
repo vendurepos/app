@@ -395,6 +395,12 @@ The server refuses a code that is invalid or no longer applies with `coupon_inva
 beyond the rounding allowance with `total_mismatch`. The till can send the sale again without the code, applying
 the amount as its own discount. A sale with fees can be refused because Vendure may count a fee in an order-percentage discount.
 
+**Known limit: a storefront order and a till sale that take a coupon's last use at the same moment (#1265).** The coupon can
+then be used once more than its limit. It needs a Vendure server that records till sales at REPEATABLE READ or SERIALIZABLE,
+and a storefront checkout that completes while the till sale is already being recorded. At READ COMMITTED, Postgres's default,
+the till sees the storefront's use. This was found by reading the source; nobody has reproduced it. The plugin does not close
+the gap, because that would mean writing to the coupon in your storefront's checkout, where shoppers could then get errors.
+
 ### order.create version 14: a custom line's virtual and downloadable flags
 
 Version 14 (TallyUI ADR-099) lets a custom line carry `virtual: true` and `downloadable: true`. Each must be `true` when sent; any other value is refused as `invalid_payload`. The plugin stores and acts on neither: a custom line takes no stock, its tax comes from `taxStatus` and `taxClass` only, and Vendure has no virtual or downloadable product flag, so a v14 sale is priced, taxed and stocked exactly as without them. `/tally/v1/info` lists no `customLineFacts` (ADR-099: absent means the store records none), so a TallyUI till does not add the flags when it first sends a sale; the plugin still accepts them so any valid v14 command applies. Version 15 adds `cashierCheckId` (see "Check a cashier on a device-key till").
@@ -518,6 +524,16 @@ Stripe Terminal refunds (handler `tally-stripe-terminal`, registered since 0.11.
 - The Admin mutation `tallyReconcilePendingRefunds(orderId: ID!)` (`UpdateOrder`) reads the order's `Pending` refunds at Stripe and settles or fails them. It answers one row per refund with `id`, `state`, `needsAttention` (still `Pending` after 45 days) and `checked` (false when Stripe could not be read, or its refund list lacks the refund or shows a status the plugin does not handle).
 - An Admin read of a `Pending` refund's `state` does the same for its order first, once per order per request.
 - The ScheduledTask `tally-reconcile-pending-refunds` does it hourly for at most 25 payments, oldest check first. Vendure runs scheduled tasks only with a scheduler such as `DefaultSchedulerPlugin`, and by default in the worker.
+
+### Refunds made in the Vendure dashboard
+
+A dashboard refund of a till payment is recorded as `Failed`, with the reason in its metadata, when it would pay out more than
+was paid or when something else is changing the order at that moment. Nothing is refunded on that payment, and the refund can be
+made again (#1263).
+
+**Known limit: a coupon-only change of an order.** When an admin modifies an order by changing only its coupons, and something
+else is changing the order at that moment, Vendure saves the change and marks it settled although its refund is `Failed`. Make that
+refund by hand from the order. The order must be in the `Modifying` state, which a till sale does not reach in Vendure's default process.
 
 ### Sales report: GET /tally/v1/reports/sales
 

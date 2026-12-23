@@ -1,14 +1,16 @@
 import {
-  ConfigService, Customer, PaymentMethod, ProductVariantService, RequestContextService, ShippingMethod, TransactionalConnection, User,
+  ConfigService, Customer, PaymentMethod, ProductVariant, ProductVariantService, RequestContextService, ShippingMethod, TaxCategory,
+  TransactionalConnection, User,
 } from '@vendure/core';
 import { parse } from 'graphql';
 import { IsNull } from 'typeorm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand, TallyPosPlugin, TransientCommandError } from '../src';
 import { tallyPaymentChecker, tallyPaymentHandler } from '../src/config/strategies';
+import { TALLY_CUSTOM_ITEM_SKU, TALLY_NO_TAX_CATEGORY } from '../src/service/constants';
 import { TEST_HOOKS_ENV, WALK_IN_EMAIL } from '../src/service/order-create.service';
 import { StoreSetupService } from '../src/service/store-setup.service';
-import { createPluginTestEnvironment } from './env';
+import { SECOND_INSTANCE, bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 describe('VP3-4a: repair the channel POS setup on demand', () => {
@@ -140,7 +142,7 @@ describe('VP3-4a: repair the channel POS setup on demand', () => {
       while (!bInside && performance.now() - start < 3_000) {
         const waiting = await connection.rawConnection.query(`SELECT query FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock' AND state = 'active'
-            AND query ILIKE 'SELECT pg_advisory_xact_lock%'`);
+            AND query ILIKE 'LOCK TABLE%'`);
         if (waiting.length) { blocked = true; break; }
         await new Promise(resolve => setTimeout(resolve, 25));
       }
@@ -255,5 +257,63 @@ describe('VP3-4a: repair the channel POS setup on demand', () => {
     expect(error).toBeInstanceOf(TransientCommandError);
     expect(error).toMatchObject({ commandId: input.id, kind: 'timeout' });
     expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: input.id })).toBeNull();
+  });
+
+  it.each(['repeatable read', 'serializable', 'read committed'])('two servers set up a store at once and create everything once at %s (#1264)', async isolation => {
+    const db = connection.rawConnection;
+    const rows = async () => ({
+      shipping: await db.getRepository(ShippingMethod).countBy({ code: 'tally-in-store', deletedAt: IsNull() }),
+      payment: await db.getRepository(PaymentMethod).countBy({ code: 'tally-pos' }),
+      walkIn: await db.getRepository(Customer).countBy({ emailAddress: WALK_IN_EMAIL, deletedAt: IsNull() }),
+      noTax: await db.getRepository(TaxCategory).countBy({ name: TALLY_NO_TAX_CATEGORY }),
+      customItem: await db.getRepository(ProductVariant).countBy({ sku: TALLY_CUSTOM_ITEM_SKU, deletedAt: IsNull() }),
+    });
+    const { app } = await bootstrapSecondInstance(db.options.database as string, {
+      dbConnectionOptions: { extra: { options: `-c default_transaction_isolation=${isolation.replace(' ', '\\ ')}` } },
+    });
+    let release!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; });
+    try {
+      expect((await app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))[0])
+        .toEqual({ default_transaction_isolation: isolation });
+      // The second instance's own start completed the store, so take all five away. The setups below put them back in every channel.
+      const deletedAt = new Date();
+      await db.getRepository(ShippingMethod).update({ code: 'tally-in-store', deletedAt: IsNull() }, { deletedAt });
+      await db.getRepository(PaymentMethod).update({ code: 'tally-pos' }, { code: `old-pos-${isolation}` });
+      await db.getRepository(Customer).update({ emailAddress: WALK_IN_EMAIL, deletedAt: IsNull() }, { deletedAt });
+      await db.getRepository(TaxCategory).update({ name: TALLY_NO_TAX_CATEGORY }, { name: `Old no tax ${isolation}` });
+      await db.getRepository(ProductVariant).update({ sku: TALLY_CUSTOM_ITEM_SKU, deletedAt: IsNull() }, { deletedAt });
+      expect(await rows()).toEqual({ shipping: 0, payment: 0, walkIn: 0, noTax: 0, customItem: 0 });
+
+      // The first setup has created everything and holds its transaction open until the gate opens.
+      const instanceSetup = app.get(StoreSetupService);
+      const ensure = instanceSetup.ensureChannelSetup.bind(instanceSetup);
+      let created = false;
+      const spy = vi.spyOn(instanceSetup, 'ensureChannelSetup').mockImplementationOnce(async ctx => {
+        await ensure(ctx);
+        created = true;
+        await released;
+      });
+      const start = () => app.get(TallyPosPlugin).onApplicationBootstrap().then(() => 'done', (error: unknown) => error);
+      const starts = [start()];
+      try {
+        await vi.waitFor(() => expect(created).toBe(true), { timeout: 10_000, interval: 25 });
+        starts.push(start());
+        // Either lock counts, so the test fails on the rows, not here, when only the advisory lock is taken.
+        await vi.waitFor(async () => expect(await db.query(`SELECT query FROM pg_stat_activity
+          WHERE datname = current_database() AND application_name = $1 AND wait_event_type = 'Lock' AND state = 'active'
+            AND (query ILIKE 'LOCK TABLE%' OR query ILIKE 'SELECT pg_advisory_xact_lock%')`, [SECOND_INSTANCE])).toHaveLength(1),
+        { timeout: 4_000, interval: 25 });
+      } finally {
+        release();
+        await Promise.all(starts);
+        spy.mockRestore();
+      }
+      expect({ starts: await Promise.all(starts), rows: await rows() }).toEqual({
+        starts: ['done', 'done'], rows: { shipping: 1, payment: 1, walkIn: 1, noTax: 1, customItem: 1 },
+      });
+    } finally {
+      await app.close();
+    }
   });
 });

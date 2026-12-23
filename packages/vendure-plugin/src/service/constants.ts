@@ -106,7 +106,7 @@ export const CASH_ROUNDING_BOUND_FACTOR = 2;
 // Postgres two-int advisory lock namespaces: (namespace, key) keys stay apart from other plugins' single-bigint keys,
 // and these must stay distinct from each other.
 // StoreSetupService: the key (SETUP_LOCK_NAMESPACE, 0) is deliberately global, not per channel: the POS methods and
-// the walk-in are rows shared by every channel.
+// the walk-in are rows shared by every channel. It is taken after a lock on the shipping method table (#1264).
 export const SETUP_LOCK_NAMESPACE = 0x7a11;
 // Ruling 14: (CUSTOMER_LOCK_NAMESPACE, hashtext(email)) serialises creating a customer per email.
 export const CUSTOMER_LOCK_NAMESPACE = 0x7a12;
