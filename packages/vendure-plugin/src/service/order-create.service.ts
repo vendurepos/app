@@ -950,8 +950,8 @@ export class OrderCreateService {
     if (coupons?.length) {
       const requestedCodes = coupons.map(coupon => coupon.code);
       // Vendure's storefront also locks promotions before stock. Keep both sets locked through the sale.
-      await this.couponCodes.lockPromotions(ctx, requestedCodes);
-      const resolved = await this.couponCodes.resolveCodes(ctx, requestedCodes, walkIn ? undefined : customer);
+      const lockedIds = await this.couponCodes.lockPromotions(ctx, requestedCodes);
+      const resolved = await this.couponCodes.resolveCodes(ctx, requestedCodes, walkIn ? undefined : customer, lockedIds);
       if ('refusal' in resolved) throw invalidCoupon(resolved.code, resolved.storeCode, resolved.refusal);
       if ('duplicate' in resolved) throw invalidCoupon(requestedCodes[resolved.duplicate], 'duplicate', `codes[${resolved.duplicate}]: duplicate code`);
       promotions = resolved.promotions;
