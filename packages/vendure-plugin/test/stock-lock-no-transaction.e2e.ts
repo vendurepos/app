@@ -1,4 +1,4 @@
-import { Logger, StockLevel, TransactionalConnection } from '@vendure/core';
+import { Logger, Order, StockLevel, TransactionalConnection } from '@vendure/core';
 import type { Injector, OrderLine, RequestContext, StockLocationStrategy } from '@vendure/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TallyStockLocationStrategy, unprotectedStockWrites } from '../src/config/strategies';
@@ -12,6 +12,8 @@ function strategy() {
   const levels = { manager: { queryRunner: { isTransactionActive: false } }, createQueryBuilder: vi.fn() };
   const connection = {
     getRepository: vi.fn((_ctx: RequestContext, entity: unknown) => {
+      // The line has no till id, so forRelease and forCancellation ask whose order it is: a storefront one (#1276).
+      if (entity === Order) return { findOneOrFail: async () => ({ customFields: {} }) };
       expect(entity).toBe(StockLevel);
       return levels;
     }),

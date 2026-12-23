@@ -5,6 +5,7 @@ import {
 } from '@vendure/core';
 import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
 import type { FulfillmentProcess, Injector, OrderItemPriceCalculationStrategy, Payment, PaymentMethod, ProductVariant, RequestContext, StockLocationStrategy } from '@vendure/core';
+import { isPosOrder } from '../api/shop-api';
 import { IN_STORE_COLLECTION, MAX_CASH_ROUNDING_INCREMENT_MINOR } from '../service/constants';
 import { loggerCtx } from '../service/errors';
 
@@ -101,10 +102,18 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
       .orWhere('level.productVariantId = :variantId', { variantId: orderLine.productVariantId })
       .orderBy('level.productVariantId').addOrderBy('level.stockLocationId').setLock('pessimistic_write').getMany();
   }
+  // #1276: a line an admin added to a till order in the dashboard has no till line id, so the order's own fields decide.
+  // findOneOrFail: isPosOrder takes missing fields for a till order, which must not happen to a storefront order here.
+  private async isTillLine(ctx: RequestContext, orderLine: OrderLine) {
+    if (orderLine.customFields?.tallyClientLineId) return true;
+    const order = await this.injector.get(TransactionalConnection).getRepository(ctx, Order)
+      .findOneOrFail({ where: { lines: { id: orderLine.id } } });
+    return isPosOrder(order.customFields as Parameters<typeof isPosOrder>[0]);
+  }
   async forRelease(...args: Parameters<StockLocationStrategy['forRelease']>) {
     const [ctx, , orderLine, quantity] = args;
     await this.lockOrderStock('forRelease', ctx, orderLine);
-    if (!orderLine.customFields?.tallyClientLineId) return this.inner.forRelease(...args);
+    if (!await this.isTillLine(ctx, orderLine)) return this.inner.forRelease(...args);
     // #1275: as #1261 in forCancellation: a cancel that waited for the lock would release the same items twice, so look
     // again now. The sum is Vendure's own (cancelOrderByOrderLines; a sale is negative), not cancelledQuantity, so this
     // never refuses a cancel that Vendure alone would accept.
@@ -126,7 +135,7 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
   async forCancellation(...args: Parameters<StockLocationStrategy['forCancellation']>) {
     const [ctx, , orderLine, quantity] = args;
     await this.lockOrderStock('forCancellation', ctx, orderLine);
-    if (!orderLine.customFields?.tallyClientLineId) return this.inner.forCancellation(...args);
+    if (!await this.isTillLine(ctx, orderLine)) return this.inner.forCancellation(...args);
     // #1261: Vendure works out the quantity before this lock, so a cancel that waited behind a till refund would put the
     // same items back twice: look again now. Throw rather than return less, because Vendure records the Cancellation with
     // the quantity it asked for, whatever this returns.
