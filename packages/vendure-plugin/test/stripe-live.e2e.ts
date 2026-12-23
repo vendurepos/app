@@ -250,4 +250,11 @@ describe.skipIf(!/^sk_test_[A-Za-z0-9]+$/.test(key))('live Stripe Terminal', { t
     const notes = order.history.items.filter(item => item.type === 'ORDER_NOTE' && !item.isPublic).map(item => item.data.note);
     expect(notes).toEqual([expect.stringContaining(`refund ${refund.id} of 1.00 ${currency} (`)]);
   });
+
+  it('(L7) gets a 404, never an empty refund list, for an intent Stripe does not know', async () => {
+    // This proves the answer for an id Stripe does not know, not for a real id of another account.
+    const error = await new StripeTerminalClient(key).listRefunds('pi_3TallyUnknownIntent00000').catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(StripeRequestError);
+    expect(error).toMatchObject({ status: 404, code: 'resource_missing', uncertain: false });
+  });
 });
