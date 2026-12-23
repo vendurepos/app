@@ -265,9 +265,16 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     expect(answer).toEqual(refusal(sale, 2, 0));
   });
 
-  it('H: a line that is not a till line keeps what Vendure does: a part cancel, then its whole fulfilment', async () => {
-    const sale = await sell(3);
+  // As a line an admin added to the order in the dashboard: it has no till line id.
+  const clearLineId = async (sale: Sale) => {
     await connection.rawConnection.query('UPDATE order_line SET "customFieldsTallyclientlineid" = NULL WHERE id = $1', [decode(sale.lines[0].id)]);
+    return sale;
+  };
+
+  it('H: a storefront order keeps what Vendure does: a part cancel, then its whole fulfilment', async () => {
+    const sale = await clearLineId(await sell(3));
+    await connection.rawConnection.query(`UPDATE "order" SET "customFieldsTallyclientorderid" = NULL, "customFieldsTallysnapshot" = NULL,
+      "customFieldsTallyrejectedclientorderid" = NULL, "customFieldsTallyrejected" = NULL WHERE id = $1`, [decode(sale.id)]);
     expect(await cancel(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 1 }])).toEqual({ state: 'Delivered' });
     expect(await cancelFulfilment(sale.fulfillments[0].id)).toEqual({ state: 'Cancelled' });
   });
@@ -357,6 +364,50 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     expect(await cancel(sale)).toEqual({ state: 'Cancelled' });
     expect(await stored(sale)).toMatchObject({ state: 'Cancelled', lines: [{ stock: 0 }] });
     expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before, releases: [] });
+  });
+
+  // #1276: the same for a line an admin added to a till order.
+  it('U: a part cancel of an added line, then its whole fulfilment: the second is refused, and nothing changes', async () => {
+    const sale = await clearLineId(await sell(3));
+    expect(await cancel(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 1 }])).toEqual({ state: 'Delivered' });
+    const state = async () => ({ ...await stored(sale),
+      fulfillment: await connection.rawConnection.query('SELECT state FROM fulfillment WHERE id = $1', [decode(sale.fulfillments[0].id)]) });
+    const before = { state: 'Delivered', lines: [{ stock: -2, cancelled: 1 }], fulfillment: [{ state: 'Delivered' }] };
+    expect(await state()).toEqual(before);
+    const answer = await cancelFulfilment(sale.fulfillments[0].id);
+    expect(await state()).toEqual(before);
+    expect(answer).toEqual(refusal(sale, 3, 2));
+  });
+
+  it('V: of two cancels of an added line at once, the second is refused', async () => {
+    const sale = await clearLineId(await sell(2));
+    const [first, second] = await race(() => cancel(sale), () => cancel(sale));
+    expect(await stored(sale)).toEqual({ state: 'Cancelled', lines: [{ stock: 0, cancelled: 2 }] });
+    expect(first).toEqual({ state: 'Cancelled' });
+    expect(second).toEqual(refusal(sale, 2, 0));
+  });
+
+  it('W: of two cancels of an added line that is allocated again, the second is refused', async () => {
+    const { sale, before } = await sellAllocated(2);
+    await clearLineId(sale);
+    const [first, second] = await race(() => cancel(sale), () => cancel(sale), releasing());
+    expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before, releases: [2] });
+    expect(first).toEqual({ state: 'Cancelled' });
+    expect(second).toEqual(releaseRefusal(sale, 2, 0));
+  });
+
+  it('X: a cancel of an added line that waited behind a till refund with restock is refused', async () => {
+    const sale = await clearLineId(await sell(2));
+    const [till, answer] = await race(() => post(refund(sale, 2)), () => cancel(sale));
+    expect(till).toMatchObject({ status: 'applied' });
+    expect(await stored(sale)).toEqual({ state: 'Delivered', lines: [{ stock: 0, cancelled: 2 }] });
+    expect(answer).toEqual(refusal(sale, 2, 0));
+  });
+
+  it('Y: cancelling an order with an added line and a till line puts both back once', async () => {
+    const sale = await clearLineId(await sell(2, [FREE, MUG]));
+    expect(await cancel(sale)).toEqual({ state: 'Cancelled' });
+    expect(await stored(sale)).toEqual({ state: 'Cancelled', lines: [{ stock: 0, cancelled: 2 }, { stock: 0, cancelled: 2 }] });
   });
 
   // Vendure writes one Cancellation per location, each with the full quantity. Last in the file: it adds a stock location.

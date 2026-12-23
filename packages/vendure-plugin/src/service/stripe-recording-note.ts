@@ -6,6 +6,9 @@ import type { StripeDispute, StripeRefund, StripeTerminalClient } from './stripe
  * It must stay below STOCK_LOCK_TIMEOUT: the sale holds its stock rows meanwhile, and another sale of the same variant fails at that timeout. */
 export const STRIPE_RECORDING_LOOKUP_DEADLINE_MS = 3_000;
 
+// Stripe sends these two in hundredths, although they have no decimals (docs.stripe.com/currencies, "Special cases": 5 ISK is sent as 500).
+const SENT_IN_HUNDREDTHS = new Set(['ISK', 'UGX']);
+
 type Listed = { data: Array<StripeRefund | StripeDispute>; has_more: boolean };
 
 // Never rejects: whatever goes wrong becomes `error`, so a note can never fail the sale of a charged card.
@@ -18,7 +21,7 @@ async function read(kind: 'refund' | 'dispute', currency: string, list: () => Pr
     // A dispute has its own currency, which may not be: that amount is shown as Stripe sent it, as Stripe's unit can differ from the currency's decimals.
     const text = shown.map(entry => {
       const code = (entry.object === 'dispute' ? entry.currency : currency).toUpperCase();
-      const raw = entry.object === 'dispute' && STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(code);
+      const raw = entry.object === 'dispute' && STRIPE_NON_TWO_DECIMAL_CURRENCIES.has(code) && !SENT_IN_HUNDREDTHS.has(code);
       return `${kind} ${entry.id} of ${minorToMajor(entry.amount, raw ? 0 : 2)} ${code}${raw ? " in Stripe's minor units" : ''} (${entry.status})`;
     }).join('; ');
     return { kind, text: has_more ? `${text} and more` : text };

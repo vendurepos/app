@@ -827,6 +827,12 @@ it proves each of these with a test:
    with what is still allocated (allocations minus sales and releases, which
    is Vendure's own sum), but does not write the order row: two cancels of
    one line already conflict on `order_line` above READ COMMITTED.
+
+   *Amended 2026-12-23 (#1276).* Both checks cover every line of a till
+   order, also one an admin added in the dashboard, which has no
+   `tallyClientLineId`: for such a line the order's own till fields decide
+   (`isPosOrder`). A storefront order keeps what Vendure does, and
+   `forAllocation` still caps only lines with a till line id.
 8. **Lines.** POS lines stay 1:1 with order lines, including two lines of
    the same variant.
 9. **Tenders.** Split tender and overpayment: the payments cover the order
