@@ -30,7 +30,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
       return refund;
     }),
   };
-  const clientFor = () => fake as unknown as StripeTerminalClient;
+  const clientFor = vi.fn((_secretKey: string) => fake as unknown as StripeTerminalClient);
   const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [createStripeTerminalHandler({ clientFor })] } });
   const { server, adminClient, variantIds, encode, decode } = environment;
   let connection: TransactionalConnection;
@@ -38,12 +38,12 @@ describe('order.refund on Stripe Terminal tenders', () => {
   let stripeMethod: string;
   let refunder: Record<string, string>;
 
-  async function createMethod(code: string, handler = 'tally-stripe-terminal', enabled = true) {
+  async function createMethod(code: string, handler = 'tally-stripe-terminal', enabled = true, secretKey = 'sk_test_refund') {
     const tally = handler === 'tally-pos';
     const { createPaymentMethod } = await adminClient.query<{ createPaymentMethod: { id: string } }>(parse(`
       mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: { code, enabled,
       handler: { code: handler, arguments: tally ? [{ name: 'tender', value: 'card' }] : [
-        { name: 'secretKey', value: 'sk_test_refund' }, { name: 'locationId', value: 'tml_test' }] },
+        { name: 'secretKey', value: secretKey }, { name: 'locationId', value: 'tml_test' }] },
       ...(tally ? { checker: { code: 'tally-pos', arguments: [] } } : {}),
       translations: [{ languageCode: 'en', name: code === 'stripe-terminal' ? 'Stripe Terminal' : code, description: '' }] } });
     return createPaymentMethod.id;
@@ -701,5 +701,36 @@ describe('order.refund on Stripe Terminal tenders', () => {
       expect(paidBy(command.payload.clientRefundId)).toEqual([[b.pi, 300]]);
       expect(await recorded(order, b)).toEqual([[300, 'Settled', landed.id]]);
     } finally { warn.mockRestore(); if (other) await removeMethod(other); await enableMethod(stripeMethod, true); }
+  });
+
+  it("(t22) a resend that finds card A's share while only card B's own method is disabled is asked to try again, then pays card B once", async () => {
+    const { order, a, b } = await twoCardSale();
+    const code = `stripe-b-${randomUUID().slice(0, 8)}`;
+    const method = await createMethod(code);
+    try {
+      await payments().update(b.id, { method: code });
+      const command = await moneyRefund(order, 700);
+      await lose(command, { before: 1, lands: false });
+      await enableMethod(method, false);
+      await transient(command);
+      expect(paidBy(command.payload.clientRefundId)).toEqual([[a.pi, 500]]);
+      await enableMethod(method, true);
+      expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: 700 } });
+      expect(paidBy(command.payload.clientRefundId)).toEqual([[a.pi, 500], [b.pi, 200]]);
+    } finally { await removeMethod(method); }
+  });
+
+  it("(t23) of two Stripe Terminal methods with the cards' code only the enabled one's key is used, whichever was made first", async () => {
+    const second = await createMethod('stripe-terminal', 'tally-stripe-terminal', false, 'sk_test_second');
+    try {
+      for (const [on, off, key] of [[stripeMethod, second, 'sk_test_refund'], [second, stripeMethod, 'sk_test_second']]) {
+        await enableMethod(off, false);
+        await enableMethod(on, true);
+        const command = await moneyRefund((await twoCardSale()).order, 700);
+        clientFor.mockClear();
+        expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: 700 } });
+        expect([...new Set(clientFor.mock.calls.map(([secretKey]) => secretKey))]).toEqual([key]);
+      }
+    } finally { await enableMethod(stripeMethod, true); await removeMethod(second); }
   });
 });
