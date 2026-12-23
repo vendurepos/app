@@ -284,6 +284,26 @@ describe('order.refund v1', () => {
     expect(after.lines[0].productVariant.stockOnHand).toBe(line.productVariant.stockOnHand);
   });
 
+  it('#1266: the unchanged order write of a refund tells no TypeORM subscriber', async () => {
+    const session = await openSession();
+    const { order } = await sell(2);
+    const command = refundFor(order, session, { lines: [{ orderLineId: order.lines[0].id, quantity: 1, restock: false }], shippingMinor: 0 });
+    const { updatedAt } = await storedOrder(order);
+    const events: string[] = [];
+    const subscribers = connection.rawConnection.subscribers;
+    const subscriber: typeof subscribers[number] = {
+      listenTo: () => Order,
+      beforeUpdate: () => { events.push('beforeUpdate'); },
+      afterUpdate: () => { events.push('afterUpdate'); },
+    };
+    subscribers.push(subscriber);
+    let result: CommandResult;
+    try { result = await post(command); } finally { subscribers.splice(subscribers.indexOf(subscriber), 1); }
+    expect(result).toMatchObject({ status: 'applied' });
+    expect(events).toEqual([]);
+    expect((await storedOrder(order)).updatedAt).toEqual(updatedAt);
+  });
+
   it('a refund over two tenders splits by payment id and records the lines once', async () => {
     const session = await openSession();
     const { order } = await sell(2, 'split');
