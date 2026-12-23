@@ -5,7 +5,7 @@ import { In, Not } from 'typeorm';
 import { isMarkedFailed } from '../service/channel-refunds';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
 import { loggerCtx } from '../service/errors';
-import { ConvergenceAbortError, PendingRefundReconciler, tillRefundKey } from '../service/pending-refund-reconciler';
+import { ConvergenceAbortError, PendingRefundReconciler, REFUND_RUNNING, tillRefundKey } from '../service/pending-refund-reconciler';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient, type StripePaymentIntent, type StripeRefund } from '../service/stripe-terminal-client';
 import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
 
@@ -227,6 +227,9 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         throw new Error(`refund_uncertain: Stripe refund ${refund.id} is ${refund.status}`);
       };
       try {
+        // ADR 0015 decision 7: the till has its own rule for refunds found at Stripe (order.refund).
+        const admin = isTallyRoute(ctx) ? undefined : await reconciler?.beforeAdminRefund(ctx, payment);
+        if (admin?.busy) return { state: 'Failed', metadata: { ...metadata, stripeRefundError: REFUND_RUNNING } };
         await lockPaymentIntent(ctx, payment.transactionId);
         const client = clientFor(args.secretKey);
         const list = await client.listRefunds(payment.transactionId);
@@ -239,6 +242,8 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
           if (error instanceof ConvergenceAbortError) throw new Error(`${message}; payment ${payment.transactionId} was not refunded, retry the refund`);
           Logger.warn(`Could not converge Pending refunds on ${payment.transactionId}: ${message}`, loggerCtx);
         }
+        const stop = admin && await reconciler.foundRefundsStop(ctx, order, payment.id, list.data, args.secretKey, admin.seen);
+        if (stop) return { state: 'Failed', metadata: { ...metadata, stripeRefundError: stop } };
         // ADR 0010 d4: the key reads the states convergence just produced, so a retry after a sibling is observed failed reproduces it.
         const now = new Map((converged ?? []).map(row => [String(row.id), row.state]));
         const current = (payment.refunds ?? []).map(refund => ({ refund, state: now.get(String(refund.id)) ?? refund.state }));

@@ -523,9 +523,21 @@ A card processor can accept a refund and pay it out later (ADR 0010). The plugin
 
 Stripe Terminal refunds (handler `tally-stripe-terminal`, registered since 0.11.0) are the only ones the plugin itself leaves `Pending`. For them:
 
-- The Admin mutation `tallyReconcilePendingRefunds(orderId: ID!)` (`UpdateOrder`) reads the order's `Pending` refunds at Stripe and settles or fails them. It answers one row per refund with `id`, `state`, `needsAttention` (still `Pending` after 45 days) and `checked` (false when Stripe could not be read, or its refund list lacks the refund or shows a status the plugin does not handle).
+- The Admin mutation `tallyReconcilePendingRefunds(orderId: ID!)` (`UpdateOrder`) reads the order's `Pending` refunds at Stripe and settles or fails them. It answers one row per refund with `id`, `state`, `needsAttention` (still `Pending` after 45 days) and `checked` (false when Stripe could not be read, or its refund list lacks the refund or shows a status the plugin does not handle). It also records refunds made in Stripe that Vendure does not have (next section).
 - An Admin read of a `Pending` refund's `state` does the same for its order first, once per order per request.
 - The ScheduledTask `tally-reconcile-pending-refunds` does it hourly for at most 25 payments, oldest check first. Vendure runs scheduled tasks only with a scheduler such as `DefaultSchedulerPlugin`, and by default in the worker.
+
+### Refunds made in Stripe
+
+A refund of a till's Stripe Terminal payment that was made in the Stripe dashboard gets a refund on the order in Vendure (ADR 0015). The plugin only records it and never moves money.
+
+- **When.** Before a refund of the order, at a till or in the Vendure dashboard, and when the Admin mutation `tallyReconcilePendingRefunds(orderId: ID!)` runs. Nothing looks for such refunds on its own yet, so a store's reports count one only after that.
+- **What.** One refund per Stripe refund, with Stripe's amount, no items, no till session and a private note. It is `Settled`, or `Pending` until Stripe finishes it. It is dated when it is recorded; `metadata.stripeCreatedAt` holds Stripe's date and `metadata.tallyFoundAtStripe` marks the row.
+- **Not recorded:** a refund that would take the payment's refunds above what was paid (the order gets a note instead), one in another currency than the order or with a status the plugin does not know, any on a store whose money precision is not 2, and any while the database connection is above READ COMMITTED. All but the first leave a warning in the server's log. A refund the plugin made for a till whose row is missing is left for that till, which records it when it sends the refund again. None of these is counted by the rule below: the card it was made on still refuses refunds, but another card of the order does not. When a payment has more than 100 refunds in Stripe, nothing is recorded and every card refund of its order fails.
+- **The next refund.** At the till, `order.refund` version 4 must carry `foundRefundsMinor`, the total of these refunds on the order, `Failed` ones left out. Without it, or with another amount, the answer is `found_refunds_unconfirmed`, and its data holds the plugin's total. Versions 1 to 3 cannot carry it: a refund to a card is refused with `payment_method_unavailable`, and one that takes only cash goes through. In the Vendure dashboard a card refund becomes `Failed` with the reason, and so does every further one of the order until 30 seconds after the last one that was stopped for this; the next one goes through. A dashboard refund of a cash payment is not stopped.
+- **Look at the refund's state.** Vendure's refund dialog reports success even when a refund is `Failed`. Open the refund on the order: its state is `Failed`, and `stripeRefundError` in its metadata gives the reason.
+- **When another card cannot be read.** Before a dashboard refund to a card, the plugin reads the refunds of every card of the order. When Stripe does not answer for one of them, for example because that card was charged by another Stripe account, the refund becomes `Failed`. If it keeps failing, make the refund in Stripe.
+- **Settled by hand.** A refund with an unknown outcome that an admin settled under another reference counts as recorded, but later refunds of that same card are still refused with `refund_mismatch`. Make them in Stripe.
 
 ### Refunds made in the Vendure dashboard
 
