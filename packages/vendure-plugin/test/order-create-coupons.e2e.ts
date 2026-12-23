@@ -3,9 +3,10 @@ import {
   Order, Promotion, PromotionService, RequestContext, RequestContextService, StockLevel, TransactionalConnection,
 } from '@vendure/core';
 import { parse } from 'graphql';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand, TransientCommandError } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
+import { CouponCodesService } from '../src/service/coupon-codes';
 import type { CommandResult } from '../src/vendored/commands';
 import { roundMicrosToMinor, taxMicros } from '../src/vendored/tax-exact';
 import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
@@ -136,6 +137,9 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     await unstored(command);
     return result.error!;
   }
+  const stock = () => connection.getRepository(ctx, StockLevel).find({
+    where: { productVariantId: decode(variantIds.mug[0]) }, select: ['stockOnHand', 'stockAllocated'], order: { id: 'ASC' },
+  });
   const uses = (p: Promotion) => connection.getRepository(ctx, Order).createQueryBuilder('sale')
     .innerJoin('sale.promotions', 'promotion').where('promotion.id = :id', { id: p.id }).andWhere('sale.active = false').getCount();
 
@@ -248,9 +252,6 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
   it('R1: disabling a priced code rolls everything back, and a resend after re-enabling records it', async () => {
     const p = await promotion('DISABLE');
     const { command } = await sale(['disable']);
-    const stock = () => connection.getRepository(ctx, StockLevel).find({
-      where: { productVariantId: decode(variantIds.mug[0]) }, select: ['stockOnHand', 'stockAllocated'], order: { id: 'ASC' },
-    });
     const before = await stock();
     expect(before.length).toBeGreaterThan(0);
     await change(p, { enabled: false });
@@ -446,6 +447,118 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
       data: { couponCode: row, storeCode: 'COUPON_CODE_LIMIT_ERROR' } } });
     await unstored(second);
     expect(updates).toEqual([]);
+  });
+
+  describe('#1257: a sale uses only a coupon whose promotion it has locked', () => {
+    // Makes an administrator's change, committed, between the next sale's promotion lock and its coupon lookup.
+    function inGap(adminChange: () => Promise<unknown>) {
+      const codes = server.app.get(CouponCodesService);
+      const lock = codes.lockPromotions;
+      return vi.spyOn(codes, 'lockPromotions').mockImplementationOnce(async function (this: CouponCodesService, ...args) {
+        const locked = await lock.apply(this, args);
+        await adminChange();
+        return locked;
+      });
+    }
+
+    it.each<[string, string, (off: Promotion) => Promise<Promotion>]>([
+      ['A1', 'switched on', async off => { await change(off, { enabled: true }); return off; }],
+      ['A2', 'created', off => promotion(off.couponCode)],
+    ])('%s: a promotion %s in the gap is a 503, and the resend records the coupon', async (code, _change, adminChange) => {
+      const off = await promotion(code);
+      const { command } = await sale([code]);
+      await change(off, { enabled: false });
+      const before = await stock();
+      let used = off;
+      const spy = inGap(async () => { used = await adminChange(off); });
+      let outcome: unknown;
+      try {
+        outcome = await run(command).catch((error: unknown) => error);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await uses(used)).toBe(0);
+      expect(outcome).toBeInstanceOf(TransientCommandError);
+      expect(outcome).toMatchObject({ commandId: command.id, kind: 'unclassified', cause: { code: 'coupon_changed' } });
+      await unstored(command);
+      expect(await stock()).toEqual(before);
+      const { order } = await recorded(command);
+      expect(order.couponCodes).toEqual([code]);
+      expect(order.promotions.map(p => p.id)).toEqual([used.id]);
+    });
+
+    it('A3: a code moved to another promotion between the lock\'s lookup and its lock is a 503, and the resend records it', async () => {
+      const from = await promotion('A3');
+      const { command } = await sale(['A3']);
+      const before = await stock();
+      let to = from;
+      // Once the sale holds the old promotion's lock, its code cannot change. So the code moves just before the lock.
+      const codes = server.app.get(CouponCodesService) as unknown as { matchingPromotions(...args: unknown[]): Promise<Promotion[]> };
+      const lookup = codes.matchingPromotions;
+      const spy = vi.spyOn(codes, 'matchingPromotions').mockImplementationOnce(async (...args) => {
+        const found = await lookup.apply(codes, args);
+        await change(from, { couponCode: 'A3-OLD' });
+        to = await promotion('A3');
+        return found;
+      });
+      let outcome: unknown;
+      try {
+        outcome = await run(command).catch((error: unknown) => error);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await uses(to)).toBe(0);
+      expect(outcome).toBeInstanceOf(TransientCommandError);
+      expect(outcome).toMatchObject({ commandId: command.id, kind: 'unclassified', cause: { code: 'coupon_changed' } });
+      await unstored(command);
+      expect(await stock()).toEqual(before);
+      const { order } = await recorded(command);
+      expect(order.promotions.map(p => p.id)).toEqual([to.id]);
+    });
+
+    it('B: two sales cannot both take the last use of a promotion switched on in the gap', async () => {
+      const p = await promotion('B1257', { usageLimit: 1 });
+      // Different products and customers, so no other lock makes one sale wait for the other.
+      const { command: first } = await sale(['B1257'], [mug()]);
+      const { command: second } = await sale(['B1257'], [beans()]);
+      first.payload.customer = { email: 'b1257-a@example.com' };
+      second.payload.customer = { email: 'b1257-b@example.com' };
+      await change(p, { enabled: false });
+      const spy = inGap(() => change(p, { enabled: true }));
+      let entered!: () => void, release!: () => void;
+      const reached = new Promise<void>(resolve => { entered = resolve; });
+      const released = new Promise<void>(resolve => { release = resolve; });
+      recipe.testObserver = async (stage, _ctx, order) => {
+        if (stage !== 'addItemToOrder' || order.customFields.tallyClientOrderId !== first.payload.clientOrderId) return;
+        entered();
+        await released;
+      };
+      const attempt = (command: Sale) => run(command).catch((error: unknown) => {
+        if (error instanceof TransientCommandError) return error;
+        throw error;
+      });
+      const a = attempt(first);
+      let b: Awaited<typeof a>;
+      try {
+        // A refused first sale settles before the hold.
+        await Promise.race([reached, a]);
+        b = await attempt(second);
+      } finally {
+        release();
+        recipe.testObserver = undefined;
+        spy.mockRestore();
+      }
+      const results: Array<{ command: Sale; result: Awaited<ReturnType<typeof run>> }> = [];
+      for (const [command, outcome] of [[first, await a], [second, b]] as const) {
+        results.push({ command, result: outcome instanceof TransientCommandError ? await run(command) : outcome });
+      }
+      expect(await uses(p)).toBe(1);
+      expect(results.filter(({ result }) => result.status === 'applied')).toHaveLength(1);
+      const loser = results.find(({ result }) => result.status !== 'applied')!;
+      expect(loser.result).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',
+        data: { couponCode: 'B1257', storeCode: 'COUPON_CODE_LIMIT_ERROR' } } });
+      await unstored(loser.command);
+    });
   });
 
   it('R8: malformed coupons, allocations and display rows are invalid_payload over HTTP and never stored', async () => {

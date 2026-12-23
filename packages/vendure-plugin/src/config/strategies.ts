@@ -183,6 +183,8 @@ export function tallyRefundMetadata(ctx: RequestContext, payment: Payment): Reco
   };
 }
 
+let paymentConnection: TransactionalConnection;
+
 // ADR 0002 "Closed to the storefront": only the command route, never another plugin's REST
 // controller with the same apiType 'custom'.
 export const tallyPaymentHandler = new PaymentMethodHandler({
@@ -208,10 +210,30 @@ export const tallyPaymentHandler = new PaymentMethodHandler({
     ? { amount, state: 'Settled', metadata }
     : { amount, state: 'Declined', errorMessage: 'Tally POS tender is only available to the POS route', metadata },
   settlePayment: () => ({ success: true }),
-  // ADR 0007 decision 6: the Tally handler settles every refund; the till records the money itself.
-  createRefund: (ctx, input, amount, order, payment) => {
+  init(injector) {
+    paymentConnection = injector.get(TransactionalConnection);
+  },
+  // ADR 0007 decision 6: a till refund settles as is; RefundService holds the order and has re-read its refunds.
+  // #1263: Vendure read any other refund's remainder without a lock, so check it again here under the order's lock.
+  // Failed, not a throw: a throw would roll back the record of a card leg Stripe already refunded in this mutation.
+  // Never wait for the lock: this mutation can hold a PaymentIntent lock that the till, holding the order, waits for (ADR 0010 decision 1).
+  createRefund: async (ctx, input, amount, order, payment) => {
     const metadata = tallyRefundMetadata(ctx, payment);
-    return metadata ? { state: 'Settled', metadata } : { state: 'Settled' };
+    if (metadata) return { state: 'Settled', metadata };
+    const failed = (tallyRefundError: string) => ({ state: 'Failed' as const, metadata: { tallyRefundError } });
+    const orders = paymentConnection.getRepository(ctx, Order);
+    if (orders.manager.queryRunner?.isTransactionActive) {
+      const locked = await orders.createQueryBuilder('order').select('order.id').setLock('for_no_key_update').setOnLocked('skip_locked')
+        .where('order.id = :id', { id: order.id }).getOne();
+      if (!locked) return failed('refund_order_busy: another refund or change of this order is in progress; nothing was refunded, reload the order and try again');
+      // #1251: change the row, so a till refund waiting above READ COMMITTED fails (40001) and is sent again instead of missing this refund.
+      await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: locked.id }).callListeners(false).execute();
+    }
+    const refunds = await paymentConnection.getRepository(ctx, Refund).find({ where: { paymentId: payment.id } });
+    const total = refunds.filter(refund => refund.state !== 'Failed').reduce((sum, refund) => sum + refund.total, 0) + amount;
+    return total > payment.amount
+      ? failed(`refund_exceeds_payment: refund ${amount} would take this payment's refunds to ${total}, above its ${payment.amount}; nothing was refunded, reload the order`)
+      : { state: 'Settled' };
   },
 });
 
