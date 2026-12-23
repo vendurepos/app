@@ -366,4 +366,49 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     const empty = await refund(sale, 500, { version, extra: { cashierCheckId: '' } });
     expect(await post(empty)).toEqual(refused(empty, 'invalid_payload', 'cashierCheckId: expected a non-empty string of at most 255 characters'));
   });
+
+  // The next three are rows 21 to 23 of the admin table (found-stripe-refund-admin.e2e.ts).
+  it('(admin 21) version 3 names the newest refund found on the first planned card', async () => {
+    const sale = await twoCards();
+    const [a, b] = sale.cards;
+    const [, newest] = [atStripe(a.pi, 200), atStripe(a.pi, 300), atStripe(b.pi, 100)];
+    const command = await refund(sale, 400, { version: 3 });
+    expect(await post(command)).toEqual(mismatch(command, a, newest));
+    expect(posts()).toBe(0);
+  });
+
+  /** On card B an uncertain admin refund of 300, settled by hand as BANK-1: its row carries only the key of its Stripe refund. */
+  async function settledByHand() {
+    const sale = await twoCards();
+    fake.createRefund.mockImplementationOnce(async (pi, amount, key) => {
+      atStripe(pi, amount, { key, created: Math.floor(Date.now() / 1000) - 7200 });
+      throw new StripeRequestError('Stripe did not answer within 15000 ms', undefined, undefined, true);
+    });
+    const { refundOrder } = await adminClient.query(parse('mutation Refund($input: RefundOrderInput!) { refundOrder(input: $input) { ... on Refund { id } } }'),
+      { input: { paymentId: sale.cards[1].encoded, amount: 300, shipping: 0, adjustment: 0, reason: 'Back office' } });
+    await adminClient.query(parse('mutation Settle($id: ID!) { settleRefund(input: { id: $id, transactionId: "BANK-1" }) { ... on Refund { id } } }'), { id: refundOrder.id });
+    expect(await rows(sale)).toEqual([[300, 'Settled', 'BANK-1']]);
+    fake.createRefund.mockClear();
+    return sale;
+  }
+
+  it.each([3, 4])('(admin 22) version %i: a refund settled by hand on card B does not stop one planned on card A', async version => {
+    const sale = await settledByHand();
+    expect(await post(await refund(sale, 500, { version }))).toMatchObject({ status: 'applied', refund: { refunds: [{ paymentId: sale.cards[0].encoded, totalMinor: 500 }] } });
+    expect(posts()).toBe(1);
+  });
+
+  it('(admin 23) it stops a refund that needs both cards before card A is paid, and a refund with no row is named before it', async () => {
+    const sale = await settledByHand();
+    const [, b] = sale.cards;
+    const command = await refund(sale, 1500);
+    expect(await post(command)).toEqual(mismatch(command, b, stripe[0]));
+    stripe.unshift(atStripe(b.pi, 100, { key: `tally-refund-${randomUUID()}-${b.pi}-${b.id}` })); // Older, so Stripe lists it last.
+    stripe.pop();
+    for (const total of [1500, 500]) {
+      const again = await refund(sale, total);
+      expect(await post(again)).toEqual(mismatch(again, b, stripe[0]));
+    }
+    expect(posts()).toBe(0);
+  });
 });

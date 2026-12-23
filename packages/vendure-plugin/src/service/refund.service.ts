@@ -151,7 +151,7 @@ export class RefundService {
         const tail = () => paidOut.length ? `${already()}; nothing else was refunded` : 'nothing was refunded';
         const found = new Map<ID, number>();
         const unread: Payment[] = [];
-        const strays: Array<{ payment: Payment; refund: StripeRefund }> = [];
+        const strays: Array<{ payment: Payment; refund: StripeRefund; counted?: boolean }> = [];
         const askStripe = async () => {
           await lockIntents(cards);
           const lookups = await Promise.all(cards.map(payment => this.reconciler.findTillRefund(tx, payment, payload.clientRefundId)));
@@ -162,7 +162,7 @@ export class RefundService {
               found.set(payment.id, lookup.own.amount);
               paidOut.push({ transactionId: lookup.own.id, total: lookup.own.amount });
             }
-            if (lookup.stray) strays.push({ payment, refund: lookup.stray });
+            if (lookup.stray) strays.push({ payment, refund: lookup.stray, counted: lookup.counted });
           }
         };
         const unreadable = (payment: Payment) => new Error(`refund_uncertain: payment ${this.orders.encodeId(payment.id)} has no single Stripe Terminal method in this channel with the code ${payment.method}, so its Stripe refunds cannot be read; give exactly one that code`);
@@ -290,7 +290,9 @@ export class RefundService {
         // ADR 0015: these stop the refund before the first POST, unless its own money at Stripe already covers every card's share; the handler records that.
         if (plan.some(({ payment, share }) => isTallyStripePayment(payment) && found.get(payment.id) !== share)) {
           const mismatch = (method: string, refundId: string, amount: number) => `Vendure did not settle the refund under payment method ${method} (refund_mismatch: Stripe refund ${refundId} for ${amount} is not recorded in Vendure; reconcile in Stripe before refunding)`;
-          for (const { payment, refund } of strays) {
+          for (const { payment, refund, counted } of strays) {
+            // Money a row already counts stops only a plan that pays from its card, where the handler would refuse after another card is paid.
+            if (counted && !plan.some(leg => leg.payment === payment && !found.has(payment.id))) continue;
             const message = mismatch(payment.method, refund.id, refund.amount);
             throw blocked(payment, 'payment_method_unavailable', found.size ? message : `${message}; ${tail()}`);
           }
