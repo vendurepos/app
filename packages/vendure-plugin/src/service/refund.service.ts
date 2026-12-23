@@ -4,7 +4,7 @@ import {
 } from '@vendure/core';
 import type { ID } from '@vendure/core';
 import { tallyPosRefund } from '../config/permissions';
-import { withTallyRefund } from '../config/strategies';
+import { cancelledQuantity, withTallyRefund } from '../config/strategies';
 import { lockStripePaymentIntent } from '../config/stripe-terminal-handler';
 import { TallyCommand } from '../entities/tally-command.entity';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload, OrderRefundResult } from '../vendored/commands';
@@ -265,8 +265,7 @@ export class RefundService {
           if (!input.restock) continue;
           const fulfilled = await this.connection.getRepository(tx, FulfillmentLine).find({ where: { orderLineId: line.id } });
           const cancelled = await this.connection.getRepository(tx, Cancellation).find({ where: { orderLine: { id: line.id } } });
-          const quantity = Math.min(input.quantity, fulfilled.reduce((sum, item) => sum + item.quantity, 0)
-            - cancelled.reduce((sum, item) => sum + item.quantity, 0));
+          const quantity = Math.min(input.quantity, fulfilled.reduce((sum, item) => sum + item.quantity, 0) - cancelledQuantity(cancelled));
           if (quantity > 0) restock.push({ orderLineId: line.id, quantity });
         }
         if (restock.length) await this.stock.createCancellationsForOrderLines(tx, restock);
