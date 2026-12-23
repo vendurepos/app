@@ -286,7 +286,7 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
       expect(envelope.version).toBe(1);
       expect(Object.keys(envelope.payload).sort()).toEqual([...PAYLOAD_FIELDS].sort());
     }
-    for (const orderRefund of [2, 3]) expect(refundVersion({ orderCreate: 1, orderRefund })).toBe(2);
+    for (const orderRefund of [2, 3, 4]) expect(refundVersion({ orderCreate: 1, orderRefund })).toBe(2);
   });
 
   it('C1: a refused partial gets a corrected amount, fresh ids and timestamps, but keeps the cashier’s choices', () => {
