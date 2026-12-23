@@ -11,7 +11,7 @@ export const PLATFORM_ERROR_CODE = 'platform_error';
 export const INTERNAL_ERROR_CODE = 'internal_error';
 
 /**
- * A race on the pre-claim checks, found inside the recipe (unknown_variant, underpaid): always transient
+ * A race on the pre-claim checks, found inside the recipe (unknown_variant, underpaid, coupon_changed): always transient
  * (CLASSIFICATION.rejection). The sale rolls back, nothing is stored, and the resend's checks answer it.
  */
 export class BusinessRejection extends Error {

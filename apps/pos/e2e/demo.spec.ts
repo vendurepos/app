@@ -2691,7 +2691,9 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   // lib/demo/fetch.ts's DEMO_STORE_NAME (see DEMO_STORE_ORIGIN above for why it is not imported).
   await expect(preview.locator('h1')).toHaveText('VendurePOS demo store');
   await expect(row('Total')).toContainText('€9.52');
-  await expect(row('Cash')).toContainText('€10.00');
+  // Cash is what the sale took (TallyUI 6.53.0); the note handed over is on its own row.
+  await expect(row('Cash')).toContainText('€9.52');
+  await expect(row('Tendered')).toContainText('€10.00');
   await expect(row('Change')).toContainText('€0.48');
   // G1 (TallyUI 6.21.0): the Order row is the store's code once the demo store numbers the sale, never the local id.
   await expect(row('Order').locator('td').nth(1)).toHaveText(/^DEMO-\d+$/);

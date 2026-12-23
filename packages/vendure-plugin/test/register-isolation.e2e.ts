@@ -281,3 +281,22 @@ it.each([
   expect((await repeat.json()).results[0]).toMatchObject(refusal);
   expect(await registers.countBy({ channelId, id: registerId })).toBe(1);
 });
+
+it('V9: the unchanged register write of a cash movement tells no TypeORM subscriber (#1266)', async () => {
+  const session = await openSession();
+  const movement = envelope('register.movement.record', { movementId: randomUUID(), sessionId: session.sessionId,
+    type: 'paid_in', amountMinor: 500, reason: 'float', createdAt: at });
+  const events: string[] = [];
+  const subscribers = connection.rawConnection.subscribers;
+  const subscriber: typeof subscribers[number] = {
+    listenTo: () => TallyRegister,
+    beforeInsert: () => { events.push('beforeInsert'); },
+    afterInsert: () => { events.push('afterInsert'); },
+    beforeUpdate: () => { events.push('beforeUpdate'); },
+    afterUpdate: () => { events.push('afterUpdate'); },
+  };
+  subscribers.push(subscriber);
+  // setup expects the movement applied.
+  try { await setup(movement); } finally { subscribers.splice(subscribers.indexOf(subscriber), 1); }
+  expect(events).toEqual([]);
+});
