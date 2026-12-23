@@ -1,6 +1,7 @@
 import {
-  LanguageCode, Logger, PaymentMethodEligibilityChecker, PaymentMethodHandler,
-  Order, OrderLine, Refund, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection, idsAreEqual,
+  Cancellation, FulfillmentLine, LanguageCode, Logger, PaymentMethodEligibilityChecker, PaymentMethodHandler,
+  Order, OrderLine, Refund, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection,
+  UserInputError, idsAreEqual,
 } from '@vendure/core';
 import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
 import type { FulfillmentProcess, Injector, OrderItemPriceCalculationStrategy, Payment, PaymentMethod, ProductVariant, RequestContext, StockLocationStrategy } from '@vendure/core';
@@ -97,7 +98,26 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
     return this.inner.forSale(...args);
   }
   async forCancellation(...args: Parameters<StockLocationStrategy['forCancellation']>) {
-    await this.lockOrderStock('forCancellation', args[0], args[2]);
+    const [ctx, , orderLine, quantity] = args;
+    await this.lockOrderStock('forCancellation', ctx, orderLine);
+    if (!orderLine.customFields?.tallyClientLineId) return this.inner.forCancellation(...args);
+    // #1261: Vendure works out the quantity before this lock, so a cancel that waited behind a till refund would put the
+    // same items back twice: look again now. Throw rather than return less, because Vendure records the Cancellation with
+    // the quantity it asked for, whatever this returns.
+    const connection = this.injector.get(TransactionalConnection);
+    const fulfilled = await connection.getRepository(ctx, FulfillmentLine).find({ where: { orderLineId: orderLine.id } });
+    const cancelled = await connection.getRepository(ctx, Cancellation).find({ where: { orderLine: { id: orderLine.id } } });
+    const left = fulfilled.reduce((sum, item) => sum + item.quantity, 0) - cancelled.reduce((sum, item) => sum + item.quantity, 0);
+    if (quantity > left) {
+      throw new UserInputError(`Order line ${orderLine.id}: ${quantity} would go back into stock, but only ${Math.max(0, left)} of it is `
+        + 'still out. Nothing was changed; reload the order and try again.');
+    }
+    const orders = connection.getRepository(ctx, Order);
+    if (orders.manager.queryRunner?.isTransactionActive) {
+      const { order } = await connection.getRepository(ctx, OrderLine).findOneOrFail({ where: { id: orderLine.id }, relations: ['order'] });
+      // As #1251 in refund.service.ts: a till refund waiting above READ COMMITTED fails (40001) and is sent again.
+      await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: order.id }).callListeners(false).execute();
+    }
     return this.inner.forCancellation(...args);
   }
   async forAllocation(...args: Parameters<StockLocationStrategy['forAllocation']>) {
