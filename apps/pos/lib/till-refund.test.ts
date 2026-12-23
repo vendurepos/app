@@ -973,3 +973,31 @@ it('words every answer through the till translator', () => {
   expect(say({ kind: 'refused', status: 503, reason: 'status_503' })).toBe('vendurepos.till_refund.refused_status {"status":503}');
   expect(refundCorrectionButtonText(950, 'EUR', keyT).startsWith('vendurepos.till_refund.correction_button ')).toBe(true);
 });
+
+describe('#1321: Stripe no longer has the payment', () => {
+  const PAYMENT_UNKNOWN_TEXT = "Stripe no longer has this payment under the store's account. The till could not check whether an earlier try of this refund was paid. Look in the old Stripe account before you refund another way.";
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
+  const refusal = (data?: Record<string, unknown>) => ({ code: 'payment_method_unavailable', message: 'Stripe no longer has payment pi_1', data: { paymentId: 'p1', method: 'stripe-terminal', ...data } });
+  const words = (text: string) => ({ text, sendAgain: false, signInAgain: false, done: false });
+  const say = (error: ReturnType<typeof refusal>) => refundMessage({ kind: 'answered', outcome: { kind: 'rejected', error }, record: {
+    id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 's1', registerId: 'r1', envelope, status: 'rejected', createdAt: NOW, updatedAt: NOW,
+  } }, 'EUR', englishT);
+
+  it('(a) says that the till could not check, never that nothing was refunded', () => {
+    expect(say(refusal({ stripeCheck: 'payment_unknown' }))).toEqual(words(PAYMENT_UNKNOWN_TEXT));
+  });
+
+  it('(b) says the same after a resend whose order shows no such refund', async () => {
+    const fake = transport({ kind: 'retry', reason: 'timeout' },
+      { kind: 'results', results: [{ id: envelope.id, status: 'rejected', error: refusal({ stripeCheck: 'payment_unknown' }) }] });
+    const readRefund = vi.fn(async () => null);
+    const send = () => sendTillRefund(refunds, fake, envelope, undefined, { readVersion: async () => 4, readRefund });
+    expect(refundMessage(await send(), 'EUR', englishT).text).toBe(REFUND_UNKNOWN_TEXT);
+    expect(refundMessage(await send(), 'EUR', englishT)).toEqual(words(PAYMENT_UNKNOWN_TEXT));
+    expect(readRefund).toHaveBeenCalledTimes(1);
+  });
+
+  it('(c) keeps the usual words for the same code without stripeCheck', () => {
+    expect(say(refusal())).toEqual(words('The store refused this refund (payment_method_unavailable). Nothing was refunded.'));
+  });
+});

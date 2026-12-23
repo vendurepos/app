@@ -297,6 +297,7 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT)
       return message(refundAppliedText(outcome.refund, currency, t), { done: true });
     case 'rejected': {
       const { error } = outcome;
+      if (error.data?.stripeCheck === 'payment_unknown') return message(t('vendurepos.till_refund.payment_unknown'));
       switch (error.code) {
         case 'nothing_to_refund': return message(t('vendurepos.till_refund.nothing'));
         case 'quantity_exceeds': return message(t('vendurepos.till_refund.quantity_exceeds'));

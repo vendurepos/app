@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- No migration and no new option.
+- **Changed behaviour:** a till refund of an order with one card now waits when Stripe cannot be read. Before, it was refused.
+
+### Fixed
+
+- **The till no longer says that nothing was refunded when Stripe may have paid (#1321).** This affected orders with one card payment on Stripe Terminal. When Stripe's answer to a refund was lost and the till sent the refund again, the plugin could refuse it although the money had gone out, for example because the store's Stripe key had stopped working or the payment method had been disabled. In a rare order of events a new refund then paid the customer twice. The plugin now looks for the refund at Stripe first and records the one it finds. While Stripe cannot be read, the till is asked to send the same refund again. The reason is in the server log. Orders with two or more cards already worked this way, except that a key that stopped working between the two cards could still end in a refusal. That refund now waits too. Refunds that were already paid twice are not corrected.
+- **A refund now says so when Stripe does not know the payment (#1321).** This happens after a store changes its Stripe account. On an order with one card the refund is still refused, but the message no longer says that nothing was refunded: it says that the till could not check, and to look in the old Stripe account first. The refusal carries `stripeCheck: 'payment_unknown'` in its data. The POS app shows this text from its next release; an older app still says that nothing was refunded.
+
+### Known gaps
+
+- **A refund can wait for as long as Stripe cannot be read.** Until the store has put its Stripe key right, the till cannot make another refund of that order, and it does not show the reason. The server log has it.
+- **If the order changes while a refund is on its way, the refund can wait for a day or more.** This happens when the card's share of the refund is then another amount and the first request never reached a payout: Stripe refuses the second amount for at least 24 hours.
+- **A change of Stripe account can still hide a refund that was paid.** If Stripe's answer was lost just before the change, the plugin cannot see that refund any more. Giving the money back in another way then pays twice. Look in the old Stripe account first.
+- **When a payment method shares its code or is gone, the refund is still refused with "nothing was refunded" (one card).** An earlier try may have been paid. A new card refund is stopped by the one Stripe has, but cash is not. Look in Stripe before you give cash.
+- **A request that reaches Stripe very late can be missed.** If the refund was sent again and refused for another reason before the first request arrived, the first one can still pay.
+
 ## 0.16.0 (2026-12-24)
 
 **Refunds made in Stripe are recorded in Vendure, and requests at the same moment no longer spoil stock or refunds.**
