@@ -1,6 +1,6 @@
 import {
-  Cancellation, FulfillmentLine, LanguageCode, Logger, PaymentMethodEligibilityChecker, PaymentMethodHandler,
-  Order, OrderLine, Refund, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection,
+  Allocation, Cancellation, FulfillmentLine, LanguageCode, Logger, PaymentMethodEligibilityChecker, PaymentMethodHandler,
+  Order, OrderLine, Refund, Release, Sale, ShippingCalculator, ShippingEligibilityChecker, StockLevel, StockLocationService, TransactionalConnection,
   UserInputError, idsAreEqual, type ID,
 } from '@vendure/core';
 import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
@@ -102,7 +102,21 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
       .orderBy('level.productVariantId').addOrderBy('level.stockLocationId').setLock('pessimistic_write').getMany();
   }
   async forRelease(...args: Parameters<StockLocationStrategy['forRelease']>) {
-    await this.lockOrderStock('forRelease', args[0], args[2]);
+    const [ctx, , orderLine, quantity] = args;
+    await this.lockOrderStock('forRelease', ctx, orderLine);
+    if (!orderLine.customFields?.tallyClientLineId) return this.inner.forRelease(...args);
+    // #1275: as #1261 in forCancellation: a cancel that waited for the lock would release the same items twice, so look
+    // again now. The sum is Vendure's own (cancelOrderByOrderLines; a sale is negative), not cancelledQuantity, so this
+    // never refuses a cancel that Vendure alone would accept.
+    const connection = this.injector.get(TransactionalConnection);
+    const where = { orderLine: { id: orderLine.id } };
+    const sum = (rows: Array<{ quantity: number }>) => rows.reduce((total, row) => total + row.quantity, 0);
+    const left = sum(await connection.getRepository(ctx, Allocation).find({ where }))
+      + sum(await connection.getRepository(ctx, Sale).find({ where })) - sum(await connection.getRepository(ctx, Release).find({ where }));
+    if (quantity > left) {
+      throw new UserInputError(`Order line ${orderLine.id}: ${quantity} would be released, but only ${Math.max(0, left)} of it is `
+        + 'still allocated. Nothing was changed; reload the order and try again.');
+    }
     return this.inner.forRelease(...args);
   }
   async forSale(...args: Parameters<StockLocationStrategy['forSale']>) {
