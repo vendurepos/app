@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  Order, OrderService, RequestContextService, StockLevel, StockLocationService, StockMovementService, TransactionalConnection,
+  Order, OrderService, RequestContextService, StockLevel, StockLocationService, StockMovementService, TransactionalConnection, isGraphQlErrorResult,
 } from '@vendure/core';
 import type { Cancellation } from '@vendure/core';
 import type { INestApplicationContext } from '@nestjs/common';
@@ -97,6 +97,16 @@ describe('#1261: an admin cancel and a till refund never put the same items back
   const cancel = (sale: Sale, level?: Level, lines?: Array<{ orderLineId: string; quantity: number }>) => admin(
     'mutation($input: CancelOrderInput!) { cancelOrder(input: $input) { ... on Order { state } ... on ErrorResult { errorCode } } }',
     { input: { orderId: sale.id, ...(lines ? { lines } : {}) } }, level) as Promise<Answer>;
+  // As another caller of OrderService.cancelOrder: without the resolver's lock (#1299), so the stock strategy has to refuse.
+  async function cancelInService(sale: Sale, level: Level = 'read committed', lines?: Array<{ orderLineId: string; quantity: number }>): Promise<Answer> {
+    const { app } = instances[level];
+    const input = { orderId: decode(sale.id), ...(lines ? { lines: lines.map(line => ({ ...line, orderLineId: decode(line.orderLineId) })) } : {}) };
+    try {
+      const ctx = await app.get(RequestContextService).create({ apiType: 'admin' });
+      const result = await app.get(TransactionalConnection).withTransaction(ctx, tx => app.get(OrderService).cancelOrder(tx, input));
+      return isGraphQlErrorResult(result) ? { errorCode: result.errorCode } : { state: result.state };
+    } catch (error) { return { errors: [(error as Error).message] }; }
+  }
 
   const onHand = async (variantId: string) => Number((await connection.rawConnection.query(
     'SELECT sum("stockOnHand") AS sum FROM stock_level WHERE "productVariantId" = $1', [variantId]))[0].sum);
@@ -143,7 +153,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
   async function waitsForOrder() {
     for (const start = performance.now(); performance.now() - start < 5_000;) {
       const rows = await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND state = 'active'
-        AND wait_event_type = 'Lock' AND query LIKE 'SELECT "order".%' AND cardinality(pg_blocking_pids(pid)) > 0`);
+        AND wait_event_type = 'Lock' AND (query LIKE 'SELECT "order".%' OR query LIKE 'UPDATE "order"%') AND cardinality(pg_blocking_pids(pid)) > 0`);
       if (rows.length === 1) return true;
       await new Promise(resolve => setTimeout(resolve, 25));
     }
@@ -184,12 +194,12 @@ describe('#1261: an admin cancel and a till refund never put the same items back
 
   it.each(LEVELS)('A: a cancel at %s that waited behind a till refund with restock is refused, and works when sent again', async level => {
     const sale = await sell(2);
-    const [till, answer] = await race(() => post(refund(sale, 2)), () => cancel(sale, level));
+    const [till, answer] = await race(() => post(refund(sale, 2)), () => cancelInService(sale, level));
     expect(till).toMatchObject({ status: 'applied' });
     expect(await stored(sale)).toEqual({ state: 'Delivered', lines: [{ stock: 0, cancelled: 2 }] });
     expect(answer).toEqual(level === 'read committed' ? refusal(sale, 2, 0)
       : { errors: [expect.stringContaining('could not serialize access')] });
-    expect(await cancel(sale, level)).toEqual({ state: 'Cancelled' });
+    expect(await cancelInService(sale, level)).toEqual({ state: 'Cancelled' });
     expect(await stored(sale)).toEqual({ state: 'Cancelled', lines: [{ stock: 0, cancelled: 2 }] });
   });
 
@@ -218,11 +228,11 @@ describe('#1261: an admin cancel and a till refund never put the same items back
 
   it('C: the till put back 1 of 3 while the cancel of all 3 waited: refused, and the other 2 go back when sent again', async () => {
     const sale = await sell(3);
-    const [till, answer] = await race(() => post(refund(sale, 1)), () => cancel(sale));
+    const [till, answer] = await race(() => post(refund(sale, 1)), () => cancelInService(sale));
     expect(till).toMatchObject({ status: 'applied' });
     expect(await stored(sale)).toEqual({ state: 'Delivered', lines: [{ stock: -2, cancelled: 1 }] });
     expect(answer).toEqual(refusal(sale, 3, 2));
-    expect(await cancel(sale)).toEqual({ state: 'Cancelled' });
+    expect(await cancelInService(sale)).toEqual({ state: 'Cancelled' });
     expect(await stored(sale)).toEqual({ state: 'Cancelled', lines: [{ stock: 0, cancelled: 3 }] });
   });
 
@@ -246,7 +256,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
 
   it('F: of two cancels of one order at once, the second is refused', async () => {
     const sale = await sell(2);
-    const [first, second] = await race(() => cancel(sale), () => cancel(sale));
+    const [first, second] = await race(() => cancelInService(sale), () => cancelInService(sale));
     expect(await stored(sale)).toEqual({ state: 'Cancelled', lines: [{ stock: 0, cancelled: 2 }] });
     expect(first).toEqual({ state: 'Cancelled' });
     expect(second).toEqual(refusal(sale, 2, 0));
@@ -333,7 +343,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
   ] as const)('Q: a cancel at %s that waited behind the same cancel does not release the %s line again', async (level, _, item) => {
     const { sale, before } = await sellAllocated(2, [item, MUG]);
     const lines = [{ orderLineId: sale.lines[0].id, quantity: 2 }];
-    const [first, second] = await race(() => cancel(sale, 'read committed', lines), () => cancel(sale, level, lines), releasing());
+    const [first, second] = await race(() => cancelInService(sale, 'read committed', lines), () => cancelInService(sale, level, lines), releasing());
     expect(first).toEqual({ state: 'Delivered' });
     expect({ allocated: await allocated(item.stored()), releases: await releases(sale) }).toEqual({ allocated: before, releases: [2] });
     expect(second).toEqual(level === 'read committed' ? releaseRefusal(sale, 2, 0)
@@ -342,31 +352,24 @@ describe('#1261: an admin cancel and a till refund never put the same items back
 
   it('R: of two cancels of one allocated order at once, the second is refused', async () => {
     const { sale, before } = await sellAllocated(2);
-    const [first, second] = await race(() => cancel(sale), () => cancel(sale), releasing());
+    const [first, second] = await race(() => cancelInService(sale), () => cancelInService(sale), releasing());
     expect(first).toEqual({ state: 'Cancelled' });
     expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before, releases: [2] });
     expect(second).toEqual(releaseRefusal(sale, 2, 0));
     expect((await stored(sale)).state).toBe('Cancelled');
   });
 
-  it('S: two cancels of 1 of 3 allocated items at once both succeed', async () => {
-    const { sale, before } = await sellAllocated(3);
-    const one = () => cancel(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 1 }]);
-    expect(await race(one, one, releasing())).toEqual([{ state: 'Delivered' }, { state: 'Delivered' }]);
-    expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before + 1, releases: [1, 1] });
-  });
-
   it('T: a cancel that waited while the items were fulfilled again is refused, and puts them back in stock when sent again', async () => {
     const { sale, before } = await sellAllocated(2);
     // Vendure's default fulfilment process keeps the service of the last instance started, here the serializable one. It
     // still writes in the read committed transaction of the request.
-    const [again, answer] = await race(() => fulfilAgain(sale, 2), () => cancel(sale),
+    const [again, answer] = await race(() => fulfilAgain(sale, 2), () => cancelInService(sale),
       { service: instances.serializable.app.get(StockMovementService), method: 'createSalesForOrder' });
     expect(again).toEqual({ id: expect.any(String) });
     expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before, releases: [] });
     expect((await stored(sale)).lines[0].stock).toBe(-2);
     expect(answer).toEqual(releaseRefusal(sale, 2, 0));
-    expect(await cancel(sale)).toEqual({ state: 'Cancelled' });
+    expect(await cancelInService(sale)).toEqual({ state: 'Cancelled' });
     expect(await stored(sale)).toMatchObject({ state: 'Cancelled', lines: [{ stock: 0 }] });
     expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before, releases: [] });
   });
@@ -386,7 +389,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
 
   it('V: of two cancels of an added line at once, the second is refused', async () => {
     const sale = await clearLineId(await sell(2));
-    const [first, second] = await race(() => cancel(sale), () => cancel(sale));
+    const [first, second] = await race(() => cancelInService(sale), () => cancelInService(sale));
     expect(await stored(sale)).toEqual({ state: 'Cancelled', lines: [{ stock: 0, cancelled: 2 }] });
     expect(first).toEqual({ state: 'Cancelled' });
     expect(second).toEqual(refusal(sale, 2, 0));
@@ -395,7 +398,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
   it('W: of two cancels of an added line that is allocated again, the second is refused', async () => {
     const { sale, before } = await sellAllocated(2);
     await clearLineId(sale);
-    const [first, second] = await race(() => cancel(sale), () => cancel(sale), releasing());
+    const [first, second] = await race(() => cancelInService(sale), () => cancelInService(sale), releasing());
     expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before, releases: [2] });
     expect(first).toEqual({ state: 'Cancelled' });
     expect(second).toEqual(releaseRefusal(sale, 2, 0));
@@ -403,7 +406,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
 
   it('X: a cancel of an added line that waited behind a till refund with restock is refused', async () => {
     const sale = await clearLineId(await sell(2));
-    const [till, answer] = await race(() => post(refund(sale, 2)), () => cancel(sale));
+    const [till, answer] = await race(() => post(refund(sale, 2)), () => cancelInService(sale));
     expect(till).toMatchObject({ status: 'applied' });
     expect(await stored(sale)).toEqual({ state: 'Delivered', lines: [{ stock: 0, cancelled: 2 }] });
     expect(answer).toEqual(refusal(sale, 2, 0));
@@ -413,6 +416,116 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     const sale = await clearLineId(await sell(2, [FREE, MUG]));
     expect(await cancel(sale)).toEqual({ state: 'Cancelled' });
     expect(await stored(sale)).toEqual({ state: 'Cancelled', lines: [{ stock: 0, cancelled: 2 }, { stock: 0, cancelled: 2 }] });
+  });
+
+  // #1299: Vendure writes the quantity it read, less its own, so a cancel has to wait before Vendure reads anything.
+  describe('#1299: two cancels of parts of one order at once are both counted', () => {
+    const BEANS = { ...FREE, unitPriceMinor: 500 };
+    const part = (sale: Sale, quantity: number, level?: Level, line = sale.lines[0]) => () => cancel(sale, level, [{ orderLineId: line.id, quantity }]);
+    // From the database, as stored(), with the order's total and what is left of each line.
+    async function figures(sale: Sale) {
+      const [{ total }] = await connection.rawConnection.query(
+        'SELECT ("subTotalWithTax" + "shippingWithTax")::int AS total FROM "order" WHERE id = $1', [decode(sale.id)]);
+      const left: number[] = [];
+      for (const line of sale.lines) {
+        left.push((await connection.rawConnection.query('SELECT quantity FROM order_line WHERE id = $1', [decode(line.id)]))[0].quantity);
+      }
+      return { ...await stored(sale), total, left };
+    }
+    const total = (sale: Sale, left: number[]) => sale.lines.reduce((sum, line, index) => sum + left[index] * line.proratedUnitPriceWithTax, 0);
+    const lines = {
+      'fulfilled': async () => ({ before: await allocated(MUG.stored()), sale: await sell(3) }),
+      'allocated again': () => sellAllocated(3),
+      'put back by the till': async () => {
+        const [before, sale] = [await allocated(MUG.stored()), await sell(3)];
+        expect(await post(refund(sale, 3))).toMatchObject({ status: 'applied' });
+        return { before, sale };
+      },
+      'added by an admin': async () => ({ before: await allocated(MUG.stored()), sale: await clearLineId(await sell(3)) }),
+    };
+
+    it.each([
+      ['fulfilled', 1, { stock: -1, cancelled: 2 }, 0, []],
+      ['fulfilled', 2, { stock: 0, cancelled: 3 }, 0, []],
+      ['allocated again', 1, { stock: 0, cancelled: 3 }, 1, [1, 1]],
+      ['allocated again', 2, { stock: 0, cancelled: 3 }, 0, [1, 2]],
+      ['put back by the till', 1, { stock: 0, cancelled: 3 }, 0, []],
+      ['put back by the till', 2, { stock: 0, cancelled: 3 }, 0, []],
+      ['added by an admin', 1, { stock: -1, cancelled: 2 }, 0, []],
+    ] as const)('BA: 3 items %s: a cancel of 1 and a waiting cancel of %i both succeed', async (kind, quantity, line, stillAllocated, released) => {
+      const { sale, before } = await lines[kind]();
+      const answers = await race(part(sale, 1), part(sale, quantity), kind === 'allocated again' ? releasing() : undefined);
+      const [left, state] = quantity === 1 ? [1, 'Delivered'] : [0, 'Cancelled'];
+      expect(await figures(sale)).toEqual({ state, lines: [line], total: total(sale, [left]), left: [left] });
+      expect(answers).toEqual([{ state: 'Delivered' }, { state }]);
+      expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before + stillAllocated, releases: released });
+    });
+
+    it.each(LEVELS.slice(1))('BB: a cancel of 1 of 3 at %s that waited behind another fails, and changes nothing', async level => {
+      const { sale, before } = await lines.fulfilled();
+      const [first, second] = await race(part(sale, 1), part(sale, 1, level));
+      expect(first).toEqual({ state: 'Delivered' });
+      expect(second).toEqual({ errors: [expect.stringContaining('could not serialize access')] });
+      expect(await figures(sale)).toEqual({ state: 'Delivered', lines: [{ stock: -2, cancelled: 1 }], total: total(sale, [2]), left: [2] });
+      expect(await allocated(MUG.stored())).toBe(before);
+    });
+
+    it('BC: a cancel of 1 of the first line and a waiting cancel of 1 of the second both succeed', async () => {
+      const before = [await allocated(MUG.stored()), await allocated(BEANS.stored())];
+      const sale = await sell(3, [MUG, BEANS]);
+      expect(await race(part(sale, 1), part(sale, 1, undefined, sale.lines[1]))).toEqual([{ state: 'Delivered' }, { state: 'Delivered' }]);
+      const line = { stock: -2, cancelled: 1 };
+      expect(await figures(sale)).toEqual({ state: 'Delivered', lines: [line, line], total: total(sale, [2, 2]), left: [2, 2] });
+      expect([await allocated(MUG.stored()), await allocated(BEANS.stored())]).toEqual(before);
+    });
+
+    it('BD: a cancel of 2 of 2 that waited behind the same cancel gets the answer of Vendure, and the items go back once', async () => {
+      const before = await allocated(MUG.stored());
+      const sale = await sell(2);
+      const [first, second] = await race(part(sale, 2), part(sale, 2));
+      expect(first).toEqual({ state: 'Cancelled' });
+      expect(second).toEqual({ errorCode: 'QUANTITY_TOO_GREAT_ERROR' });
+      expect(await figures(sale)).toEqual({ state: 'Cancelled', lines: [{ stock: 0, cancelled: 2 }], total: 0, left: [0] });
+      expect(await allocated(MUG.stored())).toBe(before);
+    });
+
+    it('BE: a storefront order keeps what Vendure does: only a new total writes its row', async () => {
+      const before = await allocated(MUG.stored());
+      const sale = await makeStorefront(await sell(3, [FREE, MUG]));
+      // xmin changes with every write of the row, also one that leaves updatedAt alone.
+      const row = async () => (await connection.rawConnection.query('SELECT xmin::text, "updatedAt" FROM "order" WHERE id = $1', [decode(sale.id)]))[0];
+      const rows = [await row()];
+      for (const line of [sale.lines[0], sale.lines[1], sale.lines[1]]) {
+        expect(await part(sale, 1, undefined, line)()).toEqual({ state: 'Delivered' });
+        rows.push(await row());
+      }
+      expect(rows[1]).toEqual(rows[0]);
+      expect(rows[2].updatedAt.getTime()).toBeGreaterThan(rows[1].updatedAt.getTime());
+      expect(rows[3].updatedAt.getTime()).toBeGreaterThan(rows[2].updatedAt.getTime());
+      expect(await figures(sale)).toEqual({ state: 'Delivered', total: total(sale, [2, 1]), left: [2, 1],
+        lines: [{ stock: -2, cancelled: 1 }, { stock: -1, cancelled: 2 }] });
+      expect(await allocated(MUG.stored())).toBe(before);
+    });
+
+    it('BF: cancelling an order that does not exist gets the answer of Vendure', async () => {
+      expect(await cancel({ id: 'T_999999' } as Sale)).toEqual({ errors: ['No Order with the id "999999" could be found'] });
+    });
+
+    it('BG: an admin without UpdateOrder cannot cancel', async () => {
+      const sale = await sell(3);
+      const { id } = await admin('mutation($input: CreateRoleInput!) { createRole(input: $input) { id } }',
+        { input: { code: 'reads-orders', description: 'Reads orders', permissions: ['ReadOrder'] } }) as { id: string };
+      const emailAddress = 'reads-orders@till.example';
+      expect(await admin('mutation($input: CreateAdministratorInput!) { createAdministrator(input: $input) { id } }',
+        { input: { firstName: 'Reads', lastName: 'Orders', emailAddress, password: 'till-password', roleIds: [id] } })).toEqual({ id: expect.any(String) });
+      try {
+        await adminClient.asUserWithCredentials(emailAddress, 'till-password');
+        expect(await part(sale, 1)()).toEqual({ errors: ['You are not currently authorized to perform this action'] });
+      } finally {
+        await adminClient.asSuperAdmin();
+      }
+      expect(await figures(sale)).toEqual({ state: 'Delivered', lines: [{ stock: -3, cancelled: 0 }], total: total(sale, [3]), left: [3] });
+    });
   });
 
   // #1293: the same for a sale. What Vendure lets a fulfilment that waited take is as stale as in #1261.
@@ -542,7 +655,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     it('J: the till put back 4 of 5 while a cancel of the last one waited: both succeed', async () => {
       const sale = await sellSplit();
       const [till, answer] = await race(() => post(refund(sale, 4)),
-        () => cancel(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 1 }]));
+        () => cancelInService(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 1 }]));
       expect(till).toMatchObject({ status: 'applied' });
       expect(answer).toEqual({ state: 'Delivered' });
       expect(await stock(sale)).toBe(0);
@@ -550,7 +663,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
 
     it('K: the till put back all 5 while a cancel of the order waited: refused', async () => {
       const sale = await sellSplit();
-      const [till, answer] = await race(() => post(refund(sale, 5)), () => cancel(sale));
+      const [till, answer] = await race(() => post(refund(sale, 5)), () => cancelInService(sale));
       expect(till).toMatchObject({ status: 'applied' });
       expect(answer).toEqual(refusal(sale, 5, 0));
       expect(await stock(sale)).toBe(0);
