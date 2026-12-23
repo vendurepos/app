@@ -110,6 +110,8 @@ export const CASH_ROUNDING_BOUND_FACTOR = 2;
 export const SETUP_LOCK_NAMESPACE = 0x7a11;
 // Ruling 14: (CUSTOMER_LOCK_NAMESPACE, hashtext(email)) serialises creating a customer per email.
 export const CUSTOMER_LOCK_NAMESPACE = 0x7a12;
+// #1262: with hashtext(lower(email)) & 255 appended, the tally_command row every sale that creates a customer writes.
+export const CUSTOMER_LOCK_ROW_PREFIX = 'customer-lock:';
 // ADR 0003: (REGISTER_LOCK_NAMESPACE, hashtext of the channel and register) serialises a register's commands across
 // tills and instances.
 export const REGISTER_LOCK_NAMESPACE = 0x7a13;

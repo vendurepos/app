@@ -4,9 +4,10 @@ import { IsNull } from 'typeorm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand, TallyPosPlugin, TransientCommandError } from '../src';
 import type { OrderCreateResult } from '../src';
+import { markTallyRoute } from '../src/config/strategies';
 import { WALK_IN_EMAIL } from '../src/service/constants';
 import type { CommandEnvelope, OrderCreatePayload } from '../src/vendored/commands';
-import { createPluginTestEnvironment } from './env';
+import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 // VP3-4b (Front desk rulings 8 and 14, VP3 investigation Q3): concurrent sales for one customer never wait unbounded,
@@ -18,6 +19,7 @@ describe('VP3-4b: concurrent customer lookups', () => {
   let connection: TransactionalConnection;
   let recipe: OrderCreateService;
   let second: { id: string; token: string };
+  const instances: Awaited<ReturnType<typeof bootstrapSecondInstance>>['app'][] = [];
   beforeAll(async () => {
     await environment.init();
     connection = server.app.get(TransactionalConnection);
@@ -46,7 +48,10 @@ describe('VP3-4b: concurrent customer lookups', () => {
       { input: [variantIds.mug[0], variantIds.print[0]].map(id => ({ id, trackInventory: 'FALSE' })) });
   });
   afterEach(() => { recipe.testObserver = undefined; vi.restoreAllMocks(); });
-  afterAll(() => server.destroy());
+  afterAll(async () => {
+    for (const app of instances) await app.close();
+    await server.destroy();
+  });
 
   const mug = (email?: string) => orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }], undefined,
     email ? { email } : undefined);
@@ -59,18 +64,20 @@ describe('VP3-4b: concurrent customer lookups', () => {
   };
   const status = (settled: { value?: OrderCreateResult; error?: unknown }) => settled.value?.status ?? String(settled.error);
   // Holds the sale's transaction (customer found or created, linked, order saved) at its first line until released.
-  function hold(input: CommandEnvelope<OrderCreatePayload>) {
+  function hold(input: CommandEnvelope<OrderCreatePayload>, service = recipe) {
     let entered!: () => void;
     let release!: () => void;
     const reached = new Promise<void>(resolve => { entered = resolve; });
     const released = new Promise<void>(resolve => { release = resolve; });
-    recipe.testObserver = async (stage, _ctx, order) => {
+    const held = { reached, release, isolation: '' };
+    service.testObserver = async (stage, ctx, order) => {
       if (stage === 'addItemToOrder' && order.customFields.tallyClientOrderId === input.payload.clientOrderId) {
+        held.isolation = (await connection.getRepository(ctx, TallyCommand).query('SHOW transaction_isolation'))[0].transaction_isolation;
         entered();
         await released;
       }
     };
-    return { reached, release };
+    return held;
   }
   // Polls pg_stat_activity, on a pooled connection outside every sale, until a statement matching the pattern waits on a lock.
   async function lockWait(pattern: string, limitMs: number) {
@@ -145,6 +152,90 @@ describe('VP3-4b: concurrent customer lookups', () => {
       .toEqual({ blocked: true, results: ['applied', 'applied'], customers: 1 });
     const id = String(customers[0].id);
     expect(await Promise.all(results.map(result => orderCustomer(result.value)))).toEqual([id, id]);
+  });
+
+  it.each([
+    ['repeatable read', 'repeatable read'],
+    ['read committed', 'repeatable read'],
+    ['read committed', 'serializable'],
+    ['repeatable read', 'read committed'],
+  ])('#1262: two first sales with one new email, the first at %s and the second at %s, create one customer', async (firstLevel, secondLevel) => {
+    const email = `i1262-${firstLevel}-${secondLevel}-${Date.now()}@example.com`.replaceAll(' ', '-');
+    const a = mug(email);
+    const b = print(email);
+    const higher = secondLevel === 'read committed' ? firstLevel : secondLevel;
+    const { app } = await bootstrapSecondInstance(connection.rawConnection.options.database as string, {
+      dbConnectionOptions: { extra: { options: `-c default_transaction_isolation=${higher.replace(' ', '\\ ')}` } },
+    });
+    instances.push(app);
+    expect((await app.get(TransactionalConnection).rawConnection.query('SHOW default_transaction_isolation'))[0])
+      .toEqual({ default_transaction_isolation: higher });
+    const service = app.get(OrderCreateService);
+    const resends: Array<{ id: string; code: string }> = [];
+    // As the till does: a sale answered 503 is sent again, here only for a serialization failure.
+    const runAt = async (level: string, command: CommandEnvelope<OrderCreatePayload>) => {
+      if (level === 'read committed') return run(command);
+      const ctx = markTallyRoute(await app.get(RequestContextService).create({ apiType: 'custom' }));
+      try {
+        return await service.create(ctx, command);
+      } catch (error) {
+        const cause = (error as TransientCommandError).cause as { driverError?: { code?: string }; code?: string } | undefined;
+        const code = cause?.driverError?.code ?? cause?.code;
+        if (!(error instanceof TransientCommandError) || code !== '40001') throw error;
+        resends.push({ id: command.id, code });
+        return service.create(ctx, command);
+      }
+    };
+    const held = hold(a, firstLevel === 'read committed' ? recipe : service);
+    const first = timed(runAt(firstLevel, a));
+    await held.reached;
+    const secondSale = timed(runAt(secondLevel, b));
+    const blocked = await lockWait('%pg_advisory_xact_lock%', 3_000);
+    held.release();
+    const results = await Promise.all([first, secondSale]);
+    const customers = await connection.rawConnection.getRepository(Customer).find({ where: { emailAddress: email, deletedAt: IsNull() } });
+    expect({ firstLevel: held.isolation, blocked, results: results.map(status), customers: customers.length, resends }).toEqual({
+      firstLevel, blocked: true, results: ['applied', 'applied'], customers: 1,
+      resends: secondLevel === 'read committed' ? [] : [{ id: b.id, code: '40001' }],
+    });
+    const id = String(customers[0].id);
+    expect(await Promise.all(results.map(result => orderCustomer(result.value)))).toEqual([id, id]);
+  });
+
+  // New emails with their lock row's number, as Postgres computes it.
+  const candidates = async (name: string): Promise<Array<{ email: string; n: number }>> => connection.rawConnection.query(
+    `SELECT email, hashtext(lower(email)) & 255 AS n FROM (SELECT $1 || i || '@example.com' AS email FROM generate_series(1, 2000) i) e`,
+    [`i1262-${name}-${Date.now()}-`]);
+
+  it('#1262: first sales for two new emails with different lock rows do not wait for each other', async () => {
+    const [one, ...rest] = await candidates('apart');
+    const a = mug(one.email);
+    const b = print(rest.find(other => other.n !== one.n)!.email);
+    const held = hold(a);
+    const first = timed(run(a));
+    await held.reached;
+    const secondSale = timed(run(b));
+    const quick = await Promise.race([secondSale, new Promise<'late'>(resolve => setTimeout(() => resolve('late'), 3_000))]);
+    held.release();
+    const results = await Promise.all([first, secondSale]);
+    expect(quick === 'late' ? 'late' : status(quick)).toBe('applied');
+    expect(results.map(status)).toEqual(['applied', 'applied']);
+  });
+
+  it('#1262: a later new email with the same lock row reuses it; the row is no command and never holds the email', async () => {
+    const [one, ...rest] = await candidates('same');
+    const two = rest.find(other => other.n === one.n)!;
+    const lockRows = () => connection.rawConnection.query(`SELECT "id", "channelId", "clientOrderId", "fingerprint", "status", "result", "topUps"
+      FROM tally_command WHERE "status" = 'lock' ORDER BY "id"`) as Promise<Array<{ id: string }>>;
+    expect(await run(mug(one.email))).toMatchObject({ status: 'applied' });
+    const before = await lockRows();
+    expect(before.filter(row => row.id === `customer-lock:${one.n}`)).toEqual([{ id: `customer-lock:${one.n}`, channelId: '',
+      clientOrderId: null, fingerprint: '', status: 'lock', result: null, topUps: null }]);
+    expect(await run(print(two.email))).toMatchObject({ status: 'applied' });
+    expect(await lockRows()).toEqual(before);
+    expect(await connection.rawConnection.query(`SELECT c."id" FROM tally_command c
+      WHERE position($1 IN lower(c::text)) > 0 OR position($2 IN lower(c::text)) > 0`, [one.email, two.email])).toEqual([]);
+    expect(await adminClient.query(parse('query { tallyNeedsAdminCommands { id } }'))).toEqual({ tallyNeedsAdminCommands: [] });
   });
 
   it('ruling 15: a new-id resend of an in-progress first sale for a new email answers 503 timeout; after commit the retry returns the recorded result', async () => {

@@ -23,7 +23,7 @@ import { payloadShapeErrors } from '../vendored/payload-shape';
 import { ratePpmFromPercent } from '../vendored/tax-exact';
 import {
   STRIPE_TERMINAL_SETUP_REFUSAL,
-  IN_STORE_COLLECTION, CUSTOMER_LOCK_NAMESPACE, ORDER_CREATE_VERSIONS, TALLY_CUSTOM_ITEM_SKU, TALLY_DISCOUNT_SKU, TALLY_FEE_SKU,
+  IN_STORE_COLLECTION, CUSTOMER_LOCK_NAMESPACE, CUSTOMER_LOCK_ROW_PREFIX, ORDER_CREATE_VERSIONS, TALLY_CUSTOM_ITEM_SKU, TALLY_DISCOUNT_SKU, TALLY_FEE_SKU,
   TALLY_NO_TAX_CATEGORY, TALLY_CASH_ROUNDING_SKU, TALLY_ROUNDING_SKU, TALLY_STRIPE_TERMINAL_HANDLER_CODE, TAX_EXEMPT_SUPPORT, WALK_IN_EMAIL, SHOP_CANCEL_REASON,
 } from './constants';
 import { cashRoundingPayloadErrors, cashRoundingRefusal, cashRoundingSum, cashRoundingUnexplained, withoutCashRounding } from './cash-rounding';
@@ -877,6 +877,13 @@ export class OrderCreateService {
         // commit (bounded by the recipe's lock timeout). An existing customer, the walk-in included, never takes it.
         // VP3-4d: keyed on lower(email), as the lookup matches, since Vendure lowercases only what looks like an email.
         await customers.query('SELECT pg_advisory_xact_lock($1, hashtext(lower($2)))', [CUSTOMER_LOCK_NAMESPACE, emailAddress]);
+        // #1262: above READ COMMITTED the lookup below cannot see a customer committed while this sale waited, so both sales
+        // write one row and Postgres refuses the later one with 40001: a 503, and the resend finds the customer. DO NOTHING
+        // would write nothing. Every level writes it, since the sale that waits may be on another server at a higher level.
+        // The ids are a fixed set of 256, so the rows never pile up and hold no email; at worst two emails sharing one wait or retry.
+        await this.connection.getRepository(ctx, TallyCommand).createQueryBuilder().insert()
+          .values({ id: () => `'${CUSTOMER_LOCK_ROW_PREFIX}' || (hashtext(lower(:emailAddress)) & 255)`, channelId: '', fingerprint: '', status: 'lock' })
+          .orUpdate(['status'], ['id']).setParameter('emailAddress', emailAddress).callListeners(false).updateEntity(false).execute();
         customer = await this.findByEmail(ctx, emailAddress);
       }
       progress.written = true; // The recipe's first write follows: nothing it raises from here is stored.
