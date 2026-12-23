@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import {
   Order, OrderService, RequestContextService, StockLevel, StockLocationService, StockMovementService, TransactionalConnection,
 } from '@vendure/core';
+import type { Cancellation } from '@vendure/core';
 import type { INestApplicationContext } from '@nestjs/common';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { cancelledQuantity } from '../src/config/strategies';
 import type { CommandResult } from '../src/vendored/commands';
 import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -26,6 +28,19 @@ function gate() {
   const opened = new Promise<void>(resolve => { open = resolve; });
   return { open, opened };
 }
+
+// One list per transaction, with the [location, quantity] of each of its rows.
+it.each<[string, Array<Array<[string, number]>>, number]>([
+  ['one transaction, 5 at each of two locations', [[['A', 5], ['B', 5]]], 5],
+  ['one transaction, 2 and 3 at one location', [[['A', 2], ['A', 3]]], 5],
+  ['two transactions, 4 at A and then 1 at B', [[['A', 4]], [['B', 1]]], 5],
+  ['two transactions, 4 at each of two locations and then 1 at A', [[['A', 4], ['B', 4]], [['A', 1]]], 5],
+  ['no rows', [], 0],
+])('P: cancelledQuantity of %s', (_, transactions, expected) => {
+  const rows = transactions.flatMap((items, second) => items.map(([stockLocationId, quantity]) => (
+    { createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, second)), stockLocationId, quantity })));
+  expect(cancelledQuantity(rows as unknown as Cancellation[])).toBe(expected);
+});
 
 // #1261: Vendure's cancelOrder decides what goes back into stock before the plugin locks the order, so a cancel that
 // waited behind a till refund with restock put the same items back a second time.
@@ -299,6 +314,9 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       expect(await movements(sale, 'ALLOCATION')).toHaveLength(2);
       return sale;
     }
+    const fulfilAgain = (sale: Sale) => admin(`mutation($input: FulfillOrderInput!) { addFulfillmentToOrder(input: $input) {
+      ... on Fulfillment { id } ... on ErrorResult { errorCode } } }`, { input: { lines: [{ orderLineId: sale.lines[0].id, quantity: 5 }],
+      handler: { code: 'manual-fulfillment', arguments: [{ name: 'method', value: 'x' }, { name: 'trackingCode', value: '' }] } } }) as Promise<{ id: string }>;
 
     it('I: its fulfilment is cancelled, it is fulfilled again, and that one is cancelled too', async () => {
       const sale = await sellSplit();
@@ -306,9 +324,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       expect(await stock(sale)).toBe(0);
       const rows = await movements(sale, 'CANCELLATION');
       expect(rows).toEqual([{ quantity: 5, createdAt: rows[0].createdAt }, { quantity: 5, createdAt: rows[0].createdAt }]);
-      const again = await admin(`mutation($input: FulfillOrderInput!) { addFulfillmentToOrder(input: $input) {
-        ... on Fulfillment { id } ... on ErrorResult { errorCode } } }`, { input: { lines: [{ orderLineId: sale.lines[0].id, quantity: 5 }],
-        handler: { code: 'manual-fulfillment', arguments: [{ name: 'method', value: 'x' }, { name: 'trackingCode', value: '' }] } } }) as { id: string };
+      const again = await fulfilAgain(sale);
       expect(await stock(sale)).toBe(-5);
       expect(await cancelFulfilment(again.id)).toEqual({ state: 'Cancelled' });
       expect(await stock(sale)).toBe(0);
@@ -328,6 +344,30 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       const [till, answer] = await race(() => post(refund(sale, 5)), () => cancel(sale));
       expect(till).toMatchObject({ status: 'applied' });
       expect(answer).toEqual(refusal(sale, 5, 0));
+      expect(await stock(sale)).toBe(0);
+    });
+
+    it('M: a till refund of 4 and then of the last one put back all 5', async () => {
+      const sale = await sellSplit();
+      expect(await post(refund(sale, 4))).toMatchObject({ status: 'applied' });
+      expect(await post(refund(sale, 1))).toMatchObject({ status: 'applied' });
+      expect(await stock(sale)).toBe(0);
+    });
+
+    it('N: its fulfilment is cancelled, it is fulfilled again, and a till refund puts back all 5', async () => {
+      const sale = await sellSplit();
+      expect(await cancelFulfilment(sale.fulfillments[0].id)).toEqual({ state: 'Cancelled' });
+      await fulfilAgain(sale);
+      expect(await stock(sale)).toBe(-5);
+      expect(await post(refund(sale, 5))).toMatchObject({ status: 'applied' });
+      expect(await stock(sale)).toBe(0);
+    });
+
+    it('O: the till put back all 5, so cancelling the fulfilment is refused', async () => {
+      const sale = await sellSplit();
+      expect(await post(refund(sale, 5))).toMatchObject({ status: 'applied' });
+      expect(await stock(sale)).toBe(0);
+      expect(await cancelFulfilment(sale.fulfillments[0].id)).toEqual(refusal(sale, 5, 0));
       expect(await stock(sale)).toBe(0);
     });
   });

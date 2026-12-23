@@ -48,7 +48,8 @@ export function unprotectedStockWrites() {
 
 // #1261: For one cancel Vendure writes a Cancellation per stock location, each with the full quantity. Rows written in one
 // transaction share createdAt (the database's now()): add up per location, take the largest sum, add the transactions.
-function cancelledQuantity(rows: Cancellation[]) {
+// The restock of a till refund (refund.service.ts) counts with it too (#1286).
+export function cancelledQuantity(rows: Cancellation[]) {
   const transactions = new Map<number, Map<ID, number>>();
   for (const { createdAt, stockLocationId, quantity } of rows) {
     const locations = transactions.get(createdAt.getTime()) ?? new Map<ID, number>();
