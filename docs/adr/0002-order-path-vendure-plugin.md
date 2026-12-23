@@ -812,6 +812,13 @@ it proves each of these with a test:
    finding 3) can still be stale within one transaction across lines; the
    lock does not change that, and POS lines already allocate on a copied
    context.
+
+   *Amended 2026-12-23 (#1261).* For a till line `forCancellation`, once
+   `lockOrderStock` has the locks, reads again what is still out (fulfilled
+   minus cancelled), refuses with a `UserInputError` a restock of more than
+   that, and otherwise writes the order row back unchanged so that a till
+   refund waiting above READ COMMITTED is sent again
+   (`test/cancel-restock-race.e2e.ts`).
 8. **Lines.** POS lines stay 1:1 with order lines, including two lines of
    the same variant.
 9. **Tenders.** Split tender and overpayment: the payments cover the order
