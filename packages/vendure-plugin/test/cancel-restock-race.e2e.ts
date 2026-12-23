@@ -526,6 +526,29 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       }
       expect(await figures(sale)).toEqual({ state: 'Delivered', lines: [{ stock: -3, cancelled: 0 }], total: total(sale, [3]), left: [3] });
     });
+
+    it.each(LEVELS)('BH: a cancel of the whole order at %s that waited while the till put back 1 of 3', async level => {
+      const sale = await sell(3);
+      const [till, answer] = await race(() => post(refund(sale, 1)), () => cancel(sale, level));
+      expect(till).toMatchObject({ status: 'applied' });
+      if (level !== 'read committed') {
+        expect(answer).toEqual({ errors: [expect.stringContaining('could not serialize access')] });
+        expect(await figures(sale)).toEqual({ state: 'Delivered', lines: [{ stock: -2, cancelled: 1 }], total: total(sale, [3]), left: [3] });
+      }
+      expect(level === 'read committed' ? answer : await cancel(sale, level)).toEqual({ state: 'Cancelled' });
+      expect(await figures(sale)).toEqual({ state: 'Cancelled', lines: [{ stock: 0, cancelled: 3 }], total: 0, left: [0] });
+    });
+
+    it('BI: a cancel of the whole order that waited while its items were fulfilled again puts them back in stock', async () => {
+      const { sale, before } = await sellAllocated(2);
+      // As test T explains.
+      const [again, answer] = await race(() => fulfilAgain(sale, 2), () => cancel(sale),
+        { service: instances.serializable.app.get(StockMovementService), method: 'createSalesForOrder' });
+      expect(again).toEqual({ id: expect.any(String) });
+      expect(answer).toEqual({ state: 'Cancelled' });
+      expect(await stored(sale)).toMatchObject({ state: 'Cancelled', lines: [{ stock: 0 }] });
+      expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before, releases: [] });
+    });
   });
 
   // #1293: the same for a sale. What Vendure lets a fulfilment that waited take is as stale as in #1261.
