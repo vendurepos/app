@@ -23,6 +23,7 @@ export function useRegisterBlind(session: Session, cashier: readonly string[] | 
 }
 /** Prefix for this device's record, per store and register, that the last cashier to press Close was blind. */
 export const BLIND_CLOSE_KEY_PREFIX = 'vendurepos.register.blindClose.';
+export function blindCloseKey(storeKey: string, registerId: string): string { return BLIND_CLOSE_KEY_PREFIX + storeKey + '.' + registerId; }
 
 /** #1209: keep the first value from the press, while closed or while the sheet is shown.
  * After a reload, wait for the register to load before deciding the close is over. */
@@ -59,7 +60,7 @@ const CLOSE_REFUSALS = [
 ];
 
 export function useCloserBlind(storeKey: string, registerId: string, liveBlind: boolean, store: KeyValueStore = defaultStore()): CloserBlind {
-  const key = BLIND_CLOSE_KEY_PREFIX + storeKey + '.' + registerId;
+  const key = blindCloseKey(storeKey, registerId);
   function readRecord() {
     try { return store.getItem(key) === '1' ? true : null; }
     catch { return null; }
