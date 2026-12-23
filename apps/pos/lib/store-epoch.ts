@@ -7,12 +7,13 @@ import { displayStoreId } from './customer-display';
 import { DEFAULT_CUSTOMER_KEY } from './default-customer';
 import { draftHoldsMoney } from './discard-parked';
 import { openOrderStore, ordersDatabaseName, registerCollections, removeOrderStore, type OrderStore } from './orders-db';
+import { blindCloseKey } from './register-blind';
 import { clearSavedCashiers } from './saved-cashiers';
 import { loadSearchFields } from './search-fields';
 import { defaultStore, type KeyValueStore, type Session } from './session';
 import { readSessionEpochs, servedEpochKey, sessionEpochsKey } from './session-epochs';
 import { TERMINAL_LEGS_KEY } from './terminal-legs';
-import { BOUND_REGISTER_ID_KEY, DISPLAY_DEVICE_KEY_KEY } from './till-ids';
+import { BOUND_REGISTER_ID_KEY, DISPLAY_DEVICE_KEY_KEY, OWN_REGISTER_ID_KEY } from './till-ids';
 
 export const STORE_EPOCH_KEY = 'vendurepos.store_epoch';
 // The plugin mints a UUID; anything longer, padded or empty is treated as absent.
@@ -141,6 +142,11 @@ export async function countUnsent(store: Session, { platform, kv = defaultStore(
 export async function clearStoreData(session: Session, kv: KeyValueStore = defaultStore()): Promise<void> {
   await removeOrderStore(ordersDatabaseName(session));
   await removeRxDatabase(databaseName({ ...session, searchFields: loadSearchFields(session, kv) }), appStorage());
+  // #1268: device storage cannot list its keys, so only the bound and own registers' blind-close records can be found.
+  for (const idKey of [BOUND_REGISTER_ID_KEY, OWN_REGISTER_ID_KEY]) {
+    const registerId = kv.getItem(idKey);
+    if (registerId) kv.removeItem(blindCloseKey(ordersDatabaseName(session), registerId));
+  }
   const scope = `${session.url}|${session.channelToken ?? ''}`;
   kv.removeItem(`${DEFAULT_CUSTOMER_KEY}:${scope}`);
   kv.removeItem(`${TERMINAL_LEGS_KEY}:${scope}`);

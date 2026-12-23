@@ -41,6 +41,8 @@ afterEach(() => { vi.restoreAllMocks(); });
 const settle = (served?: string, overrides: Partial<Pick<Parameters<typeof settleStoreEpoch>[2], 'readCapabilities' | 'reconcile'>> = {}) =>
   settleStoreEpoch(session, served, { kv, platform, readCapabilities: vi.fn().mockResolvedValue({ register: 0 }), ...overrides });
 const open = (store = session) => ordersDb.openOrderStore(ordersDb.ordersDatabaseName(store), platform);
+// #1268: written out, not built with the app's function, so a changed key format fails here.
+const blindRecord = (registerId: string, store = session) => `vendurepos.register.blindClose.${ordersDb.ordersDatabaseName(store)}.${registerId}`;
 
 function cashSale() {
   const builder = createOrderBuilder({ currency: 'EUR', taxContext: { getTaxRatePpm: () => 190000, pricesIncludeTax: false } });
@@ -129,11 +131,14 @@ it('S-5: a till with no served key records it on an unchanged epoch and clears n
 
 it('waits while a sale is unsent, keeps it and the old epoch', async () => {
   kv.setItem(storeEpochKey(session), 'old');
+  kv.setItem(BOUND_REGISTER_ID_KEY, 'drawer-1');
+  kv.setItem(blindRecord('drawer-1'), '1');
   const store = await open();
   const sale = await store.orders.insert(cashSale());
   await store.close();
   expect(await settle('new')).toEqual({ kind: 'waiting', unsent: 1 });
   expect(kv.getItem(storeEpochKey(session))).toBe('old');
+  expect(kv.getItem(blindRecord('drawer-1'))).toBe('1');
   const again = await open();
   expect((await again.orders.findOne(sale.id).exec())?.syncStatus).toBe('pending');
   await again.close();
@@ -311,6 +316,7 @@ it('skips the reconcile when no register is bound', async () => {
   expect(readCapabilities).not.toHaveBeenCalled();
   expect(reconcile).not.toHaveBeenCalled();
   expect(kv.getItem(BOUND_REGISTER_ID_KEY)).toBeNull();
+  expect(kv.getItem(OWN_REGISTER_ID_KEY)).toBeNull();
 });
 
 it('skips the reconcile below register 1', async () => {
@@ -471,6 +477,18 @@ it("clears this store's data and records the new epoch when nothing is unsent", 
   await preserved.close();
 });
 
+it("clears the blind-close records of this store's bound and own registers, not another channel's", async () => {
+  kv.setItem(storeEpochKey(session), 'old');
+  kv.setItem(BOUND_REGISTER_ID_KEY, 'drawer-1');
+  kv.setItem(OWN_REGISTER_ID_KEY, 'drawer-2');
+  const otherChannel = blindRecord('drawer-1', { ...session, channelToken: 'other' });
+  for (const key of [blindRecord('drawer-1'), blindRecord('drawer-2'), otherChannel]) kv.setItem(key, '1');
+  expect(await settle('new')).toEqual({ kind: 'cleared' });
+  expect(kv.getItem(blindRecord('drawer-1'))).toBeNull();
+  expect(kv.getItem(blindRecord('drawer-2'))).toBeNull();
+  expect(kv.getItem(otherChannel)).toBe('1');
+});
+
 it('clears at the first settle after the unsent sale is sent', async () => {
   kv.setItem(storeEpochKey(session), 'old');
   const store = await open();
@@ -489,10 +507,13 @@ it('clears at the first settle after the unsent sale is sent', async () => {
 
 it('a failed removal rejects and keeps the old epoch', async () => {
   kv.setItem(storeEpochKey(session), 'old');
+  kv.setItem(BOUND_REGISTER_ID_KEY, 'drawer-1');
+  kv.setItem(blindRecord('drawer-1'), '1');
   const failure = new Error('removal failed');
   vi.spyOn(ordersDb, 'removeOrderStore').mockRejectedValueOnce(failure);
   await expect(settle('new')).rejects.toBe(failure);
   expect(kv.getItem(storeEpochKey(session))).toBe('old');
+  expect(kv.getItem(blindRecord('drawer-1'))).toBe('1');
 });
 
 // U11 (desk condition 4): a discarded parked sale is kept until the closures of its discard session and of every session
