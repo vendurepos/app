@@ -22,6 +22,7 @@ export type StripeReader = {
   location?: string | null; action?: StripeReaderAction | null;
 };
 export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; failure_reason?: string | null; amount: number; metadata?: Record<string, string> };
+export type StripeDispute = { object: 'dispute'; id: string; status: string; amount: number; currency: string; payment_intent?: string | null };
 export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string; signal?: AbortSignal }) =>
   Promise<{ status: number; headers?: { get(name: string): string | null }; json(): Promise<unknown> }>;
 
@@ -51,11 +52,18 @@ export class StripeTerminalClient {
     return this.request('POST', `/payment_intents/${encodeURIComponent(id)}/cancel`, body => body?.object === 'payment_intent' && body.id === id, idempotencyKey);
   }
 
-  listRefunds(paymentIntentId: string): Promise<{ object: 'list'; data: StripeRefund[]; has_more: boolean }> {
+  listRefunds(paymentIntentId: string, deadlineMs = this.refundDeadlineMs): Promise<{ object: 'list'; data: StripeRefund[]; has_more: boolean }> {
     return this.request('GET', `/refunds?payment_intent=${encodeURIComponent(paymentIntentId)}&limit=100`, body =>
       body?.object === 'list' && Array.isArray(body.data) && typeof body.has_more === 'boolean' &&
       body.data.every(refund => refund?.object === 'refund' && refund.payment_intent === paymentIntentId &&
-        typeof refund.id === 'string' && typeof refund.status === 'string' && Number.isInteger(refund.amount)), undefined, undefined, this.refundDeadlineMs);
+        typeof refund.id === 'string' && typeof refund.status === 'string' && Number.isInteger(refund.amount)), undefined, undefined, deadlineMs);
+  }
+
+  listDisputes(paymentIntentId: string, deadlineMs = this.refundDeadlineMs): Promise<{ object: 'list'; data: StripeDispute[]; has_more: boolean }> {
+    return this.request('GET', `/disputes?payment_intent=${encodeURIComponent(paymentIntentId)}&limit=100`, body =>
+      body?.object === 'list' && Array.isArray(body.data) && typeof body.has_more === 'boolean' &&
+      body.data.every(dispute => dispute?.object === 'dispute' && dispute.payment_intent === paymentIntentId && typeof dispute.id === 'string' &&
+        typeof dispute.status === 'string' && typeof dispute.currency === 'string' && Number.isInteger(dispute.amount)), undefined, undefined, deadlineMs);
   }
 
   createRefund(paymentIntentId: string, amount: number, idempotencyKey?: string): Promise<StripeRefund> {

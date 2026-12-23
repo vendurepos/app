@@ -13,6 +13,7 @@ const unexpected = { message: 'Stripe answered 200 with an unexpected body', unc
 
 it.each([
   { call: 'refund list read', request: (client: StripeTerminalClient) => client.listRefunds('pi_1') },
+  { call: 'dispute list read', request: (client: StripeTerminalClient) => client.listDisputes('pi_1') },
   { call: 'refund POST', request: (client: StripeTerminalClient) => client.createRefund('pi_1', 450, 'key-1') },
 ])('rejects a $call Stripe does not answer in time as uncertain', { timeout: 2_000 }, async ({ request }) => {
   const fetch = vi.fn<FetchLike>(() => new Promise(() => {}));
@@ -20,6 +21,27 @@ it.each([
     uncertain: true, status: undefined, message: 'Stripe did not answer within 20 ms',
   });
   expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+});
+
+it.each(['listRefunds', 'listDisputes'] as const)('%s honours a deadline of its own', { timeout: 2_000 }, async list => {
+  const fetch = vi.fn<FetchLike>(() => new Promise(() => {}));
+  await expect(new StripeTerminalClient(secret, fetch)[list]('pi_1', 20)).rejects.toMatchObject({ uncertain: true, message: 'Stripe did not answer within 20 ms' });
+  expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+});
+
+it("lists a PaymentIntent's disputes, and refuses another's or a malformed one", async () => {
+  const dispute = { object: 'dispute', id: 'du_1', payment_intent: 'pi_A/?', status: 'needs_response', amount: 1000, currency: 'eur' };
+  const list = { object: 'list', data: [dispute], has_more: false };
+  const fetch = vi.fn<FetchLike>().mockResolvedValueOnce(response(list));
+  const client = new StripeTerminalClient(secret, fetch);
+  expect(await client.listDisputes('pi_A/?')).toEqual(list);
+  expect(fetch.mock.calls).toEqual([[`${base}/disputes?payment_intent=pi_A%2F%3F&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
+  for (const body of [{}, { ...list, object: 'dispute' }, { ...list, data: {} }, { ...list, has_more: 'no' },
+    ...[{ payment_intent: 'pi_B' }, { payment_intent: null }, { object: 'refund' }, { id: 1 }, { status: undefined }, { currency: null }, { amount: 1.5 }]
+      .map(change => ({ ...list, data: [dispute, { ...dispute, ...change }] }))]) {
+    fetch.mockResolvedValueOnce(response(body));
+    await expect(client.listDisputes('pi_A/?')).rejects.toMatchObject(unexpected);
+  }
 });
 
 it('sets no deadline on other calls', { timeout: 2_000 }, async () => {
