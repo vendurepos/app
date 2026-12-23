@@ -934,6 +934,25 @@ describe('pending Stripe Terminal refund reconciliation', () => {
     } finally { warn.mockRestore(); await methods.delete(decode(createPaymentMethod.id)); }
   });
 
+  it("(n5) warns rather than taking the enabled one of two terminal methods with the payment's code", async () => {
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const original = await methods.findOneByOrFail({ code: 'stripe-terminal' });
+    const { createPaymentMethod } = await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+      code: 'stripe-terminal', enabled: false, translations: [{ languageCode: 'en', name: 'Disabled terminal', description: '' }],
+      handler: { code: original.handler.code, arguments: original.handler.args },
+    } });
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      const { pi, ids, paymentId } = await cardPayment([{ transactionId: 're_one_enabled' }]);
+      answer(pi, 're_one_enabled', 'succeeded');
+      warn.mockClear();
+      expect(await reconciler.reconcilePayment(ctx, paymentId)).toEqual([]);
+      expect(fake.listRefunds).not.toHaveBeenCalled();
+      expect((await stored(ids[0])).state).toBe('Pending');
+      expect(warn.mock.calls.map(([message]) => message)).toEqual([`Multiple Stripe Terminal methods match payment ${paymentId}; not reconciling its refunds`]);
+    } finally { warn.mockRestore(); await methods.delete(decode(createPaymentMethod.id)); }
+  });
+
   async function quiesce() {
     const refunds = connection.rawConnection.getRepository(Refund);
     for (const refund of await refunds.findBy({ state: 'Pending' })) {

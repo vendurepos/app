@@ -233,9 +233,9 @@ export class RefundService {
             `destination: cash cannot refund Stripe Terminal payment ${this.orders.encodeId(payment.id)}; refund it to original_method`));
         }
         const stripe = plan.some(({ payment }) => isTallyStripePayment(payment)) ? await this.tenderMethods.stripeTerminalMethods(tx) : undefined;
-        // #1306: once money was found at Stripe a refusal would make the till start a new refund and pay again, so the store repairs the method and the till sends this one again.
-        const blocked = (...[payment, code, message]: Parameters<typeof refusal>) => found.size
-          ? new Error(`refund_uncertain: ${message}; ${already()}`) : refusal(payment, code, message);
+        // #1306: once money was found at Stripe, or a card could not be read and may have paid, a refusal would make the till start a new refund and pay again, so the store repairs the method and the till sends this one again.
+        const blocked = (...[payment, code, message]: Parameters<typeof refusal>) => found.size || unchecked
+          ? new Error(`refund_uncertain: ${message}${found.size ? `; ${already()}` : ''}`) : refusal(payment, code, message);
         // app#623: only a Stripe Terminal method may refund a Stripe Terminal tender; once unusable passes, Vendure's enabled-only lookup can resolve nothing else.
         for (const { payment } of plan) {
           // 3.2a-2 review: Vendure picks either of two enabled methods with the same code, and without one saves a Pending refund.

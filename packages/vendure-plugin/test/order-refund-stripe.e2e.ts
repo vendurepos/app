@@ -186,6 +186,11 @@ describe('order.refund on Stripe Terminal tenders', () => {
     free();
     return { ...sale, command, landed: stripe.at(-1)! };
   }
+  /** Records card A's failed filler, so A is free in Vendure too; done before a second method makes the reconciler skip the order. */
+  const freeA = async (order: ReadOrder) => {
+    const { tallyReconcilePendingRefunds: rows } = await adminClient.query(parse('mutation Free($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { state } }'), { orderId: order.id });
+    expect(rows).toEqual([{ state: 'Failed' }]);
+  };
   const paidBy = (clientRefundId: string) => stripe.filter(entry => entry.status !== 'failed' && entry.metadata!.tally_refund_key.startsWith(`tally-refund-${clientRefundId}-pi_`))
     .map(entry => [entry.payment_intent, entry.amount]);
   /** The refund rows Vendure holds for a card, without the Failed ones. */
@@ -609,13 +614,14 @@ describe('order.refund on Stripe Terminal tenders', () => {
   }));
 
   it("(t16) a disabled Stripe Terminal method with the cards' code stops neither a first refund nor a resend", async () => {
+    const { order, b, command, landed } = await lostOnB();
+    await freeA(order);
     const method = await createMethod('stripe-terminal', 'tally-stripe-terminal', false);
     try {
       const sale = await twoCardSale();
       const first = await moneyRefund(sale.order, 300);
       expect(await post(first)).toMatchObject({ status: 'applied', refund: { refunds: [{ paymentId: sale.a.encoded, totalMinor: 300, state: 'Settled' }] } });
       expect(paidBy(first.payload.clientRefundId)).toEqual([[sale.a.pi, 300]]);
-      const { order, b, command, landed } = await lostOnB();
       expect(await post(command)).toMatchObject({ status: 'applied', refund: { refunds: [{ paymentId: b.encoded, totalMinor: 300, state: 'Settled' }] } });
       expect(paidBy(command.payload.clientRefundId)).toEqual([[b.pi, 300]]);
       expect(await recorded(order, b)).toEqual([[300, 'Settled', landed.id]]);
@@ -642,5 +648,58 @@ describe('order.refund on Stripe Terminal tenders', () => {
       message: `Vendure did not settle the refund under payment method stripe-terminal (failed); already refunded at the card processor and not recorded in Vendure: ${landed.id} for 500; nothing else was refunded` } });
     expect(landed.payment_intent).toBe(a.pi);
     expect(fake.createRefund.mock.calls.map(([pi, amount]) => [pi, amount])).toEqual([[b.pi, 200]]);
+  });
+
+  it("(t19) while two disabled Stripe Terminal methods share the cards' code, a resend whose refund landed on card B is asked to try again, then records it", async () => {
+    const { order, a, b, command, landed } = await lostOnB();
+    await freeA(order);
+    const second = await createMethod('stripe-terminal', 'tally-stripe-terminal', false);
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      await enableMethod(stripeMethod, false);
+      await transient(command);
+      expect(fake.createRefund).not.toHaveBeenCalled();
+      expect([...await recorded(order, a), ...await recorded(order, b)]).toEqual([]);
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).toContain('refund_uncertain: Payment method stripe-terminal is disabled; enable it in the store, then refund again');
+      expect(logged).not.toContain('already refunded at the card processor');
+      await enableMethod(stripeMethod, true);
+      expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: 300, refunds: [{ paymentId: b.encoded, totalMinor: 300, state: 'Settled' }] } });
+      expect(paidBy(command.payload.clientRefundId)).toEqual([[b.pi, 300]]);
+      expect(await recorded(order, a)).toEqual([]);
+      expect(await recorded(order, b)).toEqual([[300, 'Settled', landed.id]]);
+    } finally { warn.mockRestore(); await enableMethod(stripeMethod, true); await removeMethod(second); }
+  });
+
+  it('(t20) the same two disabled methods with nothing refunded: the first send is asked to try again too', async () => {
+    const { order } = await twoCardSale();
+    const second = await createMethod('stripe-terminal', 'tally-stripe-terminal', false);
+    try {
+      await enableMethod(stripeMethod, false);
+      await transient(await moneyRefund(order, 300));
+      expect(fake.createRefund).not.toHaveBeenCalled();
+      expect((await readOrder(order.id)).payments.flatMap(row => row.refunds)).toEqual([]);
+    } finally { await enableMethod(stripeMethod, true); await removeMethod(second); }
+  });
+
+  it("(t21) a refund found on card B while an enabled Tally POS method holds the disabled Stripe method's code is asked to try again, then recorded", async () => {
+    const { order, a, b, command, landed } = await lostOnB();
+    let other: string | undefined = await createMethod('stripe-terminal', 'tally-pos');
+    const warn = vi.spyOn(Logger, 'warn');
+    try {
+      await enableMethod(stripeMethod, false);
+      await transient(command);
+      expect(fake.createRefund).not.toHaveBeenCalled();
+      expect([...await recorded(order, a), ...await recorded(order, b)]).toEqual([]);
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).toContain('refund_uncertain: Payment method stripe-terminal is the code of an enabled Tally POS payment method in this channel');
+      expect(logged).toContain(`already refunded at the card processor and not recorded in Vendure: ${landed.id} for 300`);
+      await removeMethod(other);
+      other = undefined;
+      await enableMethod(stripeMethod, true);
+      expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: 300, refunds: [{ paymentId: b.encoded, totalMinor: 300, state: 'Settled' }] } });
+      expect(paidBy(command.payload.clientRefundId)).toEqual([[b.pi, 300]]);
+      expect(await recorded(order, b)).toEqual([[300, 'Settled', landed.id]]);
+    } finally { warn.mockRestore(); if (other) await removeMethod(other); await enableMethod(stripeMethod, true); }
   });
 });
