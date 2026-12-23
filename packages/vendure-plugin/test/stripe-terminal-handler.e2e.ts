@@ -199,7 +199,7 @@ it('an off-route payment is declined before the money precision is read', async 
 });
 
 it("createPayment declines a currency whose minor unit differs from Vendure's", async () => {
-  for (const currencyCode of [CurrencyCode.JPY, CurrencyCode.KWD]) {
+  for (const currencyCode of [CurrencyCode.JPY, CurrencyCode.KWD, CurrencyCode.ISK, CurrencyCode.UGX]) {
     const run = fixture();
     expect(await run.create({ tender }, run.ctx, new Order({ currencyCode }))).toMatchObject({ ...declined,
       errorMessage: `store_configuration: Stripe Terminal cannot take ${currencyCode}: its minor unit differs from Vendure's` });

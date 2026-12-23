@@ -2156,7 +2156,10 @@ describe('order.create on Stripe Terminal tenders', () => {
       ['1', 1650, 'jpy', shows('pi_1', "dispute du_1 of 1650 JPY in Stripe's minor units (needs_response)")],
       ['2', 3400, 'kwd', shows('pi_1', "dispute du_1 of 3400 KWD in Stripe's minor units (needs_response)")],
       ['5', 1e300, 'jpy', unread('pi_1', 'disputes could not be read (minor must be a safe integer)')],
-    ])('(n-N%s) a dispute of %d %s is not divided by 100', async (_row, amount, currency, note) => {
+      // Stripe sends these two in hundredths, although they have no decimals (docs.stripe.com/currencies, "Special cases").
+      ['6', 50000, 'isk', shows('pi_1', 'dispute du_1 of 500.00 ISK (needs_response)')],
+      ['7', 50000, 'ugx', shows('pi_1', 'dispute du_1 of 500.00 UGX (needs_response)')],
+    ])('(n-N%s) a dispute of %d %s is read in the unit Stripe sends', async (_row, amount, currency, note) => {
       expect(await stripeRecordingNote([{ paymentIntentId: 'pi_1', clientFor: () => ({
         listRefunds: async () => ({ object: 'list', data: [], has_more: false }),
         listDisputes: async () => ({ object: 'list', data: [disputeOf('pi_1', 'du_1', amount, currency)], has_more: false }),
