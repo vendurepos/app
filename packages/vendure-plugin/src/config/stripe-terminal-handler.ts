@@ -5,7 +5,7 @@ import { In, Not } from 'typeorm';
 import { isMarkedFailed } from '../service/channel-refunds';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
 import { loggerCtx } from '../service/errors';
-import { ConvergenceAbortError, PendingRefundReconciler } from '../service/pending-refund-reconciler';
+import { ConvergenceAbortError, PendingRefundReconciler, tillRefundKey } from '../service/pending-refund-reconciler';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient, type StripePaymentIntent, type StripeRefund } from '../service/stripe-terminal-client';
 import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
 
@@ -250,7 +250,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         // ADR 0010 decision 7: Vendure's refundable check ran before this pass; a late landing adopted here may leave less to refund.
         if (refundedSoFar + amount > payment.amount) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_exceeds_payment: refund ${amount} on ${payment.transactionId} would take its refunds to ${refundedSoFar + amount}, above the payment's ${payment.amount}; reload the order` } };
-        const key = till ? `tally-refund-${till.clientRefundId}-${payment.transactionId}-${payment.id}`
+        const key = till ? tillRefundKey(till.clientRefundId, payment)
           : `tally-refund-${payment.transactionId}-${payment.id}-${refundedSoFar}-${amount}${failed ? `-failed${failed}` : ''}`;
         const fresh = await recordedRefunds(ctx, payment);
         const recorded = new Set(fresh.filter(refund => refund.state !== 'Failed').map(refund => refund.metadata?.stripeRefundId ?? refund.transactionId));
