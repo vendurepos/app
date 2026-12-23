@@ -62,7 +62,7 @@ extend type Query {
   tallyDisplayDevices: [TallyDisplayDevice!]!
 }
 
-"A refund that was Pending when tallyReconcilePendingRefunds began."
+"A refund tallyReconcilePendingRefunds checked, or found at Stripe and recorded."
 type TallyReconciledRefund {
   id: ID!
   "Settled, Failed or Pending after this reconcile."
@@ -74,7 +74,10 @@ type TallyReconciledRefund {
 }
 
 extend type Mutation {
-  "Check the order's pending Stripe Terminal refunds against Stripe. Needs UpdateOrder."
+  """
+  Check the order's pending Stripe Terminal refunds against Stripe, and record the refunds Stripe has on its card
+  payments that Vendure does not, such as one made in the Stripe dashboard. Returns both. Moves no money. Needs UpdateOrder.
+  """
   tallyReconcilePendingRefunds(orderId: ID!): [TallyReconciledRefund!]!
   tallyEnsurePosTillRole: Role!
   tallyResolveNeedsAdmin(commandId: String!, resolution: TallyNeedsAdminResolution!, note: String!): TallyNeedsAdminResolved!
@@ -123,7 +126,7 @@ export class TallyAdminResolver {
   @Mutation()
   @Allow(Permission.UpdateOrder)
   tallyReconcilePendingRefunds(@Ctx() ctx: RequestContext, @Args() { orderId }: { orderId: ID }) {
-    return this.reconciler.reconcileOrder(ctx, orderId);
+    return this.reconciler.reconcileOrder(ctx, orderId, { recordFound: true });
   }
 
   @Mutation()

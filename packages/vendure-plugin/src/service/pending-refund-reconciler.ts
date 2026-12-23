@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { HistoryEntryType } from '@vendure/common/lib/generated-types';
-import { ConfigService, EntityNotFoundError, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { ConfigService, EntityNotFoundError, EventBus, HistoryService, ID, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RefundEvent, RequestContext, RequestContextService, TransactionalConnection, Type } from '@vendure/core';
 import { In, Like, Raw } from 'typeorm';
 import { minorToMajor } from '../vendored/money';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
@@ -35,6 +35,9 @@ const STRIPE_AMOUNT_DECIMALS = 2;
 /** ADR 0010 decision 1: one Stripe deadline per payment for the task, shared across the order's payments for an order read (app#615 item 3). */
 export const RECONCILE_STRIPE_DEADLINE_MS = 10_000;
 
+/** ADR 0015 decision 1: an admin refund's key names no till refund, so a run waits this long for Vendure's own transaction before it takes the refund for a lost one. */
+export const FOUND_ADMIN_REFUND_GRACE_SECONDS = 3600;
+
 /** The till's Stripe key: one clientRefundId on one payment. The handler refunds under it and findTillRefund looks for it. */
 export const tillRefundKey = (clientRefundId: string, payment: Pick<Payment, 'id' | 'transactionId'>) =>
   `tally-refund-${clientRefundId}-${payment.transactionId}-${payment.id}`;
@@ -60,7 +63,7 @@ export class PendingRefundReconciler {
   deadlineMs = RECONCILE_STRIPE_DEADLINE_MS;
   /** Vendure raw units, plugin raw everywhere. */
   moneyPrecision: () => number = () => this.configService.entityOptions.moneyStrategy.precision ?? 2;
-  constructor(private connection: TransactionalConnection, private orderService: OrderService, private historyService: HistoryService, private contexts: RequestContextService, private configService: ConfigService) {}
+  constructor(private connection: TransactionalConnection, private orderService: OrderService, private historyService: HistoryService, private contexts: RequestContextService, private configService: ConfigService, private eventBus: EventBus) {}
 
   private formatMoney(minor: number, decimals: number, currency: string): string {
     return `${minorToMajor(minor, decimals)} ${currency}`;
@@ -110,7 +113,8 @@ export class PendingRefundReconciler {
     }
   }
 
-  async reconcilePayment(ctx: RequestContext, paymentId: ID, deadlineAt = Date.now() + this.deadlineMs): Promise<ReconciledRefund[]> {
+  /** With `recordFound` (ADR 0015) it also adds a row for each Stripe refund no row stands for; only the till's refund and the admin mutation ask for that. */
+  async reconcilePayment(ctx: RequestContext, paymentId: ID, deadlineAt = Date.now() + this.deadlineMs, { recordFound = false } = {}): Promise<ReconciledRefund[]> {
     const orders = this.connection.getRepository(ctx, Order);
     if (orders.manager.queryRunner?.isTransactionActive === true) {
       throw new Error('reconcile_inside_transaction: reconcile Pending refunds in their own transaction, before any other lock');
@@ -119,7 +123,8 @@ export class PendingRefundReconciler {
     let secretKey = '';
     try {
       const payment = await this.connection.getRepository(ctx, Payment).findOne({ where: { id: paymentId }, relations: ['order', 'refunds'] });
-      if (!payment?.order || !payment.refunds.some(refund => refund.state === 'Pending' || this.lateCandidate(refund))) return [];
+      const find = recordFound && payment?.state === 'Settled' && isTallyStripePayment(payment);
+      if (!payment?.order || !find && !payment.refunds.some(refund => refund.state === 'Pending' || this.lateCandidate(refund))) return [];
       const order = await orders.findOne({ where: { id: payment.order.id }, relations: ['channels'] });
       if (!order?.channels.some(channel => String(channel.id) === String(ctx.channelId))) return [];
       const method = await this.stripeMethodOf(ctx, payment);
@@ -138,7 +143,7 @@ export class PendingRefundReconciler {
           return pending.map(refund => ({ id: refund.id, state: 'Pending', checked: false, needsAttention: this.overdue(refund) }));
         }
         const current = await refunds.find({ where: { paymentId, state: In(['Pending', 'Failed']) }, order: { id: 'ASC' } });
-        if (!current.some(refund => refund.state === 'Pending' || this.lateCandidate(refund))) return [];
+        if (!find && !current.some(refund => refund.state === 'Pending' || this.lateCandidate(refund))) return [];
         let timer: ReturnType<typeof setTimeout> | undefined;
         let list;
         try {
@@ -149,7 +154,9 @@ export class PendingRefundReconciler {
           })]);
         } finally { clearTimeout(timer); }
         if (list.has_more) throw new Error('reconcile_uncertain: Stripe lists more than 100 refunds for ' + payment.transactionId);
-        return this.applyStripeList(tx, order, paymentId, list, secretKey);
+        const rows = await this.applyStripeList(tx, order, paymentId, list, secretKey);
+        if (find) rows.push(...await this.recordFoundRefunds(tx, order, paymentId, list.data, secretKey));
+        return rows;
       });
     } catch (error) {
       this.warn(`Could not reconcile pending refunds for payment ${paymentId}: ${String(error)}`, secretKey);
@@ -323,12 +330,75 @@ export class PendingRefundReconciler {
     return rows;
   }
 
-  async reconcileOrder(ctx: RequestContext, orderId: ID): Promise<ReconciledRefund[]> {
+  /** ADR 0015 decisions 1 and 2: one row for each live Stripe refund of the payment that no Refund row stands for. The caller holds the PaymentIntent lock and the Order row; a failure throws, so all of it rolls back. */
+  private async recordFoundRefunds(ctx: RequestContext, order: Order, paymentId: ID, listed: StripeRefund[], secretKey: string): Promise<ReconciledRefund[]> {
+    const refunds = this.connection.getRepository(ctx, Refund);
+    const payment = await this.connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
+    if (payment.state !== 'Settled') return [];
+    const [{ now }] = await refunds.query('SELECT EXTRACT(EPOCH FROM clock_timestamp())::float8 AS now');
+    const standing = new Set(payment.refunds.flatMap(row => [row.transactionId, row.metadata?.stripeRefundId, row.metadata?.tallyRefundKey]).filter(Boolean));
+    const found = listed.filter(({ id, status, amount, currency, created, metadata }) => {
+      const key = metadata?.tally_refund_key;
+      if (status === 'failed' || status === 'canceled' || standing.has(id) || key && standing.has(key)) return false;
+      // A till refund whose row is not there yet: the till that sent it adopts it, with its items and session.
+      if (key?.endsWith(`-${payment.transactionId}-${payment.id}`)) return false;
+      if (key?.startsWith(`tally-refund-${payment.transactionId}-${payment.id}-`) && !(created !== undefined && now - created > FOUND_ADMIN_REFUND_GRACE_SECONDS)) return false;
+      const problem = !['succeeded', 'pending', 'requires_action'].includes(status) ? `its status ${status} is unknown`
+        : this.moneyPrecision() !== STRIPE_AMOUNT_DECIMALS ? `Vendure keeps money with ${this.moneyPrecision()} decimals, not ${STRIPE_AMOUNT_DECIMALS}`
+          : currency?.toUpperCase() !== order.currencyCode ? `its currency is ${currency ?? 'not given'}, not ${order.currencyCode}` : undefined;
+      if (problem) this.warn(`Stripe refund ${id} (${amount}) of payment ${payment.id} has no Refund row and is not recorded: ${problem}`, secretKey);
+      return !problem;
+    }).reverse().sort((left, right) => (left.created ?? now) - (right.created ?? now)); // Stripe lists the newest first.
+    if (!found.length) return [];
+    // Above READ COMMITTED the rows read here can be older than the locks, so a refund could be recorded twice.
+    const [{ transaction_isolation: isolation }] = await refunds.query('SHOW transaction_isolation');
+    if (isolation !== 'read committed') {
+      this.warn(`Refunds found at Stripe are recorded only under READ COMMITTED, not ${isolation}; not recording ${found.map(({ id }) => id).join(', ')} of payment ${payment.id}`, secretKey);
+      return [];
+    }
+    const addNote = (note: string) => this.historyService.createHistoryEntryForOrder({ ctx, orderId: order.id, type: 'ORDER_NOTE' as HistoryEntryType.ORDER_NOTE, data: { note } }, false);
+    const recordedAt = new Date(now * 1000).toISOString();
+    const rows: ReconciledRefund[] = [];
+    let refunded = payment.refunds.filter(row => row.state !== 'Failed').reduce((sum, row) => sum + row.total, 0);
+    for (const { id, status, amount, created } of found) {
+      if (refunded + amount > payment.amount) {
+        // The whole phrase, not the id alone: the note order.create writes for a sale refunded before it arrived (#1153) names the id too.
+        const phrase = `Stripe's refund ${id} is not recorded here`;
+        // By its TypeORM name, because @vendure/core exports no history entity (#1077).
+        const noted = await this.connection.getRepository(ctx, this.connection.rawConnection.getMetadata('OrderHistoryEntry').target as Type<{ id: ID }>).createQueryBuilder('entry')
+          .where('entry.orderId = :orderId AND strpos(entry.data, :phrase) > 0', { orderId: order.id, phrase }).getExists();
+        if (!noted) await addNote(`${phrase}: its ${this.formatMoney(amount, STRIPE_AMOUNT_DECIMALS, order.currencyCode)} would take the refunds of card payment ${payment.transactionId} above the ${
+          this.formatMoney(payment.amount, STRIPE_AMOUNT_DECIMALS, order.currencyCode)} that was paid. Check the payment in Stripe.`);
+        continue;
+      }
+      refunded += amount;
+      const madeAt = created === undefined ? undefined : new Date(created * 1000).toISOString();
+      const refund = new Refund({ payment, total: amount, items: 0, shipping: 0, adjustment: 0, lines: [], method: payment.method, reason: 'Refunded in Stripe', state: 'Pending', transactionId: id });
+      refund.metadata = { stripeRefundId: id, stripeRefundStatus: status, ...(madeAt && { stripeCreatedAt: madeAt }), tallyFoundAtStripe: recordedAt };
+      await refunds.save(refund);
+      await this.eventBus.publish(new RefundEvent(ctx, order, refund, 'created'));
+      if (status === 'succeeded') {
+        const result = await this.orderService.transitionRefundToState(ctx, refund.id, 'Settled', id);
+        if (!('state' in result)) throw new Error(result.message);
+      }
+      const what = `${minorToMajor(amount, STRIPE_AMOUNT_DECIMALS)} of card payment ${payment.transactionId} was`;
+      const on = madeAt ? ` on ${madeAt.slice(0, 16).replace('T', ' ')} UTC` : '';
+      await addNote(`${status === 'succeeded' ? `${what} refunded in Stripe${on}. It is recorded here now.`
+        : `A refund of ${what} ordered in Stripe${on}. It is recorded here now and stays pending until Stripe finishes it.`} No items were returned and no stock was changed.`);
+      rows.push({ id: refund.id, state: status === 'succeeded' ? 'Settled' : 'Pending', checked: true, needsAttention: false });
+    }
+    // Written back unchanged, so that a transaction above READ COMMITTED which read the order earlier fails instead of missing these rows (#1251).
+    if (rows.length) await this.connection.getRepository(ctx, Order).createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' })
+      .where({ id: order.id }).callListeners(false).execute();
+    return rows;
+  }
+
+  async reconcileOrder(ctx: RequestContext, orderId: ID, options: { recordFound?: boolean } = {}): Promise<ReconciledRefund[]> {
     const deadlineAt = Date.now() + this.deadlineMs;
     const order = await this.orderService.findOne(ctx, orderId, ['payments']);
     if (!order) throw new EntityNotFoundError('Order', orderId);
     const rows: ReconciledRefund[] = [];
-    for (const payment of order.payments) rows.push(...await this.reconcilePayment(ctx, payment.id, deadlineAt));
+    for (const payment of order.payments) rows.push(...await this.reconcilePayment(ctx, payment.id, deadlineAt, options));
     return rows;
   }
 

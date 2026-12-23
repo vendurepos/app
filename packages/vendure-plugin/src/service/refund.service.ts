@@ -76,7 +76,7 @@ export class RefundService {
       // ADR 0010 decision 2: a failed card refund counts as failed in Vendure's refundable-amount check; committed before this command's locks.
       const reconcileId = this.orders.decodeId(payload.orderId);
       if (reconcileId !== undefined) {
-        try { await this.reconciler.reconcileOrder(ctx, reconcileId); }
+        try { await this.reconciler.reconcileOrder(ctx, reconcileId, { recordFound: true }); }
         catch (error) { Logger.warn(`Could not reconcile Pending refunds before order.refund ${id}: ${error instanceof Error ? error.message : String(error)}`, loggerCtx); }
       }
       return await this.connection.withTransaction(ctx, async tx => {
