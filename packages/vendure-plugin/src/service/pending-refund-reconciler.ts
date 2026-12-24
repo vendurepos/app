@@ -72,7 +72,7 @@ export class PendingRefundReconciler {
   moneyPrecision: () => number = () => this.configService.entityOptions.moneyStrategy.precision ?? 2;
   constructor(private connection: TransactionalConnection, private orderService: OrderService, private historyService: HistoryService, private contexts: RequestContextService, private configService: ConfigService, private eventBus: EventBus) {}
 
-  private formatMoney(minor: number, decimals: number, currency: string): string {
+  formatMoney(minor: number, decimals: number, currency: string): string {
     return `${minorToMajor(minor, decimals)} ${currency}`;
   }
 

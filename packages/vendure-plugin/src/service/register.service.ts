@@ -193,6 +193,15 @@ export class RegisterService {
     return status === 'closed' || status === 'superseded' || closed ? undefined : session;
   }
 
+  /** #1328: the session (or the session an alias names) when it is a session of registerId that has ended (closed, superseded
+   * or closed by a closure), with the register's open session if any; undefined otherwise. Call under lockRegister. */
+  async endedSessionFor(tx: RequestContext, sessionId: string, registerId: string): Promise<{ session: TallyRegisterSession; open?: TallyRegisterSession } | undefined> {
+    const session = await this.resolveSession(tx, sessionId);
+    if (!session || session.registerId !== registerId) return undefined;
+    const { status, closed } = await this.sessionState(tx, session);
+    return status === 'closed' || status === 'superseded' || closed ? { session, open: await this.openSessionOf(tx, registerId) } : undefined;
+  }
+
   /** #332 step 1: the session (or the session an alias names) of this channel; 'closed' once superseded or closed by a closure.
    * A `closed` status alone is admitted: the till transitions to closed before it submits the closure that needs the approval. */
   async approvalSession(tx: RequestContext, sessionId: string): Promise<TallyRegisterSession | 'unknown' | 'closed'> {

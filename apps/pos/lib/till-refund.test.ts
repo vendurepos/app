@@ -1001,3 +1001,62 @@ describe('#1321: Stripe no longer has the payment', () => {
     expect(say(refusal())).toEqual(words('The store refused this refund (payment_method_unavailable). Nothing was refunded.'));
   });
 });
+
+describe('#1328: a refund recorded after its register session was closed', () => {
+  const eur = (amount: number) => formatMoney({ amount, currency: 'EUR' });
+  const CLOSED = 'The register session of this refund was already closed.';
+  const NO_CASH = 'There is no cash to hand over.';
+  const legs = [
+    { id: 'rf-1', paymentId: 'p1', totalMinor: 500, state: 'Settled' }, { id: 'rf-2', paymentId: 'p2', totalMinor: 250, state: 'Settled' },
+    { id: 'rf-3', paymentId: 'p3', totalMinor: 202, state: 'Settled' },
+  ];
+  const refund = { totalMinor: 952, byMethod: { cash: 500, voucher: 250, card: 202 }, refunds: legs };
+  const cash = { refundId: 'rf-1', method: 'cash', by: 'till' };
+  const voucher = { refundId: 'rf-2', method: 'voucher', by: 'till' };
+  const card = { refundId: 'rf-3', method: 'card', by: 'stripe' };
+  const REFUNDED = `Refunded ${eur(952)} to the original payment.`;
+  /** The store's answer, sent through the till as it arrives. */
+  const answer = async (afterClose: unknown, status: 'applied' | 'duplicate' = 'applied', id = 'refund-1') => {
+    const envelope = buildRefundEnvelope(order(), draft, till, 2, { ...ids, id: `command-${id}`, clientRefundId: id });
+    const result = { id: envelope.id, status, refund: { ...refund, ...(afterClose === undefined ? {} : { afterClose }) } };
+    const attempt = await sendTillRefund(refunds, transport({ kind: 'results', results: [result] }), envelope);
+    return refundMessage(attempt, 'EUR', englishT);
+  };
+  const done = (text: string) => ({ text, sendAgain: false, signInAgain: false, done: true });
+
+  it.each([
+    { name: 'cash', paidNow: [cash], text: `Hand over ${eur(500)} in cash now.` },
+    { name: 'another method', paidNow: [voucher], text: `Give back ${eur(250)} now by the other way the customer paid.` },
+    { name: 'both', paidNow: [cash, voucher, card], text: `Hand over ${eur(500)} in cash now. Give back ${eur(250)} now by the other way the customer paid.` },
+    { name: 'Stripe only', paidNow: [card], text: NO_CASH },
+    { name: 'a cash tender that Stripe paid', paidNow: [{ ...cash, by: 'stripe' }], text: NO_CASH },
+    { name: 'nothing', paidNow: [], text: NO_CASH },
+  ])('(a) says what the till pays now: $name', async ({ paidNow, text }) => {
+    expect(await answer({ paidNow })).toEqual(done(`${REFUNDED} ${CLOSED} ${text}`));
+  });
+
+  it("(b) names the cash in the till's units when the store counts in thousandths", async () => {
+    const session = { url: 'http://127.0.0.1:3200/', email: 'cashier@example.com', token: 'test-token',
+      settings: { currency: 'EUR', pricesIncludeTax: false, taxRatesPpm: { default: 190000 } }, stock: { trackInventory: true, outOfStockThreshold: 2 } };
+    const envelope = buildRefundEnvelope({ ...order(), lines: [line('L1', 2, 19040), line('L2', 3, 10000)] }, draft, till, 3, ids);
+    const stored = { totalMinor: 9520, byMethod: { cash: 5000, card: 4520 }, refunds: [{ ...legs[0], totalMinor: 5000 }, { ...legs[2], totalMinor: 4520 }], afterClose: { paidNow: [cash] } };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ results: [{ id: envelope.id, status: 'applied', refund: stored }] }), { status: 200 })));
+    try {
+      const attempt = await sendTillRefund(refunds, storeRefundTransport(session, { currency: 'EUR', precision: 3 }), envelope);
+      expect(refundMessage(attempt, 'EUR', englishT)).toEqual(done(`${REFUNDED} ${CLOSED} Hand over ${eur(500)} in cash now.`));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each([
+    { name: 'missing', afterClose: undefined }, { name: 'null', afterClose: null }, { name: 'a list that is not an array', afterClose: { paidNow: { 0: cash } } },
+    { name: 'an entry without a refundId', afterClose: { paidNow: [{ method: 'cash', by: 'till' }] } },
+  ])('(c) keeps the usual words when afterClose is malformed or missing: $name', async ({ afterClose }) => {
+    expect(await answer(afterClose)).toEqual(done(REFUNDED));
+  });
+
+  it('(d) says the same when the store answers that it had recorded the refund already', async () => {
+    const first = await answer({ paidNow: [cash] });
+    expect(first).toEqual(done(`${REFUNDED} ${CLOSED} Hand over ${eur(500)} in cash now.`));
+    expect(await answer({ paidNow: [cash] }, 'duplicate', 'refund-2')).toEqual(first);
+  });
+});

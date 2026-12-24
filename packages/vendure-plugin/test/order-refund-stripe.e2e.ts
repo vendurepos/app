@@ -7,9 +7,11 @@ import { parse } from 'graphql';
 import { In } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import { TallyRegisterClosure } from '../src/entities/register.entities';
 import { TallyCommand } from '../src/entities/tally-command.entity';
 import { STRIPE_INTENT_LOCK_NAMESPACE } from '../src/service/constants';
 import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
+import type { RefundResult } from '../src/service/refund.service';
 import { StripeRequestError, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
 import type { CommandResult } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
@@ -1178,5 +1180,285 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(postedBy(command.payload.clientRefundId)).toEqual([[a.pi, 500], [b.pi, 200]]);
     await booked(order, a, [[500, 'Settled']]);
     await booked(order, b, [[200, 'Settled']]);
+  });
+
+  // #1328: a till refund that Stripe already paid, sent again after its register session ended. The row numbers are those of the table in the PR.
+  type Command = Awaited<ReturnType<typeof moneyRefund>>;
+  type Session = { registerId: string; sessionId: string };
+  const sessionOf = ({ payload: { registerId, sessionId } }: Command): Session => ({ registerId, sessionId });
+  const noOpenSession = ({ id, payload: { sessionId, registerId } }: Command) => ({ id, status: 'rejected', error: { code: 'no_open_session',
+    message: `Session ${sessionId} is not open on register ${registerId}`, data: { sessionId } } });
+  const closureOf = (sessionId: string) => connection.rawConnection.getRepository(TallyRegisterClosure).findOneByOrFail({ sessionId });
+  /** Closes the session with a closing report and answers with the stored row. */
+  async function close(session: Session) {
+    const at = new Date().toISOString();
+    expect(await post(envelope('register.closure.submit', { ...session, closureId: randomUUID(), number: 1, openedAt: at, closedAt: at, tillExpected: { cash: 0 }, counted: { cash: 0 },
+      periodSalesTotalMinor: 0, periodRefundsTotalMinor: 0, perpetualSalesTotalMinor: 0, perpetualRefundsTotalMinor: 0, unsyncedCount: 0, unsyncedTotalMinor: 0,
+      softwareVersion: '3.0.0-next.1', orderIds: [], movementIds: [] }))).toMatchObject({ status: 'applied' });
+    return closureOf(session.sessionId);
+  }
+  /** Sends the refund, loses Stripe's answer, and closes its session. */
+  async function loseAndClose(command: Command, options?: { lands: boolean }) {
+    await lose(command, options);
+    const closed = await close(sessionOf(command));
+    fake.listRefunds.mockClear();
+    return closed;
+  }
+  async function openVersion2(session: Session, deviceId: string, extra: { supersedes?: string; countedFloatMinor: number }) {
+    const command = { ...envelope('register.session.open', { ...session, openedAt: new Date().toISOString(), ...extra }), version: 2, deviceId };
+    const result = await post(command);
+    expect(result).toMatchObject({ status: 'applied' });
+    return result;
+  }
+  async function notesOf(order: ReadOrder) {
+    const read = await adminClient.query(parse(`query Notes($id: ID!) { order(id: $id) {
+      history(options: { filter: { type: { eq: "ORDER_NOTE" } } }) { items { isPublic data } } } }`), { id: order.id });
+    return read.order.history.items;
+  }
+  const privateNote = (note: string) => [{ isPublic: false, data: { note } }];
+  /** Every row of this refund names it, its register and the session it was made in. */
+  async function attributed(order: ReadOrder, { payload }: Command, totals: number[], sessionId: string = payload.sessionId) {
+    const rows = (await readOrder(order.id)).payments.flatMap(row => row.refunds).filter(row => row.metadata.tallyClientRefundId === payload.clientRefundId);
+    expect(rows.map(row => [row.total, row.metadata.tallyRegisterId, row.metadata.tallySessionId]).sort()).toEqual(totals.map(total => [total, payload.registerId, sessionId]).sort());
+  }
+  const lateResult = (command: Command, byMethod: Record<string, number>, legs: Array<[string, number]>) => ({ id: command.id, status: 'applied', refund: {
+    totalMinor: command.payload.totalMinor, byMethod, refunds: legs.map(([paymentId, totalMinor]) => ({ id: expect.any(String), paymentId, totalMinor, state: 'Settled' })),
+    afterClose: { paidNow: expect.any(Array) } } });
+  const paidNowOf = (result: CommandResult) => (result.refund as RefundResult['refund'])!.afterClose!.paidNow;
+
+  it.each([1, 4])('(w1) rows 1, 2, 16: a version %i refund that Stripe paid before its session was closed is recorded once under that session, and the closure stays as it was', async version => {
+    const sale = await stripeSale();
+    const command = { ...await moneyRefund(sale.order, 300), version };
+    const closed = await loseAndClose(command);
+    const result = await post(command);
+    expect(result).toEqual(lateResult(command, { external: 300 }, [[sale.encoded, 300]]));
+    expect(paidNowOf(result)).toEqual([]);
+    expect(await post(command)).toEqual({ ...result, status: 'duplicate' });
+    expect(postedBy(command.payload.clientRefundId)).toEqual([]);
+    expect(await closureOf(command.payload.sessionId)).toEqual(closed);
+    expect(await notesOf(sale.order)).toEqual(privateNote(`Refund ${command.payload.clientRefundId} was recorded after its register session ${command.payload.sessionId} was closed. `
+      + `Already refunded at Stripe: 3.00 EUR (${stripe[0].id}). The register had no open session then.`));
+    await attributed(sale.order, command, [300]);
+    await booked(sale.order, cardOf(sale), [[300, 'Settled']]);
+  });
+
+  it('(w2) rows 3, 16: a refund that Stripe paid before another till took the register over is recorded under its own session, and the open session is not charged', async () => {
+    const sale = await stripeSale(true);
+    const command = await moneyRefund(sale.order, 700);
+    await lose(command);
+    const { registerId, sessionId } = sessionOf(command);
+    const next = { registerId, sessionId: randomUUID() };
+    await openVersion2(next, 'other-till', { supersedes: sessionId, countedFloatMinor: 2000 });
+    const openFigures = async () => {
+      const response = await fetch(`${base}/tally/v1/registers/${registerId}`, { headers: { Authorization: `Bearer ${adminClient.getAuthToken()}` } });
+      return (await response.json()).session;
+    };
+    const before = await openFigures();
+    expect(before).toMatchObject({ id: next.sessionId, expected: { cash: 2000 } });
+    const result = await post(command);
+    const cash = sale.order.payments.find(row => row.id !== sale.encoded)!.id;
+    expect(result).toEqual(lateResult(command, { cash: 500, external: 200 }, [[cash, 500], [sale.encoded, 200]]));
+    expect(await openFigures()).toEqual(before);
+    expect((await close(next)).expected).toEqual({ cash: 2000 });
+    expect(await notesOf(sale.order)).toEqual(privateNote(`Refund ${command.payload.clientRefundId} was recorded after its register session ${sessionId} was closed. `
+      + `Already refunded at Stripe: 2.00 EUR (${stripe[0].id}). Paid now: 5.00 EUR by cash. The register's open session was then ${next.sessionId}.`));
+    expect(postedBy(command.payload.clientRefundId)).toEqual([]);
+    await attributed(sale.order, command, [500, 200]);
+    await booked(sale.order, cardOf(sale), [[200, 'Settled']]);
+  });
+
+  it("(w3) rows 4, 16: the cash share of a refund whose card share Stripe paid is paid now, and the answer names only the cash", async () => {
+    const sale = await stripeSale(true);
+    const cash = sale.order.payments.find(row => row.id !== sale.encoded)!.id;
+    const command = await moneyRefund(sale.order, 700);
+    const closed = await loseAndClose(command);
+    const result = await post(command);
+    expect(result).toEqual(lateResult(command, { cash: 500, external: 200 }, [[cash, 500], [sale.encoded, 200]]));
+    expect(paidNowOf(result)).toEqual([{ refundId: result.refund!.refunds[0].id, method: 'cash', by: 'till' }]);
+    expect(await closureOf(command.payload.sessionId)).toEqual(closed);
+    expect(await notesOf(sale.order)).toEqual(privateNote(`Refund ${command.payload.clientRefundId} was recorded after its register session ${command.payload.sessionId} was closed. `
+      + `Already refunded at Stripe: 2.00 EUR (${stripe[0].id}). Paid now: 5.00 EUR by cash. The register had no open session then.`));
+    expect(postedBy(command.payload.clientRefundId)).toEqual([]);
+    await attributed(sale.order, command, [500, 200]);
+    await booked(sale.order, cardOf(sale), [[200, 'Settled']]);
+  });
+
+  it('(w4) row 5: with two cards, card A is recorded and card B is paid now, with one POST', async () => {
+    const { order, a, b } = await twoCardSale();
+    const command = await moneyRefund(order, 700);
+    await loseAndClose(command);
+    const result = await post(command);
+    expect(result).toEqual(lateResult(command, { external: 700 }, [[a.encoded, 500], [b.encoded, 200]]));
+    expect(paidNowOf(result)).toEqual([{ refundId: result.refund!.refunds[1].id, method: 'external', by: 'stripe' }]);
+    expect(postedBy(command.payload.clientRefundId)).toEqual([[b.pi, 200]]);
+    expect(await notesOf(order)).toEqual(privateNote(`Refund ${command.payload.clientRefundId} was recorded after its register session ${command.payload.sessionId} was closed. `
+      + `Already refunded at Stripe: 5.00 EUR (${stripe[0].id}). Paid now: 2.00 EUR by Stripe. The register had no open session then.`));
+    await attributed(order, command, [500, 200]);
+    await booked(order, a, [[500, 'Settled']]);
+    await booked(order, b, [[200, 'Settled']]);
+  });
+
+  it('(w5) rows 6, 7: a refund that Stripe never got is refused as before, and a new one from an open session is paid once', async () => {
+    const sale = await stripeSale();
+    const command = await moneyRefund(sale.order, 300);
+    await loseAndClose(command, { lands: false });
+    expect(await post(command)).toEqual(noOpenSession(command));
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    await nothingStored(sale.order, command);
+    const again = await moneyRefund(sale.order, 300);
+    const result = await post(again);
+    expect(result).toMatchObject(appliedOn(cardOf(sale), 300));
+    expect(result.refund).not.toHaveProperty('afterClose');
+    expect(postedBy(again.payload.clientRefundId)).toEqual([[sale.pi, 300]]);
+    expect(await notesOf(sale.order)).toEqual([]);
+    await attributed(sale.order, again, [300]);
+    await booked(sale.order, cardOf(sale), [[300, 'Settled']]);
+  });
+
+  it('(w6) rows 8, 9: a late refund of an order without a card at Stripe, or in cash, is refused as before and asks Stripe nothing itself', async () => {
+    const { order } = await sell();
+    const plain = await moneyRefund(order, 300);
+    await close(sessionOf(plain));
+    expect(await post(plain)).toEqual(noOpenSession(plain));
+    expect(fake.listRefunds).not.toHaveBeenCalled();
+    await nothingStored(order, plain);
+    const sale = await stripeSale();
+    const command = await moneyRefund(sale.order, 300);
+    await loseAndClose(command);
+    const cash = { ...command, payload: { ...command.payload, destination: 'cash' } };
+    expect(await post(cash)).toEqual(noOpenSession(cash));
+    expect(fake.listRefunds).toHaveBeenCalledTimes(1); // The reconcile before the refund.
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    await nothingStored(sale.order, cash);
+  });
+
+  it('(w7) row 10: a late refund waits while Stripe cannot be read, and is recorded once when it can', async () => {
+    const sale = await stripeSale();
+    const command = await moneyRefund(sale.order, 300);
+    await loseAndClose(command);
+    for (const error of [expired(), timedOut()]) {
+      await whileUnreadable(sale.pi, error, async () => {
+        await transient(command);
+        await nothingStored(sale.order, command);
+      });
+    }
+    expect(await post(command)).toMatchObject(appliedOn(cardOf(sale), 300));
+    expect(postedBy(command.payload.clientRefundId)).toEqual([]);
+    await attributed(sale.order, command, [300]);
+    await booked(sale.order, cardOf(sale), [[300, 'Settled']]);
+  });
+
+  it('(w8) row 11: when Stripe does not have the payment, a late refund of one card says so, and one of two cards waits', async () => {
+    const sale = await stripeSale();
+    const command = await moneyRefund(sale.order, 300);
+    await loseAndClose(command);
+    await whileUnreadable(sale.pi, missingAt(sale.pi, 'resource_missing'), async () => {
+      expect(await post(command)).toEqual({ id: command.id, status: 'rejected', error: { code: 'payment_method_unavailable',
+        message: `Stripe no longer has payment ${sale.pi} under the store's account, so the till could not check whether an earlier try of this refund was paid; look in the old Stripe account before refunding another way`,
+        data: { paymentId: sale.encoded, method: 'stripe-terminal', stripeCheck: 'payment_unknown' } } });
+      await nothingStored(sale.order, command);
+    });
+    const { order, a, b } = await twoCardSale();
+    const split = await moneyRefund(order, 700);
+    await loseAndClose(split);
+    await whileUnreadable(b.pi, missingAt(b.pi, 'resource_missing'), () => transient(split));
+    await nothingStored(order, split);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect(await post(split)).toMatchObject({ status: 'applied' });
+    await attributed(order, split, [500, 200]);
+    await booked(order, a, [[500, 'Settled']]);
+    await booked(order, b, [[200, 'Settled']]);
+  });
+
+  it('(w9) row 12: without a single method to read Stripe with, a late refund of one card is refused as before, and one of two cards waits', async () => {
+    const sale = await stripeSale();
+    const command = await moneyRefund(sale.order, 300);
+    await loseAndClose(command);
+    const { order, a, b } = await twoCardSale();
+    const split = await moneyRefund(order, 700);
+    await loseAndClose(split);
+    const second = await createMethod('stripe-terminal');
+    try {
+      expect(await post(command)).toEqual(noOpenSession(command));
+      await nothingStored(sale.order, command);
+      await transient(split);
+      await nothingStored(order, split);
+      expect(fake.createRefund).not.toHaveBeenCalled();
+    } finally { await removeMethod(second); }
+    expect(await post(split)).toMatchObject({ status: 'applied' });
+    await attributed(order, split, [500, 200]);
+    await booked(order, a, [[500, 'Settled']]);
+    await booked(order, b, [[200, 'Settled']]);
+  });
+
+  it('(w10) row 13: another refund for the closed session is refused and does not record the one Stripe paid, which its own resend still records', async () => {
+    const sale = await stripeSale();
+    const command = await moneyRefund(sale.order, 300);
+    await loseAndClose(command);
+    const other = { ...command, id: randomUUID(), payload: { ...command.payload, clientRefundId: randomUUID() } };
+    expect(await post(other)).toEqual(noOpenSession(other));
+    await nothingStored(sale.order, other);
+    expect(await post(command)).toMatchObject(appliedOn(cardOf(sale), 300));
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    await attributed(sale.order, command, [300]);
+    await booked(sale.order, cardOf(sale), [[300, 'Settled']]);
+  });
+
+  it('(w11) row 14: a refund that names an unknown session, or a closed one of another register, is refused as before and asks Stripe nothing itself', async () => {
+    const sale = await stripeSale();
+    const command = await moneyRefund(sale.order, 300);
+    await loseAndClose(command);
+    for (const elsewhere of [{ sessionId: randomUUID() }, { registerId: randomUUID() }]) {
+      fake.listRefunds.mockClear();
+      const sent = { ...command, payload: { ...command.payload, ...elsewhere } };
+      expect(await post(sent)).toEqual(noOpenSession(sent));
+      expect(fake.listRefunds).toHaveBeenCalledTimes(1); // The reconcile before the refund.
+      await nothingStored(sale.order, sent);
+    }
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(w12) row 15: a late refund that names an alias of the ended session is recorded under the session itself', async () => {
+    const sale = await stripeSale();
+    const command = await moneyRefund(sale.order, 300);
+    const session = sessionOf(command);
+    command.payload.sessionId = randomUUID();
+    expect(await openVersion2(sessionOf(command), 'refund-till', { countedFloatMinor: 0 })).toMatchObject({ register: { session: { id: session.sessionId }, resumed: { fromSessionId: command.payload.sessionId } } });
+    await lose(command);
+    await close(session);
+    const result = await post(command);
+    expect(result).toEqual(lateResult(command, { external: 300 }, [[sale.encoded, 300]]));
+    expect(paidNowOf(result)).toEqual([]);
+    expect(postedBy(command.payload.clientRefundId)).toEqual([]);
+    await attributed(sale.order, command, [300], session.sessionId);
+    await booked(sale.order, cardOf(sale), [[300, 'Settled']]);
+  });
+
+  it('(w13) row 17: a late refund whose method was disabled waits, and is recorded once it is enabled', async () => {
+    const sale = await stripeSale();
+    const command = await moneyRefund(sale.order, 300);
+    await loseAndClose(command);
+    try {
+      await enableMethod(stripeMethod, false);
+      await transient(command);
+      await nothingStored(sale.order, command);
+    } finally { await enableMethod(stripeMethod, true); }
+    expect(await post(command)).toMatchObject(appliedOn(cardOf(sale), 300));
+    expect(postedBy(command.payload.clientRefundId)).toEqual([]);
+    await attributed(sale.order, command, [300]);
+    await booked(sale.order, cardOf(sale), [[300, 'Settled']]);
+  });
+
+  it('(w14) row 18: a late version 4 refund that Stripe paid is recorded although a dashboard refund on the order is not confirmed', async () => {
+    const sale = await stripeSale();
+    const command = { ...await moneyRefund(sale.order, 300), version: 4 };
+    await loseAndClose(command);
+    stripe.push({ object: 'refund', id: 're_' + randomUUID().replaceAll('-', ''), amount: 50, currency: 'eur', status: 'succeeded', payment_intent: sale.pi, metadata: {} });
+    const result = await post(command);
+    expect(result).toEqual(lateResult(command, { external: 300 }, [[sale.encoded, 300]]));
+    expect(paidNowOf(result)).toEqual([]);
+    expect(postedBy(command.payload.clientRefundId)).toEqual([]);
+    await attributed(sale.order, command, [300]);
+    await booked(sale.order, cardOf(sale), [[50, 'Settled'], [300, 'Settled']]);
   });
 });

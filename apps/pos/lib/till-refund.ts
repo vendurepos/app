@@ -227,8 +227,10 @@ export async function pendingRefund(refunds: PosRefundCollection, orderId: strin
   return doc ? doc.toMutableJSON() : null;
 }
 
+/** #1328: a leg of a refund recorded after its session closed that was paid only then, by Stripe or by the till. */
+type PaidNow = { refundId: string; method?: unknown; by?: unknown };
 export type RefundAttempt =
-  | { kind: 'answered'; outcome: OrderRefundOutcome; record: PosRefund }
+  | { kind: 'answered'; outcome: OrderRefundOutcome; record: PosRefund; paidNow?: PaidNow[] }
   | { kind: 'pending'; record: PosRefund }
   // #525: the till's own refusal; nothing stored, nothing sent.
   | { kind: 'not_sent'; code: 'rounding_exceeds_rest' };
@@ -246,10 +248,22 @@ export async function sendTillRefund(refunds: PosRefundCollection, transport: Co
   // Read before submitOrderRefund writes the record: a pending one means an earlier press may have reached the store.
   const stored = await refunds.findOne(envelope.payload.clientRefundId).exec();
   const resent = stored?.status === 'pending' && stored.commandId === envelope.id;
-  const recovering = recoveringRefundTransport(transport, { ...readers, resent });
+  // #1328: TallyUI's parser drops afterClose, so it is read here from the raw answer.
+  let paidNow: PaidNow[] | undefined;
+  const reading: typeof transport = { send: async envelopes => {
+    const answer = await transport.send(envelopes);
+    for (const result of answer.kind === 'results' ? answer.results : []) {
+      const entries = (result.refund as { afterClose?: { paidNow?: unknown } } | undefined)?.afterClose?.paidNow;
+      if (result.id !== envelope.id || !Array.isArray(entries)) continue;
+      const named = entries.filter(entry => typeof entry?.refundId === 'string');
+      paidNow = entries.length && !named.length ? undefined : named;
+    }
+    return answer;
+  } };
+  const recovering = recoveringRefundTransport(reading, { ...readers, resent });
   try {
     const { outcome, record } = await submitOrderRefund({ refunds, transport: recovering, envelope, ...(wire ? { wire } : {}) });
-    return { kind: 'answered', outcome, record };
+    return { kind: 'answered', outcome, record, ...(outcome.kind === 'applied' && paidNow ? { paidNow } : {}) };
   } catch (error) {
     if (error instanceof RefundAnswerPendingError) return { kind: 'pending', record: error.record };
     throw error;
@@ -284,6 +298,19 @@ export function refundAppliedText(refund: OrderRefundResult, currency: string, t
   return t('vendurepos.till_refund.applied_in_progress', { refunded: money(refund.totalMinor - pendingMinor), pending: money(pendingMinor) });
 }
 
+/** #1328: what the till still pays for a refund recorded after its session closed. */
+function afterCloseText(refund: OrderRefundResult, paidNow: PaidNow[], currency: string, t: AppT): string {
+  const sum = (legs: PaidNow[]) => refund.refunds.reduce((total, leg) => legs.some(paid => paid.refundId === leg.id) ? total + leg.totalMinor : total, 0);
+  const money = (amount: number) => formatMoney({ amount, currency }) ?? '';
+  const till = paidNow.filter(paid => paid.by === 'till');
+  const cash = sum(till.filter(paid => paid.method === 'cash'));
+  const other = sum(till.filter(paid => paid.method !== 'cash'));
+  return [t('vendurepos.till_refund.after_close'),
+    ...(cash > 0 ? [t('vendurepos.till_refund.after_close_cash', { amount: money(cash) })] : []),
+    ...(other > 0 ? [t('vendurepos.till_refund.after_close_other', { amount: money(other) })] : []),
+    ...(cash > 0 || other > 0 ? [] : [t('vendurepos.till_refund.after_close_none')])].join(' ');
+}
+
 /** The cashier's words for a refund attempt, with what the form offers next. */
 export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT): RefundMessage {
   const message = (text: string, flags: Partial<Omit<RefundMessage, 'text'>> = {}): RefundMessage =>
@@ -294,7 +321,7 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT)
   const { outcome } = attempt;
   switch (outcome.kind) {
     case 'applied':
-      return message(refundAppliedText(outcome.refund, currency, t), { done: true });
+      return message(`${refundAppliedText(outcome.refund, currency, t)}${attempt.paidNow ? ` ${afterCloseText(outcome.refund, attempt.paidNow, currency, t)}` : ''}`, { done: true });
     case 'rejected': {
       const { error } = outcome;
       if (error.data?.stripeCheck === 'payment_unknown') return message(t('vendurepos.till_refund.payment_unknown'));
