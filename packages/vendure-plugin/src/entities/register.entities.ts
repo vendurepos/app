@@ -259,6 +259,9 @@ export class TallyRegisterClosure {
   @Column('simple-json', { nullable: true })
   refundIds: string[] | null;
 
+  @Column('simple-json', { nullable: true })
+  heldPayments: { clientPaymentId: string; method: string; amountMinor: number }[] | null;
+
   @Column('simple-json')
   orderIds: string[];
 

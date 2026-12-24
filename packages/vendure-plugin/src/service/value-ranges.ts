@@ -124,9 +124,12 @@ export function valueRangeErrors(payload: OrderCreatePayload, maxMoney: number, 
     for (const field of ['tenderedMinor', 'changeMinor'] as const) minor(payment[field], `${path}.${field}`, Number.MAX_SAFE_INTEGER);
     for (const field of ['clientPaymentId', 'reference'] as const) text(payment[field], `${path}.${field}`);
     // v10 (3.2a-1): the store's payment method id, 1 to 64 characters.
-    const { methodId } = payment as unknown as { methodId?: unknown };
+    const { methodId, sessionId } = payment as unknown as { methodId?: unknown; sessionId?: unknown };
     if (methodId !== undefined && (typeof methodId !== 'string' || methodId.length < 1 || methodId.length > 64)) {
       errors.push(`${path}.methodId: expected 1 to 64 characters`);
+    }
+    if (sessionId !== undefined && (typeof sessionId !== 'string' || sessionId.length < 1 || sessionId.length > SESSION_ID_MAX)) {
+      errors.push(`${path}.sessionId: expected 1 to ${SESSION_ID_MAX} characters`);
     }
   });
   return errors;

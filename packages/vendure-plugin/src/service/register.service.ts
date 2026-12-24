@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService, Order, RequestContext, TransactionalConnection } from '@vendure/core';
-import { In, IsNull, Not } from 'typeorm';
+import { In, IsNull, Not, Raw } from 'typeorm';
 import type { FindOptionsWhere, ObjectType } from 'typeorm';
 import type { TallyClosureRead, TallyRegisterListItem, TallyRegisterRead } from '../api/registers.controller';
 import {
@@ -62,6 +62,7 @@ type ClosureSubmitPayload = RegisterClosureSubmitPayload & {
   approval?: string; openingFloat?: { countedMinor: number; expectedMinor?: number; varianceMinor?: number };
   countNote?: string;
   refundIds?: string[];
+  heldPayments?: NonNullable<TallyRegisterClosure['heldPayments']>;
 };
 type ConflictCode = RegisterConflictCode | 'register_approval_required' | 'register_approval_invalid';
 const sameFigures = (a: Record<string, number>, b: Record<string, number>) =>
@@ -87,9 +88,9 @@ type Status = 'open' | 'counting' | 'closed' | 'superseded';
 
 /**
  * TallyUI's five register commands at contract versions 1 to 7 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
- * manager approval, ADR 0011 its opening float, #983 its count note and ADR-107 its refund ids), each in its own transaction, in
+ * manager approval, ADR 0011 its opening float, #983 its count note and ADR-107 its refund ids and held payments), each in its own transaction, in
  * order.create's step order: shape, replay read, strict fields and client time, claim, the register's lock, the
- * state checks, the writes and the stored result.
+ * state checks, the writes and the stored result. ADR-107 counts a payment in the session that took it.
  */
 @Injectable()
 export class RegisterService {
@@ -219,9 +220,10 @@ export class RegisterService {
   }
 
   /** #1012: the close's approval variance for `counted` against the session's live expected, for the counted approval form. */
-  async countedApprovalVariance(tx: RequestContext, session: TallyRegisterSession, counted: Record<string, number>, refundIds?: string[]) {
+  async countedApprovalVariance(tx: RequestContext, session: TallyRegisterSession, counted: Record<string, number>, refundIds?: string[],
+    heldPayments?: ClosureSubmitPayload['heldPayments']) {
     const { refunds } = await this.closureRefunds(tx, session.id, refundIds);
-    return closeApprovalVariance(counted, (await this.liveSession(tx, session, 'open', undefined, refunds)).expected);
+    return closeApprovalVariance(counted, (await this.liveSession(tx, session, 'open', undefined, refunds, heldPayments)).expected);
   }
 
   /** `GET /tally/v1/registers/:id`: the register's counters, live session and a page of its closures, newest first; undefined
@@ -385,7 +387,8 @@ export class RegisterService {
       }
       // ADR-068 d13.2: the float, the received orders in orderIds and the movements in movementIds; a void excludes its
       // target only if the void is in movementIds, as on the till's Z (TallyUI session-store.ts writeClosure).
-      const orders = p.orderIds.length ? await this.receivedOrders(tx, { tallyClientOrderId: In(p.orderIds) }) : [];
+      // ADR-107: count payments of orderIds taken here or without a session, plus heldPayments, which win by id.
+      const { orders } = await this.sessionOrders(tx, session!, p.orderIds, p.heldPayments);
       const movements = (await repo(TallyRegisterMovement).findBy({ channelId, sessionId: session!.id }))
         .filter(row => p.movementIds.includes(row.id));
       const { refunds, named } = await this.closureRefunds(tx, session!.id, p.refundIds);
@@ -422,6 +425,7 @@ export class RegisterService {
         openingFloatVarianceMinor: p.openingFloat?.varianceMinor ?? null,
         countNote: countNoteOf(p.countNote) ?? null,
         refundIds: p.refundIds ?? null,
+        heldPayments: p.heldPayments ?? null,
         softwareVersion: p.softwareVersion, orderIds: p.orderIds, movementIds: p.movementIds, expected, variance, commandId,
       });
       if (named.length) {
@@ -510,13 +514,13 @@ export class RegisterService {
   }
 
   /** ADR-068 d13.1: the live figure counts every received order in the channel carrying the session's id.
-   * ADR-078 d2: orders carrying any of the session's aliases count too. */
+   * ADR-078 d2: orders carrying any of the session's aliases count too.
+   * ADR-107: expected includes payments taken here on any order. Only this session's orders count toward salesCount. */
   private async liveSession(tx: RequestContext, session: TallyRegisterSession, status: Status, movements?: TallyRegisterMovement[],
-    refunds?: { byMethod: Record<string, number> }[]) {
-    const aliases = await this.connection.getRepository(tx, TallyRegisterSessionAlias).findBy({ channelId: session.channelId, sessionId: session.id });
-    const orders = await this.receivedOrders(tx, { tallySessionId: In([session.id, ...aliases.map(alias => alias.id)]) });
+    refunds?: { byMethod: Record<string, number> }[], heldPayments?: ClosureSubmitPayload['heldPayments']) {
+    const { orders, salesCount } = await this.sessionOrders(tx, session, undefined, heldPayments);
     movements ??= await this.connection.getRepository(tx, TallyRegisterMovement).findBy({ channelId: session.channelId, sessionId: session.id });
-    const { expected, salesCount } = deriveSessionFigures({ countedFloatMinor: session.countedFloatMinor, orders, movements,
+    const { expected } = deriveSessionFigures({ countedFloatMinor: session.countedFloatMinor, orders, movements,
       refunds: refunds ?? await this.sessionRefunds(tx, session.id) });
     return { id: session.id, status, expected, salesCount };
   }
@@ -562,6 +566,32 @@ export class RegisterService {
     return { refunds, named: [...named] };
   }
 
+  private async sessionOrders(tx: RequestContext, session: TallyRegisterSession, orderIds?: string[],
+    heldPayments: ClosureSubmitPayload['heldPayments'] = []) {
+    const aliases = await this.connection.getRepository(tx, TallyRegisterSessionAlias).findBy({ channelId: session.channelId, sessionId: session.id });
+    const ids = [session.id, ...aliases.map(alias => alias.id)];
+    const sales = orderIds?.length === 0 ? [] : await this.receivedOrders(tx, orderIds
+      ? { tallyClientOrderId: In(orderIds) } : { tallySessionId: In(ids) });
+    const named = orderIds ? [] : await this.receivedOrders(tx, {
+      tallyPayments: Raw(field => `${field} LIKE '%"sessionId":%' AND
+        EXISTS (SELECT 1 FROM unnest(CAST(:names AS text[])) AS name WHERE strpos(${field}, name) > 0)`,
+      { names: ids.map(id => `"sessionId":${JSON.stringify(id)}`) }),
+    });
+    const unique = new Map([...named, ...sales].map(order => [order.id, order]));
+    const seen = new Set(heldPayments.map(payment => payment.clientPaymentId));
+    const orders = [...unique.values()].sort((a, b) => String(a.id).localeCompare(String(b.id), 'en', { numeric: true }))
+      .map(order => ({ payments: Array.isArray(order.payments) ? order.payments.filter(payment => {
+        const owner = typeof payment?.sessionId === 'string' ? payment.sessionId : order.sessionId;
+        if (owner == null ? !orderIds : !ids.includes(owner)) return false;
+        if (typeof payment?.clientPaymentId !== 'string') return true;
+        if (seen.has(payment.clientPaymentId)) return false;
+        seen.add(payment.clientPaymentId);
+        return true;
+      }) : [] }));
+    if (heldPayments.length) orders.push({ payments: heldPayments });
+    return { orders, salesCount: sales.length };
+  }
+
   /**
    * Orders order.create recorded in full in this channel (tallyPayments is written at the recipe's end), with the POS
    * payments it recorded. A tallyRejected order counts as never placed (ADR-068 d13.6 amendment).
@@ -569,12 +599,13 @@ export class RegisterService {
    */
   private async receivedOrders(tx: RequestContext, customFields: FindOptionsWhere<Order['customFields']>) {
     const orders = await this.connection.getRepository(tx, Order).find({
-      select: { id: true, customFields: { tallyPayments: true, tallyRejected: true, tallySnapshot: true },
+      select: { id: true, customFields: { tallySessionId: true, tallyPayments: true, tallyRejected: true, tallySnapshot: true },
         payments: { id: true, state: true, transactionId: true, metadata: true } },
       relations: { payments: true },
-      where: { channels: { id: tx.channelId }, customFields: { ...customFields, tallyPayments: Not(IsNull()) } },
+      where: { channels: { id: tx.channelId }, customFields: { tallyPayments: Not(IsNull()), ...customFields } },
     });
     return orders.filter(order => !order.customFields.tallyRejected).map(order => {
+      const { id, customFields: { tallySessionId: sessionId } } = order;
       try {
         const payments = JSON.parse(order.customFields.tallyPayments!);
         let totalMinor: number | undefined;
@@ -590,10 +621,10 @@ export class RegisterService {
           return { ...entry, amountMinor };
         });
         const unsettled = order.payments.filter(payment => payment.state !== 'Settled' && isTallyStripePayment(payment));
-        return { payments: Array.isArray(capped) ? capped.filter(entry => entry?.clientPaymentId == null || entry.reference == null ||
+        return { id, sessionId, payments: Array.isArray(capped) ? capped.filter(entry => entry?.clientPaymentId == null || entry.reference == null ||
           !unsettled.some(payment => payment.metadata.tender.clientPaymentId === entry.clientPaymentId && payment.transactionId === entry.reference)) : capped };
       } catch {
-        return { payments: [] }; // deriveSessionFigures skips a malformed record too
+        return { id, sessionId, payments: [] }; // deriveSessionFigures skips a malformed record too
       }
     });
   }

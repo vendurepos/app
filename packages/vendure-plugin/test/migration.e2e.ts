@@ -78,6 +78,8 @@ describe('the TallyPos migration', () => {
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query)).toEqual([
         'CREATE TABLE "tally_register_closure_refund" ("channelId" character varying NOT NULL, "clientRefundId" character varying NOT NULL, "closureId" character varying NOT NULL, CONSTRAINT "PK_1da9daa47bc05ab0ca5dae2f072" PRIMARY KEY ("channelId", "clientRefundId"))',
         'ALTER TABLE "tally_register_closure" ADD "refundIds" text',
+        'ALTER TABLE "tally_register_closure" ADD "heldPayments" text',
+        `CREATE INDEX "IDX_tally_order_payment_session" ON "order" ("customFieldsTallysessionid") WHERE "customFieldsTallypayments" LIKE '%"sessionId":%'`,
       ]);
       await new TallyPosContract71792800000000().up(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries).toEqual([]);
@@ -317,6 +319,7 @@ describe('the TallyPos migration', () => {
         'CREATE INDEX "IDX_tally_cashier_check_actor_failures" ON public.tally_cashier_check USING btree ("requestedBy", "createdAt") WHERE ("verifiedAt" IS NULL)',
         'CREATE INDEX "IDX_tally_cashier_check_failures_created" ON public.tally_cashier_check USING btree ("createdAt") WHERE ("verifiedAt" IS NULL)',
         'CREATE INDEX "IDX_tally_cashier_check_identifier_failures" ON public.tally_cashier_check USING btree ("targetIdentifier", "createdAt") WHERE ("verifiedAt" IS NULL)',
+        `CREATE INDEX "IDX_tally_order_payment_session" ON public."order" USING btree ("customFieldsTallysessionid") WHERE ("customFieldsTallypayments" ~~ '%"sessionId":%'::text)`,
         'CREATE INDEX "IDX_tally_order_register_id" ON public."order" USING btree ("customFieldsTallyregisterid")',
         'CREATE INDEX "IDX_tally_order_session_id" ON public."order" USING btree ("customFieldsTallysessionid")',
         'CREATE INDEX "IDX_tally_register_approval_actor_failures" ON public.tally_register_approval USING btree ("requestedBy", "createdAt") WHERE ("approvedBy" IS NULL)',
