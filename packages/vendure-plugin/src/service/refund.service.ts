@@ -28,7 +28,8 @@ import type { StripeRefund } from './stripe-terminal-client';
 
 /** order.refund v2's payload (TallyUI ADR-080 amendment 4); vendored/commands.ts is core 3.9.1's, from before the field. */
 type RefundPayload = OrderRefundPayload & { cashRoundingMinor?: number };
-export type RefundResult = Omit<CommandResult, 'warnings'> & { warnings?: CashierCheckRefused[] };
+type PaidNow = { refundId: string; method: string; by: 'stripe' | 'till' };
+export type RefundResult = Omit<CommandResult, 'warnings' | 'refund'> & { refund?: OrderRefundResult & { afterClose?: { paidNow: PaidNow[] } }; warnings?: CashierCheckRefused[] };
 
 /** ADR 0007: one till refund, with the register lock before the order lock. */
 @Injectable()
@@ -92,9 +93,13 @@ export class RefundService {
         if (concurrent) return concurrent;
         claimed = true;
         await this.registers.lockRegister(tx, payload.registerId);
-        const session = await this.registers.openSessionFor(tx, payload.sessionId, payload.registerId);
-        if (!session) throw new Unstored(refuse(id, 'no_open_session',
+        const noOpenSession = () => new Unstored(refuse(id, 'no_open_session',
           `Session ${payload.sessionId} is not open on register ${payload.registerId}`, { sessionId: payload.sessionId }));
+        const openSession = await this.registers.openSessionFor(tx, payload.sessionId, payload.registerId);
+        // #1328: Stripe may have paid this refund before its session ended, so an ended session is refused only once Stripe was asked.
+        const late = openSession ? undefined : await this.registers.endedSessionFor(tx, payload.sessionId, payload.registerId);
+        const session = openSession ?? late?.session;
+        if (!session) throw noOpenSession();
         const attribution = cashierCheckId === undefined ? undefined : await verifyCashierCheck(this.connection, tx,
           { cashierCheckId, cashierRef: payload.cashierRef, createdAt: payload.createdAt });
         const tallyRefund = {
@@ -159,7 +164,10 @@ export class RefundService {
         const found = new Map<ID, number>();
         const unread: Payment[] = [];
         const strays: Array<{ payment: Payment; refund: StripeRefund; counted?: boolean }> = [];
+        let asked = false;
         const askStripe = async () => {
+          if (asked) return; // #1328: a late refund asks early; a second answer would count its money twice.
+          asked = true;
           await lockIntents(cards); // For an order with one card; two or more are locked already.
           const lookups = await Promise.all(cards.map(payment => this.reconciler.findTillRefund(tx, payment, payload.clientRefundId)));
           for (const [index, lookup] of lookups.entries()) {
@@ -186,6 +194,13 @@ export class RefundService {
         const notConfirmed = () => new Unstored(refuse(id, 'found_refunds_unconfirmed',
           `The refunds made in Stripe for order ${payload.orderId} come to ${foundTotal}, and this refund confirms ${foundRefundsMinor ?? 0}; ${tail()}`,
           { foundRefundsMinor: foundTotal, requestedFoundRefundsMinor: foundRefundsMinor ?? 0 }));
+        // #1328: after its session ended, a refund goes on only when Stripe already holds it; any other is refused as before.
+        if (late) {
+          if (!cards.length || payload.destination === 'cash') throw noOpenSession();
+          await askStripe();
+          if (unread.length && cards.length > 1) throw unreadable(unread[0]);
+          if (!found.size) throw noOpenSession();
+        }
         if (version >= 4 && unconfirmed) {
           if (payload.destination !== 'cash') await askStripe();
           if (unread.length) throw unreadable(unread[0]);
@@ -270,7 +285,7 @@ export class RefundService {
           return { plan, left };
         };
         let { plan, left } = planOf();
-        // #1321: with one card, ask only when the plan reaches it, so that a refund in cash never waits for Stripe; what Stripe already holds changes the plan.
+        // #1321: with one card, ask only when the plan reaches it (a late refund has asked already, #1328), so that a refund in cash never waits for Stripe; what Stripe already holds changes the plan.
         if (cards.length === 1 && !(version >= 4 && unconfirmed) && payload.destination !== 'cash' && plan.some(({ payment }) => isTallyStripePayment(payment))) {
           await askStripe();
           ({ plan, left } = planOf());
@@ -329,6 +344,8 @@ export class RefundService {
         }
         // Every card is locked by now: one card since askStripe (#1321), two or more since before their refunds were read (#1309).
         if (stripe && cards.length < 2) await lockIntents(cards);
+        const paidNow: PaidNow[] = [];
+        const lateNote: { found: string[]; paid: string[] } = { found: [], paid: [] };
         for (const { payment, share } of plan) {
           withTallyRefund(tx, { ...tallyRefund,
             lines: refunds.length ? [] : lines.map(({ input, line }) => ({ orderLineId: String(line.id), quantity: input.quantity })),
@@ -366,6 +383,15 @@ export class RefundService {
           refunds.push({ id: this.orders.encodeId(refund.id), paymentId: this.orders.encodeId(payment.id), totalMinor: refund.total, state: refund.state });
           const method = refund.metadata.tallyMethod;
           byMethod[method] = (byMethod[method] ?? 0) + refund.total;
+          if (late) {
+            const money = this.reconciler.formatMoney(refund.total, this.reconciler.moneyPrecision(), order.currencyCode);
+            const by = isTallyStripePayment(payment) ? 'stripe' : 'till';
+            if (found.has(payment.id)) lateNote.found.push(`${money} (${refund.transactionId})`);
+            else {
+              paidNow.push({ refundId: this.orders.encodeId(refund.id), method, by });
+              lateNote.paid.push(`${money} by ${by === 'stripe' ? 'Stripe' : method}`);
+            }
+          }
         }
         const restock: Array<{ orderLineId: ID; quantity: number }> = [];
         for (const { input, line } of lines) {
@@ -382,7 +408,16 @@ export class RefundService {
           await this.orderService.addNoteToOrder(tx, { id: order.id, isPublic: false,
             note: cashierCheckRefusedNote(warning, payload.cashierRef, payload.clientRefundId) });
         }
-        const result: RefundResult = { id, status: 'applied', refund: { totalMinor: server, byMethod, refunds }, ...(warning ? { warnings: [warning] } : {}) };
+        if (late) {
+          await this.orderService.addNoteToOrder(tx, { id: order.id, isPublic: false, note: [
+            `Refund ${payload.clientRefundId} was recorded after its register session ${session.id} was closed.`,
+            `Already refunded at Stripe: ${lateNote.found.join(', ')}.`,
+            ...(lateNote.paid.length ? [`Paid now: ${lateNote.paid.join(', ')}.`] : []),
+            late.open ? `The register's open session was then ${late.open.id}.` : 'The register had no open session then.',
+          ].join(' ') });
+        }
+        // #1328: afterClose names the legs paid by this late command, so that the till hands over only that cash.
+        const result: RefundResult = { id, status: 'applied', refund: { totalMinor: server, byMethod, refunds, ...(late ? { afterClose: { paidNow } } : {}) }, ...(warning ? { warnings: [warning] } : {}) };
         await this.connection.getRepository(tx, TallyCommand).update(id, { status: result.status, result: { ...result } });
         return result;
       });
