@@ -39,9 +39,9 @@ export const RECONCILE_STRIPE_DEADLINE_MS = 10_000;
 
 /** ADR 0015 decision 1: an admin refund's key names no till refund, so a run waits this long for Vendure's own transaction before it takes the refund for a lost one. */
 export const FOUND_ADMIN_REFUND_GRACE_SECONDS = 3600;
-/** ADR 0015 decision 2: a till refund that has no row this long after Stripe made it is lost to the till. Until then the till that sent it adopts it, with its items and session; Stripe keeps an idempotency key for at least as long. */
+/** ADR 0015 decision 4: a till refund that has no row this long after Stripe made it is lost to the till. Until then the till that sent it adopts it, with its items and session; Stripe keeps an idempotency key for at least as long. */
 export const LOST_TILL_REFUND_SECONDS = 24 * 3600;
-/** ADR 0015 decision 1: how far back the task looks for refunds made in Stripe, how much it reads for that, and how many of a run's payments they may take. */
+/** ADR 0015 decision 5: how far back the task looks for refunds made in Stripe, how much it reads for that, and how many of a run's payments they may take. */
 const FOUND_LIST_SECONDS = 7 * 24 * 3600;
 const FOUND_LIST_MAX_PAGES = 10;
 export const FOUND_LIST_DEADLINE_MS = 60_000;
@@ -353,7 +353,7 @@ export class PendingRefundReconciler {
     return rows;
   }
 
-  /** ADR 0015 decisions 1 and 2: the listed refunds of the payment that no Refund row stands for and that are old enough to record; `now` is the database's clock in Unix seconds. */
+  /** ADR 0015 decisions 1 and 4: the listed refunds of the payment that no Refund row stands for and that are old enough to record; `now` is the database's clock in Unix seconds. */
   private withoutRow<T extends ListedStripeRefund>(listed: T[], payment: Payment, now: number): T[] {
     const standing = new Set(payment.refunds.flatMap(row => [row.transactionId, row.metadata?.stripeRefundId, row.metadata?.tallyRefundKey]).filter(Boolean));
     return listed.filter(({ id, status, created, metadata }) => {
@@ -532,7 +532,7 @@ export class PendingRefundReconciler {
     return listed;
   }
 
-  /** ADR 0015 decision 1: the Stripe Terminal payments with a recent refund at Stripe that still lacks its row, the oldest such refund first. */
+  /** ADR 0015 decision 5: the Stripe Terminal payments with a recent refund at Stripe that still lacks its row, the oldest such refund first. */
   private async paymentsLackingRows(methods: PaymentMethod[]): Promise<Payment[]> {
     if (this.moneyPrecision() !== STRIPE_AMOUNT_DECIMALS) return [];
     const [{ now }] = await this.connection.rawConnection.query('SELECT EXTRACT(EPOCH FROM clock_timestamp())::float8 AS now');
@@ -547,14 +547,14 @@ export class PendingRefundReconciler {
       .sort((left, right) => left.oldest - right.oldest).map(({ payment }) => payment);
   }
 
-  /** ADR 0010 decision 2, app#615 item 1: the task orders Pending Stripe Terminal refunds by last check or attempt, oldest first; payments without a shared channel take no slot. */
+  /** ADR 0010 decision 2, app#615 item 1: the task takes found refunds only in the first order channel with exactly one matching Stripe Terminal method, then Pending refunds by oldest check or attempt, falling back to the first shared channel for those. */
   async reconcileDue(maxPayments: number): Promise<{ payments: number }> {
     const allMethods = await this.connection.rawConnection.getRepository(PaymentMethod).find({ relations: ['channels'] });
     const methods = allMethods.filter(method => method.handler.code === TALLY_STRIPE_TERMINAL_HANDLER_CODE);
     if (!methods.length) return { payments: 0 };
     const reconcilable = (payment?: Payment) => payment?.order && (methods.some(method => method.code === payment.method) ||
       (!allMethods.some(method => method.code === payment.method) && isTallyStripePayment(payment)));
-    // ADR 0015 decision 1: these come first, and take at most FOUND_TASK_MAX_PAYMENTS places. A failure here must not stop the Pending refunds.
+    // ADR 0015 decision 5: these come first, and take at most FOUND_TASK_MAX_PAYMENTS places. A failure here must not stop the Pending refunds.
     const lackingRows = (await this.paymentsLackingRows(methods).catch(error => { this.warn(`Could not look for refunds made in Stripe: ${String(error)}`, ''); return []; })).filter(reconcilable);
     const createdAt = Raw(alias => `(${alias} AT TIME ZONE current_setting('TimeZone')) >= CAST(:lateSince AS timestamptz)`, {
       lateSince: new Date(this.now().getTime() - LATE_ADOPTION_WINDOW_MS - UNCERTAIN_STAMP_LAG_MS).toISOString(),
@@ -578,13 +578,17 @@ export class PendingRefundReconciler {
       if (due.size >= (recordFound ? Math.min(FOUND_TASK_MAX_PAYMENTS, maxPayments) : maxPayments)) continue;
       const paymentId = payment.id;
       if (seen.has(paymentId)) continue;
-      seen.add(paymentId);
       const matching = methods.filter(method => method.code === payment.method);
       const candidates = matching.length ? matching : methods;
       const channels = payment.order.channels.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
-      const channel = (matching.length ? undefined : channels.find(candidate =>
-        methods.filter(method => method.channels.some(assigned => assigned.id === candidate.id)).length === 1)) ??
-        channels.find(candidate => candidates.some(method => method.channels.some(assigned => assigned.id === candidate.id)));
+      const unique = channels.find(candidate =>
+        candidates.filter(method => method.channels.some(assigned => assigned.id === candidate.id)).length === 1);
+      if (!unique && recordFound) {
+        this.warn(`No channel of the order for payment ${paymentId} has exactly one Stripe Terminal method for ${payment.method}, so its refunds made in Stripe are not recorded`, '');
+        continue;
+      }
+      seen.add(paymentId);
+      const channel = unique ?? channels.find(candidate => candidates.some(method => method.channels.some(assigned => assigned.id === candidate.id)));
       if (!channel) {
         Logger.debug(`No shared channel for payment ${paymentId} and method ${payment.method}; skipping`, loggerCtx);
         continue;

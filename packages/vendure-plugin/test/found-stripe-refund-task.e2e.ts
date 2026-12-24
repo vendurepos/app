@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ModuleRef } from '@nestjs/core';
-import { Injector, Logger, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { Injector, Logger, Order, PaymentMethod, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { In } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,7 +28,7 @@ const [KEY, OTHER_KEY] = ['sk_test_found', 'sk_test_other'];
 
 const gate = () => { let open!: () => void; const opened = new Promise<void>(resolve => { open = resolve; }); return { opened, open }; };
 
-// ADR 0015 decisions 1 and 2. One mug costs 1000 with tax. The names are those of the combination table in the PR.
+// ADR 0015 decisions 4 and 5. One mug costs 1000 with tax. The names are those of the combination table in the PR.
 describe('the hourly task and refunds made in Stripe (#1294)', () => {
   const stripe: ListedStripeRefund[] = [];
   const accounts = new Map<string, string>();
@@ -189,10 +189,15 @@ describe('the hourly task and refunds made in Stripe (#1294)', () => {
     const refund = atStripe(sale.cards[0].pi, 300);
     fake.listRefunds.mockImplementationOnce(async pi => { reached.open(); await held.opened; return listOf(pi); });
     const first = task();
-    await Promise.race([reached.opened, first]);
-    const second = task();
-    held.open();
-    await Promise.all([first, second]);
+    try {
+      await reached.opened;
+      expect(await task()).toEqual({ payments: 1 });
+      expect(await rows(sale)).toEqual([]);
+      expect(fake.listRefunds).toHaveBeenCalledTimes(1);
+    } finally {
+      held.open();
+      await first;
+    }
     expect(await task()).toEqual({ payments: 0 });
     expect(await brief(sale)).toEqual([[300, 'Settled', refund.id]]);
     expect(await notes(sale)).toHaveLength(1);
@@ -345,6 +350,60 @@ describe('the hourly task and refunds made in Stripe (#1294)', () => {
     expect(fake.listRefundsSince).not.toHaveBeenCalled();
     expect(await rows(sale)).toEqual([]);
   });
+
+  it('(t13) a dashboard refund is recorded in the shop channel when the default channel has two methods of the same code', async () => {
+    const sale = await cardSale();
+    const { activeChannel } = await adminClient.query(parse('query { activeChannel { token defaultTaxZone { id } defaultShippingZone { id } } }'));
+    const { createChannel } = await adminClient.query(parse(`mutation Channel($input: CreateChannelInput!) {
+      createChannel(input: $input) { ... on Channel { id token } ... on ErrorResult { message } }
+    }`), { input: { code: 'found-shop', token: 'found-shop-token', defaultLanguageCode: 'en', pricesIncludeTax: false,
+      defaultCurrencyCode: 'EUR', availableCurrencyCodes: ['EUR'], defaultTaxZoneId: activeChannel.defaultTaxZone.id,
+      defaultShippingZoneId: activeChannel.defaultShippingZone.id } });
+    expect(createChannel.token).toBe('found-shop-token');
+    let twin: string;
+    adminClient.setChannelToken(createChannel.token);
+    try { twin = await addMethod('stripe-terminal', KEY); } finally { adminClient.setChannelToken(activeChannel.token); }
+    try {
+      await connection.rawConnection.createQueryBuilder().relation(Order, 'channels').of(decode(sale.id)).add(decode(createChannel.id));
+      const refund = atStripe(sale.cards[0].pi, 300);
+      expect(await task(1)).toEqual({ payments: 1 });
+      expect(await brief(sale)).toEqual([[300, 'Settled', refund.id]]);
+    } finally { await connection.rawConnection.getRepository(PaymentMethod).delete(decode(twin)); }
+  });
+
+  it('(t14) an ambiguous found refund takes no place and leaves the same payment its Pending turn', () => withSecondMethod(OTHER_KEY, async methodId => {
+    const [sale, other] = [await cardSale(), await cardSale({ methodId })];
+    const [card] = sale.cards;
+    const { activeChannel } = await adminClient.query(parse('query { activeChannel { token defaultTaxZone { id } defaultShippingZone { id } } }'));
+    const { createChannel } = await adminClient.query(parse(`mutation Channel($input: CreateChannelInput!) {
+      createChannel(input: $input) { ... on Channel { token } ... on ErrorResult { message } }
+    }`), { input: { code: 'found-ambiguous', token: 'found-ambiguous-token', defaultLanguageCode: 'en', pricesIncludeTax: false,
+      defaultCurrencyCode: 'EUR', availableCurrencyCodes: ['EUR'], defaultTaxZoneId: activeChannel.defaultTaxZone.id,
+      defaultShippingZoneId: activeChannel.defaultShippingZone.id } });
+    expect(createChannel.token).toBe('found-ambiguous-token');
+    let twin: string;
+    adminClient.setChannelToken(createChannel.token);
+    try { twin = await addMethod('stripe-terminal', KEY); } finally { adminClient.setChannelToken(activeChannel.token); }
+    try {
+      atStripe(card.pi, 300, { age: 10 * MINUTE });
+      const refund = atStripe(other.cards[0].pi, 200, { account: OTHER_KEY });
+      const logged = await warnings(async () => expect(await task(1)).toEqual({ payments: 1 }));
+      expect(logged).toEqual([`No channel of the order for payment ${card.id} has exactly one Stripe Terminal method for stripe-terminal, so its refunds made in Stripe are not recorded`]);
+      expect(listedPayments()).toEqual([other.cards[0].pi]);
+      expect(await rows(sale)).toEqual([]);
+      expect(await brief(other)).toEqual([[200, 'Settled', refund.id]]);
+
+      const pending = atStripe(card.pi, 100, { status: 'pending' });
+      const table = connection.rawConnection.getRepository(Refund);
+      const row = await table.save(new Refund({ items: 0, total: 100, shipping: 0, adjustment: 100, reason: 'test',
+        method: 'stripe-terminal', state: 'Pending', transactionId: pending.id, metadata: {}, paymentId: card.id }));
+      try {
+        expect(await task(1)).toEqual({ payments: 1 });
+        expect(await rows(sale)).toMatchObject([{ id: row.id, state: 'Pending', metadata: { tallyAttemptedAt: expect.any(String) } }]);
+        expect(listedPayments()).toEqual([other.cards[0].pi]);
+      } finally { await table.delete(row.id); }
+    } finally { await connection.rawConnection.getRepository(PaymentMethod).delete(decode(twin)); }
+  }));
 
   it('(h1) a lost till refund of 23 h 59 min is left to the till, which adopts it with its items and session', async () => {
     const sale = await cardSale();
