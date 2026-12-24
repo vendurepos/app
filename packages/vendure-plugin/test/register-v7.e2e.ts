@@ -446,6 +446,18 @@ describe('register closure refunds (contract 7)', () => {
     expect(row.heldPayments).toEqual(stored);
   });
 
+  const x = randomUUID(), y = randomUUID();
+  it.each([
+    { name: 'n3: omitted refundIds are stored as null', options: {}, stored: null },
+    { name: 'n3: an empty refundIds list is stored as an empty list', options: { refundIds: [] }, stored: [] },
+    { name: 'n3: refundIds are stored as sent including duplicates', options: { refundIds: [x, y, x] }, stored: [x, y, x] },
+  ])('$name', async ({ options, stored }) => {
+    const session = await open();
+    await applied(closure(session, { counted: { cash: 10000 }, ...options }));
+    const row = await connection.rawConnection.getRepository(TallyRegisterClosure).findOneByOrFail({ sessionId: session.sessionId });
+    expect(row.refundIds).toEqual(stored);
+  });
+
   it('s3: an id of exactly 64 characters is accepted', async () => {
     await applied(closure(await open(), { counted: { cash: 10000 }, refundIds: ['x'.repeat(64)] }));
   });

@@ -807,6 +807,45 @@ describe('register approval (contract 3)', () => {
     }
   });
 
+  it('p5: a counted proof without a list leaves out a refund another register named', async () => {
+    const auth = await cashier(['TallyPosSell', 'TallyPosRefund']);
+    const saved = TallyPosPlugin.options.registerApproval;
+    TallyPosPlugin.options.registerApproval = { thresholdMinor: 0 };
+    try {
+      const { s, r } = await session(7);
+      const sale = orderCommand([{ variantId: environment.variantIds.mug[0], unitPriceMinor: 1000, quantity: 1, taxInclusive: true }],
+        [{ method: 'cash', amountMinor: 1000 }]);
+      Object.assign(sale.payload, { sessionId: s, registerId: r, createdAt: AT });
+      const sold = await post(auth, { ...sale, createdAt: AT, version: 10 } as unknown as RegisterEnvelope);
+      expect(sold).toMatchObject({ status: 'applied' });
+      const { orderId } = sold.serverRefs;
+      const { order } = await adminClient.query<{ order: { lines: Array<{ id: string; quantity: number }> } }>(
+        parse(`query Order($id: ID!) { order(id: $id) { lines { id quantity } } }`), { id: orderId });
+      const clientRefundId = uuid();
+      const refund = await post(auth, { id: uuid(), type: 'order.refund', version: 1, createdAt: AT, deviceId: 'till-1', attempt: 1,
+        payload: { clientRefundId, orderId, sessionId: s, registerId: r, createdAt: AT,
+          lines: order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity, restock: true })),
+          shippingMinor: 0, adjustmentMinor: 0, destination: 'original_method', reason: 'Returned at till', totalMinor: 1000 },
+      } as unknown as RegisterEnvelope);
+      expect(refund).toMatchObject({ status: 'applied', refund: { byMethod: { cash: 1000 } } });
+
+      const b = await session(7);
+      expect(await send(closure(b.s, b.r, 9000, { refundIds: [clientRefundId] }, 7))).toMatchObject({ status: 'applied',
+        register: { closure: { expected: { cash: 9000 } } } });
+
+      const { status, body } = await approve({ sessionId: s, counted: { cash: 10900 },
+        username: manager.email, password: 'secret-password' }, auth);
+      expect(status).toBe(200);
+      const proof = await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) });
+      expect(proof.variance).toEqual({ cash: -100 });
+      const close = closure(s, r, 10900, { orderIds: [sale.payload.clientOrderId], approval: body.approval }, 7);
+      expect(await send(close)).toMatchObject({ status: 'applied',
+        register: { closure: { expected: { cash: 11000 }, variance: { cash: -100 }, approvalVerified: true } } });
+    } finally {
+      TallyPosPlugin.options.registerApproval = saved;
+    }
+  });
+
   it.each([
     { name: 'v1: a counted proof includes held cash and verifies the closure', withList: true, variance: 600 },
     { name: 'v2: a counted proof omitting held cash is refused for variance_mismatch', withList: false, variance: 1200 },
