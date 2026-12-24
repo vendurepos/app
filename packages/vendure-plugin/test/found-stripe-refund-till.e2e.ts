@@ -199,11 +199,11 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     expect(posts()).toBe(0);
   });
 
-  it.each([3, 4])('(10, 25) with no found refund version %i pays, and asks Stripe twice', async version => {
+  it.each([3, 4])('(10, 25) with no found refund version %i pays, and reads the refunds at Stripe three times', async version => {
     const sale = await cardSale();
     expect(await post(await refund(sale, 1000, { version }))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
     expect(posts()).toBe(1);
-    expect(fake.listRefunds).toHaveBeenCalledTimes(2);
+    expect(fake.listRefunds).toHaveBeenCalledTimes(3);
   });
 
   it.each([3, 4])('(11, 12) a Pending found refund stops version %i, a Failed one does not', async version => {

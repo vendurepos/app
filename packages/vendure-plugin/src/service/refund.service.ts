@@ -136,8 +136,8 @@ export class RefundService {
         const loadPayments = () => this.connection.getRepository(tx, Payment).find({
           where: { order: { id: order.id } }, relations: ['refunds', 'refunds.lines'], order: { id: 'ASC' },
         });
-        const refusal = (payment: Payment, code: 'payment_method_disabled' | 'payment_method_unavailable', message: string) =>
-          new Unstored(refuse(id, code, message, { paymentId: this.orders.encodeId(payment.id), method: payment.method }));
+        const refusal = (payment: Payment, code: 'payment_method_disabled' | 'payment_method_unavailable', message: string, more: Record<string, unknown> = {}) =>
+          new Unstored(refuse(id, code, message, { paymentId: this.orders.encodeId(payment.id), method: payment.method, ...more }));
         const lockIntents = async (locking: Payment[]) => {
           for (const intentId of [...new Set(locking.map(payment => payment.transactionId))].sort()) await lockStripePaymentIntent(this.connection, tx, intentId);
         };
@@ -165,6 +165,11 @@ export class RefundService {
           for (const [index, lookup] of lookups.entries()) {
             const payment = cards[index];
             if (lookup === 'no_method') { unread.push(payment); continue; }
+            if (lookup === 'payment_unknown') {
+              // #1321: the store changed its Stripe account, so waiting may never end; the refusal says that an earlier try could not be checked.
+              if (cards.length < 2) throw refusal(payment, 'payment_method_unavailable', `Stripe no longer has payment ${payment.transactionId} under the store's account, so the till could not check whether an earlier try of this refund was paid; look in the old Stripe account before refunding another way`, { stripeCheck: 'payment_unknown' });
+              throw new Error(`refund_uncertain: could not read the refunds of ${payment.transactionId}: Stripe does not have this payment under the store's key`);
+            }
             if (lookup.own) {
               found.set(payment.id, lookup.own.amount);
               paidOut.push({ transactionId: lookup.own.id, total: lookup.own.amount });
@@ -252,14 +257,23 @@ export class RefundService {
         // #1306: with two or more cards, an earlier attempt may have paid from another card than this plan would pick, so ask Stripe about every card first.
         if (cards.length > 1 && !(version >= 4 && unconfirmed)) await askStripe();
         // #601: check every tender that takes a share before refunding any of them.
-        const plan: Array<{ payment: Payment; share: number }> = [];
-        let left = server - paidOut.reduce((sum, leg) => sum + leg.total, 0);
-        for (const payment of tenders) {
-          const leg = found.get(payment.id);
-          const share = leg ?? Math.min(Math.max(left, 0), remainderOf(payment));
-          if (share === 0) continue;
-          plan.push({ payment, share });
-          if (leg === undefined) left -= share;
+        const planOf = () => {
+          const plan: Array<{ payment: Payment; share: number }> = [];
+          let left = server - paidOut.reduce((sum, leg) => sum + leg.total, 0);
+          for (const payment of tenders) {
+            const leg = found.get(payment.id);
+            const share = leg ?? Math.min(Math.max(left, 0), remainderOf(payment));
+            if (share === 0) continue;
+            plan.push({ payment, share });
+            if (leg === undefined) left -= share;
+          }
+          return { plan, left };
+        };
+        let { plan, left } = planOf();
+        // #1321: with one card, ask only when the plan reaches it, so that a refund in cash never waits for Stripe; what Stripe already holds changes the plan.
+        if (cards.length === 1 && !(version >= 4 && unconfirmed) && payload.destination !== 'cash' && plan.some(({ payment }) => isTallyStripePayment(payment))) {
+          await askStripe();
+          ({ plan, left } = planOf());
         }
         const overfull = plan.some(({ payment, share }) => found.has(payment.id) && share > remainderOf(payment, false));
         if (left !== 0 || overfull) throw refusal(plan.find(({ payment }) => found.has(payment.id))!.payment, 'payment_method_unavailable',
@@ -271,7 +285,8 @@ export class RefundService {
         }
         const stripe = plan.some(({ payment }) => isTallyStripePayment(payment)) ? await this.tenderMethods.stripeTerminalMethods(tx) : undefined;
         // #1306: once money was found at Stripe, or a card could not be read and may have paid, a refusal would make the till start a new refund and pay again, so the store repairs the method and the till sends this one again.
-        const blocked = (...[payment, code, message]: Parameters<typeof refusal>) => found.size || unread.length
+        // #1321: with one card, a method that cannot be read is refused as before: a refund that landed stops the next one as refund_mismatch, so nothing is paid twice.
+        const blocked = (...[payment, code, message]: Parameters<typeof refusal>) => found.size || (unread.length && cards.length > 1)
           ? new Error(`refund_uncertain: ${message}${found.size ? `; ${already()}` : ''}`) : refusal(payment, code, message);
         // app#623: only a Stripe Terminal method may refund a Stripe Terminal tender; once unusable passes, Vendure's enabled-only lookup can resolve nothing else.
         for (const { payment } of plan) {
@@ -292,14 +307,14 @@ export class RefundService {
         }
         // #1306: a card whose refunds could not be read may already have paid; the till keeps the refund and sends it again.
         const card = plan.find(({ payment }) => isTallyStripePayment(payment))?.payment;
-        if (card && unconfirmed && version < 4 && cards.length < 2) await askStripe();
         if (unread.length) throw unreadable(unread[0]);
         // ADR 0015: these stop the refund before the first POST, unless its own money at Stripe already covers every card's share; the handler records that.
         if (plan.some(({ payment, share }) => isTallyStripePayment(payment) && found.get(payment.id) !== share)) {
           const mismatch = (method: string, refundId: string, amount: number) => `Vendure did not settle the refund under payment method ${method} (refund_mismatch: Stripe refund ${refundId} for ${amount} is not recorded in Vendure; reconcile in Stripe before refunding)`;
           for (const { payment, refund, counted } of strays) {
             // Money a row already counts stops only a plan that pays from its card, where the handler would refuse after another card is paid.
-            if (counted && !plan.some(leg => leg.payment === payment && !found.has(payment.id))) continue;
+            // #1321: with one card the handler converges that row itself just before it pays.
+            if (counted && ((cards.length < 2 && !unconfirmed) || !plan.some(leg => leg.payment === payment && !found.has(payment.id)))) continue;
             const message = mismatch(payment.method, refund.id, refund.amount);
             throw blocked(payment, 'payment_method_unavailable', found.size ? message : `${message}; ${tail()}`);
           }
@@ -312,7 +327,7 @@ export class RefundService {
             throw refusal(card, 'payment_method_unavailable', `${mismatch(card.method, newest.metadata.stripeRefundId, newest.total)}; ${tail()}`);
           }
         }
-        // An order with one card takes its PaymentIntent lock here, before the refund; two or more were locked before their refunds were read (#1309).
+        // Every card is locked by now: one card since askStripe (#1321), two or more since before their refunds were read (#1309).
         if (stripe && cards.length < 2) await lockIntents(cards);
         for (const { payment, share } of plan) {
           withTallyRefund(tx, { ...tallyRefund,

@@ -712,6 +712,7 @@ export const APP_EN = {
   'vendurepos.till_refund.applied_in_progress': 'Refunded {refunded} to the original payment. The card refund of {pending} is in progress until the card provider confirms it.',
   'vendurepos.till_refund.order_state': "The store can't refund an order that is {state}.",
   'vendurepos.till_refund.refused_code': 'The store refused this refund ({code}). Nothing was refunded.',
+  'vendurepos.till_refund.payment_unknown': "Stripe no longer has this payment under the store's account. The till could not check whether an earlier try of this refund was paid. Look in the old Stripe account before you refund another way.",
   'vendurepos.till_refund.refused_status': 'The store refused the request ({status}). Nothing was refunded. Send it again or try later.',
   'vendurepos.refund_sheet.needs_register': 'Open the register to refund this order.',
   'vendurepos.refund_sheet.failed': "Can't send this refund. Check the quantities and amounts and try again.",

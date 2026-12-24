@@ -232,7 +232,11 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         if (admin?.busy) return { state: 'Failed', metadata: { ...metadata, stripeRefundError: REFUND_RUNNING } };
         await lockPaymentIntent(ctx, payment.transactionId);
         const client = clientFor(args.secretKey);
-        const list = await client.listRefunds(payment.transactionId);
+        const list = await client.listRefunds(payment.transactionId).catch(error => {
+          if (!till || !(error instanceof StripeRequestError)) throw error;
+          // #1321: an earlier try of this refund may have been paid, so the till waits, however certain Stripe's answer is.
+          throw new Error('refund_uncertain: could not read the refunds of ' + payment.transactionId + ': ' + error.message.replaceAll(args.secretKey, '[redacted]'));
+        });
         if (list.has_more) throw new Error('refund_uncertain: Stripe lists more than 100 refunds for ' + payment.transactionId);
         let converged: Array<{ id: ID; state: string }> | void = undefined;
         try {
@@ -291,7 +295,8 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       } catch (error) {
         if (!(error instanceof StripeRequestError)) throw error;
         const message = error.message.replaceAll(args.secretKey, '[redacted]');
-        if (error.uncertain) throw new Error('refund_uncertain: ' + message + '; the outcome at Stripe is unknown, so retry the same amount to resolve');
+        // #1321: an idempotency_error proves that an earlier POST with the till refund's key reached Stripe.
+        if (error.uncertain || (till && error.type === 'idempotency_error')) throw new Error('refund_uncertain: ' + message + '; the outcome at Stripe is unknown, so retry the same amount to resolve');
         return { state: 'Failed', metadata: { ...metadata, stripeRefundError: message } };
       }
     },

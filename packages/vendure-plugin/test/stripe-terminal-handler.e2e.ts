@@ -849,6 +849,27 @@ it('createRefund fails without posting when Stripe refuses the list', async () =
   expect(run.fetch.mock.calls).toEqual([[`${base}/refunds?payment_intent=pi_A123&limit=100`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]]);
 });
 
+it('createRefund asks the till to wait when Stripe refuses the list, and still fails for the dashboard (#1321)', async () => {
+  const revoked = response({ error: { message: `Expired API Key provided: ${secret}` } }, 401);
+  const gone = response({ error: { message: "No such payment_intent: 'pi_A123'", code: 'resource_missing' } }, 404);
+  for (const [answer, message] of [[revoked, 'Expired API Key provided: [redacted]'], [gone, "No such payment_intent: 'pi_A123'"]] as const) {
+    const run = fixture(answer);
+    await expect(run.refund(withTallyRefund(run.ctx, till))).rejects.toThrow(new Error(`refund_uncertain: could not read the refunds of pi_A123: ${message}`));
+    expect(run.fetch).toHaveBeenCalledTimes(1);
+    expect(await fixture(answer).refund(context('admin'))).toEqual({ state: 'Failed', metadata: { stripeRefundError: message } });
+  }
+});
+
+it("createRefund asks the till to wait when its key already reached Stripe, and still fails on any other 400 (#1321)", async () => {
+  const send = (type: string) => {
+    const run = fixture(refundList(), response({ error: { message: `Keys for idempotent requests ${secret}`, type } }, 400));
+    return run.refund(withTallyRefund(run.ctx, till));
+  };
+  await expect(send('idempotency_error')).rejects.toThrow(
+    new Error('refund_uncertain: Keys for idempotent requests [redacted]; the outcome at Stripe is unknown, so retry the same amount to resolve'));
+  expect(await send('invalid_request_error')).toMatchObject({ state: 'Failed', metadata: { stripeRefundError: 'Keys for idempotent requests [redacted]' } });
+});
+
 it('createRefund records a till refund Stripe already made for its key', async () => {
   const run = fixture(refundList({ ...refundBody('re_existing', 'succeeded'), metadata: { tally_refund_key: 'tally-refund-refund-abc-pi_A123-37' } }));
   expect(await run.refund(withTallyRefund(run.ctx, till))).toEqual({ state: 'Settled', transactionId: 're_existing', metadata: {

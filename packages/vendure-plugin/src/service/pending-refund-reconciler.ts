@@ -105,8 +105,8 @@ export class PendingRefundReconciler {
     return undefined;
   }
 
-  /** #1306: `own`, the live Stripe refund an earlier attempt of this till refund made on this payment, if any; `stray`, the newest other one that the handler would refuse as refund_mismatch (ADR 0015), one with no row at all first; it is `counted` when a row carries its key, as after an uncertain refund that was settled by hand under another reference. Writes nothing and takes no lock, so the caller holds the PaymentIntent's; a failed lookup throws, so it is never read as "no refund". */
-  async findTillRefund(ctx: RequestContext, payment: Payment, clientRefundId: string): Promise<{ own?: StripeRefund; stray?: StripeRefund; counted?: boolean } | 'no_method'> {
+  /** #1306: `own`, the live Stripe refund an earlier attempt of this till refund made on this payment, if any; `stray`, the newest other one that the handler would refuse as refund_mismatch (ADR 0015), one with no row at all first; it is `counted` when a row carries its key, as after an uncertain refund that was settled by hand under another reference. Writes nothing and takes no lock, so the caller holds the PaymentIntent's; a failed lookup throws, so it is never read as "no refund". `payment_unknown` (#1321): Stripe says that it does not have this payment, as after the store changed its Stripe account. */
+  async findTillRefund(ctx: RequestContext, payment: Payment, clientRefundId: string): Promise<{ own?: StripeRefund; stray?: StripeRefund; counted?: boolean } | 'no_method' | 'payment_unknown'> {
     const method = await this.stripeMethodOf(ctx, payment, true);
     if (!method) return 'no_method';
     const secretKey = secretKeyOf(method);
@@ -123,6 +123,7 @@ export class PendingRefundReconciler {
       const stray = strays.find(refund => !counted(refund)) ?? strays[0];
       return { own, stray, counted: stray && counted(stray) };
     } catch (error) {
+      if (error instanceof StripeRequestError && error.status === 404 && error.code === 'resource_missing' && error.message.includes(payment.transactionId)) return 'payment_unknown';
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`refund_uncertain: could not read the refunds of ${payment.transactionId}: ${secretKey ? message.replaceAll(secretKey, '[redacted]') : message}`);
     }
