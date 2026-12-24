@@ -62,13 +62,15 @@ export function ReportsDrawerCard({ register, currency, cashier, onPrintXReport,
           <Text testID="reports-drawer-expected" className="font-semibold">{t('vendurepos.reports_drawer.expected', { amount: money(terms.expected.cash ?? 0) })}</Text>
         </View>
       ) : null}
-      <Button testID="reports-drawer-print-x" variant="outline" disabled={printing} onPress={() => void print()}>
-        <Text>{t('vendurepos.reports_drawer.print_x')}</Text>
-      </Button>
+      <View className="flex-row items-center gap-4">
+        <Button testID="reports-drawer-print-x" variant="outline" disabled={printing} onPress={() => void print()}>
+          <Text>{t('vendurepos.reports_drawer.print_x')}</Text>
+        </Button>
+        <Button testID="reports-drawer-open-register" variant="ghost" accessibilityLabel={t('vendurepos.reports_drawer.open_register')} onPress={onOpenRegister}>
+          <Text>›</Text>
+        </Button>
+      </View>
       {printError ? <Text testID="reports-drawer-print-error" className="text-sm text-destructive">{printError}</Text> : null}
-      <Button testID="reports-drawer-open-register" variant="ghost" accessibilityLabel={t('vendurepos.reports_drawer.open_register')} onPress={onOpenRegister}>
-        <Text>›</Text>
-      </Button>
     </Card>
   );
 }
