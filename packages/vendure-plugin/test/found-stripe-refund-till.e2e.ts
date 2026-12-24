@@ -243,6 +243,35 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     expect(posts()).toBe(0);
   });
 
+  it.each(['cannot be read', 'does not have the payment'])(
+    '(14c) the cash part of a split sale, version 4, when Stripe %s: nothing is paid, version 3 still pays cash', async state => {
+      const sale = await cashAndCard();
+      const [card] = sale.cards;
+      const dashboard = atStripe(card.pi, 500);
+      await run(sale);
+      const found = [[500, 'Settled', dashboard.id]];
+      expect(await rows(sale)).toEqual(found);
+      const command = await refund(sale, 500);
+      fake.listRefunds.mockImplementation(async pi => {
+        if (state === 'cannot be read') throw new Error('no answer');
+        throw new StripeRequestError(`No such payment_intent: '${pi}'`, 404, 'resource_missing', false);
+      });
+      try {
+        for (let i = 0; i < 2; i++) {
+          if (state === 'cannot be read') await transient(command);
+          else expect(await post(command)).toEqual(refused(command, 'payment_method_unavailable', expect.any(String) as string,
+            { paymentId: card.encoded, method: 'stripe-terminal', stripeCheck: 'payment_unknown' }));
+          expect(await rows(sale)).toEqual(found);
+        }
+        expect(await post(await refund(sale, 500, { version: 3 }))).toMatchObject({ status: 'applied', refund: { byMethod: { cash: 500 } } });
+      } finally {
+        fake.listRefunds.mockImplementation(list);
+      }
+      expect(await post(command)).toEqual(unconfirmed(command, 500));
+      expect(await post(await refund(sale, 500, { confirm: 500 }))).toMatchObject({ status: 'applied', refund: { byMethod: { cash: 500 } } });
+      expect(posts()).toBe(0);
+    });
+
   it.each([3, 4])('(15) version %i: a refund found on card B stops a refund planned on card A', async version => {
     const sale = await twoCards();
     const dashboard = atStripe(sale.cards[1].pi, 300);

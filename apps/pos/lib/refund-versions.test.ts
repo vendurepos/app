@@ -44,6 +44,8 @@ const build = (version: RefundVersion, order = sale(), precision = 2) =>
 class FakeStore {
   max = 2;
   found = 0;
+  // Copies refund.service.ts: if (version >= 4 && unconfirmed) the plugin reads Stripe first.
+  stripe: 'readable' | 'unreadable' | 'gone' = 'readable';
   recorded?: number;
   /** The refusal's own data; without it the till reads the capabilities. */
   namesVersion = true;
@@ -75,6 +77,8 @@ class FakeStore {
     if (held) return held.result ? { kind: 'results', results: [{ ...held.result, status: 'duplicate' }] } : waits;
     if (this.recorded !== undefined) return refuse('refund_recorded', { refundedMinor: this.recorded });
     if (version >= 4 && this.found !== (foundRefundsMinor ?? 0)) {
+      if (this.stripe === 'unreadable') return { kind: 'retry', reason: 'status_503' };
+      if (this.stripe === 'gone') return refuse('payment_method_unavailable', { paymentId: 'p2', method: 'stripe-terminal', stripeCheck: 'payment_unknown' });
       return refuse('found_refunds_unconfirmed', { foundRefundsMinor: this.found, requestedFoundRefundsMinor: foundRefundsMinor ?? 0 });
     }
     if (this.forbidden) return refuse('forbidden');
@@ -142,16 +146,16 @@ async function lost(store: FakeStore, envelope: OrderRefundEnvelope, how: Partia
 function storeAt(max: number, more: Partial<FakeStore> = {}) { return Object.assign(new FakeStore(), { max, ...more }); }
 
 describe('order.refund v4 and refunds found in Stripe', () => {
-  async function ask(store: FakeStore) {
-    const envelope = build(4);
+  async function ask(store: FakeStore, envelope = build(4), amount = '€9.98') {
+    const before = totals(store);
     const attempt = await sendTillRefund(refunds, store.transport, envelope, undefined, store.readers);
     expect(attempt).toMatchObject({ kind: 'answered', outcome: { kind: 'rejected', error: {
       code: 'found_refunds_unconfirmed', data: { foundRefundsMinor: 1000, requestedFoundRefundsMinor: 0 },
     } } });
     const { message, correction } = refundAnswer(envelope, attempt, 'EUR', englishT);
-    expect(message).toEqual({ text: '€10.00 of this sale was already refunded in Stripe. Refund another €9.98?',
+    expect(message).toEqual({ text: `€10.00 of this sale was already refunded in Stripe. Refund another ${amount}?`,
       sendAgain: false, signInAgain: false, done: false });
-    expect(totals(store)).toEqual([]);
+    expect(totals(store)).toEqual(before);
     expect(correction!.envelope.id).not.toBe(ids.id);
     expect(correction!.envelope.payload.clientRefundId).not.toBe(ids.clientRefundId);
     return correction!.envelope;
@@ -271,6 +275,91 @@ describe('order.refund v4 and refunds found in Stripe', () => {
       expect(store.readers.readRefund).toHaveBeenCalledTimes(resent ? 1 : 0);
       expect(totals(store)).toEqual([]);
     }
+  });
+
+  const foundRefund: Refund = { id: 'rf-1', total: 1000, items: 0, shipping: 0, adjustment: 1000, state: 'Settled',
+    reason: 'Refunded in Stripe', metadata: { tallyFoundAtStripe: NOW }, lines: [] };
+  function splitSale(): VendureOrder {
+    const order = sale();
+    const cash = { ...order.payments![0], amount: 1000 };
+    return { ...order, surcharges: [], totalQuantity: 2, total: 2000, totalWithTax: 2000, subTotal: 2000, subTotalWithTax: 2000,
+      lines: [order.lines[0], { ...order.lines[0], id: 'L2' }],
+      payments: [cash, { ...cash, id: 'p2', method: 'stripe-terminal', refunds: [structuredClone(foundRefund)] }] };
+  }
+
+  it('g9: the cash part of a split sale asks first and yes pays only cash', async () => {
+    const order = splitSale();
+    const store = storeAt(4, { order, found: 1000 });
+    const envelope = build(4, order);
+    const yes = await ask(store, envelope, '€10.00');
+    expect(order.payments![0].refunds).toEqual([]);
+    expect(order.payments![1].refunds).toEqual([foundRefund]);
+    const { outcome } = await pressYes(store, yes);
+    expect(outcome).toMatchObject({ kind: 'applied', refund: { totalMinor: 1000 } });
+    if (outcome.kind === 'applied') expect(outcome.refund.byMethod).toEqual({ cash: 1000 });
+    expect(order.payments![0].refunds.map(row => row.total)).toEqual([1000]);
+    expect(order.payments![1].refunds).toEqual([foundRefund]);
+    expect(store.sent).toEqual([envelope, yes]);
+  });
+
+  it('g10: the cash part waits for Stripe to be readable before asking', async () => {
+    const order = splitSale();
+    const store = storeAt(4, { order, found: 1000, stripe: 'unreadable' });
+    const envelope = build(4, order);
+    for (let i = 0; i < 2; i++) {
+      expect(await press(store, envelope)).toMatchObject(STILL_UNKNOWN);
+      expect(order.payments![0].refunds).toEqual([]);
+      expect(order.payments![1].refunds).toEqual([foundRefund]);
+      expect((await pendingRefund(refunds, 'order-1'))?.commandId).toBe(envelope.id);
+    }
+    store.stripe = 'readable';
+    const yes = await ask(store, envelope, '€10.00');
+    expect(order.payments![0].refunds).toEqual([]);
+    expect(order.payments![1].refunds).toEqual([foundRefund]);
+    expect(await pressYes(store, yes)).toMatchObject({ outcome: { kind: 'applied', refund: { byMethod: { cash: 1000 } } } });
+    expect(order.payments![0].refunds.map(row => row.total)).toEqual([1000]);
+    expect(order.payments![1].refunds).toEqual([foundRefund]);
+  });
+
+  it('g11: the cash part is refused every time when Stripe does not have the payment', async () => {
+    const order = splitSale();
+    const store = storeAt(4, { order, found: 1000, stripe: 'gone' });
+    const second = buildRefundEnvelope(order, { quantities: { L1: 1 }, reason: 'Damaged', restock: true }, till, 2,
+      { id: 'command-2', clientRefundId: 'refund-2', now: NOW }, 4);
+    for (const envelope of [build(4, order), second]) {
+      expect(await pressYes(store, envelope)).toMatchObject({
+        outcome: { kind: 'rejected' }, sendAgain: false, status: 'rejected',
+        text: "Stripe no longer has this payment under the store's account. The till could not check whether an earlier try of this refund was paid. Look in the old Stripe account before you refund another way.",
+      });
+      expect(await pendingRefund(refunds, 'order-1')).toBeNull();
+      expect(order.payments![0].refunds).toEqual([]);
+      expect(order.payments![1].refunds).toEqual([foundRefund]);
+    }
+  });
+
+  it('g12: a yes that never reached the store waits through a rollback and is paid once at 4', async () => {
+    const store = storeAt(4, { found: 1000 });
+    const yes = await ask(store);
+    store.reachable = false;
+    expect(await pressYes(store, yes)).toMatchObject(STILL_UNKNOWN);
+    expect(totals(store)).toEqual([]);
+    store.reachable = true;
+    store.max = 3;
+    for (let i = 0; i < 2; i++) {
+      const pending = (await pendingRefund(refunds, 'order-1'))!;
+      expect(pending.envelope).toStrictEqual(yes);
+      expect(await pressYes(store, pending.envelope)).toMatchObject(STILL_UNKNOWN);
+      expect(totals(store)).toEqual([]);
+    }
+    expect(yes.version).toBe(4);
+    expect(store.sent).toStrictEqual([build(4), yes, yes, yes]);
+    store.max = 4;
+    const pending = (await pendingRefund(refunds, 'order-1'))!;
+    expect(await pressYes(store, pending.envelope)).toMatchObject(APPLIED);
+    expect(totals(store)).toEqual([998]);
+    expect(await pressYes(store, pending.envelope)).toMatchObject({ outcome: { kind: 'applied', duplicate: true } });
+    expect(totals(store)).toEqual([998]);
+    expect(store.sent).toStrictEqual([build(4), yes, yes, yes, yes]);
   });
 });
 

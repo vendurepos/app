@@ -18,7 +18,11 @@ vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('@tallyui/components', () => {
   const Box = ({ testID, children }: { testID?: string; children?: ReactNode }) => createElement('div', { 'data-testid': testID }, children);
   return {
-    HStack: Box, VStack: Box, Input: Box, Label: Box, Text: Box, InputField: Box, Switch: Box, parsePrice: () => 0,
+    HStack: Box, VStack: Box, Input: Box, Label: Box, Text: Box, Switch: Box, parsePrice: () => 0,
+    InputField: (field: { testID: string; value: string; onChangeText(text: string): void }) => {
+      props[field.testID] = field;
+      return createElement(Box, { testID: field.testID });
+    },
     Button: (button: { testID: string; disabled?: boolean; children: ReactNode }) => {
       props[button.testID] = button;
       return createElement('button', { 'data-testid': button.testID, disabled: button.disabled }, button.children);
@@ -56,7 +60,9 @@ let refunds: PosRefundCollection;
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let answer: (attempt: RefundAttempt) => void;
+const onRefunded = vi.fn();
 beforeEach(async () => {
+  onRefunded.mockReset();
   session = euroSession;
   capabilities = { orderRefund: 1 } as ServerCapabilities;
   order = euroOrder;
@@ -80,7 +86,7 @@ const all = (testID: string) => Array.from(container.querySelectorAll(`[data-tes
 function Host({ registerSession, sheet }: { registerSession: RegisterSession | null; sheet: boolean }) {
   const openSessionId = useOpenSessionId(registerSession);
   return sheet ? createElement(RefundSheet, { order, session, cashierRef: 'sam', refunds, registerSession, openSessionId, deviceId: 'd1', capabilities,
-    onRefunded: () => {}, onReload: () => {} }) : null;
+    onRefunded, onReload: () => {} }) : null;
 }
 async function show(registerSession: RegisterSession | null, sheet = true) {
   await act(async () => root.render(createElement(Host, { registerSession, sheet })));
@@ -231,4 +237,33 @@ it('h5: yen at precision 2 shows the ISO amount and sends the raw figure', async
   await confirm();
   expect(sendTillRefund).toHaveBeenCalledTimes(2);
   expect(vi.mocked(sendTillRefund).mock.calls[1][3]).toMatchObject({ totalMinor: 95200, foundRefundsMinor: 100000 });
+});
+
+it('h6: refund_recorded closes the form and clears the quantity and reason', async () => {
+  await (await refunds.findOne(pending.id).exec())!.remove();
+  capabilities = { orderCreate: 1, orderRefund: 4 };
+  await show(register('A', 'open'));
+  await act(async () => { props['refund-start'].onPress(); });
+  await act(async () => {
+    props['refund-qty-L1'].onChangeText('1');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  expect(all('refund-form')).toHaveLength(1);
+  await act(async () => { props['refund-submit'].onPress(); });
+  expect(sendTillRefund).toHaveBeenCalledOnce();
+  await refuse(1000);
+  await confirm();
+  const last = sent()[1];
+  const record: PosRefund = { ...pending, status: 'rejected', commandId: last.id, id: last.payload.clientRefundId, envelope: last };
+  await act(async () => answer({ kind: 'answered', record, outcome: { kind: 'rejected', error: {
+    code: 'refund_recorded', message: 'Recorded', data: { refundedMinor: 300 },
+  } } }));
+  expect(texts('refund-message')).toEqual(['Stripe already paid back €3.00 of this €9.52 refund. Nothing more was refunded now. Check whether the customer got the other €6.52 before you refund it.']);
+  for (const id of ['refund-form', 'refund-correction-confirm', 'refund-correction-cancel', 'refund-send-again']) expect(all(id)).toEqual([]);
+  expect(all('refund-start')).toHaveLength(1);
+  expect(onRefunded).toHaveBeenCalledOnce();
+  expect(sendTillRefund).toHaveBeenCalledTimes(2);
+  await act(async () => { props['refund-start'].onPress(); });
+  expect(props['refund-qty-L1'].value).toBe('');
+  expect(props['refund-reason'].value).toBe('');
 });
