@@ -282,11 +282,15 @@ export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttem
   return { message: { text, sendAgain: false, signInAgain: false, done: false }, correction };
 }
 
+/** #1326, #1327: the store's message names the money that Stripe already holds for the refund; any other reason gets TallyUI's line. */
+function needsAdminLine(reason: string, detail: string | undefined, t: AppT): string {
+  return reason === 'held_at_stripe' ? t('vendurepos.till_refund.held_at_stripe', { detail: detail ?? '' }).trim() : refundNeedsAdminLine(reason);
+}
 /** The lead line of a record TallyUI parked needs_admin (still pending, error.code needs_admin); null for any other record. */
-function parkedNeedsAdminLine(record: PosRefund): string | null {
+function parkedNeedsAdminLine(record: PosRefund, t: AppT): string | null {
   if (record.status !== 'pending' || record.error?.code !== 'needs_admin') return null;
   const reason = record.error.data?.reason;
-  return refundNeedsAdminLine(typeof reason === 'string' ? reason : '');
+  return needsAdminLine(typeof reason === 'string' ? reason : '', record.error.message, t);
 }
 
 /** Distinguish Pending card refunds from amounts already refunded (#610). */
@@ -316,7 +320,7 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT)
   const message = (text: string, flags: Partial<Omit<RefundMessage, 'text'>> = {}): RefundMessage =>
     ({ text, sendAgain: false, signInAgain: false, done: false, ...flags });
   if (attempt.kind === 'not_sent') return message(t('vendurepos.till_refund.rounding_exceeds'));
-  const parked = parkedNeedsAdminLine(attempt.record);
+  const parked = parkedNeedsAdminLine(attempt.record, t);
   if (attempt.kind === 'pending') return message(parked ?? t('vendurepos.till_refund.pending'), { sendAgain: true });
   const { outcome } = attempt;
   switch (outcome.kind) {
@@ -339,7 +343,7 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT)
       }
     }
     case 'needs_admin':
-      return message(refundNeedsAdminLine(outcome.reason), { sendAgain: true });
+      return message(needsAdminLine(outcome.reason, outcome.message, t), { sendAgain: true });
     case 'unknown':
       return message(parked ?? t('vendurepos.till_refund.unknown'), { sendAgain: true });
     case 'refused':

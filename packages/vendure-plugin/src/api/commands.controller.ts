@@ -3,7 +3,7 @@ import { Allow, Ctx, Logger, Permission, RequestContext } from '@vendure/core';
 import { tallyPosSell } from '../config/permissions';
 import { markTallyRoute } from '../config/strategies';
 import { CUSTOMER_LOCK_ROW_PREFIX } from '../service/constants';
-import { TransientCommandError, loggerCtx } from '../service/errors';
+import { CommandNeedsAdminError, TransientCommandError, loggerCtx } from '../service/errors';
 import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
 import { blindCommandResult } from '../service/register-blind';
@@ -92,6 +92,11 @@ export class TallyCommandsController {
           : await this.orders.create(ctx, command, { requestTimeMs }));
       } catch (error) {
         // Stop at the first transient result; the earlier commands have committed and replay as duplicate.
+        if (error instanceof CommandNeedsAdminError) {
+          Logger.warn(`${command.type} ${command.id} needs an admin (${error.reason}): ${error.message}`, loggerCtx);
+          res.status(409);
+          return { code: 'needs_admin', id: command.id, reason: error.reason, message: error.message.slice(0, 500) };
+        }
         const kind = error instanceof TransientCommandError ? error.kind : 'unclassified';
         const cause = error instanceof TransientCommandError ? error.cause : error;
         Logger.warn(`${command.type} ${command.id} is transient (${kind}): ${cause instanceof Error ? cause.message : String(cause)}`, loggerCtx);

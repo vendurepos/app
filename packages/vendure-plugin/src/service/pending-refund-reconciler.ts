@@ -32,7 +32,7 @@ export const RECONCILE_LOCK_TIMEOUT = '5s';
 // The task's worst case in pending-refund-task.ts assumes each payment is bounded.
 const STAMP_LOCK_TIMEOUT = '2s';
 // Stripe amounts reach the plugin in hundredths only: the handler refuses every other currency (STRIPE_NON_TWO_DECIMAL_CURRENCIES), and ICU gives 0 for some it accepts, e.g. HUF (app#1103 F1).
-const STRIPE_AMOUNT_DECIMALS = 2;
+export const STRIPE_AMOUNT_DECIMALS = 2;
 /** ADR 0010 decision 1: one Stripe deadline per payment for the task, shared across the order's payments for an order read (app#615 item 3). */
 export const RECONCILE_STRIPE_DEADLINE_MS = 10_000;
 

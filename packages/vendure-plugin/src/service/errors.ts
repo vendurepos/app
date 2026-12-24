@@ -64,6 +64,17 @@ export class TransientCommandError extends Error {
   }
 }
 
+/**
+ * A command that cannot be applied and must not be refused either, because money already moved. Nothing is stored and
+ * the claim has rolled back; the route answers 409 `needs_admin`, and the till keeps the command and sends it again
+ * (TallyUI #1280). Not the `needs_admin` kind of `TransientCommandError`, which is a stored sale and stays 409 `in_progress`.
+ */
+export class CommandNeedsAdminError extends Error {
+  constructor(readonly commandId: string, readonly reason: string, message: string) {
+    super(message);
+  }
+}
+
 /** ADR 0002 §2 "Error results become throws": a returned ErrorResult rolls the sale back. */
 export function unwrap<T>(result: T): Exclude<T, GraphQLErrorResult> {
   if (isGraphQlErrorResult(result)) throw new ErrorResultThrown(result as GraphQLErrorResult);
