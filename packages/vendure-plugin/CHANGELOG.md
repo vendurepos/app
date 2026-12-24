@@ -1,10 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 (2026-12-24)
+
+**A till refund looks at Stripe before it is refused, and one that Stripe already paid is recorded even after its register was closed.**
 
 - No migration and no new option.
+- `/tally/v1/info` does not change.
 - **Changed behaviour:** a till refund of an order with one card now waits when Stripe cannot be read. Before, it was refused.
 - **Changed behaviour:** a card refund that Stripe already paid is now recorded even if its register session has been closed since. Any other refund for a closed session is still refused.
+
+### Upgrading
+
+1. **Update the plugin at any time.** Older tills work with it, but only an updated till shows the new messages. For a refund that is recorded after its register was closed, an older till says only that it went through, also when a part of it still has to be handed over in cash. The private note on the order says which part.
+2. **Send refunds that still wait on a till again after the update.** A refund that 0.16.0 refused because its register was closed does not wait on the till any more, so the update does not find it. Look in Stripe whether it was paid.
+3. **Check that every server can reach Stripe with a working key.** A till refund on a card now waits for as long as Stripe cannot be read. The reason is in the server log.
+4. **Rolling back to 0.16.0.** There is nothing to undo in the database, and the recorded refunds stay. A refund that Stripe paid is then refused again once its register is closed.
 
 ### Fixed
 
@@ -13,6 +23,8 @@
 - **A refund now says so when Stripe does not know the payment (#1321).** This happens after a store changes its Stripe account. On an order with one card the refund is still refused, but the message no longer says that nothing was refunded: it says that the till could not check, and to look in the old Stripe account first. The refusal carries `stripeCheck: 'payment_unknown'` in its data. The POS app shows this text from its next release; an older app still says that nothing was refunded.
 
 ### Known gaps
+
+The known gaps of 0.16.0 other than #1321 are still open.
 
 - **A refund can wait for as long as Stripe cannot be read.** While it waits, the till cannot make another refund of that order, and it does not show the reason. The server log has it. Do not refund the order in cash from another till or the dashboard meanwhile: if Stripe has already paid, the customer is paid twice. Look in Stripe first.
 - **If the order changes while a refund is on its way, the refund can wait for a day or more.** This happens when the card's share of the refund is then another amount and the first request never reached a payout: Stripe refuses the second amount for at least 24 hours.
