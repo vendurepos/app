@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 (2026-12-24)
 
+**Once an hour the plugin now records refunds that were made in Stripe. A till refund that Stripe already holds money for is kept instead of refused.**
+
+- No migration and no new option.
+- `/tally/v1/info` does not change.
 - **Changed behaviour:** the hourly task `tally-reconcile-pending-refunds` now also records refunds that were made in Stripe. Before, that happened only when someone refunded the order or ran the admin mutation.
 - **Changed behaviour:** a till refund that Stripe paid and Vendure never recorded is now recorded after 24 hours. Before, it waited for the till for good, and the card refused every other refund.
-- No migration and no new option.
 - **Changed behaviour:** a till refund that Stripe has already paid, but that no longer fits the order, now stays on the till until a manager has looked at it. Before, it was refused.
 - **Changed behaviour:** a till refund that the order itself no longer allows also waits while Stripe cannot be read, when a card on the order was paid through Stripe Terminal.
 - **Changed behaviour:** on an order paid with a card first and cash second, a dashboard refund that was not made at Stripe can take up all that is left on the card. A till refund that would then come from the cash now needs an answer from Stripe first. That goes for a new refund too. While Stripe cannot be read, or when more than one payment method could be the one to read it with, the refund waits. When the payment is not in the connected Stripe account, it is refused. Before, it was paid in cash.
@@ -13,7 +16,7 @@
 
 - **Refunds made in Stripe are found without anyone asking (#1294).** Once an hour the task reads the refunds of the last 7 days from Stripe, once for each secret key, and records those that Vendure lacks: one refund each, with Stripe's amount, a private note, no items and no till session. It never moves money. It needs a scheduler such as `DefaultSchedulerPlugin`. A store without one works as before.
 - **A till refund that Vendure lost is recorded after 24 hours (#1294).** It gets the till's refund id, so sending it again never pays twice. The refund has no items and is not part of any till session. Its note says to check the items, and any part that was not paid to the card.
-- `order.refund` version 4 has a new refusal, `refund_recorded`: the refund was already paid, and `refundedMinor` says how much, over all cards of the order. When Vendure has only a part of the refund and Stripe cannot be read for another card of the order, the answer is 503 and the till tries again. Versions 1 to 3 keep `invalid_payload`. The VendurePOS till sends version 4.
+- `order.refund` version 4 has a new refusal, `refund_recorded`: the refund was already paid, and `refundedMinor` says how much, over all cards of the order. When Vendure has only a part of the refund and Stripe cannot be read for another card of the order, the answer is 503 and the till tries again. Versions 1 to 3 keep `invalid_payload`. An updated VendurePOS till sends version 4 and tells the cashier how much was paid.
 
 ### Fixed
 
@@ -23,11 +26,14 @@
 ### Upgrading
 
 1. **Update the plugin at any time.** An updated POS app names the amount. An older one says only that a manager must check the refund in the store admin before any money is handed over.
-1. **Expect older refunds in the reports after the update.** The first runs of the task record the refunds made in Stripe in the last 7 days, for 10 payments an hour. Each is dated when it is recorded, so the store report of that day falls by its amount. A day that is already closed does not change. If there are so many that a refund turns 7 days old before its turn, it is left out. That one, and older ones, are recorded when someone next refunds the order.
-1. **Refund events go out for each of them.** If your store sends mail or books entries on Vendure's `RefundEvent`, it does so for these refunds too.
-1. **When a till says that Stripe already holds money:** look up the refund that it names in Stripe. Do not give cash for it. The refund stays on the till, and that till starts no other refund of the order, until the refund can be recorded. In the case of #1326 that is when the unfinished dashboard refund becomes `Failed`. The plugin does that by itself only when it sent that refund to Stripe and Stripe does not list it an hour later. The Vendure admin has no button for it, so otherwise a developer must do it in the store's code (`OrderService.transitionRefundToState`), after a look in Stripe that the dashboard refund was not paid. Do not settle that dashboard refund by hand: it cannot be undone, and the till's refund then stays held.
+2. **Expect older refunds in the reports after the update.** The first runs of the task record the refunds made in Stripe in the last 7 days, for 10 payments an hour. Each is dated when it is recorded, so the store report of that day falls by its amount. A day that is already closed does not change. If there are so many that a refund turns 7 days old before its turn, it is left out. That one, and older ones, are recorded when someone next refunds the order.
+3. **Refund events go out for each of them.** If your store sends mail or books entries on Vendure's `RefundEvent`, it does so for these refunds too.
+4. **When a till says that Stripe already holds money:** look up the refund that it names in Stripe. Do not give cash for it. The refund stays on the till, and that till starts no other refund of the order, until the refund can be recorded. In the case of #1326 that is when the unfinished dashboard refund becomes `Failed`. The plugin does that by itself only when it sent that refund to Stripe and Stripe does not list it an hour later. The Vendure admin has no button for it, so otherwise a developer must do it in the store's code (`OrderService.transitionRefundToState`), after a look in Stripe that the dashboard refund was not paid. Do not settle that dashboard refund by hand: it cannot be undone, and the till's refund then stays held.
+5. **Rolling back to 0.17.0.** There is nothing to undo in the database, and the recorded refunds stay. Finish the refunds that the plugin holds before you roll back. 0.17.0 does not hold them. When the till sends one again, 0.17.0 refuses it, and the till drops it and can say that nothing was refunded. In the case of #1326 it is worse: 0.17.0 pays the refund again from the cash. If you must roll back before they are finished, do not press "Send again" for them, and look in Stripe before you give any money.
 
 ### Known gaps
+
+The known gaps of 0.17.0 other than #1326 and #1327 are still open, except where an item below says something else. In the case of #1320 the till now keeps the refund, and what Stripe paid is recorded after 24 hours.
 
 - **A refund that is held can still stay on the till for good.** After 24 hours the plugin records what Stripe paid, and when that is the whole refund, the till's next "Send again" ends it. It stays on the till when Stripe failed the refund later, and when the order has no room for it (the order gets a note then). A refund first sent at version 1 to 3 also stays when only a part went to a card; at version 4 the till says how much was paid and ends it. Until it is recorded, Vendure does not show the money that Stripe paid, so do not refund the order from the dashboard or from another till without looking in Stripe first.
 - **The task does not reach every refund.** It reads at most the newest 1,000 refunds of the 7 days for each secret key, and all keys together get 60 seconds. It logs a warning when it could not read them all. A refund it cannot record, for example one above what was paid, takes one of its 10 places each hour until it is 7 days old.
@@ -40,7 +46,8 @@
 - **An order paid in cash first can still pay a refund twice.** This needs a dashboard refund on the cash that is unfinished when the till sends the refund, so that the card pays it, a lost answer, and that dashboard refund marked as failed before the till sends the refund again. The refund is then paid from the cash without a look at Stripe.
 - **When no single payment method can be used to read Stripe, a refund that the order no longer allows is still refused (one card).** An earlier try may have been paid. Look in Stripe before you give cash.
 - **A refund sent as a cash refund is still answered without a look at Stripe.**
-- **Vendure's register figures stay wrong for a refund that is paid out in a later session (#595).** The till sends a refund, the answer is lost, the register is closed, and the refund is sent again in the next session. The next POS app counts it in the later session, whose drawer the cash comes from. Vendure still counts it in the session it was made in. If all the money was counted, Vendure's report shows the refund as cash over in the first session and as cash short in the second. The two differences cancel out. If the store asks for a manager's approval, both closing reports can need one. This stays so until a later version of the plugin.
+- **Vendure's register figures stay wrong for a refund that is paid out in a later session (#595).** The till sends a refund, the answer is lost, the register is closed, and the refund is sent again in the next session. An updated POS app counts it in the later session, whose drawer the cash comes from. Vendure still counts it in the session it was made in. If all the money was counted, Vendure's report shows the refund as cash over in the first session and as cash short in the second. The two differences cancel out. If the store asks for a manager's approval, both closing reports can need one. This stays so until a later version of the plugin.
+- **A part-paid sale that is left over a register close gives two wrong closing reports (#1344).** Vendure counts all payments of an order in the session of the order. When a sale takes a part of its cash before the register is closed and the rest after it, the first report shows that part as cash over and the second shows it as cash short, although both counts were right. The two differences cancel out. If the store asks for a manager's approval, both reports can need one. Finish a part-paid sale before you close the register. The till warns about it on the count.
 
 ## 0.17.0 (2026-12-24)
 
