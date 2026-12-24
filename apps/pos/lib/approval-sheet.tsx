@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, DialogContent, DialogTitle, Input, InputField, Label, Text } from '@tallyui/components';
 import type { ServerCapabilities } from '@tallyui/core';
 import type { ApprovalNeeded, useRegisterSession } from '@tallyui/pos';
-import { approvalFailureText, approvalOpening, requestManagerApproval, requestReapproval, type ApprovalFailureCode, type ApprovalFigure } from './manager-approval';
+import { approvalFailureText, approvalOpening, lateRefunds, requestManagerApproval, requestReapproval, type ApprovalFailureCode, type ApprovalFigure } from './manager-approval';
 import { typedApprover } from './register-approval';
 import type { Session } from './session';
 import { useAppT } from './use-app-t';
@@ -55,7 +55,7 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
   });
   const approve = async (input: { counted: Record<string, number> }) => {
     const opening = await approvalOpening({ session, capabilities, liveAtStore: register.liveAtStore, sessionId: register.session?.id,
-      units, counted: input.counted, expected: register.expected });
+      units, counted: input.counted, expected: register.expected, late: lateRefunds(register.terms) });
     if (!mounted.current) return null;
     if (opening.kind !== 'manager') return show<Approved>({ kind: opening.kind });
     const { variance } = opening;

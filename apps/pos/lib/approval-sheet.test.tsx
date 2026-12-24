@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { VendureMoneyUnits } from '@tallyui/connector-vendure';
 import type { ServerCapabilities } from '@tallyui/core';
-import type { useRegisterSession } from '@tallyui/pos';
+import { deriveDrawerTerms, type useRegisterSession } from '@tallyui/pos';
 import { act, createElement, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
@@ -38,8 +38,8 @@ let approve: ReturnType<typeof useApprovalSheet>['approve'];
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
-function Host({ units }: { units: VendureMoneyUnits }) {
-  const sheet = useApprovalSheet({ session, capabilities, register, units });
+function Host({ units, till = register }: { units: VendureMoneyUnits; till?: typeof register }) {
+  const sheet = useApprovalSheet({ session, capabilities, register: till, units });
   approve = sheet.approve;
   return sheet.dialog;
 }
@@ -56,7 +56,7 @@ afterEach(() => {
   for (const key of Object.keys(props)) delete props[key];
 });
 
-async function openSheet(info: object | Promise<object>, units: VendureMoneyUnits, status = 200) {
+async function openSheet(info: object | Promise<object>, units: VendureMoneyUnits, status = 200, till = register) {
   const posts: unknown[] = [];
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === `${session.url}/tally/v1/info` && (init?.method ?? 'GET') === 'GET') return Response.json(await info, { status });
@@ -67,7 +67,7 @@ async function openSheet(info: object | Promise<object>, units: VendureMoneyUnit
     throw new Error(`Unexpected request: ${url}`);
   });
   vi.stubGlobal('fetch', fetch);
-  await act(async () => root.render(createElement(Host, { units })));
+  await act(async () => root.render(createElement(Host, { units, till })));
   let pending!: ReturnType<typeof approve>;
   await act(async () => { pending = approve({ counted: { cash: 9000, external: 2500 } }); });
   return { pending, posts, fetch };
@@ -92,6 +92,17 @@ it("a store without the counted form at the currency's own precision gets the va
   const { posts } = await openSheet({}, EUR);
   await submit();
   expect(posts).toEqual([{ sessionId: 'sess-1', variance: { cash: -1000, external: 500 }, username: 'manager', password: 'pw-secret' }]);
+});
+
+it("m5: a store without the counted form gets the variance without the late refund, and the till keeps its own", async () => {
+  const terms = deriveDrawerTerms({ session: { id: 'sess-1', countedFloatMinor: 10952 }, movements: [],
+    ledgerRowsBySession: [{ session_id: 'sess-1', status: 'captured', kind: 'external', method_id: 'external', amountMinor: 2000 }],
+    refunds: [{ status: 'applied', sessionId: 'sess-0', appliedSessionId: 'sess-1', result: { byMethod: { cash: 952 } } }] } as never);
+  expect(terms.expected).toEqual(register.expected);
+  const { pending, posts } = await openSheet({}, EUR, 200, { ...register, terms });
+  await submit();
+  expect(posts).toEqual([{ sessionId: 'sess-1', variance: { cash: -1952, external: 500 }, username: 'manager', password: 'pw-secret' }]);
+  await expect(pending).resolves.toEqual({ approvedBy: '7', approvedByName: 'Mo Manager', approval: 'proof', approvedVariance: { cash: -1000, external: 500 } });
 });
 
 it('a scaled store without the counted form refuses with a plain reason and posts nothing', async () => {

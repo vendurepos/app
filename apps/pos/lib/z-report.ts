@@ -14,6 +14,7 @@ export const closureWords = (t: AppT) => ({
   void: t('vendurepos.closure_words.void'),
   discarded_parked_sale: t('vendurepos.closure_words.discarded_parked_sale'),
   discarded_unreadable: t('vendurepos.closure_words.discarded_unreadable'),
+  late_refund: t('vendurepos.closure_words.late_refund'),
 });
 
 // The document carries decimal strings; an absent figure stays blank.
@@ -39,6 +40,7 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
   });
   const { breakdowns } = z;
   const note = closureFigures(closure).varianceNote;
+  const lateRefunds = z.late_refunds ?? [];
   return [
     t('vendurepos.z_report.title', { number: closure.number }),
     store,
@@ -69,6 +71,13 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
       ];
     }),
     ...(typeof note === 'string' && note.trim() !== '' ? [t('vendurepos.z_report.count_note', { note: note.trim() })] : []),
+    // #595: refunds made in an earlier session and confirmed in this one; TallyUI's own note is English only, so ours prints.
+    ...lateRefunds.flatMap((late) => [
+      t('vendurepos.z_report.late_refund', { name: String(late.name), amount: late.amount_display }),
+      ...('cash_display' in late ? [`  ${t('vendurepos.z_report.late_refund_cash', { amount: String(late.cash_display) })}`] : []),
+      ...(late.tax_display ? [`  ${t('vendurepos.z_report.late_refund_tax', { amount: late.tax_display })}`] : []),
+    ]),
+    ...(lateRefunds.length > 0 ? [t('vendurepos.z_report.late_refund_note')] : []),
     ...frozenLine(closure.perpetual_sales_total_minor, t('vendurepos.z_report.perpetual_sales', { amount: String(z.perpetual_sales_total_display) })),
     ...frozenLine(closure.perpetual_refunds_total_minor, t('vendurepos.z_report.perpetual_refunds', { amount: String(z.perpetual_refunds_total_display) })),
     ...(typeof breakdowns.approved_by_name === 'string' && breakdowns.approved_by_name !== ''

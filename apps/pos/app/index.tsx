@@ -85,7 +85,7 @@ import { loadPriceEditAllowed } from '../lib/price-edit-setting';
 import { printLines } from '../lib/print-lines';
 import { printXReport } from '../lib/print-x-report';
 import { receiptChangeMinor, receiptSkipDue } from '../lib/receipt-hold';
-import { RefundSheet } from '../lib/refund-sheet';
+import { RefundSheet, useOpenSessionId } from '../lib/refund-sheet';
 import { loadVarianceLimitMinor } from '../lib/register-approval';
 import { blindClosureText, registerWasRead, useCloserBlind, useRegisterBlind, withCloserBlind } from '../lib/register-blind';
 import { loadCloseBy } from '../lib/register-close-by';
@@ -356,6 +356,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   });
   // #1102: remember which store epoch served each session this till opens.
   const register = useMemo(() => withCloserBlind(withSessionEpoch(registerHook, session), closer), [registerHook, session, closer]);
+  const openSessionId = useOpenSessionId(register.session);
   // #332: the "approval needed again" card's button, only where the store has the approval route.
   const approvalSheet = useApprovalSheet({ session, register, capabilities: readSettingsCapabilities, units: storeUnits });
   const storeApproves = (readSettingsCapabilities?.register ?? 0) >= 3 && readSettingsCapabilities?.registerApproval !== undefined;
@@ -705,7 +706,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             refunds={refunds} onMarkHandled={(id) => outbox.markAttentionHandled(id)}
             onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
             session={session} cashierRef={identity} cashierCheckId={chosenCashier?.checkId} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
-            capabilities={readSettingsCapabilities} onRefunded={reload} onReload={reload} />}
+            openSessionId={openSessionId} capabilities={readSettingsCapabilities} onRefunded={reload} onReload={reload} />}
             receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} moneyPrecision={sessionMoneyPrecision(session)} onBack={back}
               capabilities={readSettingsCapabilities} context={sessionContext(session)} paymentMethods={tenderMethods} />} /> : null}
           <View className="flex-1" style={openOrder ? { display: 'none' } : undefined}>
