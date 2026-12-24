@@ -56,7 +56,7 @@ export function storeScalesMoney(units: VendureMoneyUnits | null): boolean {
   return units?.capabilities?.moneyUnits === 'store' && (typeof units.currency !== 'string' || !/^[A-Z]{3}$/.test(units.currency) || units.currency === 'XXX' || units.precision !== minorUnitDigits(units.currency));
 }
 /**
- * #595: the late refunds in a session's drawer figures: made in an earlier session, paid out in this one. ISO minor units.
+ * #595: the late refunds in a session's drawer figures: made in an earlier session, confirmed in this one. ISO minor units.
  * TallyUI has no figure for the part that is not cash. In its `deriveDrawerTerms` (@tallyui/pos) `otherTenders` is less those
  * parts and `sessionSalesMinor` has them added back, so they are what the terms leave over.
  */

@@ -110,7 +110,7 @@ it('z1: prints each late refund and one note between the count note and the perp
   const lines = zReportLines(late, context, englishT);
   const from = lines.indexOf('Count note: Till drawer jammed');
   const added = ['Late refund €9.52', '  In cash €9.52', '  Tax €1.52', 'Late refund €3.00',
-    "Late refunds were made in an earlier session and paid out in this one. They are in the expected amounts, but not in this report's refund, tax and rounding totals."];
+    "Late refunds were made in an earlier session and confirmed in this one. They are in the expected amounts, but not in this report's refund, tax and rounding totals."];
   expect(lines.slice(from + 1, from + 7)).toEqual([...added, 'Perpetual sales €19.04']);
   expect(lines.filter((line) => !added.includes(line))).toEqual(
     zReportLines({ ...late, breakdowns: { ...late.breakdowns, late_refunds: undefined } }, context, englishT));

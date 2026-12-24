@@ -242,7 +242,7 @@ const NO_READERS: RefundReaders = {
 /**
  * submitOrderRefund at the version the store speaks (#1297), with RefundAnswerPendingError as { kind: 'pending' }; any other error is rethrown.
  * `openSessionId` names the till's register session as the store's answer arrives (#595): TallyUI counts an applied refund there,
- * because that drawer pays it out. Without it the refund counts in the session it was made in.
+ * since a cash refund is paid from that drawer. Without it the refund counts in the session it was made in.
  */
 export async function sendTillRefund(refunds: PosRefundCollection, transport: CommandTransport<OrderRefundEnvelope>,
   envelope: OrderRefundEnvelope, wire?: OrderRefundWire, readers = NO_READERS, openSessionId?: () => string | undefined): Promise<RefundAttempt> {

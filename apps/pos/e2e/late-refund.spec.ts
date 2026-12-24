@@ -11,7 +11,7 @@ const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
 const CHANNEL_TOKEN = 'vendurepos-dev-pos';
 const USERNAME = 'superadmin';
 const PASSWORD = 'superadmin';
-const LATE_NOTE = "Late refunds were made in an earlier session and paid out in this one. They are in the expected amounts, but not in this report's refund, tax and rounding totals.";
+const LATE_NOTE = "Late refunds were made in an earlier session and confirmed in this one. They are in the expected amounts, but not in this report's refund, tax and rounding totals.";
 
 type SentCommand = { id: string; type: string; payload: Record<string, unknown> };
 type CommandResult = { id: string; status: string; error?: { code: string }; register?: { closure?: { expected?: Record<string, number>; variance?: Record<string, number> } } };

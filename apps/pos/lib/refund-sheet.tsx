@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { Button, HStack, Input, InputField, Label, parsePrice, Switch, Text, VStack } from '@tallyui/components';
 import { getVendureOrder, vendureConnector, vendureRefundable, vendureRefundResultToIso } from '@tallyui/connector-vendure';
 import { formatMoney, useMoneyFormat, type MoneyFormat, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
@@ -29,10 +29,23 @@ function parseAmount(text: string, currency: string, signed: boolean, format?: M
   return typeof amount === 'string' ? null : amount === 0 ? 0 : negative ? -amount : amount;
 }
 
+/**
+ * The id of the register session as of the last render, while it is open or counting: the store's answer can arrive after the register
+ * closed or another session opened. Called in the screen that stays mounted, because the sheet can be left before the answer comes (#595).
+ */
+export function useOpenSessionId(registerSession: RegisterSession | null): () => string | undefined {
+  const latestSession = useRef(registerSession);
+  latestSession.current = registerSession;
+  return useCallback(() => {
+    const open = latestSession.current;
+    return open?.status === 'open' || open?.status === 'counting' ? open.id : undefined;
+  }, []);
+}
+
 /** The till's refund of an order's items to their original payment, in OrderSheet's footer. */
-export function RefundSheet({ order, session, cashierRef, cashierCheckId, refunds, registerSession, deviceId, capabilities, onRefunded, onReload }: {
+export function RefundSheet({ order, session, cashierRef, cashierCheckId, refunds, registerSession, openSessionId, deviceId, capabilities, onRefunded, onReload }: {
   order: TillOrder; session: Session; cashierRef: string; cashierCheckId?: string; refunds: PosRefundCollection | null;
-  registerSession: RegisterSession | null; deviceId: string; capabilities: ServerCapabilities | undefined;
+  registerSession: RegisterSession | null; openSessionId: () => string | undefined; deviceId: string; capabilities: ServerCapabilities | undefined;
   onRefunded(): void;
   /** Re-reads the order from the store (OrderSheet's reload); the sheet stays mounted and keeps its form. */
   onReload(): void;
@@ -55,9 +68,6 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
   const mintIds = () => setIds({ id: mintUuid(), clientRefundId: mintUuid() });
   // Set before the first await, so a second tap before React re-renders (and disables the button) sends nothing.
   const inFlight = useRef(false);
-  // The register session as of the last render: the store's answer can arrive after the register closed or another session opened (#595).
-  const latestSession = useRef(registerSession);
-  latestSession.current = registerSession;
 
   useEffect(() => {
     setFormOpen(false);
@@ -124,10 +134,7 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
           const refund = refundFromOrder(held, payload);
           return refund && vendureRefundResultToIso({ id: payload.clientRefundId, status: 'duplicate', refund }, units).refund!;
         },
-      }, () => {
-        const open = latestSession.current;
-        return open?.status === 'open' || open?.status === 'counting' ? open.id : undefined;
-      });
+      }, openSessionId);
       const answer = refundAnswer(envelope, attempt, order.currencyCode, t);
       setCorrection(answer.correction);
       setMessage(answer.message);

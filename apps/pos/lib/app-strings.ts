@@ -839,7 +839,7 @@ export const APP_EN = {
   'vendurepos.z_report.late_refund': '{name} {amount}',
   'vendurepos.z_report.late_refund_cash': 'In cash {amount}',
   'vendurepos.z_report.late_refund_tax': 'Tax {amount}',
-  'vendurepos.z_report.late_refund_note': "Late refunds were made in an earlier session and paid out in this one. They are in the expected amounts, but not in this report's refund, tax and rounding totals.",
+  'vendurepos.z_report.late_refund_note': "Late refunds were made in an earlier session and confirmed in this one. They are in the expected amounts, but not in this report's refund, tax and rounding totals.",
   'vendurepos.z_report.perpetual_sales': 'Perpetual sales {amount}',
   'vendurepos.z_report.perpetual_refunds': 'Perpetual refunds {amount}',
   'vendurepos.z_report.approved_by': 'Approved by {name}',

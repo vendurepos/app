@@ -71,7 +71,7 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
       ];
     }),
     ...(typeof note === 'string' && note.trim() !== '' ? [t('vendurepos.z_report.count_note', { note: note.trim() })] : []),
-    // #595: refunds made in an earlier session and paid out from this drawer; TallyUI's own note is English only, so ours prints.
+    // #595: refunds made in an earlier session and confirmed in this one; TallyUI's own note is English only, so ours prints.
     ...lateRefunds.flatMap((late) => [
       t('vendurepos.z_report.late_refund', { name: String(late.name), amount: late.amount_display }),
       ...('cash_display' in late ? [`  ${t('vendurepos.z_report.late_refund_cash', { amount: String(late.cash_display) })}`] : []),

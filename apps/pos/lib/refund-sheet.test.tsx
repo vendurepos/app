@@ -9,7 +9,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
-import { RefundSheet } from './refund-sheet';
+import { RefundSheet, useOpenSessionId } from './refund-sheet';
 import type { Session } from './session';
 import { buildRefundEnvelope, sendTillRefund, type RefundAttempt, type TillOrder } from './till-refund';
 
@@ -71,9 +71,14 @@ afterEach(async () => {
 });
 
 const all = (testID: string) => Array.from(container.querySelectorAll(`[data-testid="${testID}"]`));
-async function show(registerSession: RegisterSession | null) {
-  await act(async () => root.render(createElement(RefundSheet, { order, session, cashierRef: 'sam', refunds, registerSession, deviceId: 'd1', capabilities,
-    onRefunded: () => {}, onReload: () => {} })));
+/** The screen around the sheet: it stays mounted when the sheet is left. */
+function Host({ registerSession, sheet }: { registerSession: RegisterSession | null; sheet: boolean }) {
+  const openSessionId = useOpenSessionId(registerSession);
+  return sheet ? createElement(RefundSheet, { order, session, cashierRef: 'sam', refunds, registerSession, openSessionId, deviceId: 'd1', capabilities,
+    onRefunded: () => {}, onReload: () => {} }) : null;
+}
+async function show(registerSession: RegisterSession | null, sheet = true) {
+  await act(async () => root.render(createElement(Host, { registerSession, sheet })));
 }
 /** Opens the order: the sheet finds the pending refund in the collection. */
 async function open(registerSession: RegisterSession | null) {
@@ -119,5 +124,17 @@ it.each([
   expect(openSessionId()).toBe('B');
   await show(later);
   expect(openSessionId()).toBe(expected);
+  await act(async () => answer({ kind: 'pending', record: pending }));
+});
+
+it('s6: the sheet is left before the answer comes: the refund is still given the session of that moment', async () => {
+  await open(register('B', 'open'));
+  const openSessionId = await press();
+  await show(register('B', 'open'), false);
+  expect(all('refund-sheet')).toEqual([]);
+  await show(register('C', 'open'), false);
+  expect(openSessionId()).toBe('C');
+  await show(register('C', 'closed'), false);
+  expect(openSessionId()).toBeUndefined();
   await act(async () => answer({ kind: 'pending', record: pending }));
 });
