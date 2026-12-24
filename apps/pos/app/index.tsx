@@ -12,7 +12,7 @@ import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, 
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
   createTaxContext, reopenRefusedOrder,
-  useOrderOutbox, useParkedSales, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type TillDisplayService, type UseOrderOutboxResult,
+  useOrderOutbox, useParkedSales, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type PosRefund, type TillDisplayService, type UseOrderOutboxResult,
 } from '@tallyui/pos';
 import { Portal } from '@tallyui/primitives';
 import type { RxCollection } from 'rxdb';
@@ -768,7 +768,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                   collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
-                  outbox={outbox} drafts={ownDrafts} onSaving={setSaving} onHeldPayment={setHeldPayment} register={register} boundRegisterId={boundRegisterId}
+                  outbox={outbox} refunds={refunds} drafts={ownDrafts} onSaving={setSaving} onHeldPayment={setHeldPayment} register={register} boundRegisterId={boundRegisterId}
                   countRegisterName={registerTitle(listedRegisters, boundRegisterId)}
                   onCloseAndPrint={Platform.OS === 'web' && !register.blind ? zOnClose.request : undefined}
                   liveSale={liveSale} onHolds={setSaleHolds}
@@ -864,7 +864,7 @@ function Sale({
   countRegisterName, onCloseAndPrint, identity, cashierCheckId, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
-  onSettingsCard, onCardReaderSettings, tenderMethods, shippingMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits,
+  onSettingsCard, onCardReaderSettings, tenderMethods, shippingMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits, refunds,
 }: {
   /** The register bar above the cart while selling on a wide till. */
   cartHead: ReactNode;
@@ -883,6 +883,8 @@ function Sale({
   collections: CollectionImage[] | null; shownTraits: ProductTraits<any>;
   outbox: UseOrderOutboxResult; onSaving(saving: boolean): void; onHeldPayment(held: boolean): void; register: ReturnType<typeof useRegisterSession>;
   drafts: RxCollection | null;
+  /** The till's refund records; the count warns about the ones still waiting (#1328). */
+  refunds: readonly PosRefund[];
   /** The draft requested from a refused order's Reopen or Resume action. */
   openSaleId: string | null;
   /** Clears the request once the sale starts switching to that draft. */
@@ -1274,7 +1276,7 @@ function Sale({
           <RegisterColumn register={register} registerId={boundRegisterId} registers={[]} onPick={() => undefined} currency={currency}
             configuredFloatMinor={configuredFloatMinor ?? null}
             countSlot={<>
-              {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidMinor)} /> : null}
+              {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidMinor, refunds, register.session.id)} currency={currency} /> : null}
               <RegisterCount register={register} currency={currency} approve={approvalSheet.approve}
                 onPrint={onCloseAndPrint && countSession ? () => onCloseAndPrint(countSession.id) : undefined}
                 registerName={countRegisterName}
