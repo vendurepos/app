@@ -132,13 +132,10 @@ export class RefundService {
           .orderBy('refund.id', 'ASC').getMany();
         const earlier = carrying.at(0);
         const [good, ...more] = carrying.filter(row => row.state !== 'Failed' && idsAreEqual(row.payment.order.id, order.id));
-        // ADR 0015 decision 2: Stripe paid this refund and only its Vendure row was lost, so the till is told what was paid; a row that failed later gave the customer nothing.
-        if (version >= 4 && good?.metadata?.tallyFoundAtStripe !== undefined) throw new Unstored(refuse(id, 'refund_recorded',
-          `clientRefundId: ${payload.clientRefundId} was already refunded in Stripe and is refund ${this.orders.encodeId(good.id)}; nothing more was refunded`,
-          { refundedMinor: more.reduce((sum, row) => sum + row.total, good.total) }));
-        if (earlier) throw new Unstored(refuse(id, 'invalid_payload',
+        const recordedRows = version >= 4 && good?.metadata?.tallyFoundAtStripe !== undefined ? [good, ...more] : [];
+        if (!recordedRows.length && earlier) throw new Unstored(refuse(id, 'invalid_payload',
           `clientRefundId: ${payload.clientRefundId} is already refund ${this.orders.encodeId(earlier.id)}`));
-        if (!order.customFields.tallyClientOrderId || order.customFields.tallyRejected) {
+        if (!recordedRows.length && (!order.customFields.tallyClientOrderId || order.customFields.tallyRejected)) {
           throw new Unstored(refuse(id, 'not_till_order', `Order ${payload.orderId} was not taken at a till`));
         }
         const loadPayments = () => this.connection.getRepository(tx, Payment).find({
@@ -173,13 +170,13 @@ export class RefundService {
         const unread: Payment[] = [];
         const strays: Array<{ payment: Payment; refund: StripeRefund; counted?: boolean }> = [];
         let asked = false;
-        const askStripe = async () => {
+        const askStripe = async (asking = cards) => {
           if (asked) return; // #1328: a late refund asks early; a second answer would count its money twice.
           asked = true;
           await lockIntents(cards); // For an order with one card; two or more are locked already.
-          const lookups = await Promise.all(cards.map(payment => this.reconciler.findTillRefund(tx, payment, payload.clientRefundId)));
+          const lookups = await Promise.all(asking.map(payment => this.reconciler.findTillRefund(tx, payment, payload.clientRefundId)));
           for (const [index, lookup] of lookups.entries()) {
-            const payment = cards[index];
+            const payment = asking[index];
             if (lookup === 'no_method') { unread.push(payment); continue; }
             if (lookup === 'payment_unknown') {
               // #1321: the store changed its Stripe account, so waiting may never end; the refusal says that an earlier try could not be checked.
@@ -194,6 +191,18 @@ export class RefundService {
           }
         };
         const unreadable = (payment: Payment) => new Error(`refund_uncertain: payment ${this.orders.encodeId(payment.id)} has no single Stripe Terminal method in this channel with the code ${payment.method}, so its Stripe refunds cannot be read; give exactly one that code`);
+        // Ask Stripe about each card that has no row yet (ADR 0015 decision 4). If the total is too low, the cashier could pay the difference again.
+        if (recordedRows.length) {
+          const lacking = cards.filter(payment => !recordedRows.some(row => idsAreEqual(row.payment.id, payment.id)));
+          if (lacking.length) {
+            await askStripe(lacking);
+            if (unread.length) throw unreadable(unread[0]);
+          }
+          const refundedMinor = recordedRows.reduce((sum, row) => sum + row.total, 0) + [...found.values()].reduce((sum, amount) => sum + amount, 0);
+          throw new Unstored(refuse(id, 'refund_recorded',
+            `clientRefundId: ${payload.clientRefundId} was already refunded in Stripe and is refund ${this.orders.encodeId(good.id)}; nothing more was refunded`,
+            { refundedMinor }));
+        }
         /** #1327: what to throw for a refusal over the order itself. An earlier send may have paid, so Stripe is asked first, except for an order without a card or a refund in cash. */
         const unlessHeld = async (refused: Unstored): Promise<Error> => {
           if (!cards.length || payload.destination === 'cash') return refused;

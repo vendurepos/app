@@ -446,7 +446,9 @@ describe('the hourly task and refunds made in Stripe (#1294)', () => {
     expect(new Map(found.map(row => [row.transactionId, row.total]))).toEqual(new Map(paid.map(({ id, amount }) => [id, amount])));
     expect(found.map(row => row.total).sort()).toEqual([1000, 500]);
     for (const row of found) expect(row.metadata).toMatchObject({ tallyClientRefundId: command.payload.clientRefundId, tallyMethod: 'external' });
+    fake.listRefunds.mockClear();
     expect(await post(command)).toEqual(recorded(command, found[0], 1500));
+    for (const card of sale.cards) expect(listedPayments().filter(pi => pi === card.pi).length).toBeLessThanOrEqual(1);
     expect(posts()).toBe(0);
   });
 
@@ -547,5 +549,50 @@ describe('the hourly task and refunds made in Stripe (#1294)', () => {
     expect(await brief(sale)).toEqual(states);
     expect(await post(command)).toEqual(recorded(command, (await rows(sale))[1], second.amount));
     expect([posts(), await brief(sale)]).toEqual([0, states]);
+  });
+
+  it('(h16) refundedMinor counts the second card before and after the task records it, naming the same first row', async () => {
+    const sale = await sell([['card', 1000], ['card', 1000]]);
+    const command = await tillRefund(sale, 1500);
+    const [first, second] = await lose(command, LOST, { paidBefore: 1 });
+    second.created = seconds() - YOUNG;
+    await task();
+    expect(await brief(sale)).toEqual([[first.amount, 'Settled', first.id]]);
+    const [row] = await rows(sale);
+    expect(await post(command)).toEqual(recorded(command, row, 1500));
+    expect([posts(), await rows(sale)]).toEqual([0, [row]]);
+    second.created = seconds() - LOST;
+    await task();
+    expect(await brief(sale)).toEqual([[first.amount, 'Settled', first.id], [second.amount, 'Settled', second.id]]);
+    expect(await post(command)).toEqual(recorded(command, row, 1500));
+    expect([posts(), (await rows(sale)).length]).toEqual([0, 2]);
+  });
+
+  it('(h17) the resend gets 503 while the second card cannot be read, then refund_recorded for both cards', async () => {
+    const sale = await sell([['card', 1000], ['card', 1000]]);
+    const command = await tillRefund(sale, 1500);
+    const [first, second] = await lose(command, LOST, { paidBefore: 1 });
+    fake.listRefunds.mockImplementation(async pi => {
+      if (pi === second.payment_intent) throw new StripeRequestError('Stripe did not answer within 15000 ms', undefined, undefined, true);
+      return listOf(pi);
+    });
+    try {
+      expect((await send(command)).status).toBe(503);
+      expect([posts(), await brief(sale)]).toEqual([0, [[first.amount, 'Settled', first.id]]]);
+    } finally { fake.listRefunds.mockImplementation(listOf); }
+    const [row] = await rows(sale);
+    expect(await post(command)).toEqual(recorded(command, row, 1500));
+    expect([posts(), await brief(sale)]).toEqual([0, [[first.amount, 'Settled', first.id], [second.amount, 'Settled', second.id]]]);
+  });
+
+  it('(h18) refund_recorded counts only the first card when the second refund failed at Stripe', async () => {
+    const sale = await sell([['card', 1000], ['card', 1000]]);
+    const command = await tillRefund(sale, 1500);
+    const [first, second] = await lose(command, LOST, { paidBefore: 1 });
+    second.status = 'failed';
+    const answer = await post(command);
+    const [row] = await rows(sale);
+    expect(answer).toEqual(recorded(command, row, first.amount));
+    expect([posts(), await brief(sale)]).toEqual([0, [[first.amount, 'Settled', first.id]]]);
   });
 });
