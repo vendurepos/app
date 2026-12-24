@@ -6,6 +6,11 @@ import { openSince } from './open-since';
 // Outbox counts are zero because the close already waits for unsent sales (lib/closure-hold.ts).
 const ZERO_OUTBOX = { sales: { pending: 0, rejected: 0, stuck: 0 }, tillUpdates: { pending: 0, rejected: 0, stuck: 0 } };
 
+/** Since TallyUI 6.55.0, switching sales can park a partly paid sale. */
+export function paidOnOpenSales(livePaidMinor: number, parked: readonly { paidMinor?: number }[]): number {
+  return parked.reduce((total, sale) => total + (sale.paidMinor ?? 0), livePaidMinor);
+}
+
 /** One thing a close leaves behind: a code (and count) the card words at render (9.3av). */
 export type CloseWarningLine = { code: 'parkedSales'; count: number } | { code: 'partlyPaidSale' } | { code: 'waitingRefund'; id: string; amountMinor: number; createdAt: string };
 

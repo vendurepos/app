@@ -5,7 +5,7 @@ import {
   DiscountChips, DiscountForm, HStack, LinePopover, PickStepper, PriceForm, Text, VStack,
   saleErrorText, useShortcut, useT, type TenderPicker,
 } from '@tallyui/components';
-import { capturedMinor, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, TAX_EXEMPT_REASON_NOT_EXEMPT,
+import { capturedMinor, SALE_SETTLE_ONLY, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, TAX_EXEMPT_REASON_NOT_EXEMPT,
   TAX_EXEMPT_REASON_UNAVAILABLE, useCurrencyFormatter, type useSale } from '@tallyui/pos';
 import { AddDiscountSheet } from './add-discount-sheet';
 import { lineActionIds } from './cart-line-actions';
@@ -105,6 +105,9 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const couponsOffered = sale.capabilities?.coupons === true && (sale.capabilities.orderCreate ?? 0) >= MIN_ORDER_CREATE_COUPONS;
   const noteOffered = (sale.capabilities?.orderCreate ?? 0) >= MIN_ORDER_CREATE_NOTE;
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const finishedElsewhere = sale.stage.kind === 'cart' ? sale.finishedElsewhere : null;
+  const settleOnly = sale.settleOnly && !sale.finishedElsewhere && sale.stage.kind === 'cart' ? SALE_SETTLE_ONLY : null;
+  const cartError = [removeError, sale.error].find(message => message && message !== finishedElsewhere && message !== settleOnly);
   const stripRemove = (kind: StripKind, id: string) => {
     const refusal = removeFromStrip(sale, kind, id);
     setRemoveError(kind === 'line' ? null : refusal);
@@ -260,7 +263,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
           {highlightSku && line.sku && line.sku === highlightSku ? (
             <View testID={`cart-line-highlight-${line.sku || line.id}`} pointerEvents="none" className="absolute inset-0 border border-primary bg-primary/10" />
           ) : null}
-          {line.unavailable ? (
+          {line.unavailable && !sale.finishedElsewhere ? (
             <Text testID={`cart-line-${line.id}-unavailable`} className="px-3 pb-2 text-sm text-destructive">{saleErrorText(tc, goneLineText(order))}</Text>
           ) : null}
           {line.discounts.length ? (
@@ -284,7 +287,9 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
             ? <Text testID="cart-discard-pay-back-refused" className="px-3 text-sm text-destructive">{saleErrorText(tc, discard.refusal)}</Text>
             // This app has its own cart; the discard-and-pay-back button belongs to TallyUI's TenderPane.
             : <Text testID="cart-discard-pay-back-hint" className="px-3 text-sm text-muted-foreground">{t('vendurepos.reopen.discard_pay_back_hint')}</Text>)}
-          {removeError || sale.error || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{removeError || sale.error ? saleErrorText(tc, (removeError || sale.error)!) : payError}</Text> : null}
+          {finishedElsewhere ? <Text accessibilityRole="alert" testID="cart-finished-elsewhere" className="text-sm text-destructive">{saleErrorText(tc, finishedElsewhere)}</Text> : null}
+          {settleOnly ? <Text accessibilityRole="alert" testID="cart-settle-only" className="text-sm text-destructive">{saleErrorText(tc, settleOnly)}</Text> : null}
+          {cartError || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{cartError ? saleErrorText(tc, cartError) : payError}</Text> : null}
           {!locked && order.couponPricesStale && !sale.couponsRepricing && sale.error && !order.coupons?.some((coupon) => coupon.carried) ? (
             <Button testID="coupons-retry" variant="outline" size="sm" className="self-start" onPress={() => {
               setRemoveError(null);

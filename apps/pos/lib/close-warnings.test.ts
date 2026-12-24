@@ -1,7 +1,7 @@
 import type { PosRefund } from '@tallyui/pos';
 import { expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
-import { closeWarningLines, closeWarningText } from './close-warnings';
+import { closeWarningLines, closeWarningText, paidOnOpenSales } from './close-warnings';
 
 const view = { currency: 'EUR', locale: 'en-GB', now: new Date(2026, 11, 24, 17, 0) };
 
@@ -35,6 +35,16 @@ it('warns about several parked sales', () => {
 
 it('warns about a partly paid sale', () => {
   expect(closeWarningLines(0, 500, [], 's1')).toEqual([{ code: 'partlyPaidSale' }]);
+});
+
+it('p1 warns when only a parked sale is partly paid', () => {
+  const parked = [{ paidMinor: 500 }];
+  const lines = closeWarningLines(parked.length, paidOnOpenSales(0, parked), [], 's1');
+  expect(lines.map(line => closeWarningText(line, englishT, view))).toEqual(['1 parked sale', 'A sale is partly paid']);
+});
+
+it.each([{}, { paidMinor: 0 }])('p2 lists only the unpaid parked sale for %o', sale => {
+  expect(closeWarningLines(1, paidOnOpenSales(0, [sale]), [], 's1')).toEqual([{ code: 'parkedSales', count: 1 }]);
 });
 
 it('lists parked sales before a partly paid sale', () => {

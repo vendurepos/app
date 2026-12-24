@@ -6,7 +6,7 @@ import {
   type OrderFilterOption, type OrderHistoryRow,
 } from '@tallyui/components';
 import { searchVendureCustomers } from '@tallyui/connector-vendure';
-import { formatMoney, useOptionalConnector } from '@tallyui/core';
+import { formatMoney, useOptionalConnector, type PaymentMethodDescriptor } from '@tallyui/core';
 import { needsAttention, type OrderFilterValue, type OutboxState, type PosOrder } from '@tallyui/pos';
 import { isWalkIn } from './customer-list';
 import { useDateLocale } from './language-setting';
@@ -20,8 +20,9 @@ import { sessionContext, type Session } from './session';
 import { useAppT } from './use-app-t';
 
 export type OrdersScope = 'store' | 'till';
-export function OrdersPanel({ session, timezone, scope, onScopeChange, till, registerId, cashier, onOpen }: {
+export function OrdersPanel({ session, timezone, scope, onScopeChange, till, paymentMethods, registerId, cashier, onOpen }: {
   session: Session; timezone: string;
+  paymentMethods?: readonly PaymentMethodDescriptor[];
   scope: OrdersScope; onScopeChange: (scope: OrdersScope) => void;
   till: { orders: PosOrder[]; onRetry: (orderIds: string[]) => Promise<number>; stuck: OutboxState['stuck'];
     onReopen?: (orderId: string, options?: { withoutCoupons: true }) => Promise<void>; onResume?: (orderId: string) => void };
@@ -102,6 +103,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, reg
         </View> : null}
       </HStack>
       {scope === 'till' ? <OrdersList orders={till.orders} onRetry={till.onRetry} stuck={till.stuck}
+        paymentMethods={paymentMethods}
         onReopen={till.onReopen ? (order, options) => till.onReopen!(order.id, options) : undefined}
         onResume={till.onResume ? (order) => till.onResume!(order.id) : undefined}
         formatDate={(iso) => new Date(iso).toLocaleString(locale)} onOpen={onOpen} /> : <>

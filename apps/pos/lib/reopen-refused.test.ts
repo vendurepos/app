@@ -1,4 +1,5 @@
 import { createOrderBuilder, REOPEN_LINE_UNAVAILABLE, REOPEN_LINE_UNAVAILABLE_DISCARD, REOPEN_LINE_UNAVAILABLE_CANCEL,
+  PARTIAL_UNRESOLVED, SALE_FINISHED_ELSEWHERE_PAID, SALE_FINISHED_ELSEWHERE_READER, SALE_FINISHED_ELSEWHERE_IN_MOTION,
   PAYMENT_IN_MOTION, REGISTER_CLOSING, ReopenRefusedOrderError, SALE_IN_TENDER, SALE_PARTLY_PAID, SALE_SAVING, type PosOrder } from '@tallyui/pos';
 import { describe, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
@@ -23,6 +24,12 @@ describe('goneLineText', () => {
 });
 
 describe('openSaleRefusalText', () => {
+  it.each([PARTIAL_UNRESOLVED, 'Finish or cancel the payment before parking the sale'])('r1 keeps the parked sentence after %s', refusal => {
+    expect(openSaleRefusalText(refusal, englishT, r => r)).toBe(refusal.replace(/\.?$/, '.') + ' The sale is waiting in Parked.');
+  });
+  it.each([SALE_FINISHED_ELSEWHERE_PAID, SALE_FINISHED_ELSEWHERE_READER, SALE_FINISHED_ELSEWHERE_IN_MOTION])('r2 shows only %s', refusal => {
+    expect(openSaleRefusalText(refusal, englishT, r => r)).toBe(refusal);
+  });
   it.each([SALE_SAVING, REGISTER_CLOSING, SALE_PARTLY_PAID, PAYMENT_IN_MOTION, SALE_IN_TENDER])('explains that the sale is parked for %s', refusal => {
     const text = openSaleRefusalText(refusal, englishT, (r) => r);
     expect(text.endsWith(' The sale is waiting in Parked.')).toBe(true);

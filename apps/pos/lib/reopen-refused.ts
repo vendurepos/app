@@ -1,4 +1,5 @@
 import { goneLineWayOut, REOPEN_LINE_UNAVAILABLE, REOPEN_LINE_UNAVAILABLE_DISCARD, REOPEN_LINE_UNAVAILABLE_CANCEL, type Order,
+  PARTIAL_UNRESOLVED,
   PAYMENT_IN_MOTION, REGISTER_CLOSING, REOPENABLE_CODES, ReopenRefusedOrderError, SALE_IN_TENDER, SALE_PARTLY_PAID, SALE_SAVING, type PosOrder } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 
@@ -12,8 +13,12 @@ export function canReopen(order: PosOrder): boolean {
     && order.storeOrderId === undefined && order.reopenedAt === undefined;
 }
 
-/** `switchSale` refuses with these before it parks or resumes anything, so the sale asked for is still in Parked. */
-const REFUSED_BEFORE_SWITCH: readonly string[] = [SALE_SAVING, REGISTER_CLOSING, SALE_PARTLY_PAID, PAYMENT_IN_MOTION, SALE_IN_TENDER];
+/** `switchSale` refuses with these before it parks or resumes anything, so the sale asked for is still in Parked.
+ * The finished-elsewhere messages tell the cashier to park this sale. Adding "The sale is waiting in Parked." would imply that was done. */
+const REFUSED_BEFORE_SWITCH: readonly string[] = [
+  SALE_SAVING, REGISTER_CLOSING, SALE_PARTLY_PAID, PAYMENT_IN_MOTION, SALE_IN_TENDER, PARTIAL_UNRESOLVED,
+  'Finish or cancel the payment before parking the sale', // TallyUI exports no constant for this refusal.
+];
 
 /** The line under the till when a sale opened from Store health, the order sheet or Orders could not come into the cart, with the refusal shown through TallyUI's own translation. */
 export function openSaleRefusalText(refusal: string, t: AppT, saleText: (refusal: string) => string): string {
