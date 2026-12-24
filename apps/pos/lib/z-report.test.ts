@@ -81,7 +81,7 @@ it('prints a voided movement in English, marked voided', () => {
 it('reads the closure words TallyUI prints from the catalogue', () => {
   expect(closureWords(englishT)).toEqual({
     over: 'over', short: 'short', exact: 'exact', paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No sale', void: 'Void',
-    discarded_parked_sale: 'Discarded parked sale', discarded_unreadable: 'Recorded at park, payments unreadable',
+    discarded_parked_sale: 'Discarded parked sale', discarded_unreadable: 'Recorded at park, payments unreadable', late_refund: 'Late refund',
   });
   const keyT = ((key: string) => key) as AppT;
   expect(closureWords(keyT)).toEqual({
@@ -89,6 +89,7 @@ it('reads the closure words TallyUI prints from the catalogue', () => {
     paid_in: 'vendurepos.closure_words.paid_in', paid_out: 'vendurepos.closure_words.paid_out',
     no_sale: 'vendurepos.closure_words.no_sale', void: 'vendurepos.closure_words.void',
     discarded_parked_sale: 'vendurepos.closure_words.discarded_parked_sale', discarded_unreadable: 'vendurepos.closure_words.discarded_unreadable',
+    late_refund: 'vendurepos.closure_words.late_refund',
   });
   const words = { ...closure, breakdowns: { ...closure.breakdowns, movements: [
     { ...(closure.breakdowns.movements as Record<string, unknown>[])[0], type: 'paid_in', reason: 'Change' },
@@ -99,6 +100,31 @@ it('reads the closure words TallyUI prints from the catalogue', () => {
   expect(lines.some((line) => line.startsWith('No sale ') && line.endsWith(' Drawer'))).toBe(true);
 });
 
+// #595: one refund in cash with its tax, one on a card terminal without a tax figure, both made in an earlier session.
+const late = { ...closure, breakdowns: { ...closure.breakdowns, variance_note: 'Till drawer jammed', late_refunds: [
+  { refund_id: 'refund-1', order_id: 'order-9', session_id: 'session-0', by_method: { cash: 952 }, amount_minor: 952, tax_minor: 152 },
+  { refund_id: 'refund-2', order_id: 'order-8', session_id: 'session-0', by_method: { external: 300 }, amount_minor: 300 },
+] } };
+
+it('z1: prints each late refund and one note between the count note and the perpetual totals', () => {
+  const lines = zReportLines(late, context, englishT);
+  const from = lines.indexOf('Count note: Till drawer jammed');
+  const added = ['Late refund €9.52', '  In cash €9.52', '  Tax €1.52', 'Late refund €3.00',
+    "Late refunds were made in an earlier session and paid out in this one. They are in the expected amounts, but not in this report's refund, tax and rounding totals."];
+  expect(lines.slice(from + 1, from + 7)).toEqual([...added, 'Perpetual sales €19.04']);
+  expect(lines.filter((line) => !added.includes(line))).toEqual(
+    zReportLines({ ...late, breakdowns: { ...late.breakdowns, late_refunds: undefined } }, context, englishT));
+});
+
+it('z3: reads the late refund lines from the catalogue', () => {
+  const lines = zReportLines(late, context, ((key: string) => key) as AppT);
+  expect(lines.filter((line) => line.includes('late_refund'))).toEqual([
+    'vendurepos.z_report.late_refund', '  vendurepos.z_report.late_refund_cash', '  vendurepos.z_report.late_refund_tax',
+    'vendurepos.z_report.late_refund', 'vendurepos.z_report.late_refund_note',
+  ]);
+});
+
+// z2 (#595): the whole list, so a closure without late refunds prints no line or note about them.
 it("prints the closure document's own figures", () => {
   expect(zReportLines(closure, context, englishT)).toEqual([
     'Z report · Closure #3', 'http://127.0.0.1:3200', 'Opened Sep 30, 2026, 07:00', 'Closed Sep 30, 2026, 17:00',

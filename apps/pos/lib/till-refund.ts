@@ -239,9 +239,13 @@ const NO_READERS: RefundReaders = {
   readVersion: async () => undefined,
   readRefund: async () => { throw new Error('No reader for the refund'); },
 };
-/** submitOrderRefund at the version the store speaks (#1297), with RefundAnswerPendingError as { kind: 'pending' }; any other error is rethrown. */
+/**
+ * submitOrderRefund at the version the store speaks (#1297), with RefundAnswerPendingError as { kind: 'pending' }; any other error is rethrown.
+ * `openSessionId` names the till's register session as the store's answer arrives (#595): TallyUI counts an applied refund there,
+ * because that drawer pays it out. Without it the refund counts in the session it was made in.
+ */
 export async function sendTillRefund(refunds: PosRefundCollection, transport: CommandTransport<OrderRefundEnvelope>,
-  envelope: OrderRefundEnvelope, wire?: OrderRefundWire, readers = NO_READERS): Promise<RefundAttempt> {
+  envelope: OrderRefundEnvelope, wire?: OrderRefundWire, readers = NO_READERS, openSessionId?: () => string | undefined): Promise<RefundAttempt> {
   // #525, desk ruling 2026-11-26: a total below 0 is the order's negative rounding taking more than the lines left
   // (shipping still on the order). The till never sends it; the plugin's invalid_payload stays the backstop.
   if (envelope.payload.totalMinor < 0) return { kind: 'not_sent', code: 'rounding_exceeds_rest' };
@@ -262,7 +266,8 @@ export async function sendTillRefund(refunds: PosRefundCollection, transport: Co
   } };
   const recovering = recoveringRefundTransport(reading, { ...readers, resent });
   try {
-    const { outcome, record } = await submitOrderRefund({ refunds, transport: recovering, envelope, ...(wire ? { wire } : {}) });
+    const { outcome, record } = await submitOrderRefund({ refunds, transport: recovering, envelope, ...(wire ? { wire } : {}),
+      ...(openSessionId ? { openSessionId } : {}) });
     return { kind: 'answered', outcome, record, ...(outcome.kind === 'applied' && paidNow ? { paidNow } : {}) };
   } catch (error) {
     if (error instanceof RefundAnswerPendingError) return { kind: 'pending', record: error.record };

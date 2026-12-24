@@ -55,6 +55,9 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
   const mintIds = () => setIds({ id: mintUuid(), clientRefundId: mintUuid() });
   // Set before the first await, so a second tap before React re-renders (and disables the button) sends nothing.
   const inFlight = useRef(false);
+  // The register session as of the last render: the store's answer can arrive after the register closed or another session opened (#595).
+  const latestSession = useRef(registerSession);
+  latestSession.current = registerSession;
 
   useEffect(() => {
     setFormOpen(false);
@@ -121,6 +124,9 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
           const refund = refundFromOrder(held, payload);
           return refund && vendureRefundResultToIso({ id: payload.clientRefundId, status: 'duplicate', refund }, units).refund!;
         },
+      }, () => {
+        const open = latestSession.current;
+        return open?.status === 'open' || open?.status === 'counting' ? open.id : undefined;
       });
       const answer = refundAnswer(envelope, attempt, order.currencyCode, t);
       setCorrection(answer.correction);
@@ -152,11 +158,15 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
     }, units.precision, ids ?? undefined, refundVersion(capabilities, cashierCheckId));
   }, true);
 
+  const needsRegister = registerSession?.status !== 'open'
+    ? <Text testID="refund-needs-register" className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.needs_register')}</Text> : null;
+
   return (
     <VStack testID="refund-sheet" className="gap-2 border-t border-border p-4">
       {message ? <Text testID="refund-message">{message.text}</Text> : null}
       {message?.signInAgain ? <SignInAgain session={session} onSignedIn={() => {}} /> : null}
-      {resend ? (
+      {/* The money leaves a drawer, so sending again needs an open register too (#595); the refund waits until then. */}
+      {resend ? needsRegister ?? (
         <Button testID="refund-send-again" disabled={sending} onPress={() => void send(() => resend, false)}>
           <Text>{t('vendurepos.refund_sheet.send_again')}</Text>
         </Button>
@@ -170,9 +180,7 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
         </HStack>
       ) : null}
       {!resend && !correction && !formOpen && (lines.length > 0 || limits.moneyMinor > 0) ? (
-        registerSession?.status !== 'open' ? (
-          <Text testID="refund-needs-register" className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.needs_register')}</Text>
-        ) : (
+        needsRegister ?? (
           <Button testID="refund-start" disabled={sending} onPress={() => { setMessage(null); mintIds(); setFormOpen(true); }}><Text>{t('vendurepos.refund_sheet.start')}</Text></Button>
         )
       ) : null}

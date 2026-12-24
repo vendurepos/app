@@ -2,7 +2,7 @@ import { vendureRefundable, type VendureOrder } from '@tallyui/connector-vendure
 import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundResult, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import { refundPayloadErrors } from '@tallyui/core/server';
 import {
-  addPosRefundCollection, mintUuid, refundNeedsAdminLine, type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
+  addPosRefundCollection, deriveDrawerTerms, mintUuid, refundNeedsAdminLine, type CommandTransport, type OrderRefundOutcome, type PosRefund, type PosRefundCollection,
   type TransportOutcome,
 } from '@tallyui/pos';
 import { createRxDatabase, type RxDatabase } from 'rxdb';
@@ -954,6 +954,87 @@ it("parks a refund the store answers needs_admin, and the reopened form says the
   const record = await pendingRefund(refunds, 'order-1');
   expect(record).toMatchObject({ id: 'refund-1', status: 'pending', error: { code: 'needs_admin', data: { reason: 'session_closed' } } });
   expect(refundMessage({ kind: 'pending', record: record! }, 'EUR', englishT)).toEqual(line);
+});
+
+describe('#595: a refund sent again is counted in the session that pays it out', () => {
+  const FLOAT = 10000;
+  const envelope = buildRefundEnvelope(order(), draft, till, 2, ids);
+  const lost: TransportOutcome = { kind: 'retry', reason: 'timeout' };
+  const paid = (byMethod: Record<string, number>): TransportOutcome =>
+    ({ kind: 'results', results: [{ id: envelope.id, status: 'applied', refund: { ...storeRefund, byMethod } }] });
+  const record = async () => (await refunds.findOne(ids.clientRefundId).exec())!.toJSON();
+  const terms = async (id: string) => deriveDrawerTerms({ session: { id, countedFloatMinor: FLOAT }, movements: [], ledgerRowsBySession: [],
+    refunds: (await refunds.find().exec()).map((doc) => doc.toJSON() as PosRefund) });
+  /** The first send in s1 loses its answer; the second is sent with `open` as the till's session. */
+  async function sendTwice(second: TransportOutcome, open?: () => string | undefined, readers?: Parameters<typeof sendTillRefund>[4]) {
+    const fake = transport(lost, second);
+    await sendTillRefund(refunds, fake, envelope, undefined, undefined, () => 's1');
+    return sendTillRefund(refunds, fake, envelope, undefined, readers, open);
+  }
+  const nothing = { amountMinor: 0, count: 0 };
+  async function expectUntouched(...sessions: string[]) {
+    for (const id of sessions) {
+      expect(await terms(id)).toMatchObject({ cashRefunds: nothing, lateCashRefunds: nothing, otherTenders: {}, expected: { cash: FLOAT } });
+    }
+  }
+
+  it('r1: applied while s2 is open: late in s2, and s1 does not move', async () => {
+    await sendTwice(applied(envelope.id), () => 's2');
+    expect(await record()).toMatchObject({ status: 'applied', sessionId: 's1', appliedSessionId: 's2' });
+    expect(await terms('s2')).toMatchObject({ lateCashRefunds: { amountMinor: 952, count: 1 }, cashRefunds: nothing, expected: { cash: FLOAT - 952 } });
+    await expectUntouched('s1');
+  });
+
+  it('r2: applied while its own session is still open: an ordinary refund of s1', async () => {
+    await sendTwice(applied(envelope.id), () => 's1');
+    expect(await record()).toMatchObject({ status: 'applied' });
+    expect(await record()).not.toHaveProperty('appliedSessionId');
+    expect(await terms('s1')).toMatchObject({ cashRefunds: { amountMinor: 952, count: 1 }, lateCashRefunds: nothing, expected: { cash: FLOAT - 952 } });
+  });
+
+  it('r3: paid back on a card: only the external figure of s2 falls', async () => {
+    await sendTwice(paid({ external: 952 }), () => 's2');
+    expect(await terms('s2')).toMatchObject({ lateCashRefunds: nothing, expected: { cash: FLOAT, external: -952 } });
+    await expectUntouched('s1');
+  });
+
+  it('r4: part cash and part card: each figure of s2 falls by its part', async () => {
+    await sendTwice(paid({ cash: 500, external: 452 }), () => 's2');
+    expect(await terms('s2')).toMatchObject({ lateCashRefunds: { amountMinor: 500, count: 1 }, expected: { cash: FLOAT - 500, external: -452 } });
+    await expectUntouched('s1');
+  });
+
+  it('r5: refused no_open_session: counted nowhere, and no session is written', async () => {
+    const attempt = await sendTwice({ kind: 'results', results: [{ id: envelope.id, status: 'rejected',
+      error: { code: 'no_open_session', message: 'No session' } }] }, () => 's2', { readVersion: async () => 1, readRefund: async () => null });
+    expect(attempt).toMatchObject({ kind: 'answered', outcome: { kind: 'rejected', error: { code: 'no_open_session' } } });
+    expect(await record()).toMatchObject({ status: 'rejected' });
+    expect(await record()).not.toHaveProperty('appliedSessionId');
+    await expectUntouched('s1', 's2');
+  });
+
+  it('r6: no answer in s2 and applied in s3: counted in s3 only', async () => {
+    const fake = transport(lost, lost, applied(envelope.id));
+    for (const id of ['s1', 's2', 's3']) await sendTillRefund(refunds, fake, envelope, undefined, undefined, () => id);
+    expect(await record()).toMatchObject({ status: 'applied', appliedSessionId: 's3' });
+    expect(await terms('s3')).toMatchObject({ lateCashRefunds: { amountMinor: 952, count: 1 }, expected: { cash: FLOAT - 952 } });
+    await expectUntouched('s1', 's2');
+  });
+
+  it('r7: held for a manager: still pending and counted nowhere', async () => {
+    await sendTwice({ kind: 'retry', reason: 'needs_admin:session_closed',
+      needsAdmin: { id: envelope.id, reason: 'session_closed', message: 'The session closed before the refund finished.' } }, () => 's2');
+    expect(await record()).toMatchObject({ status: 'pending', error: { code: 'needs_admin' } });
+    expect(await record()).not.toHaveProperty('appliedSessionId');
+    await expectUntouched('s1', 's2');
+  });
+
+  it('r8: without an open session to name, it counts in the session it was made in', async () => {
+    await sendTwice(applied(envelope.id));
+    expect(await record()).not.toHaveProperty('appliedSessionId');
+    expect(await terms('s1')).toMatchObject({ cashRefunds: { amountMinor: 952, count: 1 }, expected: { cash: FLOAT - 952 } });
+    await expectUntouched('s2');
+  });
 });
 
 it('words every answer through the till translator', () => {
