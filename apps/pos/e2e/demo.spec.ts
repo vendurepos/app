@@ -4872,6 +4872,13 @@ test('the count warns about a parked sale that is partly paid', async ({ page })
   await typeAmount(page, '5.00');
   await takePayment(page);
   await expect(cart.getByTestId('cart-paid')).toHaveText('€5.00');
+  // The live-draft write is async; let it finish before reloading the till.
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await expectSignedIn(page);
+  await expect(cart.getByTestId('cart-restored')).toBeVisible();
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await cart.getByTestId('cart-restored-dismiss').click();
 
   await page.getByTestId('new-sale-tab').click();
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
