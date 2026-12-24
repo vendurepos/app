@@ -15,10 +15,10 @@ import {
   CREATED_AT_SKEW_MS, Unstored, claim, clientTimeRefusal, loneSurrogateRefusal, nulRefusal, refuse, replayRead, storeRejection, transientAfterClaim, versionRefusal,
 } from './command-ledger';
 import { CASHIER_CHECK_ID_MAX_LENGTH, ORDER_REFUND_VERSIONS } from './constants';
-import { ErrorResultThrown, loggerCtx, unwrap } from './errors';
+import { CommandNeedsAdminError, ErrorResultThrown, loggerCtx, unwrap } from './errors';
 import { OrderCreateService } from './order-create.service';
 import { PaymentMethodsService, handlerLabel } from './payment-methods.service';
-import { PendingRefundReconciler } from './pending-refund-reconciler';
+import { PendingRefundReconciler, STRIPE_AMOUNT_DECIMALS } from './pending-refund-reconciler';
 import { RegisterService } from './register.service';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, roundingReturned, saleCashRoundingMinor } from './refund-line-totals';
 import { jsonbOf } from './sql-json';
@@ -135,9 +135,6 @@ export class RefundService {
         if (!order.customFields.tallyClientOrderId || order.customFields.tallyRejected) {
           throw new Unstored(refuse(id, 'not_till_order', `Order ${payload.orderId} was not taken at a till`));
         }
-        if (!['PaymentSettled', 'PartiallyShipped', 'Shipped', 'PartiallyDelivered', 'Delivered'].includes(order.state)) {
-          throw new Unstored(refuse(id, 'order_state', `Order ${payload.orderId} is ${order.state} and cannot be refunded`, { state: order.state }));
-        }
         const loadPayments = () => this.connection.getRepository(tx, Payment).find({
           where: { order: { id: order.id } }, relations: ['refunds', 'refunds.lines'], order: { id: 'ASC' },
         });
@@ -156,11 +153,16 @@ export class RefundService {
         const payments = split.length > 1 ? await loadPayments() : loaded;
         const tenders = payments.filter(isTender);
         const cards = tenders.filter(isTallyStripePayment);
-        // Stripe refunds of this clientRefundId that the refusals below name; Vendure has not recorded them.
-        const paidOut: Array<{ transactionId: string; total: number }> = [];
-        const named = () => paidOut.map(leg => `${leg.transactionId} for ${leg.total}`).join(', ');
-        const already = () => `already refunded at the card processor and not recorded in Vendure: ${named()}`;
+        // This refund's money already paid out, by Stripe (`stripe`) or by another processor, that a command which is not applied leaves unrecorded in Vendure.
+        const paidOut: Array<{ transactionId: string; total: number; stripe: boolean }> = [];
+        const already = () => `already refunded at the card processor and not recorded in Vendure: ${paidOut.map(leg => `${leg.transactionId} for ${leg.total}`).join(', ')}`;
         const tail = () => paidOut.length ? `${already()}; nothing else was refunded` : 'nothing was refunded';
+        /** #1326, #1327: Stripe holds money for this refund and it cannot be applied; a refusal would make the till drop it, so an admin must act. */
+        const held = () => {
+          const legs = paidOut.filter(leg => leg.stripe);
+          const money = (minor: number) => this.reconciler.formatMoney(minor, STRIPE_AMOUNT_DECIMALS, order.currencyCode);
+          return new CommandNeedsAdminError(id, 'held_at_stripe', `Stripe already has ${money(legs.reduce((sum, leg) => sum + leg.total, 0))} of this refund: ${legs.map(leg => `${leg.transactionId} for ${money(leg.total)}`).join(', ')}. It is not recorded in Vendure.`);
+        };
         const found = new Map<ID, number>();
         const unread: Payment[] = [];
         const strays: Array<{ payment: Payment; refund: StripeRefund; counted?: boolean }> = [];
@@ -180,12 +182,19 @@ export class RefundService {
             }
             if (lookup.own) {
               found.set(payment.id, lookup.own.amount);
-              paidOut.push({ transactionId: lookup.own.id, total: lookup.own.amount });
+              paidOut.push({ transactionId: lookup.own.id, total: lookup.own.amount, stripe: true });
             }
             if (lookup.stray) strays.push({ payment, refund: lookup.stray, counted: lookup.counted });
           }
         };
         const unreadable = (payment: Payment) => new Error(`refund_uncertain: payment ${this.orders.encodeId(payment.id)} has no single Stripe Terminal method in this channel with the code ${payment.method}, so its Stripe refunds cannot be read; give exactly one that code`);
+        /** #1327: what to throw for a refusal over the order itself. An earlier send may have paid, so Stripe is asked first, except for an order without a card or a refund in cash. */
+        const unlessHeld = async (refused: Unstored): Promise<Error> => {
+          if (!cards.length || payload.destination === 'cash') return refused;
+          await askStripe();
+          if (found.size) return held();
+          return unread.length && cards.length > 1 ? unreadable(unread[0]) : refused;
+        };
         // ADR 0015: refunds the reconciler found at Stripe. The till must name their total (version 4), or no new card money moves.
         const foundAtStripe = (refund: Refund) => refund.state !== 'Failed' && refund.metadata?.tallyFoundAtStripe !== undefined;
         const foundRows = payments.flatMap(payment => payment.refunds).filter(foundAtStripe);
@@ -194,6 +203,9 @@ export class RefundService {
         const notConfirmed = () => new Unstored(refuse(id, 'found_refunds_unconfirmed',
           `The refunds made in Stripe for order ${payload.orderId} come to ${foundTotal}, and this refund confirms ${foundRefundsMinor ?? 0}; ${tail()}`,
           { foundRefundsMinor: foundTotal, requestedFoundRefundsMinor: foundRefundsMinor ?? 0 }));
+        if (!['PaymentSettled', 'PartiallyShipped', 'Shipped', 'PartiallyDelivered', 'Delivered'].includes(order.state)) {
+          throw await unlessHeld(new Unstored(refuse(id, 'order_state', `Order ${payload.orderId} is ${order.state} and cannot be refunded`, { state: order.state })));
+        }
         // #1328: after its session ended, a refund goes on only when Stripe already holds it; any other is refused as before.
         if (late) {
           if (!cards.length || payload.destination === 'cash') throw noOpenSession();
@@ -233,10 +245,10 @@ export class RefundService {
           orderLineId: input.orderLineId, quantity: input.quantity,
           refundableQuantity: line.quantity - refundedOf(line),
         })).filter(line => line.quantity > line.refundableQuantity);
-        if (over.length) throw new Unstored(refuse(id, 'quantity_exceeds',
-          'A refunded quantity is more than the line has left to refund', { lines: over }));
-        if (!lines.length && shippingMinor === 0 && adjustmentMinor === 0) throw new Unstored(refuse(id, 'nothing_to_refund', 'Nothing to refund'));
-        if ('refuse' in lineTotals && lines.length) throw new Unstored(refuse(id, 'discount_unlinked', REFUND_DISCOUNT_UNLINKED_MESSAGE));
+        if (over.length) throw await unlessHeld(new Unstored(refuse(id, 'quantity_exceeds',
+          'A refunded quantity is more than the line has left to refund', { lines: over })));
+        if (!lines.length && shippingMinor === 0 && adjustmentMinor === 0) throw await unlessHeld(new Unstored(refuse(id, 'nothing_to_refund', 'Nothing to refund')));
+        if ('refuse' in lineTotals && lines.length) throw await unlessHeld(new Unstored(refuse(id, 'discount_unlinked', REFUND_DISCOUNT_UNLINKED_MESSAGE)));
         // A marked-failed refund's shipping never reached the customer.
         const refundableShipping = order.shippingWithTax - previous.filter(refund => !isMarkedFailed(refund)).reduce((sum, refund) => sum + refund.shipping, 0);
         // An unconfirmed command is planned as if the found refunds were not recorded, so every other refusal keeps its words; it moves no new card money.
@@ -253,19 +265,19 @@ export class RefundService {
         // ADR 0009 item 6: on v2 the till names the cash rounding this refund returns; it must be the server's figure.
         const roundingRefusal = version >= 2
           ? cashRoundingRefusal(payload.cashRoundingMinor ?? 0, saleCashRoundingMinor(order), cashRoundingMinor, returned) : undefined;
-        if (roundingRefusal) throw new Unstored(refuse(id, 'amount_mismatch', roundingRefusal.message,
-          { expectedRoundingMinor: roundingRefusal.expectedRoundingMinor, requestedRoundingMinor: payload.cashRoundingMinor ?? 0 }));
+        if (roundingRefusal) throw await unlessHeld(new Unstored(refuse(id, 'amount_mismatch', roundingRefusal.message,
+          { expectedRoundingMinor: roundingRefusal.expectedRoundingMinor, requestedRoundingMinor: payload.cashRoundingMinor ?? 0 })));
         const server = Math.min(Math.max(raw, 0), moneyRemainder);
         // #469: a final refund consumed by negative rounding must be handled in Vendure admin.
         if (roundingMinor < 0 && raw <= 0 && shippingMinor <= refundableShipping) {
-          throw new Unstored(refuse(id, 'rounding_exceeds_rest', REFUND_ROUNDING_EXCEEDS_MESSAGE,
-            { roundingMinor, restMinor: raw - roundingMinor }));
+          throw await unlessHeld(new Unstored(refuse(id, 'rounding_exceeds_rest', REFUND_ROUNDING_EXCEEDS_MESSAGE,
+            { roundingMinor, restMinor: raw - roundingMinor })));
         }
         if (shippingMinor > refundableShipping || raw !== server || server !== totalMinor) {
-          throw new Unstored(refuse(id, 'amount_mismatch', `Refund total ${totalMinor} does not match the server's ${server}`,
-            { expectedMinor: totalMinor, serverMinor: server }));
+          throw await unlessHeld(new Unstored(refuse(id, 'amount_mismatch', `Refund total ${totalMinor} does not match the server's ${server}`,
+            { expectedMinor: totalMinor, serverMinor: server })));
         }
-        if (server === 0) throw new Unstored(refuse(id, 'nothing_to_refund', 'Nothing to refund'));
+        if (server === 0) throw await unlessHeld(new Unstored(refuse(id, 'nothing_to_refund', 'Nothing to refund')));
 
         const refunds: OrderRefundResult['refunds'] = [];
         const byMethod: Record<string, number> = {};
@@ -285,14 +297,16 @@ export class RefundService {
           return { plan, left };
         };
         let { plan, left } = planOf();
-        // #1321: with one card, ask only when the plan reaches it (a late refund has asked already, #1328), so that a refund in cash never waits for Stripe; what Stripe already holds changes the plan.
-        if (cards.length === 1 && !(version >= 4 && unconfirmed) && payload.destination !== 'cash' && plan.some(({ payment }) => isTallyStripePayment(payment))) {
+        // #1326: a Pending refund on a card that stands before a payment of the plan may be why the plan left that card, on which an earlier send can have paid.
+        const passedOver = () => cards[0].refunds.some(refund => refund.state === 'Pending') && plan.some(({ payment }) => tenders.indexOf(payment) > tenders.indexOf(cards[0]));
+        // #1321: with one card, ask only when the plan reaches it or passed it over (a late refund has asked already, #1328), so that any other refund in cash never waits for Stripe; what Stripe already holds changes the plan.
+        if (cards.length === 1 && !(version >= 4 && unconfirmed) && payload.destination !== 'cash' && (plan.some(({ payment }) => isTallyStripePayment(payment)) || passedOver())) {
           await askStripe();
           ({ plan, left } = planOf());
         }
         const overfull = plan.some(({ payment, share }) => found.has(payment.id) && share > remainderOf(payment, false));
-        if (left !== 0 || overfull) throw refusal(plan.find(({ payment }) => found.has(payment.id))!.payment, 'payment_method_unavailable',
-          `Stripe already has refunds for this refund that do not fit its total of ${server}: ${named()}; they are not recorded in Vendure and nothing else was refunded. Check them in Stripe before refunding again`);
+        // #1327: what Stripe holds does not fit this refund, so nothing more is paid.
+        if (left !== 0 || overfull) throw held();
         if (payload.destination === 'cash') {
           const payment = plan.find(({ payment }) => isTallyStripePayment(payment))?.payment;
           if (payment) throw new Unstored(refuse(id, 'invalid_payload',
@@ -333,6 +347,8 @@ export class RefundService {
             const message = mismatch(payment.method, refund.id, refund.amount);
             throw blocked(payment, 'payment_method_unavailable', found.size ? message : `${message}; ${tail()}`);
           }
+          // #1327: neither answer below fits when Stripe already holds a part of this refund.
+          if (unconfirmed && found.size) throw held();
           if (unconfirmed && version >= 4) throw notConfirmed();
           if (unconfirmed && card) {
             // Versions 1 to 3 cannot name the total: the answer they got before these refunds had rows, naming the newest one.
@@ -370,16 +386,17 @@ export class RefundService {
           }
           const refund = unwrap(answer);
           // #601: an unsettled tender paid nothing out. Refusal rolls back earlier Vendure refunds,
-          // so name any earlier legs the processor already paid out.
+          // so name any earlier legs another processor already paid out; with money at Stripe the refund is held instead (#1327).
           // #598: a Pending leg was ordered at the card processor; it counts as refunded, with its real state in the result.
           // A Pending leg with no transaction id was never ordered at a processor (no handler ran), so it is refused like any unsettled leg.
           if ((refund.state !== 'Settled' && refund.state !== 'Pending') || (refund.state === 'Pending' && !refund.transactionId)) {
+            if (paidOut.some(leg => leg.stripe)) throw held();
             const error = refund.metadata?.stripeRefundError;
             const reason = typeof error === 'string' && error.length > 0 ? ` (${error})` : '';
             throw refusal(payment, 'payment_method_unavailable', `Vendure did not settle the refund under payment method ${payment.method}${reason}; ${tail()}`);
           }
           if (typeof refund.transactionId === 'string' && refund.transactionId.length > 0
-            && !paidOut.some(leg => leg.transactionId === refund.transactionId)) paidOut.push({ transactionId: refund.transactionId, total: refund.total });
+            && !paidOut.some(leg => leg.transactionId === refund.transactionId)) paidOut.push({ transactionId: refund.transactionId, total: refund.total, stripe: isTallyStripePayment(payment) });
           refunds.push({ id: this.orders.encodeId(refund.id), paymentId: this.orders.encodeId(payment.id), totalMinor: refund.total, state: refund.state });
           const method = refund.metadata.tallyMethod;
           byMethod[method] = (byMethod[method] ?? 0) + refund.total;
@@ -423,6 +440,7 @@ export class RefundService {
       });
     } catch (error) {
       if (error instanceof Unstored) return error.result;
+      if (error instanceof CommandNeedsAdminError) throw error;
       if (error instanceof ErrorResultThrown) {
         const { errorCode, message } = error.result;
         const result = refuse(id, 'platform_error', `${errorCode}: ${message}`, { platformCode: errorCode, platformMessage: message });

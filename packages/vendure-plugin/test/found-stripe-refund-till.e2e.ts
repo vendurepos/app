@@ -303,17 +303,16 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     expect(posts()).toBe(1);
   });
 
-  it.each([3, 4])("(20) version %i: with only card A's share paid and a refund found on card B, the refusal names what was paid", async version => {
+  it.each([3, 4])("(20) version %i: with only card A's share paid and a refund found on card B, the refund is held and names what was paid (#1327, row 26b)", async version => {
     const sale = await twoCards();
     const command = await refund(sale, 1500, { version });
     await lose(command, { before: 1, lands: false });
     const [landed, dashboard] = [stripe[0], atStripe(sale.cards[1].pi, 700)];
     fake.createRefund.mockClear();
-    const { error } = await post(command);
-    expect(error).toMatchObject(version === 4 ? { code: 'found_refunds_unconfirmed', data: { foundRefundsMinor: 700, requestedFoundRefundsMinor: 0 } }
-      : { code: 'payment_method_unavailable', message: expect.stringContaining(`refund_mismatch: Stripe refund ${dashboard.id} for 700`) });
-    expect(error!.message).toMatch(new RegExp(`already refunded at the card processor and not recorded in Vendure: ${landed.id} for 1000; nothing else was refunded$`));
-    expect(error!.message).not.toMatch(/nothing was refunded/i);
+    const response = await send(command);
+    expect({ status: response.status, body: await response.json() }).toEqual({ status: 409, body: { code: 'needs_admin', id: command.id, reason: 'held_at_stripe',
+      message: `Stripe already has 10.00 EUR of this refund: ${landed.id} for 10.00 EUR. It is not recorded in Vendure.` } });
+    expect(await table(TallyCommand).findOneBy({ id: command.id })).toBeNull();
     expect(posts()).toBe(0);
     expect(await rows(sale)).toEqual([[700, 'Settled', dashboard.id]]);
   });

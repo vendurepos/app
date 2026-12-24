@@ -1060,3 +1060,46 @@ describe('#1328: a refund recorded after its register session was closed', () =>
     expect(await answer({ paidNow: [cash] }, 'duplicate', 'refund-2')).toEqual(first);
   });
 });
+
+describe('#1326, #1327: a refund that Stripe already holds', () => {
+  const HELD = 'Stripe already has 3.00 EUR of this refund: re_1 for 3.00 EUR. It is not recorded in Vendure.';
+  const REST = "That money may already have gone back to the customer. Don't give back any cash until a manager has checked it in Stripe. The till can't start another refund for this order until this one is finished.";
+  const held = { text: `${HELD} ${REST}`, sendAgain: true, signInAgain: false, done: false };
+  const session = { url: 'http://127.0.0.1:3200/', email: 'cashier@example.com', token: 'test-token',
+    settings: { currency: 'EUR', pricesIncludeTax: false, taxRatesPpm: { default: 190000 } }, stock: { trackInventory: true, outOfStockThreshold: 2 } };
+  const say = (attempt: RefundAttempt) => refundMessage(attempt, 'EUR', englishT);
+  /** One send of the refund over the real transport; the store's reply is `reply`. */
+  async function send(reply: () => Response) {
+    vi.stubGlobal('fetch', vi.fn(async () => reply()));
+    try {
+      return await sendTillRefund(refunds, storeRefundTransport(session, { currency: 'EUR', precision: 2 }), buildRefundEnvelope(order(), draft, till, 2, ids));
+    } finally { vi.unstubAllGlobals(); }
+  }
+  const needsAdmin = (reason: string, message: string) => () => new Response(JSON.stringify({ code: 'needs_admin', id: 'command-1', reason, message }), { status: 409 });
+  const stored = async () => say({ kind: 'pending', record: (await pendingRefund(refunds, 'order-1'))! });
+
+  it('(a), (b) row 28: names the money at Stripe at once and when the order is opened again, and keeps the refund', async () => {
+    const attempt = await send(needsAdmin('held_at_stripe', HELD));
+    expect(say(attempt)).toEqual(held);
+    expect((await refunds.findOne('refund-1').exec())!.toJSON()).toMatchObject({ status: 'pending', error: { code: 'needs_admin', message: HELD, data: { reason: 'held_at_stripe' } } });
+    expect(await stored()).toEqual(held);
+  });
+
+  it('(c), (d) row 28: says the same after a resend without an answer, and the usual words once the store has recorded it', async () => {
+    await send(needsAdmin('held_at_stripe', HELD));
+    expect(say(await send(() => { throw new TypeError('Network request failed'); }))).toEqual(held);
+    expect(await stored()).toEqual(held);
+    const attempt = await send(() => new Response(JSON.stringify({ results: [{ id: 'command-1', status: 'applied', refund: storeRefund }] }), { status: 200 }));
+    expect(say(attempt)).toEqual({ text: `Refunded ${formatMoney({ amount: 952, currency: 'EUR' })} to the original payment.`, sendAgain: false, signInAgain: false, done: true });
+  });
+
+  it("(e), (f) rows 28, 29: keeps TallyUI's line for any other reason, starts cleanly without a message, and never says that nothing was refunded", async () => {
+    const other = await send(needsAdmin('payment_failed', HELD));
+    expect(say(other)).toEqual({ ...held, text: refundNeedsAdminLine('payment_failed') });
+    expect(await stored()).toEqual({ ...held, text: refundNeedsAdminLine('payment_failed') });
+    const record = { ...(await pendingRefund(refunds, 'order-1'))!, error: { code: 'needs_admin', message: '', data: { reason: 'held_at_stripe', at: NOW } } } as PosRefund;
+    expect(say({ kind: 'answered', record, outcome: { kind: 'needs_admin', reason: 'held_at_stripe', message: '' } })).toEqual({ ...held, text: REST });
+    expect(say({ kind: 'pending', record })).toEqual({ ...held, text: REST });
+    for (const text of [held.text, REST, say(other).text]) expect(text).not.toMatch(/nothing was refunded/i);
+  });
+});
