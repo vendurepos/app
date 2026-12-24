@@ -1798,4 +1798,24 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect((await readOrder(nothing.order.id)).payments.flatMap(row => row.refunds.map(refund => [row.id, refund.total, refund.state])).sort())
       .toEqual([...nothing.others, [cashOf(nothing), 300, 'Settled']].sort());
   });
+
+  it("(x18) when the dashboard refund that took the card is in a state of the store's own, a refund that landed is still held, and with nothing at Stripe is paid in cash once", async () => {
+    const authorized = async (lands = true) => {
+      const sale = await cardTaken(lands);
+      const { affected } = await connection.rawConnection.getRepository(Refund).update({ paymentId: sale.paymentId, state: 'Pending' }, { state: 'Authorized' as Refund['state'] });
+      expect(affected).toBe(1);
+      return { ...sale, others: [[sale.encoded, 500, 'Authorized']] as Row[] };
+    };
+    const { command, order, others } = await authorized();
+    await held(order, command, stripe, others);
+    expect(stripe.map(refund => refund.amount)).toEqual([300]);
+    stripe.length = 0;
+    const nothing = await authorized(false);
+    for (const status of ['applied', 'duplicate']) {
+      expect(await post(nothing.command)).toMatchObject({ status, refund: { byMethod: { cash: 300 }, refunds: [{ paymentId: cashOf(nothing), totalMinor: 300, state: 'Settled' }] } });
+    }
+    expect(postedBy(nothing.command.payload.clientRefundId)).toEqual([]);
+    expect((await readOrder(nothing.order.id)).payments.flatMap(row => row.refunds.map(refund => [row.id, refund.total, refund.state])).sort())
+      .toEqual([...nothing.others, [cashOf(nothing), 300, 'Settled']].sort());
+  });
 });
