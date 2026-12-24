@@ -175,6 +175,26 @@ session's movement rows.
   (d13.6 amendment).
 - `order.create.sessionId` stays a soft reference, never refused.
 
+Amended 2026-12-24 (#595, #1344; TallyUI ADR-107), for every closure
+version:
+
+- **A payment has its own session:** its `sessionId` (`order.create` 17),
+  else the order's `tallySessionId`. An alias of a session is that session.
+- **Live:** the payments of this session on any received order of the
+  channel. `salesCount` still counts the orders whose own session it is.
+- **At the closure:** the payments of the orders in `orderIds` that are this
+  session's, or that name no session on an order that names none; plus the
+  closure's `heldPayments` (register 7). Each `clientPaymentId` counts once,
+  over all the orders and held rows of the closure. The held row wins over a
+  payment, because the drawer was counted against it; between two orders the
+  older one wins.
+- **The cap at the order's total comes before the split by session.** It
+  runs over the order's payments in the order sent, so what the cap cuts is
+  cut from the session that took the last payment.
+- The live query for payments that name a session has a partial index
+  (`IDX_tally_order_payment_session`). The query writes its predicate out
+  as a literal, so that Postgres can match the index.
+
 ### 6. Vendored from `@tallyui/core@3.0.0-next.1`, not a dependency
 
 `@tallyui/core` has a required `react` peer, which would land in every
