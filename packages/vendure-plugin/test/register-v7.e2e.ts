@@ -366,10 +366,14 @@ describe('register closure refunds (contract 7)', () => {
     { name: 's1: a number', version: 7, refundIds: [1] },
     { name: 's1: an empty string', version: 7, refundIds: [''] },
     { name: 's1: 65 characters', version: 7, refundIds: ['x'.repeat(65)] },
-    { name: 's1: a NUL', version: 7, refundIds: ['\u0000'] },
+    {
+      name: "s1: a NUL, refused by the command's own check",
+      version: 7, refundIds: ['\u0000'],
+      message: 'payload.refundIds.0: must not contain U+0000',
+    },
     { name: 's2: version 5', version: 5, refundIds: [randomUUID()] },
     { name: 's2: version 6', version: 6, refundIds: [randomUUID()] },
-  ])('$name refuses refundIds without storing anything', async ({ version, refundIds }) => {
+  ])('$name refuses refundIds without storing anything', async ({ version, refundIds, message: rowMessage }) => {
     const session = await open();
     const command = closure(session, { counted: { cash: 10000 } }, version);
     command.payload.refundIds = refundIds;
@@ -380,7 +384,7 @@ describe('register closure refunds (contract 7)', () => {
     expect(await db.getRepository(TallyCommand).countBy({ id: command.id })).toBe(0);
     expect(await db.getRepository(TallyRegisterClosure).countBy({ sessionId: session.sessionId })).toBe(0);
     expect(await db.getRepository(TallyRegisterClosureRefund).countBy({ closureId: String(command.payload.closureId) })).toBe(0);
-    expect(result.error).toEqual({ code: 'invalid_payload', message });
+    expect(result.error).toEqual({ code: 'invalid_payload', message: rowMessage ?? message });
   });
 
   it('s3: an id of exactly 64 characters is accepted', async () => {
