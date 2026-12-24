@@ -33,7 +33,7 @@ import { loadCartSide } from '../lib/cart-side-setting';
 import { cartItemCount, cartTabLabel, chargeTaxClasses } from '../lib/cart-totals';
 import { PhoneTabBar } from '../lib/phone-tab-bar';
 import { refreshCatalogue, removeCatalogueDatabaseWithin } from '../lib/catalogue';
-import { closeWarningLines } from '../lib/close-warnings';
+import { closeWarningLines, paidOnOpenSales } from '../lib/close-warnings';
 import { useCollectionCategories, useCollections, usePublicCollectionTraits, type CollectionImage } from '../lib/collection-categories';
 import { CloseWarningsCard } from '../lib/close-warnings-card';
 import { ClosureHistory, ClosureList } from '../lib/closure-history-sheet';
@@ -331,6 +331,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const { orders } = outbox;
   const reopenSale = orders && drafts && registerStore && taxContext ? async (orderId: string, options?: { withoutCoupons: true }): Promise<void> => {
     await reopenRefusedOrder(orderId, { orders, drafts, sessions: registerStore.sessions, closures: registerStore.closures,
+      paymentMethods: tenderMethods,
       taxContext, capabilities: readSettingsCapabilities, taxClassOf: taxClassLookup(catalogue.products, connector.traits.product.getTaxClass),
       variantGone: variantGoneLookup(catalogue.loadedProducts ?? [], catalogue.loadedProducts !== null) }, options);
     resumeSale(orderId);
@@ -713,6 +714,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             {/* OrdersList and the panel's count read the connector's discountsAreTaxedRows from this provider. */}
             <ConnectorProvider connector={connector}>
               <OrdersPanel session={session} timezone={TIMEZONE} scope={ordersScope} onScopeChange={setOrdersScope}
+                paymentMethods={tenderMethods}
                 till={{ orders: outbox.recent, onRetry: retry, stuck: outbox.state.stuck, onReopen: reopenSale, onResume: saleSettings.status === 'ready' ? resumeSale : undefined }}
                 registerId={boundRegisterId} cashier={identity} onOpen={setOpenOrder} />
             </ConnectorProvider>
@@ -976,8 +978,8 @@ function Sale({
   const { discardWithApproval } = useParkedSales(drafts ?? undefined);
   const [discardTarget, setDiscardTarget] = useState<{ triple: ParkedTriple; sessionId: string } | null>(null);
   const paidMinor = capturedMinor(sale.order.payments);
-  useEffect(() => onHolds({ parkedSales: mine.length, paidMinor }), [mine.length, paidMinor, onHolds]);
-  // A refused switch (partly paid, payment in motion, tender) says why under the strip, like ParkedSales' resume.
+  useEffect(() => onHolds({ parkedSales: mine.length, paidMinor: paidOnOpenSales(paidMinor, mine) }), [mine, paidMinor, onHolds]);
+  // A refused switch (unresolved partial payment, payment in motion, tender) says why under the strip, like ParkedSales' resume.
   const [switchError, setSwitchRefusal] = useSaleRefusalLine();
   const [openSaleError, setOpenSaleRefusal] = useOpenSaleRefusalLine();
   const switchTo = useCallback(async (id: string | null) => {
@@ -1277,7 +1279,7 @@ function Sale({
           <RegisterColumn register={register} registerId={boundRegisterId} registers={[]} onPick={() => undefined} currency={currency}
             configuredFloatMinor={configuredFloatMinor ?? null}
             countSlot={<>
-              {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidMinor, refunds, register.session.id)} currency={currency} /> : null}
+              {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidOnOpenSales(paidMinor, parked), refunds, register.session.id)} currency={currency} /> : null}
               <RegisterCount register={register} currency={currency} approve={approvalSheet.approve}
                 onPrint={onCloseAndPrint && countSession ? () => onCloseAndPrint(countSession.id) : undefined}
                 registerName={countRegisterName}

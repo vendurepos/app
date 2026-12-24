@@ -57,6 +57,15 @@ See the [plugin reference](packages/vendure-plugin/README.md).
 
 ## Known limitations
 
+- **A part-paid sale that is left over a register close gives two wrong closures at the store (#1344).** A €10.00
+  sale takes €6.00 in cash, the register closes, and the next session takes the other €4.00. With a float of €11.00
+  the till expects €17.00 and €15.00, which is right. The store expects €11.00 and €21.00, so correct counts show
+  +€6.00 and -€6.00. Over the store's approval threshold a manager must approve both closures. Under it, or with no
+  threshold, both are stored with the wrong expected cash. A sale can be left partly
+  paid in several ways: the till is reloaded or restarted during the payment, another sale is opened from Orders
+  during it, the cashier presses Back after a part was paid on a card reader, or a refused sale is reopened with money
+  still to collect. If a sale is partly paid, finish it before you close the register. The till warns "A sale is partly
+  paid" when you close.
 - An open till picks up a price change made in Vendure within about a minute, and a stock change within about five minutes (the stock reconcile interval), or at once when the till comes back to the foreground or back online.
 - Sales take stock where the store's stock location strategy allocates it, and
   any remainder from the channel's default stock location. The till cannot

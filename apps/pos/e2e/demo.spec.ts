@@ -4858,6 +4858,46 @@ test('the count warns about a parked sale before the register closes', async ({ 
   await page.screenshot({ path: test.info().outputPath('09i-register-close-warnings-vendurepos.png') });
 });
 
+test('the count warns about a parked sale that is partly paid', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await checkout(page);
+  await typeAmount(page, '5.00');
+  await takePayment(page);
+  await expect(cart.getByTestId('cart-paid')).toHaveText('€5.00');
+  // The live-draft write is async; let it finish before reloading the till.
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await expectSignedIn(page);
+  await expect(cart.getByTestId('cart-restored')).toBeVisible();
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  await cart.getByTestId('cart-restored-dismiss').click();
+
+  await page.getByTestId('new-sale-tab').click();
+  await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
+  await expect(cart.getByTestId('cart-paid')).toHaveCount(0);
+  await expect(cart.getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
+
+  await openRegisterPanel(page);
+  await page.getByTestId('register-panel-close').click();
+  await expect(page.getByTestId('close-warning-parkedSales')).toHaveText('1 parked sale');
+  await expect(page.getByTestId('close-warning-partlyPaidSale')).toBeVisible();
+  await expect(page.getByTestId('close-warning-partlyPaidSale')).toHaveText('A sale is partly paid');
+  await page.screenshot({ path: test.info().outputPath('09i-register-close-warnings-partly-paid.png') });
+
+  const count = page.getByTestId('register-count');
+  await count.getByTestId('count-amount').fill('105.00');
+  await count.getByTestId('count-close').click();
+  await expectClosureCash(page, 'Expected', '€105.00');
+});
+
 test('the register panel names the register the till is at', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
