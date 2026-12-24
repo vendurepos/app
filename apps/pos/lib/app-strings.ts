@@ -340,6 +340,7 @@ export const APP_EN = {
   'vendurepos.reopen.replaced': 'This sale has already been sold again.',
   'vendurepos.reopen.failed': "The sale couldn't be reopened. Try again.",
   'vendurepos.reopen.already_open': 'This sale is already open in the cart or waiting in Parked.',
+  'vendurepos.reopen.open_in_cart': 'This sale is already open in the cart. Finish it there.',
   'vendurepos.reopen.coupon': "This sale's coupon no longer applies. Reopen it from Orders › This till to sell it without the coupon.",
   'vendurepos.reopen.paid_back': "This sale already paid money back to the customer or cancelled a card payment, so it can't be reopened again. Ask a manager to settle it in the store.",
   'vendurepos.reopen.not_found': 'This sale is no longer on this till.',

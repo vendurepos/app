@@ -64,6 +64,7 @@ describe('reopenRefusedText', () => {
     ['session_closed', "This sale's register session has closed, so it can't be reopened here."],
     ['already_replaced', 'This sale has already been sold again.'],
     ['carried_draft_exists', 'This sale is already open in the cart or waiting in Parked.'],
+    ['open_in_cart', 'This sale is already open in the cart. Finish it there.'],
     ['coupon_carry_inexact', "This sale's coupon no longer applies. Reopen it from Orders › This till to sell it without the coupon."],
     ['paid_back', "This sale already paid money back to the customer or cancelled a card payment, so it can't be reopened again. Ask a manager to settle it in the store."],
     ['not_found', 'This sale is no longer on this till.'],

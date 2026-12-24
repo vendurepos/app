@@ -26,11 +26,14 @@ export function reopenRefusedText(error: unknown, t: AppT): string {
   if (error.reason === 'session_closed') return t('vendurepos.reopen.session_closed');
   if (error.reason === 'already_replaced') return t('vendurepos.reopen.replaced');
   if (error.reason === 'carried_draft_exists') return t('vendurepos.reopen.already_open');
+  if (error.reason === 'open_in_cart') return t('vendurepos.reopen.open_in_cart');
   if (error.reason === 'coupon_carry_inexact') return t('vendurepos.reopen.coupon');
   if (error.reason === 'paid_back') return t('vendurepos.reopen.paid_back');
   if (error.reason === 'not_found') return t('vendurepos.reopen.not_found');
   if (error.reason === 'store_order' || error.reason === 'not_rejected' || error.reason === 'code_not_reopenable') return t('vendurepos.reopen.changed');
   if (error.reason === 'discarded_draft') return t('vendurepos.reopen.discarded');
+  // A reason TallyUI adds later fails typecheck here until it has its own text.
+  error.reason satisfies never;
   return t('vendurepos.reopen.failed');
 }
 
