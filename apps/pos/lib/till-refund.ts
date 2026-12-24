@@ -6,7 +6,7 @@ import {
 } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { orderStateLabel } from './order-history';
-import { recoveringRefundTransport, type RefundReaders } from './refund-versions';
+import { recoveringRefundTransport, type RefundReaders, type RefundVersion } from './refund-versions';
 
 export type RefundTill = { sessionId: string; registerId: string; deviceId: string; cashierRef: string; cashierCheckId?: string };
 export type RefundDraft = { quantities: Readonly<Record<string, number>>; reason: string; restock: boolean; shippingMinor?: number; adjustmentMinor?: number };
@@ -109,8 +109,9 @@ export function saleCashRoundingMinor(order: TillOrder, precision: number): numb
   return order.surcharges.reduce((sum, surcharge, index) => sum + (surcharge.sku === TALLY_CASH_ROUNDING_SKU ? money.surcharges[index] : 0), 0);
 }
 
-/** Version 3 only adds the cashier's check id, so a refund without one stays at 2. */
-export function refundVersion(capabilities: ServerCapabilities | undefined, cashierCheckId?: string): 1 | 2 | 3 {
+/** Version 4 confirms refunds found in Stripe with or without a cashier's check id. Version 3 only adds that id. */
+export function refundVersion(capabilities: ServerCapabilities | undefined, cashierCheckId?: string): RefundVersion {
+  if ((capabilities?.orderRefund ?? 0) >= 4) return 4;
   if (cashierCheckId && (capabilities?.orderRefund ?? 0) >= 3) return 3;
   return (capabilities?.orderRefund ?? 0) >= 2 ? 2 : 1;
 }
@@ -157,9 +158,9 @@ export function refundDraftProblem(order: TillOrder, draft: RefundAmounts, preci
   return total > limits.moneyMinor + slack ? 'too_much' : null;
 }
 
-/** The order.refund envelope: v1, v2 with the sale's cash rounding, or v3 with the cashier's check id as well. The plugin is authoritative. */
+/** The order.refund envelope: v1, v2 with the sale's cash rounding, or v3 and v4 with the cashier's check id when present. The plugin is authoritative. */
 export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: RefundTill, precision: number,
-  ids?: { id?: string; clientRefundId?: string; now?: string }, version: 1 | 2 | 3 = 1): OrderRefundEnvelope {
+  ids?: { id?: string; clientRefundId?: string; now?: string }, version: RefundVersion = 1): OrderRefundEnvelope {
   const id = ids?.id ?? mintUuid();
   const clientRefundId = ids?.clientRefundId ?? mintUuid();
   const now = ids?.now ?? new Date().toISOString();
@@ -181,7 +182,7 @@ export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: 
     ...(version >= 3 && till.cashierCheckId ? { cashierCheckId: till.cashierCheckId } : {}),
     createdAt: now,
   };
-  return { id, type: 'order.refund', version, payload, createdAt: now, deviceId: till.deviceId, attempt: 1 };
+  return { id, type: 'order.refund', version: version as OrderRefundEnvelope['version'], payload, createdAt: now, deviceId: till.deviceId, attempt: 1 };
 }
 
 /** Build time only, never on a resend. */
@@ -208,6 +209,18 @@ export function correctedRefund(envelope: OrderRefundEnvelope, outcome: OrderRef
   const payload = { ...rest, clientRefundId: ids?.clientRefundId ?? mintUuid(), createdAt, totalMinor: toMinor,
     ...(expected !== 0 ? { cashRoundingMinor: expected } : {}) };
   return { fromMinor, toMinor, envelope: { ...envelope, id: ids?.id ?? mintUuid(), attempt: 1, createdAt, payload } };
+}
+
+/** ADR 0015 decision 6: the refund the cashier may confirm after the store named what was already refunded in Stripe. Never sent until then. */
+export function confirmedRefund(envelope: OrderRefundEnvelope, outcome: OrderRefundOutcome,
+  ids?: { id?: string; clientRefundId?: string; now?: string }): (RefundCorrection & { foundRefundsMinor: number }) | null {
+  if (envelope.version < 4 || outcome.kind !== 'rejected' || outcome.error.code !== 'found_refunds_unconfirmed') return null;
+  const foundRefundsMinor = outcome.error.data?.foundRefundsMinor;
+  if (typeof foundRefundsMinor !== 'number' || !Number.isSafeInteger(foundRefundsMinor) || foundRefundsMinor <= 0) return null;
+  const createdAt = ids?.now ?? new Date().toISOString();
+  const payload = { ...envelope.payload, clientRefundId: ids?.clientRefundId ?? mintUuid(), createdAt, foundRefundsMinor };
+  return { foundRefundsMinor, fromMinor: payload.totalMinor, toMinor: payload.totalMinor,
+    envelope: { ...envelope, id: ids?.id ?? mintUuid(), attempt: 1, createdAt, payload } };
 }
 
 export function refundCorrectionText(fromMinor: number, toMinor: number, currency: string, t: AppT): string {
@@ -278,10 +291,18 @@ export async function sendTillRefund(refunds: PosRefundCollection, transport: Co
 export type RefundMessage = { text: string; sendAgain: boolean; signInAgain: boolean; done: boolean };
 
 /** The till refuses below 0 (#525) and the plugin refuses 0 (#469), so show the rounding-exceeds text straight away. */
-export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttempt, currency: string, t: AppT):
+export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttempt, currency: string, t: AppT, precision = minorUnitDigits(currency)):
   { message: RefundMessage; correction: RefundCorrection | null } {
   const corrected = attempt.kind === 'answered' ? correctedRefund(envelope, attempt.outcome) : null;
-  if (!corrected) return { message: refundMessage(attempt, currency, t), correction: null };
+  if (!corrected) {
+    const confirmed = attempt.kind === 'answered' ? confirmedRefund(envelope, attempt.outcome) : null;
+    if (!confirmed) return { message: refundMessage(attempt, currency, t, precision), correction: null };
+    const { foundRefundsMinor, ...correction } = confirmed;
+    const found = toIsoMinor(foundRefundsMinor, precision, minorUnitDigits(currency));
+    const text = t('vendurepos.till_refund.found_question', { found: formatMoney({ amount: found, currency }) ?? '',
+      amount: formatMoney({ amount: correction.toMinor, currency }) ?? '' });
+    return { message: { text, sendAgain: false, signInAgain: false, done: false }, correction };
+  }
   const correction = corrected.toMinor > 0 ? corrected : null;
   const text = correction ? refundCorrectionText(correction.fromMinor, correction.toMinor, currency, t) : t('vendurepos.till_refund.rounding_exceeds');
   return { message: { text, sendAgain: false, signInAgain: false, done: false }, correction };
@@ -321,7 +342,7 @@ function afterCloseText(refund: OrderRefundResult, paidNow: PaidNow[], currency:
 }
 
 /** The cashier's words for a refund attempt, with what the form offers next. */
-export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT): RefundMessage {
+export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT, precision = minorUnitDigits(currency)): RefundMessage {
   const message = (text: string, flags: Partial<Omit<RefundMessage, 'text'>> = {}): RefundMessage =>
     ({ text, sendAgain: false, signInAgain: false, done: false, ...flags });
   if (attempt.kind === 'not_sent') return message(t('vendurepos.till_refund.rounding_exceeds'));
@@ -335,6 +356,22 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT)
       const { error } = outcome;
       if (error.data?.stripeCheck === 'payment_unknown') return message(t('vendurepos.till_refund.payment_unknown'));
       switch (error.code) {
+        case 'found_refunds_unconfirmed':
+          return message(error.data?.foundRefundsMinor === 0 ? t('vendurepos.till_refund.found_gone')
+            : t('vendurepos.till_refund.refused_code', { code: error.code }));
+        case 'refund_recorded': {
+          const raw = error.data?.refundedMinor;
+          if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw <= 0) {
+            return message(t('vendurepos.till_refund.recorded_unknown'), { done: true });
+          }
+          const refunded = toIsoMinor(raw, precision, minorUnitDigits(currency));
+          const total = attempt.record.envelope.payload.totalMinor;
+          const money = (amount: number) => formatMoney({ amount, currency }) ?? '';
+          if (refunded >= total) return message(t('vendurepos.till_refund.recorded', { amount: money(refunded) }), { done: true });
+          return message(t('vendurepos.till_refund.recorded_part', {
+            refunded: money(refunded), amount: money(total), rest: money(total - refunded),
+          }), { done: true });
+        }
         case 'nothing_to_refund': return message(t('vendurepos.till_refund.nothing'));
         case 'quantity_exceeds': return message(t('vendurepos.till_refund.quantity_exceeds'));
         case 'amount_mismatch': return message(t('vendurepos.till_refund.amount_mismatch'));

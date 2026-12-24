@@ -3601,7 +3601,7 @@ test('a refund on a device-key till while a checked cashier sells carries that c
   // #975: the refund carries the id of the cashier's password check, and the store verified it.
   const checkId = await savedCheckId(page);
   expect(checkId).toBeTruthy();
-  expect(refund.version).toBe(3);
+  expect(refund.version).toBe(4);
   expect(refund.payload.cashierCheckId).toBe(checkId);
   const result = (await response.json()).results.find(({ id }: { id: string }) => id === refund.id);
   expect(result.status).toBe('applied');
@@ -4951,7 +4951,7 @@ test('order.refund v2: a line remainder and the sale cash rounding go back toget
     await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €9.52 to the original payment.');
     expect(refundsSent()).toHaveLength(1);
     const [first] = refundsSent();
-    expect(first).toMatchObject({ version: 2, payload: { totalMinor: 952, lines: [{ orderLineId: mug, quantity: 1 }] } });
+    expect(first).toMatchObject({ version: 4, payload: { totalMinor: 952, lines: [{ orderLineId: mug, quantity: 1 }] } });
     expect(first.payload).not.toHaveProperty('cashRoundingMinor');
     await expect.poll(() => results.get(first.id)).toMatchObject({ status: 'applied', refund: { totalMinor: 952 } });
 
@@ -4964,7 +4964,7 @@ test('order.refund v2: a line remainder and the sale cash rounding go back toget
     await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €23.43 to the original payment.');
     expect(refundsSent()).toHaveLength(2);
     const second = refundsSent()[1];
-    expect(second).toMatchObject({ version: 2, payload: { cashRoundingMinor: 1, adjustmentMinor: 0, totalMinor: 2343 } });
+    expect(second).toMatchObject({ version: 4, payload: { cashRoundingMinor: 1, adjustmentMinor: 0, totalMinor: 2343 } });
     expect(second.payload.lines).toHaveLength(2);
     for (const orderLineId of [mug, coffee]) expect(second.payload.lines).toContainEqual(expect.objectContaining({ orderLineId, quantity: 1 }));
     await expect.poll(() => results.get(second.id)).toMatchObject({ status: 'applied', refund: { totalMinor: 2343 } });
@@ -5061,7 +5061,7 @@ test("order.refund v2: a stale till is shown the store's cash rounding and refun
     await expect(sheet.getByTestId('refund-start')).toHaveCount(0);
     expect(refundsSent()).toHaveLength(1);
     const refused = refundsSent()[0];
-    expect(refused).toMatchObject({ version: 2, payload: { lines: [{ orderLineId: coffee, quantity: 1 }], reason: 'Damaged', totalMinor: 1390 } });
+    expect(refused).toMatchObject({ version: 4, payload: { lines: [{ orderLineId: coffee, quantity: 1 }], reason: 'Damaged', totalMinor: 1390 } });
     expect(refused.payload).not.toHaveProperty('cashRoundingMinor');
     await expect.poll(() => results.get(refused.id)).toMatchObject({ status: 'rejected', error: { code: 'amount_mismatch', data: { expectedRoundingMinor: -2 } } });
     await expect(page.getByTestId('order-sheet-payment-refunded')).toContainText('€9.52');
@@ -5086,7 +5086,7 @@ test("order.refund v2: a stale till is shown the store's cash rounding and refun
     expect(new Set(sent.map(({ id }) => id)).size).toBe(2);
     expect(new Set(sent.map(({ payload }) => payload.clientRefundId)).size).toBe(2);
     const corrected = sent[1];
-    expect(corrected).toMatchObject({ version: 2, payload: { cashRoundingMinor: -2, totalMinor: 1388, reason: sent[0].payload.reason } });
+    expect(corrected).toMatchObject({ version: 4, payload: { cashRoundingMinor: -2, totalMinor: 1388, reason: sent[0].payload.reason } });
     expect(corrected.payload.lines).toEqual(sent[0].payload.lines);
     await expect.poll(() => results.get(corrected.id)).toMatchObject({ status: 'applied', refund: { totalMinor: 1388 } });
     const { payments } = await readOrder();
@@ -5129,7 +5129,7 @@ test("order.refund v2: cancelling a store's rounding correction shows the store'
     expect(sent).toHaveLength(2);
     expect(sent[1].id).not.toBe(sent[0].id);
     expect(sent[1].payload.clientRefundId).not.toBe(sent[0].payload.clientRefundId);
-    expect(sent[1]).toMatchObject({ version: 2, payload: { lines: [{ orderLineId: coffee, quantity: 1 }], cashRoundingMinor: -2, totalMinor: 1388, reason: 'Damaged' } });
+    expect(sent[1]).toMatchObject({ version: 4, payload: { lines: [{ orderLineId: coffee, quantity: 1 }], cashRoundingMinor: -2, totalMinor: 1388, reason: 'Damaged' } });
     await expect.poll(() => results.get(sent[1].id)).toMatchObject({ status: 'applied', refund: { totalMinor: 1388 } });
     const { payments } = await readOrder();
     expect(payments.flatMap(({ refunds }) => refunds).filter(({ state }) => state !== 'Failed')).toEqual([

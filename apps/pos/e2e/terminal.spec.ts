@@ -816,4 +816,61 @@ describe('live Stripe Terminal at the till', () => {
     expect(await intent(retried.pi)).toMatchObject({ status: 'succeeded', amount_received: half });
     expect(['canceled', 'requires_payment_method']).toContain((await intent(declined.pi)).status);
   });
+
+  test('c23 a sale partly refunded in Stripe: the till asks, a no sends nothing, a new Stripe refund asks again, a yes pays the rest', async ({ page }) => {
+    const total = await sale(page), { pi } = await collect(page);
+    await present();
+    await complete(page);
+    await expect.poll(() => ordersFor(pi), { timeout }).toMatchObject([[{ ...settledCard, transactionId: pi }]]);
+    const whole = minor(total);
+    await stripe('POST', '/refunds', { payment_intent: pi, amount: '300' });
+
+    type RefundCommand = { type: string; version: number; id: string; payload: { clientRefundId: string; foundRefundsMinor?: number } };
+    const commands: RefundCommand[] = [];
+    page.on('request', request => {
+      if (request.method() !== 'POST' || !request.url().endsWith('/tally/v1/commands')) return;
+      commands.push(...(request.postDataJSON().commands as RefundCommand[]).filter(command => command.type === 'order.refund'));
+    });
+    await page.getByTestId('receipt').getByTestId('new-sale').click();
+    await page.getByTestId('orders-open').click();
+    await chooseTillOrders(page);
+    const panel = page.getByTestId('orders-panel');
+    await expect(panel.getByText(/· Synced$/)).toHaveCount(1, { timeout });
+    await panel.getByTestId(/^order-open-/).first().click();
+    const sheet = page.getByTestId('refund-sheet');
+    await sheet.getByTestId('refund-start').click();
+    await sheet.getByTestId(/^refund-qty-/).fill('1');
+    await sheet.getByTestId('refund-adjustment').fill('-4.00');
+    await sheet.getByTestId('refund-reason').fill('Damaged');
+    await expect.poll(async () => minor(await sheet.getByTestId('refund-total').innerText())).toBe(whole - 400);
+    const message = sheet.getByTestId('refund-message');
+    const question = (found: number) => expect.poll(async () => {
+      const match = (await message.innerText()).match(/^(.+) of this sale was already refunded in Stripe\. Refund another (.+)\?$/);
+      return match && [minor(match[1]), minor(match[2])];
+    }, { timeout }).toEqual([found, whole - 400]);
+    await sheet.getByTestId('refund-submit').click();
+    await question(300);
+    expect(commands).toHaveLength(1);
+    await sheet.getByTestId('refund-correction-cancel').click();
+    await expect(message).toHaveCount(0);
+    expect(commands).toHaveLength(1);
+    await sheet.getByTestId('refund-submit').click();
+    await question(300);
+    expect(commands).toHaveLength(2);
+
+    await stripe('POST', '/refunds', { payment_intent: pi, amount: '100' });
+    await sheet.getByTestId('refund-correction-confirm').click();
+    await question(400);
+    expect(commands).toHaveLength(3);
+    await sheet.getByTestId('refund-correction-confirm').click();
+    await expect(message).toContainText(/Refunded|in progress/, { timeout });
+    expect(commands.map(command => command.version)).toEqual([4, 4, 4, 4]);
+    expect(new Set(commands.map(command => command.id)).size).toBe(4);
+    expect(new Set(commands.map(command => command.payload.clientRefundId)).size).toBe(4);
+    expect(commands.map(command => command.payload.foundRefundsMinor)).toEqual([undefined, undefined, 300, 400]);
+
+    const refunds: { amount: number; status: string }[] = (await stripe('GET', `/refunds?payment_intent=${pi}`)).data;
+    expect(refunds.map(refund => refund.amount).sort((a, b) => a - b)).toEqual([100, 300, whole - 400].sort((a, b) => a - b));
+    expect(refunds.map(refund => refund.status)).not.toContain('failed');
+  });
 });

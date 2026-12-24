@@ -13,7 +13,7 @@ import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { storeRefundTransport } from './store-wire';
 import {
-  buildRefundEnvelope, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
+  buildRefundEnvelope, confirmedRefund, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
   draftTotalMinor, refundDraftProblem, refundLimits,
   refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, roundingReturned, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
@@ -237,6 +237,13 @@ describe("the cash rounding goes with the refund that takes everything left on t
   });
 });
 
+function refusal(envelope: OrderRefundEnvelope, code: string, data?: Record<string, unknown>) {
+  const outcome: OrderRefundOutcome = { kind: 'rejected', error: { code, message: code, data } };
+  const record: PosRefund = { envelope, id: envelope.payload.clientRefundId, commandId: envelope.id, orderId: envelope.payload.orderId,
+    sessionId: till.sessionId, registerId: till.registerId, createdAt: NOW, updatedAt: NOW, status: 'rejected' };
+  return { kind: 'answered' as const, outcome, record };
+}
+
 describe('order.refund v2 cash rounding and cashier-confirmed corrections', () => {
   const cash = { id: 'surcharge-cash-rounding', description: 'Cash rounding', sku: TALLY_CASH_ROUNDING_SKU, price: -2, priceWithTax: -2 };
   const bridge = { id: 'surcharge-rounding', description: 'POS rounding', sku: 'TALLY-ROUNDING', price: -1, priceWithTax: -1 };
@@ -280,13 +287,13 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
     expect(v2({ ...sale, surcharges: [positive, { ...positive, id: 'surcharge-cash-rounding-2' }] }).payload).toMatchObject({ cashRoundingMinor: 2, totalMinor: 2904 + 2 });
   });
 
-  it('V7: the default and older stores keep the exact v1 payload; version negotiation caps at 2', () => {
+  it('V7: the default and older stores keep the exact v1 payload, stores at 2 and 3 get v2 without a check id, and 4 gets v4', () => {
     for (const version of [undefined, refundVersion(undefined), refundVersion({} as ServerCapabilities), refundVersion({ orderCreate: 1, orderRefund: 1 })]) {
       const envelope = buildRefundEnvelope(sale, whole, till, 2, ids, version);
       expect(envelope.version).toBe(1);
       expect(Object.keys(envelope.payload).sort()).toEqual([...PAYLOAD_FIELDS].sort());
     }
-    for (const orderRefund of [2, 3, 4]) expect(refundVersion({ orderCreate: 1, orderRefund })).toBe(2);
+    for (const orderRefund of [2, 3, 4]) expect(refundVersion({ orderCreate: 1, orderRefund })).toBe(orderRefund === 4 ? 4 : 2);
   });
 
   it('C1: a refused partial gets a corrected amount, fresh ids and timestamps, but keeps the cashier’s choices', () => {
@@ -380,6 +387,88 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
     }
   });
 
+  describe('order.refund v4: refunds found in Stripe', () => {
+    const cashierCheckId = 'check-1';
+    const checkedTill = { ...till, cashierCheckId };
+    const found = (sent: OrderRefundEnvelope, foundRefundsMinor: unknown) =>
+      refusal(sent, 'found_refunds_unconfirmed', foundRefundsMinor === undefined ? undefined : { foundRefundsMinor, requestedFoundRefundsMinor: 0 });
+    const flags = { sendAgain: false, signInAgain: false, done: false };
+    const sent = { ...buildRefundEnvelope(sale, { ...draft, restock: false, shippingMinor: 100, adjustmentMinor: -52 }, checkedTill, 2, ids, 4), attempt: 3 };
+
+    it.each([[undefined, 1, 1], [1, 1, 1], [2, 2, 2], [3, 2, 3], [4, 4, 4], [5, 4, 4]] as const)(
+      'f1: store at %s gets exactly the negotiated envelope with and without a cashier check', (orderRefund, unchecked, checked) => {
+        const capabilities = orderRefund === undefined ? undefined : { orderCreate: 1, orderRefund };
+        for (const [from, version] of [[till, unchecked], [checkedTill, checked]] as const) {
+          const envelope = buildRefundEnvelope(sale, whole, from, 2, ids, refundVersion(capabilities, from.cashierCheckId));
+          const expected = { id: 'command-1', type: 'order.refund', version, payload: {
+            clientRefundId: 'refund-1', orderId: 'order-1', clientOrderId: 'client-1',
+            lines: [{ orderLineId: 'L1', quantity: 2, restock: true }, { orderLineId: 'L2', quantity: 3, restock: true }],
+            shippingMinor: 0, adjustmentMinor: 0, ...(version >= 2 ? { cashRoundingMinor: -2 } : {}),
+            totalMinor: 2902, destination: 'original_method', reason: 'Damaged', registerId: 'r1', sessionId: 's1', cashierRef: 'sam',
+            ...(version >= 3 && from === checkedTill ? { cashierCheckId } : {}), createdAt: NOW,
+          }, createdAt: NOW, deviceId: 'd1', attempt: 1 };
+          expect(envelope).toStrictEqual(expected);
+          expect(JSON.stringify(envelope)).toBe(JSON.stringify(expected));
+        }
+      });
+
+    it('f2: the question keeps every choice and proposes a new refund for the cashier to confirm', () => {
+      const attempt = found(sent, 1000);
+      const fresh = { id: 'command-2', clientRefundId: 'refund-2', now: '2026-11-30T09:01:00.000Z' };
+      const before = structuredClone(sent);
+      expect(confirmedRefund(sent, attempt.outcome, fresh)).toStrictEqual({
+        foundRefundsMinor: 1000, fromMinor: 1000, toMinor: 1000, envelope: {
+          ...before, id: fresh.id, createdAt: fresh.now, attempt: 1,
+          payload: { ...before.payload, clientRefundId: fresh.clientRefundId, createdAt: fresh.now, foundRefundsMinor: 1000 },
+        },
+      });
+      expect(sent).toStrictEqual(before);
+      const { message, correction } = refundAnswer(sent, attempt, 'EUR', englishT);
+      expect(message).toEqual({ text: '€10.00 of this sale was already refunded in Stripe. Refund another €10.00?', ...flags });
+      expect(correction).toMatchObject({ fromMinor: 1000, toMinor: 1000, envelope: { id: expect.any(String),
+        payload: { clientRefundId: expect.any(String), foundRefundsMinor: 1000 } } });
+      expect(correction!.envelope.id).not.toBe(sent.id);
+      expect(correction!.envelope.payload.clientRefundId).not.toBe(sent.payload.clientRefundId);
+    });
+
+    it('f3: a new total asks again and replaces the earlier figure', () => {
+      const first = confirmedRefund(sent, found(sent, 1000).outcome)!.envelope;
+      const { message, correction } = refundAnswer(first, found(first, 1200), 'EUR', englishT);
+      expect(message).toEqual({ text: '€12.00 of this sale was already refunded in Stripe. Refund another €10.00?', ...flags });
+      expect(first.payload).toHaveProperty('foundRefundsMinor', 1000);
+      expect(correction!.envelope.payload).toStrictEqual({ ...first.payload, foundRefundsMinor: 1200,
+        clientRefundId: correction!.envelope.payload.clientRefundId, createdAt: correction!.envelope.createdAt });
+    });
+
+    it('f4: only a positive safe integer on a v4 refusal offers a confirmation', () => {
+      const refused = 'The store refused this refund (found_refunds_unconfirmed). Nothing was refunded.';
+      for (const value of [0, -1, 1.5, '1000', undefined, Number.MAX_SAFE_INTEGER + 1]) {
+        const text = value === 0 ? 'The refund made in Stripe for this sale no longer counts, so nothing was refunded. Try the refund again.' : refused;
+        expect(refundAnswer(sent, found(sent, value), 'EUR', englishT)).toEqual({ message: { text, ...flags }, correction: null });
+      }
+      for (const version of [1, 2, 3] as const) {
+        const older = buildRefundEnvelope(sale, draft, checkedTill, 2, ids, version);
+        expect(refundAnswer(older, found(older, 1000), 'EUR', englishT)).toEqual({ message: { text: refused, ...flags }, correction: null });
+      }
+      expect(confirmedRefund(sent, { kind: 'unknown', reason: 'network' })).toBeNull();
+      expect(confirmedRefund(sent, refusal(sent, 'forbidden', { foundRefundsMinor: 1000 }).outcome)).toBeNull();
+      expect(confirmedRefund(sent, found(sent, 1).outcome)).toMatchObject({ foundRefundsMinor: 1 });
+    });
+
+    it('f5: cash rounding and Stripe confirmation keep each other in either order', () => {
+      const confirmed = confirmedRefund(sent, found(sent, 1000).outcome)!.envelope;
+      expect(correctedRefund(confirmed, mismatch(-2, 0))!.envelope.payload).toMatchObject({
+        cashRoundingMinor: -2, totalMinor: 998, foundRefundsMinor: 1000,
+      });
+      const corrected = correctedRefund(sent, mismatch(-2, 0))!.envelope;
+      const { message, correction } = refundAnswer(corrected, found(corrected, 1000), 'EUR', englishT);
+      expect(message).toEqual({ text: '€10.00 of this sale was already refunded in Stripe. Refund another €9.98?', ...flags });
+      expect(correction).toMatchObject({ fromMinor: 998, toMinor: 998, envelope: { payload: {
+        cashRoundingMinor: -2, totalMinor: 998, foundRefundsMinor: 1000,
+      } } });
+    });
+  });
+
   describe("order.refund v3: the cashier's check id (#975)", () => {
     const cashierCheckId = '3f1c1c0e-6f0b-4c43-9d5b-0a6a3d0f7b11';
     const checkedTill: RefundTill = { ...till, cashierCheckId };
@@ -393,7 +482,7 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
       const keys = Object.keys(envelope.payload);
       expect(keys[keys.indexOf('cashierRef') + 1]).toBe('cashierCheckId');
       expect(refundPayloadErrors(envelope.payload, 3)).toEqual([]);
-      expect(build(checkedTill, 4).version).toBe(3);
+      expect(build(checkedTill, 4).version).toBe(4);
     });
 
     it.each([[2, 2], [1, 1], [undefined, 1]])("K2: a store at %s gets today's v%s envelope byte for byte, without the id", (orderRefund, version) => {
@@ -707,6 +796,29 @@ describe('refund money at store and ISO precision', () => {
   const base = order();
   const yen = { ...base, currencyCode: 'JPY', lines: [line('L1', 2, 190400), line('L2', 3, 100000)],
     total: 290400, totalWithTax: 290400, payments: base.payments!.map(payment => ({ ...payment, amount: 290400 })) };
+
+  it('f6: the question shows yen while the wire keeps the raw Stripe amount', async () => {
+    const envelope = buildRefundEnvelope(yen, draft, till, 2, ids, 4);
+    const attempt = refusal(envelope, 'found_refunds_unconfirmed', { foundRefundsMinor: 100000 });
+    const { message, correction } = refundAnswer(envelope, attempt, 'JPY', englishT, 2);
+    expect(message.text).toBe('¥1,000 of this sale was already refunded in Stripe. Refund another ¥952?');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ data: { order: yen } })));
+    const wire = await refundWire(context, correction!.envelope, { precision: 2, currency: 'JPY' });
+    expect(wire).toMatchObject({ foundRefundsMinor: 100000, totalMinor: 95200 });
+  });
+
+  it('f7: a recorded refund closes the form and reports all, part or an unknown amount in yen', () => {
+    const envelope = buildRefundEnvelope(yen, draft, till, 2, ids, 4);
+    const answer = (refundedMinor?: unknown) => refundAnswer(envelope,
+      refusal(envelope, 'refund_recorded', refundedMinor === undefined ? undefined : { refundedMinor }), 'JPY', englishT, 2);
+    const done = (text: string) => ({ correction: null, message: { text, sendAgain: false, signInAgain: false, done: true } });
+    expect(answer(95200)).toEqual(done('This refund was already paid back in Stripe: ¥952. Nothing more was refunded now.'));
+    expect(answer(100000)).toEqual(done('This refund was already paid back in Stripe: ¥1,000. Nothing more was refunded now.'));
+    expect(answer(30000)).toEqual(done('Stripe already paid back ¥300 of this ¥952 refund. Nothing more was refunded now. Check whether the customer got the other ¥652 before you refund it.'));
+    for (const value of [undefined, 0, -1, 1.5, '30000', Number.MAX_SAFE_INTEGER + 1]) {
+      expect(answer(value)).toEqual(done('This refund was already paid back in Stripe. Nothing more was refunded now. Check the amount in Stripe.'));
+    }
+  });
 
   it('uses ISO yen for line shares, rounding and linked discounts at precision 2', () => {
     expect(refundTotalMinor(yen, draft.quantities, 2)).toBe(952);

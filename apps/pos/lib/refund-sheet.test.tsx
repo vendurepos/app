@@ -30,9 +30,8 @@ vi.mock('./use-app-t', () => ({ useAppT: () => englishT }));
 vi.mock('./till-refund', async (original) => ({ ...await original<typeof import('./till-refund')>(), sendTillRefund: vi.fn() }));
 
 const NOW = '2026-12-24T09:00:00.000Z';
-const session = { url: 'https://shop.example.com', token: 't', channelToken: 'chan', email: 'sam@example.com', moneyPrecision: 2, settings: { currency: 'EUR' } } as unknown as Session;
-const capabilities = { orderRefund: 1 } as ServerCapabilities;
-const order = {
+const euroSession = { url: 'https://shop.example.com', token: 't', channelToken: 'chan', email: 'sam@example.com', moneyPrecision: 2, settings: { currency: 'EUR' } } as unknown as Session;
+const euroOrder = {
   id: 'order-1', code: 'ABC123', state: 'PaymentSettled', orderPlacedAt: NOW, updatedAt: NOW, currencyCode: 'EUR',
   totalQuantity: 2, total: 1600, totalWithTax: 1904, customer: null, active: false,
   lines: [{ id: 'L1', quantity: 2, orderPlacedQuantity: 2, proratedUnitPrice: 800, proratedUnitPriceWithTax: 952, proratedLinePrice: 1600,
@@ -42,9 +41,12 @@ const order = {
   payments: [{ id: 'p1', method: 'cash', amount: 1904, state: 'Settled', transactionId: '', createdAt: NOW, metadata: {}, refunds: [] }],
   customFields: { tallyClientOrderId: 'client-1' },
 } as unknown as TillOrder;
+let session: Session;
+let capabilities: ServerCapabilities;
+let order: TillOrder;
 const register = (id: string, status: string) => ({ id, status, register_id: 'r1' }) as unknown as RegisterSession;
 // The refund made in session A, whose answer was lost.
-const envelope = buildRefundEnvelope(order, { quantities: { L1: 1 }, reason: 'Damaged', restock: true },
+const envelope = buildRefundEnvelope(euroOrder, { quantities: { L1: 1 }, reason: 'Damaged', restock: true },
   { sessionId: 'A', registerId: 'r1', deviceId: 'd1', cashierRef: 'sam' }, 2, { id: 'command-1', clientRefundId: 'refund-1', now: NOW });
 const pending: PosRefund = { id: 'refund-1', commandId: 'command-1', orderId: 'order-1', sessionId: 'A', registerId: 'r1', envelope,
   status: 'pending', createdAt: NOW, updatedAt: NOW };
@@ -55,6 +57,9 @@ let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let answer: (attempt: RefundAttempt) => void;
 beforeEach(async () => {
+  session = euroSession;
+  capabilities = { orderRefund: 1 } as ServerCapabilities;
+  order = euroOrder;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   database = await createRxDatabase({ name: `refund-sheet-${mintUuid()}`, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }), multiInstance: false });
   refunds = await addPosRefundCollection(database);
@@ -137,4 +142,93 @@ it('s6: the sheet is left before the answer comes: the refund is still given the
   await show(register('C', 'closed'), false);
   expect(openSessionId()).toBeUndefined();
   await act(async () => answer({ kind: 'pending', record: pending }));
+});
+
+const sent = () => vi.mocked(sendTillRefund).mock.calls.map(call => call[2]);
+const texts = (id: string) => all(id).map(node => node.textContent);
+const question = '€10.00 of this sale was already refunded in Stripe. Refund another €9.52?';
+
+async function refuse(foundRefundsMinor: number) {
+  const last = sent().at(-1)!;
+  const record: PosRefund = { ...pending, status: 'rejected', commandId: last.id, id: last.payload.clientRefundId, envelope: last };
+  await act(async () => answer({ kind: 'answered', record, outcome: { kind: 'rejected', error: {
+    code: 'found_refunds_unconfirmed', message: 'Confirm', data: { foundRefundsMinor },
+  } } }));
+}
+
+async function ask(foundRefundsMinor = 1000) {
+  capabilities = { orderCreate: 1, orderRefund: 4 };
+  const v4 = buildRefundEnvelope(order, { quantities: { L1: 1 }, reason: 'Damaged', restock: true },
+    { sessionId: 'A', registerId: 'r1', deviceId: 'd1', cashierRef: 'sam' }, 2, { id: 'command-1', clientRefundId: 'refund-1', now: NOW }, 4);
+  await (await refunds.findOne(pending.id).exec())!.incrementalPatch({ envelope: v4 });
+  await open(register('A', 'open'));
+  await press();
+  expect(sent()).toEqual([v4]);
+  await refuse(foundRefundsMinor);
+}
+
+async function confirm(twice = false) {
+  await act(async () => {
+    props['refund-correction-confirm'].onPress();
+    if (twice) props['refund-correction-confirm'].onPress();
+  });
+}
+
+it('h1: one question replaces the resend, and yes sends one new refund with the found figure', async () => {
+  await ask();
+  expect(texts('refund-message')).toEqual([question]);
+  expect(texts('refund-correction-confirm')).toEqual(['Refund €9.52']);
+  expect(texts('refund-correction-cancel')).toEqual(['Cancel']);
+  for (const id of ['refund-send-again', 'refund-start', 'refund-form']) expect(all(id)).toEqual([]);
+  expect(sendTillRefund).toHaveBeenCalledOnce();
+  await confirm();
+  expect(sendTillRefund).toHaveBeenCalledTimes(2);
+  const [first, yes] = sent();
+  expect(yes).toMatchObject({ version: 4, payload: { totalMinor: 952, foundRefundsMinor: 1000 } });
+  expect(yes.id).not.toBe(first.id);
+  expect(yes.payload.clientRefundId).not.toBe(first.payload.clientRefundId);
+});
+
+it('h2: no clears the question and both buttons and brings back the start button without sending', async () => {
+  await ask();
+  expect(texts('refund-message')).toEqual([question]);
+  await act(async () => { props['refund-correction-cancel'].onPress(); });
+  for (const id of ['refund-message', 'refund-correction-confirm', 'refund-correction-cancel']) expect(all(id)).toEqual([]);
+  expect(sendTillRefund).toHaveBeenCalledOnce();
+  expect(all('refund-start')).toHaveLength(1);
+});
+
+it('h3: two presses of yes before a render send only once', async () => {
+  await ask();
+  await confirm(true);
+  expect(sendTillRefund).toHaveBeenCalledTimes(2);
+  expect(sent()[1].payload).toHaveProperty('foundRefundsMinor', 1000);
+});
+
+it('h4: a higher total asks again and the next yes sends the new figure with new ids', async () => {
+  await ask();
+  await confirm();
+  await refuse(1200);
+  expect(texts('refund-message')).toEqual(['€12.00 of this sale was already refunded in Stripe. Refund another €9.52?']);
+  expect(sendTillRefund).toHaveBeenCalledTimes(2);
+  await confirm();
+  expect(sendTillRefund).toHaveBeenCalledTimes(3);
+  expect(sent()[1].payload).toHaveProperty('foundRefundsMinor', 1000);
+  expect(sent()[2].payload).toHaveProperty('foundRefundsMinor', 1200);
+  expect(new Set(sent().map(command => command.id)).size).toBe(3);
+  expect(new Set(sent().map(command => command.payload.clientRefundId)).size).toBe(3);
+});
+
+it('h5: yen at precision 2 shows the ISO amount and sends the raw figure', async () => {
+  session = { ...session, settings: { ...session.settings, currency: 'JPY' }, moneyPrecision: 2 };
+  order = { ...order, currencyCode: 'JPY', total: 160000, totalWithTax: 190400,
+    lines: order.lines.map(line => ({ ...line, proratedLinePrice: 160000, proratedLinePriceWithTax: 190400 })),
+    payments: order.payments!.map(payment => ({ ...payment, amount: 190400 })) };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ data: { order } })));
+  await ask(100000);
+  expect(texts('refund-message')).toEqual(['¥1,000 of this sale was already refunded in Stripe. Refund another ¥952?']);
+  expect(texts('refund-correction-confirm')).toEqual(['Refund ¥952']);
+  await confirm();
+  expect(sendTillRefund).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(sendTillRefund).mock.calls[1][3]).toMatchObject({ totalMinor: 95200, foundRefundsMinor: 100000 });
 });

@@ -2,7 +2,7 @@ import type { VendureOrder } from '@tallyui/connector-vendure';
 import { vendureRefundResultToIso } from '@tallyui/connector-vendure';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundWire } from '@tallyui/core';
 import { commandFingerprint, refundPayloadErrors } from '@tallyui/core/server';
-import { addPosRefundCollection, mintUuid, type CommandTransport, type PosRefundCollection, type TransportOutcome } from '@tallyui/pos';
+import { addPosRefundCollection, deriveDrawerTerms, mintUuid, type CommandTransport, type PosRefundCollection, type TransportOutcome } from '@tallyui/pos';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRxDatabase, type RxDatabase } from 'rxdb';
@@ -10,8 +10,8 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
-import { recoveringRefundTransport, refundAtVersion, refundFromOrder } from './refund-versions';
-import { buildRefundEnvelope, pendingRefund, refundMessage, sendTillRefund, TALLY_CASH_ROUNDING_SKU, type RefundTill } from './till-refund';
+import { recoveringRefundTransport, refundAtVersion, refundFromOrder, type FoundRefundsPayload, type RefundVersion } from './refund-versions';
+import { buildRefundEnvelope, pendingRefund, refundAnswer, refundMessage, sendTillRefund, TALLY_CASH_ROUNDING_SKU, type RefundTill } from './till-refund';
 
 const NOW = '2026-12-23T09:00:00.000Z';
 const ids = { id: 'command-1', clientRefundId: 'refund-1', now: NOW };
@@ -37,12 +37,14 @@ function sale(scale = 1, currencyCode = 'EUR'): VendureOrder {
     customFields: { tallyClientOrderId: 'client-1' } as VendureOrder['customFields'],
   };
 }
-const build = (version: 1 | 2 | 3, order = sale(), precision = 2) =>
+const build = (version: RefundVersion, order = sale(), precision = 2) =>
   buildRefundEnvelope(order, { quantities: { L1: 1 }, reason: 'Damaged', restock: true }, till, precision, ids, version);
 
 /** The plugin as #1297 states it: version first, then the ledger, then the refund itself. */
 class FakeStore {
   max = 2;
+  found = 0;
+  recorded?: number;
   /** The refusal's own data; without it the till reads the capabilities. */
   namesVersion = true;
   versionReads = true;
@@ -64,11 +66,17 @@ class FakeStore {
     const waits: TransportOutcome = { kind: 'retry', reason: 'needs_admin:session_closed', needsAdmin: { id, reason: 'session_closed', message: 'Ask' } };
     if (!this.max) return refuse('invalid_payload');
     if (version > this.max) return refuse('unsupported_version', this.namesVersion ? { orderRefund: this.max } : undefined);
-    if (refundPayloadErrors(payload, version).length) return refuse('invalid_payload');
+    const { foundRefundsMinor, ...rest } = payload as FoundRefundsPayload;
+    if (refundPayloadErrors(version >= 4 ? rest : payload, version).length) return refuse('invalid_payload');
+    if (version >= 4 && foundRefundsMinor !== undefined && (!Number.isSafeInteger(foundRefundsMinor) || foundRefundsMinor <= 0)) return refuse('invalid_payload');
     const fingerprint = commandFingerprint(command);
     const held = this.ledger.get(id);
     if (held && held.fingerprint !== fingerprint) return refuse('idempotency_mismatch');
     if (held) return held.result ? { kind: 'results', results: [{ ...held.result, status: 'duplicate' }] } : waits;
+    if (this.recorded !== undefined) return refuse('refund_recorded', { refundedMinor: this.recorded });
+    if (version >= 4 && this.found !== (foundRefundsMinor ?? 0)) {
+      return refuse('found_refunds_unconfirmed', { foundRefundsMinor: this.found, requestedFoundRefundsMinor: foundRefundsMinor ?? 0 });
+    }
     if (this.forbidden) return refuse('forbidden');
     if (this.needsAdmin) { this.ledger.set(id, { fingerprint, result: null }); return waits; }
     const refund = { id: `rf-${this.made.length + 1}`, total: payload.totalMinor, state: 'Settled',
@@ -132,6 +140,139 @@ async function lost(store: FakeStore, envelope: OrderRefundEnvelope, how: Partia
   Object.assign(store, { losesAnswers: false, reachable: true, needsAdmin: false });
 }
 function storeAt(max: number, more: Partial<FakeStore> = {}) { return Object.assign(new FakeStore(), { max, ...more }); }
+
+describe('order.refund v4 and refunds found in Stripe', () => {
+  async function ask(store: FakeStore) {
+    const envelope = build(4);
+    const attempt = await sendTillRefund(refunds, store.transport, envelope, undefined, store.readers);
+    expect(attempt).toMatchObject({ kind: 'answered', outcome: { kind: 'rejected', error: {
+      code: 'found_refunds_unconfirmed', data: { foundRefundsMinor: 1000, requestedFoundRefundsMinor: 0 },
+    } } });
+    const { message, correction } = refundAnswer(envelope, attempt, 'EUR', englishT);
+    expect(message).toEqual({ text: '€10.00 of this sale was already refunded in Stripe. Refund another €9.98?',
+      sendAgain: false, signInAgain: false, done: false });
+    expect(totals(store)).toEqual([]);
+    expect(correction!.envelope.id).not.toBe(ids.id);
+    expect(correction!.envelope.payload.clientRefundId).not.toBe(ids.clientRefundId);
+    return correction!.envelope;
+  }
+
+  async function pressYes(store: FakeStore, envelope: OrderRefundEnvelope) {
+    const attempt = await sendTillRefund(refunds, store.transport, envelope, undefined, store.readers);
+    if (attempt.kind !== 'answered') throw new Error(attempt.kind);
+    expect(store.sent.at(-1)).toEqual(envelope);
+    expect(attempt.record).toMatchObject({ commandId: envelope.id, id: envelope.payload.clientRefundId, envelope });
+    return { outcome: attempt.outcome, ...refundMessage(attempt, 'EUR', englishT), status: attempt.record.status };
+  }
+
+  it('g1: an ordinary refund at 4 is applied in one command', async () => {
+    const store = storeAt(4);
+    expect(await press(store, build(4))).toMatchObject({ ...APPLIED, versions: [4] });
+    expect(store.sent).toStrictEqual([build(4)]);
+    expect(totals(store)).toEqual([998]);
+  });
+
+  it('g2: only yes makes a refund', async () => {
+    const store = storeAt(4, { found: 1000 });
+    const yes = await ask(store);
+    expect(store.sent).toEqual([build(4)]);
+    expect(yes).toMatchObject({ version: 4, payload: { foundRefundsMinor: 1000 } });
+    expect(await pressYes(store, yes)).toMatchObject(APPLIED);
+    expect(store.sent).toEqual([build(4), yes]);
+    expect(totals(store)).toEqual([998]);
+  });
+
+  it('g3: a lost answer to yes resends the same ids and amount, paid only once', async () => {
+    const store = storeAt(4, { found: 1000 });
+    const yes = await ask(store);
+    store.losesAnswers = true;
+    expect(await pressYes(store, yes)).toMatchObject(STILL_UNKNOWN);
+    expect(totals(store)).toEqual([998]);
+    store.losesAnswers = false;
+    const pending = (await pendingRefund(refunds, 'order-1'))!;
+    expect(pending.envelope.payload).toHaveProperty('foundRefundsMinor', 1000);
+    expect(await pressYes(store, pending.envelope)).toMatchObject({ ...APPLIED, outcome: { kind: 'applied', duplicate: true } });
+    expect(store.sent).toEqual([build(4), yes, yes]);
+    expect(totals(store)).toEqual([998]);
+  });
+
+  it('g4: a resend refused as unconfirmed reads the order before asking', async () => {
+    const store = storeAt(4, { found: 1000 });
+    await lost(store, build(4), { reachable: false });
+    expect(store.readers.readRefund).not.toHaveBeenCalled();
+    await ask(store);
+    expect(store.readers.readRefund).toHaveBeenCalledExactlyOnceWith(build(4).payload);
+    expect(store.sent).toEqual([build(4), build(4)]);
+    expect(totals(store)).toEqual([]);
+  });
+
+  function recordedRow(total: number): Refund {
+    return { id: 'rf-1', total, state: 'Settled', lines: [], metadata: {
+      stripeRefundId: 're_1', stripeRefundStatus: 'succeeded', stripeCreatedAt: NOW, tallyFoundAtStripe: '2026-12-24T10:00:00.000Z',
+      tallyClientRefundId: ids.clientRefundId, tallyMethod: 'external',
+    } } as unknown as Refund;
+  }
+
+  it.each([true, false])('g5: the whole refund recorded after 24 hours counts once in the open session (resent %s)', async (resent) => {
+    const store = storeAt(4);
+    if (resent) await lost(store, build(4), { reachable: false });
+    store.recorded = 998;
+    store.order.payments![0].refunds.push(recordedRow(998));
+    const attempt = await sendTillRefund(refunds, store.transport, build(4), undefined, store.readers, () => 's2');
+    expect(store.readers.readRefund).toHaveBeenCalledExactlyOnceWith(build(4).payload);
+    expect(attempt).toMatchObject({ kind: 'answered', outcome: { kind: 'applied', duplicate: true, refund: { byMethod: { external: 998 } } },
+      record: { status: 'applied', sessionId: 's1', appliedSessionId: 's2' } });
+    expect(refundMessage(attempt, 'EUR', englishT)).toEqual({ text: APPLIED.text, sendAgain: false, signInAgain: false, done: true });
+    const records = (await refunds.find().exec()).map(doc => doc.toMutableJSON());
+    expect(deriveDrawerTerms({ session: { id: 's2', countedFloatMinor: 0 }, movements: [], ledgerRowsBySession: [], refunds: records }).expected)
+      .toMatchObject({ external: -998 });
+    expect(totals(store)).toEqual([998]);
+  });
+
+  for (const resent of [true, false]) {
+    it.each(['part', 'unreadable', 'absent'])('g6: refund_recorded survives an order read (%s), resent ' + resent, async (row) => {
+      const store = storeAt(4);
+      if (resent) await lost(store, build(4), { reachable: false });
+      store.recorded = 300;
+      if (row === 'part') store.order.payments![0].refunds.push(recordedRow(300));
+      store.orderReads = row !== 'unreadable';
+      expect(await press(store, build(4))).toMatchObject({
+        outcome: { kind: 'rejected', error: { code: 'refund_recorded', data: { refundedMinor: 300 } } },
+        text: 'Stripe already paid back €3.00 of this €9.98 refund. Nothing more was refunded now. Check whether the customer got the other €6.98 before you refund it.',
+        sendAgain: false, status: 'rejected', versions: [4],
+      });
+      expect(store.readers.readRefund).toHaveBeenCalledExactlyOnceWith(build(4).payload);
+      expect(totals(store)).toEqual(row === 'part' ? [300] : []);
+    });
+  }
+
+  it.each([3, 2, 1] as const)('g7: a first send at 4 falls to %s with exactly that envelope', async (lower) => {
+    const store = storeAt(lower);
+    expect(await press(store, build(4))).toMatchObject({ ...APPLIED, versions: [4, lower] });
+    expect(store.sent).toStrictEqual([build(4), build(lower)]);
+    expect(totals(store)).toEqual([998]);
+  });
+
+  it.each([3, 2, 1] as const)('g8: a yes never falls to %s, fresh or resent', async (lower) => {
+    const store = storeAt(4, { found: 1000 });
+    const yes = await ask(store);
+    expect(refundAtVersion(yes, 4)).toStrictEqual(yes);
+    expect(refundAtVersion(yes, lower)).toStrictEqual(refundAtVersion({ ...yes, payload: {
+      ...build(4).payload, clientRefundId: yes.payload.clientRefundId, createdAt: yes.createdAt,
+    } }, lower));
+    store.max = lower;
+    for (const resent of [false, true]) {
+      store.sent = [];
+      const outcome = await recoveringRefundTransport(store.transport, { ...store.readers, resent }).send([yes]);
+      if (resent) expect(outcome).toEqual({ kind: 'retry', reason: 'unsupported_version' });
+      else expect(outcome).toMatchObject({ kind: 'results', results: [{ id: yes.id, status: 'rejected', error: { code: 'unsupported_version' } }] });
+      expect(store.sent).toStrictEqual([yes]);
+      expect(store.readers.readVersion).not.toHaveBeenCalled();
+      expect(store.readers.readRefund).toHaveBeenCalledTimes(resent ? 1 : 0);
+      expect(totals(store)).toEqual([]);
+    }
+  });
+});
 
 describe('a fresh refund at a version the store no longer takes', () => {
   it('row 1: goes again at 2 with the same ids, without the check id, and keeps the cash rounding', async () => {
