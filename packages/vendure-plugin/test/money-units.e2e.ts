@@ -191,6 +191,45 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
         expect(await commands().countBy({ id: command.id })).toBe(0);
       }
     });
+    it('u1: a channel without store units accepts a v7 open, movement and closure', async () => {
+      await seed(5);
+      await info(false, yen.token);
+      const start = open(7);
+      await applied(start, yen.token);
+      const movementId = randomUUID();
+      await applied(envelope('register.movement.record', 7, { movementId, sessionId: start.payload.sessionId,
+        type: 'paid_in', amountMinor: 20, reason: 'float', createdAt: at }), yen.token);
+      await applied(close(7, start.payload, { movementIds: [movementId], counted: { cash: 1000020 }, refundIds: [] }), yen.token);
+    });
+    it('u2: a channel with store units refuses v5 and keeps raw amounts on a v7 closure', async () => {
+      await info(true, yen.token);
+      const start = open(7);
+      await applied(start, yen.token);
+      const old = close(5, start.payload);
+      expect(await send(old, yen.token)).toEqual({ id: old.id, status: 'rejected', error: {
+        code: 'unsupported_version', message: v5RefusalMessage, data: { register: 6 } } });
+      expect(await commands().countBy({ id: old.id })).toBe(0);
+      const command = close(7, start.payload, { refundIds: [] });
+      const figures = { expected: { cash: 1000000 }, variance: { cash: 0 } };
+      expect((await applied(command, yen.token)).register.closure).toMatchObject(figures);
+      expect(await closures().findOneByOrFail({ id: command.payload.closureId })).toMatchObject({ counted: { cash: 1000000 }, ...figures });
+    });
+    it('u3: a v7 open without store units keeps the channel on legacy units after the older session is deleted', async () => {
+      await seed(5);
+      const legacy = await sessions().findOneByOrFail({ channelId: yen.id });
+      await info(false, yen.token);
+      const start = open(7);
+      await applied(start, yen.token);
+      expect(await sessions().findOneByOrFail({ id: start.payload.sessionId })).toMatchObject({ openVersion: 5 });
+      await sessions().delete({ channelId: yen.id, id: legacy.id });
+      await info(false, yen.token);
+    });
+    it('u4: a v7 open with store units stores openVersion 7', async () => {
+      await info(true, yen.token);
+      const start = open(7);
+      await applied(start, yen.token);
+      expect(await sessions().findOneByOrFail({ id: start.payload.sessionId })).toMatchObject({ openVersion: 7 });
+    });
     it('C1: the channel token isolates legacy sessions', async () => {
       await seed(5);
       await info(false, yen.token);

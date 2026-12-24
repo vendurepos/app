@@ -754,6 +754,59 @@ describe('register approval (contract 3)', () => {
     }
   });
 
+  it.each([
+    { name: 'p1: a counted proof has zero variance and the closure needs no proof', cash: 9000, withList: true },
+    { name: 'p2: a short drawer claims the refund only after approval', cash: 8900, withList: true },
+    { name: 'p3: a proof without the refund list fails with variance_mismatch', cash: 8900, withList: false },
+  ])('$name', async ({ cash, withList }) => {
+    const auth = await cashier(['TallyPosSell', 'TallyPosRefund']);
+    const saved = TallyPosPlugin.options.registerApproval;
+    TallyPosPlugin.options.registerApproval = { thresholdMinor: 0 };
+    try {
+      const { s, r } = await session(7);
+      const sale = orderCommand([{ variantId: environment.variantIds.mug[0], unitPriceMinor: 1000, quantity: 1, taxInclusive: true }],
+        [{ method: 'cash', amountMinor: 1000 }]);
+      Object.assign(sale.payload, { sessionId: s, registerId: r, createdAt: AT });
+      const sold = await post(auth, { ...sale, createdAt: AT, version: 10 } as unknown as RegisterEnvelope);
+      expect(sold).toMatchObject({ status: 'applied' });
+      const { orderId } = sold.serverRefs;
+      const { order } = await adminClient.query<{ order: { lines: Array<{ id: string; quantity: number }> } }>(
+        parse(`query Order($id: ID!) { order(id: $id) { lines { id quantity } } }`), { id: orderId });
+      const clientRefundId = uuid();
+      const refund = await post(auth, { id: uuid(), type: 'order.refund', version: 1, createdAt: AT, deviceId: 'till-1', attempt: 1,
+        payload: { clientRefundId, orderId, sessionId: s, registerId: r, createdAt: AT,
+          lines: order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity, restock: true })),
+          shippingMinor: 0, adjustmentMinor: 0, destination: 'original_method', reason: 'Returned at till', totalMinor: 1000 },
+      } as unknown as RegisterEnvelope);
+      expect(refund).toMatchObject({ status: 'applied', refund: { byMethod: { cash: 1000 } } });
+      expect(await send(closure(s, r, 11000, { orderIds: [sale.payload.clientOrderId], refundIds: [] }, 7))).toMatchObject({ status: 'applied' });
+
+      const b = uuid(), refundIds = [clientRefundId];
+      expect(await send(open(b, r, 7))).toMatchObject({ status: 'applied' });
+      const close = closure(b, r, cash, { number: 2, tillExpected: { cash: 9000 }, refundIds }, 7);
+      const claims = 'SELECT "closureId" FROM tally_register_closure_refund WHERE "clientRefundId" = $1';
+      if (withList && cash === 8900) {
+        expect(await send(close)).toMatchObject({ status: 'rejected', error: { code: 'register_approval_required',
+          data: { thresholdMinor: 0, variance: { cash: -100 } } } });
+        expect(await connection.rawConnection.query(claims, refundIds)).toEqual([]);
+      }
+      const { status, body } = await approve({ sessionId: b, counted: { cash }, ...(withList ? { refundIds } : {}),
+        username: manager.email, password: 'secret-password' }, auth);
+      expect(status).toBe(200);
+      const proof = await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) });
+      expect(proof.variance).toEqual({ cash: withList ? cash - 9000 : -1100 });
+      if (!withList) {
+        await invalid(resend(close, body.approval), 'variance_mismatch');
+      } else {
+        expect(await send(cash === 9000 ? close : resend(close, body.approval))).toMatchObject({ status: 'applied',
+          register: { closure: { expected: { cash: 9000 }, variance: { cash: cash - 9000 }, approvalVerified: cash === 8900 } } });
+        expect(await connection.rawConnection.query(claims, refundIds)).toEqual([{ closureId: close.payload.closureId }]);
+      }
+    } finally {
+      TallyPosPlugin.options.registerApproval = saved;
+    }
+  });
+
   // #515 S5: the closure lookup casts the result of every rejected row in the channel, so one stored lone-surrogate escape
   // broke every approval by closureId there. The envelope now refuses such a string, so the stored text is written directly.
   it('S5: a rejected ledger row whose stored result holds \\ud83d in its error message: an approval by closureId answers as before', async () => {
@@ -1621,6 +1674,31 @@ describe('register approval (contract 3)', () => {
         [drop([sample], { sessionId: uuid() }), 'droppedCommands: not allowed with sessionId, variance, closureId, counted, parkedSale or parkedDiscard'],
         [request(uuid(), { droppedBy: 'cashier-1102' }), 'droppedBy: allowed only with droppedCommands'],
       ];
+      for (const [invalid, message] of cases) {
+        const { status, body } = await approve(invalid, auth);
+        expect({ status, body }).toEqual({ status: 400, body: { code: 'invalid_payload', message } });
+      }
+      expect(await rows().countBy({ requestedBy })).toBe(before);
+    });
+
+    it('p4: refundIds is allowed only with counted and malformed lists leave no attempt', async () => {
+      const auth = await cashier();
+      const requestedBy = await whoAmI(auth);
+      const before = await rows().countBy({ requestedBy });
+      const { draftId, parkedBy, parkedAt } = subject();
+      const form = { sessionId: uuid(), username: manager.email, password: 'secret-password' };
+      const only = 'refundIds: allowed only with counted';
+      const shape = 'refundIds: expected an array of non-empty strings of at most 64 characters';
+      const cases: Array<[unknown, string]> = [
+        [request(form.sessionId, { refundIds: [uuid()] }), only],
+        [{ ...form, closureId: uuid(), refundIds: [uuid()] }, only],
+        [takeover(subject(), { refundIds: [uuid()] }), only],
+        [{ ...form, parkedDiscard: { draftId, parkedBy, parkedAt }, discardedBy: stamp(), refundIds: [uuid()] }, only],
+        [drop([item()], { refundIds: [uuid()] }), only],
+      ];
+      for (const refundIds of ['bad', [''], ['x'.repeat(65)], ['\u0000']]) {
+        cases.push([{ ...form, counted: { cash: 9000 }, refundIds }, shape]);
+      }
       for (const [invalid, message] of cases) {
         const { status, body } = await approve(invalid, auth);
         expect({ status, body }).toEqual({ status: 400, body: { code: 'invalid_payload', message } });

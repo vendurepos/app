@@ -4,6 +4,8 @@ import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService } from '../src';
 import type { TallyRegisterRead } from '../src/api/registers.controller';
+import { TallyRegisterClosure, TallyRegisterClosureRefund } from '../src/entities/register.entities';
+import { TallyCommand } from '../src/entities/tally-command.entity';
 import type { CommandResult, OrderRefundPayload } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -357,6 +359,32 @@ describe('register closure refunds (contract 7)', () => {
     expect(replay.register!.closure!.variance).toEqual(stored.variance);
     await get(a, { cash: 11000 }, { cash: 11 });
     await get(c, { cash: 10000 }, { cash: 13 });
+  });
+
+  it.each([
+    { name: 's1: not an array', version: 7, refundIds: 'bad' },
+    { name: 's1: a number', version: 7, refundIds: [1] },
+    { name: 's1: an empty string', version: 7, refundIds: [''] },
+    { name: 's1: 65 characters', version: 7, refundIds: ['x'.repeat(65)] },
+    { name: 's1: a NUL', version: 7, refundIds: ['\u0000'] },
+    { name: 's2: version 5', version: 5, refundIds: [randomUUID()] },
+    { name: 's2: version 6', version: 6, refundIds: [randomUUID()] },
+  ])('$name refuses refundIds without storing anything', async ({ version, refundIds }) => {
+    const session = await open();
+    const command = closure(session, { counted: { cash: 10000 } }, version);
+    command.payload.refundIds = refundIds;
+    const message = version === 7 ? 'refundIds: expected an array of non-empty strings of at most 64 characters'
+      : `refundIds: requires register.closure.submit version 7, command is version ${version}`;
+    const result = await applied(command, {}, 'rejected');
+    const db = connection.rawConnection;
+    expect(await db.getRepository(TallyCommand).countBy({ id: command.id })).toBe(0);
+    expect(await db.getRepository(TallyRegisterClosure).countBy({ sessionId: session.sessionId })).toBe(0);
+    expect(await db.getRepository(TallyRegisterClosureRefund).countBy({ closureId: String(command.payload.closureId) })).toBe(0);
+    expect(result.error).toEqual({ code: 'invalid_payload', message });
+  });
+
+  it('s3: an id of exactly 64 characters is accepted', async () => {
+    await applied(closure(await open(), { counted: { cash: 10000 }, refundIds: ['x'.repeat(64)] }));
   });
 
   it('s4: a list of 2,000 ids of 64 characters counts the one known refund once', async () => {

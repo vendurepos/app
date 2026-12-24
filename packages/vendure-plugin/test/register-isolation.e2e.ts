@@ -4,6 +4,8 @@ import { parse } from 'graphql';
 import { Not } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TallyRegister, TallyRegisterClosure, TallyRegisterMovement, TallyRegisterSession } from '../src';
+import { TallyRegisterClosureRefund } from '../src/entities/register.entities';
+import { TallyCommand } from '../src/entities/tally-command.entity';
 import { REGISTER_LOCK_NAMESPACE } from '../src/service/constants';
 import type { AnyCommandEnvelope, CommandResult, OrderRefundEnvelope, RegisterCommandType } from '../src/vendored/commands';
 import { bootstrapSecondInstance, createPluginTestEnvironment } from './env';
@@ -98,17 +100,75 @@ function refundFor(order: ReadOrder, session: Session): OrderRefundEnvelope {
   } };
 }
 
-async function waitFor(count: number) {
+async function waitFor(count: number, event = 'advisory') {
   const start = performance.now();
   while (performance.now() - start < 5000) {
     const rows = await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity
       WHERE datname = current_database()
-        AND wait_event_type = 'Lock' AND wait_event = 'advisory' AND state = 'active'`);
+        AND wait_event_type = 'Lock' AND wait_event = $1 AND state = 'active'`, [event]);
     if (rows.length === count) return true;
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   return false;
 }
+
+async function raceClosures(url: string, count: number, loserStatus: 409 | 503) {
+  const sessions = [await openSession(), await openSession()];
+  const ids: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const refund = refundFor(await sell(), sessions[0]);
+    await setup(refund);
+    ids.push(refund.payload.clientRefundId);
+  }
+  ids.sort();
+  const cash = 10000 - 2000 * count;
+  const commands = sessions.map((session, i) => {
+    const command = closure(session);
+    return { ...command, version: 7, payload: { ...command.payload, closureId: randomUUID(),
+      refundIds: i === 0 ? ids : [...ids].reverse(), tillExpected: { cash }, counted: { cash } } };
+  });
+  const db = connection.rawConnection;
+  const holder = db.createQueryRunner();
+  await holder.startTransaction();
+  let pending: Promise<Response[]>, queued: boolean;
+  try {
+    await holder.query('INSERT INTO tally_register_closure_refund ("channelId", "clientRefundId", "closureId") VALUES ($1, $2, $3)',
+      [channelId, ids[0], randomUUID()]);
+    pending = Promise.all(commands.map(command => post(url, command)));
+    queued = await waitFor(2, 'transactionid');
+  } finally {
+    try { await holder.rollbackTransaction(); } finally { await holder.release(); }
+  }
+  const responses = await pending;
+  expect(queued).toBe(true);
+  expect(responses.map(response => response.status).sort()).toEqual([200, loserStatus]);
+  const winner = responses.findIndex(response => response.status === 200), loser = 1 - winner;
+  const { closureId } = commands[winner].payload;
+  const id = commands[loser].id;
+  expect((await responses[winner].json()).results).toMatchObject([{ id: commands[winner].id, status: 'applied' }]);
+  const error = await responses[loser].json();
+  if (loserStatus === 409) expect(error).toEqual({ code: 'in_progress', id });
+  else expect(error).toMatchObject({ code: 'transient', id });
+
+  const closures = db.getRepository(TallyRegisterClosure);
+  expect(await closures.findBy({ channelId, ...sessions[winner] })).toMatchObject([
+    { id: closureId, expected: { cash }, variance: { cash: 0 } },
+  ]);
+  expect(await closures.findBy({ channelId, ...sessions[loser] })).toEqual([]);
+  expect(await db.getRepository(TallyCommand).countBy({ id })).toBe(0);
+  for (const clientRefundId of ids) {
+    expect(await db.getRepository(TallyRegisterClosureRefund).findBy({ channelId, clientRefundId })).toMatchObject([{ closureId }]);
+  }
+  const resend = await post(url, commands[loser]);
+  expect(resend.status).toBe(200);
+  expect((await resend.json()).results).toMatchObject([{ id, status: 'applied' }]);
+  expect(await closures.findOneByOrFail({ channelId, ...sessions[loser] })).toMatchObject({
+    expected: { cash: 10000 }, variance: { cash: cash - 10000 },
+  });
+}
+
+it('l1: two registers racing at READ COMMITTED count a refund once', () => raceClosures(base, 1, 409));
+it('l3: reversed lists at READ COMMITTED give both refunds to one closure', () => raceClosures(base, 2, 409));
 
 describe.each(['repeatable read', 'serializable'])('overlapping commands on one register at %s (#1253)', level => {
   let url: string;
@@ -157,6 +217,8 @@ describe.each(['repeatable read', 'serializable'])('overlapping commands on one 
       return { results, resent, queued };
     } finally { clearTimeout(timer!); }
   }
+
+  it('l2: two registers racing for one refund give the loser a transient answer', () => raceClosures(url, 1, 503));
 
   it('V1: a cash movement that waited behind the closure of its session is refused', async () => {
     const session = await openSession();
