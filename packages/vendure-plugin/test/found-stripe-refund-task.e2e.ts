@@ -516,4 +516,36 @@ describe('the hourly task and refunds made in Stripe (#1294)', () => {
     const { orderByCode } = await shopClient.query(parse('query Order($code: String!) { orderByCode(code: $code) { payments { refunds { total reason metadata } } } }'), { code: sale.code });
     expect(orderByCode.payments).toEqual([{ refunds: [{ total: 300, reason: SHOP_REFUND_REASON, metadata: {} }] }]);
   });
+
+  it('(h14) a recorded refund that is Pending is refused with refund_recorded, and once Stripe failed it no longer', async () => {
+    const sale = await cardSale();
+    const command = await tillRefund(sale, 1000);
+    const [refund] = await lose(command, LOST);
+    refund.status = 'pending';
+    await task();
+    const [row] = await rows(sale);
+    expect(await brief(sale)).toEqual([[1000, 'Pending', refund.id]]);
+    expect(await post(command)).toEqual(recorded(command, row, 1000));
+    refund.status = 'failed';
+    expect(await run(sale)).toEqual([{ state: 'Failed' }]);
+    expect(await brief(sale)).toEqual([[1000, 'Failed', refund.id]]);
+    expect(await post(command)).toEqual(refused(command, 'invalid_payload', `clientRefundId: ${command.payload.clientRefundId} is already refund ${encode(row.id)}`));
+    expect([posts(), await brief(sale)]).toEqual([0, [[1000, 'Failed', refund.id]]]);
+  });
+
+  it('(h15) of a recorded refund over two cards whose first row failed, refund_recorded names the second row and its amount only', async () => {
+    const sale = await sell([['card', 1000], ['card', 1000]]);
+    const command = await tillRefund(sale, 1500);
+    const [first, second] = await lose(command, LOST, { paidBefore: 1 });
+    first.status = 'pending';
+    first.created! -= MINUTE; // The task goes by the oldest refund, so this one gets the first row.
+    await task();
+    expect(await brief(sale)).toEqual([[first.amount, 'Pending', first.id], [second.amount, 'Settled', second.id]]);
+    first.status = 'failed';
+    await run(sale);
+    const states = [[first.amount, 'Failed', first.id], [second.amount, 'Settled', second.id]];
+    expect(await brief(sale)).toEqual(states);
+    expect(await post(command)).toEqual(recorded(command, (await rows(sale))[1], second.amount));
+    expect([posts(), await brief(sale)]).toEqual([0, states]);
+  });
 });
