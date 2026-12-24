@@ -24,6 +24,7 @@
 - **An order paid in cash first can still pay a refund twice.** This needs a dashboard refund on the cash that is unfinished when the till sends the refund, so that the card pays it, a lost answer, and that dashboard refund marked as failed before the till sends the refund again. The refund is then paid from the cash without a look at Stripe.
 - **When no single payment method can be used to read Stripe, a refund that the order no longer allows is still refused (one card).** An earlier try may have been paid. Look in Stripe before you give cash.
 - **A refund sent as a cash refund is still answered without a look at Stripe.**
+- **Vendure's register figures stay wrong for a refund that is paid out in a later session (#595).** The till sends a refund, the answer is lost, the register is closed, and the refund is sent again in the next session. The next POS app counts it in the later session, whose drawer the cash comes from. Vendure still counts it in the session it was made in. If all the money was counted, Vendure's report shows the refund as cash over in the first session and as cash short in the second. The two differences cancel out. If the store asks for a manager's approval, both closing reports can need one. This stays so until a later version of the plugin.
 
 ## 0.17.0 (2026-12-24)
 
