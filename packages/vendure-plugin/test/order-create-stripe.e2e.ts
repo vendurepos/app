@@ -623,6 +623,7 @@ describe('order.create on Stripe Terminal tenders', () => {
       return result;
     }
     return {
+      sessionId,
       sellCommand,
       sell(...payments: TenderPayment[]) { return sellCommand(sale(...payments)); },
       sellAs(cashierRef: string, ...payments: TenderPayment[]) { return sellCommand(sale(...payments), cashierRef); },
@@ -705,6 +706,26 @@ describe('order.create on Stripe Terminal tenders', () => {
       receivedMinor: 0, received: [],
       note: '2 sales are left out of these figures because their card payments were not captured or the capture is unconfirmed. A card may still have been charged: check the orders in Stripe and in the Vendure dashboard.' });
     expect((await first.report('v5', false)).unsettled.orderCount).toBe(3);
+  });
+
+  it('c26: a card payment taken by till 1 on till 2’s sale counts only in till 1 after settlement', async () => {
+    const first = await reportTill(26), second = await reportTill(26);
+    const leg = { ...card(sale().payload.totalMinor - 300), sessionId: first.sessionId };
+    makeCaptureUncertain();
+    const result = await second.sellCommand({ ...sale(cash(300), leg), version: 17 });
+    expect(result).toMatchObject({ warnings: [{ code: 'payment_capture_uncertain' }] });
+    expect((await first.session()).expected[leg.method] ?? 0).toBe(0);
+    const before = await second.session();
+    expect(before.expected).toEqual({ cash: 300 });
+    expect(before.expected[leg.method] ?? 0).toBe(0);
+    const order = await orderOf(result);
+    const payment = order.payments.find(p => p.transactionId === leg.reference)!;
+    expect(payment.state).toBe('Authorized');
+    const { settlePayment } = await adminClient.query(parse('mutation Settle($id: ID!) { settlePayment(id: $id) { ... on Payment { state } } }'),
+      { id: environment.encode(payment.id) });
+    expect(settlePayment).toEqual({ state: 'Settled' });
+    expect((await first.session()).expected[leg.method]).toBe(leg.amountMinor);
+    expect((await second.session()).expected[leg.method] ?? 0).toBe(0);
   });
 
   it('(c27) keeps the unsettled and notPaid lines to the cashier a report asks for', async () => {

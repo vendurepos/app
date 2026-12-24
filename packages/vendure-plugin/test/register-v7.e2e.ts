@@ -20,6 +20,7 @@ const envelope = (type: string, payload: Record<string, unknown>, version = 1) =
 
 const closure = (session: Session, options: {
   number?: number; orderIds?: string[]; counted: Figures; refundIds?: string[];
+  heldPayments?: TallyRegisterClosure['heldPayments'];
   periodRefundsTotalMinor?: number; perpetualRefundsTotalMinor?: number;
 }, version = 7) => envelope('register.closure.submit', {
   ...session, closureId: randomUUID(), number: 1, openedAt: now(), closedAt: now(), tillExpected: { cash: 10000 },
@@ -385,6 +386,64 @@ describe('register closure refunds (contract 7)', () => {
     expect(await db.getRepository(TallyRegisterClosure).countBy({ sessionId: session.sessionId })).toBe(0);
     expect(await db.getRepository(TallyRegisterClosureRefund).countBy({ closureId: String(command.payload.closureId) })).toBe(0);
     expect(result.error).toEqual({ code: 'invalid_payload', message: rowMessage ?? message });
+  });
+
+  const ok = { clientPaymentId: randomUUID(), method: 'cash', amountMinor: 600 };
+  const arrayError = 'heldPayments: expected an array';
+  const rowError = 'heldPayments[0]: expected exactly { clientPaymentId, method, amountMinor }';
+  const idError = 'heldPayments[0].clientPaymentId: expected a unique non-empty string of at most 64 characters';
+  const methodError = 'heldPayments[0].method: expected a non-empty string';
+  const amountError = 'heldPayments[0].amountMinor: expected a positive safe integer';
+  it.each([
+    { name: 'h1: a string', heldPayments: 'bad', message: arrayError },
+    { name: 'h1: null', heldPayments: null, message: arrayError },
+    { name: 'h2: a number', heldPayments: [1], message: rowError },
+    { name: 'h2: an empty row', heldPayments: [{}], message: rowError },
+    { name: 'h2: missing method', heldPayments: [{ clientPaymentId: ok.clientPaymentId, amountMinor: 600 }], message: rowError },
+    { name: 'h2: an extra note', heldPayments: [{ ...ok, note: 'x' }], message: rowError },
+    { name: 'h3: an empty id', heldPayments: [{ ...ok, clientPaymentId: '' }], message: idError },
+    { name: 'h3: a 65-character id', heldPayments: [{ ...ok, clientPaymentId: 'x'.repeat(65) }], message: idError },
+    { name: 'h3: a numeric id', heldPayments: [{ ...ok, clientPaymentId: 5 }], message: idError },
+    { name: 'h4: a duplicate id', heldPayments: [ok, ok],
+      message: 'heldPayments[1].clientPaymentId: expected a unique non-empty string of at most 64 characters' },
+    { name: 'h5: a NUL in the id', heldPayments: [{ ...ok, clientPaymentId: '\u0000' }],
+      message: 'payload.heldPayments.0.clientPaymentId: must not contain U+0000' },
+    { name: 'h6: an empty method', heldPayments: [{ ...ok, method: '' }], message: methodError },
+    { name: 'h6: a numeric method', heldPayments: [{ ...ok, method: 5 }], message: methodError },
+    { name: 'h7: zero', heldPayments: [{ ...ok, amountMinor: 0 }], message: amountError },
+    { name: 'h7: a negative amount', heldPayments: [{ ...ok, amountMinor: -1 }], message: amountError },
+    { name: 'h7: a fraction', heldPayments: [{ ...ok, amountMinor: 1.5 }], message: amountError },
+    { name: 'h7: an unsafe integer', heldPayments: [{ ...ok, amountMinor: 9007199254740992 }], message: amountError },
+    { name: 'h7: a string amount', heldPayments: [{ ...ok, amountMinor: '600' }], message: amountError },
+    { name: 'h8: version 5', heldPayments: [ok], version: 5 },
+    { name: 'h8: version 6', heldPayments: [ok], version: 6 },
+  ])('$name refuses heldPayments without storing anything', async ({ version = 7, heldPayments, message }) => {
+    const session = await open();
+    const command = closure(session, { counted: { cash: 10000 } }, version);
+    command.payload.heldPayments = heldPayments;
+    const result = await applied(command, {}, 'rejected');
+    const db = connection.rawConnection;
+    expect(await db.getRepository(TallyCommand).countBy({ id: command.id })).toBe(0);
+    expect(await db.getRepository(TallyRegisterClosure).countBy({ sessionId: session.sessionId })).toBe(0);
+    expect(await db.getRepository(TallyRegisterClosureRefund).countBy({ closureId: String(command.payload.closureId) })).toBe(0);
+    expect(result.error).toEqual({ code: 'invalid_payload',
+      message: message ?? `heldPayments: requires register.closure.submit version 7, command is version ${version}` });
+  });
+
+  it('h9: a held payment with a 64-character id counts as cash', async () => {
+    const heldPayments = [{ ...ok, clientPaymentId: 'x'.repeat(64) }];
+    const result = await applied(closure(await open(), { counted: { cash: 10600 }, heldPayments }));
+    expect(result.register!.closure!.expected).toEqual({ cash: 10600 });
+  });
+
+  it.each([
+    { name: 'h10: omitted heldPayments are stored as null', options: {}, stored: null },
+    { name: 'h10: an empty heldPayments list is stored as an empty list', options: { heldPayments: [] }, stored: [] },
+  ])('$name', async ({ options, stored }) => {
+    const session = await open();
+    await applied(closure(session, { counted: { cash: 10000 }, ...options }));
+    const row = await connection.rawConnection.getRepository(TallyRegisterClosure).findOneByOrFail({ sessionId: session.sessionId });
+    expect(row.heldPayments).toEqual(stored);
   });
 
   it('s3: an id of exactly 64 characters is accepted', async () => {

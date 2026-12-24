@@ -807,6 +807,67 @@ describe('register approval (contract 3)', () => {
     }
   });
 
+  it.each([
+    { name: 'v1: a counted proof includes held cash and verifies the closure', withList: true, variance: 600 },
+    { name: 'v2: a counted proof omitting held cash is refused for variance_mismatch', withList: false, variance: 1200 },
+  ])('$name', async ({ withList, variance }) => {
+    const { s, r } = await session(7);
+    const heldPayments = [{ clientPaymentId: uuid(), method: 'cash', amountMinor: 600 }];
+    const { status, body } = await approve({ sessionId: s, counted: { cash: 11200 }, ...(withList ? { heldPayments } : {}),
+      username: manager.email, password: 'secret-password' });
+    expect(status).toBe(200);
+    expect((await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) })).variance).toEqual({ cash: variance });
+    const close = closure(s, r, 11200, { heldPayments, approval: body.approval }, 7);
+    if (!withList) return invalid(close, 'variance_mismatch');
+    expect(await send(close)).toMatchObject({ status: 'applied' });
+    expect(await closureRead(r)).toMatchObject({ approvalVerified: true });
+  });
+
+  it('v3: counting 10600 requires approval only without the held cash', async () => {
+    const { s, r } = await session(7);
+    const heldPayments = [{ clientPaymentId: uuid(), method: 'cash', amountMinor: 600 }];
+    expect(await send(closure(s, r, 10600, { heldPayments }, 7))).toMatchObject({ status: 'applied' });
+    const other = await session(7);
+    const result = await send(closure(other.s, other.r, 10600, {}, 7));
+    expect(result).toMatchObject({ status: 'rejected', error: { code: 'register_approval_required' } });
+    expect(result.error!.data!.variance).toEqual({ cash: 600 });
+  });
+
+  it('v4: the proof and closure count the held 900 in place of the sale payment of 1000', async () => {
+    const { s, r } = await session(7);
+    const sale = orderCommand([{ variantId: environment.variantIds.mug[0], unitPriceMinor: 1000, quantity: 1, taxInclusive: true }],
+      [{ method: 'cash', amountMinor: 1000 }]);
+    Object.assign(sale.payload, { sessionId: s, registerId: r, createdAt: AT });
+    const sold = await post(superAdmin(), { ...sale, createdAt: AT, version: 17 } as unknown as RegisterEnvelope);
+    expect(sold).toMatchObject({ status: 'applied' });
+    const heldPayments = [{ clientPaymentId: sale.payload.payments[0].clientPaymentId, method: 'cash', amountMinor: 900 }];
+    const { status, body } = await approve({ sessionId: s, counted: { cash: 11500 }, heldPayments,
+      username: manager.email, password: 'secret-password' });
+    expect(status).toBe(200);
+    expect((await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) })).variance).toEqual({ cash: 600 });
+    const result = await send(closure(s, r, 11500, { orderIds: [sale.payload.clientOrderId], heldPayments, approval: body.approval }, 7));
+    expect(result.status).toBe('applied');
+    expect(result.register!.closure!.expected).toEqual({ cash: 10900 });
+  });
+
+  it("v5: the proof and closure count held cash from another session's order once", async () => {
+    const { s, r } = await session(7), other = await session(7);
+    const held = { clientPaymentId: uuid(), method: 'cash' as const, amountMinor: 600 };
+    const payment = { ...held, sessionId: s };
+    const sale = orderCommand([{ variantId: environment.variantIds.mug[0], unitPriceMinor: 1000, quantity: 1, taxInclusive: true }],
+      [payment, { method: 'cash', amountMinor: 400 }]);
+    Object.assign(sale.payload, { sessionId: other.s, registerId: other.r, createdAt: AT });
+    const sold = await post(superAdmin(), { ...sale, createdAt: AT, version: 17 } as unknown as RegisterEnvelope);
+    expect(sold).toMatchObject({ status: 'applied' });
+    const { status, body } = await approve({ sessionId: s, counted: { cash: 11200 }, heldPayments: [held],
+      username: manager.email, password: 'secret-password' });
+    expect(status).toBe(200);
+    expect((await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) })).variance).toEqual({ cash: 600 });
+    const result = await send(closure(s, r, 11200, { heldPayments: [held], approval: body.approval }, 7));
+    expect(result.status).toBe('applied');
+    expect(result.register!.closure!.expected).toEqual({ cash: 10600 });
+  });
+
   // #515 S5: the closure lookup casts the result of every rejected row in the channel, so one stored lone-surrogate escape
   // broke every approval by closureId there. The envelope now refuses such a string, so the stored text is written directly.
   it('S5: a rejected ledger row whose stored result holds \\ud83d in its error message: an approval by closureId answers as before', async () => {
@@ -1699,6 +1760,35 @@ describe('register approval (contract 3)', () => {
       for (const refundIds of ['bad', [''], ['x'.repeat(65)], ['\u0000']]) {
         cases.push([{ ...form, counted: { cash: 9000 }, refundIds }, shape]);
       }
+      for (const [invalid, message] of cases) {
+        const { status, body } = await approve(invalid, auth);
+        expect({ status, body }).toEqual({ status: 400, body: { code: 'invalid_payload', message } });
+      }
+      expect(await rows().countBy({ requestedBy })).toBe(before);
+    });
+
+    it('v6: heldPayments outside counted and malformed lists are refused without an approval row', async () => {
+      const auth = await cashier();
+      const requestedBy = await whoAmI(auth);
+      const before = await rows().countBy({ requestedBy });
+      const { draftId, parkedBy, parkedAt } = subject();
+      const form = { sessionId: uuid(), username: manager.email, password: 'secret-password' };
+      const counted = { ...form, counted: { cash: 11200 } };
+      const held = { clientPaymentId: uuid(), method: 'cash', amountMinor: 600 };
+      const heldPayments = [held];
+      const only = 'heldPayments: allowed only with counted';
+      const cases: Array<[unknown, string]> = [
+        [request(form.sessionId, { heldPayments }), only],
+        [{ ...form, closureId: uuid(), heldPayments }, only],
+        [takeover(subject(), { heldPayments }), only],
+        [{ ...form, parkedDiscard: { draftId, parkedBy, parkedAt }, discardedBy: stamp(), heldPayments }, only],
+        [drop([item()], { heldPayments }), only],
+        [{ ...counted, heldPayments: 'bad' }, 'heldPayments: expected an array'],
+        [{ ...counted, heldPayments: [{}] }, 'heldPayments[0]: expected exactly { clientPaymentId, method, amountMinor }'],
+        [{ ...counted, heldPayments: [held, held] }, 'heldPayments[1].clientPaymentId: expected a unique non-empty string of at most 64 characters'],
+        [{ ...counted, heldPayments: [{ ...held, clientPaymentId: '\u0000' }] },
+          'heldPayments[0].clientPaymentId: expected a unique non-empty string of at most 64 characters'],
+      ];
       for (const [invalid, message] of cases) {
         const { status, body } = await approve(invalid, auth);
         expect({ status, body }).toEqual({ status: 400, body: { code: 'invalid_payload', message } });

@@ -214,6 +214,18 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
       expect((await applied(command, yen.token)).register.closure).toMatchObject(figures);
       expect(await closures().findOneByOrFail({ id: command.payload.closureId })).toMatchObject({ counted: { cash: 1000000 }, ...figures });
     });
+    it.each([
+      { name: 'u5: a channel with store units counts held cash as sent', store: true },
+      { name: 'u6: a channel without store units counts held cash as sent', store: false },
+    ])('$name', async ({ store }) => {
+      if (!store) await seed(5);
+      await info(store, yen.token);
+      const start = open(7);
+      await applied(start, yen.token);
+      const heldPayments = [{ clientPaymentId: randomUUID(), method: 'cash', amountMinor: 600 }];
+      const result = await applied(close(7, start.payload, { heldPayments, counted: { cash: 1000600 } }), yen.token);
+      expect(result.register.closure.expected).toEqual({ cash: 1000600 });
+    });
     it('u3: a v7 open without store units keeps the channel on legacy units after the older session is deleted', async () => {
       await seed(5);
       const legacy = await sessions().findOneByOrFail({ channelId: yen.id });
