@@ -1461,4 +1461,23 @@ describe('order.refund on Stripe Terminal tenders', () => {
     await attributed(sale.order, command, [300]);
     await booked(sale.order, cardOf(sale), [[50, 'Settled'], [300, 'Settled']]);
   });
+
+  it('(w15) a refund that Stripe paid before its till marked the session closed is recorded, and the closing report that comes later counts its cash once', async () => {
+    const sale = await stripeSale(true);
+    const cash = sale.order.payments.find(row => row.id !== sale.encoded)!.id;
+    const command = await moneyRefund(sale.order, 700);
+    const session = sessionOf(command);
+    await lose(command);
+    expect(await post(envelope('register.session.transition', { sessionId: session.sessionId, status: 'closed', at: new Date().toISOString() }))).toMatchObject({ status: 'applied' });
+    const result = await post(command);
+    expect(result).toEqual(lateResult(command, { cash: 500, external: 200 }, [[cash, 500], [sale.encoded, 200]]));
+    expect(paidNowOf(result)).toEqual([{ refundId: result.refund!.refunds[0].id, method: 'cash', by: 'till' }]);
+    expect(postedBy(command.payload.clientRefundId)).toEqual([]);
+    expect(await notesOf(sale.order)).toEqual(privateNote(`Refund ${command.payload.clientRefundId} was recorded after its register session ${session.sessionId} was closed. `
+      + `Already refunded at Stripe: 2.00 EUR (${stripe[0].id}). Paid now: 5.00 EUR by cash. The register had no open session then.`));
+    await attributed(sale.order, command, [500, 200]);
+    await booked(sale.order, cardOf(sale), [[200, 'Settled']]);
+    // The session opened with no cash and the report lists no sale, so these are the refund's own shares, each taken off once.
+    expect((await close(session)).expected).toEqual({ cash: -500, external: -200 });
+  });
 });

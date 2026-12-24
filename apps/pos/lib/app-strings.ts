@@ -712,7 +712,7 @@ export const APP_EN = {
   'vendurepos.till_refund.applied_in_progress': 'Refunded {refunded} to the original payment. The card refund of {pending} is in progress until the card provider confirms it.',
   'vendurepos.till_refund.after_close': 'The register session of this refund was already closed.',
   'vendurepos.till_refund.after_close_cash': 'Hand over {amount} in cash now.',
-  'vendurepos.till_refund.after_close_other': 'Give back {amount} now by the other way the customer paid.',
+  'vendurepos.till_refund.after_close_not_cash': 'Give back {amount} now by the other way the customer paid.',
   'vendurepos.till_refund.after_close_none': 'There is no cash to hand over.',
   'vendurepos.till_refund.order_state': "The store can't refund an order that is {state}.",
   'vendurepos.till_refund.refused_code': 'The store refused this refund ({code}). Nothing was refunded.',

@@ -307,7 +307,7 @@ function afterCloseText(refund: OrderRefundResult, paidNow: PaidNow[], currency:
   const other = sum(till.filter(paid => paid.method !== 'cash'));
   return [t('vendurepos.till_refund.after_close'),
     ...(cash > 0 ? [t('vendurepos.till_refund.after_close_cash', { amount: money(cash) })] : []),
-    ...(other > 0 ? [t('vendurepos.till_refund.after_close_other', { amount: money(other) })] : []),
+    ...(other > 0 ? [t('vendurepos.till_refund.after_close_not_cash', { amount: money(other) })] : []),
     ...(cash > 0 || other > 0 ? [] : [t('vendurepos.till_refund.after_close_none')])].join(' ');
 }
 
