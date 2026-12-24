@@ -270,6 +270,16 @@ it("the Reports drawer card's placeholder strings read their English", () => {
   expect(englishT('vendurepos.reports_drawer.float', { amount: '€100.00' })).toBe('Opening float €100.00');
   expect(englishT('vendurepos.reports_drawer.cash_sales', { sales: 2, amount: '€9.52' })).toBe('Cash sales · 2 €9.52');
   expect(englishT('vendurepos.reports_drawer.expected', { amount: '€109.52' })).toBe('Expected in drawer €109.52');
+  expect(englishT('vendurepos.reports_drawer.cash_refunds', { refunds: 1, amount: '€9.52' })).toBe('Cash refunds · 1 €9.52');
+  expect(englishT('vendurepos.reports_drawer.late_refunds', { refunds: 2, amount: '€9.52' })).toBe('Late refunds · 2 €9.52');
+  expect(englishT('vendurepos.reports_drawer.paid_in', { amount: '€5.00' })).toBe('Paid in €5.00');
+  expect(englishT('vendurepos.reports_drawer.paid_out', { amount: '€5.00' })).toBe('Paid out €5.00');
+});
+
+it("the Z report's late refund lines read their English", () => {
+  expect(englishT('vendurepos.z_report.late_refund', { name: 'Late refund', amount: '€9.52' })).toBe('Late refund €9.52');
+  expect(englishT('vendurepos.z_report.late_refund_cash', { amount: '€9.52' })).toBe('In cash €9.52');
+  expect(englishT('vendurepos.z_report.late_refund_tax', { amount: '€1.52' })).toBe('Tax €1.52');
 });
 
 it("the till frame's and Reports comparison's placeholder strings read their English", () => {

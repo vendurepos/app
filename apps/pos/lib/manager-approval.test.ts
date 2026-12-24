@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerCapabilities } from '@tallyui/core';
+import { deriveDrawerTerms } from '@tallyui/pos';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { APPROVAL_INFO_TIMEOUT_MS, approvalCountedAdvertised, approvalFailureText, approvalOpening, approvalVariance, readApprovalCountedAdvertised, requestManagerApproval,
+import { APPROVAL_INFO_TIMEOUT_MS, approvalCountedAdvertised, approvalFailureText, approvalOpening, approvalVariance, lateRefunds, readApprovalCountedAdvertised, requestManagerApproval,
   requestReapproval, storeScalesMoney, usesStoreApproval, type ApprovalFailureCode } from './manager-approval';
 import { sessionContext, type Session } from './session';
 
@@ -129,6 +130,59 @@ describe('approvalOpening', () => {
     expect(await approvalOpening({ ...opening, units }, read)).toEqual(typeof figure === 'string' ? { kind: figure }
       : { kind: 'manager', sessionId: 'sess-1', variance, figure });
     expect(read).toHaveBeenCalledExactlyOnceWith(session);
+  });
+
+  // #595: a plugin without the counted form never counts a late refund in the later session.
+  const late = { cash: 952, external: 300 };
+  const answer = (advertised: boolean | null) => vi.fn().mockResolvedValue(advertised);
+  it('m1: late refunds change nothing for a store that takes the counted figures', async () => {
+    expect(await approvalOpening({ ...opening, late }, answer(true))).toEqual({ kind: 'manager', sessionId: 'sess-1', variance, figure: { counted } });
+  });
+  it.each([
+    [late, { cash: -1952, external: 200 }], [{ cash: 952, external: 0 }, { cash: -1952, external: 500 }],
+    [{ cash: 0, external: 300 }, { cash: -1000, external: 200 }],
+  ])('m2: late refunds of %j are added to expected for a store without the counted form, and the till keeps its own variance', async (amounts, corrected) => {
+    expect(await approvalOpening({ ...opening, late: amounts }, answer(false)))
+      .toEqual({ kind: 'manager', sessionId: 'sess-1', variance, figure: { variance: corrected } });
+  });
+  it('m2: a late amount of 0 adds no key to the variance', async () => {
+    expect(await approvalOpening({ ...opening, counted: { cash: 9000 }, expected: { cash: 10000 }, late: { cash: 952, external: 0 } }, answer(false)))
+      .toEqual({ kind: 'manager', sessionId: 'sess-1', variance: { cash: -1000 }, figure: { variance: { cash: -1952 } } });
+  });
+  it.each([false, null])('m3, m4: no late refund with advertised=%s sends the till\'s variance', async (advertised) => {
+    expect(await approvalOpening({ ...opening, late: { cash: 0, external: 0 } }, answer(advertised)))
+      .toEqual({ kind: 'manager', sessionId: 'sess-1', variance, figure: { variance } });
+  });
+  it.each([{ cash: 952, external: 0 }, { cash: 0, external: 300 }])('m4: an unreadable info with late refunds of %j is an unreachable store', async (amounts) => {
+    expect(await approvalOpening({ ...opening, late: amounts }, answer(null))).toEqual({ kind: 'unreachable' });
+  });
+  it.each([[false, 'refused'], [null, 'unreachable']] as const)('m4: a scaled store with late refunds and advertised=%s is %s, as without', async (advertised, kind) => {
+    expect(await approvalOpening({ ...opening, units: JPY_P2, late }, answer(advertised))).toEqual({ kind });
+  });
+});
+
+describe('lateRefunds', () => {
+  const row = (session_id: string, kind: string, method_id: string, amountMinor: number) => ({ session_id, status: 'captured', kind, method_id, amountMinor });
+  const movement = (id: string, type: 'paid_in' | 'paid_out', amountMinor: number) => ({ id, session_id: 's2', type, amountMinor, voided_by: null, voids: null });
+  const refund = (sessionId: string, byMethod: Record<string, number>, appliedSessionId?: string) =>
+    ({ status: 'applied', sessionId, ...(appliedSessionId ? { appliedSessionId } : {}), result: { byMethod } });
+  const input = {
+    session: { id: 's2', countedFloatMinor: 10000 },
+    ledgerRowsBySession: [row('s2', 'cash', 'pm-1', 5000), row('s2', 'external', 'external', 7000), row('s1', 'cash', 'pm-1', 900)],
+    movements: [movement('m1', 'paid_in', 400), movement('m2', 'paid_out', 150)],
+  } as unknown as Parameters<typeof deriveDrawerTerms>[0];
+  const own = [refund('s2', { cash: 110 }), refund('s2', { external: 220 })];
+
+  it("m6: reads the late cash and the late rest out of TallyUI's own drawer terms", () => {
+    const terms = deriveDrawerTerms({ ...input, refunds: [...own, refund('s1', { cash: 1000 }, 's2'), refund('s1', { external: 2000 }, 's2'),
+      refund('s1', { cash: 30, external: 40 }, 's2'), refund('s1', { cash: 9, external: 9 })] as never });
+    expect(terms.expected).toEqual({ cash: 10000 + 5000 - 110 - 1030 + 400 - 150, external: 7000 - 220 - 2040 });
+    expect(lateRefunds(terms)).toEqual({ cash: 1030, external: 2040 });
+  });
+  it('m6: is 0 without a late refund and without terms', () => {
+    expect(lateRefunds(deriveDrawerTerms({ ...input, refunds: own as never }))).toEqual({ cash: 0, external: 0 });
+    expect(lateRefunds(undefined)).toEqual({ cash: 0, external: 0 });
+    expect(lateRefunds(null)).toEqual({ cash: 0, external: 0 });
   });
 });
 

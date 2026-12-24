@@ -686,6 +686,74 @@ describe('register approval (contract 3)', () => {
     expect(await send(closure(s, r, 0, { approval: body.approval, counted, tillExpected: { cash: 10000 } }))).toMatchObject({ status: 'applied' });
   });
 
+  // #595: a cash refund of 1000 made in session A whose answer the till only got in session B, on the same register. The till takes it
+  // out of B's drawer; this store counts it in A. So the till expects 11000 in A and 9000 in B, the store 10000 in both.
+  it("40. a late refund at threshold 0: each close applies with its proof, and a variance proof has to carry the store's figure", async () => {
+    const saved = TallyPosPlugin.options.registerApproval;
+    TallyPosPlugin.options.registerApproval = { thresholdMinor: 0 };
+    const accepted = async (command: unknown): Promise<CommandResult> => {
+      const result = await post(superAdmin(), command as RegisterEnvelope);
+      expect(result, JSON.stringify(result.error)).toMatchObject({ status: 'applied' });
+      return result;
+    };
+    const proof = async (sessionId: string, figure: Record<string, unknown>) => {
+      const { status, body } = await approve({ sessionId, ...figure, username: manager.email, password: 'secret-password' });
+      expect(status, JSON.stringify(body)).toBe(200);
+      return body.approval as string;
+    };
+    /**
+     * p1: session A with a cash sale and its refund, closed on 11000, exactly what the till expects. The till sees no variance and
+     * asks for nothing; the store refuses with its own variance, and the manager approves that closure.
+     */
+    async function closedA() {
+      const { s, r } = await session();
+      const sale = orderCommand([{ variantId: environment.variantIds.mug[0], unitPriceMinor: 1000, quantity: 1, taxInclusive: true }],
+        [{ method: 'cash', amountMinor: 1000 }]);
+      Object.assign(sale.payload, { sessionId: s, registerId: r, createdAt: AT });
+      const { orderId } = (await accepted({ ...sale, createdAt: AT, version: 10 })).serverRefs!;
+      const { order } = await adminClient.query<{ order: { lines: Array<{ id: string; quantity: number }> } }>(
+        parse(`query Order($id: ID!) { order(id: $id) { lines { id quantity } } }`), { id: orderId });
+      const refund = await accepted({ id: uuid(), type: 'order.refund', version: 1, createdAt: AT, deviceId: 'till-1', attempt: 1,
+        payload: { clientRefundId: uuid(), orderId, sessionId: s, registerId: r, createdAt: AT,
+          lines: order.lines.map(line => ({ orderLineId: line.id, quantity: line.quantity, restock: true })),
+          shippingMinor: 0, adjustmentMinor: 0, destination: 'original_method', reason: 'Returned at till', totalMinor: 1000 } });
+      expect(refund.refund?.byMethod).toEqual({ cash: 1000 });
+      const close = closure(s, r, 11000, { orderIds: [sale.payload.clientOrderId] });
+      const { closureId } = close.payload;
+      expect(await post(superAdmin(), close)).toMatchObject({ status: 'rejected', error: { code: 'register_approval_required',
+        data: { sessionId: s, closureId, thresholdMinor: 0, variance: { cash: 1000 } } } });
+      const applied = await accepted(resend(close, await proof(s, { closureId })));
+      expect(applied.register?.closure).toMatchObject({ expected: { cash: 10000 }, variance: { cash: 1000 } });
+      return r;
+    }
+    const sessionB = async (r: string) => {
+      const s = uuid();
+      expect(await send(open(s, r))).toMatchObject({ status: 'applied' });
+      return s;
+    };
+    // B counted 8900: the till's own variance is −100, the store's −1100.
+    const closeB = (s: string, r: string, approval: string) => closure(s, r, 8900, { number: 2, tillExpected: { cash: 9000 }, approval });
+    try {
+      // p2: B from the counted figures: the store works out −1100 itself.
+      const first = await closedA();
+      const b = await sessionB(first);
+      const counted = await proof(b, { counted: { cash: 8900 } });
+      expect((await approvals().findOneByOrFail({ tokenHash: sha256(counted) })).variance).toEqual({ cash: -1100 });
+      expect((await accepted(closeB(b, first, counted))).register?.closure).toMatchObject({ expected: { cash: 10000 }, variance: { cash: -1100 } });
+
+      // p3: B from a variance: the till's own −100 is refused, counted − (expected + late refund) applies.
+      const other = await closedA();
+      const later = await sessionB(other);
+      const refusedClose = closeB(later, other, await proof(later, { variance: { cash: -100 } }));
+      await invalid(refusedClose, 'variance_mismatch');
+      // The same closure id, sent again as a new command with the right proof.
+      await accepted(resend(refusedClose, await proof(later, { variance: { cash: -1100 } })));
+      expect(await closureRead(other)).toMatchObject({ closureId: refusedClose.payload.closureId, approvalVerified: true });
+    } finally {
+      TallyPosPlugin.options.registerApproval = saved;
+    }
+  });
+
   // #515 S5: the closure lookup casts the result of every rejected row in the channel, so one stored lone-surrogate escape
   // broke every approval by closureId there. The envelope now refuses such a string, so the stored text is written directly.
   it('S5: a rejected ledger row whose stored result holds \\ud83d in its error message: an approval by closureId answers as before', async () => {

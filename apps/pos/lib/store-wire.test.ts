@@ -150,6 +150,12 @@ it('builds wires only for fresh refunds and displays the total in ISO units', ()
   expect(sheet).not.toContain('orderTransport(');
 });
 
+it('keeps the open register session in the screen, not in the refund sheet (#595)', () => {
+  const till = readFileSync(resolve(__dirname, '../app/index.tsx'), 'utf8');
+  expect(till).toContain('useOpenSessionId(register.session)');
+  expect(till).toContain('openSessionId={openSessionId}');
+});
+
 it('holds catalogue sync and the money panels only for a store-money refusal', () => {
   const till = readFileSync(resolve(__dirname, '../app/index.tsx'), 'utf8');
   expect(till).toContain('useCatalogue(session, moneyHeld)');

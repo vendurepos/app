@@ -1,6 +1,6 @@
 import { vendureRecountCountedToStore, vendureRegisterApprovalToStore, type VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { minorUnitDigits, type ServerCapabilities } from '@tallyui/core';
-import { closureVariance } from '@tallyui/pos';
+import { closureVariance, type DrawerTerms } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { sessionContext, type Session } from './session';
 
@@ -55,20 +55,43 @@ export async function readInfoBody(session: Session, signal?: AbortSignal): Prom
 export function storeScalesMoney(units: VendureMoneyUnits | null): boolean {
   return units?.capabilities?.moneyUnits === 'store' && (typeof units.currency !== 'string' || !/^[A-Z]{3}$/.test(units.currency) || units.currency === 'XXX' || units.precision !== minorUnitDigits(units.currency));
 }
+/**
+ * #595: the late refunds in a session's drawer figures: made in an earlier session, confirmed in this one. ISO minor units.
+ * TallyUI has no figure for the part that is not cash. In its `deriveDrawerTerms` (@tallyui/pos) `otherTenders` is less those
+ * parts and `sessionSalesMinor` has them added back, so they are what the terms leave over.
+ */
+export function lateRefunds(terms: DrawerTerms | null | undefined): { cash: number; external: number } {
+  if (!terms) return { cash: 0, external: 0 };
+  const tenders = [...Object.values(terms.otherTenders), ...Object.values(terms.pageTenders ?? {})];
+  return {
+    cash: terms.lateCashRefunds.amountMinor,
+    external: terms.sessionSalesMinor - terms.cashSales.amountMinor + terms.cashRefunds.amountMinor
+      - tenders.reduce((sum, { amountMinor }) => sum + amountMinor, 0),
+  };
+}
 export type ApprovalFigure = { variance: Record<string, number> } | { counted: Record<string, number> };
 export type ApprovalOpening = { kind: 'typed' } | { kind: 'refused' } | { kind: 'unreachable' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure: ApprovalFigure };
 /** #1012: Advertised, either scale: send counted in store units.
  * Absent or unreadable, same scale: send variance.
- * Different scale: refuse when absent; report the store as unreachable when unreadable. */
-export async function approvalOpening({ session, capabilities, liveAtStore, sessionId, units, counted, expected }: {
+ * Different scale: refuse when absent; report the store as unreachable when unreadable.
+ * #595: a plugin without the counted form never counts a late refund in the later session, so its expected is higher by it:
+ * the variance sent there is against expected plus the late refunds. When the form is unreadable and there are late refunds,
+ * old and new plugins need different figures, so the store is unreachable. `variance` is always the till's own. */
+export async function approvalOpening({ session, capabilities, liveAtStore, sessionId, units, counted, expected, late = { cash: 0, external: 0 } }: {
   session: Session; capabilities: ServerCapabilities | undefined; liveAtStore: boolean; sessionId: string | undefined;
   units: VendureMoneyUnits | null; counted: Record<string, number>; expected: Record<string, number>;
+  late?: { cash: number; external: number };
 }, read: (session: Session) => Promise<boolean | null> = readApprovalCountedAdvertised): Promise<ApprovalOpening> {
   if (!usesStoreApproval(capabilities, liveAtStore) || !sessionId) return { kind: 'typed' };
   const variance = approvalVariance(counted, expected);
   const advertised = await read(session);
   if (advertised === true) return { kind: 'manager', sessionId, variance, figure: { counted: approvalTenders(counted) } };
-  return storeScalesMoney(units) ? { kind: advertised === null ? 'unreachable' : 'refused' } : { kind: 'manager', sessionId, variance, figure: { variance } };
+  if (storeScalesMoney(units)) return { kind: advertised === null ? 'unreachable' : 'refused' };
+  if (late.cash === 0 && late.external === 0) return { kind: 'manager', sessionId, variance, figure: { variance } };
+  if (advertised === null) return { kind: 'unreachable' };
+  const storeExpected = { ...expected };
+  for (const key of ['cash', 'external'] as const) if (late[key] !== 0) storeExpected[key] = (expected[key] ?? 0) + late[key];
+  return { kind: 'manager', sessionId, variance, figure: { variance: approvalVariance(counted, storeExpected) } };
 }
 export type ApprovalFailureCode = 'invalid_credentials' | 'forbidden' | 'rate_limited' | 'session_gone' | 'request_unknown'
   | 'session_ended' | 'store_unreachable' | 'failed';
