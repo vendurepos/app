@@ -1480,4 +1480,47 @@ describe('order.refund on Stripe Terminal tenders', () => {
     // The session opened with no cash and the report lists no sale, so these are the refund's own shares, each taken off once.
     expect((await close(session)).expected).toEqual({ cash: -500, external: -200 });
   });
+
+  it('(w16) a late refund whose cash another refund took in the meantime no longer fits what Stripe paid, so it is refused and no cash is paid out', async () => {
+    const sale = await stripeSale(true);
+    const cash = sale.order.payments.find(row => row.id !== sale.encoded)!.id;
+    const command = await moneyRefund(sale.order, 700);
+    await loseAndClose(command);
+    expect(await post(await moneyRefund(sale.order, 300))).toMatchObject({ status: 'applied', refund: { byMethod: { cash: 300 } } });
+    expect(await post(command)).toEqual({ id: command.id, status: 'rejected', error: { code: 'payment_method_unavailable',
+      message: `Stripe already has refunds for this refund that do not fit its total of 700: ${stripe[0].id} for 200; they are not recorded in Vendure and nothing else was refunded. Check them in Stripe before refunding again`,
+      data: { paymentId: sale.encoded, method: 'stripe-terminal' } } });
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+    expect((await readOrder(sale.order.id)).payments.flatMap(row => row.refunds.map(refund => [row.id, refund.total, refund.state]))).toEqual([[cash, 300, 'Settled']]);
+    expect(await notesOf(sale.order)).toEqual([]);
+  });
+
+  it('(w17) a late refund that Stripe paid from a card which a dashboard refund has filled in the meantime is refused, and no money moves', async () => {
+    const sale = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]);
+    // The card comes first here, unlike in stripeSale(true), so that the refund is planned on it and cash is left over.
+    sale.payload.payments = [{ clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: 500 },
+      { clientPaymentId: randomUUID(), method: 'cash', amountMinor: sale.payload.totalMinor - 500 }];
+    const order = await readOrder((await post(sale)).serverRefs!.orderId);
+    const card = (await payments().findBy({ id: In(order.payments.map(row => decode(row.id))) })).find(row => row.metadata.tender.method === 'external')!;
+    const pi = 'pi_' + randomUUID().replaceAll('-', '');
+    const metadata: Payment['metadata'] = { ...card.metadata, tender: { ...card.metadata.tender, reference: pi },
+      stripe: { paymentIntentId: pi, brand: 'visa', last4: '4242' } };
+    await payments().update(card.id, { method: 'stripe-terminal', transactionId: pi, metadata });
+    const command = await moneyRefund(order, 300);
+    const land = holdPost();
+    await transient(command);
+    fake.createRefund.mockImplementationOnce(async () => { throw timedOut(); });
+    expect(await dashboardRefund(encode(card.id), 500)).toEqual({ refundOrder: { total: 500, state: 'Pending' } });
+    await land();
+    await close(sessionOf(command));
+    fake.createRefund.mockClear();
+    expect(await post(command)).toEqual({ id: command.id, status: 'rejected', error: { code: 'payment_method_unavailable',
+      message: `Stripe already has refunds for this refund that do not fit its total of 300: ${stripe[0].id} for 300; they are not recorded in Vendure and nothing else was refunded. Check them in Stripe before refunding again`,
+      data: { paymentId: encode(card.id), method: 'stripe-terminal' } } });
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+    expect((await readOrder(order.id)).payments.flatMap(row => row.refunds.map(refund => [row.id, refund.total, refund.state]))).toEqual([[encode(card.id), 500, 'Pending']]);
+    expect(await notesOf(order)).toEqual([]);
+  });
 });
