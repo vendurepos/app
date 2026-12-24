@@ -44,7 +44,7 @@ async function bounded<T>(work: Promise<T>, ms = 5000) {
 
 describe('pending Stripe Terminal refund reconciliation', () => {
   const stripe: StripeRefund[] = [];
-  const fake = { listRefunds: vi.fn(async (pi: string) => ({ object: 'list', has_more: false, data: stripe.filter(entry => entry.payment_intent === pi) })) };
+  const fake = { listRefunds: vi.fn(async (pi: string) => ({ object: 'list', has_more: false, data: stripe.filter(entry => entry.payment_intent === pi) })), listRefundsSince: async () => ({ object: 'list', has_more: false, data: [] }) };
   const handlerFake = { listRefunds: fake.listRefunds, createRefund: vi.fn<StripeTerminalClient['createRefund']>() };
   const handler = createStripeTerminalHandler({ clientFor: () => handlerFake as unknown as StripeTerminalClient });
   const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [handler] } });

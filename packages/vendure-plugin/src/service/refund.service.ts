@@ -127,9 +127,14 @@ export class RefundService {
         if (payload.clientOrderId !== undefined && payload.clientOrderId !== order.customFields.tallyClientOrderId) {
           throw new Unstored(refuse(id, 'invalid_payload', `clientOrderId: order ${payload.orderId} is ${order.customFields.tallyClientOrderId}`));
         }
-        const earlier = await channelRefunds(this.connection, tx)
+        const carrying = await channelRefunds(this.connection, tx).addSelect(['payment.id', 'sale.id'])
           .andWhere(`${jsonbOf('refund.metadata')} ->> 'tallyClientRefundId' = :clientRefundId`, { clientRefundId: payload.clientRefundId })
-          .orderBy('refund.id', 'ASC').getOne();
+          .orderBy('refund.id', 'ASC').getMany();
+        const earlier = carrying.at(0);
+        // ADR 0015 decision 2: Stripe paid this refund and only its Vendure row was lost, so the till is told what was paid.
+        if (version >= 4 && earlier?.metadata?.tallyFoundAtStripe !== undefined) throw new Unstored(refuse(id, 'refund_recorded',
+          `clientRefundId: ${payload.clientRefundId} was already refunded in Stripe and is refund ${this.orders.encodeId(earlier.id)}; nothing more was refunded`,
+          { refundedMinor: carrying.filter(row => row.state !== 'Failed' && idsAreEqual(row.payment.order.id, order.id)).reduce((sum, row) => sum + row.total, 0) }));
         if (earlier) throw new Unstored(refuse(id, 'invalid_payload',
           `clientRefundId: ${payload.clientRefundId} is already refund ${this.orders.encodeId(earlier.id)}`));
         if (!order.customFields.tallyClientOrderId || order.customFields.tallyRejected) {

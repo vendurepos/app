@@ -23,6 +23,8 @@ export type StripeReader = {
 };
 export type StripeRefund = { object: 'refund'; payment_intent: string; id: string; status: string; failure_reason?: string | null; amount: number;
   currency?: string; /** Unix seconds. */ created?: number; metadata?: Record<string, string> };
+/** A refund from the account's whole list, which also has refunds of charges that never had a PaymentIntent. */
+export type ListedStripeRefund = Omit<StripeRefund, 'payment_intent'> & { payment_intent?: string | null };
 export type StripeDispute = { object: 'dispute'; id: string; status: string; amount: number; currency: string; payment_intent?: string | null };
 export type FetchLike = (url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string; signal?: AbortSignal }) =>
   Promise<{ status: number; headers?: { get(name: string): string | null }; json(): Promise<unknown> }>;
@@ -57,6 +59,15 @@ export class StripeTerminalClient {
     return this.request('GET', `/refunds?payment_intent=${encodeURIComponent(paymentIntentId)}&limit=100`, body =>
       body?.object === 'list' && Array.isArray(body.data) && typeof body.has_more === 'boolean' &&
       body.data.every(refund => refund?.object === 'refund' && refund.payment_intent === paymentIntentId &&
+        typeof refund.id === 'string' && typeof refund.status === 'string' && Number.isInteger(refund.amount)), undefined, undefined, deadlineMs);
+  }
+
+  /** One page of the account's refunds made since `createdGte` (Unix seconds), newest first; `startingAfter` is the last id of the page before. */
+  listRefundsSince(createdGte: number, startingAfter?: string, deadlineMs = this.refundDeadlineMs): Promise<{ object: 'list'; data: ListedStripeRefund[]; has_more: boolean }> {
+    const after = startingAfter === undefined ? '' : `&starting_after=${encodeURIComponent(startingAfter)}`;
+    return this.request('GET', `/refunds?created[gte]=${createdGte}&limit=100${after}`, body =>
+      body?.object === 'list' && Array.isArray(body.data) && typeof body.has_more === 'boolean' &&
+      body.data.every(refund => refund?.object === 'refund' && (refund.payment_intent == null || typeof refund.payment_intent === 'string') &&
         typeof refund.id === 'string' && typeof refund.status === 'string' && Number.isInteger(refund.amount)), undefined, undefined, deadlineMs);
   }
 

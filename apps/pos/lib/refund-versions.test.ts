@@ -302,6 +302,14 @@ describe('refundFromOrder', () => {
     expect(refundFromOrder({ ...sale(), payments: undefined }, payload)).toBeNull();
   });
 
+  it('a1: accepts a lost till refund that the store recorded from Stripe (ADR 0015 decision 2)', () => {
+    const metadata = { stripeRefundId: 're_1', stripeRefundStatus: 'succeeded', stripeCreatedAt: '2026-12-23T09:00:00.000Z', tallyFoundAtStripe: '2026-12-24T10:00:00.000Z',
+      tallyClientRefundId: payload.clientRefundId, tallyMethod: 'external' };
+    expect(refundFromOrder(paid([{ ...leg('rf-1', 998), metadata }]), payload)).toEqual({
+      totalMinor: 998, byMethod: { external: 998 }, refunds: [{ id: 'rf-1', paymentId: 'p1', totalMinor: 998, state: 'Settled' }],
+    });
+  });
+
   it.each([
     ['a Failed leg', [leg('rf-1', 998, 'cash', 'Failed')]], ['a Failed leg beside a good one', [leg('rf-1', 998), leg('rf-2', 998, 'cash', 'Failed')]],
     ['a total that is short', [leg('rf-1', 997)]], ['a total that is over', [leg('rf-1', 998), leg('rf-2', 1)]],

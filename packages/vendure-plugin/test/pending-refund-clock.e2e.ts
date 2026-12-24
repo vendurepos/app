@@ -14,7 +14,7 @@ const NOW = new Date('2026-12-01T10:00:00Z');
 
 describe('pending refund late-adoption clock', () => {
   const stripe: StripeRefund[] = [];
-  const fake = { listRefunds: vi.fn(async (pi: string) => ({ object: 'list', has_more: false, data: stripe.filter(entry => entry.payment_intent === pi) })) };
+  const fake = { listRefunds: vi.fn(async (pi: string) => ({ object: 'list', has_more: false, data: stripe.filter(entry => entry.payment_intent === pi) })), listRefundsSince: async () => ({ object: 'list', has_more: false, data: [] }) };
   const handler = createStripeTerminalHandler({ clientFor: () => fake as unknown as StripeTerminalClient });
   const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [handler] },
     dbConnectionOptions: { extra: { options: '-c TimeZone=Etc/GMT+12' } } });
