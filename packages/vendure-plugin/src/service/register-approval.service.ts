@@ -11,6 +11,7 @@ import { channelPermissions } from './channel-permissions';
 import { APPROVAL_FAILURE_WINDOW_MS, APPROVAL_TTL_MS, COMMANDS_BODY_MAX_BYTES, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS, MAX_DROPPED_COMMANDS_BYTES, REGISTER_LOCK_NAMESPACE } from './constants';
 import { RegisterService } from './register.service';
 import { jsonbOf } from './sql-json';
+import { refundIdsError } from './strict-shape';
 
 export const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -20,11 +21,11 @@ export type DroppedCommand = { commandId: string; registerId: string; type: stri
 /** #1012: or the till's counted figures, from which the store computes the variance against its own expected. */
 /** #970: a parked sale handed from `parkedBy` to `takenBy`; no session and no proof. */
 export type ApprovalBody = ({ sessionId: string; username: string; password: string; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never }
-  & ({ variance: Record<string, number>; closureId?: never; counted?: never } | { closureId: string; variance?: never; counted?: never }
-    | { counted: Record<string, number>; variance?: never; closureId?: never }))
-  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never }
-  | { parkedDiscard: { draftId: string; parkedBy: string; parkedAt: string }; sessionId: string; discardedBy: string; username: string; password: string; parkedSale?: never; takenBy?: never; variance?: never; closureId?: never; counted?: never; droppedCommands?: never; droppedBy?: never }
-  | { droppedCommands: DroppedCommand[]; droppedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never };
+  & ({ variance: Record<string, number>; closureId?: never; counted?: never; refundIds?: never } | { closureId: string; variance?: never; counted?: never; refundIds?: never }
+    | { counted: Record<string, number>; refundIds?: string[]; variance?: never; closureId?: never }))
+  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never }
+  | { parkedDiscard: { draftId: string; parkedBy: string; parkedAt: string }; sessionId: string; discardedBy: string; username: string; password: string; parkedSale?: never; takenBy?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; droppedCommands?: never; droppedBy?: never }
+  | { droppedCommands: DroppedCommand[]; droppedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never };
 export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
 // Unique partial index from migration 1792500000000.
@@ -32,7 +33,7 @@ const PARKED_INDEX = 'IDX_tally_register_approval_parked';
 // Unique partial index from migration 1792600000000.
 const DROPPED_INDEX = 'IDX_tally_register_approval_dropped';
 const TENDERS = ['cash', 'external'];
-const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'username', 'password'];
+const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'refundIds', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'username', 'password'];
 const ONE_OF = 'Expected exactly one of variance, closureId, counted, parkedSale or parkedDiscard';
 const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\u0000');
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -53,6 +54,11 @@ export function approvalBody(body: unknown): ApprovalBody | string {
   if (unknown !== undefined) return 'unknown field in the body';
   if (body.droppedBy !== undefined && body.droppedCommands === undefined) return 'droppedBy: allowed only with droppedCommands';
   if (body.discardedBy !== undefined && body.parkedDiscard === undefined && body.droppedCommands === undefined) return 'discardedBy: allowed only with parkedDiscard';
+  if (body.refundIds !== undefined) {
+    if (body.counted === undefined) return 'refundIds: allowed only with counted';
+    const error = refundIdsError(body.refundIds);
+    if (error) return error;
+  }
   if (body.droppedCommands !== undefined) {
     if (['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy'].some(key => body[key] !== undefined)) return 'droppedCommands: not allowed with sessionId, variance, closureId, counted, parkedSale or parkedDiscard';
     if (!Array.isArray(body.droppedCommands) || !body.droppedCommands.length || body.droppedCommands.length > MAX_DROPPED_COMMANDS) return `droppedCommands: expected 1 to ${MAX_DROPPED_COMMANDS} till updates`;
@@ -179,7 +185,7 @@ export class RegisterApprovalService {
         variance = data.variance;
       }
       // #1012: the counted form's variance is the store's, from its live expected by the close's own formula.
-      if (body.counted !== undefined) variance = await this.registers.countedApprovalVariance(tx, session, body.counted);
+      if (body.counted !== undefined) variance = await this.registers.countedApprovalVariance(tx, session, body.counted, body.refundIds);
       await this.lock(repo, limits);
       return this.admit(repo, { channelId, kind: 'variance', sessionId: session.id, variance, requestedBy, targetIdentifier });
     });

@@ -5,7 +5,7 @@ import { In, IsNull, Not } from 'typeorm';
 import type { FindOptionsWhere, ObjectType } from 'typeorm';
 import type { TallyClosureRead, TallyRegisterListItem, TallyRegisterRead } from '../api/registers.controller';
 import {
-  TallyRegister, TallyRegisterApproval, TallyRegisterClosure, TallyRegisterMovement, TallyRegisterSession, TallyRegisterSessionAlias, TallyRegisterSessionStatus,
+  TallyRegister, TallyRegisterApproval, TallyRegisterClosure, TallyRegisterClosureRefund, TallyRegisterMovement, TallyRegisterSession, TallyRegisterSessionAlias, TallyRegisterSessionStatus,
 } from '../entities/register.entities';
 import { TallyCommand } from '../entities/tally-command.entity';
 import type {
@@ -24,6 +24,7 @@ import {
 // A namespace import: RegisterService has its own claim and replayAnswer methods.
 import * as ledger from './command-ledger';
 import { REGISTER_LOCK_NAMESPACE, REGISTER_VERSIONS } from './constants';
+import { TransientCommandError } from './errors';
 import { MoneyUnitsService, moneyUnitsExponentGap } from './money-units.service';
 import { OrderCreateService, TEST_HOOKS_ENV } from './order-create.service';
 import { jsonbOf } from './sql-json';
@@ -60,6 +61,7 @@ export type RegisterApprovalOptions = { registerApproval?: { thresholdMinor: num
 type ClosureSubmitPayload = RegisterClosureSubmitPayload & {
   approval?: string; openingFloat?: { countedMinor: number; expectedMinor?: number; varianceMinor?: number };
   countNote?: string;
+  refundIds?: string[];
 };
 type ConflictCode = RegisterConflictCode | 'register_approval_required' | 'register_approval_invalid';
 const sameFigures = (a: Record<string, number>, b: Record<string, number>) =>
@@ -84,8 +86,8 @@ export type RegisterEnvelope = RegisterCommandEnvelope<Record<string, unknown>>;
 type Status = 'open' | 'counting' | 'closed' | 'superseded';
 
 /**
- * TallyUI's five register commands at contract versions 1 to 6 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
- * manager approval, ADR 0011 the closure's opening float, and #983 the closure's count note), each in its own transaction, in
+ * TallyUI's five register commands at contract versions 1 to 7 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
+ * manager approval, ADR 0011 its opening float, #983 its count note and ADR-107 its refund ids), each in its own transaction, in
  * order.create's step order: shape, replay read, strict fields and client time, claim, the register's lock, the
  * state checks, the writes and the stored result.
  */
@@ -111,12 +113,15 @@ export class RegisterService {
       // 2. The replay read: a committed id answers as recorded.
       const replay = await ledger.replayRead(this.connection, ctx, command);
       if (replay) return replay;
+      let openVersion = command.version;
       if (moneyUnitsExponentGap(this.config.entityOptions.moneyStrategy.precision ?? 2, ctx.channel.defaultCurrencyCode) !== 0) {
         const advertises = await this.moneyUnits.advertises(ctx);
         if (advertises && command.version < 6) return refuse(id, 'unsupported_version',
           `register version ${command.version} is not supported on this channel: it carries money in the store's units (moneyUnits 'store'); update the till to TallyUI 6.33.0 or later`, { register: 6 });
         if (!advertises && command.version === 6) return refuse(id, 'unsupported_version',
-          "register version 6 is not supported on this channel: it does not carry money in the store's units; this server supports 1, 2, 3, 4, 5", { register: 5 });
+          "register version 6 is not supported on this channel: it does not carry money in the store's units; this server supports 1, 2, 3, 4, 5, 7", { register: 7 });
+        // MoneyUnitsService needs openVersion < 6 to see ISO minor units. A stored 7 could turn store units on over ISO data.
+        if (!advertises && command.version === 7) openVersion = 5;
       }
       // 3. A lone surrogate (#515), unknown fields and map keys (ADR-070 d1), then the client-time stage (field-kinds.md): unstored.
       const lone = ledger.loneSurrogateRefusal(id, command);
@@ -142,13 +147,14 @@ export class RegisterService {
         claimed = true;
         await this.lockRegister(tx, (session?.registerId ?? payload.registerId)!);
         // 7. The state checks, the writes and the stored result; a register_* conflict is stored (ADR-068 d5).
-        const result = await this.handle(tx, command, session);
+        const result = await this.handle(tx, command, openVersion, session);
         if (process.env[TEST_HOOKS_ENV] === '1') await this.testHooks.afterWrites?.(id);
         await this.connection.getRepository(tx, TallyCommand).update(id, { status: result.status, result: { ...result } });
         return result;
       });
     } catch (error) {
       if (error instanceof Unstored) return error.result;
+      if (error instanceof TransientCommandError) throw error;
       // As order.create: a wait on another request's claim is 409, every later wait a 503.
       throw transientAfterClaim(id, error, claimed);
     }
@@ -213,8 +219,9 @@ export class RegisterService {
   }
 
   /** #1012: the close's approval variance for `counted` against the session's live expected, for the counted approval form. */
-  async countedApprovalVariance(tx: RequestContext, session: TallyRegisterSession, counted: Record<string, number>) {
-    return closeApprovalVariance(counted, (await this.liveSession(tx, session, 'open')).expected);
+  async countedApprovalVariance(tx: RequestContext, session: TallyRegisterSession, counted: Record<string, number>, refundIds?: string[]) {
+    const { refunds } = await this.closureRefunds(tx, session.id, refundIds);
+    return closeApprovalVariance(counted, (await this.liveSession(tx, session, 'open', undefined, refunds)).expected);
   }
 
   /** `GET /tally/v1/registers/:id`: the register's counters, live session and a page of its closures, newest first; undefined
@@ -290,7 +297,7 @@ export class RegisterService {
     });
   }
 
-  private async handle(tx: RequestContext, command: RegisterEnvelope, session?: TallyRegisterSession): Promise<RegisterResult> {
+  private async handle(tx: RequestContext, command: RegisterEnvelope, openVersion: number, session?: TallyRegisterSession): Promise<RegisterResult> {
     const channelId = String(tx.channelId);
     const repo = <T extends object>(entity: ObjectType<T>) => this.connection.getRepository(tx, entity);
     const applied = (register: RegisterCommandResult): RegisterResult => ({ id: command.id, status: 'applied', register });
@@ -345,7 +352,7 @@ export class RegisterService {
         openedAt: p.openedAt, openedBy: p.openedBy ?? null, expectedFloatMinor: p.expectedFloatMinor ?? null,
         countedFloatMinor: p.countedFloatMinor, openingVarianceMinor: p.openingVarianceMinor ?? null, commandId,
         deviceId: command.deviceId, deviceName: p.deviceName?.trim() ?? null, supersedes: takeover ? live.id : null,
-        openVersion: command.version,
+        openVersion,
       });
       await repo(TallyRegisterSession).insert(opened);
       return applied({ session: await this.liveSession(tx, opened, 'open'), ...(takeover ? { superseded: {
@@ -381,8 +388,8 @@ export class RegisterService {
       const orders = p.orderIds.length ? await this.receivedOrders(tx, { tallyClientOrderId: In(p.orderIds) }) : [];
       const movements = (await repo(TallyRegisterMovement).findBy({ channelId, sessionId: session!.id }))
         .filter(row => p.movementIds.includes(row.id));
-      const { expected } = deriveSessionFigures({ countedFloatMinor: session!.countedFloatMinor, orders, movements,
-        refunds: await this.sessionRefunds(tx, session!.id) });
+      const { refunds, named } = await this.closureRefunds(tx, session!.id, p.refundIds);
+      const { expected } = deriveSessionFigures({ countedFloatMinor: session!.countedFloatMinor, orders, movements, refunds });
       const variance = deriveVariance(p.counted, expected);
       // #332: the server's variance decides, never counted − tillExpected. A session opened at v3 needs approval at every
       // version (a v1 or v2 closure cannot carry a proof); sessions opened before v3 close as they always did. deriveVariance
@@ -414,8 +421,16 @@ export class RegisterService {
         openingFloatExpectedMinor: p.openingFloat?.expectedMinor ?? null,
         openingFloatVarianceMinor: p.openingFloat?.varianceMinor ?? null,
         countNote: countNoteOf(p.countNote) ?? null,
+        refundIds: p.refundIds ?? null,
         softwareVersion: p.softwareVersion, orderIds: p.orderIds, movementIds: p.movementIds, expected, variance, commandId,
       });
+      if (named.length) {
+        const claims = repo(TallyRegisterClosureRefund);
+        const inserted = await claims.query(`INSERT INTO ${ledgerTablePath(claims)} ("channelId", "clientRefundId", "closureId")
+          SELECT $1, id, $3 FROM unnest($2::text[]) AS id ON CONFLICT DO NOTHING RETURNING "clientRefundId"`,
+        [channelId, named.sort(), p.closureId]);
+        if (inserted.length < named.length) throw new TransientCommandError(command.id, 'lock', new Error('Another closure claimed a refund'));
+      }
       if (approval) await repo(TallyRegisterApproval).update(approval.id, { usedAt: new Date(), usedByCommandId: commandId, closureId: p.closureId });
       return applied({
         closure: { serverClosureId: p.closureId, number: p.number, expected, variance,
@@ -496,12 +511,13 @@ export class RegisterService {
 
   /** ADR-068 d13.1: the live figure counts every received order in the channel carrying the session's id.
    * ADR-078 d2: orders carrying any of the session's aliases count too. */
-  private async liveSession(tx: RequestContext, session: TallyRegisterSession, status: Status, movements?: TallyRegisterMovement[]) {
+  private async liveSession(tx: RequestContext, session: TallyRegisterSession, status: Status, movements?: TallyRegisterMovement[],
+    refunds?: { byMethod: Record<string, number> }[]) {
     const aliases = await this.connection.getRepository(tx, TallyRegisterSessionAlias).findBy({ channelId: session.channelId, sessionId: session.id });
     const orders = await this.receivedOrders(tx, { tallySessionId: In([session.id, ...aliases.map(alias => alias.id)]) });
     movements ??= await this.connection.getRepository(tx, TallyRegisterMovement).findBy({ channelId: session.channelId, sessionId: session.id });
     const { expected, salesCount } = deriveSessionFigures({ countedFloatMinor: session.countedFloatMinor, orders, movements,
-      refunds: await this.sessionRefunds(tx, session.id) });
+      refunds: refunds ?? await this.sessionRefunds(tx, session.id) });
     return { id: session.id, status, expected, salesCount };
   }
 
@@ -517,14 +533,33 @@ export class RegisterService {
   }
 
   private async sessionRefunds(tx: RequestContext, sessionId: string): Promise<{ byMethod: Record<string, number> }[]> {
-    const refunds = await channelRefunds(this.connection, tx)
-      .andWhere('sale.customFields.tallyRejected IS NOT TRUE')
-      .andWhere(`${jsonbOf('refund.metadata')} ->> 'tallySessionId' = :sessionId`, { sessionId })
-      .orderBy('refund.id', 'ASC').getMany();
-    return refunds.flatMap(refund => {
+    return (await this.registerRefunds(tx, sessionId)).refunds;
+  }
+
+  private async closureRefunds(tx: RequestContext, sessionId: string, refundIds: string[] | undefined):
+    Promise<{ refunds: { byMethod: Record<string, number> }[]; named: string[] }> {
+    if (refundIds?.length === 0) return { refunds: [], named: [] };
+    return this.registerRefunds(tx, sessionId, { refundIds });
+  }
+
+  private async registerRefunds(tx: RequestContext, sessionId: string, closure?: { refundIds: string[] | undefined }) {
+    const clientId = `${jsonbOf('refund.metadata')} ->> 'tallyClientRefundId'`;
+    const query = channelRefunds(this.connection, tx).andWhere('sale.customFields.tallyRejected IS NOT TRUE');
+    if (closure?.refundIds) query.andWhere(`${clientId} = ANY(:refundIds)`, { refundIds: closure.refundIds });
+    else query.andWhere(`${jsonbOf('refund.metadata')} ->> 'tallySessionId' = :sessionId`, { sessionId });
+    if (closure) {
+      const table = ledgerTablePath(this.connection.getRepository(tx, TallyRegisterClosureRefund));
+      query.andWhere(`NOT EXISTS (SELECT 1 FROM ${table} c WHERE c."channelId" = :claimChannel AND c."clientRefundId" = ${clientId})`,
+        { claimChannel: String(tx.channelId) });
+    }
+    const named = new Set<string>();
+    const refunds = (await query.orderBy('refund.id', 'ASC').getMany()).flatMap(refund => {
       const method = refund.metadata.tallyMethod;
-      return typeof method === 'string' && method.length ? [{ byMethod: { [method]: refund.total } }] : [];
+      if (typeof method !== 'string' || !method.length) return [];
+      if (closure?.refundIds) named.add(refund.metadata.tallyClientRefundId);
+      return [{ byMethod: { [method]: refund.total } }];
     });
+    return { refunds, named: [...named] };
   }
 
   /**

@@ -256,6 +256,9 @@ export class TallyRegisterClosure {
   @Column({ type: 'text', nullable: true })
   countNote: string | null;
 
+  @Column('simple-json', { nullable: true })
+  refundIds: string[] | null;
+
   @Column('simple-json')
   orderIds: string[];
 
@@ -361,5 +364,17 @@ export class TallyRegisterApproval {
   createdAt: Date;
 }
 
+@Entity()
+export class TallyRegisterClosureRefund {
+  @PrimaryColumn('varchar')
+  channelId: string;
+
+  @PrimaryColumn('varchar')
+  clientRefundId: string;
+
+  @Column('varchar')
+  closureId: string;
+}
+
 export const REGISTER_ENTITIES = [TallyRegister, TallyRegisterSession, TallyRegisterSessionStatus, TallyRegisterMovement, TallyRegisterClosure,
-  TallyRegisterSessionAlias, TallyRegisterApproval];
+  TallyRegisterSessionAlias, TallyRegisterApproval, TallyRegisterClosureRefund];

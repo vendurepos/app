@@ -126,10 +126,16 @@ const REGISTER_PAYLOADS: Record<string, Fields> = {
   'register.movement.void': since(1, 'movementId sessionId voids createdAt createdBy'),
   'register.closure.submit': { ...since(1, 'closureId sessionId registerId number businessDay openedAt closedAt closedBy approvedBy tillExpected '
     + 'counted periodSalesTotalMinor periodRefundsTotalMinor perpetualSalesTotalMinor perpetualRefundsTotalMinor unsyncedCount '
-    + 'unsyncedTotalMinor softwareVersion orderIds movementIds'), ...since(3, 'approval'), ...since(4, 'openingFloat'), ...since(5, 'countNote') },
+    + 'unsyncedTotalMinor softwareVersion orderIds movementIds'), ...since(3, 'approval'), ...since(4, 'openingFloat'), ...since(5, 'countNote'), ...since(7, 'refundIds') },
 };
 const METHOD_KINDS = since(1, 'cash external');
 const OPENING_FLOAT = since(4, 'countedMinor expectedMinor varianceMinor');
+
+export function refundIdsError(value: unknown): string | undefined {
+  if (!Array.isArray(value) || !value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 64 && !id.includes('\u0000'))) {
+    return 'refundIds: expected an array of non-empty strings of at most 64 characters';
+  }
+}
 
 /** A register command's unknown fields and map keys by path, worded as strictShapeErrors words them, e.g.
  * 'counted.card: unknown key in register.closure.submit version 1'; [] when none. The payload's shape is already valid. */
@@ -173,6 +179,10 @@ export function registerStrictErrors(command: Record<string, unknown>, type: str
   if (type === 'register.closure.submit' && version >= 5 && countNote !== undefined && errors.length < 10 &&
       (typeof countNote !== 'string' || !countNote.trim().length || Array.from(countNote).length > COUNT_NOTE_MAX_CODE_POINTS)) {
     errors.push(`countNote: expected a non-blank string of at most ${COUNT_NOTE_MAX_CODE_POINTS} code points`);
+  }
+  if (type === 'register.closure.submit' && version >= 7 && payload.refundIds !== undefined && errors.length < 10) {
+    const error = refundIdsError(payload.refundIds);
+    if (error) errors.push(error);
   }
   return errors;
 }

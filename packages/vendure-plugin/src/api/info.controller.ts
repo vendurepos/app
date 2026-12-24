@@ -93,7 +93,7 @@ export class TallyInfoController {
     const zones = await this.zones.getAllWithMembers(ctx);
     const taxExempt = TAX_EXEMPT_SUPPORT.taxExempt && !ctx.channel.pricesIncludeTax && ctx.userHasPermissions([tallyPosTaxExempt.Permission]);
     const advertises = await this.moneyUnits.advertises(ctx);
-    const info: TallyInfo = { contracts: { 'order.create': [...ADVERTISED_ORDER_CREATE_VERSIONS], register: REGISTER_VERSIONS.filter(v => v < 6 || advertises),
+    const info: TallyInfo = { contracts: { 'order.create': [...ADVERTISED_ORDER_CREATE_VERSIONS], register: REGISTER_VERSIONS.filter(v => v !== 6 || advertises),
       'order.refund': [...ORDER_REFUND_VERSIONS] }, taxRounding: this.taxRounding,
       storeEpoch: await this.storeEpoch.current(ctx),
       taxZone: { byAddress: this.taxByAddress, countries: this.zoneCountries(ctx, zones), strategy: this.strategyKind,

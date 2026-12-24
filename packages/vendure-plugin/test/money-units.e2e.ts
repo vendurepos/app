@@ -54,7 +54,7 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
   }
   async function info(advertises: boolean, token?: string) {
     const body = await request('info', token);
-    expect(body.contracts.register).toEqual(advertises ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5]);
+    expect(body.contracts.register).toEqual(advertises ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 7]);
     if (advertises) expect(body.moneyUnits).toBe('store');
     else expect(body).not.toHaveProperty('moneyUnits');
   }
@@ -68,9 +68,9 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
     const command = open(version);
     const message = version === 5
       ? v5RefusalMessage
-      : "register version 6 is not supported on this channel: it does not carry money in the store's units; this server supports 1, 2, 3, 4, 5";
+      : "register version 6 is not supported on this channel: it does not carry money in the store's units; this server supports 1, 2, 3, 4, 5, 7";
     expect(await send(command, token)).toEqual({ id: command.id, status: 'rejected', error: { code: 'unsupported_version', message,
-      data: { register: version === 5 ? 6 : 5 } } });
+      data: { register: version === 5 ? 6 : 7 } } });
     expect(await sessions().countBy({ id: command.payload.sessionId })).toBe(0);
     expect(await commands().countBy({ id: command.id })).toBe(0);
   }
@@ -207,7 +207,7 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
       await orders.create(ctx);
       for (const id of [randomUUID(), randomUUID()]) await orders.updateCustomFields(ctx, (await orders.create(ctx)).id, { tallyClientOrderId: id });
       expect(await bootstrapErrors()).toEqual([['Channel units-jpy-a (JPY, precision 2): register sessions: 3, register closures: 1, POS orders: 2. '
-        + 'It keeps register contract 1-5 without moneyUnits until that data is migrated. See "Money units per channel" in the @vendurepos/plugin README.', loggerCtx]]);
+        + 'It keeps register contracts 1-5 and 7 without moneyUnits until that data is migrated. See "Money units per channel" in the @vendurepos/plugin README.', loggerCtx]]);
     });
     it('B2: bootstrap is silent for EUR and for JPY without legacy sessions', async () => {
       await applied(open(4));
