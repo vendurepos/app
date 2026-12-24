@@ -13,6 +13,7 @@ const unexpected = { message: 'Stripe answered 200 with an unexpected body', unc
 
 it.each([
   { call: 'refund list read', request: (client: StripeTerminalClient) => client.listRefunds('pi_1') },
+  { call: 'recent refund list read', request: (client: StripeTerminalClient) => client.listRefundsSince(1700000000) },
   { call: 'dispute list read', request: (client: StripeTerminalClient) => client.listDisputes('pi_1') },
   { call: 'refund POST', request: (client: StripeTerminalClient) => client.createRefund('pi_1', 450, 'key-1') },
 ])('rejects a $call Stripe does not answer in time as uncertain', { timeout: 2_000 }, async ({ request }) => {
@@ -26,6 +27,28 @@ it.each([
 it.each(['listRefunds', 'listDisputes'] as const)('%s honours a deadline of its own', { timeout: 2_000 }, async list => {
   const fetch = vi.fn<FetchLike>(() => new Promise(() => {}));
   await expect(new StripeTerminalClient(secret, fetch)[list]('pi_1', 20)).rejects.toMatchObject({ uncertain: true, message: 'Stripe did not answer within 20 ms' });
+  expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+});
+
+it('lists recent refunds page by page, with or without a PaymentIntent, and refuses a malformed list', async () => {
+  const refund = { object: 'refund', id: 're_1', payment_intent: 'pi_1', status: 'succeeded', amount: 300, currency: 'eur', created: 1700000001 };
+  const { payment_intent, ...bare } = refund;
+  const list = { object: 'list', data: [refund, { ...refund, payment_intent: null }, bare], has_more: true };
+  const fetch = vi.fn<FetchLike>().mockImplementation(async () => response(list));
+  const client = new StripeTerminalClient(secret, fetch);
+  expect([await client.listRefundsSince(1700000000), await client.listRefundsSince(1700000000, 're_A&/?')]).toEqual([list, list]);
+  expect(fetch.mock.calls).toEqual(['', '&starting_after=re_A%26%2F%3F'].map(after =>
+    [`${base}/refunds?created[gte]=1700000000&limit=100${after}`, { method: 'GET', headers, signal: expect.any(AbortSignal) }]));
+  for (const body of [{}, { ...list, object: 'refund' }, { ...list, data: {} }, { ...list, has_more: 'no' }, { ...list, data: [null] },
+    ...[{ payment_intent: 1 }, { object: 'dispute' }, { id: 1 }, { status: undefined }, { amount: 1.5 }].map(change => ({ ...list, data: [refund, { ...refund, ...change }] }))]) {
+    fetch.mockResolvedValueOnce(response(body));
+    await expect(client.listRefundsSince(1700000000)).rejects.toMatchObject(unexpected);
+  }
+});
+
+it('listRefundsSince honours a deadline of its own', { timeout: 2_000 }, async () => {
+  const fetch = vi.fn<FetchLike>(() => new Promise(() => {}));
+  await expect(new StripeTerminalClient(secret, fetch).listRefundsSince(1700000000, undefined, 20)).rejects.toMatchObject({ uncertain: true, message: 'Stripe did not answer within 20 ms' });
   expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
 });
 

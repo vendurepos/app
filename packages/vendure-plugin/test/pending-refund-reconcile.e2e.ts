@@ -44,7 +44,7 @@ async function bounded<T>(work: Promise<T>, ms = 5000) {
 
 describe('pending Stripe Terminal refund reconciliation', () => {
   const stripe: StripeRefund[] = [];
-  const fake = { listRefunds: vi.fn(async (pi: string) => ({ object: 'list', has_more: false, data: stripe.filter(entry => entry.payment_intent === pi) })) };
+  const fake = { listRefunds: vi.fn(async (pi: string) => ({ object: 'list', has_more: false, data: stripe.filter(entry => entry.payment_intent === pi) })), listRefundsSince: async () => ({ object: 'list', has_more: false, data: [] }) };
   const handlerFake = { listRefunds: fake.listRefunds, createRefund: vi.fn<StripeTerminalClient['createRefund']>() };
   const handler = createStripeTerminalHandler({ clientFor: () => handlerFake as unknown as StripeTerminalClient });
   const environment = createPluginTestEnvironment({ paymentOptions: { paymentMethodHandlers: [handler] } });
@@ -1384,6 +1384,37 @@ describe('pending Stripe Terminal refund reconciliation', () => {
       expect(fake.listRefunds.mock.calls).toEqual([[pi]]);
       expect((await stored(ids[0])).state).toBe('Settled');
     } finally { await methods.delete({ code }); }
+  });
+
+  it('(s20) a Pending refund settles in the shop channel when the default channel has two methods of the same code', async () => {
+    await quiesce();
+    const { pi, ids, orderId } = await cardPayment([{ transactionId: 're_shop_channel' }]);
+    const { activeChannel } = await adminClient.query(parse('query { activeChannel { defaultTaxZone { id } defaultShippingZone { id } } }'));
+    const { createChannel } = await adminClient.query(parse(`mutation Channel($input: CreateChannelInput!) {
+      createChannel(input: $input) { ... on Channel { id token } ... on ErrorResult { message } }
+    }`), { input: { code: 'task-shop', token: 'task-shop-token', defaultLanguageCode: 'en', pricesIncludeTax: false,
+      defaultCurrencyCode: 'EUR', availableCurrencyCodes: ['EUR'], defaultTaxZoneId: activeChannel.defaultTaxZone.id,
+      defaultShippingZoneId: activeChannel.defaultShippingZone.id } });
+    expect(createChannel.token).toBe('task-shop-token');
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const code = 'stripe-terminal';
+    const original = await methods.findOneByOrFail({ code });
+    let duplicateId: ID;
+    adminClient.setChannelToken(createChannel.token);
+    try {
+      const { createPaymentMethod } = await adminClient.query(parse(`mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
+        code, enabled: true, translations: [{ languageCode: 'en', name: 'Shop terminal', description: '' }],
+        handler: { code: original.handler.code, arguments: original.handler.args },
+      } });
+      duplicateId = decode(createPaymentMethod.id);
+    } finally { adminClient.setChannelToken(ctx.channel.token); }
+    try {
+      await connection.rawConnection.createQueryBuilder().relation(Order, 'channels').of(orderId).add(decode(createChannel.id));
+      answer(pi, 're_shop_channel', 'succeeded');
+      expect(await reconciler.reconcileDue(1)).toEqual({ payments: 1 });
+      expect(fake.listRefunds.mock.calls).toEqual([[pi]]);
+      expect((await stored(ids[0])).state).toBe('Settled');
+    } finally { await methods.delete(duplicateId); }
   });
 
   it('(u1) an admin refund whose POST is uncertain is recorded Pending with its key, and stays Pending within the grace', async () => {

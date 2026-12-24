@@ -257,4 +257,13 @@ describe.skipIf(!/^sk_test_[A-Za-z0-9]+$/.test(key))('live Stripe Terminal', { t
     expect(error).toBeInstanceOf(StripeRequestError);
     expect(error).toMatchObject({ status: 404, code: 'resource_missing', uncertain: false });
   });
+
+  it('(L8) a refund made directly at Stripe is in the list of recent refunds', async () => {
+    const leg = await collect(300);
+    await present(leg);
+    await stripe('POST', `/payment_intents/${leg.paymentIntentId}/capture`);
+    const refund = await stripe<StripeRefund>('POST', '/refunds', { payment_intent: leg.paymentIntentId, amount: '100' });
+    const { data } = await new StripeTerminalClient(key).listRefundsSince(Math.floor(Date.now() / 1000) - 3600);
+    expect(data.find(entry => entry.id === refund.id)).toMatchObject({ payment_intent: leg.paymentIntentId, amount: 100, created: expect.any(Number) });
+  });
 });

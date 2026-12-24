@@ -42,12 +42,15 @@ ADR 0010's reconciler already reads Stripe's refund list for a payment, but only
 
 4. **A till refund that lost its row is left for the till for 24 hours.** If the plugin's transaction rolled back after Stripe paid, the till sends the command again and the handler adopts the Stripe refund by its key, with the items, the session and the cashier. A row written before that would take this away.
    - 24 hours after Stripe made the refund, it is recorded as a found refund that also carries the till's refund id. Until then the payment refuses other refunds with `refund_mismatch`, as today. Without this rule a till whose session has closed leaves the payment stuck for good.
-   - A resend after that is refused, because its refund id is already used. In the new `order.refund` version that refusal has its own code, and the app says the money **was** refunded. Older versions keep the code they have.
+   - A resend after that is refused, because its refund id is already used. In `order.refund` version 4 that refusal has its own code, `refund_recorded`, with what was paid in `refundedMinor`, and the app says the money **was** refunded (PR 2). Older versions keep the code they have.
+   - `refundedMinor` is the whole of what Stripe paid for this refund. When its rows come to less than the refund, the plugin first asks Stripe about each card of the order that has no row for it. While such a card cannot be read, that resend fails with a 503 and nothing is said: a total that is too low could make the cashier pay the difference again.
+   - `refund_recorded` counts only rows that are not Failed. If Stripe fails the recorded refund later, the customer has nothing, so the resend gets the code of the older versions.
+   - Only what Stripe paid is recorded. If a part of the till refund was to come from the drawer, the row holds the card's part and its note says to check the rest.
 
 5. **Three triggers.**
    - **A refund attempt**, at the till or in the admin.
    - **The admin mutation** `tallyReconcilePendingRefunds`.
-   - **The hourly task.** One new Stripe read per secret key: all refunds created in the last 7 days (`GET /refunds?created[gte]=…`, 100 a page, at most 10 pages), matched to payments by PaymentIntent. Only payments with an unrecorded refund are then reconciled, within the existing limit of 25. No stored cursor: the same window is read again each hour. A refund made before the sale reached Vendure is picked up the same way.
+   - **The hourly task.** One new Stripe read per secret key: all refunds created in the last 7 days (`GET /refunds?created[gte]=…`, 100 a page, at most 10 pages), matched to payments by PaymentIntent. Only payments with an unrecorded refund are then reconciled, the oldest such refund first. They take at most 10 of the 25 payments of a run, so refunds that are Pending always get their turn. All the lists together get 60 seconds. No stored cursor: the same window is read again each hour. A payment is reconciled in the first channel of its order in which exactly one Stripe Terminal method fits it: Vendure puts every order and method in the default channel too, so a method per shop under one code makes two there. A payment without such a channel takes no place and logs a warning. One whose code now belongs to a method that is not Stripe Terminal is skipped without a warning. A refund made before the sale reached Vendure is picked up the same way.
 
    Not order reads: that would cost a Stripe call for every paid card order anyone opens.
 
@@ -84,8 +87,11 @@ ADR 0010's reconciler already reads Stripe's refund list for a payment, but only
 - While Stripe cannot be reached, a found refund that is not recorded yet cannot be seen. A refund that reaches a card then fails too, because it needs Stripe. A refund of a split sale that takes only cash goes through. The changelog must say so.
 - A store that goes back to an older plugin release loses the rule of decision 6: the found rows stay, and the older release refunds what is left without asking. The changelog must say so.
 - With a till older than version 4, a refund that takes only cash still passes after a found refund, so the same goods can be paid back in Stripe and from the drawer, as today. The changelog must say so.
-- A store with no scheduler (our demo store is one) records only on a refund attempt or the mutation. The README must say so.
-- After the upgrade to PR 3, the first task run records up to 7 days of older Stripe refunds, dated that day. Older ones are recorded when someone next refunds that order. The changelog must say so.
+- A store with no scheduler, or no worker process (our demo store has none), records only on a refund attempt or the mutation. The README must say so.
+- After the upgrade to PR 3, the first task runs record the Stripe refunds of the 7 days before it, 10 payments an hour, each dated when it is recorded. A refund that turns 7 days old before its turn comes is left out. That one, and older ones, are recorded when someone next refunds that order. The changelog must say so.
+- The task does not see a refund beyond the newest 1,000 of the 7 days, or one that a slow Stripe account keeps it from reading in the 60 seconds. It logs a warning. Such a refund is recorded when someone refunds the order or runs the mutation.
+- The task does not record a refund when no channel of the order has exactly one Stripe Terminal method that fits the payment. It logs a warning each hour. The changelog must say so.
+- A refund that cannot be recorded (above what was paid, another currency, an unknown status) takes one of the 10 places each hour until it is 7 days old.
 - Not covered: a refund that Stripe fails after showing it `succeeded` (ADR 0010's known gap; only a webhook sees it).
 
 ## To prove before merge
@@ -113,7 +119,7 @@ ADR 0010's reconciler already reads Stripe's refund list for a payment, but only
 
 **PR 3**
 - The task run twice gives one row; the 24 hour rule on both sides of the limit; a late resend is refused and pays nothing.
-- On the live Stripe test account: the list by date returns refunds made outside the plugin, and the restricted key we document may read it.
+- On the live Stripe test account: the list by date returns refunds made outside the plugin. (Proven. A restricted key was not tried: our test setup takes only full test keys. The list is the same Stripe resource as the refunds of one payment, which the plugin reads already.)
 
 ## Size
 

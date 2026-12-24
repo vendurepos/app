@@ -24,6 +24,7 @@ describe('Stripe refunds that no Refund row stands for (#1294)', () => {
   const fake = {
     retrievePaymentIntent: vi.fn(async (pi: string) => intents.get(pi)!),
     /* Newest first, as Stripe lists them. */ listRefunds: vi.fn(async (pi: string) => ({ object: 'list' as const, has_more: false, data: stripe.filter(entry => entry.payment_intent === pi).reverse() })),
+    listRefundsSince: vi.fn(async (createdGte: number) => ({ object: 'list' as const, has_more: false, data: stripe.filter(entry => entry.created! >= createdGte).reverse() })),
     listDisputes: vi.fn(async () => ({ object: 'list' as const, has_more: false, data: [] })),
     createRefund: vi.fn(async (pi: string, amount: number, key: string) => atStripe(pi, amount, { key })),
   };
@@ -167,9 +168,9 @@ describe('Stripe refunds that no Refund row stands for (#1294)', () => {
     expect([await rows(sale), await notes(sale)]).toEqual([[], []]);
   });
 
-  it('(7, 8) a till refund is left to the till; a key that only looks like one is not', async () => {
+  it('(7, 8) a till refund is left to the till for 24 hours; a key that only looks like one is not', async () => {
     const sale = await cardSale();
-    atStripe(sale.pi, 300, { key: `tally-refund-any-text-${sale.pi}-${sale.paymentId}`, age: 7 * 24 * 60 * MINUTE });
+    atStripe(sale.pi, 300, { key: `tally-refund-any-text-${sale.pi}-${sale.paymentId}`, age: 24 * 60 * MINUTE - MINUTE });
     expect([await run(sale), await rows(sale)]).toEqual([[], []]);
     const start = atStripe(sale.pi, 100, { key: `tally-refund-${randomUUID()}-${sale.pi}`, age: 6 * MINUTE });
     const other = atStripe(sale.pi, 200, { key: `tally-refund-${randomUUID()}-${sale.pi}-1${sale.paymentId}` });
@@ -319,24 +320,24 @@ describe('Stripe refunds that no Refund row stands for (#1294)', () => {
     expect(ids.sort()).toEqual(stripe.map(entry => entry.id).sort());
   });
 
-  it('(22) an order read and the scheduled task record nothing and ask Stripe no more than before', async () => {
+  it('(22) an order read records nothing and asks Stripe no more than before; the scheduled task records', async () => {
     const sale = await cardSale();
     const calls = () => fake.listRefunds.mock.calls.filter(([pi]) => pi === sale.pi).length;
     const read = () => adminClient.query(parse('query Order($id: ID!) { order(id: $id) { payments { refunds { id state } } } }'), { id: sale.id });
     const refund = atStripe(sale.pi, 300);
     await read();
-    await reconciler.reconcileDue(25);
     expect(calls()).toBe(0);
-    // With a Pending row both ask Stripe once, as before, and still leave the other refund alone.
+    // With a Pending row the read asks Stripe once, as before, and still leaves the other refund alone.
     refund.status = 'pending';
     await run(sale);
     fake.listRefunds.mockClear();
-    atStripe(sale.pi, 200);
+    const other = atStripe(sale.pi, 200);
     await read();
     expect(calls()).toBe(1);
+    expect(await brief(sale)).toEqual([[300, 'Pending', refund.id]]);
     await reconciler.reconcileDue(25);
     expect(calls()).toBe(2);
-    expect(await brief(sale)).toEqual([[300, 'Pending', refund.id]]);
+    expect(await brief(sale)).toEqual([[300, 'Pending', refund.id], [200, 'Settled', other.id]]);
   });
 
   it('(23) the store report falls on the day it is recorded; the day of the sale, the drawer and the shift stay', async () => {
@@ -352,8 +353,10 @@ describe('Stripe refunds that no Refund row stands for (#1294)', () => {
     expect(saleDay.byDay).toMatchObject([{ salesMinor: 1000, refundsMinor: 0 }]);
     atStripe(sale.pi, 300, { age: 23 * 60 * MINUTE });
     await run(sale);
-    const [row] = await rows(sale);
-    expect(await report(row.createdAt.toISOString().slice(0, 10))).toMatchObject({ refunds: { count: 1, totalMinor: 300 }, byDay: [{ salesMinor: 0, refundsMinor: 300 }] });
+    // Postgres turns the stored local time into the UTC day, as the report does: TypeORM's date depends on the zone this test runs in (#1330).
+    const [{ day }] = await connection.rawConnection.query(`SELECT to_char("createdAt" AT TIME ZONE current_setting('TimeZone') AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day
+      FROM refund WHERE "paymentId" = $1`, [sale.paymentId]);
+    expect(await report(day)).toMatchObject({ refunds: { count: 1, totalMinor: 300 }, byDay: [{ salesMinor: 0, refundsMinor: 300 }] });
     expect(await report(createdAt.slice(0, 10))).toEqual(saleDay);
     expect((await shift()).expected).toEqual(figures.expected);
   });
