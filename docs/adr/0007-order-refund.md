@@ -57,7 +57,7 @@ TallyUI's `vendureRefundable` counts a line's refundable quantity as its current
    - One refund counts in one closure: the first stored closure that names it wins. The row is kept in `tally_register_closure_refund`, whose primary key is the channel and the client refund id, and written in the closure's own transaction after the approval check. When two closures race for one refund, the second one waits on that key, is answered 409 `in_progress` (503 `transient` at an isolation above READ COMMITTED), and leaves the refund out when it is sent again.
    - Any later closure leaves out a refund that is named already, with or without a list of its own. A closure without a list writes no row, since it named nothing. So while tills change over, one refund can come off an older closure and the later one that names it (ADR-107).
    - A left-out or unknown id is no error. It is in the variance of the closure, and the ids are stored on it as sent.
-   - The counted approval form takes the lists and uses the same method as the closure, so the two agree.
+   - The counted approval form takes the lists and reads the refunds with the same method as the closure, so the two agree on refunds. Its payments come from the live figure, which can differ from the closure's (README, Register version 7, known limits).
 
 ## Consequences
 
