@@ -86,7 +86,7 @@ ADR 0010's reconciler already reads Stripe's refund list for a payment, but only
 - While Stripe cannot be reached, a found refund that is not recorded yet cannot be seen. A refund that reaches a card then fails too, because it needs Stripe. A refund of a split sale that takes only cash goes through. The changelog must say so.
 - A store that goes back to an older plugin release loses the rule of decision 6: the found rows stay, and the older release refunds what is left without asking. The changelog must say so.
 - With a till older than version 4, a refund that takes only cash still passes after a found refund, so the same goods can be paid back in Stripe and from the drawer, as today. The changelog must say so.
-- A store with no scheduler (our demo store is one) records only on a refund attempt or the mutation. The README must say so.
+- A store with no scheduler, or no worker process (our demo store has none), records only on a refund attempt or the mutation. The README must say so.
 - After the upgrade to PR 3, the first task run records up to 7 days of older Stripe refunds, dated that day. Older ones are recorded when someone next refunds that order. The changelog must say so.
 - The task does not see a refund beyond the newest 1,000 of the 7 days, or one that a slow Stripe account keeps it from reading in the 60 seconds. It logs a warning. Such a refund is recorded when someone refunds the order or runs the mutation.
 - A refund that cannot be recorded (above what was paid, another currency, an unknown status) takes one of the 10 places each hour until it is 7 days old.
