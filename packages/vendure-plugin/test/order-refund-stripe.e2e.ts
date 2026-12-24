@@ -1743,4 +1743,33 @@ describe('order.refund on Stripe Terminal tenders', () => {
     stripe.push({ object: 'refund', id: 're_' + randomUUID().replaceAll('-', ''), amount: 400, currency: 'eur', status: 'succeeded', payment_intent: sale.pi, metadata: {} });
     await held(sale.order, command, [landed], [[sale.encoded, 400, 'Settled']]);
   });
+
+  it('(x15) an empty refund under the clientRefundId of a refund that landed is held, and with nothing at Stripe it is refused with nothing_to_refund', async () => {
+    const { order } = await stripeSale();
+    const command = await moneyRefund(order, 700);
+    await lose(command);
+    await held(order, await moneyRefund(order, 0, command.payload.clientRefundId), stripe);
+    const other = await stripeSale();
+    const empty = await moneyRefund(other.order, 0);
+    expect(await post(empty)).toEqual({ id: empty.id, status: 'rejected', error: { code: 'nothing_to_refund', message: 'Nothing to refund' } });
+    expect(postedBy(empty.payload.clientRefundId)).toEqual([]);
+    await nothingStored(other.order, empty);
+  });
+
+  it('(x16) a refund that landed and now names a cash rounding the sale did not take is held, and with nothing at Stripe it is refused with the rounding amount_mismatch', async () => {
+    const rounded = async (order: ReadOrder, clientRefundId?: string) => {
+      const command = await moneyRefund(order, 700, clientRefundId);
+      return { ...command, version: 2, payload: { ...command.payload, cashRoundingMinor: -2 } };
+    };
+    const { order } = await stripeSale();
+    const command = await moneyRefund(order, 700);
+    await lose(command);
+    await held(order, await rounded(order, command.payload.clientRefundId), stripe);
+    const other = await stripeSale();
+    const refusedOne = await rounded(other.order);
+    expect(await post(refusedOne)).toEqual({ id: refusedOne.id, status: 'rejected', error: { code: 'amount_mismatch',
+      message: 'This sale took no cash rounding to hand back.', data: { expectedRoundingMinor: 0, requestedRoundingMinor: -2 } } });
+    expect(postedBy(refusedOne.payload.clientRefundId)).toEqual([]);
+    await nothingStored(other.order, refusedOne);
+  });
 });
