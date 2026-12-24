@@ -13,7 +13,7 @@
 
 - **Refunds made in Stripe are found without anyone asking (#1294).** Once an hour the task reads the refunds of the last 7 days from Stripe, once for each secret key, and records those that Vendure lacks: one refund each, with Stripe's amount, a private note, no items and no till session. It never moves money. It needs a scheduler such as `DefaultSchedulerPlugin`. A store without one works as before.
 - **A till refund that Vendure lost is recorded after 24 hours (#1294).** It gets the till's refund id, so sending it again never pays twice. The refund has no items and is not part of any till session. Its note says to check the items, and any part that was not paid to the card.
-- `order.refund` version 4 has a new refusal, `refund_recorded`: the refund was already paid, and `refundedMinor` says how much, over all cards of the order. When Vendure has only a part of the refund and Stripe cannot be read for another card of the order, the answer is 503 and the till tries again. Versions 1 to 3 keep `invalid_payload`. No POS app sends version 4 yet.
+- `order.refund` version 4 has a new refusal, `refund_recorded`: the refund was already paid, and `refundedMinor` says how much, over all cards of the order. When Vendure has only a part of the refund and Stripe cannot be read for another card of the order, the answer is 503 and the till tries again. Versions 1 to 3 keep `invalid_payload`. The VendurePOS till sends version 4.
 
 ### Fixed
 

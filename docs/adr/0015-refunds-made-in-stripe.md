@@ -1,6 +1,6 @@
 # 0015. Refunds made in Stripe are recorded in Vendure
 
-Status: Accepted by the front desk, 2026-12-23 (vendurepos/app#1294). Rewritten the same day after a second opinion broke decisions 4 and 6. Merges with PR 1.
+Status: Accepted by the front desk, 2026-12-23 (vendurepos/app#1294). Rewritten the same day after a second opinion broke decisions 4 and 6. Merges with PR 1. PR 2 (the till asks) and PR 3 (the hourly task) followed on 2026-12-24.
 Date: 2026-12-23
 
 ## Context
@@ -81,7 +81,7 @@ ADR 0010's reconciler already reads Stripe's refund list for a payment, but only
 ## Consequences
 
 - Store reports fall by the amount on the day it is recorded. The drawer, the shift and the stock do not change.
-- After PR 1 alone, found refunds are recorded and the reports are right, but the till still refuses, as today. It can refund again when PR 2 is live and the store runs the plugin release with PR 1. In the admin a new attempt after 30 seconds works from PR 1 on.
+- After PR 1 alone, found refunds are recorded and the reports are right, but the till still refuses, as today. It can refund again when PR 2 is live and the store runs the plugin release with PR 1 (0.16.0 or later). In the admin a new attempt after 30 seconds works from PR 1 on.
 - A till refund of more than the payment has left is refused for the amount, as after an amount-only admin refund today. Putting those goods back in stock is then a Vendure admin job.
 - A merchant with a mail or accounting subscriber on refund events gets the events for each found refund.
 - While Stripe cannot be reached, a found refund that is not recorded yet cannot be seen. A refund that reaches a card then fails too, because it needs Stripe. A refund of a split sale that takes only cash goes through. The changelog must say so.
