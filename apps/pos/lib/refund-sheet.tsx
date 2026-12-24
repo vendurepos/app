@@ -135,7 +135,7 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
           return refund && vendureRefundResultToIso({ id: payload.clientRefundId, status: 'duplicate', refund }, units).refund!;
         },
       }, openSessionId);
-      const answer = refundAnswer(envelope, attempt, order.currencyCode, t);
+      const answer = refundAnswer(envelope, attempt, order.currencyCode, t, units.precision);
       setCorrection(answer.correction);
       setMessage(answer.message);
       // The store refused that id, so the cashier's next try is a new refund, built from the store's current order (#581).

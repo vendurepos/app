@@ -2,13 +2,18 @@ import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload, OrderRefundResult } from '@tallyui/core';
 import type { CommandTransport, TransportOutcome } from '@tallyui/pos';
 
+// TallyUI 6.56.0 types only versions 1 to 3. foundRefundsMinor is in the store's raw units.
+export type RefundVersion = 1 | 2 | 3 | 4;
+export type FoundRefundsPayload = OrderRefundPayload & { foundRefundsMinor?: number };
+
 /** The same command (same ids) at a lower version, without the keys that version does not have. Takes the ISO payload and the store-unit wire alike. */
-export function refundAtVersion(envelope: OrderRefundEnvelope, version: 1 | 2 | 3): OrderRefundEnvelope {
-  const { cashierCheckId, cashRoundingMinor, ...payload } = envelope.payload;
-  return { ...envelope, version, payload: {
+export function refundAtVersion(envelope: OrderRefundEnvelope, version: RefundVersion): OrderRefundEnvelope {
+  const { cashierCheckId, cashRoundingMinor, foundRefundsMinor, ...payload } = envelope.payload as FoundRefundsPayload;
+  return { ...envelope, version: version as OrderRefundEnvelope['version'], payload: {
     ...payload,
     ...(version >= 2 && cashRoundingMinor !== undefined ? { cashRoundingMinor } : {}),
     ...(version >= 3 && cashierCheckId !== undefined ? { cashierCheckId } : {}),
+    ...(version >= 4 && foundRefundsMinor !== undefined ? { foundRefundsMinor } : {}),
   } };
 }
 
@@ -42,7 +47,8 @@ export type RefundReaders = {
 
 /**
  * Sends one refund at the version the store speaks now (#1297). It lives in the transport so the stored record keeps its
- * first envelope and every later press repeats the same path. A refusal is passed on only when nothing was refunded.
+ * first envelope and every later press repeats the same path. A refusal is passed on only when nothing was refunded, or when it
+ * says itself what Stripe already paid (refund_recorded).
  */
 export function recoveringRefundTransport(base: CommandTransport<OrderRefundEnvelope>, { resent, readVersion, readRefund }: RefundReaders & {
   /** This command may have reached the store before this press. */
@@ -58,17 +64,21 @@ export function recoveringRefundTransport(base: CommandTransport<OrderRefundEnve
     if (results.length !== 1 || results[0].status !== 'rejected') return outcome;
     const code = results[0].error?.code;
 
-    if (code === 'unsupported_version') {
-      const isLower = (value: unknown): value is 1 | 2 => Number.isInteger(value) && (value as number) >= 1 && (value as number) < version;
+    if (code === 'unsupported_version' && !('foundRefundsMinor' in payload)) {
+      const isLower = (value: unknown): value is 1 | 2 | 3 => Number.isInteger(value) && (value as number) >= 1 && (value as number) < version;
       const named = results[0].error?.data?.orderRefund;
       const lower = isLower(named) ? named : await storeVersion();
       if (isLower(lower)) return send(refundAtVersion(envelope, lower));
     }
     // Nothing was sent before a fresh command, so its refusal is true. A mismatch means the store already holds this command.
-    if (!resent && code !== 'idempotency_mismatch') return outcome;
+    if (!resent && code !== 'idempotency_mismatch' && code !== 'refund_recorded') return outcome;
 
     let refund: OrderRefundResult | null;
-    try { refund = await readRefund(payload); } catch { return { kind: 'retry', reason: 'refund_read_failed' }; }
+    try { refund = await readRefund(payload); } catch {
+      // refund_recorded already says what was paid. A different total on the order would throw on every press.
+      if (code === 'refund_recorded') return outcome;
+      return { kind: 'retry', reason: 'refund_read_failed' };
+    }
     if (refund) return { kind: 'results', results: [{ id, status: 'duplicate', refund } satisfies CommandResult] };
     // Not on the order: these answers still do not say the store refused the refund (it may wait for an admin).
     if (code === 'unsupported_version' || code === 'idempotency_mismatch') return { kind: 'retry', reason: code };
