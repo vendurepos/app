@@ -8,16 +8,19 @@
 ### Fixed
 
 - **The till no longer says that nothing was refunded when Stripe already holds money for the refund (#1327).** Stripe paid a refund, the answer was lost, and the order changed before the till sent the refund again. The plugin then refused it, the till dropped it and said that nothing was refunded, and giving the money in cash paid the customer twice. The plugin now looks at Stripe before it refuses. If Stripe holds money for this very refund, nothing is stored and nothing more is paid. The answer (HTTP 409, `needs_admin`, reason `held_at_stripe`) names the amount and the refunds at Stripe, and the till keeps the refund. The same goes when one of two cards was refunded and Stripe declines the other (that part of #1320), and when a refund was sent before its register was closed. A register with such a refund can still sell, refund other orders and close.
-- **A refund that Stripe paid is no longer paid again in cash (#1326).** This needed an order paid with a card first and cash second, a lost answer, and an unfinished dashboard refund that took all that was left on the card. The plugin now looks at Stripe before it pays such a refund from the cash.
+- **A refund that Stripe paid is no longer paid again in cash (#1326).** This needed an order paid with a card first and cash second, a lost answer, and a dashboard refund that took all that was left on the card without being made at Stripe: one that is unfinished, or one that was settled by hand. The plugin now looks at Stripe before it pays such a refund from the cash.
 
 ### Upgrading
 
 1. **Update the plugin at any time.** An updated POS app names the amount. An older one says only that a manager must check the refund in the store admin before any money is handed over.
-2. **When a till says that Stripe already holds money:** look up the refund that it names in Stripe. Do not give cash for it. The refund stays on the till, and that till starts no other refund of the order, until the refund can be recorded. In the case of #1326 that is when the unfinished dashboard refund has been marked as failed.
+2. **When a till says that Stripe already holds money:** look up the refund that it names in Stripe. Do not give cash for it. The refund stays on the till, and that till starts no other refund of the order, until the refund can be recorded. In the case of #1326 that is when the unfinished dashboard refund has been marked as failed. Do not settle that dashboard refund by hand: it cannot be undone, and the till's refund then stays held.
 
 ### Known gaps
 
 - **A refund that is held can stay on the till for good.** Nothing records it by itself yet. Vendure does not show the money that Stripe paid, so do not refund the order from the dashboard or from another till without looking in Stripe first.
+- **The till drops a held refund when a later try is refused (#1337).** That happens when "Send again" is pressed under an account that may not refund, or, on an order with one card, after a second payment method got the same code. The till can then say that nothing was refunded. Look in Stripe before you give cash.
+- **While Stripe cannot be read, a refund on an order with a Stripe Terminal card can wait.** After a revoked key, or a change of Stripe account on an order with two cards, that does not end by itself. The till starts no other refund of the order until the plugin can read the payment at Stripe again.
+- **An order paid in cash first can still pay a refund twice.** This needs a dashboard refund on the cash that is unfinished when the till sends the refund, so that the card pays it, a lost answer, and that dashboard refund marked as failed before the till sends the refund again. The refund is then paid from the cash without a look at Stripe.
 - **When no single payment method can be used to read Stripe, a refund that the order no longer allows is still refused (one card).** An earlier try may have been paid. Look in Stripe before you give cash.
 - **A refund sent as a cash refund is still answered without a look at Stripe.**
 

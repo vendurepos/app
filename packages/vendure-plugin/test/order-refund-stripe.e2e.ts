@@ -1772,4 +1772,30 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(postedBy(refusedOne.payload.clientRefundId)).toEqual([]);
     await nothingStored(other.order, refusedOne);
   });
+
+  it('(x17) when the dashboard refund that took the card is settled by hand, a refund that landed is still held, waits while Stripe cannot be read, and with nothing at Stripe is paid in cash once', async () => {
+    const settledByHand = async (lands = true) => {
+      const sale = await cardTaken(lands);
+      const pending = await connection.rawConnection.getRepository(Refund).findOneByOrFail({ paymentId: sale.paymentId, state: 'Pending' });
+      expect(await adminClient.query(parse(`mutation Settle($input: SettleRefundInput!) {
+        settleRefund(input: $input) { ... on Refund { state } ... on ErrorResult { errorCode message } } }`),
+      { input: { id: encode(pending.id), transactionId: 'by-hand' } })).toEqual({ settleRefund: { state: 'Settled' } });
+      return { ...sale, others: [[sale.encoded, 500, 'Settled']] as Row[] };
+    };
+    const { command, order, pi, others } = await settledByHand();
+    await held(order, command, stripe, others);
+    expect(stripe.map(refund => refund.amount)).toEqual([300]);
+    await whileUnreadable(pi, expired(), async () => {
+      await transient(command);
+      await nothingStored(order, command, others);
+    });
+    stripe.length = 0;
+    const nothing = await settledByHand(false);
+    for (const status of ['applied', 'duplicate']) {
+      expect(await post(nothing.command)).toMatchObject({ status, refund: { byMethod: { cash: 300 }, refunds: [{ paymentId: cashOf(nothing), totalMinor: 300, state: 'Settled' }] } });
+    }
+    expect(postedBy(nothing.command.payload.clientRefundId)).toEqual([]);
+    expect((await readOrder(nothing.order.id)).payments.flatMap(row => row.refunds.map(refund => [row.id, refund.total, refund.state])).sort())
+      .toEqual([...nothing.others, [cashOf(nothing), 300, 'Settled']].sort());
+  });
 });

@@ -297,8 +297,9 @@ export class RefundService {
           return { plan, left };
         };
         let { plan, left } = planOf();
-        // #1326: a Pending refund on a card that stands before a payment of the plan may be why the plan left that card, on which an earlier send can have paid.
-        const passedOver = () => cards[0].refunds.some(refund => refund.state === 'Pending') && plan.some(({ payment }) => tenders.indexOf(payment) > tenders.indexOf(cards[0]));
+        // #1326: a Pending refund on a card that stands before a payment of the plan may be why the plan left that card, on which an earlier send can have paid; one settled by hand, so without a Stripe refund, is no different.
+        const passedOver = () => cards[0].refunds.some(({ state, metadata }) => state === 'Pending'
+          || (state === 'Settled' && !(typeof metadata?.stripeRefundId === 'string' && metadata.stripeRefundId.length > 0))) && plan.some(({ payment }) => tenders.indexOf(payment) > tenders.indexOf(cards[0]));
         // #1321: with one card, ask only when the plan reaches it or passed it over (a late refund has asked already, #1328), so that any other refund in cash never waits for Stripe; what Stripe already holds changes the plan.
         if (cards.length === 1 && !(version >= 4 && unconfirmed) && payload.destination !== 'cash' && (plan.some(({ payment }) => isTallyStripePayment(payment)) || passedOver())) {
           await askStripe();
