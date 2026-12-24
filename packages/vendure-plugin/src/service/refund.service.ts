@@ -191,14 +191,15 @@ export class RefundService {
           }
         };
         const unreadable = (payment: Payment) => new Error(`refund_uncertain: payment ${this.orders.encodeId(payment.id)} has no single Stripe Terminal method in this channel with the code ${payment.method}, so its Stripe refunds cannot be read; give exactly one that code`);
-        // Ask Stripe about each card that has no row yet (ADR 0015 decision 4). If the total is too low, the cashier could pay the difference again.
+        // Ask Stripe about cards without rows only when the recorded total falls short, so an unreadable card cannot block a fully recorded refund (ADR 0015 decision 4).
         if (recordedRows.length) {
+          const recordedMinor = recordedRows.reduce((sum, row) => sum + row.total, 0);
           const lacking = cards.filter(payment => !recordedRows.some(row => idsAreEqual(row.payment.id, payment.id)));
-          if (lacking.length) {
+          if (recordedMinor < payload.totalMinor && lacking.length) {
             await askStripe(lacking);
             if (unread.length) throw unreadable(unread[0]);
           }
-          const refundedMinor = recordedRows.reduce((sum, row) => sum + row.total, 0) + [...found.values()].reduce((sum, amount) => sum + amount, 0);
+          const refundedMinor = recordedMinor + [...found.values()].reduce((sum, amount) => sum + amount, 0);
           throw new Unstored(refuse(id, 'refund_recorded',
             `clientRefundId: ${payload.clientRefundId} was already refunded in Stripe and is refund ${this.orders.encodeId(good.id)}; nothing more was refunded`,
             { refundedMinor }));

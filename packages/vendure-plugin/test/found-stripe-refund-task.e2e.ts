@@ -654,4 +654,38 @@ describe('the hourly task and refunds made in Stripe (#1294)', () => {
     expect(answer).toEqual(recorded(command, row, first.amount));
     expect([posts(), await brief(sale)]).toEqual([0, [[first.amount, 'Settled', first.id]]]);
   });
+
+  it.each([
+    ['does not answer', new StripeRequestError('Stripe did not answer within 15000 ms', undefined, undefined, true)],
+    ['does not know the payment', new StripeRequestError('No such payment_intent', 404, 'resource_missing', false)],
+  ])('(h19) the whole refund is recorded on the first card and Stripe %s for the second card', async (_, error) => {
+    const sale = await sell([['card', 1000], ['card', 1000]]);
+    const command = await tillRefund(sale, 800);
+    const [first] = await lose(command, LOST);
+    await task();
+    expect(await brief(sale)).toEqual([[800, 'Settled', first.id]]);
+    const [row] = await rows(sale);
+    fake.listRefunds.mockImplementation(async pi => {
+      if (pi === sale.cards[1].pi) throw error;
+      return listOf(pi);
+    });
+    try {
+      expect(await post(command)).toEqual(recorded(command, row, 800));
+      expect(posts()).toBe(0);
+    } finally { fake.listRefunds.mockImplementation(listOf); }
+  });
+
+  it('(h20) a partially recorded refund gets 503 naming the second payment when two methods share its code', async () => {
+    const sale = await sell([['card', 1000], ['card', 1000]]);
+    const command = await tillRefund(sale, 1500);
+    const [first] = await lose(command, LOST, { paidBefore: 1, lands: false });
+    await task();
+    expect(await brief(sale)).toEqual([[first.amount, 'Settled', first.id]]);
+    const twin = await addMethod('stripe-terminal', KEY);
+    try {
+      const logged = await warnings(async () => expect((await send(command)).status).toBe(503));
+      expect(logged.join('\n')).toContain(`refund_uncertain: payment ${sale.cards[1].encoded} has no single Stripe Terminal method`);
+      expect(posts()).toBe(0);
+    } finally { await connection.rawConnection.getRepository(PaymentMethod).delete(decode(twin)); }
+  });
 });
