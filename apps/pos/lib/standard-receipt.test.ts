@@ -81,12 +81,14 @@ for (const paper of ['80mm', '58mm'] as const) {
     const data = (bad: string) => ({
       ...receipt, header: { ...receipt.header, storeName: 'Demo' + bad + ' store' },
       lineItems: [{ ...receipt.lineItems[0], name: 'Mu' + bad + 'g', sku: 'A' + bad + '1',
+        attributes: { ['Si' + bad + 'ze']: 'La' + bad + 'rge' },
         displayDiscounts: [{ label: 'Pro' + bad + 'mo', amountMinor: 10 }] }],
       fees: [{ name: 'Ba' + bad + 'g', amountMinor: 10 }],
       payments: [{ ...receipt.payments[0], reference: 'pi_' + bad + '123' }],
       footer: { note: 'Gift' + bad + 'wrap' },
     });
     const clean = dialogReceiptHtml(data(''), LOCALE, paper);
+    expect(clean).toContain('Size: Large');
     expect(dialogReceiptHtml(data('\u000b'), LOCALE, paper)).toBe(clean);
     expect(dialogReceiptHtml(data('\ud800'), LOCALE, paper)).toBe(clean);
   });

@@ -95,6 +95,7 @@ for (const [paper, columns] of [['80mm', 42], ['58mm', 32]] as const) {
     const data = (bad: string) => ({
       ...receipt, header: { ...receipt.header, storeName: 'Demo' + bad + ' store' },
       lineItems: [{ ...receipt.lineItems[0], name: 'Mu' + bad + 'g', sku: 'A' + bad + '1',
+        attributes: { ['Si' + bad + 'ze']: 'La' + bad + 'rge' },
         displayDiscounts: [{ label: 'Pro' + bad + 'mo', amountMinor: 10 }] }],
       fees: [{ name: 'Ba' + bad + 'g', amountMinor: 10 }],
       payments: [{ ...receipt.payments[0], reference: 'pi_' + bad + '123' }],

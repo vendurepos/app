@@ -6,10 +6,10 @@ it('removes characters outside XML 1.0 Char and keeps whitespace and valid Unico
   expect(xmlSafe('\t\n\ré漢😀')).toBe('\t\n\ré漢😀');
 });
 
-it('copies nested objects and arrays without changing keys, non-string values or the input', () => {
+it('cleans keys and string values in nested objects and arrays without changing non-string values or the input', () => {
   const input = { 'a\u000b': [{ note: 'Gift\u000bwrap', missing: undefined }], values: [1, true, false, null, 'a\u0000b'] };
   const result = xmlSafe(input);
-  expect(result).toStrictEqual({ 'a\u000b': [{ note: 'Giftwrap', missing: undefined }], values: [1, true, false, null, 'ab'] });
+  expect(result).toStrictEqual({ a: [{ note: 'Giftwrap', missing: undefined }], values: [1, true, false, null, 'ab'] });
   expect(input['a\u000b'][0].note).toBe('Gift\u000bwrap');
   expect(input.values[4]).toBe('a\u0000b');
 });
