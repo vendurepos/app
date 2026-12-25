@@ -1,4 +1,5 @@
 import { createOrderBuilder, finalizeOrder, parkedOrderSummaries$, readFresh, writeOrderDraft } from '@tallyui/pos';
+import type { Order, Payment, PosOrderPayment } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { firstValueFrom } from 'rxjs';
@@ -113,4 +114,52 @@ it('releases the second draft before rejecting with the first write error', asyn
   await expect(releaseOthersLiveDrafts(drafts, store.orders, bob, { now })).rejects.toBe(failure);
   expect(await saved('a')).toMatchObject({ live });
   expect(await saved('b')).toMatchObject({ unfinished: { sessionId: live.sessionId, at: now.toISOString() } });
+});
+
+const reopened = { id: 'original', method: 'cash', amountMinor: 500, reopened: true, takenAt: '2026-12-01T09:00:00.000Z' } as const;
+const cash = { id: 'own', method: 'cash', amountMinor: 452, takenAt: live.at } as const;
+const second = { ...cash, id: 'second', takenAt: '2026-12-01T10:01:00.000Z' };
+const server = { id: crypto.randomUUID(), method: 'external', amountMinor: 452, captureMode: 'server', status: 'pending' } as const;
+const held = { takenAt: cash.takenAt };
+const copies: {
+  row: string; payments: Payment[]; successors: Partial<PosOrderPayment>[]; park: boolean; storeOrder?: Order['storeOrder'];
+}[] = [
+  { row: 'a', payments: [reopened, cash], successors: [{}], park: true },
+  { row: 'b', payments: [reopened, cash], successors: [held], park: false },
+  { row: 'c', payments: [reopened], successors: [{}], park: false },
+  { row: 'd', payments: [cash], successors: [{}], park: false },
+  { row: 'e voided', payments: [reopened, { ...cash, status: 'voided' }], successors: [{}], park: false },
+  { row: 'e failed', payments: [reopened, { ...cash, status: 'failed' }], successors: [{}], park: false },
+  { row: 'f', payments: [reopened, server], successors: [{}], park: true },
+  { row: 'g', payments: [reopened, server], successors: [{ id: server.id, method: 'external', captureMode: 'server' }], park: false },
+  { row: 'h', payments: [reopened, { ...cash, takenAt: undefined, status: 'captured' }], successors: [{}], park: false },
+  { row: 'i', payments: [reopened, cash], successors: [{}], storeOrder: { id: '1', revision: '1' }, park: false },
+  { row: 'j', payments: [reopened, { ...cash, locked: true }], successors: [{}], park: false },
+  { row: 'k', payments: [reopened, cash, second], successors: [held, { takenAt: second.takenAt }], park: false },
+  { row: 'l', payments: [reopened, cash], successors: [{ ...held, method: 'external' }], park: true },
+  { row: 'm', payments: [reopened, cash], successors: [], park: true },
+];
+
+it.each(copies)('row $row releases Ann’s copy only if it survives restart', async ({ payments, successors, storeOrder, park }) => {
+  const order = sale('copy');
+  await writeOrderDraft(drafts, { ...order, payments, storeOrder }, undefined, { live, parkedBy: ann });
+  for (const payment of successors) {
+    const stored = finalizeOrder(order, { registerId: live.registerId, cashierRef: ann });
+    await store.orders.insert({ ...stored, payments: [{ ...stored.payments[0], ...payment }] });
+  }
+  const [before] = await readFresh(drafts, { selector: {} });
+  await releaseOthersLiveDrafts(drafts, store.orders, bob, { now });
+  const { live: original, ...saved } = JSON.parse(before.data);
+  const unfinished = { sessionId: original.sessionId, at: now.toISOString() };
+  const expected = park ? { ...before, data: JSON.stringify({ ...saved, parkedBy: ann, unfinished }) } : before;
+  expect(await readFresh(drafts, { selector: {} })).toEqual([expected]);
+});
+
+it('leaves a live draft with null payments and a stored order untouched', async () => {
+  const order = sale('copy');
+  await drafts.insert({ id: order.id, data: JSON.stringify({ ...order, live, parkedBy: ann, payments: null }) });
+  await store.orders.insert(finalizeOrder(order, { registerId: live.registerId, cashierRef: ann }));
+  const before = await readFresh(drafts, { selector: {} });
+  await expect(releaseOthersLiveDrafts(drafts, store.orders, bob)).resolves.toBeUndefined();
+  expect(await readFresh(drafts, { selector: {} })).toEqual(before);
 });
