@@ -27,14 +27,12 @@ export class RefundRefusals {
 
   private async inspect(tx: RequestContext, command: RefundCommand) {
     const payload = command.payload as unknown as OrderRefundPayload;
-    if (payload.destination === 'cash') return { possible: false } as const;
     const orderId = this.orders.decodeId(payload.orderId);
-    if (orderId === undefined) return { possible: false } as const;
-    const payments = await this.connection.getRepository(tx, Payment).find({
+    if (orderId === undefined) return { possible: false, recorded: false } as const;
+    const payments = payload.destination === 'cash' ? [] : await this.connection.getRepository(tx, Payment).find({
       where: { order: { id: orderId } }, relations: ['order'], order: { id: 'ASC' },
     });
     const cards = payments.filter(isTallyStripePayment);
-    if (!cards.length) return { possible: false } as const;
     for (const intentId of [...new Set(cards.map(payment => payment.transactionId))].sort()) {
       await lockStripePaymentIntent(this.connection, tx, intentId);
     }
@@ -49,6 +47,7 @@ export class RefundRefusals {
       .innerJoin('refund.payment', 'payment').innerJoin('payment.order', 'sale')
       .where('sale.id = :orderId AND refund.state != :failed', { orderId, failed: 'Failed' })
       .andWhere(`${jsonbOf('refund.metadata')} ->> 'tallyClientRefundId' = :clientRefundId`, { clientRefundId: payload.clientRefundId }).getExists();
+    if (!cards.length) return { possible: false, recorded } as const;
     return { possible: true, own, unreadable, recorded, currencyCode: cards[0].order.currencyCode } as const;
   }
 
@@ -87,7 +86,7 @@ export class RefundRefusals {
       if (locked.status !== 'rejected') return replayAnswer(ctx, command, locked) as RefundResult;
       const result = { ...locked.result, status: 'rejected' } as RefundResult;
       const check = await this.inspect(tx, command);
-      if (!check.possible) return { ...result, released: true as const };
+      if (!check.possible) return check.recorded ? result : { ...result, released: true as const };
       const released = result.error?.code === 'released_by_manager';
       if (check.own.length) {
         if (released) return result;
@@ -130,8 +129,8 @@ export class RefundRefusals {
     const recorded = () => refused('refund_recorded', 'This refund is already recorded in the store. It was not released.');
     if (row && row.status !== 'needs_admin' && row.status !== 'rejected') return recorded();
     const check = await this.inspect(tx, command);
+    if (check.recorded) return recorded();
     if (check.possible) {
-      if (check.recorded) return recorded();
       if (check.own.length) return refused('refund_paid', this.stripeMessage(check) + ' It was not released.');
       if (check.unreadable) return refused('refund_unreadable', "The store can't read every card payment of this sale, so it can't tell whether this refund was paid. It was not released.");
     }
@@ -192,7 +191,7 @@ export class RefundRefusals {
       const row = await ledger.findOneOrFail({ where: { id }, lock: { mode: 'pessimistic_write' } });
       if (row.status !== 'needs_admin') return;
       const check = await this.inspect(tx, command);
-      if (check.possible && (check.own.length || check.unreadable || check.recorded)) return held;
+      if (check.recorded || (check.possible && (check.own.length || check.unreadable))) return held;
       await ledger.update(id, { status: 'rejected', result: { ...result }, createdAt: () => 'now()' });
     });
     if (stillHeld) throw stillHeld;

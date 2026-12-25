@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Refund, TransactionalConnection } from '@vendure/core';
+import { Payment, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { RECONCILE_TASK_MAX_PAYMENTS } from '../src/config/pending-refund-task';
@@ -7,12 +7,13 @@ import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handl
 import { TallyRegisterApproval } from '../src/entities/register.entities';
 import { TallyCommand } from '../src/entities/tally-command.entity';
 import { ledgerTablePath, Unstored } from '../src/service/command-ledger';
+import { CommandNeedsAdminError } from '../src/service/errors';
 import { OrderCreateService } from '../src/service/order-create.service';
 import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
 import { RefundRefusals } from '../src/service/refund-refusals';
 import { RegisterService } from '../src/service/register.service';
 import { StripeRequestError, type StripePaymentIntent, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
-import type { CommandResult } from '../src/vendored/commands';
+import type { CommandResult, OrderRefundEnvelope } from '../src/vendored/commands';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
@@ -432,6 +433,38 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     expect(fake.createRefund).not.toHaveBeenCalled();
   });
 
+  it('(z19) A second command for a recorded cash refund has an unknown session', async () => {
+    const first = await tillRefund(await sell(['cash']));
+    expect(await post(first)).toMatchObject({ status: 'applied' });
+    const late = { ...first, id: randomUUID(), payload: { ...first.payload, sessionId: randomUUID() } };
+    for (let send = 0; send < 2; send++) {
+      const answer = await post(late);
+      expect(answer).toMatchObject({ id: late.id, status: 'rejected', error: { code: 'no_open_session' } });
+      expect(answer).not.toHaveProperty('released');
+    }
+    const before = await ledger(late.id);
+    expect(before).toMatchObject({ status: 'rejected', result: { error: { code: 'no_open_session' } } });
+    const count = (await approvals()).length;
+    const unseen = { ...first, id: randomUUID() };
+    expect(await release(unseen)).toEqual(recorded);
+    expect(await ledger(unseen.id)).toBeNull();
+    expect(await approvals()).toHaveLength(count);
+    expect(await release(late)).toEqual(recorded);
+    expect(await ledger(late.id)).toEqual(before);
+    expect(await approvals()).toHaveLength(count);
+  });
+
+  it('(z20) A late hold returns the stored answer for an applied refund', async () => {
+    const command = await tillRefund(await sell(), 1) as OrderRefundEnvelope<Command['payload']>;
+    const applied = await post(command);
+    expect(applied).toMatchObject({ status: 'applied' });
+    const before = await ledger(command.id);
+    const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const error = new CommandNeedsAdminError(command.id, 'held_at_stripe', 'Late hold');
+    expect(await server.app.get(RefundRefusals).hold(ctx, command, error)).toEqual({ ...applied, status: 'duplicate' });
+    expect(await ledger(command.id)).toEqual(before);
+  });
+
   it('(y1) Stored refusal, nothing at Stripe, row a minute old', async () => {
     const sale = await sell();
     const command = await tillRefund(sale);
@@ -693,5 +726,69 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     expect(await approvals()).toHaveLength(count);
     expect(await rows(sale)).toHaveLength(1);
     expect(await post(command)).toMatchObject({ status: 'duplicate' });
+  });
+
+  it('(y17) A held retry keeps its row locked past the release timeout', async () => {
+    const { command, refund } = await hold(await sell());
+    refund.status = 'failed';
+    const count = (await approvals()).length;
+    const reached = gate(), resume = gate();
+    const registers = server.app.get(RegisterService);
+    openSessionFor.mockImplementationOnce(async (...args) => {
+      reached.open();
+      await resume.opened;
+      return RegisterService.prototype.openSessionFor.call(registers, ...args);
+    });
+    const retry = post(command);
+    await reached.opened;
+    try {
+      expect(await release(command)).toEqual({ status: 503, body: { code: 'refund_busy',
+        message: 'The store is working on this refund. Try again in a minute.' } });
+    } finally { resume.open(); }
+    expect(await retry).toMatchObject({ status: 'applied' });
+    expect(fake.createRefund).toHaveBeenCalledTimes(1);
+    expect((await ledger(command.id))?.status).toBe('applied');
+    expect(await approvals()).toHaveLength(count);
+  });
+
+  it('(y18) A paid refund cannot be released when its card method is unknown', async () => {
+    const sale = await sell();
+    const command = await tillRefund(sale);
+    await lose(command);
+    const payments = connection.rawConnection.getRepository(Payment);
+    const payment = await payments.findOneByOrFail({ id: decode(sale.cards[0].id) });
+    const { createPaymentMethod: spare } = await adminClient.query(parse('mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }'), { input: {
+      code: 'stripe-spare', enabled: true, translations: [{ languageCode: 'en', name: 'Stripe Spare', description: '' }],
+      handler: { code: 'tally-stripe-terminal', arguments: [{ name: 'secretKey', value: 'sk_test_refund' }, { name: 'locationId', value: 'tml_test' }] } } });
+    try {
+      await payments.update(payment.id, { method: 'stripe-gone' });
+      const refusal = refuseNext(command, 'amount_mismatch');
+      expect(await post(command)).toEqual(refusal);
+      const before = await ledger(command.id);
+      expect(before?.status).toBe('rejected');
+      const records = await approvals();
+      expect(await release(command)).toMatchObject({ status: 409, body: { code: 'refund_unreadable' } });
+      expect(await ledger(command.id)).toEqual(before);
+      expect(await approvals()).toEqual(records);
+      await age(command.id, 61);
+      expect(await post(command)).toEqual(refusal);
+    } finally {
+      await payments.update(payment.id, { method: payment.method });
+      await adminClient.query(parse('mutation Delete($id: ID!) { deletePaymentMethod(id: $id) { result } }'), { id: spare.id });
+    }
+  });
+
+  it.each([
+    ['plain error', new Error('Release failed')],
+    ['deadlock', Object.assign(new Error('Release failed'), { driverError: { code: '40P01' } })],
+  ] as const)('(y19) A release failure does not count as a failed sign-in: %s', async (_title, error) => {
+    const command = await tillRefund(await sell());
+    const count = (await approvals()).length;
+    const spy = vi.spyOn(server.app.get(RefundRefusals), 'release').mockRejectedValueOnce(error);
+    try {
+      expect((await release(command)).status).toBe(500);
+    } finally { spy.mockRestore(); }
+    expect(await approvals()).toHaveLength(count);
+    expect(await release(command)).toEqual(releaseOf(command));
   });
 });

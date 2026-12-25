@@ -233,8 +233,10 @@ export class RegisterApprovalService {
         return { status: 200, body: { release: { commandId: command.id, clientRefundId: command.payload.clientRefundId,
           releasedBy: row.takenBy, approvedBy: row.approvedBy, approvedByName: row.approvedByName, releasedAt: row.usedAt!.toISOString() } } };
       }); } catch (error) {
+        // A release may have committed even if its answer was lost. Keep its approved row.
+        await this.transaction(ctx, tx => this.connection.getRepository(tx, TallyRegisterApproval)
+          .delete({ id: admitted, approvedBy: IsNull() })).catch(() => undefined);
         if (transientKind(error) !== 'lock') throw error;
-        await this.transaction(ctx, tx => this.connection.getRepository(tx, TallyRegisterApproval).delete(admitted));
         return answer(503, 'refund_busy', 'The store is working on this refund. Try again in a minute.');
       }
     }
