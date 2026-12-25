@@ -172,6 +172,17 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     fake.listRefunds.mockImplementation(async asked => { if (asked === pi) throw error; return list(asked); });
     try { await during(); } finally { fake.listRefunds.mockImplementation(list); }
   }
+  async function whileRecorded(sale: Sale, command: Command, during: () => Promise<void>) {
+    const result = await adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
+      refundOrder(input: $input) { ... on Refund { total state } ... on ErrorResult { errorCode message } } }`),
+    { input: { paymentId: sale.cards[0].id, amount: 100, lines: [], shipping: 0, adjustment: 0, reason: 'Dashboard' } });
+    expect(result).toEqual({ refundOrder: { total: 100, state: 'Settled' } });
+    fake.createRefund.mockClear();
+    const [row] = await rows(sale);
+    const repo = connection.rawConnection.getRepository(Refund);
+    await repo.update(row.id, { metadata: { ...row.metadata, tallyClientRefundId: command.payload.clientRefundId } as Refund['metadata'] });
+    try { await during(); } finally { await repo.update(row.id, { metadata: row.metadata }); }
+  }
   async function lose(command: Command, { lands = true } = {}) {
     fake.createRefund.mockImplementationOnce(async (pi, amount, key) => {
       if (lands) atStripe(pi, amount, { key });
@@ -315,18 +326,10 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     const refusal = refuseNext(command, 'amount_mismatch');
     expect(await post(command)).toEqual(refusal);
     await age(command.id, 61);
-    const [first, { transactionId: pi }] = sale.cards;
     if (cause === 'Vendure has a refund of this id') {
-      const result = await adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
-        refundOrder(input: $input) { ... on Refund { total state } ... on ErrorResult { errorCode message } } }`),
-      { input: { paymentId: first.id, amount: 100, lines: [], shipping: 0, adjustment: 0, reason: 'Dashboard' } });
-      expect(result).toEqual({ refundOrder: { total: 100, state: 'Settled' } });
-      const [row] = await rows(sale);
-      const repo = connection.rawConnection.getRepository(Refund);
-      await repo.update(row.id, { metadata: { ...row.metadata, tallyClientRefundId: command.payload.clientRefundId } as Refund['metadata'] });
-      expect(await post(command)).toEqual(refusal);
-      await repo.update(row.id, { metadata: row.metadata });
+      await whileRecorded(sale, command, async () => { expect(await post(command)).toEqual(refusal); });
     } else {
+      const pi = sale.cards[1].transactionId;
       const error = cause === 'A card cannot be read' ? new StripeRequestError('Expired API Key provided: sk_test_refund', 401, undefined, false)
         : new StripeRequestError(`No such payment_intent: '${pi}'`, 404, 'resource_missing', false);
       await whileUnreadable(pi, error, async () => { expect(await post(command)).toEqual(refusal); });
@@ -408,6 +411,25 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     expect(await post(command)).toEqual(refusal);
     await age(command.id, 61);
     expect(await post(command)).toEqual({ ...refusal, released: true });
+  });
+
+  it.each(['a card cannot be read', 'Vendure has a refund of this id'])('(z18) Held, refused again while %s', async cause => {
+    const sale = await sell();
+    const { command, refund } = await hold(sale);
+    refund.status = 'failed';
+    const stillHeld = async () => {
+      refuseNext(command, 'amount_mismatch');
+      expect(await raw(command)).toEqual(holdOf(command, refund));
+      expect((await ledger(command.id))?.status).toBe('needs_admin');
+    };
+    if (cause === 'a card cannot be read') {
+      const error = new StripeRequestError('Expired API Key provided: sk_test_refund', 401, undefined, false);
+      await whileUnreadable(sale.cards[0].transactionId, error, stillHeld);
+    } else await whileRecorded(sale, command, stillHeld);
+    const refusal = refuseNext(command, 'amount_mismatch');
+    expect(await post(command)).toEqual(refusal);
+    expect((await ledger(command.id))?.status).toBe('rejected');
+    expect(fake.createRefund).not.toHaveBeenCalled();
   });
 
   it('(y1) Stored refusal, nothing at Stripe, row a minute old', async () => {
@@ -656,6 +678,22 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
       expect(await release(command)).toEqual(releaseOf(command));
       expect(await post(command)).toEqual({ ...released(command), released: true });
       for (const request of Object.values(fake)) expect(request).not.toHaveBeenCalled();
+    }
+  });
+
+  it('(y16) Release of a refund applied in cash', async () => {
+    for (const method of ['card', 'cash'] as const) {
+      const sale = await sell([method]);
+      const command = await tillRefund(sale, 4, method === 'card' ? 'cash' : 'original_method');
+      expect(await post(command)).toMatchObject({ status: 'applied' });
+      const before = await ledger(command.id);
+      expect(before?.status).toBe('applied');
+      const count = (await approvals()).length;
+      expect(await release(command)).toEqual(recorded);
+      expect(await ledger(command.id)).toEqual(before);
+      expect(await approvals()).toHaveLength(count);
+      expect(await rows(sale)).toHaveLength(1);
+      expect(await post(command)).toMatchObject({ status: 'duplicate' });
     }
   });
 });
