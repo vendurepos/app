@@ -395,7 +395,8 @@ export class RegisterService {
           lock: { mode: 'pessimistic_write' } });
         const reason = !approval ? 'unknown' : approval.usedAt ? 'used' : approval.expiresAt! <= new Date() ? 'expired'
           : approval.sessionId !== session!.id ? 'session_mismatch' : approval.variance === null || !sameFigures(approval.variance, approvalVariance) ? 'variance_mismatch' : undefined;
-        if (reason) return conflict('register_approval_invalid', `The approval is not valid for this closure: ${reason}`, { reason });
+        if (reason) return conflict('register_approval_invalid', `The approval is not valid for this closure: ${reason}`,
+          { reason, sessionId: p.sessionId, closureId: p.closureId, variance: approvalVariance });
       } else if (threshold !== undefined && (command.version >= 3 || (session!.openVersion ?? 1) >= 3)
         // #911 cutover P1: refund shares can sit off the till's grid; round variance to whole currency minor units against the raw threshold. Stored figures stay exact.
         && isoRoundMinor(Math.abs(approvalVariance.cash), isoResolutionFactor(this.config.entityOptions.moneyStrategy.precision ?? 2, tx.channel.defaultCurrencyCode)) > threshold) {

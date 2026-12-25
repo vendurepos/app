@@ -117,8 +117,9 @@ describe('register approval (contract 3)', () => {
     expect(await ledger(command)).toMatchObject({ status: 'rejected', result });
     expect(await send(command)).toEqual(result);
   }
-  const invalid = (command: RegisterEnvelope, reason: string) =>
-    refused(command, 'register_approval_invalid', `The approval is not valid for this closure: ${reason}`, { reason });
+  const invalid = (command: RegisterEnvelope, reason: string, variance = { cash: 600 }) =>
+    refused(command, 'register_approval_invalid', `The approval is not valid for this closure: ${reason}`,
+      { reason, sessionId: command.payload.sessionId, closureId: command.payload.closureId, variance });
   async function channel(code: string) {
     const { activeChannel } = await adminClient.query(parse('query { activeChannel { defaultTaxZone { id } } }'));
     const zone = activeChannel.defaultTaxZone.id;
@@ -313,7 +314,8 @@ describe('register approval (contract 3)', () => {
     const b = await session(3, 'approval-b-token');
     const command = closure(b.s, b.r, 10600, { approval: proof });
     expect(await send(command, 'approval-b-token')).toEqual({ id: command.id, status: 'rejected', error: { code: 'register_approval_invalid',
-      message: 'The approval is not valid for this closure: unknown', data: { reason: 'unknown' } } });
+      message: 'The approval is not valid for this closure: unknown',
+      data: { reason: 'unknown', sessionId: b.s, closureId: command.payload.closureId, variance: { cash: 600 } } } });
   });
 
   it('12. a v2 closure over the threshold needs approval on a session opened at v3, and applies unverified on one opened at v2', async () => {
@@ -583,6 +585,123 @@ describe('register approval (contract 3)', () => {
     expect(await ask({})).toMatchObject(BOTH);
   });
 
+  describe('#1338: approval by closure id after an invalid proof', () => {
+    it('N1. an expired proof on the first send can be replaced until the close applies', async () => {
+      const { s, r } = await session();
+      const proof = await proofFor(s);
+      await approvals().update({ tokenHash: sha256(proof) }, { expiresAt: new Date(Date.now() - 1000) });
+      const command = closure(s, r, 10600, { approval: proof });
+      await invalid(command, 'expired');
+      const ask = { sessionId: s, closureId: command.payload.closureId, username: manager.email, password: 'secret-password' };
+      const { status, body } = await approve(ask);
+      expect(status).toBe(200);
+      expect((await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) })).variance).toEqual({ cash: 600 });
+      expect(await send(resend(command, body.approval))).toMatchObject({ status: 'applied', register: { closure: { approvalVerified: true } } });
+      expect(await closureRead(r)).toMatchObject({ closureId: ask.closureId, approvedBy: manager.userId, approvalVerified: true });
+      expect(await approve(ask)).toMatchObject({ status: 409, body: { code: 'approval_session_closed' } });
+    });
+
+    it.each(['unknown', 'used', 'session_mismatch', 'variance_mismatch'])('N2. a proof refused as %s can be replaced', async (reason) => {
+      const { s, r } = await session();
+      let approval = 'never-issued';
+      if (reason === 'variance_mismatch') approval = await proofFor(s, { cash: 700 });
+      if (reason === 'used' || reason === 'session_mismatch') {
+        const other = await session();
+        approval = await proofFor(other.s);
+        if (reason === 'used') expect(await send(closure(other.s, other.r, 10600, { approval }))).toMatchObject({ status: 'applied' });
+      }
+      const command = closure(s, r, 10600, { approval });
+      await invalid(command, reason);
+      const { status, body } = await approve({ sessionId: s, closureId: command.payload.closureId, username: manager.email, password: 'secret-password' });
+      expect(status).toBe(200);
+      expect(await send(resend(command, body.approval))).toMatchObject({ status: 'applied' });
+    });
+
+    it('N3. a paid-in after the counted approval changes the variance to approve', async () => {
+      const { s, r } = await session();
+      const proof = await countedProof(s);
+      expect((await approvals().findOneByOrFail({ tokenHash: sha256(proof) })).variance).toEqual({ cash: 600 });
+      const movementId = uuid();
+      expect(await send(paidIn(s, movementId))).toMatchObject({ status: 'applied' });
+      const command = closure(s, r, 10600, { approval: proof, movementIds: [movementId] });
+      await invalid(command, 'variance_mismatch', { cash: 580 });
+      const { status, body } = await approve({ sessionId: s, closureId: command.payload.closureId, username: manager.email, password: 'secret-password' });
+      expect(status).toBe(200);
+      expect((await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) })).variance).toEqual({ cash: 580 });
+      expect(await send(resend(command, body.approval))).toMatchObject({ status: 'applied', register: { closure: { variance: { cash: 580 } } } });
+    });
+
+    it('N4. the newest refusal wins when a paid-in arrives between missing and invalid proofs', async () => {
+      const { s, r } = await session();
+      const movementId = uuid();
+      const command = closure(s, r, 10600, { movementIds: [movementId] });
+      const { closureId } = command.payload;
+      await refused(command, 'register_approval_required', `Session ${s} needs a manager's approval: its cash variance is over ${THRESHOLD}`,
+        { sessionId: s, closureId, thresholdMinor: THRESHOLD, variance: { cash: 600 } });
+      expect(await send(paidIn(s, movementId))).toMatchObject({ status: 'applied' });
+      const next = resend(command, 'never-issued');
+      await invalid(next, 'unknown', { cash: 580 });
+      const { status, body } = await approve({ sessionId: s, closureId, username: manager.email, password: 'secret-password' });
+      expect(status).toBe(200);
+      expect((await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) })).variance).toEqual({ cash: 580 });
+      expect(await send(resend(next, body.approval))).toMatchObject({ status: 'applied' });
+    });
+
+    it.each(['blind cashier', 'superadmin'])('N5. a %s receives no invalid-proof variance, fresh or replayed', async (role) => {
+      const { s, r } = await session();
+      const auth = role === 'blind cashier' ? await cashier() : superAdmin();
+      const command = closure(s, r, 10600, { approval: 'never-issued' });
+      const fresh = await post(auth, command);
+      expect(fresh).toMatchObject({ status: 'rejected', error: { code: 'register_approval_invalid' } });
+      const data = { reason: 'unknown', sessionId: s, closureId: command.payload.closureId };
+      expect(fresh.error.data).toEqual(data);
+      expect(await post(auth, command)).toEqual(fresh);
+      expect(await ledger(command)).toMatchObject({ result: { error: { data: { ...data, variance: { cash: 600 } } } } });
+    });
+
+    it('N6. after an old refusal, a wrong till variance produces a refusal with the store variance', async () => {
+      const { s, r } = await session();
+      const proof = await proofFor(s);
+      await approvals().update({ tokenHash: sha256(proof) }, { expiresAt: new Date(Date.now() - 1000) });
+      const command = closure(s, r, 10600, { approval: proof });
+      await invalid(command, 'expired');
+      const row = (await ledger(command))!;
+      (row.result!.error as CommandResult['error'])!.data = { reason: 'expired' };
+      await connection.rawConnection.getRepository(TallyCommand).save(row);
+      const ask = { sessionId: s, closureId: command.payload.closureId, username: manager.email, password: 'secret-password' };
+      expect(await approve(ask)).toMatchObject({ status: 404, body: { code: 'approval_request_unknown' } });
+      const next = resend(command, await proofFor(s, { cash: 590 }));
+      await invalid(next, 'variance_mismatch');
+      const { status, body } = await approve(ask);
+      expect(status).toBe(200);
+      expect((await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) })).variance).toEqual({ cash: 600 });
+      expect(await send(resend(next, body.approval))).toMatchObject({ status: 'applied' });
+    });
+
+    it('N7. an invalid proof refusal is scoped to its session and channel', async () => {
+      const { s, r } = await session();
+      const command = closure(s, r, 10600, { approval: 'never-issued' });
+      await invalid(command, 'unknown');
+      const ask = { sessionId: s, closureId: command.payload.closureId, username: manager.email, password: 'secret-password' };
+      const unknown = { status: 404, body: { code: 'approval_request_unknown' } };
+      expect(await approve({ ...ask, sessionId: (await session()).s })).toMatchObject(unknown);
+      const elsewhere = decode(await channel('approval-invalid'));
+      await connection.rawConnection.getRepository(TallyCommand).update({ id: command.id }, { channelId: String(elsewhere) });
+      expect(await approve(ask)).toMatchObject(unknown);
+    });
+
+    it('N8. an expired proof can be replaced even under the threshold', async () => {
+      const { s, r } = await session();
+      const proof = await proofFor(s, { cash: 100 });
+      await approvals().update({ tokenHash: sha256(proof) }, { expiresAt: new Date(Date.now() - 1000) });
+      const command = closure(s, r, 10100, { approval: proof });
+      await invalid(command, 'expired', { cash: 100 });
+      const { status, body } = await approve({ sessionId: s, closureId: command.payload.closureId, username: manager.email, password: 'secret-password' });
+      expect(status).toBe(200);
+      expect(await send(resend(command, body.approval))).toMatchObject({ status: 'applied', register: { closure: { approvalVerified: true } } });
+    });
+  });
+
   // #1012: the counted form. The store computes the variance from counted and its own live expected, by the close's formula.
   async function countedProof(sessionId: string, auth = superAdmin()) {
     const { status, body } = await approve({ sessionId, counted: { cash: 10600 }, username: manager.email, password: 'secret-password' }, auth);
@@ -611,7 +730,7 @@ describe('register approval (contract 3)', () => {
     const proof = await countedProof(s);
     const movementId = uuid();
     expect(await send(paidIn(s, movementId))).toMatchObject({ status: 'applied' });
-    await invalid(closure(s, r, 10600, { approval: proof, movementIds: [movementId] }), 'variance_mismatch');
+    await invalid(closure(s, r, 10600, { approval: proof, movementIds: [movementId] }), 'variance_mismatch', { cash: 580 });
   });
 
   it("35b. a counted proof reads the session's live movements: a closure that leaves one out is refused variance_mismatch", async () => {
@@ -745,7 +864,7 @@ describe('register approval (contract 3)', () => {
       const other = await closedA();
       const later = await sessionB(other);
       const refusedClose = closeB(later, other, await proof(later, { variance: { cash: -100 } }));
-      await invalid(refusedClose, 'variance_mismatch');
+      await invalid(refusedClose, 'variance_mismatch', { cash: -1100 });
       // The same closure id, sent again as a new command with the right proof.
       await accepted(resend(refusedClose, await proof(later, { variance: { cash: -1100 } })));
       expect(await closureRead(other)).toMatchObject({ closureId: refusedClose.payload.closureId, approvalVerified: true });
