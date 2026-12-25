@@ -915,7 +915,7 @@ describe('register approval (contract 3)', () => {
       const proof = await approvals().findOneByOrFail({ tokenHash: sha256(body.approval) });
       expect(proof.variance).toEqual({ cash: withList ? cash - 9000 : -1100 });
       if (!withList) {
-        await invalid(resend(close, body.approval), 'variance_mismatch');
+        await invalid(resend(close, body.approval), 'variance_mismatch', { cash: -100 });
       } else {
         expect(await send(cash === 9000 ? close : resend(close, body.approval))).toMatchObject({ status: 'applied',
           register: { closure: { expected: { cash: 9000 }, variance: { cash: cash - 9000 }, approvalVerified: cash === 8900 } } });
