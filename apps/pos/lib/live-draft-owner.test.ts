@@ -95,7 +95,8 @@ it('leaves own, legacy, mounted, finalized, parked and unreadable drafts untouch
   await drafts.insert({ id: 'unreadable', data: 'not JSON' });
   setLiveDraftOwner(drafts, ann);
   await writeOrderDraft(drafts, sale('mounted'), undefined, { live });
-  const finalized = sale('stored');
+  const draft = sale('stored');
+  const finalized = { ...draft, payments: [{ ...draft.payments[0], takenAt: live.at }] };
   await writeOrderDraft(drafts, finalized, undefined, { live });
   await store.orders.insert(finalizeOrder(finalized, { registerId: live.registerId, cashierRef: ann }));
   setLiveDraftOwner(drafts, bob);

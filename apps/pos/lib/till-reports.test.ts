@@ -36,6 +36,45 @@ const refund = (id: string, orderId: string, overrides: Partial<PosRefund> = {})
 const figures = (orders: PosOrder[], refunds: PosRefund[] = [], selected: Partial<SalesFilters> = {}, join?: LineJoin) =>
   tillSalesFigures({ orders, refunds, filters: { ...filters, ...selected }, timezone, join });
 
+describe('the register’s sale counting rule', () => {
+  const cash = { id: 'cash', method: 'cash', amountMinor: 952 } as const;
+  const card = { id: 'card', method: 'external', amountMinor: 952, paymentIntentId: 'pi-1' } as const;
+  const capture = { clientPaymentId: card.id, paymentIntentId: card.paymentIntentId };
+  const failed = { code: 'payment_capture_failed', ...capture, holdReleased: true } as const;
+  const failedSale = order('failed', {
+    payments: [card], warnings: [failed], serverRefs: { orderId: 'server', totalMinor: 952 },
+  });
+  const settlement = { attemptId: 'attempt', at: today };
+
+  it.each([
+    { row: 'v1 applied cash', sale: order('cash', { payments: [cash] }), counts: true },
+    { row: 'v2 pending capture failure', sale: order('pending', { syncStatus: 'pending', payments: [card], warnings: [failed] }), counts: true },
+    { row: 'v3 applied capture failure', sale: failedSale, counts: false },
+    { row: 'v4 uncertain capture', sale: order('uncertain', {
+      payments: [card], warnings: [{ code: 'payment_capture_uncertain', ...capture }],
+    }), counts: false },
+    { row: 'v5 cancelled', sale: order('cancel', { storeSettlement: { ...settlement, kind: 'cancel', state: 'done' } }), counts: false },
+    { row: 'v6 reversed', sale: order('reverse', { storeSettlement: { ...settlement, kind: 'reverse', state: 'done' } }), counts: false },
+    { row: 'v7 reversal sending', sale: order('sending', { storeSettlement: { ...settlement, kind: 'reverse', state: 'sending' } }), counts: true },
+    { row: 'v8 rejected', sale: order('rejected', { syncStatus: 'rejected', payments: [cash] }), counts: false },
+  ])('$row in totals, hours and spread', ({ sale, counts }) => {
+    const orders = [sale];
+    const grossMinor = counts ? 952 : 0;
+    expect(figures(orders).totals).toMatchObject({ orderCount: counts ? 1 : 0, grossMinor, taxMinor: counts ? 152 : 0 });
+    const hours = Array<number>(24).fill(0);
+    hours[13] = grossMinor;
+    expect(tillHourly({ orders, filters, timezone })?.hours).toEqual(hours);
+    expect(tillOrderSpread({ orders, filters, timezone }).current).toEqual({ medianMinor: grossMinor, largestMinor: grossMinor });
+  });
+
+  it('v9 counts the applied refund of a sale whose capture failed', () => {
+    const applied = refund('refund', 'server', { status: 'applied' });
+    const { totals, refunds } = figures([failedSale], [applied], { cashierId: 'cashier-a' });
+    expect(totals.orderCount).toBe(0);
+    expect(refunds).toMatchObject({ count: 1, amountMinor: 100 });
+  });
+});
+
 it('formats refund time in the store or device zone using the date locale', () => {
   const at = '2026-07-12T13:05:46.000Z';
   expect(refundTimeOfDay(at, timezone, 'en-GB')).toBe('15:05');
