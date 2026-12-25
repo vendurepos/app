@@ -515,6 +515,7 @@ export const APP_EN = {
   'vendurepos.reports_drawer.expected': 'Expected in drawer {amount}',
   'vendurepos.reports_drawer.print_x': 'Print X-report',
   'vendurepos.reports_drawer.open_register': 'Open the register panel',
+  'vendurepos.count_heading.open_since': '{store} · Open since {since} · {cashier}',
   'vendurepos.customers.search_placeholder': 'Name, email or phone',
   'vendurepos.customers.add': 'Add customer',
   'vendurepos.customers.retry': 'Try again',
