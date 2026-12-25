@@ -134,7 +134,7 @@ describe('order.refund v1', () => {
   // No order in this file has a card at Stripe, so stored refusals are released at once.
   const storedRefusals = new Set([
     'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
-    'not_till_order', 'no_open_session', 'found_refunds_unconfirmed', 'platform_error',
+    'not_till_order', 'no_open_session', 'forbidden', 'found_refunds_unconfirmed', 'platform_error',
   ]);
   async function refused(command: RefundCommand, orderId: string, code: string, message: string, data?: Record<string, unknown>, token = refunder) {
     const before = (await readOrder(orderId)).payments.flatMap(payment => payment.refunds);
@@ -568,7 +568,8 @@ describe('order.refund v1', () => {
     const lines = [{ orderLineId: order.lines[0].id, quantity: 1, restock: true }];
     const command = refundFor(order, session, { lines });
     await refused(command, order.id, 'forbidden', 'TallyPosRefund is required to refund', undefined, seller);
-    expect(await post(command)).toMatchObject({ status: 'applied' });
+    expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'forbidden' } });
+    expect(await post(refundFor(order, session, { lines }))).toMatchObject({ status: 'applied' });
     const unknown = randomUUID();
     await refused(refundFor(order, session, { lines, sessionId: unknown }), order.id, 'no_open_session',
       `Session ${unknown} is not open on register ${session.registerId}`, { sessionId: unknown });

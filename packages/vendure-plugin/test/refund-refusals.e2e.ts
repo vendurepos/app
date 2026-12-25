@@ -382,6 +382,60 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     expect((await ledger(command.id))?.status).toBe('applied');
   });
 
+  it.each([
+    ['(y1)', 'cash', 'forbidden'],
+    ['(y1)', 'card', 'forbidden'],
+    ['(y2)', 'cash', 'no_open_session'],
+    ['(y2)', 'card', 'no_open_session'],
+  ] as const)('%s A late copy on a %s sale keeps the %s refusal after a new refund pays', async (_case, method, code) => {
+    const sale = await sell([method]);
+    const command = await tillRefund(sale);
+    command.payload.adjustmentMinor = command.payload.totalMinor = 400;
+    const seller = code === 'forbidden' ? await tokenWith(['TallyPosSell']) : undefined;
+    const refusal = { id: command.id, status: 'rejected', error: { code } };
+    const reached = gate(), resume = gate();
+    const original = reconciler.reconcileOrder.bind(reconciler);
+    const spy = vi.spyOn(reconciler, 'reconcileOrder').mockImplementationOnce(async (...args) => {
+      reached.open();
+      await resume.opened;
+      return original(...args);
+    });
+    const first = post(command);
+    try {
+      await reached.opened;
+      if (code === 'no_open_session') await close(command.payload);
+      expect(await post(command, seller)).toMatchObject(refusal);
+      expect(await ledger(command.id)).toMatchObject({ status: 'rejected', result: { error: { code } } });
+      const next = await tillRefund(sale);
+      next.payload.adjustmentMinor = next.payload.totalMinor = 400;
+      expect(await post(next)).toMatchObject({ status: 'applied', refund: { totalMinor: 400 } });
+    } finally { resume.open(); spy.mockRestore(); }
+    expect(await first).toMatchObject(refusal);
+    expect(await post(command)).toMatchObject(refusal);
+    expect(await rows(sale)).toMatchObject([{ total: 400 }]);
+    expect(fake.createRefund).toHaveBeenCalledTimes(method === 'card' ? 1 : 0);
+  });
+
+  it('(y3) A cash refund paid before the forbidden refusal is stored answers duplicate', async () => {
+    const sale = await sell(['cash']);
+    const command = await tillRefund(sale);
+    const seller = await tokenWith(['TallyPosSell']);
+    const refusals = server.app.get(RefundRefusals);
+    const original = refusals.refused.bind(refusals);
+    let applied!: CommandResult;
+    const spy = vi.spyOn(refusals, 'refused').mockImplementationOnce(async (...args) => {
+      applied = await post(command);
+      expect(applied).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+      return original(...args);
+    });
+    try {
+      const answer = await post(command, seller);
+      expect(answer).toMatchObject({ status: 'duplicate', refund: applied.refund });
+    } finally { spy.mockRestore(); }
+    expect(await rows(sale)).toMatchObject([{ total: 1000 }]);
+    expect((await ledger(command.id))?.status).toBe('applied');
+  });
+
   it('(z14) The refusal cannot be stored', async () => {
     const command = await tillRefund(await sell());
     const repo = connection.rawConnection.getRepository(TallyCommand);
