@@ -4741,7 +4741,7 @@ test('a till refund: a cash sale is refunded a mug at a time, the first resent a
   await refundOneMug();
   await expect(sheet.getByTestId('refund-message')).toHaveText("The store hasn't answered yet. Don't hand back cash until it confirms. Send the refund again: it is never refunded twice.");
 
-  // #1328: the count names the refund the store has not confirmed; going back, its order still offers Send again.
+  // #1328, #1333: the count names the unconfirmed refund and opens its order back in selling, where Send again is available.
   await page.getByTestId('orders-open').click();
   await openRegisterPanel(page);
   await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
@@ -4749,11 +4749,9 @@ test('a till refund: a cash sale is refunded a mug at a time, the first resent a
   await expect(count.getByTestId('count-amount')).toBeVisible();
   await expect(page.getByTestId('close-warning-waitingRefund')).toContainText('€9.52');
   await expect(page.getByTestId('close-warning-waitingRefund')).toContainText('send it again first');
-  await count.getByTestId('count-back').click();
+  await page.getByTestId(/^close-warning-open-/).click();
   await expect(count).toHaveCount(0);
-  await page.getByTestId('orders-open').click();
-  await chooseTillOrders(page);
-  await panel.getByTestId(/^order-open-/).first().click();
+  await expect(page.getByTestId('order-sheet')).toContainText('€19.04');
   await expect(sheet.getByTestId('refund-send-again')).toBeVisible();
 
   // Send again is the same command under the same refund id, and the store applies it once.

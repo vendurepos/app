@@ -12,7 +12,7 @@ export function paidOnOpenSales(livePaidMinor: number, parked: readonly { paidMi
 }
 
 /** One thing a close leaves behind: a code (and count) the card words at render (9.3av). */
-export type CloseWarningLine = { code: 'parkedSales'; count: number } | { code: 'partlyPaidSale' } | { code: 'waitingRefund'; id: string; amountMinor: number; createdAt: string };
+export type CloseWarningLine = { code: 'parkedSales'; count: number } | { code: 'partlyPaidSale' } | { code: 'waitingRefund'; id: string; orderId: string; amountMinor: number; createdAt: string };
 
 /**
  * What a register close leaves behind on this till (AUDIT §4, v2's close warnings): parked sales and a partly paid
@@ -22,7 +22,7 @@ export type CloseWarningLine = { code: 'parkedSales'; count: number } | { code: 
  */
 export function closeWarningLines(parkedSales: number, paidMinor: number, refunds: readonly PosRefund[], sessionId: string | undefined): CloseWarningLine[] {
   const waiting = refunds.filter((refund) => refund.status === 'pending' && refund.sessionId === sessionId)
-    .map(({ id, envelope: { payload } }) => ({ code: 'waitingRefund' as const, id, amountMinor: payload.totalMinor, createdAt: payload.createdAt }))
+    .map(({ id, envelope: { payload } }) => ({ code: 'waitingRefund' as const, id, orderId: payload.orderId, amountMinor: payload.totalMinor, createdAt: payload.createdAt }))
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   const left = switchWarnings({ kind: 'register', outbox: ZERO_OUTBOX, parkedSales, paidMinor, sessionStatus: null }).warnings
     .filter((warning) => warning.code === 'parkedSales' || warning.code === 'partlyPaidSale')
