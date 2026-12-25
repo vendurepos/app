@@ -80,6 +80,7 @@ const SOURCES = {
   'vendurepos.order_state.': './order-history.ts',
   'vendurepos.till_refund.': './till-refund.ts',
   'vendurepos.refund_sheet.': './refund-sheet.tsx',
+  'vendurepos.refund_end.': ['./refund-end.ts', './refund-end-sheet.tsx'],
   'vendurepos.order_notes.': './order-notes.ts',
   'vendurepos.tender.': './tender-label.ts',
   'vendurepos.tender_methods.': './tender-methods.ts',
