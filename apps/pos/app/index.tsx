@@ -86,6 +86,7 @@ import { printLines } from '../lib/print-lines';
 import { printXReport } from '../lib/print-x-report';
 import { receiptChangeMinor, receiptSkipDue } from '../lib/receipt-hold';
 import { RefundSheet, useOpenSessionId } from '../lib/refund-sheet';
+import { RefusedCloseCard, storeApprovesCloses } from '../lib/refused-close-card';
 import { loadVarianceLimitMinor } from '../lib/register-approval';
 import { blindClosureText, registerWasRead, useCloserBlind, useRegisterBlind, withCloserBlind } from '../lib/register-blind';
 import { loadCloseBy } from '../lib/register-close-by';
@@ -288,7 +289,6 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const rejectedRegisterCommands = useRejectedRegisterCommands(registerStore?.commands ?? null);
   const droppable = useDroppableCommands(registerStore?.commands ?? null, registerStore?.sessions ?? null);
   const [dropOpen, setDropOpen] = useState(false);
-  const registerNotice = registerSyncNotice(registerOutbox.state, rejectedRegisterCommands, t);
   const [boundRegisterId, setBoundRegisterId] = useState(() => mintBoundRegisterId(defaultStore()));
   // Settings › General may bind this till to another register (CHECKLIST 6.6): re-read it when the Settings panel closes.
   useEffect(() => { if (!settingsOpen) setBoundRegisterId(mintBoundRegisterId(defaultStore())); }, [settingsOpen]);
@@ -360,7 +360,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const openSessionId = useOpenSessionId(register.session);
   // #332: the "approval needed again" card's button, only where the store has the approval route.
   const approvalSheet = useApprovalSheet({ session, register, capabilities: readSettingsCapabilities, units: storeUnits });
-  const storeApproves = (readSettingsCapabilities?.register ?? 0) >= 3 && readSettingsCapabilities?.registerApproval !== undefined;
+  const storeApproves = storeApprovesCloses(readSettingsCapabilities);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [closuresOpen, setClosuresOpen] = useState(false);
   const [cashierOpen, setCashierOpen] = useState(false);
@@ -387,6 +387,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   // The session being counted or closed: once its closure (whose id is the session's) is written, it shows as the Z.
   const [closingSessionId, setClosingSessionId] = useState<string | null>(null);
   const { id: sessionId, status: sessionStatus } = register.session ?? {};
+  const registerNotice = registerSyncNotice(registerOutbox.state, rejectedRegisterCommands, t,
+    storeApproves && register.approvalNeeded ? (sessionStatus === 'open' ? 'panel' : !register.session ? 'here' : null) : null);
   useEffect(() => { if (sessionId && isClosingStatus(sessionStatus)) setClosingSessionId(sessionId); }, [sessionId, sessionStatus]);
   const closureShown = !!closingSessionId && register.lastClosure?.id === closingSessionId;
   const registerLoaded = registerWasRead(register);
@@ -1290,7 +1292,11 @@ function Sale({
         // #585: while the session loads after sign-in, register.session is still null; the card would flash for a till whose drawer is open.
         ) : cart(registerReady && !register.loading
           // The cart stays usable with no session; only Checkout waits for the register to open (INTEGRATION.md).
-          ? <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
+          ? <>
+            {storeApprovesCloses(capabilities) ? <RefusedCloseCard register={register} reapprove={approvalSheet.reapprove}
+              className="mt-2 border border-border rounded-md bg-card p-3" /> : null}
+            <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
+          </>
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
       </View>
       {wide || stage.kind === 'tender' ? null : (
