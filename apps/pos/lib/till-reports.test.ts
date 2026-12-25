@@ -74,6 +74,16 @@ describe('till refund rows', () => {
     expect(refunds.amountMinor).toBe(350);
   });
 
+  it('lists refunds newest first, breaking ties by ascending id without reordering the input', () => {
+    const createdAt = '2026-11-16T11:00:00.000Z';
+    const envelope = { payload: { createdAt, totalMinor: 250 } } as PosRefund['envelope'];
+    const input = [refund('b', 'server'), refund('a', 'server', { createdAt, envelope }), refund('Z', 'server')];
+    const { refunds } = figures([sale], input);
+    expect(refunds.rows.map((row) => row.id)).toStrictEqual(['Z', 'b', 'a']);
+    expect(refunds.amountMinor).toBe(450);
+    expect(input.map((item) => item.id)).toStrictEqual(['b', 'a', 'Z']);
+  });
+
   it('uses the answer total when it differs from the requested amount', () => {
     const { refunds } = figures([sale], [{ ...applied, result: { totalMinor: 75 } as PosRefund['result'] }]);
     expect(refunds.rows).toStrictEqual([{ ...referenced, amountMinor: 75 }]);

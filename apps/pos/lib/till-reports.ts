@@ -155,6 +155,10 @@ export function tillSalesFigures({ orders, refunds, filters, timezone, join }: {
     const orderReference = order?.serverRefs?.displayId;
     return [orderReference ? { ...report, orderReference } : report];
   });
+  keptRefunds.sort((a, b) => {
+    if (a.at !== b.at) return a.at > b.at ? -1 : 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
   const compare = comparisonRange(filters.range, filters.compare, filters.preset === 'custom' ? undefined : filters.preset);
   return salesFigures({ orders: kept.map((order) => reportOrderFromPosOrder(order, join)), refunds: keptRefunds, range: filters.range, compare, timezone });
 }
