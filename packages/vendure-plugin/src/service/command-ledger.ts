@@ -166,16 +166,3 @@ export async function claim(
   // The safety net for a concurrent request: the other one committed while this one waited.
   return replayAnswer(tx, command, await repository.findOneByOrFail({ id: command.id }));
 }
-
-/** order.refund's platform_error refusal, stored as rejected; a row already there answers as recorded. The caller owns the transaction. */
-export async function storeRejection(
-  connection: TransactionalConnection, tx: RequestContext, command: AnyCommandEnvelope, result: CommandResult,
-): Promise<CommandResult> {
-  const repository = connection.getRepository(tx, TallyCommand);
-  const runner = repository.manager.queryRunner!;
-  const table = ledgerTablePath(repository);
-  const rows = await runner.query(`INSERT INTO ${table} ("id", "channelId", "fingerprint", "status", "result")
-    VALUES ($1, $2, $3, 'rejected', $4) ON CONFLICT (id) DO NOTHING RETURNING id`,
-  [command.id, String(tx.channelId), commandFingerprint(command), JSON.stringify(result)]);
-  return rows.length ? result : replayAnswer(tx, command, await repository.findOneByOrFail({ id: command.id }));
-}

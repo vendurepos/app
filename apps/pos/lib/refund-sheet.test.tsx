@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import type { OrderRefundEnvelope, ServerCapabilities } from '@tallyui/core';
-import { addPosRefundCollection, mintUuid, type PosRefund, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
+import type { RefundNeedsAdminNoticeProps } from '@tallyui/components';
+import type { OrderRefundEnvelope, OrderRefundWire, ServerCapabilities } from '@tallyui/core';
+import { addPosRefundCollection, mintUuid, releaseRefund, type PosRefund, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
 import { act, createElement, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
@@ -14,11 +15,25 @@ import type { Session } from './session';
 import { buildRefundEnvelope, sendTillRefund, type RefundAttempt, type TillOrder } from './till-refund';
 
 const props: Record<string, any> = {};
+const approve = vi.fn();
+const onReload = vi.fn();
+const notice = (): RefundNeedsAdminNoticeProps => props.notice;
+vi.mock('@tallyui/pos', async (original) => {
+  const pos = await original<typeof import('@tallyui/pos')>();
+  return { ...pos, releaseRefund: vi.fn(pos.releaseRefund) };
+});
+vi.mock('./refund-end-sheet', () => ({ useRefundEndSheet: () => ({
+  approve, dialog: createElement('div', { 'data-testid': 'approval-dialog' }),
+}) }));
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('@tallyui/components', () => {
   const Box = ({ testID, children }: { testID?: string; children?: ReactNode }) => createElement('div', { 'data-testid': testID }, children);
   return {
     HStack: Box, VStack: Box, Input: Box, Label: Box, Text: Box, Switch: Box, parsePrice: () => 0,
+    RefundNeedsAdminNotice: (input: RefundNeedsAdminNoticeProps) => {
+      props.notice = input;
+      return createElement(Box, { testID: 'notice' });
+    },
     InputField: (field: { testID: string; value: string; onChangeText(text: string): void }) => {
       props[field.testID] = field;
       return createElement(Box, { testID: field.testID });
@@ -29,7 +44,7 @@ vi.mock('@tallyui/components', () => {
     },
   };
 });
-vi.mock('./sign-in-again', () => ({ SignInAgain: () => null }));
+vi.mock('./sign-in-again', () => ({ SignInAgain: () => createElement('div', { 'data-testid': 'sign-in-again' }) }));
 vi.mock('./use-app-t', () => ({ useAppT: () => englishT }));
 vi.mock('./till-refund', async (original) => ({ ...await original<typeof import('./till-refund')>(), sendTillRefund: vi.fn() }));
 
@@ -63,6 +78,9 @@ let answer: (attempt: RefundAttempt) => void;
 const onRefunded = vi.fn();
 beforeEach(async () => {
   onRefunded.mockReset();
+  approve.mockReset();
+  onReload.mockReset();
+  vi.mocked(releaseRefund).mockClear();
   session = euroSession;
   capabilities = { orderRefund: 1 } as ServerCapabilities;
   order = euroOrder;
@@ -86,7 +104,7 @@ const all = (testID: string) => Array.from(container.querySelectorAll(`[data-tes
 function Host({ registerSession, sheet }: { registerSession: RegisterSession | null; sheet: boolean }) {
   const openSessionId = useOpenSessionId(registerSession);
   return sheet ? createElement(RefundSheet, { order, session, cashierRef: 'sam', refunds, registerSession, openSessionId, deviceId: 'd1', capabilities,
-    onRefunded, onReload: () => {} }) : null;
+    onRefunded, onReload }) : null;
 }
 async function show(registerSession: RegisterSession | null, sheet = true) {
   await act(async () => root.render(createElement(Host, { registerSession, sheet })));
@@ -266,4 +284,151 @@ it('h6: refund_recorded closes the form and clears the quantity and reason', asy
   await act(async () => { props['refund-start'].onPress(); });
   expect(props['refund-qty-L1'].value).toBe('');
   expect(props['refund-reason'].value).toBe('');
+});
+
+const manager = { approvedBy: '7', approvedByName: 'Mo' };
+const heldError = (reason: string) => ({ code: 'needs_admin', message: 'Check the payment', data: { reason } });
+const held: PosRefund = { ...pending, error: heldError('session_closed') };
+
+async function openHeld(registerSession: RegisterSession | null = register('B', 'open'), reason = 'session_closed') {
+  await (await refunds.findOne(pending.id).exec())!.incrementalPatch({ error: heldError(reason) });
+  await show(registerSession);
+  await act(async () => { await vi.waitFor(() => expect(all('notice')).toHaveLength(1)); });
+}
+
+it('m1: the notice shows the stored reason and message in place of the ordinary pending controls', async () => {
+  await openHeld();
+  expect(notice()).toMatchObject({ reason: 'session_closed', message: 'Check the payment' });
+  expect(all('refund-sheet')[0].querySelector('[data-testid="approval-dialog"]')).toBeTruthy();
+  for (const id of ['refund-message', 'refund-send-again', 'refund-start']) expect(all(id)).toEqual([]);
+});
+
+it('m2: held_at_stripe keeps the detail in the app warning alone', async () => {
+  await openHeld(register('B', 'open'), 'held_at_stripe');
+  expect(notice().reason).toBe('held_at_stripe');
+  expect(notice().message).toBeUndefined();
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.held_at_stripe', { detail: 'Check the payment' })]);
+});
+
+it('m3: a needs_admin answer and unknown or refused resends show the record returned each time', async () => {
+  await open(register('B', 'open'));
+  expect(all('notice')).toEqual([]);
+  await press();
+  await act(async () => answer({ kind: 'answered', record: held, outcome: {
+    kind: 'needs_admin', reason: 'session_closed', message: 'Check the payment',
+  } }));
+  expect(all('notice')).toHaveLength(1);
+  expect(notice().reason).toBe('session_closed');
+  for (const outcome of [{ kind: 'unknown', reason: 'transport_error' }, { kind: 'refused', status: 403, reason: 'forbidden' }] as const) {
+    await act(async () => { notice().onCheckAgain!(); });
+    const record = { ...held, error: { ...heldError('payment_failed'), message: outcome.kind } };
+    await act(async () => answer({ kind: 'answered', record, outcome }));
+    expect(all('notice')).toHaveLength(1);
+    expect(notice()).toMatchObject({ reason: 'payment_failed', message: outcome.kind });
+    for (const id of ['refund-message', 'refund-send-again', 'refund-start']) expect(all(id)).toEqual([]);
+  }
+});
+
+it('m4: unauthorized shows the sign-in prompt alongside the notice', async () => {
+  await openHeld();
+  await act(async () => { notice().onCheckAgain!(); });
+  await act(async () => answer({ kind: 'answered', record: held, outcome: { kind: 'unauthorized' } }));
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.unauthorized')]);
+  expect(all('sign-in-again')).toHaveLength(1);
+  expect(all('notice')).toHaveLength(1);
+  expect(all('refund-send-again')).toEqual([]);
+});
+
+it('m5: Check again sends the stored envelope with both original ids', async () => {
+  await openHeld();
+  await act(async () => { notice().onCheckAgain!(); });
+  expect(sent()).toEqual([envelope]);
+  await act(async () => answer({ kind: 'pending', record: held }));
+  expect(all('notice')).toHaveLength(1);
+});
+
+it('m6: without an open register a manager can still end the refund', async () => {
+  await openHeld(null);
+  expect(notice().onCheckAgain).toBeUndefined();
+  expect(all('refund-needs-register')).toHaveLength(1);
+  expect(notice().release?.approve).toBeTypeOf('function');
+  expect(notice().release?.onRelease).toBeTypeOf('function');
+});
+
+it('m7, m8: the store ends the held refund first, the till records it and the next refund uses two new ids', async () => {
+  await (await refunds.findOne(pending.id).exec())!.remove();
+  await show(register('A', 'open'));
+  const submit = async () => {
+    await act(async () => {
+      props['refund-qty-L1'].onChangeText('1');
+      props['refund-reason'].onChangeText('Damaged');
+    });
+    await act(async () => { props['refund-submit'].onPress(); });
+  };
+  await act(async () => { props['refund-start'].onPress(); });
+  await submit();
+  const first = sent()[0];
+  const wire = { ...first.payload, totalMinor: 95200 } as unknown as OrderRefundWire;
+  const record = { ...held, commandId: first.id, id: first.payload.clientRefundId, envelope: { ...first, wire } };
+  await refunds.insert(record);
+  await act(async () => answer({ kind: 'answered', record, outcome: {
+    kind: 'needs_admin', reason: 'session_closed', message: 'Check the payment',
+  } }));
+  const release = notice().release!;
+  expect(release).toMatchObject({ refundId: record.id, amount: '€9.52', orderReference: 'ABC123' });
+  approve.mockResolvedValue(manager);
+  const approved = await release.approve!();
+  expect(approved).toEqual(manager);
+  expect(approve.mock.calls[0][0]).toBe(record.envelope);
+  expect(releaseRefund).not.toHaveBeenCalled();
+  await show(register('B', 'open'));
+  const reason = 'No payment found';
+  await act(async () => { expect(await release.onRelease({ reason, ...approved! })).toMatchObject({ released: true }); });
+  expect(releaseRefund).toHaveBeenCalledOnce();
+  expect(releaseRefund).toHaveBeenCalledWith({ refunds, id: record.id, commandId: first.id, reason, ...manager,
+    sessionId: 'B', registerId: 'd1', currency: 'EUR' });
+  expect((await refunds.findOne(record.id).exec())!.toJSON()).toMatchObject({
+    status: 'rejected', error: { code: 'released_by_manager', data: { ...manager, reason } },
+  });
+  expect(onReload).toHaveBeenCalledOnce();
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.ended')]);
+  for (const id of ['notice', 'refund-form', 'refund-send-again']) expect(all(id)).toEqual([]);
+  expect(all('refund-start')).toHaveLength(1);
+  await act(async () => { props['refund-start'].onPress(); });
+  expect(props['refund-qty-L1'].value).toBe('');
+  expect(props['refund-reason'].value).toBe('');
+  await submit();
+  expect(sent()).toHaveLength(2);
+  expect(sent()[1].id).not.toBe(first.id);
+  expect(sent()[1].payload.clientRefundId).not.toBe(first.payload.clientRefundId);
+});
+
+it.each(['refused', 'cancelled'])('m9: approval %s leaves the refund pending and the notice open', async (outcome) => {
+  await openHeld();
+  const release = notice().release!;
+  if (outcome === 'refused') {
+    approve.mockRejectedValue(new Error('Refused'));
+    await expect(release.approve!()).rejects.toThrow('Refused');
+  } else {
+    approve.mockResolvedValue(null);
+    expect(await release.approve!()).toBeNull();
+  }
+  expect(releaseRefund).not.toHaveBeenCalled();
+  expect((await refunds.findOne(held.id).exec())!.toJSON()).toEqual(held);
+  expect(all('notice')).toHaveLength(1);
+  expect(all('refund-start')).toEqual([]);
+});
+
+it('m10: a local refusal goes back to the notice and leaves the sheet unchanged', async () => {
+  await openHeld();
+  approve.mockResolvedValue(manager);
+  const release = notice().release!;
+  const approved = await release.approve!();
+  await act(async () => {
+    expect(await release.onRelease({ reason: '', ...approved! })).toEqual({ released: false, reason: 'empty_reason' });
+  });
+  expect((await refunds.findOne(held.id).exec())!.toJSON()).toEqual(held);
+  expect(onReload).not.toHaveBeenCalled();
+  expect(all('notice')).toHaveLength(1);
+  for (const id of ['refund-start', 'refund-form', 'refund-message', 'refund-send-again']) expect(all(id)).toEqual([]);
 });

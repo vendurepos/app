@@ -52,6 +52,7 @@ const SOURCES = {
   'vendurepos.sale_customer.': './sale-customer.tsx',
   'vendurepos.reports.': './reports-panel.tsx',
   'vendurepos.reports_drawer.': './reports-drawer-card.tsx',
+  'vendurepos.count_heading.': './count-heading.ts',
   'vendurepos.customers.': './customers-panel.tsx',
   'vendurepos.customer_sheet.': './customer-sheet.tsx',
   'vendurepos.customer_notes.': './customer-notes.ts',
@@ -79,6 +80,7 @@ const SOURCES = {
   'vendurepos.order_state.': './order-history.ts',
   'vendurepos.till_refund.': './till-refund.ts',
   'vendurepos.refund_sheet.': './refund-sheet.tsx',
+  'vendurepos.refund_end.': ['./refund-end.ts', './refund-end-sheet.tsx'],
   'vendurepos.order_notes.': './order-notes.ts',
   'vendurepos.tender.': './tender-label.ts',
   'vendurepos.tender_methods.': './tender-methods.ts',
@@ -116,6 +118,7 @@ const SOURCES = {
   'vendurepos.register_sync.': './register-sync.ts',
   'vendurepos.register_conflict.': './register-conflict.ts',
   'vendurepos.register_conflict_card.': './register-conflict-card.tsx',
+  'vendurepos.refused_close.': './refused-close-card.tsx',
   'vendurepos.sale_receipt.': ['./sale-receipt.tsx', './line-discount-label.ts'],
   'vendurepos.till_screen.': ['../app/index.tsx', './refusal-line.ts', './phone-tab-bar.tsx'],
   'vendurepos.store_url.': './store-url.ts',
@@ -274,6 +277,10 @@ it("the Reports drawer card's placeholder strings read their English", () => {
   expect(englishT('vendurepos.reports_drawer.late_refunds', { refunds: 2, amount: '€9.52' })).toBe('Late refunds · 2 €9.52');
   expect(englishT('vendurepos.reports_drawer.paid_in', { amount: '€5.00' })).toBe('Paid in €5.00');
   expect(englishT('vendurepos.reports_drawer.paid_out', { amount: '€5.00' })).toBe('Paid out €5.00');
+});
+
+it("the close count's heading reads its English", () => {
+  expect(englishT('vendurepos.count_heading.open_since', { store: 'Shop', since: '09:05', cashier: 'ana' })).toBe('Shop · Open since 09:05 · ana');
 });
 
 it("the Z report's late refund lines read their English", () => {

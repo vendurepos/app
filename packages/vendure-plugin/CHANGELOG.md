@@ -19,14 +19,49 @@
 
 1. **Run the migration before you start the new version.** It builds an index on the order table, and no order can be written while it does. On a store with many orders, run it outside opening hours.
 2. **While tills are updated, one refund can come off two closing reports:** the earlier one from an older till, and the later one that names it. The later one is right.
-3. **Rolling back to 0.18.0.** Let every till send its sales and closures first; 0.18.0 does not take the new versions. The new columns, table and index can stay.
+3. **Rolling back to 0.19.0.** Let every till send its sales and closures first; 0.19.0 does not take the new versions. The new columns, table and index can stay.
 
 ### Known gaps
 
 - When another session finishes a sale that names a payment of the open session, and the closing report neither lists the sale nor holds the payment, an approval by `counted` does not fit the closing report. It is refused `variance_mismatch`. Approve it by `closureId` instead.
-- The known gaps of 0.18.0 are still open. The two about closing reports (#595 and #1344) end for an updated till.
+- The known gaps of 0.19.0 are still open. The two about closing reports (#595 and #1344) end for an updated till.
 - A refund that no closing report names is in none of them. A closing report from before the update does not change.
 - When a sale is refused after the close and never sent again, its cash stays in the closing report that took it.
+
+## 0.19.0 (2026-12-25)
+
+**A register close that was refused because the manager's approval was no longer valid can be approved again. A till refund that was refused or held is kept, and the store says when it is over for good.**
+
+- No migration and no new option.
+- `/tally/v1/info` has a new field, `refundRelease: { v: 1 }`.
+- **Changed behaviour:** a refused till refund stays refused. Before, the same refund was checked again each time it was sent, and could pay later. A corrected refund needs new ids, which the POS app already gives it.
+- **Changed behaviour:** on a sale paid by card, a refund whose first answer was lost and that is then refused can stay held at the till for up to an hour, unless a manager releases it. This needs a POS app that reads the new mark; older ones let go of the refund at any refusal.
+
+### Added
+
+- **A manager can give up a held refund (tallyui#3250).** `POST /tally/v1/register-approvals` accepts `refundRelease` with a manager's sign-in. The store first asks Stripe, and refuses when Stripe has paid the refund or a card cannot be read. After the release no copy of the refund can pay.
+- **The answer to a refused refund says when it is over for good (tallyui#3250).** It then carries `released: true`: at once for cash and for a sale without a card, unless Vendure already has the refund, and an hour after the refusal for a card, when Stripe has nothing for the refund.
+
+### Fixed
+
+- **A refused refund can no longer pay later (tallyui#3250).** When the answer to a refund was lost and the second try was refused, a late copy of the first request could still pay after the cashier had refunded the customer in another way.
+- **A held refund stays held for a cashier who may not refund (#1337).** Before, "Check again" by that cashier was refused, and the till dropped the refund although Stripe had paid it.
+- **A close refused `register_approval_invalid` no longer stays stuck (#1338).** This happened when the approval was older than 15 minutes when the close reached the store, or when a cash movement reached the store after the approval. A manager who then approved the close again got "The store has no refused closure to approve for this session.", or, when the same close had been refused `register_approval_required` before, approved that older variance and the store refused the close again. The later closes of that register waited behind it. The store now keeps its own variance with such a refusal, so a new approval by closure id works. The variance is not sent to the till. The refusal's `data` gains `sessionId` and `closureId`.
+- A close that was refused before this update can be approved again too, with an updated POS app. If the till and the store disagree on the variance, the first new approval is refused once more and the second one works.
+
+### Upgrading
+
+1. **Update the plugin at any time.** The new mark and the manager's release need an updated VendurePOS app. An older app lets go of a refund at any refusal, as before.
+2. **When a till holds a refund on a card sale:** press "Check again" after an hour, or let a manager end the refund. The store asks Stripe first. When Stripe has paid the refund, the store refuses to end it: do not give cash for it.
+3. **Rolling back to 0.18.0.** There is nothing to undo in the database. A refund that was refused or given up stays refused. A refund that the plugin holds stays held and is not tried again until you update, and `tallyNeedsAdminCommands` lists it as a sale without an order. Finish the held refunds before you roll back.
+
+### Known gaps
+
+The known gaps of 0.18.0 other than #1337 are still open.
+
+- **A refund that reaches Stripe very late can still be paid.** This needs a request that arrives more than an hour after the refusal, or after a manager has ended the refund. The customer may have been refunded again by then. The hourly task records it.
+- **A refund cannot be ended while a card of the sale cannot be read.** This is so after a revoked key, when the payment method is gone, or when another Stripe account took the card. The till starts no other refund of the order until the card can be read again.
+- **The check for a refund that Vendure already has looks at the order of the refund only.** It matters only when two commands with the same refund id name different orders, which the POS app never sends. Nothing is paid twice.
 
 ## 0.18.0 (2026-12-24)
 

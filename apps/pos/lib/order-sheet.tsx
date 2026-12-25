@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { Platform } from 'react-native';
-import { Button, HStack, OrderDetail, RecordTabs, Text, VStack, type OrderHistoryRow } from '@tallyui/components';
+import { Button, HStack, OrderDetail, RecordTabs, Text, VStack } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
-import type { PosOrder, PosRefund } from '@tallyui/pos';
+import type { PosRefund } from '@tallyui/pos';
 import { useDateLocale } from './language-setting';
-import { readableIsoOrder, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail } from './order-detail';
+import { readableIsoOrder, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail, type OpenOrderRow } from './order-detail';
 import { useOrderFields } from './order-fields';
 import { noteLabel, useOrderNotes } from './order-notes';
 import { fetchRegisters, type ListedRegister } from './register-choice';
@@ -20,7 +20,7 @@ const ORDER_JSON_COPY = Platform.OS === 'web' && typeof navigator !== 'undefined
 
 /** One order's read-only detail from the store, opened from the Orders panel. */
 export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHandled, refunds, onReopen, footer, receipt }: {
-  session: Session; row: PosOrder | OrderHistoryRow; timezone: string; onClose(): void;
+  session: Session; row: OpenOrderRow; timezone: string; onClose(): void;
   /** The till's retry (retryOrders): a refused sale Retry can fix gets a primary Retry (tax_zone_mismatch: Send without the address), and the sheet closes once it is sent. */
   onRetry?: (orderIds: string[]) => Promise<number>;
   refunds?: readonly PosRefund[];

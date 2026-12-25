@@ -13,7 +13,7 @@ import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { storeRefundTransport } from './store-wire';
 import {
-  buildRefundEnvelope, confirmedRefund, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
+  buildRefundEnvelope, confirmedRefund, correctedRefund, fetchTillDiscounts, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
   draftTotalMinor, refundDraftProblem, refundLimits,
   refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, roundingReturned, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
@@ -1014,6 +1014,22 @@ describe('a refund an admin must finish (needs_admin)', () => {
   const words = (text: string) => ({ text, sendAgain: true, signInAgain: false, done: false });
   const say = (outcome: OrderRefundOutcome, record: PosRefund) => refundMessage({ kind: 'answered', outcome, record }, 'EUR', englishT);
 
+  it('only a pending needs_admin record is held, with its stored message and a string reason', () => {
+    expect(heldRefund(base)).toBeNull();
+    expect(heldRefund({ ...base, error: { code: 'other', message: 'Wait' } })).toBeNull();
+    expect(heldRefund({ ...parked('payment_failed'), status: 'rejected' })).toBeNull();
+    expect(heldRefund(parked(7))).toEqual({ reason: '', message: 'Ask a manager' });
+    expect(heldRefund(parked('payment_failed'))).toEqual({ reason: 'payment_failed', message: 'Ask a manager' });
+  });
+
+  it('m11: a released_by_manager rejection says the manager ended the refund', () => {
+    const error = { code: 'released_by_manager', message: 'Released' };
+    expect(say({ kind: 'rejected', error, released: true }, { ...base, status: 'rejected', error })).toEqual({
+      text: 'A manager ended this refund. The store found nothing paid back. You can start a new refund for this order.',
+      sendAgain: false, signInAgain: false, done: false,
+    });
+  });
+
   it("says TallyUI's needs_admin line for the store's first answer, whatever the record says", () => {
     const outcome: OrderRefundOutcome = { kind: 'needs_admin', reason: 'session_closed', message: 'Ask a manager' };
     expect(say(outcome, base)).toEqual(words(refundNeedsAdminLine('session_closed')));
@@ -1117,7 +1133,7 @@ describe('#595: a refund sent again is counted in the session that pays it out',
   });
 
   it('r5: refused no_open_session: counted nowhere, and no session is written', async () => {
-    const attempt = await sendTwice({ kind: 'results', results: [{ id: envelope.id, status: 'rejected',
+    const attempt = await sendTwice({ kind: 'results', results: [{ id: envelope.id, status: 'rejected', released: true,
       error: { code: 'no_open_session', message: 'No session' } }] }, () => 's2', { readVersion: async () => 1, readRefund: async () => null });
     expect(attempt).toMatchObject({ kind: 'answered', outcome: { kind: 'rejected', error: { code: 'no_open_session' } } });
     expect(await record()).toMatchObject({ status: 'rejected' });
@@ -1180,13 +1196,19 @@ describe('#1321: Stripe no longer has the payment', () => {
     expect(say(refusal({ stripeCheck: 'payment_unknown' }))).toEqual(words(PAYMENT_UNKNOWN_TEXT));
   });
 
-  it('(b) says the same after a resend whose order shows no such refund', async () => {
+  it('(b) parks a refused resend for a manager when the order shows no such refund', async () => {
     const fake = transport({ kind: 'retry', reason: 'timeout' },
       { kind: 'results', results: [{ id: envelope.id, status: 'rejected', error: refusal({ stripeCheck: 'payment_unknown' }) }] });
     const readRefund = vi.fn(async () => null);
     const send = () => sendTillRefund(refunds, fake, envelope, undefined, { readVersion: async () => 4, readRefund });
     expect(refundMessage(await send(), 'EUR', englishT).text).toBe(REFUND_UNKNOWN_TEXT);
-    expect(refundMessage(await send(), 'EUR', englishT)).toEqual(words(PAYMENT_UNKNOWN_TEXT));
+    const attempt = await send();
+    expect(refundMessage(attempt, 'EUR', englishT)).toEqual({
+      text: 'Not finished. A manager must check this refund in the store admin before any money is handed over.',
+      sendAgain: true, signInAgain: false, done: false,
+    });
+    expect(attempt).toMatchObject({ kind: 'answered', outcome: { kind: 'needs_admin', reason: 'resend_rejected' },
+      record: { status: 'pending', error: { message: 'Stripe no longer has payment pi_1' } } });
     expect(readRefund).toHaveBeenCalledTimes(1);
   });
 

@@ -289,7 +289,8 @@ export class TallyRegisterClosure {
  * as a failure towards the rate limits; issued with the proof's sha256, used once by a v3 closure of `sessionId`.
  * #970: a `parked_takeover` row records a manager's hand-over of a parked sale; it has no session, variance or proof.
  * A `parked_discard` row records a manager's approval to discard a parked sale that holds payments; `takenBy` holds the asking cashier (`discardedBy`) and `sessionId` the till's session as sent.
- * A `dropped_commands` row records a manager's approval to drop till updates that will never reach the store; `takenBy` holds the asking cashier (`droppedBy`) and `droppedCommands` the full list. */
+ * A `dropped_commands` row records a manager's approval to drop till updates that will never reach the store; `takenBy` holds the asking cashier (`droppedBy`) and `droppedCommands` the full list.
+ * On a `refund_release` row, `takenBy` holds the asking cashier (`releasedBy`) and `usedByCommandId` the refund's command id. */
 @Entity()
 // #974: the rate-limit window and the prune read failures only.
 @Index('IDX_tally_register_approval_actor_failures', ['requestedBy', 'createdAt'], { where: `"approvedBy" IS NULL` })
@@ -307,7 +308,7 @@ export class TallyRegisterApproval {
   channelId: string;
 
   @Column('varchar', { default: 'variance' })
-  kind: 'variance' | 'parked_takeover' | 'parked_discard' | 'dropped_commands';
+  kind: 'variance' | 'parked_takeover' | 'parked_discard' | 'dropped_commands' | 'refund_release';
 
   @Column('varchar', { nullable: true, unique: true })
   tokenHash: string | null;

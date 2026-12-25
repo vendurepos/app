@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { saleErrorText } from '@tallyui/components';
+import { CurrencyProvider, EARLIER_CASH_SALE_FINISHED, PARKED_CASH_CHANGED, type ParkedDiscardApproval } from '@tallyui/pos';
 import { act, createElement, Fragment, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
@@ -29,6 +31,7 @@ vi.mock('@tallyui/components', () => ({
   },
   Text: ({ testID, children }: { testID?: string; children: ReactNode }) => createElement('span', { 'data-testid': testID }, children),
   useT: () => englishT,
+  saleErrorText: vi.fn((_t, sentence: string) => sentence),
 }));
 vi.mock('./parked-takeover', async (importOriginal) => ({
   ...await importOriginal<typeof import('./parked-takeover')>(),
@@ -42,13 +45,16 @@ const cashierRef = 'Current@example.com';
 const triple = { draftId: 'draft-1', parkedBy: 'Ann@Example.com', parkedAt: '2026-12-17T10:00:00.000Z' };
 const target = { triple, sessionId: 'session-b' };
 const discard = { ...triple, sessionId: 'session-b', discardedBy: cashierRef, approvedBy: 'manager-1', approvedByName: 'Mia Manager', discardedAt: '2026-12-17T11:00:00.000Z' };
-const discardWithApproval = vi.fn<(id: string, approval: { sessionId: string; approvedBy: string; approvedByName?: string }) => Promise<void>>();
+const discardWithApproval = vi.fn<(id: string, approval: ParkedDiscardApproval) => Promise<void>>();
 const onClose = vi.fn();
 const onDiscarded = vi.fn();
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-function render(current: typeof target | null = target) {
-  root.render(createElement(ParkedDiscardSheet, { session, drafts, target: current, cashierRef, discardWithApproval, onClose, onDiscarded }));
+function render(current: Parameters<typeof ParkedDiscardSheet>[0]['target'] = target) {
+  root.render(<CurrencyProvider currencyCode="EUR" locale="en-GB">
+    <ParkedDiscardSheet session={session} drafts={drafts} target={current} cashierRef={cashierRef} currency="EUR"
+      discardWithApproval={discardWithApproval} onClose={onClose} onDiscarded={onDiscarded} />
+  </CurrencyProvider>);
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -77,6 +83,50 @@ async function submit() {
 it('is closed with no target', () => {
   act(() => render(null));
   expect(element('discard-confirm')).toBeNull();
+});
+
+it.each([
+  ['f1', 'given_back', 'Cash given back to the customer: €5.00'],
+  ['f2', 'kept', 'Cash kept in the drawer: €5.00'],
+] as const)('%s: shows the manager the amount and stamps the %s answer', async (_, answer, line) => {
+  const cash = { answer, amountMinor: 500 };
+  act(() => render({ ...target, cash }));
+  expect(container.textContent).not.toContain('register report');
+  expect(container.textContent).toContain('A manager signs in to approve discarding it.');
+  expect(element('discard-cash')?.textContent).toBe(line);
+  await submit();
+  expect(discardWithApproval).toHaveBeenCalledWith('draft-1', {
+    sessionId: 'session-b', approvedBy: 'manager-1', approvedByName: 'Mia Manager', cash,
+  });
+});
+
+it('f3: omits the cash key when there was no cash question', async () => {
+  expect(element('discard-cash')).toBeNull();
+  await submit();
+  expect(discardWithApproval.mock.calls[0][1]).not.toHaveProperty('cash');
+});
+
+it('f4: shows the cash change refusal and keeps the approval and close warning', async () => {
+  act(() => render({ ...target, cash: { answer: 'given_back', amountMinor: 500 } }));
+  discardWithApproval.mockRejectedValueOnce(new Error(PARKED_CASH_CHANGED));
+  await submit();
+  expect(saleErrorText).toHaveBeenCalledWith(englishT, PARKED_CASH_CHANGED);
+  expect(element('discard-error')?.textContent).toBe(PARKED_CASH_CHANGED);
+  expect(element('discard-finish')).not.toBeNull();
+  expect(onDiscarded).not.toHaveBeenCalled();
+  act(() => element('discard-close')!.click());
+  expect(element('discard-close-warning')?.textContent).toBe(englishT('vendurepos.parked_discard.close_owed'));
+  act(() => element('discard-close-keep')!.click());
+  await act(async () => { element('discard-finish')!.click(); });
+  expect(requestParkedDiscard).toHaveBeenCalledTimes(1);
+  expect(discardWithApproval).toHaveBeenCalledTimes(2);
+});
+
+it('f5: a sentence from a different step gets the existing finish failure text', async () => {
+  discardWithApproval.mockRejectedValueOnce(new Error(EARLIER_CASH_SALE_FINISHED));
+  await submit();
+  expect(element('discard-error')?.textContent).toBe(englishT('vendurepos.parked_discard.finish_failed'));
+  expect(saleErrorText).not.toHaveBeenCalled();
 });
 
 it('S1: a store without parkedDiscard gets plain text, no request and no stamp', async () => {

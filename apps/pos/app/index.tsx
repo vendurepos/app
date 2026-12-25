@@ -5,14 +5,14 @@ import { Redirect, Stack, useFocusEffect } from 'expo-router';
 import Constants from 'expo-constants';
 import {
   AppShell, Button, Catalogue, ClosureSheet, ConnectivityToast, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel,
-  SyncStatus, TenderPane, Text, VStack, type OrderHistoryRow, type ProductFilterChip,
+  SyncStatus, TenderPane, Text, VStack, type ProductFilterChip,
   IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useScale, useTender,
 } from '@tallyui/components';
 import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
-  createTaxContext, reopenRefusedOrder,
-  useOrderOutbox, useParkedSales, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosOrder, type PosRefund, type TillDisplayService, type UseOrderOutboxResult,
+  createTaxContext, reopenRefusedOrder, type ParkedCashAnswer,
+  useOrderOutbox, useParkedSales, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosRefund, type TillDisplayService, type UseOrderOutboxResult,
 } from '@tallyui/pos';
 import { Portal } from '@tallyui/primitives';
 import type { RxCollection } from 'rxdb';
@@ -76,6 +76,7 @@ import { useFacetTermPills } from '../lib/product-facets';
 import { useCustomersReadable } from '../lib/customer-list';
 import { onTillSince } from '../lib/on-till';
 import { OrderReceipt } from '../lib/order-receipt';
+import type { OpenOrderRow } from '../lib/order-detail';
 import { OrderSheet } from '../lib/order-sheet';
 import { openOrderStore, orderDrafts, ordersDatabaseName, outboxStoreKey, registerCollections } from '../lib/orders-db';
 import { sessionMoneyPrecision, tillStoreUnits, type StoreMoney } from '../lib/store-money';
@@ -86,6 +87,7 @@ import { printLines } from '../lib/print-lines';
 import { printXReport } from '../lib/print-x-report';
 import { receiptChangeMinor, receiptSkipDue } from '../lib/receipt-hold';
 import { RefundSheet, useOpenSessionId } from '../lib/refund-sheet';
+import { RefusedCloseCard, storeApprovesCloses } from '../lib/refused-close-card';
 import { loadVarianceLimitMinor } from '../lib/register-approval';
 import { blindClosureText, registerWasRead, useCloserBlind, useRegisterBlind, withCloserBlind } from '../lib/register-blind';
 import { loadCloseBy } from '../lib/register-close-by';
@@ -224,7 +226,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const [settingsCard, setSettingsCard] = useState<SettingsCardId | undefined>(undefined);
   useEffect(() => { if (!settingsOpen) { setSettingsSection('general'); setSettingsCard(undefined); } }, [settingsOpen]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [openOrder, setOpenOrder] = useState<PosOrder | OrderHistoryRow | null>(null);
+  const [openOrder, setOpenOrder] = useState<OpenOrderRow | null>(null);
   const [openSaleId, setOpenSaleId] = useState<string | null>(null);
   // Sign-out unmounts the sale: a save still pending (in flight, or failed and not yet retried) would be lost with it.
   const [saving, setSaving] = useState(false);
@@ -288,7 +290,6 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const rejectedRegisterCommands = useRejectedRegisterCommands(registerStore?.commands ?? null);
   const droppable = useDroppableCommands(registerStore?.commands ?? null, registerStore?.sessions ?? null);
   const [dropOpen, setDropOpen] = useState(false);
-  const registerNotice = registerSyncNotice(registerOutbox.state, rejectedRegisterCommands, t);
   const [boundRegisterId, setBoundRegisterId] = useState(() => mintBoundRegisterId(defaultStore()));
   // Settings › General may bind this till to another register (CHECKLIST 6.6): re-read it when the Settings panel closes.
   useEffect(() => { if (!settingsOpen) setBoundRegisterId(mintBoundRegisterId(defaultStore())); }, [settingsOpen]);
@@ -360,7 +361,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const openSessionId = useOpenSessionId(register.session);
   // #332: the "approval needed again" card's button, only where the store has the approval route.
   const approvalSheet = useApprovalSheet({ session, register, capabilities: readSettingsCapabilities, units: storeUnits });
-  const storeApproves = (readSettingsCapabilities?.register ?? 0) >= 3 && readSettingsCapabilities?.registerApproval !== undefined;
+  const storeApproves = storeApprovesCloses(readSettingsCapabilities);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [closuresOpen, setClosuresOpen] = useState(false);
   const [cashierOpen, setCashierOpen] = useState(false);
@@ -387,6 +388,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   // The session being counted or closed: once its closure (whose id is the session's) is written, it shows as the Z.
   const [closingSessionId, setClosingSessionId] = useState<string | null>(null);
   const { id: sessionId, status: sessionStatus } = register.session ?? {};
+  const registerNotice = registerSyncNotice(registerOutbox.state, rejectedRegisterCommands, t,
+    storeApproves && register.approvalNeeded ? (sessionStatus === 'open' ? 'panel' : !register.session ? 'here' : null) : null);
   useEffect(() => { if (sessionId && isClosingStatus(sessionStatus)) setClosingSessionId(sessionId); }, [sessionId, sessionStatus]);
   const closureShown = !!closingSessionId && register.lastClosure?.id === closingSessionId;
   const registerLoaded = registerWasRead(register);
@@ -772,6 +775,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
                   outbox={outbox} refunds={refunds} drafts={ownDrafts} onSaving={setSaving} onHeldPayment={setHeldPayment} register={register} boundRegisterId={boundRegisterId}
+                  onOpenOrder={(id) => { setOrdersOpen(true); setOpenOrder({ id }); }}
                   countRegisterName={registerTitle(listedRegisters, boundRegisterId)}
                   onCloseAndPrint={Platform.OS === 'web' && !register.blind ? zOnClose.request : undefined}
                   liveSale={liveSale} onHolds={setSaleHolds}
@@ -867,7 +871,7 @@ function Sale({
   countRegisterName, onCloseAndPrint, identity, cashierCheckId, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
-  onSettingsCard, onCardReaderSettings, tenderMethods, shippingMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits, refunds,
+  onSettingsCard, onCardReaderSettings, tenderMethods, shippingMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits, refunds, onOpenOrder,
 }: {
   /** The register bar above the cart while selling on a wide till. */
   cartHead: ReactNode;
@@ -888,6 +892,8 @@ function Sale({
   drafts: RxCollection | null;
   /** The till's refund records; the count warns about the ones still waiting (#1328). */
   refunds: readonly PosRefund[];
+  /** Opens a waiting refund's order once the count has gone back to selling. */
+  onOpenOrder(orderId: string): void;
   /** The draft requested from a refused order's Reopen or Resume action. */
   openSaleId: string | null;
   /** Clears the request once the sale starts switching to that draft. */
@@ -950,7 +956,7 @@ function Sale({
     // TallyUI#2466: check restored card legs with the store.
     restartLookup: tenderMethods ? { drivers, methods: tenderMethods } : undefined,
     onSaleCompleted: session.url === DEMO_STORE_ORIGIN ? withDemoSaleEvent(outbox.record) : outbox.record,
-    isStored: outbox.isStored, drafts: drafts ?? undefined, orders: outbox.orders ?? undefined,
+    isStored: outbox.isStored, drafts: drafts ?? undefined, orders: outbox.orders, earlierCash: register.actions,
     variantGone,
   });
   saleOrder.current = sale.order;
@@ -975,8 +981,10 @@ function Sale({
   // A device-key till without the cashier layer shows all parked sales, as before M7.
   const { mine, others } = useMemo(() => parkedLists(parked, identity, parkedByCashier, canTakeOver), [parked, identity, parkedByCashier, canTakeOver]);
   const [othersOpen, setOthersOpen] = useState(false);
-  const { discardWithApproval } = useParkedSales(drafts ?? undefined);
-  const [discardTarget, setDiscardTarget] = useState<{ triple: ParkedTriple; sessionId: string } | null>(null);
+  const { discardWithApproval, discardCash } = useParkedSales(drafts ?? undefined, outbox.orders ? {
+    cash: { earlierCash: register.actions, orders: outbox.orders, currency: session.settings.currency },
+  } : undefined);
+  const [discardTarget, setDiscardTarget] = useState<{ triple: ParkedTriple; sessionId: string; cash?: ParkedCashAnswer } | null>(null);
   const paidMinor = capturedMinor(sale.order.payments);
   useEffect(() => onHolds({ parkedSales: mine.length, paidMinor: paidOnOpenSales(paidMinor, mine) }), [mine, paidMinor, onHolds]);
   // A refused switch (unresolved partial payment, payment in motion, tender) says why under the strip, like ParkedSales' resume.
@@ -1279,18 +1287,23 @@ function Sale({
           <RegisterColumn register={register} registerId={boundRegisterId} registers={[]} onPick={() => undefined} currency={currency}
             configuredFloatMinor={configuredFloatMinor ?? null}
             countSlot={<>
-              {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidOnOpenSales(paidMinor, parked), refunds, register.session.id)} currency={currency} /> : null}
+              {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidOnOpenSales(paidMinor, parked), refunds, register.session.id)}
+                currency={currency} register={register} approving={approvalSheet.approving} onOpenOrder={onOpenOrder} /> : null}
               <RegisterCount register={register} currency={currency} approve={approvalSheet.approve}
                 onPrint={onCloseAndPrint && countSession ? () => onCloseAndPrint(countSession.id) : undefined}
                 registerName={countRegisterName}
-                description={countDescription(storeLabel(session), register.session?.opened_at_gmt, identity, new Date(), locale)} />
+                description={countDescription(storeLabel(session), register.session?.opened_at_gmt, identity, new Date(), t, locale)} />
             </>} cartEmpty={!sale.order.lineItems.length}>
             {cart()}
           </RegisterColumn>
         // #585: while the session loads after sign-in, register.session is still null; the card would flash for a till whose drawer is open.
         ) : cart(registerReady && !register.loading
           // The cart stays usable with no session; only Checkout waits for the register to open (INTEGRATION.md).
-          ? <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
+          ? <>
+            {storeApprovesCloses(capabilities) ? <RefusedCloseCard register={register} reapprove={approvalSheet.reapprove}
+              className="mt-2 border border-border rounded-md bg-card p-3" /> : null}
+            <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
+          </>
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
       </View>
       {wide || stage.kind === 'tender' ? null : (
@@ -1299,20 +1312,21 @@ function Sale({
           lit={highlight === 'tab'} t={t} />
       )}
       {approvalSheet.dialog}
-      <ParkedSales sale={sale} parked={mine}
-        // U11: a draft holding a session payment needs a manager's approval recorded at the store (the sheet below); its
+      <ParkedSales sale={sale} parked={mine} discardCash={outbox.orders ? discardCash : undefined}
+        // U11: a draft holding a session payment or an entered payment needs a manager's approval recorded at the store (the sheet below); its
         // legs stay in the tenders of the sessions that took them. Any other payment, or no open session, is refused.
-        onDiscard={async (id) => {
+        onDiscard={async (id, cash) => {
           const step = await discardParkedSale(drafts!, id, t, {
             sessionId: register.session?.status === 'open' || register.session?.status === 'counting' ? register.session.id : null,
             storeApproval: usesStoreApproval(capabilities, register.liveAtStore),
           });
-          if (step.kind === 'approve') { setDiscardTarget({ triple: step.triple, sessionId: register.session!.id }); setParkedOpen(false); }
+          if (step.kind === 'approve') { setDiscardTarget({ triple: step.triple, sessionId: register.session!.id, cash }); setParkedOpen(false); }
         }}
         currency={session.settings.currency} open={parkedOpen} onOpenChange={setParkedOpen} />
       {drafts ? <OtherParkedSheet session={session} drafts={drafts} others={others} cashierRef={identity} currency={session.settings.currency}
         open={othersOpen} onOpenChange={setOthersOpen} onTakenOver={() => { setOthersOpen(false); setParkedOpen(true); }} /> : null}
       {drafts ? <ParkedDiscardSheet session={session} drafts={drafts} target={discardTarget} cashierRef={identity} discardWithApproval={discardWithApproval}
+        currency={session.settings.currency}
         onClose={() => setDiscardTarget(null)} onDiscarded={() => { setDiscardTarget(null); setParkedOpen(true); }} /> : null}
       {/* A line removed meanwhile shows nothing. */}
       <AddToast name={sale.order.lineItems.find((line) => line.id === toast.lineId)?.name ?? null} />

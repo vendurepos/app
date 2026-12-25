@@ -11,7 +11,7 @@ import { useAppT } from './use-app-t';
 type Approved = { approvedBy: string; approvedByName?: string; approval?: string; approvedVariance?: Record<string, number> };
 type Signed = { approvedBy: string; approvedByName: string; approval: string };
 /** What the open sheet is for: a typed name, or a manager's sign-in bound to one session and variance (a refused closure's by its id). */
-type Sheet = { kind: 'typed' } | { kind: 'refused' } | { kind: 'unreachable' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure?: ApprovalFigure; closureId?: string; liveAtStore: boolean;
+type Sheet = { kind: 'typed' } | { kind: 'refused' } | { kind: 'unreachable' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure?: ApprovalFigure; reapproval?: Pick<ApprovalNeeded, 'closureId' | 'code'>; liveAtStore: boolean;
   result: (signed: Signed) => unknown };
 
 /** #332: a count over the store's limit asks a manager to sign in (the store checks it); otherwise a typed name, as before. */
@@ -19,6 +19,8 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
   session: Session; units: VendureMoneyUnits | null; register: ReturnType<typeof useRegisterSession>; capabilities: ServerCapabilities | undefined;
 }): {
   approve: (input: { counted: Record<string, number> }) => Promise<Approved | null>;
+  /** Keeps count navigation disabled during the store info read and approval sheet. */
+  approving: boolean;
   reapprove: (needed: ApprovalNeeded) => Promise<{ approvedBy: string; approval: string } | null>;
   dialog: ReactNode;
 } {
@@ -30,6 +32,7 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<ApprovalFailureCode | null>(null);
   const [busy, setBusy] = useState(false);
+  const [approving, setApproving] = useState(false);
   const resolve = useRef<((value: never) => void) | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
@@ -63,7 +66,7 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
       result: ({ approvedBy, approvedByName, approval }) => ({ approvedBy, approvedByName, approval, approvedVariance: variance }) });
   };
   const reapprove = (needed: ApprovalNeeded) => show<{ approvedBy: string; approval: string }>({
-    kind: 'manager', sessionId: needed.sessionId, variance: needed.variance, closureId: needed.closureId, liveAtStore: needed.liveAtStore,
+    kind: 'manager', sessionId: needed.sessionId, variance: needed.variance, reapproval: { closureId: needed.closureId, code: needed.code }, liveAtStore: needed.liveAtStore,
     result: ({ approvedBy, approval }) => ({ approvedBy, approval }),
   });
   const submit = async (manager: Extract<Sheet, { kind: 'manager' }>) => {
@@ -72,7 +75,7 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
     setError(null);
     const signIn = { sessionId: manager.sessionId, variance: manager.variance, username: username.trim(), password };
     const { variance, ...credentials } = signIn;
-    const result = manager.closureId !== undefined ? await requestReapproval(session, { ...signIn, closureId: manager.closureId }, units)
+    const result = manager.reapproval ? await requestReapproval(session, { ...signIn, ...manager.reapproval }, units)
       : await requestManagerApproval(session, { ...credentials, ...(manager.figure ?? { variance }) }, units);
     if (resolve.current !== pending) return; // cancelled, or another sheet opened, while the store answered
     if (result.ok) return answer(manager.result(result));
@@ -116,5 +119,11 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
       </DialogContent>
     </Dialog>
   );
-  return { approve, reapprove, dialog };
+  return { approving, reapprove, dialog,
+    approve: async (input) => {
+      setApproving(true);
+      try { return await approve(input); }
+      finally { setApproving(false); }
+    },
+  };
 }

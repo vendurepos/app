@@ -278,9 +278,10 @@ describe('4.3d: approval by closure id', () => {
     expect(sent(0)).toEqual(byId);
   });
 
-  it("requestReapproval posts the closure id alone, and a 400 invalid_payload (an older plugin) posts once more with the refusal's variance", async () => {
+  it.each(['register_approval_required', 'register_approval_invalid'] as const)(
+    "requestReapproval for %s posts the closure id alone, and a 400 invalid_payload (an older plugin) posts once more with the refusal's variance", async (code) => {
     fetchMock.mockResolvedValueOnce(legacy()).mockResolvedValueOnce(Response.json(PROOF));
-    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } }, EUR_P2)).toEqual(OK);
+    expect(await requestReapproval(session, { ...byId, code, variance: { cash: 600 } }, EUR_P2)).toEqual(OK);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(sent(0)).toEqual(byId);
     expect(sent(1)).toEqual({ sessionId: 'sess-1', variance: { cash: 600 }, username: 'manager', password: PASSWORD });
@@ -288,15 +289,41 @@ describe('4.3d: approval by closure id', () => {
 
   it("shows the second answer after the fallback, with exactly 2 calls", async () => {
     fetchMock.mockResolvedValueOnce(legacy()).mockResolvedValueOnce(Response.json(INVALID_BODY, { status: 401 }));
-    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } }, EUR_P2)).toEqual({ ok: false, code: 'invalid_credentials' });
+    expect(await requestReapproval(session, { ...byId, code: 'register_approval_required', variance: { cash: 600 } }, EUR_P2)).toEqual({ ok: false, code: 'invalid_credentials' });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('a first 404 approval_request_unknown makes no second call', async () => {
+  const invalid = { ...byId, code: 'register_approval_invalid', variance: { cash: 600 } } as const;
+  const unknown = () => Response.json({ code: 'approval_request_unknown' }, { status: 404 });
+
+  it.each([
+    ['A1', EUR_P2, 600],
+    ['A2', JPY_P2, 60000],
+  ] as const)('%s. an unknown invalid approval retries once with the variance in store units', async (_, units, cash) => {
+    fetchMock.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(Response.json(PROOF));
+    expect(await requestReapproval(session, invalid, units)).toEqual(OK);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sent(0)).toEqual(byId);
+    expect(sent(1)).toEqual({ sessionId: 'sess-1', variance: { cash }, username: 'manager', password: PASSWORD });
+  });
+
+  it('A3. a first 404 approval_request_unknown makes no second call for a required approval', async () => {
     fetchMock.mockResolvedValue(Response.json({ code: 'approval_request_unknown', message: 'x' }, { status: 404 }));
-    expect(await requestReapproval(session, { ...byId, variance: { cash: 600 } }, EUR_P2))
+    expect(await requestReapproval(session, { ...byId, code: 'register_approval_required', variance: { cash: 600 } }, EUR_P2))
       .toEqual({ ok: false, code: 'request_unknown' });
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('A4. invalid credentials stop an invalid approval after one request', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(INVALID_BODY, { status: 401 }));
+    expect(await requestReapproval(session, invalid, EUR_P2)).toEqual({ ok: false, code: 'invalid_credentials' });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('A4. two unknown answers stop an invalid approval after two requests', async () => {
+    fetchMock.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(unknown());
+    expect(await requestReapproval(session, invalid, EUR_P2)).toEqual({ ok: false, code: 'request_unknown' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

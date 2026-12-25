@@ -60,7 +60,12 @@ it('formats the sale instant in the store timezone, with the cashier and only a 
 
 it('opens a store order by its Vendure id', () => {
   expect(orderDetailTarget(historyRow, englishT)).toEqual({ orderId: 'store-7' });
-  expect(orderDetailTarget({ ...historyRow, clientOrderId: 'client-9' }, englishT)).toEqual({ orderId: 'store-7' });
+  const withClientId: OrderHistoryRow = { ...historyRow, clientOrderId: 'client-9' };
+  expect(orderDetailTarget(withClientId, englishT)).toEqual({ orderId: 'store-7' });
+});
+
+it('opens a waiting refund’s order with just its Vendure id', () => {
+  expect(orderDetailTarget({ id: 'store-7' }, englishT)).toEqual({ orderId: 'store-7' });
 });
 
 it('opens a synced till sale by its server order id', () => {

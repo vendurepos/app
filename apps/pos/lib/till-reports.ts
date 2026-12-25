@@ -1,7 +1,7 @@
 import type { SalesFilters, SalesOption } from '@tallyui/components';
 import type { ProductTraits } from '@tallyui/core';
 import {
-  comparisonRange, daysOf, inRange, presetRange, reportOrderFromPosOrder, reportRefundFromPosRefund, salesFigures,
+  comparisonRange, daysOf, inRange, presetRange, reportOrderFromPosOrder, reportRefundFromPosRefund, saleFigures, salesFigures,
   type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures, type StoreDay,
 } from '@tallyui/pos';
 import type { StoreSales } from './store-sales';
@@ -89,8 +89,10 @@ export function storeCashierNameOf(name: (id: string) => string | undefined): (i
   return (id) => id ? name(id) ?? id : undefined;
 }
 
+// Leave out every rejected order, including replaced orders, before applying TallyUI's register rule.
 export function keptTillOrders(orders: readonly PosOrder[], filters: SalesFilters): PosOrder[] {
   return orders.filter((order) => order.syncStatus !== 'rejected'
+    && saleFigures(order).counts
     && (filters.status === 'all' || order.syncStatus === filters.status)
     && (!filters.cashierId || order.cashierRef === filters.cashierId)
     && (!filters.registerId || order.registerId === filters.registerId));
@@ -133,19 +135,31 @@ export function dayAxisLabel(day: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
 }
 
+export function refundTimeOfDay(at: string, timezone: string, locale: string): string {
+  return new Date(at).toLocaleTimeString(locale, {
+    hour: '2-digit', minute: '2-digit', timeZone: timezone === 'device' ? undefined : timezone,
+  });
+}
+
 export function tillSalesFigures({ orders, refunds, filters, timezone, join }: {
   orders: readonly PosOrder[]; refunds: readonly PosRefund[]; filters: SalesFilters; timezone: string; join?: LineJoin;
 }): SalesFigures {
   const kept = keptTillOrders(orders, filters);
-  const orderCashiers = new Map(orders.flatMap((order) => (order.serverRefs?.orderId ? [[order.serverRefs.orderId, order.cashierRef] as const] : [])));
+  const ordersByStoreId = new Map(orders.flatMap((order) => (order.serverRefs?.orderId ? [[order.serverRefs.orderId, order] as const] : [])));
   const keptRefunds = refunds.flatMap((refund) => {
     const report = reportRefundFromPosRefund(refund);
     if (!report) return [];
     if (filters.registerId && refund.registerId !== filters.registerId) return [];
     if (filters.status !== 'all' && refund.status !== filters.status) return [];
+    const order = ordersByStoreId.get(refund.orderId);
     // Use the refund's own cashier, else its sale's, as in report.service.ts posRefundsV2.
-    if (filters.cashierId && (refund.envelope.payload.cashierRef ?? orderCashiers.get(refund.orderId)) !== filters.cashierId) return [];
-    return [report];
+    if (filters.cashierId && (refund.envelope.payload.cashierRef ?? order?.cashierRef) !== filters.cashierId) return [];
+    const orderReference = order?.serverRefs?.displayId;
+    return [orderReference ? { ...report, orderReference } : report];
+  });
+  keptRefunds.sort((a, b) => {
+    if (a.at !== b.at) return a.at > b.at ? -1 : 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
   const compare = comparisonRange(filters.range, filters.compare, filters.preset === 'custom' ? undefined : filters.preset);
   return salesFigures({ orders: kept.map((order) => reportOrderFromPosOrder(order, join)), refunds: keptRefunds, range: filters.range, compare, timezone });

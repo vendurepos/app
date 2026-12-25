@@ -1,11 +1,11 @@
-import { devices, expect, test, type Page, type Response, type Route } from '@playwright/test';
+import { devices, expect, test, type Page, type Request, type Response, type Route } from '@playwright/test';
 import { APP_EN } from '../lib/app-strings';
 import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmount } from './checkout';
 import { addCoupon, addOrderDiscount } from './order-discount';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openCashierSheet, openRegister, openRegisterPanel, waitForBoxSettled } from './register';
+import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, dismissParkedSales, expectClosureCash, openAllProducts, openCashierSheet, openRegister, openRegisterPanel, parkSale, waitForBoxSettled } from './register';
 import { wedgeScan } from './wedge';
 
 // TallyUI 6.46.0 charge-form.tsx labels the name field by charge kind.
@@ -430,9 +430,8 @@ test('a 401 on a product pull while a parked sale is resumed asks to sign in aga
   await expect(line).toBeVisible();
   const parked = page.getByTestId('parked-open');
   await parked.click();
-  await page.getByTestId('parked-sales-park').click();
+  await parkSale(page);
   await expect(line).toHaveCount(0);
-  await page.getByTestId('parked-sales-dismiss').click();
   await expect(parked).toHaveText('Parked (1)');
 
   await page.route('**/admin-api', (route) => {
@@ -2510,8 +2509,7 @@ test('Sign out during a resume that waits on the store leaves the sale parked fo
     await expect(cart.getByTestId(`cart-coupon-${code}`)).toHaveText('−€0.80');
     const parked = page.getByTestId('parked-open');
     await parked.click();
-    await page.getByTestId('parked-sales-park').click();
-    await page.getByTestId('parked-sales-dismiss').click();
+    await parkSale(page);
     await expect(parked).toHaveText('Parked (1)');
 
     let held: ReturnType<Route['request']> | undefined;
@@ -2535,7 +2533,7 @@ test('Sign out during a resume that waits on the store leaves the sale parked fo
     await parked.click();
     await page.locator('[data-testid^="parked-resume-"]').click();
     await expect.poll(() => held).toBeDefined();
-    await page.getByTestId('parked-sales-dismiss').click();
+    await dismissParkedSales(page);
     await page.getByTestId('register-bar-cashier').click();
     const signOut = page.getByTestId('sign-out');
     await expect(signOut).toBeDisabled();
@@ -3493,6 +3491,11 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await openRegister(page);
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   await page.route('**/tally/v1/info', route => route.abort());
+  // #1313: Record responses as they arrive so a missing Customers entry never waits on an open request.
+  const requests: Request[] = [];
+  const statuses = new Map<Request, number>();
+  page.on('request', request => requests.push(request));
+  page.on('response', response => statuses.set(response.request(), response.status()));
   await page.reload();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   const cashier = page.getByTestId('register-bar-cashier');
@@ -3502,7 +3505,23 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await page.unroute('**/tally/v1/info');
   await cashier.click();
   await expect(page.getByTestId('hand-to')).toBeVisible();
-  await expect(page.getByTestId('customers-open')).toBeVisible();
+  try {
+    await expect(page.getByTestId('customers-open')).toBeVisible();
+  } catch (error) {
+    const lines = requests.map(request => {
+      const status = statuses.get(request) ?? (request.failure() ? 'failed' : 'no answer');
+      return `${new URL(request.url()).pathname} ${status}`;
+    });
+    const ids = [
+      'products-open', 'orders-open', 'customers-open', 'reports-open',
+      'notifications-open', 'store-health-open', 'settings-open', 'support-open',
+    ];
+    const counts = await Promise.all(ids.map(id => page.getByTestId(id).count())).catch(() => []);
+    const menu = ids.filter((_, index) => counts[index] > 0);
+    lines.push(`menu: ${menu.join(' ') || 'none'}`);
+    console.log(`[customers-entry]\n${lines.join('\n')}`);
+    throw error;
+  }
   await page.getByTestId('hand-over').press('Escape');
   await expect(page.getByTestId('hand-to')).toHaveCount(0);
   await page.getByTestId('customers-open').click();
@@ -4743,7 +4762,7 @@ test('a till refund: a cash sale is refunded a mug at a time, the first resent a
   await refundOneMug();
   await expect(sheet.getByTestId('refund-message')).toHaveText("The store hasn't answered yet. Don't hand back cash until it confirms. Send the refund again: it is never refunded twice.");
 
-  // #1328: the count names the refund the store has not confirmed; going back, its order still offers Send again.
+  // #1328, #1333: the count names the unconfirmed refund and opens its order back in selling, where Send again is available.
   await page.getByTestId('orders-open').click();
   await openRegisterPanel(page);
   await page.getByTestId('register-panel').getByTestId('register-panel-close').click();
@@ -4751,11 +4770,9 @@ test('a till refund: a cash sale is refunded a mug at a time, the first resent a
   await expect(count.getByTestId('count-amount')).toBeVisible();
   await expect(page.getByTestId('close-warning-waitingRefund')).toContainText('€9.52');
   await expect(page.getByTestId('close-warning-waitingRefund')).toContainText('send it again first');
-  await count.getByTestId('count-back').click();
+  await page.getByTestId(/^close-warning-open-/).click();
   await expect(count).toHaveCount(0);
-  await page.getByTestId('orders-open').click();
-  await chooseTillOrders(page);
-  await panel.getByTestId(/^order-open-/).first().click();
+  await expect(page.getByTestId('order-sheet')).toContainText('€19.04');
   await expect(sheet.getByTestId('refund-send-again')).toBeVisible();
 
   // Send again is the same command under the same refund id, and the store applies it once.

@@ -53,6 +53,7 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   registerApprovalCounted?: { v: 1 };
   /** #1102: register-approvals records { droppedCommands, droppedBy }; a till drops locally only on its 2xx record. */
   droppedCommands?: { v: 1; maxCommands: number; maxBytes: number; maxRowBytes: number };
+  refundRelease?: { v: 1 };
   cashierCheck?: { v: 2 };
   moneyUnits?: 'store';
   /** #487: the caller's own permissions on the active channel (a device-key till cannot read Admin `me`). */
@@ -110,6 +111,7 @@ export class TallyInfoController {
       terminalFind: { v: 1 }, // TallyUI#2466: POST terminal/find
       registerApprovalCounted: { v: 1 }, // #1012: register-approvals accepts { sessionId, counted }; the store computes the variance
       droppedCommands: { v: 1, maxCommands: MAX_DROPPED_COMMANDS, maxBytes: MAX_DROPPED_COMMANDS_BYTES, maxRowBytes: COMMANDS_BODY_MAX_BYTES }, // #1102: whatever the registerApproval option says
+      refundRelease: { v: 1 },
       // Match the exemption gate for this channel and session (#542).
       taxExempt, ...(taxExempt && TAX_EXEMPT_SUPPORT.taxExemptReason ? { taxExemptReason: TAX_EXEMPT_SUPPORT.taxExemptReason } : {}),
       taxExemptCoupons: TAX_EXEMPT_SUPPORT.taxExemptCoupons, coupons: true, permissions: sessionChannelPermissions(ctx),

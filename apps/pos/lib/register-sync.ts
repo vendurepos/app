@@ -13,8 +13,12 @@ const ORDERS_PENDING = 'orders_pending';
  * outbox's state never carries them, yet each halts its register's later commands (the #81 review). The words follow
  * TallyUI's SyncStatus for till updates; a 403 asks to sign in again like a 401.
  */
-export function registerSyncNotice({ authRequired, refused, stuck, pending }: OutboxState, rejected: number, t: AppT): string | undefined {
+export function registerSyncNotice({ authRequired, refused, stuck, pending }: OutboxState, rejected: number, t: AppT,
+  approval: 'here' | 'panel' | null): string | undefined {
   if (authRequired || refused?.status === 403) return t('vendurepos.register_sync.sign_in');
+  if (approval !== null && rejected === 1) {
+    return approval === 'here' ? t('vendurepos.register_sync.approval_here') : t('vendurepos.register_sync.approval_panel');
+  }
   if (rejected) return t('vendurepos.register_sync.rejected', { count: rejected });
   if (refused) return t('vendurepos.register_sync.refused', { count: pending });
   if (stuck?.orders.some(({ reason }) => reason !== ORDERS_PENDING)) {

@@ -98,7 +98,7 @@ async function approve(page: Page) {
 }
 
 /** Session A up to the refund sent again in session B: two mugs sold in A, one refunded there with its answer lost, A closed. */
-async function lateRefund(page: Page, till: Till, noRegisterShot?: string) {
+async function lateRefund(page: Page, till: Till, approval: 'here' | 'panel', noRegisterShot?: string, approvalShot?: string) {
   await signIn(page);
   await openRegister(page, '100.00');
   // Two mugs, €8.00 + 19 % = €9.52 each, paid in cash.
@@ -151,15 +151,29 @@ async function lateRefund(page: Page, till: Till, noRegisterShot?: string) {
   await page.getByTestId('orders-open').click();
   expect(till.approvals).toEqual([]);
 
-  // The register panel, and with it the refused close, can be opened only while a register is open: B first, then A's approval.
-  await openRegister(page, '100.00');
-  await openRegisterPanel(page);
-  await page.getByTestId('register-panel').getByTestId('register-panel-reapprove').click();
+  // Approve A's refused close above Open register, or in the register panel once B is open.
+  const notice = page.getByTestId('register-sync-notice');
+  if (approval === 'here') {
+    await expect(notice).toHaveText("A register close needs a manager's approval, and later till updates wait behind it. Approve it above Open register.");
+    if (approvalShot) await page.screenshot({ path: approvalShot });
+    await page.getByTestId('refused-close-approve').click();
+  } else {
+    await openRegister(page, '100.00');
+    await expect(notice).toHaveText("A register close needs a manager's approval, and later till updates wait behind it. Open Register to approve it.");
+    await openRegisterPanel(page);
+    await page.getByTestId('register-panel').getByTestId('register-panel-reapprove').click();
+  }
   await approve(page);
   const closed = await till.answer('register.closure.submit', 'applied');
   expect(closed.register!.closure).toMatchObject({ expected: { cash: 10952 }, variance: { cash: 952 } });
   expect(till.approvals).toEqual([{ closureId: till.sent('register.closure.submit')[0].payload.closureId }]);
-  await page.getByTestId('register-panel').getByTestId('register-panel-dismiss').click();
+  if (approval === 'here') {
+    await expect(page.getByTestId('refused-close')).toHaveCount(0);
+    await expect(notice).toHaveCount(0);
+    await openRegister(page, '100.00');
+  } else {
+    await page.getByTestId('register-panel').getByTestId('register-panel-dismiss').click();
+  }
 
   // Session B sends the same refund again, and the store answers with the one it holds.
   await openSale(page);
@@ -190,7 +204,7 @@ async function closeB(page: Page, till: Till, approval: Record<string, unknown>)
 
 test('b1: a refund sent again in the next session comes out of that drawer, its card, its close and its printed Z', async ({ page }, testInfo) => {
   const till = capture(page);
-  await lateRefund(page, till, testInfo.outputPath('order-no-register.png'));
+  await lateRefund(page, till, 'here', testInfo.outputPath('order-no-register.png'), testInfo.outputPath('refused-close.png'));
 
   await page.getByTestId('reports-open').click();
   const drawer = page.getByTestId('reports-drawer');
@@ -220,7 +234,7 @@ test('b2: a plugin that does not take counted figures gets the variance against 
     await route.fulfill({ response, json: info });
   });
   const till = capture(page);
-  await lateRefund(page, till);
+  await lateRefund(page, till, 'panel');
   await closeB(page, till, { variance: { cash: -1052 } });
   expect(removed).toBeGreaterThan(0);
 });
