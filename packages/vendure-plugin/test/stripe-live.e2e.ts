@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { SUPER_ADMIN_USER_IDENTIFIER, SUPER_ADMIN_USER_PASSWORD } from '@vendure/common/lib/shared-constants';
 import { Order, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, TallyCommand } from '../src';
+import { tillRefundKey } from '../src/service/pending-refund-reconciler';
 import { STRIPE_API_BASE, STRIPE_API_VERSION, StripeRequestError, StripeTerminalClient,
   type StripePaymentIntent, type StripeRefund } from '../src/service/stripe-terminal-client';
 import type { CommandResult } from '../src/vendored/commands';
@@ -265,5 +267,50 @@ describe.skipIf(!/^sk_test_[A-Za-z0-9]+$/.test(key))('live Stripe Terminal', { t
     const refund = await stripe<StripeRefund>('POST', '/refunds', { payment_intent: leg.paymentIntentId, amount: '100' });
     const { data } = await new StripeTerminalClient(key).listRefundsSince(Math.floor(Date.now() / 1000) - 3600);
     expect(data.find(entry => entry.id === refund.id)).toMatchObject({ payment_intent: leg.paymentIntentId, amount: 100, created: expect.any(Number) });
+  });
+
+  it('(L9) finds a refund that reached Stripe after the store refused it, and pays nothing after a release', async () => {
+    const leg = await collect(300);
+    await present(leg);
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    const orderId = result.serverRefs!.orderId;
+    const payment = (await readOrder(orderId)).payments[0];
+    const refundsPath = `/refunds?payment_intent=${leg.paymentIntentId}`;
+    function refund() {
+      const payload = { clientRefundId: randomUUID(), orderId, registerId: session.registerId, sessionId: randomUUID(),
+        cashierRef: 'vp1-cashier', createdAt: new Date().toISOString(), destination: 'original_method', reason: 'Returned at till',
+        lines: [], shippingMinor: 0, adjustmentMinor: 300, totalMinor: 300 };
+      return { ...envelope('order.refund', payload), version: 4, payload };
+    }
+    async function release(command: ReturnType<typeof refund>) {
+      const response = await environment.adminClient.fetch(`${base}/tally/v1/register-approvals`, { method: 'POST',
+        body: JSON.stringify({ refundRelease: command, releasedBy: command.payload.cashierRef,
+          username: SUPER_ADMIN_USER_IDENTIFIER, password: SUPER_ADMIN_USER_PASSWORD }) });
+      return { status: response.status, body: await response.json() };
+    }
+
+    const first = refund();
+    const firstResult = await post(first);
+    expect(firstResult).toMatchObject({ status: 'rejected', error: { code: 'no_open_session' } });
+    expect(firstResult).not.toHaveProperty('released');
+    expect(await release(first)).toMatchObject({ status: 200, body: { release: { commandId: first.id } } });
+    expect(await post(first)).toMatchObject({ status: 'rejected', error: { code: 'released_by_manager' }, released: true });
+    expect((await stripe<{ data: StripeRefund[] }>('GET', refundsPath)).data).toHaveLength(0);
+
+    const second = refund();
+    const secondResult = await post(second);
+    expect(secondResult).toMatchObject({ status: 'rejected', error: { code: 'no_open_session' } });
+    expect(secondResult).not.toHaveProperty('released');
+    const paid = await new StripeTerminalClient(key).createRefund(leg.paymentIntentId, 300, tillRefundKey(second.payload.clientRefundId, payment));
+    const response = await environment.adminClient.fetch(`${base}/tally/v1/commands`, { method: 'POST',
+      headers: { 'X-Tally-Protocol': '1' }, body: JSON.stringify({ commands: [second] }) });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'needs_admin', id: second.id, reason: 'held_at_stripe',
+      message: expect.stringContaining(paid.id) });
+    expect(await release(second)).toMatchObject({ status: 409, body: { code: 'refund_paid' } });
+    const { data } = await stripe<{ data: StripeRefund[] }>('GET', refundsPath);
+    expect(data).toHaveLength(1);
+    expect(data[0].id).toBe(paid.id);
   });
 });
