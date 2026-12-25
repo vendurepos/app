@@ -1,5 +1,5 @@
 /** App-owned until TallyUI#2500. A live cart waits for its cashier (ADR 0014 §5, #1187). */
-import { readFresh, type PosOrder } from '@tallyui/pos';
+import { isInMotion, legStatus, readFresh, type Order, type PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 
 const owners = new WeakMap<RxCollection, string>();
@@ -31,6 +31,23 @@ export function setLiveDraftOwner(drafts: RxCollection, owner: string): void {
   owners.set(drafts, owner);
 }
 
+// TallyUI doesn't export sale/use-sale.ts's kept rule (canBeFinishedElsewhere), order/own-payments.ts's
+// ownPayments/heldByStoredOrder or order/order-builder.ts's isLiveLeg. We mirror them here.
+// live-draft-restart.test.ts fails if the two rules differ.
+function keptAtRestart(draft: Order, stored: readonly PosOrder[]): boolean {
+  const { payments, storeOrder } = draft;
+  if (storeOrder || !Array.isArray(payments) || !payments.some(leg => leg.reopened === true)) return false;
+  const held = stored.flatMap(order => order.payments);
+  return payments.some(leg => {
+    const captured = legStatus(leg) === 'captured';
+    const server = leg.captureMode === 'server';
+    return !leg.locked && (captured || isInMotion(leg)) && leg.reopened !== true &&
+      (server || leg.takenAt !== undefined || !captured) &&
+      !held.some(payment => server ? payment.id === leg.id :
+        leg.takenAt !== undefined && payment.method === leg.method && payment.takenAt === leg.takenAt);
+  });
+}
+
 /** Live drafts of other cashiers become parked sales of their own cashier. */
 export async function releaseOthersLiveDrafts(
   drafts: RxCollection, orders: RxCollection<PosOrder>, owner: string, options?: { mountedId?: string; now?: Date },
@@ -44,7 +61,8 @@ export async function releaseOthersLiveDrafts(
   for (const { id, data } of await readFresh(drafts, { selector: {} })) {
     if (id === options?.mountedId || !otherDraft(data)) continue;
     try {
-      if ((await readFresh(orders, { selector: { saleId: id } })).length) continue;
+      const stored = await readFresh(orders, { selector: { saleId: id } });
+      if (stored.length && !keptAtRestart(JSON.parse(data), stored)) continue;
       const doc = await drafts.findOne(id).exec();
       await doc?.incrementalModify((current: { data: string }) => {
         const draft = otherDraft(current.data);
