@@ -12,7 +12,7 @@ import { storedOrderNotPaid } from './receipt-hold';
 import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
-import { printStandardReceipt } from './standard-receipt';
+import { printDialogReceipt, printStandardReceipt } from './standard-receipt';
 import { StandardReceiptPreview } from './standard-receipt-preview';
 import { storedReceiptData } from './stored-receipt';
 import { useAppT } from './use-app-t';
@@ -78,11 +78,11 @@ export function OrderReceipt({ order, store, pricesIncludeTax, moneyPrecision, o
         <ReceiptEmailPanel testID="order-receipt-email-panel" context={emailTo} orderCode={order.code}
           defaultAddress={receiptEmailDefault(order.customer)} sendKey={email.sendKey} />
       ) : null}
-      <ReceiptPrintSheet open={sheetOpen && !notPaid} onOpenChange={setSheetOpen} onPrint={(target) => {
+      <ReceiptPrintSheet open={sheetOpen && !notPaid} onOpenChange={setSheetOpen} onPrint={(target, paper) => {
         if (notPaid) return;
-        if (target === null) void printStandardReceipt(receipt, locale); else void direct.print(receipt, target);
+        if (target === null) void printDialogReceipt(receipt, locale, paper); else void direct.print(receipt, target);
       }}>
-        <StandardReceiptPreview receipt={receipt} testID="order-receipt-preview" />
+        {(paper) => <StandardReceiptPreview receipt={receipt} paper={paper} testID="order-receipt-preview" />}
       </ReceiptPrintSheet>
     </CurrencyProvider>
   );

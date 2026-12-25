@@ -3,7 +3,7 @@ import { resolvePrinter, SYSTEM_PRINTER_ID, type PrinterProfile } from '@tallyui
 import type { AppT } from './app-strings';
 import { directSinkFor } from './usb-printer';
 
-/** TallyUI's routing shape for a template: no body here, as Standard prints TallyUI's own template body, not the on-screen receipt (ADR 0012). */
+/** TallyUI's routing shape for a template. TallyUI supplies both the Standard and thermal receipt bodies. */
 export type AppReceiptTemplate = Pick<ReceiptTemplate, 'id' | 'kind' | 'engine' | 'paper'>;
 
 /** v2's receipt templates, this app's copy until TallyUI ships one (desk ruling, 9.5c). */

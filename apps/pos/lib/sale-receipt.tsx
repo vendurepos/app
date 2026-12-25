@@ -13,7 +13,7 @@ import { ReceiptPrintSheet } from './receipt-print-sheet';
 import { printFailedAfterClose, useReceiptPrinter } from './receipt-printer';
 import { ReceiptView } from './receipt-view';
 import { useDateLocale } from './language-setting';
-import { liveReceiptCashierKind, liveReceiptOrderNumber, printStandardBill, printStandardReceipt } from './standard-receipt';
+import { liveReceiptCashierKind, liveReceiptOrderNumber, printDialogReceipt, printStandardBill, printStandardReceipt } from './standard-receipt';
 import { StandardReceiptPreview } from './standard-receipt-preview';
 import { useAppT } from './use-app-t';
 
@@ -129,12 +129,12 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
         <ReceiptEmailPanel testID="receipt-email-panel" context={emailTo.context} orderCode={emailTo.code}
           defaultAddress={receiptEmailDefault(order.customer)} sendKey={email.sendKey} />
       ) : null}
-      <ReceiptPrintSheet open={sheetOpen && actions.print} onOpenChange={setSheetOpen} onPrint={(target) => {
+      <ReceiptPrintSheet open={sheetOpen && actions.print} onOpenChange={setSheetOpen} onPrint={(target, paper) => {
         if (!actions.print) return;
-        if (target === null) void printStandardReceipt(receipt, locale);
+        if (target === null) void printDialogReceipt(receipt, locale, paper);
         else void printDirect(receipt, target).then((failure) => afterPrint(failure, target));
       }}>
-        <StandardReceiptPreview receipt={receipt} testID="receipt-preview" />
+        {(paper) => <StandardReceiptPreview receipt={receipt} paper={paper} testID="receipt-preview" />}
       </ReceiptPrintSheet>
     </>
   );
