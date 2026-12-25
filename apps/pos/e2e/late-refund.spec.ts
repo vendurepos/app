@@ -303,7 +303,10 @@ test('c1: a part-paid sale parked over a close counts its first payment in that 
   expect(closure).toMatchObject({ version: 7, payload: { heldPayments: till.approvals[0].heldPayments } });
   await page.getByTestId('closure-sheet').getByTestId('closure-done').click();
 
+  // The till parks the closed session's sale when it starts again.
   await page.waitForTimeout(1500);
+  await page.reload();
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
   await openRegister(page, '100.00');
   await expect(cart.getByTestId('cart-demoted-title')).toHaveText('1 sale from another session moved to Parked');
   await cart.getByTestId('cart-demoted-dismiss').click();
