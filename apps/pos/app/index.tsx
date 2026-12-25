@@ -1290,7 +1290,7 @@ function Sale({
               <RegisterCount register={register} currency={currency} approve={approvalSheet.approve}
                 onPrint={onCloseAndPrint && countSession ? () => onCloseAndPrint(countSession.id) : undefined}
                 registerName={countRegisterName}
-                description={countDescription(storeLabel(session), register.session?.opened_at_gmt, identity, new Date(), locale)} />
+                description={countDescription(storeLabel(session), register.session?.opened_at_gmt, identity, new Date(), t, locale)} />
             </>} cartEmpty={!sale.order.lineItems.length}>
             {cart()}
           </RegisterColumn>
