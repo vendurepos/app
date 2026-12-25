@@ -53,6 +53,8 @@ class FakeStore {
   orderReads = true;
   reachable = true;
   losesAnswers = false;
+  /** The store gives a refused refund up for good (tallyui#3250). */
+  releases = true;
   forbidden = false;
   needsAdmin = false;
   sent: OrderRefundEnvelope[] = [];
@@ -64,7 +66,8 @@ class FakeStore {
   private handle(command: OrderRefundEnvelope): TransportOutcome {
     const { id, version, payload } = command;
     const results = (result: Omit<CommandResult, 'id'>): TransportOutcome => ({ kind: 'results', results: [{ id, ...result }] });
-    const refuse = (code: string, data?: Record<string, unknown>) => results({ status: 'rejected', error: { code, message: code, ...(data ? { data } : {}) } });
+    const refuse = (code: string, data?: Record<string, unknown>) => results({ status: 'rejected', error: { code, message: code, ...(data ? { data } : {}) },
+      ...(code === 'found_refunds_unconfirmed' && this.releases ? { released: true } : {}) });
     const waits: TransportOutcome = { kind: 'retry', reason: 'needs_admin:session_closed', needsAdmin: { id, reason: 'session_closed', message: 'Ask' } };
     if (!this.max) return refuse('invalid_payload');
     if (version > this.max) return refuse('unsupported_version', this.namesVersion ? { orderRefund: this.max } : undefined);
@@ -207,6 +210,21 @@ describe('order.refund v4 and refunds found in Stripe', () => {
     await ask(store);
     expect(store.readers.readRefund).toHaveBeenCalledExactlyOnceWith(build(4).payload);
     expect(store.sent).toEqual([build(4), build(4)]);
+    expect(totals(store)).toEqual([]);
+  });
+
+  it('g4b: an unconfirmed resend stays parked until the store releases it, then the till asks', async () => {
+    const store = storeAt(4, { found: 1000 });
+    await lost(store, build(4), { reachable: false });
+    expect(totals(store)).toEqual([]);
+    store.releases = false;
+    expect(await press(store, build(4))).toMatchObject({
+      outcome: { kind: 'needs_admin', reason: 'resend_rejected' }, status: 'pending', sendAgain: true,
+    });
+    expect((await pendingRefund(refunds, 'order-1'))?.commandId).toBe(ids.id);
+    expect(totals(store)).toEqual([]);
+    store.releases = true;
+    await ask(store);
     expect(totals(store)).toEqual([]);
   });
 
@@ -465,12 +483,12 @@ describe('Send again after the store went back a version', () => {
     expect(totals(store)).toEqual([]);
   });
 
-  it('row 15: a refund that never arrived and may no longer be made is refused', async () => {
+  it('row 15: a forbidden resend parks the refund', async () => {
     const store = storeAt(3);
     await lost(store, build(3), { reachable: false });
     Object.assign(store, { max: 2, forbidden: true });
-    expect(await press(store, build(3))).toMatchObject({ outcome: { kind: 'rejected', error: { code: 'forbidden' } }, status: 'rejected', sendAgain: false,
-      text: "This account can't refund. Ask the store's admin to add the TallyPosRefund permission to its role." });
+    expect(await press(store, build(3))).toMatchObject({ outcome: { kind: 'needs_admin', reason: 'resend_rejected' }, status: 'pending', sendAgain: true,
+      text: 'Not finished. A manager must check this refund in the store admin before any money is handed over.' });
     expect(store.readers.readRefund).toHaveBeenCalledOnce();
     expect(totals(store)).toEqual([]);
   });
@@ -584,6 +602,27 @@ describe('recoveringRefundTransport', () => {
     expect(await fresh.run()).toEqual(rejected('quantity_exceeds'));
     const mismatch = through([rejected('idempotency_mismatch')], false, true);
     expect(await mismatch.run()).toEqual(mismatch.duplicate);
+  });
+
+  it.each(['unreadable', 'absent', 'found'])('k1: refund_recorded releases a resend unless the order confirms the refund (%s)', async (row) => {
+    const result: CommandResult = { id: ids.id, status: 'rejected', error: { code: 'refund_recorded', message: 'Already paid', data: { refundedMinor: 998 } } };
+    const refusal: TransportOutcome = { kind: 'results', results: [result] };
+    const before = structuredClone(refusal);
+    const { readers, run, duplicate } = through([refusal], true, row === 'found');
+    if (row === 'unreadable') readers.readRefund.mockRejectedValueOnce(new Error('offline'));
+    expect(await run()).toStrictEqual(row === 'found' ? duplicate : { kind: 'results', results: [{ ...result, released: true }] });
+    expect(result).not.toHaveProperty('released');
+    expect(refusal).toStrictEqual(before);
+  });
+
+  it.each(['forbidden', 'quantity_exceeds', 'payment_method_unavailable', 'found_refunds_unconfirmed'])('k2: passes a resend refusal of %s through unchanged', async (code) => {
+    expect(await through([rejected(code)], true).run()).toStrictEqual(rejected(code));
+  });
+
+  it("k2: keeps the store's release on a refused resend", async () => {
+    const refusal: TransportOutcome = { kind: 'results', results: [{ id: ids.id, status: 'rejected', released: true, error: { code: 'forbidden', message: 'No' } }] };
+    const before = structuredClone(refusal);
+    expect(await through([refusal], true).run()).toStrictEqual(before);
   });
 
   it('passes invalid_payload on when the store does take refunds', async () => {

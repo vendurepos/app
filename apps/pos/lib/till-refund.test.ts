@@ -1117,7 +1117,7 @@ describe('#595: a refund sent again is counted in the session that pays it out',
   });
 
   it('r5: refused no_open_session: counted nowhere, and no session is written', async () => {
-    const attempt = await sendTwice({ kind: 'results', results: [{ id: envelope.id, status: 'rejected',
+    const attempt = await sendTwice({ kind: 'results', results: [{ id: envelope.id, status: 'rejected', released: true,
       error: { code: 'no_open_session', message: 'No session' } }] }, () => 's2', { readVersion: async () => 1, readRefund: async () => null });
     expect(attempt).toMatchObject({ kind: 'answered', outcome: { kind: 'rejected', error: { code: 'no_open_session' } } });
     expect(await record()).toMatchObject({ status: 'rejected' });
@@ -1180,13 +1180,19 @@ describe('#1321: Stripe no longer has the payment', () => {
     expect(say(refusal({ stripeCheck: 'payment_unknown' }))).toEqual(words(PAYMENT_UNKNOWN_TEXT));
   });
 
-  it('(b) says the same after a resend whose order shows no such refund', async () => {
+  it('(b) parks a refused resend for a manager when the order shows no such refund', async () => {
     const fake = transport({ kind: 'retry', reason: 'timeout' },
       { kind: 'results', results: [{ id: envelope.id, status: 'rejected', error: refusal({ stripeCheck: 'payment_unknown' }) }] });
     const readRefund = vi.fn(async () => null);
     const send = () => sendTillRefund(refunds, fake, envelope, undefined, { readVersion: async () => 4, readRefund });
     expect(refundMessage(await send(), 'EUR', englishT).text).toBe(REFUND_UNKNOWN_TEXT);
-    expect(refundMessage(await send(), 'EUR', englishT)).toEqual(words(PAYMENT_UNKNOWN_TEXT));
+    const attempt = await send();
+    expect(refundMessage(attempt, 'EUR', englishT)).toEqual({
+      text: 'Not finished. A manager must check this refund in the store admin before any money is handed over.',
+      sendAgain: true, signInAgain: false, done: false,
+    });
+    expect(attempt).toMatchObject({ kind: 'answered', outcome: { kind: 'needs_admin', reason: 'resend_rejected' },
+      record: { status: 'pending', error: { message: 'Stripe no longer has payment pi_1' } } });
     expect(readRefund).toHaveBeenCalledTimes(1);
   });
 

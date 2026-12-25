@@ -2,7 +2,7 @@ import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload, OrderRefundResult } from '@tallyui/core';
 import type { CommandTransport, TransportOutcome } from '@tallyui/pos';
 
-// TallyUI 6.56.0 types only versions 1 to 3. foundRefundsMinor is in the store's raw units.
+// TallyUI 6.57.0 types only versions 1 to 3. foundRefundsMinor is in the store's raw units.
 export type RefundVersion = 1 | 2 | 3 | 4;
 export type FoundRefundsPayload = OrderRefundPayload & { foundRefundsMinor?: number };
 
@@ -73,10 +73,15 @@ export function recoveringRefundTransport(base: CommandTransport<OrderRefundEnve
     // Nothing was sent before a fresh command, so its refusal is true. A mismatch means the store already holds this command.
     if (!resent && code !== 'idempotency_mismatch' && code !== 'refund_recorded') return outcome;
 
+    // Stripe already paid part or all of this refund and the store recorded it. The plugin refuses every copy
+    // before paying more, including a manager's release, so refund_recorded is final.
+    const refusal: TransportOutcome = code === 'refund_recorded'
+      ? { ...outcome, results: outcome.results.map(result => result.id === id ? { ...result, released: true } : result) }
+      : outcome;
     let refund: OrderRefundResult | null;
     try { refund = await readRefund(payload); } catch {
       // refund_recorded already says what was paid. A different total on the order would throw on every press.
-      if (code === 'refund_recorded') return outcome;
+      if (code === 'refund_recorded') return refusal;
       return { kind: 'retry', reason: 'refund_read_failed' };
     }
     if (refund) return { kind: 'results', results: [{ id, status: 'duplicate', refund } satisfies CommandResult] };
@@ -84,7 +89,7 @@ export function recoveringRefundTransport(base: CommandTransport<OrderRefundEnve
     if (code === 'unsupported_version' || code === 'idempotency_mismatch') return { kind: 'retry', reason: code };
     // A plugin without refunds answers invalid_payload to every order.refund.
     if (code === 'invalid_payload' && !await storeVersion()) return { kind: 'retry', reason: 'refund_version_unknown' };
-    return outcome;
+    return refusal;
   }
 
   return { send: ([envelope]) => send(envelope) };
