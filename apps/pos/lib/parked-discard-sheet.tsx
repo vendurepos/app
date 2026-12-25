@@ -1,4 +1,9 @@
-import { Button, Dialog, DialogContent, DialogTitle, Input, InputField, Label, Text } from '@tallyui/components';
+import { Button, Dialog, DialogContent, DialogTitle, Input, InputField, Label, saleErrorText, Text, useT } from '@tallyui/components';
+import {
+  EARLIER_CASH_NO_SESSION, EARLIER_CASH_STILL_OPEN, EARLIER_CASH_UNPROVEN, PARKED_PAYMENT_IN_MOTION, PARKED_SALE_GONE,
+  PARKED_CASH_ANSWER_NEEDED, PARKED_CASH_CHANGED, PARKED_CASH_CLOSING, PARKED_CASH_NOT_RECORDED, PARKED_CASH_PARTLY,
+  PARKED_CASH_UNKNOWN_SESSION, useCurrencyFormatter, type ParkedCashAnswer, type ParkedDiscardApproval,
+} from '@tallyui/pos';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { RxCollection } from 'rxdb';
 import { useDateLocale } from './language-setting';
@@ -7,7 +12,11 @@ import { discardMatches, parkedInstance, readParkedDiscardAdvertised, requestPar
 import type { Session } from './session';
 import { useAppT } from './use-app-t';
 
-type DiscardTarget = { triple: ParkedTriple; sessionId: string };
+type DiscardTarget = { triple: ParkedTriple; sessionId: string; cash?: ParkedCashAnswer };
+const finishRefusals = new Set<string>([
+  EARLIER_CASH_NO_SESSION, EARLIER_CASH_STILL_OPEN, EARLIER_CASH_UNPROVEN, PARKED_PAYMENT_IN_MOTION, PARKED_SALE_GONE,
+  PARKED_CASH_ANSWER_NEEDED, PARKED_CASH_CHANGED, PARKED_CASH_CLOSING, PARKED_CASH_NOT_RECORDED, PARKED_CASH_PARTLY, PARKED_CASH_UNKNOWN_SESSION,
+]);
 
 /**
  * U11: a manager approves, at the store, discarding a parked sale that holds a session payment. The till stamps the
@@ -15,12 +24,15 @@ type DiscardTarget = { triple: ParkedTriple; sessionId: string };
  * without a new request. When the store's record names another session or cashier, the sheet stays open after the
  * stamp to say who discarded it, and its close reports the discard. The legs stay in the tenders of the sessions that took them.
  */
-export function ParkedDiscardSheet({ session, drafts, target, cashierRef, discardWithApproval, onClose, onDiscarded }: {
-  session: Session; drafts: RxCollection; target: DiscardTarget | null; cashierRef: string;
-  discardWithApproval(id: string, approval: { sessionId: string; approvedBy: string; approvedByName?: string }): Promise<void>;
+export function ParkedDiscardSheet({ session, drafts, target, cashierRef, currency, discardWithApproval, onClose, onDiscarded }: {
+  session: Session; drafts: RxCollection; target: DiscardTarget | null; cashierRef: string; currency: string;
+  discardWithApproval(id: string, approval: ParkedDiscardApproval): Promise<void>;
   onClose(): void; onDiscarded(): void;
 }): ReactNode {
   const t = useAppT();
+  const tc = useT();
+  const format = useCurrencyFormatter();
+  const amount = target?.cash && format({ amount: target.cash.amountMinor, currency });
   const locale = useDateLocale();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -79,10 +91,14 @@ export function ParkedDiscardSheet({ session, drafts, target, cashierRef, discar
         setConfirmClose(false);
         return setNotice(instance === 'gone' ? t('vendurepos.parked_discard.gone') : t('vendurepos.parked_discard.changed'));
       }
-      await discardWithApproval(current.triple.draftId, { sessionId: discard.sessionId, approvedBy: discard.approvedBy, approvedByName: discard.approvedByName });
+      await discardWithApproval(current.triple.draftId, {
+        sessionId: discard.sessionId, approvedBy: discard.approvedBy, approvedByName: discard.approvedByName,
+        ...(current.cash ? { cash: current.cash } : {}),
+      });
       if (pending === activeRequest.current) discarded();
-    } catch {
-      if (pending === activeRequest.current) setError(t('vendurepos.parked_discard.finish_failed'));
+    } catch (error) {
+      if (pending === activeRequest.current) setError(error instanceof Error && finishRefusals.has(error.message)
+        ? saleErrorText(tc, error.message) : t('vendurepos.parked_discard.finish_failed'));
     }
   };
   const start = () => {
@@ -133,6 +149,9 @@ export function ParkedDiscardSheet({ session, drafts, target, cashierRef, discar
     <DialogContent>
       <DialogTitle>{t('vendurepos.parked_discard.title')}</DialogTitle>
       <Text>{t('vendurepos.parked_discard.manager_intro')}</Text>
+      {target?.cash && amount ? <Text testID="discard-cash">{target.cash.answer === 'given_back'
+        ? t('vendurepos.parked_discard.cash_given_back', { amount })
+        : t('vendurepos.parked_discard.cash_kept', { amount })}</Text> : null}
       <Label nativeID="discard-username-label">{t('vendurepos.approval_sheet.username')}</Label>
       <Input><InputField testID="discard-username" value={username} onChangeText={setUsername} autoCapitalize="none" autoComplete="username"
         accessibilityLabel={t('vendurepos.approval_sheet.username')} accessibilityLabelledBy="discard-username-label" /></Input>

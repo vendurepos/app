@@ -2,7 +2,7 @@ import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import type { RxCollection } from 'rxdb';
 import { stampDiscarded } from '@tallyui/pos';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { discardParkedSale, type DiscardGate } from './discard-parked';
+import { discardParkedSale, draftHoldsMoney, type DiscardGate } from './discard-parked';
 import { englishT } from './__fixtures__/app-t-en';
 import { openOrderStore, orderDrafts } from './orders-db';
 
@@ -111,6 +111,32 @@ it('words both refusals exactly as before 9.3bq', () => {
 // U11: a draft whose captured leg names a session needs a manager's approval recorded at the store.
 const sessionLeg = { parkedBy: 'cashier-1', payments: [leg({ status: 'captured', ...taken })] };
 const withSessionLeg = (extra: Record<string, unknown> = {}) => JSON.stringify({ ...JSON.parse(snapshot()), ...sessionLeg, ...extra });
+
+const enteredPayment = { paymentId: 'card-1', method: 'external', methodId: 'card-terminal', amountMinor: 500, at: taken.takenAt };
+
+it.each([
+  ['e1: no legs', []],
+  ['e2: only a voided leg', [leg({ status: 'voided', ...taken })]],
+] as const)('%s with an entered payment needs approval', async (_, payments) => {
+  const data = withSessionLeg({ payments, enteredPayment });
+  const id = await park(data);
+  expect((await discardParkedSale(drafts, id, englishT, GATE)).kind).toBe('approve');
+  expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
+});
+
+it('e3: ignores an entered payment TallyUI cannot read', async () => {
+  const data = withSessionLeg({ payments: [], enteredPayment: { ...enteredPayment, amountMinor: 0 } });
+  expect(draftHoldsMoney(data)).toBe(false);
+  await expectDiscarded(data);
+});
+
+it('e4: refuses an entered payment without a recorded cashier', async () => {
+  await expectRefused(withSessionLeg({ payments: [], enteredPayment, parkedBy: undefined }), NO_CASHIER);
+});
+
+it('e5: keeps a draft with an entered payment at store reset', () => {
+  expect(draftHoldsMoney(withSessionLeg({ payments: [], enteredPayment }))).toBe(true);
+});
 
 it('A1: returns the parked triple for approval and leaves the draft as it was', async () => {
   const data = withSessionLeg();

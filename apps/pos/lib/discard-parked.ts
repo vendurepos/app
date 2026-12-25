@@ -18,7 +18,7 @@ function draftPayments(data: unknown): HeldLeg[] | null {
 /** The till must keep any parked sale the cashier may not discard. */
 export function draftHoldsMoney(data: unknown): boolean {
   const payments = draftPayments(data);
-  return payments === null || holdsPayment(payments);
+  return payments === null || holdsPayment(payments) || draftNeedsDiscardApproval(data);
 }
 
 /** The open register session the discard is recorded against, and whether the store can check a manager's sign-in. */
@@ -26,10 +26,10 @@ export type DiscardGate = { sessionId: string | null; storeApproval: boolean };
 export type DiscardStep = { kind: 'done' } | { kind: 'approve'; triple: ParkedTriple };
 
 /**
- * Removes a parked sale that holds no payment. One whose legs were taken in a register session (U11) is never removed
+ * Removes a parked sale that holds no payment. One with a register session leg (U11) or an entered payment is never removed
  * here: it needs a manager's approval recorded at the store, so this returns the park instance for the sheet to ask
  * about, and the sheet stamps the draft discarded only from the store's matching answer. The Z keeps counting its legs.
- * Money with no session leg (an older build's) stays refused, as before U11.
+ * Money with no session leg (an older build's) and no entered payment stays refused, as before U11.
  * The refusal is worded with t (9.3bq): ParkedSales shows the error's message as it is.
  */
 export async function discardParkedSale(drafts: RxCollection, id: string, t: AppT, gate: DiscardGate): Promise<DiscardStep> {
@@ -39,12 +39,13 @@ export async function discardParkedSale(drafts: RxCollection, id: string, t: App
   if (discardedRecord(data)) return { kind: 'done' };
   const payments = draftPayments(data);
   if (!payments) throw new Error(t('vendurepos.parked_discard.unreadable'));
-  if (!holdsPayment(payments)) {
+  const needsApproval = draftNeedsDiscardApproval(data);
+  if (!needsApproval && !holdsPayment(payments)) {
     await doc.remove();
     return { kind: 'done' };
   }
   if (draftHoldsPaymentInMotion(data)) throw new Error(t('vendurepos.parked_discard.in_motion'));
-  if (!draftNeedsDiscardApproval(data)) throw new Error(t('vendurepos.parked_discard.holds_payment'));
+  if (!needsApproval) throw new Error(t('vendurepos.parked_discard.holds_payment'));
   const { parkedBy } = JSON.parse(String(data)) as { parkedBy?: unknown };
   if (typeof parkedBy !== 'string' || parkedBy === '') throw new Error(t('vendurepos.parked_discard.no_cashier'));
   if (!gate.storeApproval) throw new Error(t('vendurepos.parked_discard.store_approval_off'));

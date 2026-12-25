@@ -415,6 +415,8 @@ export const APP_EN = {
   'vendurepos.parked_discard.no_session': 'Open the register before discarding a parked sale that holds a payment.',
   'vendurepos.parked_discard.title': 'Discard parked sale',
   'vendurepos.parked_discard.manager_intro': 'This sale holds a payment. A manager signs in to approve discarding it; the payment stays on the register report.',
+  'vendurepos.parked_discard.cash_given_back': 'Cash given back to the customer: {amount}',
+  'vendurepos.parked_discard.cash_kept': 'Cash kept in the drawer: {amount}',
   'vendurepos.parked_discard.confirm': 'Discard',
   'vendurepos.parked_discard.finish': 'Finish discarding',
   'vendurepos.parked_discard.close': 'Close',
