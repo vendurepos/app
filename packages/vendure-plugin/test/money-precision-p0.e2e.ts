@@ -86,14 +86,14 @@ describe('a precision-0 store selling JPY: refund and product edit compare raw y
 
   it('r1: refuses a refund one raw unit short without recording a refund', async () => {
     const command = refund(T - 1);
-    expect(await post(command)).toEqual({ id: command.id, status: 'rejected', error: { code: 'amount_mismatch',
+    expect(await post(command)).toEqual({ id: command.id, status: 'rejected', released: true, error: { code: 'amount_mismatch',
       message: "Refund total 1499 does not match the server's 1500", data: { expectedMinor: 1499, serverMinor: 1500 } } });
     expect((await adminOrder()).payments.flatMap(payment => payment.refunds)).toEqual([]);
   });
 
   it('r2: refuses a refund rescaled to cents without recording a refund', async () => {
     const command = refund(T * 100);
-    expect(await post(command)).toEqual({ id: command.id, status: 'rejected', error: { code: 'amount_mismatch',
+    expect(await post(command)).toEqual({ id: command.id, status: 'rejected', released: true, error: { code: 'amount_mismatch',
       message: "Refund total 150000 does not match the server's 1500", data: { expectedMinor: 150000, serverMinor: 1500 } } });
     expect((await adminOrder()).payments.flatMap(payment => payment.refunds)).toEqual([]);
   });

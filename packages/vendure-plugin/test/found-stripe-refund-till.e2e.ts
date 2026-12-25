@@ -132,13 +132,15 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     expect(posts()).toBe(0);
   });
 
-  it('(2, 5) version 4 without the amount is refused every time, and no answer is stored', async () => {
+  it('(2, 5) version 4 without the amount is refused every time, and each refusal is stored', async () => {
     const sale = await cardSale();
     atStripe(sale.cards[0].pi, 1000);
     const command = await refund(sale, 1000);
     const [again, elsewhere] = [{ ...command, id: randomUUID() }, await refund(sale, 1000)];
     for (const sent of [command, command, again, elsewhere]) expect(await post(sent)).toEqual(unconfirmed(sent, 1000));
-    expect(await table(TallyCommand).findBy({ id: In([command.id, again.id, elsewhere.id]) })).toEqual([]);
+    const ids = [command.id, again.id, elsewhere.id].sort();
+    const stored = await table(TallyCommand).findBy({ id: In(ids) });
+    expect(stored.map(row => [row.id, row.status]).sort()).toEqual(ids.map(id => [id, 'rejected']));
     expect(posts()).toBe(0);
   });
 
@@ -194,7 +196,8 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     const sale = await cardSale();
     for (const cash of [false, true]) {
       const command = await refund(sale, 1000, { confirm: 1000, cash });
-      expect(await post(command)).toEqual(unconfirmed(command, 0, 1000));
+      const refusal = unconfirmed(command, 0, 1000);
+      expect(await post(command)).toEqual(cash ? { ...refusal, released: true } : refusal);
     }
     expect(posts()).toBe(0);
   });
@@ -206,7 +209,7 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     expect(fake.listRefunds).toHaveBeenCalledTimes(3);
   });
 
-  it.each([3, 4])('(11, 12) a Pending found refund stops version %i, a Failed one does not', async version => {
+  it.each([3, 4])('(11, 12) a Pending found refund stops version %i, and once it fails only version 4 needs a new refund', async version => {
     const sale = await cardSale();
     const dashboard = atStripe(sale.cards[0].pi, 1000, { status: 'pending' });
     const command = await refund(sale, 1000, { version });
@@ -214,7 +217,11 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     expect(posts()).toBe(0);
     expect(await rows(sale)).toEqual([[1000, 'Pending', dashboard.id]]);
     dashboard.status = 'failed';
-    expect(await post(command)).toMatchObject({ status: 'applied' });
+    if (version === 4) {
+      expect(await post(command)).toEqual(unconfirmed(command, 1000));
+      expect(posts()).toBe(0);
+      expect(await post(await refund(sale, 1000, { version }))).toMatchObject({ status: 'applied' });
+    } else expect(await post(command)).toMatchObject({ status: 'applied' });
     expect(await rows(sale)).toEqual([[1000, 'Failed', dashboard.id], [1000, 'Settled', stripe[1].id]]);
   });
 
@@ -222,7 +229,7 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     const sale = await cashAndCard();
     atStripe(sale.cards[0].pi, 500);
     const command = await refund(sale, 500, { cash: true });
-    expect(await post(command)).toEqual(unconfirmed(command, 500));
+    expect(await post(command)).toEqual({ ...unconfirmed(command, 500), released: true });
     expect(await rows(sale)).toHaveLength(1);
     expect(await post(await refund(sale, 500, { cash: true, confirm: 500 }))).toMatchObject({ status: 'applied', refund: { byMethod: { cash: 500 } } });
     expect(await post(await refund(sale, 500, { cash: true, version: 3 }))).toMatchObject({ status: 'applied', refund: { byMethod: { cash: 500 } } });
@@ -341,7 +348,7 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     const response = await send(command);
     expect({ status: response.status, body: await response.json() }).toEqual({ status: 409, body: { code: 'needs_admin', id: command.id, reason: 'held_at_stripe',
       message: `Stripe already has 10.00 EUR of this refund: ${landed.id} for 10.00 EUR. It is not recorded in Vendure.` } });
-    expect(await table(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+    expect(await table(TallyCommand).findOneBy({ id: command.id })).toMatchObject({ status: 'needs_admin' });
     expect(posts()).toBe(0);
     expect(await rows(sale)).toEqual([[700, 'Settled', dashboard.id]]);
   });
