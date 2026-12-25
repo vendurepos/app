@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { Args, Mutation, Parent, Query, ResolveField, Resolver } from '@nestjs/graphql';
 import { Allow, ChannelService, Ctx, ID, Logger, Order, OrderService, Payment, PaymentMethod, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, Transaction, TransactionalConnection, UserInputError, idsAreEqual } from '@vendure/core';
 import type { CancelOrderInput } from '@vendure/common/lib/generated-types';
+import { IsNull, Not } from 'typeorm';
 import { tallyPosResetDisplayDevice } from '../config/permissions';
 import { POS_TILL_PERMISSIONS, POS_TILL_ROLE_CODE } from '../config/pos-till-role';
 import { TallyCommand } from '../entities/tally-command.entity';
@@ -174,7 +175,7 @@ export class TallyAdminResolver {
   @Allow(Permission.SuperAdmin)
   async tallyNeedsAdminCommands(@Ctx() ctx: RequestContext) {
     const rows = await this.connection.getRepository(ctx, TallyCommand).find({
-      where: { status: 'needs_admin' }, order: { createdAt: 'ASC', id: 'ASC' },
+      where: { status: 'needs_admin', clientOrderId: Not(IsNull()) }, order: { createdAt: 'ASC', id: 'ASC' },
     });
     return rows.map(row => {
       const result = row.result as unknown as OrderCreateResult | null;

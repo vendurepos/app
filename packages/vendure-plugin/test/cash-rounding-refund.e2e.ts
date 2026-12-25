@@ -106,10 +106,15 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
   async function applied(command: RefundCommand, totalMinor: number) {
     expect(await post(command)).toMatchObject({ id: command.id, status: 'applied', refund: { totalMinor } });
   }
+  // No order in this file has a card at Stripe, so stored refusals are released at once.
+  const storedRefusals = new Set(['amount_mismatch', 'rounding_exceeds_rest']);
   async function refused(command: RefundCommand, orderId: string, code: string, message: string, data?: Record<string, unknown>) {
     const before = (await readOrder(orderId)).payments.flatMap(payment => payment.refunds);
-    expect(await post(command)).toEqual({ id: command.id, status: 'rejected', error: { code, message, ...(data ? { data } : {}) } });
-    expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+    const stored = storedRefusals.has(code);
+    expect(await post(command)).toEqual({ id: command.id, status: 'rejected', ...(stored ? { released: true } : {}), error: { code, message, ...(data ? { data } : {}) } });
+    const row = await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id });
+    if (stored) expect(row).toMatchObject({ status: 'rejected' });
+    else expect(row).toBeNull();
     expect((await readOrder(orderId)).payments.flatMap(payment => payment.refunds)).toEqual(before);
   }
   const mismatch = (command: RefundCommand, orderId: string, serverMinor: number) => refused(command, orderId, 'amount_mismatch',
@@ -317,14 +322,15 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
       expect(await refundedOf(order.id)).toBe(paid);
     });
 
-    it('V5: an emptying refund missing the rounding can be corrected and resent', async () => {
+    it('V5: an emptying refund missing the rounding is refused for good, and a corrected new one is paid', async () => {
       const session = await openSession();
       const { order, paid, a } = await sellRounded([{ unitPriceMinor: 1002 }], -2);
       const command = refundFor(order, session, [{ line: a }], paid, 2);
       await refused(command, order.id, 'amount_mismatch', "The cash rounding differs from the sale's.",
         { expectedRoundingMinor: -2, requestedRoundingMinor: 0 });
-      command.payload.cashRoundingMinor = -2;
-      await applied(command, paid);
+      await refused(command, order.id, 'amount_mismatch', "The cash rounding differs from the sale's.",
+        { expectedRoundingMinor: -2, requestedRoundingMinor: 0 });
+      await applied(refundFor(order, session, [{ line: a }], paid, 2, -2), paid);
     });
 
     it('V6: an emptying refund cannot reverse the sign of the rounding', async () => {
@@ -341,8 +347,7 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
       await refused(command, order.id, 'amount_mismatch',
         "The cash rounding goes back only on the refund that takes every line's remaining quantity.",
         { expectedRoundingMinor: 0, requestedRoundingMinor: -2 });
-      delete command.payload.cashRoundingMinor;
-      await applied(command, 600);
+      await applied(refundFor(order, session, [{ line: a }], 600, 2), 600);
     });
 
     it('V8: a card-only sale has no cash rounding to refund', async () => {
