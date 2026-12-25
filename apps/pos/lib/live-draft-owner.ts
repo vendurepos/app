@@ -1,5 +1,5 @@
 /** App-owned until TallyUI#2500. A live cart waits for its cashier (ADR 0014 §5, #1187). */
-import { isInMotion, legStatus, readFresh, type Order, type PosOrder } from '@tallyui/pos';
+import { isInMotion, legStatus, readFresh, type EnteredPayment, type Order, type PosOrder } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 
 const owners = new WeakMap<RxCollection, string>();
@@ -31,21 +31,45 @@ export function setLiveDraftOwner(drafts: RxCollection, owner: string): void {
   owners.set(drafts, owner);
 }
 
-// TallyUI doesn't export sale/use-sale.ts's kept rule (canBeFinishedElsewhere), order/own-payments.ts's
-// ownPayments/heldByStoredOrder or order/order-builder.ts's isLiveLeg. We mirror them here.
-// live-draft-restart.test.ts fails if the two rules differ.
+// Mirrors TallyUI's useSale start-up check, unheldPayments, heldByStoredOrder, isLiveLeg,
+// enteredPaymentOf, unmatchedEntry and paymentsToGiveBack. Within one page load TallyUI also
+// knows which stored payment came from which cart payment. We don't, so when only that link
+// matches, we park a copy TallyUI would remove.
+// live-draft-restart.test.ts compares the two rules for its rows, not for every state.
 function keptAtRestart(draft: Order, stored: readonly PosOrder[]): boolean {
-  const { payments, storeOrder } = draft;
-  if (storeOrder || !Array.isArray(payments) || !payments.some(leg => leg.reopened === true)) return false;
+  const { payments, enteredPayment } = draft as Order & { enteredPayment?: EnteredPayment };
+  if (!Array.isArray(payments)) return false;
+  const active = payments.filter(leg => leg.reopened || (!leg.locked && (legStatus(leg) === 'captured' || isInMotion(leg))));
   const held = stored.flatMap(order => order.payments);
-  return payments.some(leg => {
-    const captured = legStatus(leg) === 'captured';
-    const server = leg.captureMode === 'server';
-    return !leg.locked && (captured || isInMotion(leg)) && leg.reopened !== true &&
-      (server || leg.takenAt !== undefined || !captured) &&
-      !held.some(payment => server ? payment.id === leg.id :
-        leg.takenAt !== undefined && payment.method === leg.method && payment.takenAt === leg.takenAt);
-  });
+  for (const leg of active) {
+    if (leg.reopened) continue;
+    const matched = held.some(payment => {
+      if (leg.captureMode === 'server') return payment.id === leg.id;
+      if (payment.method !== leg.method) return false;
+      if (leg.takenAt !== undefined) return payment.takenAt === leg.takenAt;
+      return (leg.captureMode ?? 'manual') === 'manual' && legStatus(leg) === 'captured' && payment.id === leg.id;
+    });
+    if (!matched) return true;
+  }
+
+  if (!enteredPayment || typeof enteredPayment !== 'object') return false;
+  const { paymentId, registerId, method, methodId, amountMinor, reference, at } = enteredPayment;
+  if (typeof paymentId !== 'string' || !paymentId || (method !== 'cash' && method !== 'external') ||
+    (registerId !== undefined && typeof registerId !== 'string') ||
+    !Number.isInteger(amountMinor) || amountMinor <= 0 || typeof at !== 'string' || !at ||
+    (methodId !== undefined && typeof methodId !== 'string') ||
+    (reference !== undefined && typeof reference !== 'string')) return false;
+  for (const order of stored) {
+    if (registerId !== undefined && order.registerId !== undefined && order.registerId !== registerId) continue;
+    for (const payment of order.payments) {
+      if (payment.captureMode === 'server' || payment.method !== method) continue;
+      if (active.some(leg => leg.captureMode === 'server' ? payment.id === leg.id :
+        leg.takenAt !== undefined && payment.method === leg.method && payment.takenAt === leg.takenAt)) continue;
+      if (payment.id === paymentId || payment.amountMinor === amountMinor ||
+        (method === 'cash' && payment.tenderedMinor === amountMinor)) return false;
+    }
+  }
+  return true;
 }
 
 /** Live drafts of other cashiers become parked sales of their own cashier. */
