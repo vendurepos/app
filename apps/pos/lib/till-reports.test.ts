@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SalesFilters } from '@tallyui/components';
 import type { ProductTraits } from '@tallyui/core';
-import { presetRange, type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures } from '@tallyui/pos';
+import { presetRange, saleFigures, type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures } from '@tallyui/pos';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { catalogueJoin, cashierNameOf, cashierSalesToday, compareLabel, dayAxisLabel, hourlyGross, initialSalesFilters, refundTimeOfDay, reportOptions, reportStatusOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
@@ -73,6 +73,20 @@ describe('the register’s sale counting rule', () => {
     expect(totals.orderCount).toBe(0);
     expect(refunds).toMatchObject({ count: 1, amountMinor: 100 });
   });
+
+  it.each(['payment_capture_failed', 'payment_capture_uncertain'] as const)(
+    'v10 leaves out a whole sale paid part in cash when its card has %s, while the register counts the cash',
+    (code) => {
+      const sale = order('split', {
+        payments: [{ ...cash, amountMinor: 500 }, { ...card, amountMinor: 452 }],
+        warnings: [code === 'payment_capture_failed' ? failed : { code, ...capture }],
+        serverRefs: { orderId: 'server', totalMinor: 952 },
+      });
+      expect(figures([sale]).totals).toMatchObject({ orderCount: 0, grossMinor: 0 });
+      expect(figures([sale]).payments).toEqual({ rows: [], takenMinor: 0 });
+      expect(saleFigures(sale).taken).toMatchObject([{ id: 'cash', amountMinor: 500 }]);
+    },
+  );
 });
 
 it('formats refund time in the store or device zone using the date locale', () => {

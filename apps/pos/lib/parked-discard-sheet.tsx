@@ -22,7 +22,8 @@ const finishRefusals = new Set<string>([
  * U11: a manager approves, at the store, discarding a parked sale that holds a session payment. The till stamps the
  * draft only from the store's matching 200, with that 200's session and approver; if the stamp fails, Finish retries it
  * without a new request. When the store's record names another session or cashier, the sheet stays open after the
- * stamp to say who discarded it, and its close reports the discard. The legs stay in the tenders of the sessions that took them.
+ * stamp to say who discarded it, and its close reports the discard. Cash that was kept stays in the tenders of the
+ * session that took it; cash given back does not.
  */
 export function ParkedDiscardSheet({ session, drafts, target, cashierRef, currency, discardWithApproval, onClose, onDiscarded }: {
   session: Session; drafts: RxCollection; target: DiscardTarget | null; cashierRef: string; currency: string;

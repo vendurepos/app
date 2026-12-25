@@ -91,6 +91,8 @@ it.each([
 ] as const)('%s: shows the manager the amount and stamps the %s answer', async (_, answer, line) => {
   const cash = { answer, amountMinor: 500 };
   act(() => render({ ...target, cash }));
+  expect(container.textContent).not.toContain('register report');
+  expect(container.textContent).toContain('A manager signs in to approve discarding it.');
   expect(element('discard-cash')?.textContent).toBe(line);
   await submit();
   expect(discardWithApproval).toHaveBeenCalledWith('draft-1', {
