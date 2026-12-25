@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**A register close that was refused because the manager's approval was no longer valid can be approved again.**
+
+- No migration and no new option. `/tally/v1/info` does not change.
+
+### Fixed
+
+- **A close refused `register_approval_invalid` no longer stays stuck (#1338).** This happened when the approval was older than 15 minutes when the close reached the store, or when a cash movement reached the store after the approval. A manager who then approved the close again got "The store has no refused closure to approve for this session.", or, when the same close had been refused `register_approval_required` before, approved that older variance and the store refused the close again. The later closes of that register waited behind it. The store now keeps its own variance with such a refusal, so a new approval by closure id works. The variance is not sent to the till. The refusal's `data` gains `sessionId` and `closureId`.
+- A close that was refused before this update can be approved again too, with an updated POS app. If the till and the store disagree on the variance, the first new approval is refused once more and the second one works.
+
 ## 0.18.0 (2026-12-24)
 
 **Once an hour the plugin now records refunds that were made in Stripe. A till refund that Stripe already holds money for is kept instead of refused.**

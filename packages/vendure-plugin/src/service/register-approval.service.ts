@@ -164,12 +164,12 @@ export class RegisterApprovalService {
       if (session === 'closed') return answer(409, 'approval_session_closed', 'This register session is already closed.');
       if (body.parkedDiscard !== undefined) return this.admit(repo, { channelId, kind: 'parked_discard', sessionId: body.sessionId,
         variance: null, ...body.parkedDiscard, takenBy: body.discardedBy, requestedBy, targetIdentifier });
-      // 4.3d: the closure id form approves the variance the store stored with its newest refusal of that closure.
+      // #1338: approve the store's variance from the newest refusal of this closure, whether the proof was missing or invalid.
       let variance = body.variance;
       if (body.closureId !== undefined) {
         const refusal = await this.connection.getRepository(tx, TallyCommand).createQueryBuilder('c')
           .where(`c."channelId" = :channelId AND c."status" = 'rejected'
-            AND ${jsonbOf('c."result"')} -> 'error' ->> 'code' = 'register_approval_required'
+            AND ${jsonbOf('c."result"')} -> 'error' ->> 'code' IN ('register_approval_required', 'register_approval_invalid')
             AND ${jsonbOf('c."result"')} -> 'error' -> 'data' ->> 'sessionId' = :sessionId
             AND ${jsonbOf('c."result"')} -> 'error' -> 'data' ->> 'closureId' = :closureId`,
           { channelId, sessionId: body.sessionId, closureId: body.closureId })

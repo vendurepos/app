@@ -35,12 +35,14 @@ const register = { liveAtStore: true, session: { id: 'sess-1' }, expected: { cas
 const JPY_P2 = { precision: 2, currency: 'JPY', capabilities: { moneyUnits: 'store' } } as const;
 const EUR = { precision: 2, currency: 'EUR', capabilities: undefined };
 let approve: ReturnType<typeof useApprovalSheet>['approve'];
+let reapprove: ReturnType<typeof useApprovalSheet>['reapprove'];
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
 function Host({ units, till = register }: { units: VendureMoneyUnits; till?: typeof register }) {
   const sheet = useApprovalSheet({ session, capabilities, register: till, units });
   approve = sheet.approve;
+  reapprove = sheet.reapprove;
   return sheet.dialog;
 }
 
@@ -80,6 +82,28 @@ async function submit() {
   });
   await act(async () => { props['approver-confirm'].onPress(); });
 }
+
+it.each(['register_approval_invalid', 'register_approval_required'] as const)('A5. reapprove after a 404 for %s', async (code) => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'approval_request_unknown' }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ approval: 'proof', approvedBy: '7', approvedByName: 'Mo Manager' }));
+  vi.stubGlobal('fetch', fetch);
+  await act(async () => root.render(createElement(Host, { units: EUR })));
+  const needed = { sessionId: 'sess-1', closureId: 'closure-1', code, variance: { cash: 600 }, liveAtStore: true };
+  let pending!: ReturnType<typeof reapprove>;
+  act(() => { pending = reapprove(needed); });
+  await submit();
+  const credentials = { sessionId: needed.sessionId, username: 'manager', password: 'pw-secret' };
+  const byId = { ...credentials, closureId: needed.closureId };
+  const posts = fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+  if (code === 'register_approval_invalid') {
+    expect(posts).toEqual([byId, { ...credentials, variance: needed.variance }]);
+    await expect(pending).resolves.toEqual({ approvedBy: '7', approval: 'proof' });
+  } else {
+    expect(posts).toEqual([byId]);
+    expect(container.querySelector('[data-testid="approver-error"]')?.textContent).toBe('vendurepos.manager_approval.request_unknown');
+  }
+});
 
 it('an advertised store gets the counted figures in store units, and the till keeps its own variance', async () => {
   const { pending, posts } = await openSheet({ registerApprovalCounted: { v: 1 } }, JPY_P2);

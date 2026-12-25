@@ -1,6 +1,6 @@
 import { vendureRecountCountedToStore, vendureRegisterApprovalToStore, type VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { minorUnitDigits, type ServerCapabilities } from '@tallyui/core';
-import { closureVariance, type DrawerTerms } from '@tallyui/pos';
+import { closureVariance, type ApprovalNeeded, type DrawerTerms } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { sessionContext, type Session } from './session';
 
@@ -131,13 +131,15 @@ export async function requestManagerApproval(session: Session, input: ApprovalIn
 }
 
 /**
- * A refused closure's approval: by closure id, else (a plugin from before 4.3d, which answers 400 invalid_payload to a
- * closureId and still sends the refusal's variance) once more with the variance TallyUI read from the refusal.
+ * Ask by closure id first. A plugin before 4.3d answers 400 invalid_payload, so ask once more with the variance.
+ * #1338: also try the till's variance for an unknown invalid-proof refusal from before the store kept its variance.
+ * The store may refuse the second proof, in which case that refusal holds the store's variance for the next approval.
  */
-export async function requestReapproval(session: Session, input: Credentials & { closureId: string; variance: Record<string, number> }, units: VendureMoneyUnits | null): Promise<ManagerApproval> {
-  const { closureId, variance, ...credentials } = input;
+export async function requestReapproval(session: Session, input: Credentials & { closureId: string; variance: Record<string, number>; code: ApprovalNeeded['code'] }, units: VendureMoneyUnits | null): Promise<ManagerApproval> {
+  const { closureId, variance, code, ...credentials } = input;
   const first = await postApproval(session, { ...credentials, closureId }, units);
-  return first.legacy ? requestManagerApproval(session, { ...credentials, variance }, units) : first.result;
+  const unknown = code === 'register_approval_invalid' && !first.result.ok && first.result.code === 'request_unknown';
+  return first.legacy || unknown ? requestManagerApproval(session, { ...credentials, variance }, units) : first.result;
 }
 
 async function postApproval(session: Session, input: ApprovalInput, units: VendureMoneyUnits | null): Promise<{ result: ManagerApproval; legacy?: boolean }> {
