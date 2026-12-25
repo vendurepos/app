@@ -41,13 +41,13 @@ for (const [name, override, taxRounding] of cases) {
       expect(response.status).toBe(200);
       const body = await response.json();
       // Never absent, and `custom` carries no mode: exact keys, not just a matching shape.
-      expect(Object.keys(body)).toEqual(['contracts', 'taxRounding', 'storeEpoch', 'taxZone', 'maxShippingLines', 'shippingMethods', 'lineTax', 'customerDisplay', 'paymentMethods', 'cashRounding', 'chargeTaxMode', 'productEdit', 'parkedTakeover', 'parkedDiscard', 'terminalFind', 'registerApprovalCounted', 'droppedCommands', 'taxExempt', 'taxExemptReason', 'taxExemptCoupons', 'coupons', 'permissions', 'cashierCheck', 'moneyUnits']);
+      expect(Object.keys(body)).toEqual(['contracts', 'taxRounding', 'storeEpoch', 'taxZone', 'maxShippingLines', 'shippingMethods', 'lineTax', 'customerDisplay', 'paymentMethods', 'cashRounding', 'chargeTaxMode', 'productEdit', 'parkedTakeover', 'parkedDiscard', 'terminalFind', 'registerApprovalCounted', 'droppedCommands', 'refundRelease', 'taxExempt', 'taxExemptReason', 'taxExemptCoupons', 'coupons', 'permissions', 'cashierCheck', 'moneyUnits']);
       expect(Object.keys(body.taxRounding).sort()).toEqual(Object.keys(taxRounding).sort());
       expect(body).toEqual({ contracts: { 'order.create': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], register: [1, 2, 3, 4, 5, 6], 'order.refund': [1, 2, 3, 4] }, taxRounding,
         storeEpoch: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
         taxZone: { byAddress: false, countries: ['DK'], strategy: 'default' }, // env.ts: the default strategy, and the zone Denmark holds only DK.
         maxShippingLines: 1, shippingMethods: [], lineTax: { none: true, classes: true }, customerDisplay: { v: 1, snapshot: 1 }, paymentMethods: [], cashRounding: { v: 1 },
-        chargeTaxMode: { v: 1 }, productEdit: { v: 1 }, parkedTakeover: { v: 1 }, parkedDiscard: { v: 1 }, terminalFind: { v: 1 }, registerApprovalCounted: { v: 1 }, droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536, maxRowBytes: 1048576 }, taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false, coupons: true, permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']), cashierCheck: { v: 2 }, moneyUnits: 'store' });
+        chargeTaxMode: { v: 1 }, productEdit: { v: 1 }, parkedTakeover: { v: 1 }, parkedDiscard: { v: 1 }, terminalFind: { v: 1 }, registerApprovalCounted: { v: 1 }, droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536, maxRowBytes: 1048576 }, refundRelease: { v: 1 }, taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false, coupons: true, permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']), cashierCheck: { v: 2 }, moneyUnits: 'store' });
     });
   });
 }

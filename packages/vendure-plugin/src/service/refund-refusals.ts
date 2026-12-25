@@ -5,7 +5,7 @@ import { lockStripePaymentIntent } from '../config/stripe-terminal-handler';
 import { TallyCommand } from '../entities/tally-command.entity';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload } from '../vendored/commands';
 import { commandFingerprint } from '../vendored/fingerprint';
-import { CLAIM_LOCK_TIMEOUT, RECIPE_LOCK_TIMEOUT, ledgerTablePath, replayAnswer } from './command-ledger';
+import { CLAIM_LOCK_TIMEOUT, RECIPE_LOCK_TIMEOUT, ledgerTablePath, refuse, replayAnswer } from './command-ledger';
 import { CommandNeedsAdminError, PLATFORM_ERROR_CODE, loggerCtx } from './errors';
 import { OrderCreateService } from './order-create.service';
 import { PendingRefundReconciler, STRIPE_AMOUNT_DECIMALS, UNCERTAIN_REFUND_GRACE_MS } from './pending-refund-reconciler';
@@ -52,6 +52,13 @@ export class RefundRefusals {
     return { possible: true, own, unreadable, recorded, currencyCode: cards[0].order.currencyCode } as const;
   }
 
+  private stripeMessage({ own, currencyCode }: { own: StripeRefund[]; currencyCode: string }) {
+    const money = (minor: number) => this.reconciler.formatMoney(minor, STRIPE_AMOUNT_DECIMALS, currencyCode);
+    const sum = money(own.reduce((total, leg) => total + leg.amount, 0));
+    const legs = own.map(leg => `${leg.id} for ${money(leg.amount)}`).join(', ');
+    return `Stripe already has ${sum} of this refund: ${legs}.`;
+  }
+
   /** The stored row's answer. `undefined`: no row. Throws CommandNeedsAdminError for a held refund. */
   async answer(ctx: RequestContext, command: RefundCommand): Promise<RefundResult | undefined> {
     const { id } = command;
@@ -81,26 +88,24 @@ export class RefundRefusals {
       const result = { ...locked.result, status: 'rejected' } as RefundResult;
       const check = await this.inspect(tx, command);
       if (!check.possible) return { ...result, released: true as const };
+      const released = result.error?.code === 'released_by_manager';
       if (check.own.length) {
-        const money = (minor: number) => this.reconciler.formatMoney(minor, STRIPE_AMOUNT_DECIMALS, check.currencyCode);
-        const sum = money(check.own.reduce((total, leg) => total + leg.amount, 0));
-        const legs = check.own.map(leg => `${leg.id} for ${money(leg.amount)}`).join(', ');
+        if (released) return result;
         const reason = 'held_at_stripe';
-        const message = `Stripe already has ${sum} of this refund: ${legs}.${check.recorded ? '' : ' It is not recorded in Vendure.'}`;
+        const message = this.stripeMessage(check) + (check.recorded ? '' : ' It is not recorded in Vendure.');
         await ledger.update(id, { status: 'needs_admin', result: { needsAdmin: { reason, message } } });
         return new CommandNeedsAdminError(id, reason, message);
       }
-      if (!check.unreadable && !check.recorded && await ledger.existsBy({
+      if (!check.unreadable && !check.recorded && (released || await ledger.existsBy({
         id, createdAt: Raw(column => `${column} <= now() - interval '${UNCERTAIN_REFUND_GRACE_MS} milliseconds'`),
-      })) result.released = true;
+      }))) result.released = true;
       return result;
     });
     if (answer instanceof CommandNeedsAdminError) throw answer;
     return answer;
   }
 
-  /** The refund's own claim. `claimed`: a new row. `held`: a held refund's row, now locked, with its stored error. `taken`: another row stands; ask `answer` after the transaction. */
-  async claim(tx: RequestContext, command: RefundCommand): Promise<{ kind: 'claimed' } | { kind: 'held'; error: CommandNeedsAdminError } | { kind: 'taken' }> {
+  private async claimRow(tx: RequestContext, command: RefundCommand) {
     const ledger = this.connection.getRepository(tx, TallyCommand);
     const { id } = command;
     const fingerprint = commandFingerprint(command);
@@ -109,6 +114,37 @@ export class RefundRefusals {
       ON CONFLICT (id) DO NOTHING RETURNING id`, [id, String(tx.channelId), fingerprint]);
     const row = rows.length ? undefined : await ledger.findOneOrFail({ where: { id }, lock: { mode: 'pessimistic_write' } });
     await ledger.query(`SET LOCAL lock_timeout = '${RECIPE_LOCK_TIMEOUT}'`);
+    return { ledger, row, fingerprint };
+  }
+
+  async release(tx: RequestContext, command: RefundCommand) {
+    const { id } = command;
+    const { ledger, row, fingerprint } = await this.claimRow(tx, command);
+    const refused = async (code: string, message: string) => {
+      if (!row) await ledger.delete(id);
+      return { kind: 'refused', code, message } as const;
+    };
+    if (row && (row.channelId !== String(tx.channelId) || row.fingerprint !== fingerprint)) {
+      return refused('refund_mismatch', "The store has a different request under this refund's id. It was not released.");
+    }
+    const recorded = () => refused('refund_recorded', 'This refund is already recorded in the store. It was not released.');
+    if (row && row.status !== 'needs_admin' && row.status !== 'rejected') return recorded();
+    const check = await this.inspect(tx, command);
+    if (check.possible) {
+      if (check.recorded) return recorded();
+      if (check.own.length) return refused('refund_paid', this.stripeMessage(check) + ' It was not released.');
+      if (check.unreadable) return refused('refund_unreadable', "The store can't read every card payment of this sale, so it can't tell whether this refund was paid. It was not released.");
+    }
+    if (row?.status === 'rejected' && (row.result?.error as CommandResult['error'])?.code === 'released_by_manager') return { kind: 'already_released' } as const;
+    const result = refuse(id, 'released_by_manager', 'A manager released this refund; nothing was refunded');
+    await ledger.update(id, { status: 'rejected', result: { ...result } });
+    return { kind: 'released' } as const;
+  }
+
+  /** The refund's own claim. `claimed`: a new row. `held`: a held refund's row, now locked, with its stored error. `taken`: another row stands; ask `answer` after the transaction. */
+  async claim(tx: RequestContext, command: RefundCommand): Promise<{ kind: 'claimed' } | { kind: 'held'; error: CommandNeedsAdminError } | { kind: 'taken' }> {
+    const { id } = command;
+    const { row, fingerprint } = await this.claimRow(tx, command);
     if (!row) return { kind: 'claimed' };
     if (row.channelId !== String(tx.channelId) || row.fingerprint !== fingerprint || row.status !== 'needs_admin') return { kind: 'taken' };
     const { reason, message } = row.result!.needsAdmin as { reason: string; message: string };
