@@ -69,6 +69,11 @@ export function ReportsPanel({ session, units, orders, refunds, products, traits
     hourly: tillHourly({ orders: orderList, filters, timezone }),
     spread: tillOrderSpread({ orders: orderList, filters, timezone }),
   }), statusOptions, t), [store, orderList, refundList, filters, timezone, join, statusOptions, t]);
+  // The panel's notes go by order, but the filters go by refund.
+  const panelRefunds = useMemo(() => {
+    const ids = new Set(view.figures.refunds.rows?.map((row) => row.id));
+    return refundList.filter((refund) => ids.has(refund.id));
+  }, [refundList, view.figures]);
   // The store's cashiers may never have sold on this till, so an id the filter does not list names itself.
   const storeCashierName = useMemo(() => storeCashierNameOf(cashierName), [cashierName]);
   const shownCashierName = view.storeWide ? storeCashierName : cashierName;
@@ -140,7 +145,7 @@ export function ReportsPanel({ session, units, orders, refunds, products, traits
       </ScrollView>
       <SalesCardPanel card={visiblePanel}
         figures={view.figures} currency={currency} scope={panelScope(view.figures, view.tillOnly)} cashierName={shownCashierName}
-        refunds={refundList} refundTime={(refund) => refundTimeOfDay(refund.at, timezone, locale)}
+        refunds={panelRefunds} refundTime={(refund) => refundTimeOfDay(refund.at, timezone, locale)}
         onClose={() => setOpenCard(null)}
         onExportCsv={Platform.OS === 'web' ? (csv, filename) => {
           setExportFailed(false);

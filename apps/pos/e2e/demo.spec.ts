@@ -3231,6 +3231,8 @@ test("Reports › this till's Refunds card opens the Refunds panel: each refund'
   expect(download.suggestedFilename()).toMatch(/^sales-refunds-this-till-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
   const csv = fs.readFileSync(await download.path(), 'utf8');
   expect(csv.split('\r\n')[0]).toBe('"Order","Time","Reason","Amount"');
+  expect(csv.split('\r\n')[1]).toMatch(/^"#DEMO-[^"]*","\d{2}:\d{2}","Damaged",/);
+  expect(csv.split('\r\n')[1]).toContain('9.52');
 
   await page.context().setOffline(false);
   await expect(marker).toHaveCount(0);
