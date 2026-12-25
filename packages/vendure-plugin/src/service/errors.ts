@@ -65,8 +65,8 @@ export class TransientCommandError extends Error {
 }
 
 /**
- * A command that cannot be applied and must not be refused either, because money already moved. Nothing is stored and
- * the claim has rolled back; the route answers 409 `needs_admin`, and the till keeps the command and sends it again
+ * A command that cannot be applied and must not be refused either, because money already moved. The attempt has rolled
+ * back and the ledger keeps a `needs_admin` row (tallyui#3250). The route answers 409 `needs_admin`, and the till sends it again
  * (TallyUI #1280). Not the `needs_admin` kind of `TransientCommandError`, which is a stored sale and stays 409 `in_progress`.
  */
 export class CommandNeedsAdminError extends Error {

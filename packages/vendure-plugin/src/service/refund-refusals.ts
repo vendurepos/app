@@ -1,0 +1,165 @@
+import { Injectable } from '@nestjs/common';
+import { Logger, Payment, Refund, RequestContext, TransactionalConnection } from '@vendure/core';
+import { Raw } from 'typeorm';
+import { lockStripePaymentIntent } from '../config/stripe-terminal-handler';
+import { TallyCommand } from '../entities/tally-command.entity';
+import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload } from '../vendored/commands';
+import { commandFingerprint } from '../vendored/fingerprint';
+import { CLAIM_LOCK_TIMEOUT, RECIPE_LOCK_TIMEOUT, ledgerTablePath, replayAnswer } from './command-ledger';
+import { CommandNeedsAdminError, PLATFORM_ERROR_CODE, loggerCtx } from './errors';
+import { OrderCreateService } from './order-create.service';
+import { PendingRefundReconciler, STRIPE_AMOUNT_DECIMALS, UNCERTAIN_REFUND_GRACE_MS } from './pending-refund-reconciler';
+import type { RefundResult } from './refund.service';
+import { jsonbOf } from './sql-json';
+import { isTallyStripePayment } from './stripe-marker';
+import type { StripeRefund } from './stripe-terminal-client';
+
+type RefundCommand = OrderRefundEnvelope<Record<string, unknown>>;
+/** tallyui#3250: the refusals no repair in the store could turn into a payment. They are stored, so no later copy of the command can pay. */
+const STORED_REFUSALS: ReadonlySet<string> = new Set([
+  'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
+  'not_till_order', 'no_open_session', 'found_refunds_unconfirmed', PLATFORM_ERROR_CODE,
+]);
+
+@Injectable()
+export class RefundRefusals {
+  constructor(private connection: TransactionalConnection, private orders: OrderCreateService, private reconciler: PendingRefundReconciler) {}
+
+  private async inspect(tx: RequestContext, command: RefundCommand) {
+    const payload = command.payload as unknown as OrderRefundPayload;
+    if (payload.destination === 'cash') return { possible: false } as const;
+    const orderId = this.orders.decodeId(payload.orderId);
+    if (orderId === undefined) return { possible: false } as const;
+    const payments = await this.connection.getRepository(tx, Payment).find({
+      where: { order: { id: orderId } }, relations: ['order'], order: { id: 'ASC' },
+    });
+    const cards = payments.filter(isTallyStripePayment);
+    if (!cards.length) return { possible: false } as const;
+    for (const intentId of [...new Set(cards.map(payment => payment.transactionId))].sort()) {
+      await lockStripePaymentIntent(this.connection, tx, intentId);
+    }
+    const lookups = await Promise.allSettled(cards.map(payment => this.reconciler.findTillRefund(tx, payment, payload.clientRefundId)));
+    const own: StripeRefund[] = [];
+    let unreadable = false;
+    for (const lookup of lookups) {
+      if (lookup.status === 'rejected' || lookup.value === 'no_method' || lookup.value === 'payment_unknown') unreadable = true;
+      else if (lookup.value.own) own.push(lookup.value.own);
+    }
+    const recorded = await this.connection.getRepository(tx, Refund).createQueryBuilder('refund')
+      .innerJoin('refund.payment', 'payment').innerJoin('payment.order', 'sale')
+      .where('sale.id = :orderId AND refund.state != :failed', { orderId, failed: 'Failed' })
+      .andWhere(`${jsonbOf('refund.metadata')} ->> 'tallyClientRefundId' = :clientRefundId`, { clientRefundId: payload.clientRefundId }).getExists();
+    return { possible: true, own, unreadable, recorded, currencyCode: cards[0].order.currencyCode } as const;
+  }
+
+  /** The stored row's answer. `undefined`: no row. Throws CommandNeedsAdminError for a held refund. */
+  async answer(ctx: RequestContext, command: RefundCommand): Promise<RefundResult | undefined> {
+    const { id } = command;
+    const row = await this.connection.getRepository(ctx, TallyCommand).findOneBy({ id });
+    if (!row) return undefined;
+    if (row.channelId !== String(ctx.channelId) || row.fingerprint !== commandFingerprint(command)) {
+      return replayAnswer(ctx, command, row) as RefundResult;
+    }
+    if (row.status === 'needs_admin') {
+      const { reason, message } = row.result!.needsAdmin as { reason: string; message: string };
+      throw new CommandNeedsAdminError(id, reason, message);
+    }
+    if (row.status !== 'rejected') return replayAnswer(ctx, command, row) as RefundResult;
+    const answer = await this.connection.withTransaction(ctx, async tx => {
+      const ledger = this.connection.getRepository(tx, TallyCommand);
+      await ledger.query(`SET LOCAL lock_timeout = '${CLAIM_LOCK_TIMEOUT}'`);
+      const locked = await ledger.findOneOrFail({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      await ledger.query(`SET LOCAL lock_timeout = '${RECIPE_LOCK_TIMEOUT}'`);
+      if (locked.channelId !== row.channelId || locked.fingerprint !== row.fingerprint) {
+        return replayAnswer(ctx, command, locked) as RefundResult;
+      }
+      if (locked.status === 'needs_admin') {
+        const { reason, message } = locked.result!.needsAdmin as { reason: string; message: string };
+        return new CommandNeedsAdminError(id, reason, message);
+      }
+      if (locked.status !== 'rejected') return replayAnswer(ctx, command, locked) as RefundResult;
+      const result = { ...locked.result, status: 'rejected' } as RefundResult;
+      const check = await this.inspect(tx, command);
+      if (!check.possible) return { ...result, released: true as const };
+      if (check.own.length) {
+        const money = (minor: number) => this.reconciler.formatMoney(minor, STRIPE_AMOUNT_DECIMALS, check.currencyCode);
+        const sum = money(check.own.reduce((total, leg) => total + leg.amount, 0));
+        const legs = check.own.map(leg => `${leg.id} for ${money(leg.amount)}`).join(', ');
+        const reason = 'held_at_stripe';
+        const message = `Stripe already has ${sum} of this refund: ${legs}.${check.recorded ? '' : ' It is not recorded in Vendure.'}`;
+        await ledger.update(id, { status: 'needs_admin', result: { needsAdmin: { reason, message } } });
+        return new CommandNeedsAdminError(id, reason, message);
+      }
+      if (!check.unreadable && !check.recorded && await ledger.existsBy({
+        id, createdAt: Raw(column => `${column} <= now() - interval '${UNCERTAIN_REFUND_GRACE_MS} milliseconds'`),
+      })) result.released = true;
+      return result;
+    });
+    if (answer instanceof CommandNeedsAdminError) throw answer;
+    return answer;
+  }
+
+  /** The refund's own claim. `claimed`: a new row. `held`: a held refund's row, now locked, with its stored error. `taken`: another row stands; ask `answer` after the transaction. */
+  async claim(tx: RequestContext, command: RefundCommand): Promise<{ kind: 'claimed' } | { kind: 'held'; error: CommandNeedsAdminError } | { kind: 'taken' }> {
+    const ledger = this.connection.getRepository(tx, TallyCommand);
+    const { id } = command;
+    const fingerprint = commandFingerprint(command);
+    await ledger.query(`SET LOCAL lock_timeout = '${CLAIM_LOCK_TIMEOUT}'`);
+    const rows = await ledger.query(`INSERT INTO ${ledgerTablePath(ledger)} ("id", "channelId", "fingerprint", "status") VALUES ($1, $2, $3, 'pending')
+      ON CONFLICT (id) DO NOTHING RETURNING id`, [id, String(tx.channelId), fingerprint]);
+    const row = rows.length ? undefined : await ledger.findOneOrFail({ where: { id }, lock: { mode: 'pessimistic_write' } });
+    await ledger.query(`SET LOCAL lock_timeout = '${RECIPE_LOCK_TIMEOUT}'`);
+    if (!row) return { kind: 'claimed' };
+    if (row.channelId !== String(tx.channelId) || row.fingerprint !== fingerprint || row.status !== 'needs_admin') return { kind: 'taken' };
+    const { reason, message } = row.result!.needsAdmin as { reason: string; message: string };
+    return { kind: 'held', error: new CommandNeedsAdminError(id, reason, message) };
+  }
+
+  /** Stores a held refund (or its newest message) and throws `error`, or answers from another copy's row. */
+  async hold(ctx: RequestContext, command: RefundCommand, error: CommandNeedsAdminError): Promise<RefundResult> {
+    try {
+      const rows = await this.connection.withTransaction(ctx, async tx => {
+        const ledger = this.connection.getRepository(tx, TallyCommand);
+        await ledger.query(`SET LOCAL lock_timeout = '${RECIPE_LOCK_TIMEOUT}'`);
+        const { reason, message } = error;
+        return ledger.query(`INSERT INTO ${ledgerTablePath(ledger)} AS standing ("id", "channelId", "fingerprint", "status", "result")
+          VALUES ($1, $2, $3, 'needs_admin', $4) ON CONFLICT (id) DO UPDATE SET "result" = EXCLUDED."result"
+          WHERE standing.status = 'needs_admin' AND standing."channelId" = EXCLUDED."channelId"
+            AND standing.fingerprint = EXCLUDED.fingerprint RETURNING id`,
+        [command.id, String(tx.channelId), commandFingerprint(command), JSON.stringify({ needsAdmin: { reason, message } })]);
+      });
+      if (!rows.length) return (await this.answer(ctx, command))!;
+    } catch (failure) {
+      if (failure instanceof CommandNeedsAdminError) throw failure;
+      Logger.warn(`Could not store or answer held order.refund ${command.id}`, loggerCtx);
+    }
+    throw error;
+  }
+
+  /** What a refusal of the attempt becomes. */
+  async refused(ctx: RequestContext, command: RefundCommand, result: CommandResult, held: CommandNeedsAdminError | undefined): Promise<RefundResult> {
+    const code = result.error!.code;
+    if (!STORED_REFUSALS.has(code)) {
+      if (held && code !== 'refund_recorded') throw held;
+      return result as RefundResult;
+    }
+    const { id } = command;
+    const stillHeld = await this.connection.withTransaction(ctx, async tx => {
+      const ledger = this.connection.getRepository(tx, TallyCommand);
+      await ledger.query(`SET LOCAL lock_timeout = '${RECIPE_LOCK_TIMEOUT}'`);
+      if (!held) {
+        await ledger.query(`INSERT INTO ${ledgerTablePath(ledger)} ("id", "channelId", "fingerprint", "status", "result")
+          VALUES ($1, $2, $3, 'rejected', $4) ON CONFLICT (id) DO NOTHING`,
+        [id, String(tx.channelId), commandFingerprint(command), JSON.stringify(result)]);
+        return;
+      }
+      const row = await ledger.findOneOrFail({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (row.status !== 'needs_admin') return;
+      const check = await this.inspect(tx, command);
+      if (check.possible && (check.own.length || check.unreadable || check.recorded)) return held;
+      await ledger.update(id, { status: 'rejected', result: { ...result }, createdAt: () => 'now()' });
+    });
+    if (stillHeld) throw stillHeld;
+    return (await this.answer(ctx, command))!;
+  }
+}
