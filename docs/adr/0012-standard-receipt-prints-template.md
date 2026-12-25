@@ -1,6 +1,6 @@
 # 9.5e supersedes D-3: Standard prints the template, not the screen
 
-Status: Accepted
+Status: Accepted, amended 2026-12-25 (a thermal template in the dialog prints a thermal body)
 Date: 2026-12-09
 
 ## Context
@@ -24,7 +24,7 @@ The front desk ruled on 2026-12-09 (option (a)).
    - "Print with the dialog" after a direct print fails;
    - the order reprint.
 
-   A thermal template routed to the dialog prints this body too, which supersedes D-4. A thermal body in the dialog is R12's job.
+   A thermal template routed to the dialog prints this body too, which supersedes D-4. A thermal body in the dialog is R12's job. (Done 2026-12-25; see the amendment.)
 2. **One render path.** The print sheet's preview shows the same HTML. It comes from the same function with the same data, so the preview and the paper are the same HTML.
 3. **No app copy.** The app keeps no copy or fork of the HTML. If the body lacks something the receipt must carry, it is fixed in TallyUI.
 4. **The unpaid bill keeps the page print, for this slice only.** Order details › Print still uses `window.print()` and the print style. Moving it to a template is the next item on CHECKLIST 9.5, so that two print paths do not become permanent.
@@ -48,3 +48,12 @@ Why: the printed page must not depend on print CSS or on what covers the till, a
 - **Till label (G5).** On TallyUI 6.22.0 a till session's live paper (Standard and thermal) labels the cashier row "Till" with the till's name (`cashierKind` from `liveReceiptCashierKind`, `lib/standard-receipt.ts`); a staff session's says "Cashier". The on-screen receipt is TallyUI#2063.
 - Native has no receipt print path today: Print receipt is drawn only on the web. The template transport is web-only here, so nothing on native changes.
 - Tests that recorded `window.print()` for receipts read TallyUI's print frame (`#tallyui-print-frame`) instead.
+
+## Amendment, 2026-12-25: a thermal template prints its thermal body in the dialog (R12)
+
+The print sheet and the order reprint now print the template the cashier picked. With Thermal receipt 80 mm or 58 mm and the print dialog, the paper is TallyUI's thermal template for that width (`DEFAULT_RECEIPT_TEMPLATES`), rendered as HTML from the same `receiptTemplateData` and sent through the same print frame. The preview is the same HTML (Decision 2), at that paper's width. The app still keeps no copy of a body (Decision 3).
+
+- **Unchanged:** Standard; the unpaid bill; every direct print to an Epson or Star printer; and the prints no template was picked for, which stay Standard: Print after each sale with no direct printer, and "Print with the dialog" after a direct print fails.
+- **What the thermal body says differently from Standard:** it lists each line's SKU, and it has no "Total tax" row. Direct thermal paper is the same in both.
+- **Preview and direct paper can differ in two ways.** The preview writes the currency symbol, where a printer whose code page lacks it prints the ISO code. And a direct printer picked for one print uses its own paper width, not the template's.
+- The body ends with TallyUI's cut mark, a dashed line with scissors. The dialog prints it too.
