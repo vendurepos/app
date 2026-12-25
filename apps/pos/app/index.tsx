@@ -1286,7 +1286,7 @@ function Sale({
             configuredFloatMinor={configuredFloatMinor ?? null}
             countSlot={<>
               {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidOnOpenSales(paidMinor, parked), refunds, register.session.id)}
-                currency={currency} register={register} onOpenOrder={onOpenOrder} /> : null}
+                currency={currency} register={register} approving={approvalSheet.approving} onOpenOrder={onOpenOrder} /> : null}
               <RegisterCount register={register} currency={currency} approve={approvalSheet.approve}
                 onPrint={onCloseAndPrint && countSession ? () => onCloseAndPrint(countSession.id) : undefined}
                 registerName={countRegisterName}

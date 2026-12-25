@@ -41,11 +41,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(lines: CloseWarningLine[], currency = 'EUR', closing = false) {
+function render(lines: CloseWarningLine[], currency = 'EUR', closing = false, approving = false) {
   const backToSelling = vi.fn().mockResolvedValue(undefined);
   const onOpenOrder = vi.fn();
   const register = { closing, actions: { backToSelling } } as unknown as ReturnType<typeof useRegisterSession>;
-  act(() => root.render(createElement(CloseWarningsCard, { lines, currency, register, onOpenOrder })));
+  act(() => root.render(createElement(CloseWarningsCard, { lines, currency, register, approving, onOpenOrder })));
   const button = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="close-warning-open-${id}"]`)!;
   const error = () => container.querySelector('[data-testid="close-warnings-error"]');
   return { button, error, backToSelling, onOpenOrder };
@@ -130,4 +130,16 @@ it('c6: uses the German date locale and the translator supplied to the card', ()
 it('c7: shows a yen refund without decimals', () => {
   render([{ ...first, amountMinor: 1200 }], 'JPY');
   expect(container.querySelector('[data-testid="close-warning-waitingRefund"]')?.textContent).toContain('¥1,200 from');
+});
+
+it('c8: disables every refund button while waiting for close approval', async () => {
+  const { button, backToSelling, onOpenOrder } = render([first, second], 'EUR', false, true);
+  expect(button('rf-1').disabled).toBe(true);
+  expect(button('rf-2').disabled).toBe(true);
+  await act(async () => button('rf-1').click());
+  expect(backToSelling).not.toHaveBeenCalled();
+  expect(onOpenOrder).not.toHaveBeenCalled();
+  render([first, second], 'EUR', false, false);
+  expect(button('rf-1').disabled).toBe(false);
+  expect(button('rf-2').disabled).toBe(false);
 });

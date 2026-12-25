@@ -19,6 +19,8 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
   session: Session; units: VendureMoneyUnits | null; register: ReturnType<typeof useRegisterSession>; capabilities: ServerCapabilities | undefined;
 }): {
   approve: (input: { counted: Record<string, number> }) => Promise<Approved | null>;
+  /** Keeps count navigation disabled during the store info read and approval sheet. */
+  approving: boolean;
   reapprove: (needed: ApprovalNeeded) => Promise<{ approvedBy: string; approval: string } | null>;
   dialog: ReactNode;
 } {
@@ -30,6 +32,7 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<ApprovalFailureCode | null>(null);
   const [busy, setBusy] = useState(false);
+  const [approving, setApproving] = useState(false);
   const resolve = useRef<((value: never) => void) | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
@@ -116,5 +119,11 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
       </DialogContent>
     </Dialog>
   );
-  return { approve, reapprove, dialog };
+  return { approving, reapprove, dialog,
+    approve: async (input) => {
+      setApproving(true);
+      try { return await approve(input); }
+      finally { setApproving(false); }
+    },
+  };
 }

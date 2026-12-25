@@ -6,8 +6,9 @@ import { useDateLocale } from './language-setting';
 import { useAppT } from './use-app-t';
 
 /** The count's warning card (AUDIT §4): what the close leaves behind, above RegisterCount. Nothing when nothing is left. */
-export function CloseWarningsCard({ lines, currency, register, onOpenOrder }: {
+export function CloseWarningsCard({ lines, currency, register, approving, onOpenOrder }: {
   lines: readonly CloseWarningLine[]; currency: string;
+  approving: boolean;
   register: ReturnType<typeof useRegisterSession>; onOpenOrder(orderId: string): void;
 }): JSX.Element | null {
   const t = useAppT();
@@ -37,7 +38,7 @@ export function CloseWarningsCard({ lines, currency, register, onOpenOrder }: {
         <Text testID={`close-warning-${line.code}`} className="text-sm">{closeWarningText(line, t, { currency, locale, now: new Date() })}</Text>
         {line.code === 'waitingRefund' ? (
           <Button testID={`close-warning-open-${line.id}`} variant="secondary" size="sm" className="self-start"
-            disabled={pending || register.closing} onPress={() => void openOrder(line.orderId)}>
+            disabled={pending || approving || register.closing} onPress={() => void openOrder(line.orderId)}>
             <Text>{t('vendurepos.close_warnings.open_order')}</Text>
           </Button>
         ) : null}
