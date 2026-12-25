@@ -312,11 +312,15 @@ export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttem
 function needsAdminLine(reason: string, detail: string | undefined, t: AppT): string {
   return reason === 'held_at_stripe' ? t('vendurepos.till_refund.held_at_stripe', { detail: detail ?? '' }).trim() : refundNeedsAdminLine(reason);
 }
-/** The lead line of a record TallyUI parked needs_admin (still pending, error.code needs_admin); null for any other record. */
-function parkedNeedsAdminLine(record: PosRefund, t: AppT): string | null {
+/** The reason and message of a record TallyUI parked needs_admin, or null for any other record. */
+export function heldRefund(record: PosRefund): { reason: string; message: string } | null {
   if (record.status !== 'pending' || record.error?.code !== 'needs_admin') return null;
   const reason = record.error.data?.reason;
-  return needsAdminLine(typeof reason === 'string' ? reason : '', record.error.message, t);
+  return { reason: typeof reason === 'string' ? reason : '', message: record.error.message };
+}
+function parkedNeedsAdminLine(record: PosRefund, t: AppT): string | null {
+  const held = heldRefund(record);
+  return held ? needsAdminLine(held.reason, held.message, t) : null;
 }
 
 /** Distinguish Pending card refunds from amounts already refunded (#610). */
@@ -356,6 +360,7 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT,
       const { error } = outcome;
       if (error.data?.stripeCheck === 'payment_unknown') return message(t('vendurepos.till_refund.payment_unknown'));
       switch (error.code) {
+        case 'released_by_manager': return message(t('vendurepos.till_refund.ended'));
         case 'found_refunds_unconfirmed':
           return message(error.data?.foundRefundsMinor === 0 ? t('vendurepos.till_refund.found_gone')
             : t('vendurepos.till_refund.refused_code', { code: error.code }));

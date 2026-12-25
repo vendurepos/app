@@ -728,6 +728,7 @@ export const APP_EN = {
   'vendurepos.till_refund.refused_code': 'The store refused this refund ({code}). Nothing was refunded.',
   'vendurepos.till_refund.payment_unknown': "Stripe no longer has this payment under the store's account. The till could not check whether an earlier try of this refund was paid. Look in the old Stripe account before you refund another way.",
   'vendurepos.till_refund.held_at_stripe': "{detail} That money may already have gone back to the customer. Don't give back any cash until a manager has checked it in Stripe. The till can't start another refund for this order until this one is finished.",
+  'vendurepos.till_refund.ended': 'A manager ended this refund. The store found nothing paid back. You can start a new refund for this order.',
   'vendurepos.till_refund.refused_status': 'The store refused the request ({status}). Nothing was refunded. Send it again or try later.',
   'vendurepos.refund_sheet.needs_register': 'Open the register to refund this order.',
   'vendurepos.refund_sheet.failed': "Can't send this refund. Check the quantities and amounts and try again.",

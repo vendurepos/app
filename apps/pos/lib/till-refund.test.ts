@@ -13,7 +13,7 @@ import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { storeRefundTransport } from './store-wire';
 import {
-  buildRefundEnvelope, confirmedRefund, correctedRefund, fetchTillDiscounts, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
+  buildRefundEnvelope, confirmedRefund, correctedRefund, fetchTillDiscounts, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
   draftTotalMinor, refundDraftProblem, refundLimits,
   refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, roundingReturned, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
@@ -1013,6 +1013,22 @@ describe('a refund an admin must finish (needs_admin)', () => {
     ({ ...base, error: { code: 'needs_admin', message: 'Ask a manager', data: { reason, at: NOW } } });
   const words = (text: string) => ({ text, sendAgain: true, signInAgain: false, done: false });
   const say = (outcome: OrderRefundOutcome, record: PosRefund) => refundMessage({ kind: 'answered', outcome, record }, 'EUR', englishT);
+
+  it('only a pending needs_admin record is held, with its stored message and a string reason', () => {
+    expect(heldRefund(base)).toBeNull();
+    expect(heldRefund({ ...base, error: { code: 'other', message: 'Wait' } })).toBeNull();
+    expect(heldRefund({ ...parked('payment_failed'), status: 'rejected' })).toBeNull();
+    expect(heldRefund(parked(7))).toEqual({ reason: '', message: 'Ask a manager' });
+    expect(heldRefund(parked('payment_failed'))).toEqual({ reason: 'payment_failed', message: 'Ask a manager' });
+  });
+
+  it('m11: a released_by_manager rejection says the manager ended the refund', () => {
+    const error = { code: 'released_by_manager', message: 'Released' };
+    expect(say({ kind: 'rejected', error, released: true }, { ...base, status: 'rejected', error })).toEqual({
+      text: 'A manager ended this refund. The store found nothing paid back. You can start a new refund for this order.',
+      sendAgain: false, signInAgain: false, done: false,
+    });
+  });
 
   it("says TallyUI's needs_admin line for the store's first answer, whatever the record says", () => {
     const outcome: OrderRefundOutcome = { kind: 'needs_admin', reason: 'session_closed', message: 'Ask a manager' };
