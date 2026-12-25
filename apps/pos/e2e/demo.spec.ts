@@ -3022,7 +3022,7 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await expect(page.getByTestId('card-brands')).toBeVisible();
   await expect(page.getByTestId('card-cashiers')).toBeVisible();
 
-  // No panel for Orders or Refunds in TallyUI 5.0.0: both open the Orders screen (stand-in until TallyUI/tallyui#1215).
+  // The Orders screen stands in for Orders and for Refunds over the store's figures, which carry no refund rows.
   await page.getByTestId('card-orders-open').click();
   await expect(page.getByTestId('reports-panel')).toHaveCount(0);
   await expect(page.getByTestId('orders-panel')).toBeVisible();
@@ -3176,6 +3176,69 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('detail-panel-table')).not.toContainText('€8.00');
   await page.getByTestId('detail-panel-close').click();
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
+});
+
+test("Reports › this till's Refunds card opens the Refunds panel: each refund's order, time, reason and amount, and its CSV", async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  await expectBalanceAsEntry(page, '€19.04');
+  await typeAmount(page, '19.04');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+
+  await page.getByTestId('orders-open').click();
+  await chooseTillOrders(page);
+  const orders = page.getByTestId('orders-panel');
+  await expect(orders.getByText(/· Synced$/)).toHaveCount(1);
+  await orders.getByTestId(/^order-open-/).first().click();
+  const sheet = page.getByTestId('refund-sheet');
+  await sheet.getByTestId('refund-start').click();
+  await sheet.getByTestId(/^refund-qty-/).first().fill('1');
+  await sheet.getByTestId('refund-reason').fill('Damaged');
+  await expect(sheet.getByTestId('refund-total')).toHaveText('Refund €9.52');
+  await sheet.getByTestId('refund-submit').click();
+  await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €9.52 to the original payment.');
+
+  await page.getByTestId('reports-open').click();
+  await expect(page.getByTestId('reports-panel')).toBeVisible();
+  await page.context().setOffline(true);
+  const marker = page.getByTestId('reports-till-only');
+  await expect(marker).toHaveText('This till only, offline');
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.getByTestId('card-refunds-open').click();
+  const panel = page.getByTestId('detail-panel');
+  await expect(panel.getByText('Refunds', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('detail-panel-scope')).toHaveText(/ · This till only, offline$/);
+  const row = page.getByTestId('detail-panel-row-0');
+  await expect(row).toContainText('#DEMO-');
+  await expect(row).toContainText(/\d{2}:\d{2}/);
+  await expect(row).toContainText('Damaged');
+  await expect(row).toContainText('€9.52');
+  await expect(page.getByTestId('detail-panel-row-1')).toHaveCount(0);
+  await expect(page.getByTestId('detail-panel-total')).toContainText('€9.52');
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: test.info().outputPath('10r-reports-refunds-panel-vendurepos.png') });
+  await page.setViewportSize(devices['Desktop Chrome'].viewport);
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
+  expect(download.suggestedFilename()).toMatch(/^sales-refunds-this-till-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
+  const csv = fs.readFileSync(await download.path(), 'utf8');
+  expect(csv.split('\r\n')[0]).toBe('"Order","Time","Reason","Amount"');
+
+  await page.context().setOffline(false);
+  await expect(marker).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  await page.context().setOffline(true);
+  await expect(marker).toHaveText('This till only, offline');
+  await expect(panel).toHaveCount(0);
+  await page.context().setOffline(false);
 });
 
 // The demo answers v5, which shows every card. The v4 switch is the only browser path

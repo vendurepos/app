@@ -133,19 +133,27 @@ export function dayAxisLabel(day: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
 }
 
+export function refundTimeOfDay(at: string, timezone: string, locale: string): string {
+  return new Date(at).toLocaleTimeString(locale, {
+    hour: '2-digit', minute: '2-digit', timeZone: timezone === 'device' ? undefined : timezone,
+  });
+}
+
 export function tillSalesFigures({ orders, refunds, filters, timezone, join }: {
   orders: readonly PosOrder[]; refunds: readonly PosRefund[]; filters: SalesFilters; timezone: string; join?: LineJoin;
 }): SalesFigures {
   const kept = keptTillOrders(orders, filters);
-  const orderCashiers = new Map(orders.flatMap((order) => (order.serverRefs?.orderId ? [[order.serverRefs.orderId, order.cashierRef] as const] : [])));
+  const ordersByStoreId = new Map(orders.flatMap((order) => (order.serverRefs?.orderId ? [[order.serverRefs.orderId, order] as const] : [])));
   const keptRefunds = refunds.flatMap((refund) => {
     const report = reportRefundFromPosRefund(refund);
     if (!report) return [];
     if (filters.registerId && refund.registerId !== filters.registerId) return [];
     if (filters.status !== 'all' && refund.status !== filters.status) return [];
+    const order = ordersByStoreId.get(refund.orderId);
     // Use the refund's own cashier, else its sale's, as in report.service.ts posRefundsV2.
-    if (filters.cashierId && (refund.envelope.payload.cashierRef ?? orderCashiers.get(refund.orderId)) !== filters.cashierId) return [];
-    return [report];
+    if (filters.cashierId && (refund.envelope.payload.cashierRef ?? order?.cashierRef) !== filters.cashierId) return [];
+    const orderReference = order?.serverRefs?.displayId;
+    return [orderReference ? { ...report, orderReference } : report];
   });
   const compare = comparisonRange(filters.range, filters.compare, filters.preset === 'custom' ? undefined : filters.preset);
   return salesFigures({ orders: kept.map((order) => reportOrderFromPosOrder(order, join)), refunds: keptRefunds, range: filters.range, compare, timezone });

@@ -6,12 +6,13 @@ import type { PosOrder, PosRefundCollection } from '@tallyui/pos';
 import type { ProductTraits } from '@tallyui/core';
 import type { RxCollection } from 'rxdb';
 import type { AppT } from './app-strings';
+import { useDateLocale } from './language-setting';
 import { printLines } from './print-lines';
 import { useBrandFacetIds, withBrands } from './product-facets';
 import { cardPanel, panelCsvFileName, panelScope } from './reports-card-panels';
 import { salesCsv, salesCsvFileName } from './sales-csv';
 import { salesSummaryLines } from './sales-summary-lines';
-import { catalogueJoin, cashierNameOf, initialSalesFilters, storeCashierNameOf, reportOptions, reportStatusOptions, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
+import { catalogueJoin, cashierNameOf, initialSalesFilters, refundTimeOfDay, storeCashierNameOf, reportOptions, reportStatusOptions, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
 import type { Session } from './session';
 import type { CollectionImage } from './collection-categories';
 import { reportsView, type ReportsView } from './store-sales';
@@ -35,6 +36,7 @@ export function ReportsPanel({ session, units, orders, refunds, products, traits
   onOpenOrders: () => void;
 }) {
   const t = useAppT();
+  const locale = useDateLocale();
   const [tab, setTab] = useState('sales');
   const [openCard, setOpenCard] = useState<SalesPanelId | null>(null);
   const orderList = useFreshList(orders);
@@ -71,7 +73,8 @@ export function ReportsPanel({ session, units, orders, refunds, products, traits
   const storeCashierName = useMemo(() => storeCashierNameOf(cashierName), [cashierName]);
   const shownCashierName = view.storeWide ? storeCashierName : cashierName;
   const categoriesHelpText = categoriesHelp(view, t);
-  useEffect(() => { if (openCard && view.hide.includes(openCard)) setOpenCard(null); }, [openCard, view.hide]);
+  const visiblePanel = openCard && !view.hide.includes(openCard) ? cardPanel(openCard, view.figures) : null;
+  useEffect(() => { if (openCard && !visiblePanel) setOpenCard(null); }, [openCard, visiblePanel]);
   // The web downloads the period's figures as the closures sheet does: a Blob URL on an <a download>.
   const downloadCsv = (csv: string, filename: string) => {
     try {
@@ -129,15 +132,15 @@ export function ReportsPanel({ session, units, orders, refunds, products, traits
             {exportFailed ? <Text testID="reports-export-error" className="text-sm text-destructive">{t('vendurepos.reports.export_failed')}</Text> : null}
           </View>
           <SalesCards figures={view.figures} currency={currency} hide={view.hide} cashierName={shownCashierName} onOpenCard={(card) => {
-            const panel = cardPanel(card);
+            const panel = card === 'refunds' && store.status === 'loading' ? null : cardPanel(card, view.figures);
             if (panel) setOpenCard(panel);
             else onOpenOrders();
           }} />
         </View>
       </ScrollView>
-      {/* v2's card panels; a card the view hides closes its panel, and it stays closed, so the store's figures never show under a till-only one. */}
-      <SalesCardPanel card={openCard !== null && !view.hide.includes(openCard) ? openCard : null}
+      <SalesCardPanel card={visiblePanel}
         figures={view.figures} currency={currency} scope={panelScope(view.figures, view.tillOnly)} cashierName={shownCashierName}
+        refunds={refundList} refundTime={(refund) => refundTimeOfDay(refund.at, timezone, locale)}
         onClose={() => setOpenCard(null)}
         onExportCsv={Platform.OS === 'web' ? (csv, filename) => {
           setExportFailed(false);

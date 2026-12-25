@@ -4,7 +4,7 @@ import type { ProductTraits } from '@tallyui/core';
 import { presetRange, type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures } from '@tallyui/pos';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import { catalogueJoin, cashierNameOf, cashierSalesToday, compareLabel, dayAxisLabel, hourlyGross, initialSalesFilters, reportOptions, reportStatusOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
+import { catalogueJoin, cashierNameOf, cashierSalesToday, compareLabel, dayAxisLabel, hourlyGross, initialSalesFilters, refundTimeOfDay, reportOptions, reportStatusOptions, runningTotal, storeCashierNameOf, tillHourly, tillOrderSpread, tillSalesFigures, unfilteredStoreCashiers, withCashierOptions } from './till-reports';
 
 it('names the till status options from the catalogue', () => {
   const keyT = ((key: string) => key) as AppT;
@@ -35,6 +35,78 @@ const refund = (id: string, orderId: string, overrides: Partial<PosRefund> = {})
 }) as unknown as PosRefund;
 const figures = (orders: PosOrder[], refunds: PosRefund[] = [], selected: Partial<SalesFilters> = {}, join?: LineJoin) =>
   tillSalesFigures({ orders, refunds, filters: { ...filters, ...selected }, timezone, join });
+
+it('formats refund time in the store or device zone using the date locale', () => {
+  const at = '2026-07-12T13:05:46.000Z';
+  expect(refundTimeOfDay(at, timezone, 'en-GB')).toBe('15:05');
+  expect(refundTimeOfDay(at, timezone, 'en-US')).toMatch(/^03:05\sPM$/);
+  expect(refundTimeOfDay(at, 'device', 'en-GB')).toBe(new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
+});
+
+describe('till refund rows', () => {
+  const sale = order('local', { serverRefs: { orderId: 'server', displayId: 'DEMO-42', totalMinor: 952 } });
+  const applied = refund('first', 'server');
+  const row = { id: 'first', orderId: 'server', at: today, amountMinor: 100 };
+  const referenced = { ...row, orderReference: 'DEMO-42' };
+
+  it('uses the display id of the matching store order and the refund amount', () => {
+    const { refunds } = figures([sale], [applied]);
+    expect(refunds.rows).toStrictEqual([referenced]);
+    expect(refunds.amountMinor).toBe(100);
+  });
+
+  it('omits the reference when the store order is absent even if a local id matches', () => {
+    const { refunds } = figures([order('server', { serverRefs: { orderId: 'other', displayId: 'DEMO-2', totalMinor: 952 } })], [applied]);
+    expect(refunds.rows).toStrictEqual([row]);
+    expect(refunds.amountMinor).toBe(100);
+  });
+
+  it('omits the reference when the order has no display id', () => {
+    const { refunds } = figures([order('local', { serverRefs: { orderId: 'server', totalMinor: 952 } })], [applied]);
+    expect(refunds.rows).toStrictEqual([row]);
+    expect(refunds.amountMinor).toBe(100);
+  });
+
+  it('keeps both refunds of one order in order and sums their amounts', () => {
+    const second = refund('second', 'server', { envelope: { payload: { createdAt: today, totalMinor: 250 } } as PosRefund['envelope'] });
+    const { refunds } = figures([sale], [applied, second]);
+    expect(refunds.rows).toStrictEqual([referenced, { ...referenced, id: 'second', amountMinor: 250 }]);
+    expect(refunds.amountMinor).toBe(350);
+  });
+
+  it('uses the answer total when it differs from the requested amount', () => {
+    const { refunds } = figures([sale], [{ ...applied, result: { totalMinor: 75 } as PosRefund['result'] }]);
+    expect(refunds.rows).toStrictEqual([{ ...referenced, amountMinor: 75 }]);
+    expect(refunds.amountMinor).toBe(75);
+  });
+
+  it('excludes pending and rejected refunds from both rows and total', () => {
+    const { refunds } = figures([sale], [refund('p', 'server', { status: 'pending' }), refund('r', 'server', { status: 'rejected' })]);
+    expect(refunds.rows).toStrictEqual([]);
+    expect(refunds.amountMinor).toBe(0);
+  });
+
+  it('finds the reference even when the refunding cashier did not make the sale', () => {
+    const envelope = { payload: { createdAt: today, totalMinor: 100, cashierRef: 'cashier-b' } } as PosRefund['envelope'];
+    const result = figures([sale], [{ ...applied, envelope }], { cashierId: 'cashier-b' });
+    expect(result.totals.orderCount).toBe(0);
+    expect(result.refunds.rows).toStrictEqual([referenced]);
+    expect(result.refunds.amountMinor).toBe(100);
+  });
+
+  it('includes a reason only on the refund that has one', () => {
+    const envelope = { payload: { createdAt: today, totalMinor: 100, reason: 'Damaged' } } as PosRefund['envelope'];
+    const { refunds } = figures([sale], [{ ...applied, envelope }, refund('second', 'server')]);
+    expect(refunds.rows).toStrictEqual([{ ...referenced, reason: 'Damaged' }, { ...referenced, id: 'second' }]);
+    expect(refunds.amountMinor).toBe(200);
+  });
+
+  it('provides an empty list when there are no refunds', () => {
+    const { refunds } = figures([sale]);
+    expect(refunds.rows).toStrictEqual([]);
+    expect(refunds.amountMinor).toBe(0);
+  });
+});
 
 describe('the till catalogue join', () => {
   const tally = { id: '6', name: 'Tally' }, house = { id: '7', name: 'House' };
