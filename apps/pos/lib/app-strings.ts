@@ -1195,6 +1195,8 @@ export const APP_EN = {
   'vendurepos.close_warnings.parked_sales_other': '{count} parked sales',
   'vendurepos.close_warnings.partly_paid': 'A sale is partly paid',
   'vendurepos.close_warnings.waiting_refund': "The store hasn't confirmed the refund of {amount} from {time}. Open its order and send it again first, or the closing report won't count it.",
+  'vendurepos.close_warnings.open_order': 'Go back and open its order',
+  'vendurepos.close_warnings.open_order_failed': "The register couldn't go back to selling. Try again.",
   'vendurepos.close_warnings.follow_up': 'Go back to selling to finish them, or count and close anyway.',
   'vendurepos.store_health_status.size_bytes': '{size} B',
   'vendurepos.store_health_status.size_kb': '{size} KB',

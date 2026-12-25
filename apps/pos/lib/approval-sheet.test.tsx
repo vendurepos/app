@@ -35,6 +35,7 @@ const register = { liveAtStore: true, session: { id: 'sess-1' }, expected: { cas
 const JPY_P2 = { precision: 2, currency: 'JPY', capabilities: { moneyUnits: 'store' } } as const;
 const EUR = { precision: 2, currency: 'EUR', capabilities: undefined };
 let approve: ReturnType<typeof useApprovalSheet>['approve'];
+let approving: ReturnType<typeof useApprovalSheet>['approving'];
 let reapprove: ReturnType<typeof useApprovalSheet>['reapprove'];
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -42,6 +43,7 @@ let root: ReturnType<typeof createRoot>;
 function Host({ units, till = register }: { units: VendureMoneyUnits; till?: typeof register }) {
   const sheet = useApprovalSheet({ session, capabilities, register: till, units });
   approve = sheet.approve;
+  approving = sheet.approving;
   reapprove = sheet.reapprove;
   return sheet.dialog;
 }
@@ -70,9 +72,10 @@ async function openSheet(info: object | Promise<object>, units: VendureMoneyUnit
   });
   vi.stubGlobal('fetch', fetch);
   await act(async () => root.render(createElement(Host, { units, till })));
+  const beforeApproval = approving;
   let pending!: ReturnType<typeof approve>;
   await act(async () => { pending = approve({ counted: { cash: 9000, external: 2500 } }); });
-  return { pending, posts, fetch };
+  return { pending, posts, fetch, beforeApproval };
 }
 
 async function submit() {
@@ -82,6 +85,37 @@ async function submit() {
   });
   await act(async () => { props['approver-confirm'].onPress(); });
 }
+
+it('keeps approving true from the store info read through manager sign-in', async () => {
+  let answerInfo!: (info: object) => void;
+  const info = new Promise<object>((resolve) => { answerInfo = resolve; });
+  const { pending, beforeApproval, fetch } = await openSheet(info, EUR);
+  expect(beforeApproval).toBe(false);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(container.childElementCount).toBe(0);
+  expect(approving).toBe(true);
+  await act(async () => { answerInfo({}); });
+  expect(container.querySelector('[data-testid="approver-username"]')).not.toBeNull();
+  expect(approving).toBe(true);
+  await submit();
+  await expect(pending).resolves.toMatchObject({ approvedBy: '7' });
+  expect(approving).toBe(false);
+});
+
+it('clears approving when the sheet is cancelled', async () => {
+  const { pending } = await openSheet({}, EUR);
+  expect(approving).toBe(true);
+  await act(async () => { props['approver-cancel'].onPress(); });
+  await expect(pending).resolves.toBeNull();
+  expect(approving).toBe(false);
+});
+
+it('leaves approving false while a reapproval sheet is open', async () => {
+  await act(async () => root.render(createElement(Host, { units: EUR })));
+  act(() => { void reapprove({ sessionId: 'sess-1', closureId: 'closure-1', code: 'register_approval_required', variance: { cash: 600 }, liveAtStore: true }); });
+  expect(container.querySelector('[data-testid="approver-username"]')).not.toBeNull();
+  expect(approving).toBe(false);
+});
 
 it.each(['register_approval_invalid', 'register_approval_required'] as const)('A5. reapprove after a 404 for %s', async (code) => {
   const fetch = vi.fn<typeof globalThis.fetch>()

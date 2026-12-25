@@ -53,8 +53,10 @@ export function orderHeaderMeta(order: Pick<VendureOrder, 'orderPlacedAt' | 'upd
   return parts.join(' · ');
 }
 
+export type OpenOrderRow = PosOrder | Pick<OrderHistoryRow, 'id'>;
+
 /** The Vendure id to read for a row, or the note shown instead when the store has no order for it yet. */
-export function orderDetailTarget(row: PosOrder | OrderHistoryRow, t: AppT): { orderId: string } | { note: string } {
+export function orderDetailTarget(row: OpenOrderRow, t: AppT): { orderId: string } | { note: string } {
   if ('syncStatus' in row) {
     // The plugin sets serverRefs.orderId to the Vendure order's id when it applies the sale.
     return row.syncStatus === 'applied' && row.serverRefs?.orderId ? { orderId: row.serverRefs.orderId } : { note: t('vendurepos.order_detail.not_synced') };
