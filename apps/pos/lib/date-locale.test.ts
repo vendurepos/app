@@ -147,7 +147,7 @@ it('the #897 sites format dates only in the locale they are given', () => {
     ['./sync-log-card.tsx', /toLocaleTimeString\(locale\)/, 1],
     ['./order-receipt.tsx', /date: receiptDate\(receipt\.header\.date, locale\)/, 1],
     ['./sale-receipt.tsx', /printStandardReceipt\(receipt, locale\)/, 1],
-    ['./standard-receipt-preview.tsx', /standardReceiptHtml\(receipt, locale\)/, 1],
+    ['./standard-receipt-preview.tsx', /dialogReceiptHtml\(receipt, locale, paper\)/, 1],
     ['./receipt-printer.ts', /printReceiptTo\(to, receipt, t, locale\)/, 1],
   ];
   for (const file of SITES) expect(readFileSync(resolve(__dirname, file), 'utf8')).not.toMatch(/'en-GB'|toLocale\w*String\((undefined|\))|DateTimeFormat\((undefined|\))/);

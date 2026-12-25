@@ -7189,7 +7189,7 @@ test.describe('with a network printer', () => {
     await expect(page.getByTestId('receipt-template-select')).toHaveText('Thermal receipt (80 mm)');
     await expect(printerSelect).toHaveText('Auto — Front counter');
     const preview = page.frameLocator('iframe[data-testid="receipt-preview"]');
-    await expect(preview.locator('tr').filter({ has: preview.getByRole('cell', { name: 'Total', exact: true }) })).toContainText('€9.52');
+    await expect(preview.locator('div:has(> span:text-is("Total")) > span')).toHaveText(['Total', '€9.52']);
     await expect(page.getByTestId('receipt-email-button')).toHaveCount(0);
     await expect(page.getByTestId('receipt-download-pdf-button')).toHaveCount(0);
     expect(printer.posts).toBe(0);
@@ -7203,8 +7203,12 @@ test.describe('with a network printer', () => {
     await printerSelect.click();
     await page.getByTestId('receipt-printer-system').click();
     await expect(printerSelect).toHaveText('Print dialog');
+    const previewHtml = await preview.locator('body').innerHTML();
     await page.getByTestId('receipt-print-button').click();
     await expect.poll(printCalls).toBe(1);
+    const printed = await page.evaluate(() => window.printedHtml[0]);
+    expect(printed).toBe(previewHtml);
+    expect(printed).toContain('SKU:');
     expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
     await expect(sheet).toHaveCount(0);
     expect(printer.posts).toBe(0);
@@ -7223,6 +7227,7 @@ test.describe('with a network printer', () => {
     await page.getByTestId('receipt-template-standard').click();
     await expect(printerSelect).toHaveCount(0);
     await expect(page.getByTestId('print-sheet-printer')).toContainText('Print dialog');
+    await expect(preview.locator('tr').filter({ has: preview.getByRole('cell', { name: 'Total', exact: true }) })).toContainText('€9.52');
     await page.getByTestId('receipt-template-select').click();
     await page.getByTestId('receipt-template-thermal-80mm').click();
     await expect(printerSelect).toHaveText('Auto — Front counter');
@@ -7233,6 +7238,79 @@ test.describe('with a network printer', () => {
     // Nothing was saved to Settings › Printing.
     await openSettings(page, 'printing');
     await expect(page.getByTestId('template-row-thermal-80mm-printer')).toHaveText('Auto — Front counter');
+  });
+
+  test('Print receipt on a thermal template prints the thermal receipt through the dialog, 80 and 58 mm', async ({ page }) => {
+    await page.goto('/demo');
+    await page.getByTestId('demo-enter').click();
+    await expectSignedIn(page);
+    await openRegister(page);
+    await recordPrints(page);
+    await (await productTile(page, 'Tally Fixture Mug')).click();
+    await checkout(page);
+    await typeAmount(page, '10.00');
+    await takePayment(page);
+    await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+    await expectSaleStored(page);
+
+    const open = page.getByTestId('receipt').getByTestId('receipt-print');
+    const template = page.getByTestId('receipt-template-select');
+    const preview = page.frameLocator('iframe[data-testid="receipt-preview"]');
+    await open.click();
+    await expect(template).toHaveText('Standard receipt');
+    for (const [id, width, prints] of [['thermal-80mm', 416, 1], ['thermal-58mm', 292, 2]] as const) {
+      await template.click();
+      await page.getByTestId(`receipt-template-${id}`).click();
+      await expect(preview.owner()).toHaveJSProperty('offsetWidth', width);
+      for (const [label, amount] of [['Total', '€9.52'], ['Cash', '€9.52'], ['Tendered', '€10.00'], ['Change', '€0.48']]) {
+        await expect(preview.locator(`div:has(> span:text-is("${label}")) > span`)).toHaveText([label, amount]);
+      }
+      expect(await preview.locator('html').evaluate((root) => root.scrollWidth <= root.clientWidth)).toBe(true);
+      const previewHtml = await preview.locator('body').innerHTML();
+      if (id === 'thermal-80mm') {
+        await page.setViewportSize({ width: 960, height: 600 });
+        await page.mouse.move(480, 0);
+        await page.screenshot({ path: test.info().outputPath('11e-receipt-thermal-80mm-vendurepos.png') });
+        await page.setViewportSize(devices['Desktop Chrome'].viewport);
+      }
+      await page.getByTestId('receipt-print-button').click();
+      await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(prints);
+      expect(await page.evaluate(() => window.printJobs)).toBe(prints);
+      expect(await page.evaluate(() => window.printedHtml.at(-1))).toBe(previewHtml);
+      expect(await page.evaluate(() => window.printedModes.at(-1))).toBe('CSS1Compat');
+      expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
+      expect(await page.evaluate(() => window.pagePrints)).toBe(0);
+      await open.click();
+      await expect(template).toHaveText('Standard receipt');
+    }
+  });
+
+  test("the order's receipt reprints on a thermal template", async ({ page }) => {
+    await page.goto('/demo');
+    await page.getByTestId('demo-enter').click();
+    await expectSignedIn(page);
+    await openRegister(page);
+    await sellMug(page);
+    await page.getByTestId('receipt').getByTestId('new-sale').click();
+    await page.getByTestId('orders-open').click();
+    await chooseTillOrders(page);
+    await page.getByTestId('orders-panel').getByTestId(/^order-open-/).click();
+    await page.getByTestId('order-sheet-receipt').click();
+    await recordPrints(page);
+    await page.getByTestId('order-receipt').getByTestId('order-receipt-print').click();
+    const preview = page.frameLocator('iframe[data-testid="order-receipt-preview"]');
+    await expect(page.getByTestId('receipt-template-select')).toHaveText('Standard receipt');
+    await expect(preview.locator('article')).toContainText('Tally Fixture Mug');
+    const copy = (await preview.locator('body').innerText()).includes('Copy');
+    await page.getByTestId('receipt-template-select').click();
+    await page.getByTestId('receipt-template-thermal-80mm').click();
+    await expect(preview.locator('div:has(> span:text-is("Total")) > span')).toHaveText(['Total', '€9.52']);
+    const previewHtml = await preview.locator('body').innerHTML();
+    await page.getByTestId('receipt-print-button').click();
+    await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
+    const printed = await page.evaluate(() => window.printedHtml[0]);
+    expect(printed).toBe(previewHtml);
+    expect(printed.includes('Copy')).toBe(copy);
   });
 });
 

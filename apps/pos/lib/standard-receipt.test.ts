@@ -6,7 +6,7 @@ import {
   type PrintJob, type PrintTransport, type ReceiptData,
 } from '@tallyui/pos';
 import { receiptDate } from './receipt-date';
-import { liveReceiptCashierKind, liveReceiptOrderNumber, printStandardBill, printStandardReceipt, standardBillHtml, standardReceiptHtml } from './standard-receipt';
+import { dialogReceiptHtml, liveReceiptCashierKind, liveReceiptOrderNumber, printDialogReceipt, printStandardBill, printStandardReceipt, standardBillHtml, standardReceiptHtml } from './standard-receipt';
 
 const LOCALE = 'en-GB';
 
@@ -42,6 +42,98 @@ function recordingTransport(): PrintTransport & { jobs: PrintJob[] } {
   const jobs: PrintJob[] = [];
   return { name: 'recording', jobs, print: async (job) => { jobs.push(job); } };
 }
+
+const full = {
+  ...receipt, header: { ...receipt.header, cashier: 'Sam' },
+  lineItems: [
+    { ...receipt.lineItems[0], quantity: 2, displayAmountMinor: 1904, lineTotalMinor: 1704, displayDiscounts: [{ label: 'Promo', amountMinor: 200 }] },
+    { name: 'Coffee beans', sku: 'BEANS', quantity: 1, unitPriceMinor: 2450, displayAmountMinor: 2450, lineTotalMinor: 2450, displayDiscounts: [] },
+  ],
+  fees: [{ name: 'Bag', amountMinor: 10 }], shipping: [{ name: 'Delivery', amountMinor: 500 }],
+  discounts: [{ label: 'SAVE5', amountMinor: 500 }], orderDiscountMinor: 500,
+  totals: { taxInclusive: true, subtotalMinor: 4354, discountMinor: 700, taxMinor: 215, totalMinor: 4164,
+    taxLines: [{ label: 'Standard DE', ratePpm: 190_000, amountMinor: 152 }, { label: 'Reduced DE', ratePpm: 70_000, amountMinor: 63 }] },
+  payments: [
+    { method: 'cash', amountMinor: 3000, tender: { paidMinor: 2500, tenderedMinor: 3000, changeMinor: 500 } },
+    { method: 'external', amountMinor: 1664, reference: 'pi_123' },
+  ],
+  changeDueMinor: 500,
+} satisfies ReceiptData;
+
+const thermalRows = (html: string) => [...html.matchAll(/<div style="display: flex"><span[^>]*>([^<]*)<\/span><span[^>]*>([^<]*)<\/span><\/div>/g)].map((m) => [m[1], m[2]]);
+const moneyRows = [
+  ['  2 × €9.52', '€19.04'], ['  Promo', '−€2.00'], ['  1 × €24.50', '€24.50'],
+  ['Subtotal', '€43.54'], ['Line discounts', '−€2.00'], ['Order discount', '−€5.00'],
+  ['Bag', '€0.10'], ['Delivery', '€5.00'], ['incl. Standard DE', '€1.52'], ['incl. Reduced DE', '€0.63'],
+  ['Total', '€41.64'], ['Cash', '€25.00'], ['  Tendered', '€30.00'], ['  Change', '€5.00'], ['Card terminal pi_123', '€16.64'],
+];
+
+for (const paper of ['80mm', '58mm'] as const) {
+  it(`${paper} prints discounts, charges, both taxes and split tender with change in order`, () => {
+    const printed = thermalRows(dialogReceiptHtml(full, LOCALE, paper));
+    expect(printed.slice(0, 3).map(([label]) => label)).toEqual(['Order', 'Date', 'Cashier']);
+    expect(printed.slice(3)).toEqual(moneyRows);
+  });
+
+  it(`${paper} prints cash and change without a tender`, () => {
+    expect(thermalRows(dialogReceiptHtml(receipt, LOCALE, paper)).slice(-3)).toEqual([
+      ['Total', '€9.52'], ['Cash', '€10.00'], ['Change', '€0.48'],
+    ]);
+  });
+
+  it(`${paper} keeps all money rows on a refund copy`, () => {
+    const html = dialogReceiptHtml({ ...full, fiscal: { ...full.fiscal, document_type: 'refund', is_reprint: true, reprint_count: 2 } }, LOCALE, paper);
+    expect(html).toContain('Refund');
+    expect(html).toContain('Copy 2');
+    expect(thermalRows(html).slice(3)).toEqual(moneyRows);
+  });
+
+  it(`${paper} ends with the refund due`, () => {
+    expect(thermalRows(dialogReceiptHtml({ ...full, refundDueMinor: 350 }, LOCALE, paper)).at(-1)).toEqual(['Refund due', '€3.50']);
+  });
+
+  it(`${paper} shows cash returned in place of refund due`, () => {
+    const printed = thermalRows(dialogReceiptHtml({ ...full, refundDueMinor: 350,
+      paidBack: [{ kind: 'cash_returned', method: 'cash', amountMinor: 100 }] }, LOCALE, paper));
+    expect(printed.at(-1)).toEqual(['Cash returned', '€1.00']);
+    expect(printed.map(([label]) => label)).not.toContain('Refund due');
+  });
+
+  it(`${paper} lists the refund owed before the unconfirmed refund`, () => {
+    const printed = thermalRows(dialogReceiptHtml({ ...full, refundsOwed: [{ method: 'external', amountMinor: 250 }],
+      refundsUnconfirmedMinor: 120 }, LOCALE, paper));
+    expect(printed.at(-2)?.[1]).toBe('€2.50');
+    expect(printed.at(-1)).toEqual(['Refund not confirmed', '€1.20']);
+  });
+
+  it(`${paper} uses the supplied date locale`, () => {
+    const date = (locale: string) => thermalRows(dialogReceiptHtml(full, locale, paper)).find(([label]) => label === 'Date')?.[1];
+    expect(date('en-GB')).toBe(receiptDate(full.header.date, 'en-GB'));
+    expect(date('en-US')).toBe(receiptDate(full.header.date, 'en-US'));
+    expect(date('en-GB')).not.toBe(date('en-US'));
+  });
+}
+
+it('keeps the Standard dialog body unchanged', () => {
+  expect(dialogReceiptHtml(full, LOCALE, null)).toBe(standardReceiptHtml(full, LOCALE));
+  expect(standardReceiptHtml(full, LOCALE)).toBe(renderLogiclessTemplate(DEFAULT_RECEIPT_HTML_TEMPLATE, receiptTemplateData(full, { formatDate: (iso) => receiptDate(iso, LOCALE) })));
+});
+
+it('uses the thermal body width for the selected paper', () => {
+  expect(dialogReceiptHtml(full, LOCALE, '80mm')).toMatch(/^<div style="width: 48ch/);
+  expect(dialogReceiptHtml(full, LOCALE, '58mm')).toMatch(/^<div style="width: 32ch/);
+});
+
+it('sends one thermal receipt job and resolves on either kind of transport failure', async () => {
+  const transport = recordingTransport();
+  await printDialogReceipt(full, LOCALE, '58mm', transport);
+  expect(transport.jobs).toHaveLength(1);
+  expect(transport.jobs[0]).toMatchObject({ kind: 'receipt', html: dialogReceiptHtml(full, LOCALE, '58mm') });
+  const refusing: PrintTransport = { name: 'refusing', print: () => Promise.reject(new PrintError('unavailable', 'No document to print from')) };
+  const throwing: PrintTransport = { name: 'throwing', print: () => { throw new Error('no frame'); } };
+  await expect(printDialogReceipt(full, LOCALE, '58mm', refusing)).resolves.toBeUndefined();
+  await expect(printDialogReceipt(full, LOCALE, '58mm', throwing)).resolves.toBeUndefined();
+});
 
 it("renders TallyUI's Standard body, unchanged, over the receipt's template data", () => {
   expect(standardReceiptHtml(receipt, LOCALE)).toBe(renderLogiclessTemplate(DEFAULT_RECEIPT_HTML_TEMPLATE, receiptTemplateData(receipt, { formatDate: (iso: string) => receiptDate(iso, LOCALE) })));

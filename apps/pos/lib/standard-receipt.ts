@@ -1,5 +1,5 @@
 import { orderReference } from '@tallyui/components';
-import { createSystemPrintTransport, DEFAULT_RECEIPT_HTML_TEMPLATE, mintUuid, receiptTemplateData, renderLogiclessTemplate, type PrintTransport, type ReceiptData } from '@tallyui/pos';
+import { createSystemPrintTransport, DEFAULT_RECEIPT_HTML_TEMPLATE, mintUuid, receiptTemplateData, renderLogiclessTemplate, renderReceiptHtml, type PrintTransport, type ReceiptData, type ReceiptPaper } from '@tallyui/pos';
 import { receiptDate } from './receipt-date';
 
 /** TallyUI's Standard receipt body (DEFAULT_RECEIPT_HTML_TEMPLATE, unchanged) with the date from `receiptDate` in `locale`. ADR 0012. */
@@ -30,10 +30,19 @@ export function liveReceiptCashierKind(till: boolean | undefined): 'till' | 'sta
   return till ? 'till' : 'staff';
 }
 
-/** Prints the Standard receipt with `receiptDate` in `locale` through the print dialog from TallyUI's print frame. Never rejects and never logs (the job holds the receipt). */
+export function dialogReceiptHtml(receipt: ReceiptData, locale: string, paper: ReceiptPaper | null): string {
+  if (paper === null) return standardReceiptHtml(receipt, locale);
+  return renderReceiptHtml(receipt, { paper, formatDate: (iso) => receiptDate(iso, locale) });
+}
+
 export async function printStandardReceipt(receipt: ReceiptData, locale: string, transport?: PrintTransport): Promise<void> {
+  return printDialogReceipt(receipt, locale, null, transport);
+}
+
+/** Prints the selected receipt with `receiptDate` in `locale` through the print dialog from TallyUI's print frame. Never rejects and never logs (the job holds the receipt). */
+export async function printDialogReceipt(receipt: ReceiptData, locale: string, paper: ReceiptPaper | null, transport?: PrintTransport): Promise<void> {
   try {
-    await (transport ?? createSystemPrintTransport()).print({ id: mintUuid(), kind: 'receipt', html: standardReceiptHtml(receipt, locale) });
+    await (transport ?? createSystemPrintTransport()).print({ id: mintUuid(), kind: 'receipt', html: dialogReceiptHtml(receipt, locale, paper) });
   } catch {
     // A dialog print had no failure line before (window.print() never told), so a refused frame print is dropped too,
     // and so is a throw from creating the transport, the render or the print: the caller is the receipt's auto-print effect.
