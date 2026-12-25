@@ -11,7 +11,7 @@ import {
 import { ConnectorProvider, minorUnitDigits, useStockOverlaid, useTraitContext, type PaymentMethodDescriptor, type ProductTraits, type ServerCapabilities } from '@tallyui/core';
 import {
   capturedMinor, catalogueEntries, CurrencyProvider, findEntryByCode, openSales, parkedOrderSummaries$, registerCommandsLogger, summarizeOutboxHealth, TaxProvider, taxProviderProps, useCurrencyFormatter,
-  createTaxContext, reopenRefusedOrder,
+  createTaxContext, reopenRefusedOrder, type ParkedCashAnswer,
   useOrderOutbox, useParkedSales, useRegisterOutbox, useRegisterSession, useSale, useSaleDisplay, type OutboxState, type ParkedOrderSummary, type PosRefund, type TillDisplayService, type UseOrderOutboxResult,
 } from '@tallyui/pos';
 import { Portal } from '@tallyui/primitives';
@@ -956,7 +956,7 @@ function Sale({
     // TallyUI#2466: check restored card legs with the store.
     restartLookup: tenderMethods ? { drivers, methods: tenderMethods } : undefined,
     onSaleCompleted: session.url === DEMO_STORE_ORIGIN ? withDemoSaleEvent(outbox.record) : outbox.record,
-    isStored: outbox.isStored, drafts: drafts ?? undefined, orders: outbox.orders ?? undefined,
+    isStored: outbox.isStored, drafts: drafts ?? undefined, orders: outbox.orders, earlierCash: register.actions,
     variantGone,
   });
   saleOrder.current = sale.order;
@@ -981,8 +981,10 @@ function Sale({
   // A device-key till without the cashier layer shows all parked sales, as before M7.
   const { mine, others } = useMemo(() => parkedLists(parked, identity, parkedByCashier, canTakeOver), [parked, identity, parkedByCashier, canTakeOver]);
   const [othersOpen, setOthersOpen] = useState(false);
-  const { discardWithApproval } = useParkedSales(drafts ?? undefined);
-  const [discardTarget, setDiscardTarget] = useState<{ triple: ParkedTriple; sessionId: string } | null>(null);
+  const { discardWithApproval, discardCash } = useParkedSales(drafts ?? undefined, outbox.orders ? {
+    cash: { earlierCash: register.actions, orders: outbox.orders, currency: session.settings.currency },
+  } : undefined);
+  const [discardTarget, setDiscardTarget] = useState<{ triple: ParkedTriple; sessionId: string; cash?: ParkedCashAnswer } | null>(null);
   const paidMinor = capturedMinor(sale.order.payments);
   useEffect(() => onHolds({ parkedSales: mine.length, paidMinor: paidOnOpenSales(paidMinor, mine) }), [mine, paidMinor, onHolds]);
   // A refused switch (unresolved partial payment, payment in motion, tender) says why under the strip, like ParkedSales' resume.
@@ -1310,20 +1312,21 @@ function Sale({
           lit={highlight === 'tab'} t={t} />
       )}
       {approvalSheet.dialog}
-      <ParkedSales sale={sale} parked={mine}
-        // U11: a draft holding a session payment needs a manager's approval recorded at the store (the sheet below); its
+      <ParkedSales sale={sale} parked={mine} discardCash={outbox.orders ? discardCash : undefined}
+        // U11: a draft holding a session payment or an entered payment needs a manager's approval recorded at the store (the sheet below); its
         // legs stay in the tenders of the sessions that took them. Any other payment, or no open session, is refused.
-        onDiscard={async (id) => {
+        onDiscard={async (id, cash) => {
           const step = await discardParkedSale(drafts!, id, t, {
             sessionId: register.session?.status === 'open' || register.session?.status === 'counting' ? register.session.id : null,
             storeApproval: usesStoreApproval(capabilities, register.liveAtStore),
           });
-          if (step.kind === 'approve') { setDiscardTarget({ triple: step.triple, sessionId: register.session!.id }); setParkedOpen(false); }
+          if (step.kind === 'approve') { setDiscardTarget({ triple: step.triple, sessionId: register.session!.id, cash }); setParkedOpen(false); }
         }}
         currency={session.settings.currency} open={parkedOpen} onOpenChange={setParkedOpen} />
       {drafts ? <OtherParkedSheet session={session} drafts={drafts} others={others} cashierRef={identity} currency={session.settings.currency}
         open={othersOpen} onOpenChange={setOthersOpen} onTakenOver={() => { setOthersOpen(false); setParkedOpen(true); }} /> : null}
       {drafts ? <ParkedDiscardSheet session={session} drafts={drafts} target={discardTarget} cashierRef={identity} discardWithApproval={discardWithApproval}
+        currency={session.settings.currency}
         onClose={() => setDiscardTarget(null)} onDiscarded={() => { setDiscardTarget(null); setParkedOpen(true); }} /> : null}
       {/* A line removed meanwhile shows nothing. */}
       <AddToast name={sale.order.lineItems.find((line) => line.id === toast.lineId)?.name ?? null} />

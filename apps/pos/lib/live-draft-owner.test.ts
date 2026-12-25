@@ -1,5 +1,5 @@
 import { createOrderBuilder, finalizeOrder, parkedOrderSummaries$, readFresh, writeOrderDraft } from '@tallyui/pos';
-import type { Order, Payment, PosOrderPayment } from '@tallyui/pos';
+import type { EnteredPayment, Order, Payment, PosOrderPayment } from '@tallyui/pos';
 import type { RxCollection } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import { firstValueFrom } from 'rxjs';
@@ -95,7 +95,8 @@ it('leaves own, legacy, mounted, finalized, parked and unreadable drafts untouch
   await drafts.insert({ id: 'unreadable', data: 'not JSON' });
   setLiveDraftOwner(drafts, ann);
   await writeOrderDraft(drafts, sale('mounted'), undefined, { live });
-  const finalized = sale('stored');
+  const draft = sale('stored');
+  const finalized = { ...draft, payments: [{ ...draft.payments[0], takenAt: live.at }] };
   await writeOrderDraft(drafts, finalized, undefined, { live });
   await store.orders.insert(finalizeOrder(finalized, { registerId: live.registerId, cashierRef: ann }));
   setLiveDraftOwner(drafts, bob);
@@ -121,30 +122,40 @@ const cash = { id: 'own', method: 'cash', amountMinor: 452, takenAt: live.at } a
 const second = { ...cash, id: 'second', takenAt: '2026-12-01T10:01:00.000Z' };
 const server = { id: crypto.randomUUID(), method: 'external', amountMinor: 452, captureMode: 'server', status: 'pending' } as const;
 const held = { takenAt: cash.takenAt };
+const entered: EnteredPayment = { paymentId: '1796119200000-1', registerId: live.registerId, method: 'cash', amountMinor: cash.amountMinor, at: live.at };
+const sameAmount = { amountMinor: entered.amountMinor };
 const copies: {
   row: string; payments: Payment[]; successors: Partial<PosOrderPayment>[]; park: boolean; storeOrder?: Order['storeOrder'];
+  entered?: EnteredPayment; storedRegisterId?: string;
 }[] = [
   { row: 'a', payments: [reopened, cash], successors: [{}], park: true },
   { row: 'b', payments: [reopened, cash], successors: [held], park: false },
   { row: 'c', payments: [reopened], successors: [{}], park: false },
-  { row: 'd', payments: [cash], successors: [{}], park: false },
+  { row: 'd', payments: [cash], successors: [{}], park: true },
   { row: 'e voided', payments: [reopened, { ...cash, status: 'voided' }], successors: [{}], park: false },
   { row: 'e failed', payments: [reopened, { ...cash, status: 'failed' }], successors: [{}], park: false },
   { row: 'f', payments: [reopened, server], successors: [{}], park: true },
   { row: 'g', payments: [reopened, server], successors: [{ id: server.id, method: 'external', captureMode: 'server' }], park: false },
-  { row: 'h', payments: [reopened, { ...cash, takenAt: undefined, status: 'captured' }], successors: [{}], park: false },
-  { row: 'i', payments: [reopened, cash], successors: [{}], storeOrder: { id: '1', revision: '1' }, park: false },
+  { row: 'h', payments: [reopened, { ...cash, takenAt: undefined, status: 'captured' }], successors: [{}], park: true },
+  { row: 'i', payments: [reopened, cash], successors: [{}], storeOrder: { id: '1', revision: '1' }, park: true },
   { row: 'j', payments: [reopened, { ...cash, locked: true }], successors: [{}], park: false },
   { row: 'k', payments: [reopened, cash, second], successors: [held, { takenAt: second.takenAt }], park: false },
   { row: 'l', payments: [reopened, cash], successors: [{ ...held, method: 'external' }], park: true },
   { row: 'm', payments: [reopened, cash], successors: [], park: true },
+  { row: 'n', payments: [], entered, successors: [{}], park: true },
+  { row: 'o', payments: [], entered, successors: [sameAmount], park: false },
+  { row: 'p', payments: [], entered, successors: [sameAmount], storedRegisterId: 'register-2', park: true },
+  { row: 'q', payments: [cash], entered, successors: [{ ...held, ...sameAmount }], park: true },
+  { row: 'r', payments: [reopened, { ...cash, takenAt: undefined, status: 'captured' }], successors: [sameAmount], park: true },
+  { row: 's', payments: [{ ...reopened, locked: true }], entered, successors: [{ takenAt: reopened.takenAt, ...sameAmount }], park: true },
 ];
 
-it.each(copies)('row $row releases Ann’s copy only if it survives restart', async ({ payments, successors, storeOrder, park }) => {
+it.each(copies)('row $row releases Ann’s copy only if it survives restart', async copy => {
+  const { payments, successors, storeOrder, park, entered, storedRegisterId } = copy;
   const order = sale('copy');
-  await writeOrderDraft(drafts, { ...order, payments, storeOrder }, undefined, { live, parkedBy: ann });
+  await writeOrderDraft(drafts, { ...order, payments, storeOrder }, undefined, { live, parkedBy: ann, enteredPayment: entered });
   for (const payment of successors) {
-    const stored = finalizeOrder(order, { registerId: live.registerId, cashierRef: ann });
+    const stored = finalizeOrder(order, { registerId: storedRegisterId ?? live.registerId, cashierRef: ann });
     await store.orders.insert({ ...stored, payments: [{ ...stored.payments[0], ...payment }] });
   }
   const [before] = await readFresh(drafts, { selector: {} });

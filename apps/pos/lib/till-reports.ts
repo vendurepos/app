@@ -1,7 +1,7 @@
 import type { SalesFilters, SalesOption } from '@tallyui/components';
 import type { ProductTraits } from '@tallyui/core';
 import {
-  comparisonRange, daysOf, inRange, presetRange, reportOrderFromPosOrder, reportRefundFromPosRefund, salesFigures,
+  comparisonRange, daysOf, inRange, presetRange, reportOrderFromPosOrder, reportRefundFromPosRefund, saleFigures, salesFigures,
   type LineJoin, type PosOrder, type PosRefund, type ReportOrder, type SalesFigures, type StoreDay,
 } from '@tallyui/pos';
 import type { StoreSales } from './store-sales';
@@ -89,8 +89,10 @@ export function storeCashierNameOf(name: (id: string) => string | undefined): (i
   return (id) => id ? name(id) ?? id : undefined;
 }
 
+// Leave out every rejected order, including replaced orders, before applying TallyUI's register rule.
 export function keptTillOrders(orders: readonly PosOrder[], filters: SalesFilters): PosOrder[] {
   return orders.filter((order) => order.syncStatus !== 'rejected'
+    && saleFigures(order).counts
     && (filters.status === 'all' || order.syncStatus === filters.status)
     && (!filters.cashierId || order.cashierRef === filters.cashierId)
     && (!filters.registerId || order.registerId === filters.registerId));

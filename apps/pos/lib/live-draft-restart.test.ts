@@ -3,7 +3,7 @@
 import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { StoreSettings } from '@tallyui/core';
-import type { Order, Payment, PosOrderPayment } from '@tallyui/pos';
+import type { EnteredPayment, Order, Payment, PosOrderPayment } from '@tallyui/pos';
 import { act, createElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
@@ -80,8 +80,11 @@ const cash = { id: 'own', method: 'cash', amountMinor: 452, takenAt: at } as con
 const second = { ...cash, id: 'second', takenAt: '2026-12-01T10:01:00.000Z' };
 const server = { id: crypto.randomUUID(), method: 'external', amountMinor: 452, captureMode: 'server', status: 'pending' } as const;
 const held = { takenAt: cash.takenAt };
+const entered: EnteredPayment = { paymentId: '1796119200000-1', registerId, method: 'cash', amountMinor: cash.amountMinor, at };
+const sameAmount = { amountMinor: entered.amountMinor };
 const copies: {
   row: string; payments: Payment[]; successors: Partial<PosOrderPayment>[]; storeOrder?: Order['storeOrder'];
+  entered?: EnteredPayment; storedRegisterId?: string;
 }[] = [
   { row: 'a', payments: [reopened, cash], successors: [{}] },
   { row: 'b', payments: [reopened, cash], successors: [held] },
@@ -97,6 +100,12 @@ const copies: {
   { row: 'k', payments: [reopened, cash, second], successors: [held, { takenAt: second.takenAt }] },
   { row: 'l', payments: [reopened, cash], successors: [{ ...held, method: 'external' }] },
   { row: 'm', payments: [reopened, cash], successors: [] },
+  { row: 'n', payments: [], entered, successors: [{}] },
+  { row: 'o', payments: [], entered, successors: [sameAmount] },
+  { row: 'p', payments: [], entered, successors: [sameAmount], storedRegisterId: 'register-2' },
+  { row: 'q', payments: [cash], entered, successors: [{ ...held, ...sameAmount }] },
+  { row: 'r', payments: [reopened, { ...cash, takenAt: undefined, status: 'captured' }], successors: [sameAmount] },
+  { row: 's', payments: [{ ...reopened, locked: true }], entered, successors: [{ takenAt: reopened.takenAt, ...sameAmount }] },
 ];
 
 async function seed(owner: string, copy = copies[0]) {
@@ -113,12 +122,12 @@ async function seed(owner: string, copy = copies[0]) {
   builder.addPayment({ method: 'cash', amountMinor: 952, tenderedMinor: 952, sessionId: session.id });
   const order = builder.getSnapshot();
   for (const payment of copy.successors) {
-    const stored = await pos.stampSession(pos.finalizeOrder(order, { registerId, cashierRef: owner }), session.id, register.sessions);
+    const stored = await pos.stampSession(pos.finalizeOrder(order, { registerId: copy.storedRegisterId ?? registerId, cashierRef: owner }), session.id, register.sessions);
     await store.orders.insert({ ...stored, payments: [{ ...stored.payments[0], ...payment }] });
   }
   const payments = copy.payments.map(leg => ({ ...leg, sessionId: session.id }));
   await pos.writeOrderDraft(drafts, { ...order, payments, storeOrder: copy.storeOrder }, undefined,
-    { parkedBy: owner, live: { sessionId: session.id, registerId, at } });
+    { parkedBy: owner, live: { sessionId: session.id, registerId, at }, enteredPayment: copy.entered });
   return { id: order.id, payments };
 }
 

@@ -82,7 +82,7 @@ it('keeps a 5.x till refund through the pos_refunds v1 and v2 migrations', async
   const store = await openOrderStore(name, 'web');
   try {
     const refunds = store.orders.database.collections.pos_refunds;
-    expect(refunds.schema.version).toBe(2);
+    expect(refunds.schema.version).toBe(3);
     expect(await refunds.count().exec()).toBe(1);
     const stored = withoutMeta((await refunds.findOne(refund.id).exec(true)).toJSON());
     expect(stored).toEqual(refund);
@@ -93,7 +93,7 @@ it('keeps a 5.x till refund through the pos_refunds v1 and v2 migrations', async
   }
 });
 
-it('keeps 6.4.0 till refunds, with tax, error and duplicate, through the pos_refunds v2 migration', async () => {
+it('keeps 6.4.0 till refunds, with tax, error and duplicate, through the pos_refunds v2 and v3 migrations', async () => {
   const name = ordersDatabaseName({ url: 'http://127.0.0.1:1', channelToken: 'upgrade-refunds-v1' });
   const seed = await createRxDatabase({
     name, multiInstance: false, storage: wrappedValidateAjvStorage({ storage: appStorage() }),
@@ -129,7 +129,7 @@ it('keeps 6.4.0 till refunds, with tax, error and duplicate, through the pos_ref
   const store = await openOrderStore(name, 'web');
   try {
     const refunds = store.orders.database.collections.pos_refunds;
-    expect(refunds.schema.version).toBe(2);
+    expect(refunds.schema.version).toBe(3);
     expect(await refunds.count().exec()).toBe(2);
     for (const row of rows) {
       const stored = withoutMeta((await refunds.findOne(row.id).exec(true)).toJSON());
@@ -144,7 +144,7 @@ it('keeps 6.4.0 till refunds, with tax, error and duplicate, through the pos_ref
 it('keeps every 5.3.0 sale exactly as stored, queued and synced', async () => {
   const { fixture, store } = await reopenFixture('upgrade-5.3.0');
   try {
-    expect(store.orders.schema.version).toBe(32); // 32: TallyUI 6.34.0's identity migration (a line quantity may be a fraction; sentVersion up to 16)
+    expect(store.orders.schema.version).toBe(34); // 33 and 34: TallyUI 6.57.0's identity migrations (sentVersion and downgradedFrom up to 17 for payment sessions, then optional releasedPayments)
     expect(await store.orders.count().exec()).toBe(3);
     const neverSent = fixture.posOrders.find((row) => row.note === 'Queued on 5.3.0, never sent')!;
     const sentOnce = fixture.posOrders.find((row) => row.note === 'Queued on 5.3.0, sent once')!;

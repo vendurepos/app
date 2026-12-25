@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
-import { Button, HStack, Input, InputField, Label, parsePrice, Switch, Text, VStack } from '@tallyui/components';
+import { Button, HStack, Input, InputField, Label, parsePrice, RefundNeedsAdminNotice, Switch, Text, VStack, type RefundNeedsAdminNoticeProps } from '@tallyui/components';
 import { getVendureOrder, vendureConnector, vendureRefundable, vendureRefundResultToIso } from '@tallyui/connector-vendure';
 import { formatMoney, useMoneyFormat, type MoneyFormat, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
-import { mintUuid, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
+import { mintUuid, releaseRefund, type PosRefund, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
+import { useRefundEndSheet } from './refund-end-sheet';
 import { refundFromOrder } from './refund-versions';
 import { sessionContext, type Session } from './session';
 import { SignInAgain } from './sign-in-again';
 import { sessionMoneyPrecision } from './store-money';
 import { storeRefundTransport } from './store-wire';
 import {
-  buildRefundEnvelope, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage, refundOrderMatches,
+  buildRefundEnvelope, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage, refundOrderMatches,
   draftTotalMinor, refundDraftProblem, refundLimits, refundVersion, refundWire, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
 import { useAppT } from './use-app-t';
@@ -60,6 +61,8 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
   const [restock, setRestock] = useState(true);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<RefundMessage | null>(null);
+  const [record, setRecord] = useState<PosRefund | null>(null);
+  const { approve, dialog } = useRefundEndSheet({ session, cashierRef });
   // The envelope Send again resends; while it is set the form and the start button stay hidden.
   const [resend, setResend] = useState<OrderRefundEnvelope | null>(null);
   const [correction, setCorrection] = useState<RefundCorrection | null>(null);
@@ -72,12 +75,14 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
   useEffect(() => {
     setFormOpen(false);
     setMessage(null);
+    setRecord(null);
     setResend(null);
     setCorrection(null);
     if (!refunds) return;
     let cancelled = false;
     void pendingRefund(refunds, order.id).then((record) => {
       if (cancelled || !record) return;
+      setRecord(record);
       setMessage(refundMessage({ kind: 'pending', record }, order.currencyCode, t));
       setResend(record.envelope);
     }, () => {
@@ -136,6 +141,7 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
         },
       }, openSessionId);
       const answer = refundAnswer(envelope, attempt, order.currencyCode, t, units.precision);
+      setRecord(attempt.kind === 'not_sent' ? null : attempt.record);
       setCorrection(answer.correction);
       setMessage(answer.message);
       // The store refused that id, so the cashier's next try is a new refund, built from the store's current order (#581).
@@ -148,6 +154,7 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
         onRefunded();
       }
     } catch {
+      setRecord(null);
       setCorrection(null);
       setMessage({ text: t('vendurepos.refund_sheet.failed'), sendAgain: false, signInAgain: false, done: false });
       mintIds();
@@ -168,16 +175,43 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
   const needsRegister = registerSession?.status !== 'open'
     ? <Text testID="refund-needs-register" className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.needs_register')}</Text> : null;
 
+  const held = record && heldRefund(record);
+  const stripe = held?.reason === 'held_at_stripe';
+  // The till ends its record only once the store blocks every later copy of the command.
+  // If the till's half fails, "Check again" ends it because the store answers released: true.
+  const release: NonNullable<RefundNeedsAdminNoticeProps['release']> | undefined = held && record ? {
+    refundId: record.id, amount: money(record.envelope.payload.totalMinor), orderReference: order.code,
+    approve: () => approve(record.envelope),
+    onRelease: async ({ reason, approvedBy, approvedByName }) => {
+      const result = await releaseRefund({ refunds, id: record.id, commandId: record.commandId, reason, approvedBy, approvedByName,
+        sessionId: openSessionId(), registerId: deviceId, currency: order.currencyCode });
+      if (result.released) {
+        setRecord(null);
+        setResend(null);
+        setCorrection(null);
+        setFormOpen(false);
+        clearForm();
+        mintIds();
+        setMessage({ text: t('vendurepos.till_refund.ended'), sendAgain: false, signInAgain: false, done: false });
+        onReload();
+      }
+      return result;
+    },
+  } : undefined;
+
   return (
     <VStack testID="refund-sheet" className="gap-2 border-t border-border p-4">
-      {message ? <Text testID="refund-message">{message.text}</Text> : null}
+      {held && record ? <RefundNeedsAdminNotice reason={held.reason} message={stripe ? undefined : held.message}
+        onCheckAgain={needsRegister ? undefined : () => void send(() => record.envelope, false)} release={release} /> : null}
+      {message && (!held || stripe || message.signInAgain) ? <Text testID="refund-message">{message.text}</Text> : null}
       {message?.signInAgain ? <SignInAgain session={session} onSignedIn={() => {}} /> : null}
+      {dialog}
       {/* The money leaves a drawer, so sending again needs an open register too (#595); the refund waits until then. */}
-      {resend ? needsRegister ?? (
+      {resend ? needsRegister ?? (!held && (
         <Button testID="refund-send-again" disabled={sending} onPress={() => void send(() => resend, false)}>
           <Text>{t('vendurepos.refund_sheet.send_again')}</Text>
         </Button>
-      ) : null}
+      )) : null}
       {correction ? (
         <HStack className="gap-2">
           <Button testID="refund-correction-confirm" disabled={sending} onPress={() => void send(() => correction.envelope, true)}>

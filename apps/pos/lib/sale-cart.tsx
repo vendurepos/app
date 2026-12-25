@@ -15,6 +15,7 @@ import { cartTotals, discountRows } from './cart-totals';
 import { applyToBoundSale, chargeFormOnSaleChange, type BoundSale } from './charge-form-binding';
 import { feeRefusedByCoupon } from './coupon-fee';
 import { CouponRows } from './coupon-rows';
+import { EnteredPaymentAlert, withoutEnteredSentence } from './entered-payment';
 import { OrderDetailsSheet } from './order-details-sheet';
 import { goneLineText } from './reopen-refused';
 import { useSaleBillPrint } from './sale-receipt';
@@ -107,10 +108,13 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const [removeError, setRemoveError] = useState<string | null>(null);
   const finishedElsewhere = sale.stage.kind === 'cart' ? sale.finishedElsewhere : null;
   const settleOnly = sale.settleOnly && !sale.finishedElsewhere && sale.stage.kind === 'cart' ? SALE_SETTLE_ONLY : null;
-  const cartError = [removeError, sale.error].find(message => message && message !== finishedElsewhere && message !== settleOnly);
+  const sentence = sale.enteredPayment?.sentence;
+  // Strip local refusals before storing them so answering the question cannot bring it back.
+  const cartError = [removeError, withoutEnteredSentence(sale.error, sentence)]
+    .find(message => message && message !== finishedElsewhere && message !== settleOnly);
   const stripRemove = (kind: StripKind, id: string) => {
     const refusal = removeFromStrip(sale, kind, id);
-    setRemoveError(kind === 'line' ? null : refusal);
+    setRemoveError(kind === 'line' ? null : withoutEnteredSentence(refusal, sentence));
     return refusal;
   };
   const removeLine = (id: string) => {
@@ -139,7 +143,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const checkoutNow = () => { if (sale.taxExemptReasonMissing) setReasonAlert(true); else onCheckout(); };
   useShortcut('sale.checkout', checkoutNow, { enabled: shortcuts !== false && !locked && !empty && !payGate });
   useShortcut('cart.discount', () => setForm({ lineId: null, autoFocus: true }), { enabled: shortcuts !== false && !locked && !empty });
-  useShortcut('cart.void', () => setRemoveError(sale.closeSale()), { enabled: shortcuts !== false && !locked && !empty });
+  useShortcut('cart.void', () => setRemoveError(withoutEnteredSentence(sale.closeSale(), sentence)), { enabled: shortcuts !== false && !locked && !empty });
   const display = (lineId: string) => order.display.lines.find((line) => line.lineId === lineId)!;
   // TallyUI's own Cart rules for its picker: whole, unpaid units of a line that is not a refund.
   const picker = locked ? pickerProp : undefined;
@@ -240,7 +244,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
             regularUnitPrice={line.regularUnitPriceMinor === undefined ? undefined : amount(line.regularUnitPriceMinor)}
             lineTotal={amount(display(line.id).amountMinor)} showPrice={showPrice}
             columns={columns} sku={line.sku || undefined} imageUrl={line.imageUrl}
-            onSplit={locked ? undefined : () => setRemoveError(sale.splitLine(line.id))} picking={picker !== undefined}
+            onSplit={locked ? undefined : () => setRemoveError(withoutEnteredSentence(sale.splitLine(line.id), sentence))} picking={picker !== undefined}
             quantitySlot={picker ? (pickable(line) ? <PickStepper picker={picker} id={line.id} name={line.name} unpaid={unpaid(line)}
               currency={order.currency} /> : undefined) : locked ? undefined : <LinePopover kind="quantity" lineName={line.name} currency={order.currency} value={line.quantity}
               commit="close" onRemove={() => removeLine(line.id)}
@@ -284,11 +288,12 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
         <VStack space="none" className="gap-1.5 py-1">
           <SaleRestoreNotices sale={sale} onOpenParked={onOpenParked} />
           {discard && ('refusal' in discard
-            ? <Text testID="cart-discard-pay-back-refused" className="px-3 text-sm text-destructive">{saleErrorText(tc, discard.refusal)}</Text>
+            ? discard.refusal !== sentence && <Text testID="cart-discard-pay-back-refused" className="px-3 text-sm text-destructive">{saleErrorText(tc, discard.refusal)}</Text>
             // This app has its own cart; the discard-and-pay-back button belongs to TallyUI's TenderPane.
             : <Text testID="cart-discard-pay-back-hint" className="px-3 text-sm text-muted-foreground">{t('vendurepos.reopen.discard_pay_back_hint')}</Text>)}
           {finishedElsewhere ? <Text accessibilityRole="alert" testID="cart-finished-elsewhere" className="text-sm text-destructive">{saleErrorText(tc, finishedElsewhere)}</Text> : null}
           {settleOnly ? <Text accessibilityRole="alert" testID="cart-settle-only" className="text-sm text-destructive">{saleErrorText(tc, settleOnly)}</Text> : null}
+          <EnteredPaymentAlert sale={sale} />
           {cartError || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{cartError ? saleErrorText(tc, cartError) : payError}</Text> : null}
           {!locked && order.couponPricesStale && !sale.couponsRepricing && sale.error && !order.coupons?.some((coupon) => coupon.carried) ? (
             <Button testID="coupons-retry" variant="outline" size="sm" className="self-start" onPress={() => {
@@ -303,7 +308,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
           {row(t('vendurepos.cart.subtotal'), totals.subtotalMinor, 'cart-subtotal')}
           {/* TallyUI's display figures (ADR-063), exclusive: subtotal − discount + tax = total. */}
           <CouponRows coupons={coupons} money={money} testID="cart-coupon"
-            onRemove={locked ? undefined : (code) => setRemoveError(sale.removeCoupon(code))} />
+            onRemove={locked ? undefined : (code) => setRemoveError(withoutEnteredSentence(sale.removeCoupon(code), sentence))} />
           {discountMinor > 0
             ? <MoneyRow label={t('vendurepos.cart.discount')} amount={`−${money(discountMinor)}`} testID="cart-discount" /> : null}
           <TaxRows label={totals.taxLabel} amount={money(totals.taxMinor)} testID="cart-tax"
