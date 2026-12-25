@@ -1,6 +1,7 @@
 import { orderReference } from '@tallyui/components';
 import { createSystemPrintTransport, DEFAULT_RECEIPT_HTML_TEMPLATE, mintUuid, receiptTemplateData, renderLogiclessTemplate, renderReceiptHtml, type PrintTransport, type ReceiptData, type ReceiptPaper } from '@tallyui/pos';
 import { receiptDate } from './receipt-date';
+import { xmlSafe } from './xml-safe';
 
 /** TallyUI's Standard receipt body (DEFAULT_RECEIPT_HTML_TEMPLATE, unchanged) with the date from `receiptDate` in `locale`. ADR 0012. */
 export function standardReceiptHtml(receipt: ReceiptData, locale: string): string {
@@ -30,9 +31,17 @@ export function liveReceiptCashierKind(till: boolean | undefined): 'till' | 'sta
   return till ? 'till' : 'staff';
 }
 
+// 80 mm paper prints 72 mm and 58 mm paper prints 48 mm, so 48 or 32 characters of 1.5 mm.
+// A Courier character is 0.6 of its font size, so 2.45 mm type fits with a little to spare.
+// Without this the browser's default margins cut the amounts off.
+const PRINT_CSS = {
+  '80mm': '<style>@page{margin:4mm}@media print{body{margin:0}body>div{font-size:2.45mm!important;padding:0!important}}</style>',
+  '58mm': '<style>@page{margin:5mm}@media print{body{margin:0}body>div{font-size:2.45mm!important;padding:0!important}}</style>',
+};
+
 export function dialogReceiptHtml(receipt: ReceiptData, locale: string, paper: ReceiptPaper | null): string {
   if (paper === null) return standardReceiptHtml(receipt, locale);
-  return renderReceiptHtml(receipt, { paper, formatDate: (iso) => receiptDate(iso, locale) });
+  return PRINT_CSS[paper] + renderReceiptHtml(xmlSafe(receipt), { paper, formatDate: (iso) => receiptDate(iso, locale) });
 }
 
 export async function printStandardReceipt(receipt: ReceiptData, locale: string, transport?: PrintTransport): Promise<void> {

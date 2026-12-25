@@ -7267,6 +7267,15 @@ test.describe('with a network printer', () => {
       }
       expect(await preview.locator('html').evaluate((root) => root.scrollWidth <= root.clientWidth)).toBe(true);
       const previewHtml = await preview.locator('body').innerHTML();
+      const srcdoc = await preview.owner().getAttribute('srcdoc');
+      const printPage = await page.context().newPage();
+      const printWidth = id === 'thermal-80mm' ? 272 : 181;
+      await printPage.emulateMedia({ media: 'print' });
+      await printPage.setViewportSize({ width: printWidth, height: 1000 });
+      await printPage.setContent('<!DOCTYPE html>' + srcdoc);
+      expect(await printPage.locator('*').evaluateAll((elements) => elements.every((el) => el.getBoundingClientRect().right <= window.innerWidth))).toBe(true);
+      expect(await printPage.locator('body > div').evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(printWidth * 0.95);
+      await printPage.close();
       if (id === 'thermal-80mm') {
         await page.setViewportSize({ width: 960, height: 600 });
         await page.mouse.move(480, 0);
@@ -7283,6 +7292,38 @@ test.describe('with a network printer', () => {
       await open.click();
       await expect(template).toHaveText('Standard receipt');
     }
+  });
+
+  test('a pasted control character in the customer note is removed from the thermal preview and print', async ({ page, context }) => {
+    await page.goto('/demo');
+    await page.getByTestId('demo-enter').click();
+    await expectSignedIn(page);
+    await openRegister(page);
+    await recordPrints(page);
+    await (await productTile(page, 'Tally Fixture Mug')).click();
+    await page.getByTestId('order-details-open').click();
+    const note = page.getByTestId('order-details-note');
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.evaluate(() => navigator.clipboard.writeText('Gift\u000bwrap'));
+    await note.focus();
+    await page.keyboard.press('ControlOrMeta+V');
+    await expect(note).toHaveValue('Gift\u000bwrap');
+    await page.getByTestId('order-details-close').click();
+    await checkout(page);
+    await typeAmount(page, '9.52');
+    await takePayment(page);
+    await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+    await expectSaleStored(page);
+
+    await page.getByTestId('receipt').getByTestId('receipt-print').click();
+    await page.getByTestId('receipt-template-select').click();
+    await page.getByTestId('receipt-template-thermal-80mm').click();
+    const preview = page.frameLocator('iframe[data-testid="receipt-preview"]');
+    await expect(preview.locator('body')).toContainText('Giftwrap');
+    await expect(preview.locator('div:has(> span:text-is("Total")) > span')).toHaveText(['Total', '€9.52']);
+    await page.getByTestId('receipt-print-button').click();
+    await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
+    expect(await page.evaluate(() => window.printedHtml[0])).toContain('Giftwrap');
   });
 
   test("the order's receipt reprints on a thermal template", async ({ page }) => {

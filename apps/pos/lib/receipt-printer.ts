@@ -9,6 +9,7 @@ import { loadPrinterProfiles, loadTemplatePrinters, printerLanguage, printerPape
 import { receiptDate } from './receipt-date';
 import { receiptPrinter } from './receipt-templates';
 import { directSinkFor } from './usb-printer';
+import { xmlSafe } from './xml-safe';
 import type { AppT } from './app-strings';
 
 /** The cashier's line after a job reached the printer. */
@@ -55,7 +56,7 @@ async function send(profile: PrinterProfile, job: PrintJob | (() => PrintJob), t
 
 /** TallyUI's thermal receipt body for this printer's paper, as ESC/POS bytes, with the profile's options as the transport reads them. */
 export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptData, locale: string): Uint8Array {
-  return encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES[printerPaper(profile)], receiptTemplateData(receipt, {
+  return encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES[printerPaper(profile)], receiptTemplateData(xmlSafe(receipt), {
     // Money takes the printer's code page, so a currency symbol the page lacks prints as its ISO code (as encodeEscPos).
     escposCodePage: profile.codePage ?? 'cp437',
     formatDate: (iso) => receiptDate(iso, locale),

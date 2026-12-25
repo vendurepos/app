@@ -2,7 +2,7 @@ import { afterAll, expect, it, vi } from 'vitest';
 import { orderReference } from '@tallyui/components';
 import type { PaymentMethodDescriptor } from '@tallyui/core';
 import {
-  buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_HTML_TEMPLATE, PrintError, receiptTemplateData, renderLogiclessTemplate,
+  buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_HTML_TEMPLATE, PrintError, receiptTemplateData, renderLogiclessTemplate, renderReceiptHtml,
   type PrintJob, type PrintTransport, type ReceiptData,
 } from '@tallyui/pos';
 import { receiptDate } from './receipt-date';
@@ -69,6 +69,28 @@ const moneyRows = [
 ];
 
 for (const paper of ['80mm', '58mm'] as const) {
+  it(paper + ' prefixes the unchanged thermal HTML with print CSS and keeps valid Unicode and whitespace', () => {
+    const data = { ...full, footer: { note: 'Gift\té\n漢😀wrap' } };
+    const style = paper === '80mm'
+      ? '<style>@page{margin:4mm}@media print{body{margin:0}body>div{font-size:2.45mm!important;padding:0!important}}</style>'
+      : '<style>@page{margin:5mm}@media print{body{margin:0}body>div{font-size:2.45mm!important;padding:0!important}}</style>';
+    expect(dialogReceiptHtml(data, LOCALE, paper)).toBe(style + renderReceiptHtml(data, { paper, formatDate: (iso) => receiptDate(iso, LOCALE) }));
+  });
+
+  it(paper + ' strips forbidden characters and lone surrogates from thermal receipt strings', () => {
+    const data = (bad: string) => ({
+      ...receipt, header: { ...receipt.header, storeName: 'Demo' + bad + ' store' },
+      lineItems: [{ ...receipt.lineItems[0], name: 'Mu' + bad + 'g', sku: 'A' + bad + '1',
+        displayDiscounts: [{ label: 'Pro' + bad + 'mo', amountMinor: 10 }] }],
+      fees: [{ name: 'Ba' + bad + 'g', amountMinor: 10 }],
+      payments: [{ ...receipt.payments[0], reference: 'pi_' + bad + '123' }],
+      footer: { note: 'Gift' + bad + 'wrap' },
+    });
+    const clean = dialogReceiptHtml(data(''), LOCALE, paper);
+    expect(dialogReceiptHtml(data('\u000b'), LOCALE, paper)).toBe(clean);
+    expect(dialogReceiptHtml(data('\ud800'), LOCALE, paper)).toBe(clean);
+  });
+
   it(`${paper} prints discounts, charges, both taxes and split tender with change in order`, () => {
     const printed = thermalRows(dialogReceiptHtml(full, LOCALE, paper));
     expect(printed.slice(0, 3).map(([label]) => label)).toEqual(['Order', 'Date', 'Cashier']);
@@ -119,9 +141,14 @@ it('keeps the Standard dialog body unchanged', () => {
   expect(standardReceiptHtml(full, LOCALE)).toBe(renderLogiclessTemplate(DEFAULT_RECEIPT_HTML_TEMPLATE, receiptTemplateData(full, { formatDate: (iso) => receiptDate(iso, LOCALE) })));
 });
 
+it('keeps forbidden XML characters in the Standard dialog body', () => {
+  const data = { ...full, footer: { note: 'Gift\u000bwrap' } };
+  expect(dialogReceiptHtml(data, LOCALE, null)).toBe(standardReceiptHtml(data, LOCALE));
+});
+
 it('uses the thermal body width for the selected paper', () => {
-  expect(dialogReceiptHtml(full, LOCALE, '80mm')).toMatch(/^<div style="width: 48ch/);
-  expect(dialogReceiptHtml(full, LOCALE, '58mm')).toMatch(/^<div style="width: 32ch/);
+  expect(dialogReceiptHtml(full, LOCALE, '80mm')).toMatch(/^<style>[^<]*<\/style><div style="width: 48ch/);
+  expect(dialogReceiptHtml(full, LOCALE, '58mm')).toMatch(/^<style>[^<]*<\/style><div style="width: 32ch/);
 });
 
 it('sends one thermal receipt job and resolves on either kind of transport failure', async () => {

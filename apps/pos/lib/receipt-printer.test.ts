@@ -88,6 +88,32 @@ it("prints TallyUI's 58 mm thermal body on a 58 mm printer", async () => {
   expect(String(onlyRequest().init.body)).toContain(Buffer.from(expected).toString('hex'));
 });
 
+for (const [paper, columns] of [['80mm', 42], ['58mm', 32]] as const) {
+  const profile = { ...epson, columns };
+
+  it(paper + ' produces the clean receipt bytes for forbidden characters and lone surrogates', () => {
+    const data = (bad: string) => ({
+      ...receipt, header: { ...receipt.header, storeName: 'Demo' + bad + ' store' },
+      lineItems: [{ ...receipt.lineItems[0], name: 'Mu' + bad + 'g', sku: 'A' + bad + '1',
+        displayDiscounts: [{ label: 'Pro' + bad + 'mo', amountMinor: 10 }] }],
+      fees: [{ name: 'Ba' + bad + 'g', amountMinor: 10 }],
+      payments: [{ ...receipt.payments[0], reference: 'pi_' + bad + '123' }],
+      footer: { note: 'Gift' + bad + 'wrap' },
+    });
+    const clean = thermalReceiptBytes(profile, data(''), LOCALE);
+    expect(thermalReceiptBytes(profile, data('\u000b'), LOCALE)).toEqual(clean);
+    expect(thermalReceiptBytes(profile, data('\ud800'), LOCALE)).toEqual(clean);
+  });
+
+  it(paper + ' keeps the original bytes for valid Unicode and whitespace', () => {
+    const data = { ...receipt, footer: { note: 'Gift\té\n漢😀wrap' } };
+    const expected = encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES[paper], receiptTemplateData(data, {
+      escposCodePage: 'cp437', formatDate: (iso) => receiptDate(iso, LOCALE),
+    }), { columns });
+    expect(thermalReceiptBytes(profile, data, LOCALE)).toEqual(expected);
+  });
+}
+
 it('defaults to Star Line receipt bytes for Star and ESC/POS for Epson', () => {
   const bytes = thermalReceiptBytes(star, receipt, LOCALE);
   expect(bytes).toEqual(thermalReceiptBytes({ ...star, language: 'star-line' }, receipt, LOCALE));
