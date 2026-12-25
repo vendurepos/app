@@ -104,6 +104,8 @@ const copies: {
   { row: 'o', payments: [], entered, successors: [sameAmount] },
   { row: 'p', payments: [], entered, successors: [sameAmount], storedRegisterId: 'register-2' },
   { row: 'q', payments: [cash], entered, successors: [{ ...held, ...sameAmount }] },
+  { row: 'r', payments: [reopened, { ...cash, takenAt: undefined, status: 'captured' }], successors: [sameAmount] },
+  { row: 's', payments: [{ ...reopened, locked: true }], entered, successors: [{ takenAt: reopened.takenAt, ...sameAmount }] },
 ];
 
 async function seed(owner: string, copy = copies[0]) {

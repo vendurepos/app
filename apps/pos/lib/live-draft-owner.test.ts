@@ -146,6 +146,8 @@ const copies: {
   { row: 'o', payments: [], entered, successors: [sameAmount], park: false },
   { row: 'p', payments: [], entered, successors: [sameAmount], storedRegisterId: 'register-2', park: true },
   { row: 'q', payments: [cash], entered, successors: [{ ...held, ...sameAmount }], park: true },
+  { row: 'r', payments: [reopened, { ...cash, takenAt: undefined, status: 'captured' }], successors: [sameAmount], park: true },
+  { row: 's', payments: [{ ...reopened, locked: true }], entered, successors: [{ takenAt: reopened.takenAt, ...sameAmount }], park: true },
 ];
 
 it.each(copies)('row $row releases Ann’s copy only if it survives restart', async copy => {
