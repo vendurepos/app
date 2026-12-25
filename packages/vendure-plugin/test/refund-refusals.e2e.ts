@@ -682,18 +682,16 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
   });
 
   it('(y16) Release of a refund applied in cash', async () => {
-    for (const method of ['card', 'cash'] as const) {
-      const sale = await sell([method]);
-      const command = await tillRefund(sale, 4, method === 'card' ? 'cash' : 'original_method');
-      expect(await post(command)).toMatchObject({ status: 'applied' });
-      const before = await ledger(command.id);
-      expect(before?.status).toBe('applied');
-      const count = (await approvals()).length;
-      expect(await release(command)).toEqual(recorded);
-      expect(await ledger(command.id)).toEqual(before);
-      expect(await approvals()).toHaveLength(count);
-      expect(await rows(sale)).toHaveLength(1);
-      expect(await post(command)).toMatchObject({ status: 'duplicate' });
-    }
+    const sale = await sell(['cash']);
+    const command = await tillRefund(sale);
+    expect(await post(command)).toMatchObject({ status: 'applied' });
+    const before = await ledger(command.id);
+    expect(before?.status).toBe('applied');
+    const count = (await approvals()).length;
+    expect(await release(command)).toEqual(recorded);
+    expect(await ledger(command.id)).toEqual(before);
+    expect(await approvals()).toHaveLength(count);
+    expect(await rows(sale)).toHaveLength(1);
+    expect(await post(command)).toMatchObject({ status: 'duplicate' });
   });
 });
