@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { checkout, takePayment, twoStepCheckout } from './checkout';
-import { openAllProducts, openRegister } from './register';
+import { openAllProducts, openRegister, parkSale } from './register';
 
 test.beforeEach(async ({ context }, testInfo) => {
   if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
@@ -52,9 +52,8 @@ test('hosted demo: sign in, park, resume, cash sale, order read back', async ({ 
   await expect(line).toBeVisible();
   const parked = page.getByTestId('parked-open');
   await parked.click();
-  await page.getByTestId('parked-sales-park').click();
+  await parkSale(page);
   await expect(line).toHaveCount(0);
-  await page.getByTestId('parked-sales-dismiss').click();
   await expect(parked).toContainText('Parked (');
 
   await parked.click();
