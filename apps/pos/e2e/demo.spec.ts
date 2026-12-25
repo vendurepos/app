@@ -13,7 +13,7 @@ import { checkout, COMPLETE_WHEN_PAID_KEY, expectBalanceAsEntry, takePayment, tw
 import { addCoupon, addOrderDiscount, enterCoupon } from './order-discount';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { chooseTillOrders, expectClosureCash, openAllProducts, openRegister, openRegisterPanel, productTile } from './register';
+import { chooseTillOrders, dismissParkedSales, expectClosureCash, openAllProducts, openRegister, openRegisterPanel, parkSale, productTile } from './register';
 import { wedgeScan } from './wedge';
 const OPEN_REGISTER_TEXT = APP_EN['vendurepos.pay_gate.open_register'];
 
@@ -2344,8 +2344,7 @@ test('a cart with no payment comes back after a reload without a notice, and Sto
 
   await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('parked-open').click();
-  await page.getByTestId('parked-sales-park').click();
-  await page.getByTestId('parked-sales-dismiss').click();
+  await parkSale(page);
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
 
   await (await productTile(page, 'Tally Fixture Mug')).click();
@@ -2514,7 +2513,7 @@ test('a sale with cash taken, then rebound to another open drawer and reloaded, 
   await expect(cart.getByTestId('cart-demoted').getByTestId('cart-demoted-title')).toHaveText('1 sale from another register moved to Parked');
   await cart.getByTestId('cart-demoted-open').click();
   await expect(page.locator('[data-testid^="parked-unfinished-"]')).toHaveCount(1);
-  await page.getByTestId('parked-sales-dismiss').click();
+  await dismissParkedSales(page);
   await resumeAndCompleteUnfinishedMugSale(page);
 });
 
@@ -4843,8 +4842,7 @@ test('the count warns about a parked sale before the register closes', async ({ 
 
   await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('parked-open').click();
-  await page.getByTestId('parked-sales-park').click();
-  await page.getByTestId('parked-sales-dismiss').click();
+  await parkSale(page);
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
 
   await openRegisterPanel(page);
@@ -5830,8 +5828,7 @@ test('A parked payment is safe through a pending hand-over (#508)', async ({ pag
   await tender.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByTestId('tender-cancel-view').getByTestId('tender-cancel-back').click();
   await page.getByTestId('parked-open').click();
-  await page.getByTestId('parked-sales-park').click();
-  await page.getByTestId('parked-sales-dismiss').click();
+  await parkSale(page);
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
   const figure = await otherTenders();
   expect(figure).toContain('€5.00');
@@ -7484,9 +7481,8 @@ test('a demo cashier parks a sale, sells another, then resumes the parked one', 
 
   await (await productTile(page, 'Tally Fixture Mug')).click();
   await page.getByTestId('parked-open').click();
-  await page.getByTestId('parked-sales-park').click();
+  await parkSale(page);
   await expect(page.getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
-  await page.getByTestId('parked-sales-dismiss').click();
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
 
   await page.getByTestId('product-tile-Filter Coffee').click();
@@ -7595,9 +7591,8 @@ test('a parked sale holding a payment is counted by the register and cannot be d
 
   // 3. Parked, the live sale is empty: the register counts the parked €5.00 through the draft.
   await page.getByTestId('parked-open').click();
-  await page.getByTestId('parked-sales-park').click();
+  await parkSale(page);
   await expect(page.getByTestId('cart-line-TALLY-MUG')).toHaveCount(0);
-  await page.getByTestId('parked-sales-dismiss').click();
   await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
   // The draft survives sign-out and counts on the Z, so a parked payment doesn't lock it.
   await expectSignOut(false);
@@ -7622,7 +7617,7 @@ test('a parked sale holding a payment is counted by the register and cannot be d
   await expect(row).toHaveCount(1);
   await expect(page.getByTestId(`parked-discard-cancel-${id}`)).toBeVisible();
   await page.getByTestId(`parked-discard-cancel-${id}`).click();
-  await page.getByTestId('parked-sales-dismiss').click();
+  await dismissParkedSales(page);
   await otherTenders('€5.00');
   await page.getByTestId('parked-open').click();
 
@@ -7649,7 +7644,7 @@ test('a parked sale holding a payment is counted by the register and cannot be d
   await page.getByTestId(`parked-discard-confirm-${second}`).click();
   await expect(row).toHaveCount(0);
   await expect(page.getByTestId('parked-sales-error')).toHaveCount(0);
-  await page.getByTestId('parked-sales-dismiss').click();
+  await dismissParkedSales(page);
   await expect(page.getByTestId('parked-open')).toHaveText('Park');
 });
 
@@ -9615,8 +9610,7 @@ test.describe('on an en-GB device', () => {
 
     await (await productTile(page, 'Tally Fixture Mug')).click();
     await page.getByTestId('parked-open').click();
-    await page.getByTestId('parked-sales-park').click();
-    await page.getByTestId('parked-sales-dismiss').click();
+    await parkSale(page);
     await expect(page.getByTestId('parked-open')).toHaveText('Parked (1)');
 
     await page.getByTestId('parked-open').click();

@@ -115,6 +115,25 @@ export async function openCashierSheet(page: Page) {
   await cashier.click();
 }
 
+/** Wait for the dismiss button to stop moving as the centred sheet grows, then check that one press closed it (#1339). */
+export async function dismissParkedSales(page: Page) {
+  const dismiss = page.getByTestId('parked-sales-dismiss');
+  await waitForBoxSettled(dismiss, 'Expected the parked sales dismiss button to keep the same box for three consecutive reads');
+  await dismiss.click();
+  await expect(page.getByTestId('parked-sales')).toHaveCount(0);
+}
+
+/** Park the sale from the open sheet and wait for the new row to appear before dismissing it (#1339). */
+export async function parkSale(page: Page) {
+  const park = page.getByTestId('parked-sales-park');
+  await expect(park).toBeVisible();
+  const rows = page.locator('[data-testid^="parked-row-"]');
+  const count = await rows.count();
+  await park.click();
+  await expect(rows).toHaveCount(count + 1);
+  await dismissParkedSales(page);
+}
+
 /** Press Orders' "This till" scope once its box has stopped moving, and check it took (#928: a press during layout went to orders-panel). */
 export async function chooseTillOrders(page: Page) {
   const scope = page.getByTestId('orders-scope-till');

@@ -5,7 +5,7 @@ import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmoun
 import { addCoupon, addOrderDiscount } from './order-discount';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
-import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, expectClosureCash, openAllProducts, openCashierSheet, openRegister, openRegisterPanel, waitForBoxSettled } from './register';
+import { CATALOGUE_SYNCING_TEXT, catalogueSyncing, chooseTillOrders, dismissParkedSales, expectClosureCash, openAllProducts, openCashierSheet, openRegister, openRegisterPanel, parkSale, waitForBoxSettled } from './register';
 import { wedgeScan } from './wedge';
 
 // TallyUI 6.46.0 charge-form.tsx labels the name field by charge kind.
@@ -430,9 +430,8 @@ test('a 401 on a product pull while a parked sale is resumed asks to sign in aga
   await expect(line).toBeVisible();
   const parked = page.getByTestId('parked-open');
   await parked.click();
-  await page.getByTestId('parked-sales-park').click();
+  await parkSale(page);
   await expect(line).toHaveCount(0);
-  await page.getByTestId('parked-sales-dismiss').click();
   await expect(parked).toHaveText('Parked (1)');
 
   await page.route('**/admin-api', (route) => {
@@ -2510,8 +2509,7 @@ test('Sign out during a resume that waits on the store leaves the sale parked fo
     await expect(cart.getByTestId(`cart-coupon-${code}`)).toHaveText('−€0.80');
     const parked = page.getByTestId('parked-open');
     await parked.click();
-    await page.getByTestId('parked-sales-park').click();
-    await page.getByTestId('parked-sales-dismiss').click();
+    await parkSale(page);
     await expect(parked).toHaveText('Parked (1)');
 
     let held: ReturnType<Route['request']> | undefined;
@@ -2535,7 +2533,7 @@ test('Sign out during a resume that waits on the store leaves the sale parked fo
     await parked.click();
     await page.locator('[data-testid^="parked-resume-"]').click();
     await expect.poll(() => held).toBeDefined();
-    await page.getByTestId('parked-sales-dismiss').click();
+    await dismissParkedSales(page);
     await page.getByTestId('register-bar-cashier').click();
     const signOut = page.getByTestId('sign-out');
     await expect(signOut).toBeDisabled();
