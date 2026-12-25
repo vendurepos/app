@@ -1,4 +1,4 @@
-import { devices, expect, test, type Page, type Response, type Route } from '@playwright/test';
+import { devices, expect, test, type Page, type Request, type Response, type Route } from '@playwright/test';
 import { APP_EN } from '../lib/app-strings';
 import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmount } from './checkout';
@@ -3491,6 +3491,11 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await openRegister(page);
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   await page.route('**/tally/v1/info', route => route.abort());
+  // #1313: Record responses as they arrive so a missing Customers entry never waits on an open request.
+  const requests: Request[] = [];
+  const statuses = new Map<Request, number>();
+  page.on('request', request => requests.push(request));
+  page.on('response', response => statuses.set(response.request(), response.status()));
   await page.reload();
   await expect(page.getByTestId('signed-in-store')).toBeVisible();
   const cashier = page.getByTestId('register-bar-cashier');
@@ -3500,7 +3505,23 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await page.unroute('**/tally/v1/info');
   await cashier.click();
   await expect(page.getByTestId('hand-to')).toBeVisible();
-  await expect(page.getByTestId('customers-open')).toBeVisible();
+  try {
+    await expect(page.getByTestId('customers-open')).toBeVisible();
+  } catch (error) {
+    const lines = requests.map(request => {
+      const status = statuses.get(request) ?? (request.failure() ? 'failed' : 'no answer');
+      return `${new URL(request.url()).pathname} ${status}`;
+    });
+    const ids = [
+      'products-open', 'orders-open', 'customers-open', 'reports-open',
+      'notifications-open', 'store-health-open', 'settings-open', 'support-open',
+    ];
+    const counts = await Promise.all(ids.map(id => page.getByTestId(id).count())).catch(() => []);
+    const menu = ids.filter((_, index) => counts[index] > 0);
+    lines.push(`menu: ${menu.join(' ') || 'none'}`);
+    console.log(`[customers-entry]\n${lines.join('\n')}`);
+    throw error;
+  }
   await page.getByTestId('hand-over').press('Escape');
   await expect(page.getByTestId('hand-to')).toHaveCount(0);
   await page.getByTestId('customers-open').click();
