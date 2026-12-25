@@ -76,7 +76,8 @@ export class TallyRegistersController {
 
   /** #332: a manager's approval proof for one session and its variance; #970: or a recorded take-over of a parked sale, with no
    * proof, or a recorded discard of a parked sale that holds payments (U11). Every answer goes through the response.
-   * #1102: or a recorded drop of till updates, with their payloads stored and no proof. */
+   * #1102: or a recorded drop of till updates, with their payloads stored and no proof.
+   * tallyui#3250: a manager can permanently release an unpaid till refund. */
   @Post('register-approvals')
   @HttpCode(200)
   @Allow(tallyPosSell.Permission, Permission.CreateOrder)

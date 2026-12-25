@@ -301,7 +301,7 @@ export class OrderCreateService {
     try {
       const row = await this.connection.getRepository(ctx, TallyCommand).findOneBy({ id: commandId });
       const ref = (row?.result as unknown as OrderCreateResult | undefined)?.serverRefs?.orderId;
-      if (row?.status !== 'needs_admin' || !ref) return reads;
+      if (row?.status !== 'needs_admin' || row.clientOrderId === null || !ref) return reads;
       const orderId = this.decodeId(ref)!;
       if (!await this.orders.findOne(ctx, orderId)) return reads;
       payments = (await this.orders.getOrderPayments(ctx, orderId)).filter(payment => payment.metadata?.tender &&
@@ -344,7 +344,7 @@ export class OrderCreateService {
     return this.connection.withTransaction(ctx, async txCtx => {
       const ledger = this.connection.getRepository(txCtx, TallyCommand);
       const row = await ledger.findOne({ where: { id: commandId }, lock: { mode: 'pessimistic_write' } });
-      if (row?.status !== 'needs_admin') throw new Error(`Command ${commandId} does not need an admin`);
+      if (row?.status !== 'needs_admin' || row.clientOrderId === null) throw new Error(`Command ${commandId} does not need an admin`);
       const stored = row.result as unknown as OrderCreateResult;
       if (resolution === 'rejected') {
         // #711: Take refund.service's order lock before stock, as a till refund does, so a racing refund is counted or refused not_till_order.

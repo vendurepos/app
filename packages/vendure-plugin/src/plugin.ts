@@ -55,6 +55,7 @@ import { CashierCheckService } from './service/cashier-check.service';
 import { RegisterService, TALLY_PLUGIN_OPTIONS } from './service/register.service';
 import { MoneyUnitsService } from './service/money-units.service';
 import { RefundService } from './service/refund.service';
+import { RefundRefusals } from './service/refund-refusals';
 import { STORE_EPOCH_FIELD, STORE_EPOCH_NAMESPACE, StoreEpochService } from './service/store-epoch.service';
 import { ReportService } from './service/report.service';
 import { StoreSetupService } from './service/store-setup.service';
@@ -144,7 +145,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   controllers: [TallyInfoController, TallyCommandsController, TallyRegistersController, TallyReportsController, TallyDisplaysController, TallyReceiptEmailController,
     TallyStockEditController, TallyProductEditController, TallyCouponsController, TallyTerminalController, CashierCheckController],
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, MoneyUnitsService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
-    PendingRefundReconciler, StoreEpochService, CashierCheckService,
+    PendingRefundReconciler, RefundRefusals, StoreEpochService, CashierCheckService,
     CouponCodesService, CouponPricingService, TallyTerminalService, ProductEditService, ShippingMethodsService,
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },

@@ -6,9 +6,12 @@ import { In, IsNull, Not, type Repository } from 'typeorm';
 import { tallyPosApproveVariance } from '../config/permissions';
 import { TallyRegisterApproval } from '../entities/register.entities';
 import { TallyCommand } from '../entities/tally-command.entity';
+import type { OrderRefundEnvelope } from '../vendored/commands';
 import { attemptIdentifier } from './attempt-identifier';
 import { channelPermissions } from './channel-permissions';
-import { APPROVAL_FAILURE_WINDOW_MS, APPROVAL_TTL_MS, COMMANDS_BODY_MAX_BYTES, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS, MAX_DROPPED_COMMANDS_BYTES, REGISTER_LOCK_NAMESPACE } from './constants';
+import { APPROVAL_FAILURE_WINDOW_MS, APPROVAL_TTL_MS, COMMANDS_BODY_MAX_BYTES, CUSTOMER_LOCK_ROW_PREFIX, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS, MAX_DROPPED_COMMANDS_BYTES, ORDER_REFUND_VERSIONS, REGISTER_LOCK_NAMESPACE } from './constants';
+import { transientKind } from './errors';
+import { RefundRefusals } from './refund-refusals';
 import { RegisterService } from './register.service';
 import { jsonbOf } from './sql-json';
 
@@ -19,12 +22,13 @@ export type DroppedCommand = { commandId: string; registerId: string; type: stri
 /** 4.3d: a variance the till computed, or the closure the store refused, whose stored variance a blind till never sees. */
 /** #1012: or the till's counted figures, from which the store computes the variance against its own expected. */
 /** #970: a parked sale handed from `parkedBy` to `takenBy`; no session and no proof. */
-export type ApprovalBody = ({ sessionId: string; username: string; password: string; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never }
+export type ApprovalBody = ({ sessionId: string; username: string; password: string; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
   & ({ variance: Record<string, number>; closureId?: never; counted?: never } | { closureId: string; variance?: never; counted?: never }
     | { counted: Record<string, number>; variance?: never; closureId?: never }))
-  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never }
-  | { parkedDiscard: { draftId: string; parkedBy: string; parkedAt: string }; sessionId: string; discardedBy: string; username: string; password: string; parkedSale?: never; takenBy?: never; variance?: never; closureId?: never; counted?: never; droppedCommands?: never; droppedBy?: never }
-  | { droppedCommands: DroppedCommand[]; droppedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never };
+  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
+  | { parkedDiscard: { draftId: string; parkedBy: string; parkedAt: string }; sessionId: string; discardedBy: string; username: string; password: string; parkedSale?: never; takenBy?: never; variance?: never; closureId?: never; counted?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
+  | { droppedCommands: DroppedCommand[]; droppedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; refundRelease?: never; releasedBy?: never }
+  | { refundRelease: OrderRefundEnvelope<Record<string, unknown>>; releasedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never };
 export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
 // Unique partial index from migration 1792500000000.
@@ -32,7 +36,7 @@ const PARKED_INDEX = 'IDX_tally_register_approval_parked';
 // Unique partial index from migration 1792600000000.
 const DROPPED_INDEX = 'IDX_tally_register_approval_dropped';
 const TENDERS = ['cash', 'external'];
-const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'username', 'password'];
+const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'refundRelease', 'releasedBy', 'username', 'password'];
 const ONE_OF = 'Expected exactly one of variance, closureId, counted, parkedSale or parkedDiscard';
 const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\u0000');
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -51,9 +55,19 @@ export function approvalBody(body: unknown): ApprovalBody | string {
   if (!object(body)) return 'Expected a body of { sessionId, variance, username, password }';
   const unknown = Object.keys(body).find(key => !FIELDS.includes(key));
   if (unknown !== undefined) return 'unknown field in the body';
-  if (body.droppedBy !== undefined && body.droppedCommands === undefined) return 'droppedBy: allowed only with droppedCommands';
-  if (body.discardedBy !== undefined && body.parkedDiscard === undefined && body.droppedCommands === undefined) return 'discardedBy: allowed only with parkedDiscard';
-  if (body.droppedCommands !== undefined) {
+  if (body.releasedBy !== undefined && body.refundRelease === undefined) return 'releasedBy: allowed only with refundRelease';
+  if (body.refundRelease !== undefined) {
+    if (['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy'].some(key => body[key] !== undefined)) return 'refundRelease: not allowed with the fields of another approval';
+    const command = body.refundRelease;
+    if (!object(command) || command.type !== 'order.refund' || !ORDER_REFUND_VERSIONS.includes(command.version as number)
+      || !text(command.id, 64) || (command.id as string).startsWith(CUSTOMER_LOCK_ROW_PREFIX) || !object(command.payload)
+      || !text(command.payload.orderId, 64) || !text(command.payload.clientRefundId, 64) || !text(command.payload.destination, 64)) {
+      return "refundRelease: expected the refund's command as it was sent";
+    }
+    if (!text(body.releasedBy, 255)) return 'releasedBy: expected a non-empty string of at most 255 characters';
+  } else if (body.droppedBy !== undefined && body.droppedCommands === undefined) return 'droppedBy: allowed only with droppedCommands';
+  else if (body.discardedBy !== undefined && body.parkedDiscard === undefined && body.droppedCommands === undefined) return 'discardedBy: allowed only with parkedDiscard';
+  else if (body.droppedCommands !== undefined) {
     if (['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy'].some(key => body[key] !== undefined)) return 'droppedCommands: not allowed with sessionId, variance, closureId, counted, parkedSale or parkedDiscard';
     if (!Array.isArray(body.droppedCommands) || !body.droppedCommands.length || body.droppedCommands.length > MAX_DROPPED_COMMANDS) return `droppedCommands: expected 1 to ${MAX_DROPPED_COMMANDS} till updates`;
     const ids = new Set<string>();
@@ -122,7 +136,7 @@ export class RegisterApprovalService {
 
   constructor(
     private connection: TransactionalConnection, private registers: RegisterService, private contexts: RequestContextService,
-    private config: ConfigService, private moduleRef: ModuleRef,
+    private config: ConfigService, private moduleRef: ModuleRef, private refusals: RefundRefusals,
   ) {}
 
   async approve(ctx: RequestContext, body: ApprovalBody): Promise<ApprovalAnswer> {
@@ -144,6 +158,10 @@ export class RegisterApprovalService {
       const repo = this.connection.getRepository(tx, TallyRegisterApproval);
       // #1155: READ COMMITTED lets the count see failures committed while waiting for the lock, whatever the database default.
       await repo.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      if (body.refundRelease !== undefined) {
+        await this.lock(repo, limits);
+        return this.admit(repo, { channelId, kind: 'refund_release', sessionId: null, variance: null, takenBy: body.releasedBy, requestedBy, targetIdentifier });
+      }
       if (body.droppedCommands !== undefined) {
         await this.lock(repo, [...limits, droppedLock]);
         const recorded = await this.droppedRecorded(repo, channelId, droppedKey!);
@@ -191,13 +209,37 @@ export class RegisterApprovalService {
     if (!user) return answer(401, 'approval_invalid_credentials', 'The username or password is wrong.');
     const permissions = channelPermissions(user, ctx.channelId);
     if (!permissions.includes(Permission.SuperAdmin) && !permissions.includes(tallyPosApproveVariance.Permission as Permission)) {
-      return answer(403, 'approval_forbidden', body.droppedCommands ? "This user can't approve dropping till updates."
+      return answer(403, 'approval_forbidden', body.refundRelease ? "This user can't approve releasing a refund."
+        : body.droppedCommands ? "This user can't approve dropping till updates."
         : body.parkedDiscard ? "This user can't approve discarding a parked sale."
         : body.parkedSale ? "This user can't approve taking over a parked sale." : "This user can't approve register variances.");
     }
     const admin = await this.connection.getRepository(ctx, Administrator).findOneBy({ user: { id: user.id } });
     const approvedBy = String(user.id);
     const approvedByName = `${admin?.firstName ?? ''} ${admin?.lastName ?? ''}`.trim() || user.identifier;
+    if (body.refundRelease !== undefined) {
+      const command = body.refundRelease;
+      try { return await this.transaction(ctx, async tx => {
+        const repo = this.connection.getRepository(tx, TallyRegisterApproval);
+        const result = await this.refusals.release(tx, command);
+        if (result.kind === 'released') {
+          await repo.update(admitted, { approvedBy, approvedByName, usedAt: new Date(), usedByCommandId: command.id });
+        } else {
+          await repo.delete(admitted);
+          if (result.kind === 'refused') return answer(409, result.code, result.message);
+        }
+        const row = await repo.findOneByOrFail(result.kind === 'released' ? { id: admitted }
+          : { channelId, kind: 'refund_release', usedByCommandId: command.id, approvedBy: Not(IsNull()) });
+        return { status: 200, body: { release: { commandId: command.id, clientRefundId: command.payload.clientRefundId,
+          releasedBy: row.takenBy, approvedBy: row.approvedBy, approvedByName: row.approvedByName, releasedAt: row.usedAt!.toISOString() } } };
+      }); } catch (error) {
+        // A release may have committed even if its answer was lost. Keep its approved row.
+        await this.transaction(ctx, tx => this.connection.getRepository(tx, TallyRegisterApproval)
+          .delete({ id: admitted, approvedBy: IsNull() })).catch(() => undefined);
+        if (transientKind(error) !== 'lock') throw error;
+        return answer(503, 'refund_busy', 'The store is working on this refund. Try again in a minute.');
+      }
+    }
     if (body.droppedCommands !== undefined) {
       try { return await this.transaction(ctx, async tx => {
         const repo = this.connection.getRepository(tx, TallyRegisterApproval);

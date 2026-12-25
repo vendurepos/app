@@ -22,7 +22,9 @@ export class TallyCommand {
   @Column('varchar')
   fingerprint: string;
 
-  /** 'pending' while claimed, then 'applied' or 'rejected', or 'needs_admin' until an admin resolves it (VP2); 'lock' on the rows that are not commands (#1262). */
+  /** 'pending' while claimed, then 'applied' or 'rejected', or 'needs_admin' until an admin resolves a sale (VP2).
+   * 'needs_admin' also holds a refund at Stripe (no clientOrderId), which the till's next send tries again (tallyui#3250).
+   * 'lock' on the rows that are not commands (#1262). */
   @Column('varchar')
   status: string;
 

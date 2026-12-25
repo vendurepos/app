@@ -12,13 +12,14 @@ import { refundPayloadErrors } from '../vendored/refund-payload-shape';
 import { type CashierCheckRefused, cashierCheckRefusedNote, verifyCashierCheck } from './cashier-attribution';
 import { channelRefunds, isMarkedFailed } from './channel-refunds';
 import {
-  CREATED_AT_SKEW_MS, Unstored, claim, clientTimeRefusal, loneSurrogateRefusal, nulRefusal, refuse, replayRead, storeRejection, transientAfterClaim, versionRefusal,
+  CREATED_AT_SKEW_MS, Unstored, clientTimeRefusal, loneSurrogateRefusal, nulRefusal, refuse, transientAfterClaim, versionRefusal,
 } from './command-ledger';
 import { CASHIER_CHECK_ID_MAX_LENGTH, ORDER_REFUND_VERSIONS } from './constants';
 import { CommandNeedsAdminError, ErrorResultThrown, loggerCtx, unwrap } from './errors';
 import { OrderCreateService } from './order-create.service';
 import { PaymentMethodsService, handlerLabel } from './payment-methods.service';
 import { PendingRefundReconciler, STRIPE_AMOUNT_DECIMALS } from './pending-refund-reconciler';
+import { RefundRefusals } from './refund-refusals';
 import { RegisterService } from './register.service';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, roundingReturned, saleCashRoundingMinor } from './refund-line-totals';
 import { jsonbOf } from './sql-json';
@@ -29,7 +30,7 @@ import type { StripeRefund } from './stripe-terminal-client';
 /** order.refund v2's payload (TallyUI ADR-080 amendment 4); vendored/commands.ts is core 3.9.1's, from before the field. */
 type RefundPayload = OrderRefundPayload & { cashRoundingMinor?: number };
 type PaidNow = { refundId: string; method: string; by: 'stripe' | 'till' };
-export type RefundResult = Omit<CommandResult, 'warnings' | 'refund'> & { refund?: OrderRefundResult & { afterClose?: { paidNow: PaidNow[] } }; warnings?: CashierCheckRefused[] };
+export type RefundResult = Omit<CommandResult, 'warnings' | 'refund'> & { refund?: OrderRefundResult & { afterClose?: { paidNow: PaidNow[] } }; warnings?: CashierCheckRefused[]; released?: true };
 
 /** ADR 0007: one till refund, with the register lock before the order lock. */
 @Injectable()
@@ -42,6 +43,7 @@ export class RefundService {
     private orders: OrderCreateService,
     private tenderMethods: PaymentMethodsService,
     private reconciler: PendingRefundReconciler,
+    private refusals: RefundRefusals,
   ) {}
 
   async apply(ctx: RequestContext, command: OrderRefundEnvelope<Record<string, unknown>>, options: { requestTimeMs?: number } = {}): Promise<CommandResult | RefundResult> {
@@ -71,26 +73,39 @@ export class RefundService {
     const payload = command.payload as unknown as RefundPayload;
     const { totalMinor, shippingMinor, adjustmentMinor } = payload;
     let claimed = false;
+    let heldError: CommandNeedsAdminError | undefined;
     try {
-      const replay = await replayRead(this.connection, ctx, command);
-      if (replay) return replay;
+      try {
+        const replay = await this.refusals.answer(ctx, command);
+        if (replay) return replay;
+      } catch (error) {
+        if (!(error instanceof CommandNeedsAdminError)) throw error;
+        heldError = error;
+      }
       const lone = loneSurrogateRefusal(id, command);
+      if (lone && heldError) throw heldError;
       if (lone) return lone;
       const strict = refundEnvelopeStrictErrors(command as unknown as Record<string, unknown>, version);
+      if (strict.length && heldError) throw heldError;
       if (strict.length) return refuse(id, 'invalid_payload', strict.join('; '));
       const timeRefusal = clientTimeRefusal(id, [['createdAt', command.createdAt], ['payload.createdAt', payload.createdAt]],
         (options.requestTimeMs ?? Date.now()) + CREATED_AT_SKEW_MS);
+      if (timeRefusal && heldError) throw heldError;
       if (timeRefusal) return timeRefusal;
-      if (!ctx.userHasPermissions([tallyPosRefund.Permission])) return refuse(id, 'forbidden', 'TallyPosRefund is required to refund');
+      if (!ctx.userHasPermissions([tallyPosRefund.Permission])) {
+        if (heldError) throw heldError;
+        return refuse(id, 'forbidden', 'TallyPosRefund is required to refund');
+      }
       // ADR 0010 decision 2: a failed card refund counts as failed in Vendure's refundable-amount check; committed before this command's locks.
       const reconcileId = this.orders.decodeId(payload.orderId);
       if (reconcileId !== undefined) {
         try { await this.reconciler.reconcileOrder(ctx, reconcileId, { recordFound: true }); }
         catch (error) { Logger.warn(`Could not reconcile Pending refunds before order.refund ${id}: ${error instanceof Error ? error.message : String(error)}`, loggerCtx); }
       }
-      return await this.connection.withTransaction(ctx, async tx => {
-        const concurrent = await claim(this.connection, tx, command);
-        if (concurrent) return concurrent;
+      const applied = await this.connection.withTransaction(ctx, async tx => {
+        const claim = await this.refusals.claim(tx, command);
+        if (claim.kind === 'taken') return;
+        if (claim.kind === 'held') heldError = claim.error;
         claimed = true;
         await this.registers.lockRegister(tx, payload.registerId);
         const noOpenSession = () => new Unstored(refuse(id, 'no_open_session',
@@ -455,17 +470,22 @@ export class RefundService {
         await this.connection.getRepository(tx, TallyCommand).update(id, { status: result.status, result: { ...result } });
         return result;
       });
+      return applied ?? (await this.refusals.answer(ctx, command))!;
     } catch (error) {
-      if (error instanceof Unstored) return error.result;
-      if (error instanceof CommandNeedsAdminError) throw error;
-      if (error instanceof ErrorResultThrown) {
-        const { errorCode, message } = error.result;
-        const result = refuse(id, 'platform_error', `${errorCode}: ${message}`, { platformCode: errorCode, platformMessage: message });
-        try {
-          return await this.connection.withTransaction(ctx, tx => storeRejection(this.connection, tx, command, result));
-        } catch (storeError) {
-          error = storeError;
+      try {
+        if (error instanceof CommandNeedsAdminError) {
+          if (!claimed || error === heldError) throw error;
+          return await this.refusals.hold(ctx, command, error);
         }
+        if (error instanceof Unstored) return await this.refusals.refused(ctx, command, error.result, heldError);
+        if (error instanceof ErrorResultThrown) {
+          const { errorCode, message } = error.result;
+          const result = refuse(id, 'platform_error', `${errorCode}: ${message}`, { platformCode: errorCode, platformMessage: message });
+          return await this.refusals.refused(ctx, command, result, heldError);
+        }
+      } catch (storeError) {
+        if (storeError instanceof CommandNeedsAdminError) throw storeError;
+        error = storeError;
       }
       throw transientAfterClaim(id, error, claimed);
     }

@@ -131,10 +131,18 @@ describe('order.refund v1', () => {
       }, 0)
         + payload.shippingMinor + payload.adjustmentMinor } };
   }
+  // No order in this file has a card at Stripe, so stored refusals are released at once.
+  const storedRefusals = new Set([
+    'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
+    'not_till_order', 'no_open_session', 'found_refunds_unconfirmed', 'platform_error',
+  ]);
   async function refused(command: RefundCommand, orderId: string, code: string, message: string, data?: Record<string, unknown>, token = refunder) {
     const before = (await readOrder(orderId)).payments.flatMap(payment => payment.refunds);
-    expect(await post(command, token)).toEqual({ id: command.id, status: 'rejected', error: { code, message, ...(data ? { data } : {}) } });
-    expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+    const stored = storedRefusals.has(code);
+    expect(await post(command, token)).toEqual({ id: command.id, status: 'rejected', ...(stored ? { released: true } : {}), error: { code, message, ...(data ? { data } : {}) } });
+    const row = await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id });
+    if (stored) expect(row).toMatchObject({ status: 'rejected' });
+    else expect(row).toBeNull();
     expect((await readOrder(orderId)).payments.flatMap(payment => payment.refunds)).toEqual(before);
   }
 
@@ -554,7 +562,7 @@ describe('order.refund v1', () => {
       .toMatchObject({ status: 'applied', refund: { totalMinor: a.proratedLinePriceWithTax } });
   });
 
-  it('refusals are unstored and name the contract code', async () => {
+  it('refusals name the contract code, and only the final ones are stored', async () => {
     const session = await openSession();
     const { order, clientOrderId } = await sell(2);
     const lines = [{ orderLineId: order.lines[0].id, quantity: 1, restock: true }];

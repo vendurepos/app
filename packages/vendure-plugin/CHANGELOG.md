@@ -2,12 +2,22 @@
 
 ## Unreleased
 
-**A register close that was refused because the manager's approval was no longer valid can be approved again.**
+**A register close that was refused because the manager's approval was no longer valid can be approved again. A till refund that was refused or held is kept, and the store says when it is over for good.**
 
-- No migration and no new option. `/tally/v1/info` does not change.
+- No migration and no new option.
+- `/tally/v1/info` has a new field, `refundRelease: { v: 1 }`.
+- **Changed behaviour:** a refused till refund stays refused. Before, the same refund was checked again each time it was sent, and could pay later. A corrected refund needs new ids, which the POS app already gives it.
+- **Changed behaviour:** on a sale paid by card, a refund whose first answer was lost and that is then refused can stay held at the till for up to an hour, unless a manager releases it. This needs a POS app that reads the new mark; older ones let go of the refund at any refusal.
+
+### Added
+
+- **A manager can give up a held refund (tallyui#3250).** `POST /tally/v1/register-approvals` accepts `refundRelease` with a manager's sign-in. The store first asks Stripe, and refuses when Stripe has paid the refund or a card cannot be read. After the release no copy of the refund can pay.
+- **The answer to a refused refund says when it is over for good (tallyui#3250).** It then carries `released: true`: at once for cash and for a sale without a card, and an hour after the refusal for a card, when Stripe has nothing for the refund.
 
 ### Fixed
 
+- **A refused refund can no longer pay later (tallyui#3250).** When the answer to a refund was lost and the second try was refused, a late copy of the first request could still pay after the cashier had refunded the customer in another way.
+- **A held refund stays held for a cashier who may not refund (#1337).** Before, "Check again" by that cashier was refused, and the till dropped the refund although Stripe had paid it.
 - **A close refused `register_approval_invalid` no longer stays stuck (#1338).** This happened when the approval was older than 15 minutes when the close reached the store, or when a cash movement reached the store after the approval. A manager who then approved the close again got "The store has no refused closure to approve for this session.", or, when the same close had been refused `register_approval_required` before, approved that older variance and the store refused the close again. The later closes of that register waited behind it. The store now keeps its own variance with such a refusal, so a new approval by closure id works. The variance is not sent to the till. The refusal's `data` gains `sessionId` and `closureId`.
 - A close that was refused before this update can be approved again too, with an updated POS app. If the till and the store disagree on the variance, the first new approval is refused once more and the second one works.
 
