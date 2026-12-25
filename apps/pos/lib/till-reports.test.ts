@@ -79,7 +79,7 @@ describe('till refund rows', () => {
     const envelope = { payload: { createdAt, totalMinor: 250 } } as PosRefund['envelope'];
     const input = [refund('b', 'server'), refund('a', 'server', { createdAt, envelope }), refund('Z', 'server')];
     const { refunds } = figures([sale], input);
-    expect(refunds.rows.map((row) => row.id)).toStrictEqual(['Z', 'b', 'a']);
+    expect(refunds.rows!.map((row) => row.id)).toStrictEqual(['Z', 'b', 'a']);
     expect(refunds.amountMinor).toBe(450);
     expect(input.map((item) => item.id)).toStrictEqual(['b', 'a', 'Z']);
   });
