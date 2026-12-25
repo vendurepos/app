@@ -2,9 +2,9 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmount } from './checkout';
 import { chooseTillOrders, expectClosureCash, openRegister, openRegisterPanel } from './register';
 
-// #595: a cash refund made in register session A whose answer is lost, sent again in session B: B's drawer pays it, so the
-// till counts it in B, while the store counts it in A. Local only: the store must ask a manager for any variance at all
-// (a threshold of 0), or neither close would be refused. From the repo root:
+// #595: register 7 counts a refund whose answer was lost in the session that confirms it, while older plugins count it
+// in the first session and approve the next count by variance or counted figures. #1344: a part-paid sale spans two
+// closes, each counting its own payment. Run locally with a manager required for any variance.
 // VENDURE_REGISTER_APPROVAL_MINOR=0 E2E_SPECS=e2e/late-refund.spec.ts pnpm e2e --workers=1
 
 const STORE_URL = process.env.E2E_STORE_URL ?? 'http://127.0.0.1:3100';
@@ -13,7 +13,7 @@ const USERNAME = 'superadmin';
 const PASSWORD = 'superadmin';
 const LATE_NOTE = "Late refunds were made in an earlier session and confirmed in this one. They are in the expected amounts, but not in this report's refund, tax and rounding totals.";
 
-type SentCommand = { id: string; type: string; payload: Record<string, unknown> };
+type SentCommand = { id: string; type: string; version: number; payload: Record<string, unknown> };
 type CommandResult = { id: string; status: string; error?: { code: string }; register?: { closure?: { expected?: Record<string, number>; variance?: Record<string, number> } } };
 
 test.beforeEach(async ({ context }) => {
@@ -26,13 +26,13 @@ test.beforeEach(async ({ context }) => {
 function capture(page: Page) {
   const commands: SentCommand[] = [];
   const results = new Map<string, CommandResult>();
-  const approvals: { closureId?: string; counted?: unknown; variance?: unknown }[] = [];
+  const approvals: { closureId?: string; counted?: unknown; variance?: unknown; refundIds?: unknown; heldPayments?: unknown }[] = [];
   page.on('request', (sent) => {
     if (sent.method() !== 'POST') return;
     if (sent.url().endsWith('/tally/v1/commands')) commands.push(...sent.postDataJSON().commands);
     if (sent.url().endsWith('/tally/v1/register-approvals')) {
-      const { closureId, counted, variance } = sent.postDataJSON();
-      approvals.push({ closureId, counted, variance });
+      const { closureId, counted, variance, refundIds, heldPayments } = sent.postDataJSON();
+      approvals.push({ closureId, counted, variance, refundIds, heldPayments });
     }
   });
   page.on('response', async (response) => {
@@ -98,7 +98,7 @@ async function approve(page: Page) {
 }
 
 /** Session A up to the refund sent again in session B: two mugs sold in A, one refunded there with its answer lost, A closed. */
-async function lateRefund(page: Page, till: Till, approval: 'here' | 'panel', noRegisterShot?: string, approvalShot?: string) {
+async function lateRefund(page: Page, till: Till, approval: 'none' | 'here' | 'panel', noRegisterShot?: string, approvalShot?: string) {
   await signIn(page);
   await openRegister(page, '100.00');
   // Two mugs, €8.00 + 19 % = €9.52 each, paid in cash.
@@ -135,10 +135,16 @@ async function lateRefund(page: Page, till: Till, approval: 'here' | 'panel', no
   expect(await storeRefunds(page, till)).toEqual([{ total: 952, state: 'Settled' }]);
   await page.getByTestId('orders-open').click();
 
-  // A closes on what the till expects, €119.04. The store has €9.52 less there, so it asks for a manager.
+  // A closes on what the till expects, €119.04. Older stores have €9.52 less there and ask for a manager.
   await count(page, '119.04');
   await expectClosureCash(page, 'Expected', '€119.04');
-  expect(await till.answer('register.closure.submit', 'rejected')).toMatchObject({ error: { code: 'register_approval_required' } });
+  if (approval === 'none') {
+    const closed = await till.answer('register.closure.submit', 'applied');
+    expect(closed.register!.closure).toMatchObject({ expected: { cash: 11904 }, variance: { cash: 0 } });
+    expect(till.sent('register.closure.submit')[0]).toMatchObject({ version: 7, payload: { refundIds: [], heldPayments: [] } });
+  } else {
+    expect(await till.answer('register.closure.submit', 'rejected')).toMatchObject({ error: { code: 'register_approval_required' } });
+  }
   await page.getByTestId('closure-sheet').getByTestId('closure-done').click();
 
   // No register is open: the refund waits, and the order asks for an open register instead of sending it.
@@ -157,17 +163,19 @@ async function lateRefund(page: Page, till: Till, approval: 'here' | 'panel', no
     await expect(notice).toHaveText("A register close needs a manager's approval, and later till updates wait behind it. Approve it above Open register.");
     if (approvalShot) await page.screenshot({ path: approvalShot });
     await page.getByTestId('refused-close-approve').click();
-  } else {
+  } else if (approval === 'panel') {
     await openRegister(page, '100.00');
     await expect(notice).toHaveText("A register close needs a manager's approval, and later till updates wait behind it. Open Register to approve it.");
     await openRegisterPanel(page);
     await page.getByTestId('register-panel').getByTestId('register-panel-reapprove').click();
   }
-  await approve(page);
-  const closed = await till.answer('register.closure.submit', 'applied');
-  expect(closed.register!.closure).toMatchObject({ expected: { cash: 10952 }, variance: { cash: 952 } });
-  expect(till.approvals).toEqual([{ closureId: till.sent('register.closure.submit')[0].payload.closureId }]);
-  if (approval === 'here') {
+  if (approval !== 'none') {
+    await approve(page);
+    const closed = await till.answer('register.closure.submit', 'applied');
+    expect(closed.register!.closure).toMatchObject({ expected: { cash: 10952 }, variance: { cash: 952 } });
+    expect(till.approvals).toEqual([{ closureId: till.sent('register.closure.submit')[0].payload.closureId }]);
+  }
+  if (approval !== 'panel') {
     await expect(page.getByTestId('refused-close')).toHaveCount(0);
     await expect(notice).toHaveCount(0);
     await openRegister(page, '100.00');
@@ -187,24 +195,25 @@ async function lateRefund(page: Page, till: Till, approval: 'here' | 'panel', no
   await page.getByTestId('orders-open').click();
 }
 
-/** B closes €1.00 under the till's €90.48: −€10.52 against the store's €100.00, which the approval has to match. */
-async function closeB(page: Page, till: Till, approval: Record<string, unknown>) {
+/** B closes €1.00 under the till's €90.48, or €10.52 under an older store's €100.00. */
+async function closeB(page: Page, till: Till, { expected, variance }: { expected: number; variance: number }, approval: Record<string, unknown>) {
   const closures = till.sent('register.closure.submit').length;
+  const approvals = till.approvals.length;
   await count(page, '89.48');
   await approve(page);
   await expectClosureCash(page, 'Expected', '€90.48');
   await expectClosureCash(page, 'Counted', '€89.48');
   await expect.poll(() => till.sent('register.closure.submit').length, { timeout: 30_000 }).toBe(closures + 1);
   const closed = await till.answer('register.closure.submit', 'applied');
-  expect(closed.register!.closure).toMatchObject({ expected: { cash: 10000 }, variance: { cash: -1052 } });
+  expect(closed.register!.closure).toMatchObject({ expected: { cash: expected }, variance: { cash: variance } });
   expect(till.sent('register.closure.submit').at(-1)!.payload).toMatchObject({ counted: { cash: 8948 }, tillExpected: { cash: 9048 } });
-  expect(till.approvals).toHaveLength(2);
-  expect(till.approvals[1]).toEqual(approval);
+  expect(till.approvals).toHaveLength(approvals + 1);
+  expect(till.approvals[approvals]).toEqual(approval);
 }
 
-test('b1: a refund sent again in the next session comes out of that drawer, its card, its close and its printed Z', async ({ page }, testInfo) => {
+test('b1: a refund sent again in the next session comes out of that drawer, its card, its close and its printed Z without a manager for the first close', async ({ page }, testInfo) => {
   const till = capture(page);
-  await lateRefund(page, till, 'here', testInfo.outputPath('order-no-register.png'), testInfo.outputPath('refused-close.png'));
+  await lateRefund(page, till, 'none', testInfo.outputPath('order-no-register.png'));
 
   await page.getByTestId('reports-open').click();
   const drawer = page.getByTestId('reports-drawer');
@@ -215,7 +224,9 @@ test('b1: a refund sent again in the next session comes out of that drawer, its 
   await page.screenshot({ path: testInfo.outputPath('reports-drawer-card.png') });
   await page.getByTestId('reports-open').click();
 
-  await closeB(page, till, { counted: { cash: 8948 } });
+  const refundIds = [till.sent('order.refund')[0].payload.clientRefundId];
+  await closeB(page, till, { expected: 9048, variance: -100 }, { counted: { cash: 8948 }, refundIds, heldPayments: [] });
+  expect(till.sent('register.closure.submit').at(-1)).toMatchObject({ version: 7, payload: { refundIds } });
   await page.getByTestId('closure-sheet').getByTestId('closure-print').click();
   const printed = page.frameLocator('#vendurepos-print').locator('p');
   await expect(printed.first()).toHaveText(/^Z report · Closure #\d+$/);
@@ -224,17 +235,95 @@ test('b1: a refund sent again in the next session comes out of that drawer, its 
   expect(await storeRefunds(page, till)).toEqual([{ total: 952, state: 'Settled' }]);
 });
 
-test('b2: a plugin that does not take counted figures gets the variance against its own expected', async ({ page }) => {
-  // How a plugin 0.12.0 answers /info: without the counted form.
+async function olderPlugin(page: Page, { counted }: { counted: boolean }) {
   let removed = 0;
   await page.route('**/tally/v1/info', async (route) => {
     const response = await route.fetch();
-    const { registerApprovalCounted, ...info } = await response.json();
-    if (registerApprovalCounted) removed++;
+    const info = await response.json();
+    const { contracts } = info;
+    if (contracts.register.includes(7) || contracts['order.create'].includes(17) || (!counted && info.registerApprovalCounted)) removed++;
+    contracts.register = contracts.register.filter((version: number) => version !== 7);
+    contracts['order.create'] = contracts['order.create'].filter((version: number) => version !== 17);
+    if (!counted) delete info.registerApprovalCounted;
     await route.fulfill({ response, json: info });
   });
+  return () => removed;
+}
+
+test('b2: a plugin that does not take counted figures gets the variance against its own expected', async ({ page }) => {
+  const removed = await olderPlugin(page, { counted: false }); // 0.12.0
   const till = capture(page);
   await lateRefund(page, till, 'panel');
-  await closeB(page, till, { variance: { cash: -1052 } });
-  expect(removed).toBeGreaterThan(0);
+  await closeB(page, till, { expected: 10000, variance: -1052 }, { variance: { cash: -1052 } });
+  expect(removed()).toBeGreaterThan(0);
+});
+
+test('b3: a plugin without register 7 gets the counted figures alone', async ({ page }, testInfo) => {
+  const removed = await olderPlugin(page, { counted: true }); // 0.19.0
+  const till = capture(page);
+  await lateRefund(page, till, 'here', undefined, testInfo.outputPath('refused-close.png'));
+  await closeB(page, till, { expected: 10000, variance: -1052 }, { counted: { cash: 8948 } });
+  expect(removed()).toBeGreaterThan(0);
+});
+
+test('c1: a part-paid sale parked over a close counts its first payment in that close and its second in the next', async ({ page }) => {
+  const till = capture(page);
+  await signIn(page);
+  await openRegister(page, '100.00');
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  await typeAmount(page, '9.04');
+  await takePayment(page);
+  const cart = page.getByTestId('cart');
+  await expect(cart.getByTestId('cart-paid')).toHaveText('€9.04');
+  // The live-draft write is async; let it finish before reloading the till.
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  await expect(cart.getByTestId('cart-restored')).toBeVisible();
+  await cart.getByTestId('cart-restored-dismiss').click();
+
+  await openRegisterPanel(page);
+  const panel = page.getByTestId('register-panel');
+  await expect(panel.getByTestId('register-panel-expected')).toContainText('€109.04');
+  await panel.getByTestId('register-panel-close').click();
+  await expect(page.getByTestId('close-warning-partlyPaidSale')).toBeVisible();
+  const sheet = page.getByTestId('register-count');
+  await sheet.getByTestId('count-amount').fill('108.04');
+  await sheet.getByTestId('count-close').click();
+  await approve(page);
+  await expectClosureCash(page, 'Expected', '€109.04');
+  await expectClosureCash(page, 'Counted', '€108.04');
+  const first = await till.answer('register.closure.submit', 'applied');
+  expect(first.register!.closure).toMatchObject({ expected: { cash: 10904 }, variance: { cash: -100 } });
+  expect(till.approvals).toEqual([{ counted: { cash: 10804 }, refundIds: [],
+    heldPayments: [{ clientPaymentId: expect.any(String), method: 'cash', amountMinor: 904 }] }]);
+  const closure = till.sent('register.closure.submit')[0];
+  expect(closure).toMatchObject({ version: 7, payload: { heldPayments: till.approvals[0].heldPayments } });
+  await page.getByTestId('closure-sheet').getByTestId('closure-done').click();
+
+  await page.waitForTimeout(1500);
+  await openRegister(page, '100.00');
+  await expect(cart.getByTestId('cart-demoted-title')).toHaveText('1 sale from another session moved to Parked');
+  await cart.getByTestId('cart-demoted-dismiss').click();
+  await page.getByTestId('parked-open').click();
+  await page.getByTestId(/^parked-resume-/).click();
+  await checkout(page);
+  await expectBalanceAsEntry(page, '€10.00');
+  await typeAmount(page, '10.00');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+  await till.answer('order.create', 'applied');
+  expect(till.sent('order.create')[0]).toMatchObject({ version: 17, payload: {
+    payments: [{ amountMinor: 904, sessionId: closure.payload.sessionId }, { amountMinor: 1000 }],
+  } });
+
+  await count(page, '110.00');
+  await expectClosureCash(page, 'Expected', '€110.00');
+  await expect.poll(() => till.sent('register.closure.submit').length, { timeout: 30_000 }).toBe(2);
+  const second = await till.answer('register.closure.submit', 'applied');
+  expect(second.register!.closure).toMatchObject({ expected: { cash: 11000 }, variance: { cash: 0 } });
+  expect(till.approvals).toHaveLength(1);
 });
