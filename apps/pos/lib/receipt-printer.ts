@@ -9,7 +9,6 @@ import { loadPrinterProfiles, loadTemplatePrinters, printerLanguage, printerPape
 import { receiptDate } from './receipt-date';
 import { receiptPrinter } from './receipt-templates';
 import { directSinkFor } from './usb-printer';
-import { xmlSafe } from './xml-safe';
 import type { AppT } from './app-strings';
 
 /** The cashier's line after a job reached the printer. */
@@ -63,7 +62,7 @@ async function send(profile: PrinterProfile, job: PrintJob | (() => PrintJob), t
 
 /** TallyUI's thermal receipt body for this printer's paper, as ESC/POS bytes, with the profile's options as the transport reads them. */
 export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptData, locale: string): Uint8Array {
-  return encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES[printerPaper(profile)], receiptTemplateData(xmlSafe(receipt), {
+  return encodeThermalTemplate(DEFAULT_RECEIPT_TEMPLATES[printerPaper(profile)], receiptTemplateData(receipt, {
     // Money takes the printer's code page, so a currency symbol the page lacks prints as its ISO code (as encodeEscPos).
     escposCodePage: profile.codePage ?? 'cp437',
     formatDate: (iso) => receiptDate(iso, locale),
@@ -78,7 +77,7 @@ export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptDat
 export async function printReceiptTo(profile: PrinterProfile, receipt: ReceiptData, t: AppT, locale: string): Promise<string | null> {
   receiptLocale = locale;
   // With no `bytes`, the transport draws the receipt and sends the picture.
-  return send(profile, () => profile.receiptAsImage === true ? { id: mintUuid(), kind: 'receipt', receipt: xmlSafe(receipt) }
+  return send(profile, () => profile.receiptAsImage === true ? { id: mintUuid(), kind: 'receipt', receipt }
     : { id: mintUuid(), kind: 'receipt', bytes: thermalReceiptBytes(profile, receipt, locale) }, t);
 }
 

@@ -69,12 +69,9 @@ const moneyRows = [
 ];
 
 for (const paper of ['80mm', '58mm'] as const) {
-  it(paper + ' prefixes the unchanged thermal HTML with print CSS and keeps valid Unicode and whitespace', () => {
+  it(paper + " is TallyUI's thermal HTML unchanged, with valid Unicode and whitespace kept", () => {
     const data = { ...full, footer: { note: 'Gift\té\n漢😀wrap' } };
-    const style = paper === '80mm'
-      ? '<style>@page{margin:4mm}@media print{body{margin:0}body>div{font-size:2.45mm!important;padding:0!important}}</style>'
-      : '<style>@page{margin:5mm}@media print{body{margin:0}body>div{font-size:2.45mm!important;padding:0!important}}</style>';
-    expect(dialogReceiptHtml(data, LOCALE, paper)).toBe(style + renderReceiptHtml(data, { paper, formatDate: (iso) => receiptDate(iso, LOCALE) }));
+    expect(dialogReceiptHtml(data, LOCALE, paper)).toBe(renderReceiptHtml(data, { paper, formatDate: (iso) => receiptDate(iso, LOCALE) }));
   });
 
   it(paper + ' strips forbidden characters and lone surrogates from thermal receipt strings', () => {
@@ -149,8 +146,8 @@ it('keeps forbidden XML characters in the Standard dialog body', () => {
 });
 
 it('uses the thermal body width for the selected paper', () => {
-  expect(dialogReceiptHtml(full, LOCALE, '80mm')).toMatch(/^<style>[^<]*<\/style><div data-receipt-chars="48" style="width: 48ch/);
-  expect(dialogReceiptHtml(full, LOCALE, '58mm')).toMatch(/^<style>[^<]*<\/style><div data-receipt-chars="32" style="width: 32ch/);
+  expect(dialogReceiptHtml(full, LOCALE, '80mm')).toMatch(/^<div data-receipt-chars="48" style="width: 48ch/);
+  expect(dialogReceiptHtml(full, LOCALE, '58mm')).toMatch(/^<div data-receipt-chars="32" style="width: 32ch/);
 });
 
 it('sends one thermal receipt job and resolves on either kind of transport failure', async () => {
