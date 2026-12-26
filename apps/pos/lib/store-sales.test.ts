@@ -188,6 +188,16 @@ describe('reportsView', () => {
     for (const sentinel of ['999999', '333333', '666666']) expect(text).not.toContain(sentinel);
   });
 
+  it('shows cancelled payments only with the store figures', () => {
+    const paymentCancelled = { rows: [{ code: 'T-1', amountMinor: 1234 }], more: 3 };
+    const store = { status: 'ok' as const, figures: STORE, hourly: null };
+    expect(reportsView({ ...store, paymentCancelled }, tillFn(), TILL_OPTIONS, englishT).paymentCancelled).toEqual(paymentCancelled);
+    expect(reportsView(store, tillFn(), TILL_OPTIONS, englishT).paymentCancelled).toBeNull();
+    for (const status of ['offline', 'error', 'forbidden', 'unsupported', 'loading'] as const) {
+      expect(reportsView({ status }, tillFn(), TILL_OPTIONS, englishT).paymentCancelled).toBeNull();
+    }
+  });
+
   it('store mode shows the Cashiers and Brands cards only for a v5 answer', () => {
     expect(reportsView({ status: 'ok', figures: STORE, hourly: null, categories: true, cashiers: true, brands: true }, tillFn(), TILL_OPTIONS, englishT).hide).toEqual([]);
     expect(reportsView({ status: 'ok', figures: STORE, hourly: null, categories: true, cashiers: true }, tillFn(), TILL_OPTIONS, englishT).hide).toEqual(['brands']);
@@ -240,6 +250,22 @@ describe('storeAnswer', () => {
     expect(answer({ status: 'forbidden' }, failed)).toEqual({ status: 'forbidden' });
     expect(answer({ status: 'unsupported' }, failed)).toEqual({ status: 'unsupported' });
     expect(answer(okReport, failed)).toEqual({ status: 'error' });
+  });
+
+  it.each([[1, 1, 0], [23, 20, 3], [0, 1, 0]])('keeps cancelled orders separate from figures (%i total, %i listed, %i more)', (orderCount, listed, more) => {
+    const rows = Array.from({ length: listed }, (_, i) => ({ code: `T-${listed - i}`, amountMinor: 1234 + i }));
+    const current = { ...REPORT, notPaid: { orderCount, orders: rows } };
+    const result = answer({ status: 'ok', report: current }, okCompare);
+    expect(result).toStrictEqual({ ...answer(okReport, okCompare), paymentCancelled: { rows, more } });
+  });
+
+  it('omits cancelled payments for missing or empty lists and ignores comparison cancellations', () => {
+    const previous = { ...COMPARE, notPaid: { orderCount: 1, orders: [{ code: 'T-1', amountMinor: 1234 }] } };
+    for (const current of [REPORT, { ...REPORT, notPaid: { orderCount: 1 } }, { ...REPORT, notPaid: { orderCount: 0, orders: [] } }]) {
+      const result = answer({ status: 'ok', report: current }, { status: 'ok', report: previous });
+      expect(result.status).toBe('ok');
+      expect(result).not.toHaveProperty('paymentCancelled');
+    }
   });
 
   it('marks cashiers for a v5 answer and not for a v4 one', () => {

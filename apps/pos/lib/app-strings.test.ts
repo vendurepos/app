@@ -287,6 +287,9 @@ it("the Z report's late refund lines read their English", () => {
   expect(englishT('vendurepos.z_report.late_refund', { name: 'Late refund', amount: '€9.52' })).toBe('Late refund €9.52');
   expect(englishT('vendurepos.z_report.late_refund_cash', { amount: '€9.52' })).toBe('In cash €9.52');
   expect(englishT('vendurepos.z_report.late_refund_tax', { amount: '€1.52' })).toBe('Tax €1.52');
+  expect(englishT('vendurepos.z_report.noted_late_refund_closure', { number: 2 })).toBe('Made in closure #2');
+  expect(englishT('vendurepos.z_report.noted_late_refund_note')).toBe('These refunds were made in an earlier session and are in no figure of this report.');
+  expect(englishT('vendurepos.z_report.noted_late_refund_cash_note')).toBe('Cash paid out before this session opened can show as a shortage where the drawer was next counted: at an earlier close, or at this opening.');
 });
 
 it("the till frame's and Reports comparison's placeholder strings read their English", () => {

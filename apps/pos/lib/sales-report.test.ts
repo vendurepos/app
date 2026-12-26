@@ -1,3 +1,4 @@
+import { vendureSalesReportToIso } from '@tallyui/connector-vendure';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { fetchSalesReport, fetchSalesReportV2, type SalesReportV2, type SalesReportV3, type SalesReportV4, type SalesReportV5, type SalesReportV6 } from './sales-report';
@@ -123,6 +124,32 @@ describe('fetchSalesReport', () => {
     fetchMock.mockImplementation(async url => new URL(String(url)).pathname.endsWith(`/v${version}`) ? Response.json(body) : notFound());
     expect(await fetchSalesReport(session, query, JPY_P2)).toMatchObject({ status: 'ok', report: { orders: { salesMinor: 12345 }, byMethod: [{ salesMinor: 567 }] } });
     expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'ok', report: body });
+  });
+
+  it('converts cancelled orders individually in store order and keeps the rest of the report', async () => {
+    const orders = [{ code: 'T-2', amountMinor: 120000 }, { code: 'T-1', amountMinor: 50 }];
+    const base = { ...v5, version: 6, online: null, notPaid: { orderCount: 2, salesMinor: 120050, note: 'cancelled' } };
+    const body = { ...base, notPaid: { ...base.notPaid, orders } };
+    fetchMock.mockImplementation(async () => Response.json(body));
+    const converted = vendureSalesReportToIso(base, JPY_P2);
+    const half = vendureSalesReportToIso({ notPaid: { salesMinor: 50 } }, JPY_P2).notPaid.salesMinor;
+    expect(await fetchSalesReport(session, query, JPY_P2)).toStrictEqual({
+      status: 'ok', report: { ...converted, notPaid: { ...converted.notPaid, orders: [
+        { code: 'T-2', amountMinor: 1200 }, { code: 'T-1', amountMinor: half },
+      ] } },
+    });
+    expect(await fetchSalesReport(session, query, EUR_P2)).toStrictEqual({ status: 'ok', report: body });
+  });
+
+  it('keeps older reports without a notPaid.orders key', async () => {
+    const v6 = { ...v5, version: 6, online: null };
+    for (const body of [report, v6, { ...v6, notPaid: { orderCount: 1, salesMinor: 120000 } }]) {
+      fetchMock.mockImplementation(async url => new URL(String(url)).pathname.endsWith(`/v${body.version}`) ? Response.json(body) : notFound());
+      expect(await fetchSalesReport(session, query, EUR_P2)).toStrictEqual({ status: 'ok', report: body });
+      const yen = await fetchSalesReport(session, query, JPY_P2);
+      expect(yen).toStrictEqual({ status: 'ok', report: vendureSalesReportToIso(body, JPY_P2) });
+      expect(yen).not.toHaveProperty('report.notPaid.orders');
+    }
   });
 
   it('refuses a sales report without units before querying any version', async () => {

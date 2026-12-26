@@ -8,10 +8,12 @@
 - `/tally/v1/info` lists `order.create` 16 and 17 and register version 7.
 - The figures of a sale or refund that went over a close become right when the till is updated too.
 - **Changed behaviour, also for older tills:** a closing report counts a payment only when it was taken in that report's own session, or when neither the payment nor its sale names a session. Before, it counted every payment of every sale that the till listed. The same payment id counts once in a report, and a refund that another report has already named is left out.
+- **Changed behaviour, also for past dates:** the sales report leaves out a sale when any payment on it was cancelled and the rest does not cover the order (#1298). Before, only a cancelled Stripe Terminal payment did that; a sale whose cash or external card payment was cancelled stayed in sales, takings and tax. Refunds on a cancelled payment leave the refund figures. The closing report of a register does not change, so the two can differ by such a payment.
 - **Changed behaviour:** when a refund is refused because the cashier lacks `TallyPosRefund`, someone who has it enters the refund again. Before, that person could send the refused one again and it paid. On a sale paid by card, a refund whose first answer was lost can then stay held at the till for up to an hour, unless a manager releases it.
 
 ### Added
 
+- **The sales that the report leaves out are listed (#1298).** `notPaid.orders` gives the number and the amount of the newest 20. An updated POS app shows them in Reports, in the printed summary and in the CSV.
 - **A part-paid sale that is left over a register close (#1344).** The till says which session took each payment (`order.create` 17, `payments[].sessionId`), and the closure names the payments that were in the drawer on unfinished sales (register version 7, `heldPayments`). Each closure then expects the cash it held.
 - **A refund that is paid out in a later session (#595).** The closure names the refunds its drawer was counted against (register version 7, `refundIds`). Vendure takes off those, at its own amounts, and each refund counts in one closure only.
 - A manager's approval worked out by the store (`counted`) takes both lists, so it counts the same refunds and held payments as the closure.
@@ -31,6 +33,8 @@
 
 - When another session finishes a sale that names a payment of the open session, and the closing report neither lists the sale nor holds the payment, an approval by `counted` does not fit the closing report. It is refused `variance_mismatch`. Approve it by `closureId` instead.
 - The known gaps of 0.19.0 are still open. The two about closing reports (#595 and #1344) end for an updated till.
+- When a sale has a settled and a cancelled payment and the sales report leaves it out, a refund on its settled payment is still in the refund figures (#1298).
+- A POS app older than this version shows no line for a sale that the sales report leaves out (#1298).
 - A refund that no closing report names is in none of them. A closing report from before the update does not change.
 - When a sale is refused after the close and never sent again, its cash stays in the closing report that took it.
 - When another till or the Dashboard refunds the same order while the first request is still running, both can pay if the order has enough money left. The store has not heard of the first request yet.
