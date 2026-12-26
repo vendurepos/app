@@ -4,7 +4,7 @@
 
 ### Added
 
-- **The sales report can list its refunds.** `GET /tally/v1/reports/sales/v7` is v6's report plus `refundRows`: each refund with its order, reason, amount and time, and a minus row for a card refund that failed after it was counted. The list is null above 500 rows. v1 to v6 are unchanged. No POS app reads it yet.
+- **The sales report can list its refunds.** `GET /tally/v1/reports/sales/v7` is v6's report plus `refundRows`: each refund with its order, reason, amount and time, and a minus row for a card refund that failed after it was counted. The list is null above 500 rows. v1 to v6 are unchanged. The POS app's Refunds panel reads it.
 
 ### Fixed
 

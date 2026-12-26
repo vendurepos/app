@@ -5,7 +5,7 @@ import {
   DiscountChips, DiscountForm, HStack, LinePopover, PickStepper, PriceForm, Text, VStack,
   saleErrorText, useShortcut, useT, type TenderPicker,
 } from '@tallyui/components';
-import { capturedMinor, SALE_SETTLE_ONLY, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, TAX_EXEMPT_REASON_NOT_EXEMPT,
+import { capturedMinor, SALE_SETTLE_ONLY, SALE_SETTLE_ONLY_PARK, settleOnlySentence, TAX_EXEMPT_REASON_LOCKED, TAX_EXEMPT_REASON_NEEDS_TEXT, TAX_EXEMPT_REASON_NOT_EXEMPT,
   TAX_EXEMPT_REASON_UNAVAILABLE, useCurrencyFormatter, type useSale } from '@tallyui/pos';
 import { AddDiscountSheet } from './add-discount-sheet';
 import { lineActionIds } from './cart-line-actions';
@@ -107,11 +107,13 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const noteOffered = (sale.capabilities?.orderCreate ?? 0) >= MIN_ORDER_CREATE_NOTE;
   const [removeError, setRemoveError] = useState<string | null>(null);
   const finishedElsewhere = sale.stage.kind === 'cart' ? sale.finishedElsewhere : null;
-  const settleOnly = sale.settleOnly && !sale.finishedElsewhere && sale.stage.kind === 'cart' ? SALE_SETTLE_ONLY : null;
+  const settleOnly = sale.settleOnly && !sale.finishedElsewhere && sale.stage.kind === 'cart' ? settleOnlySentence(order) : null;
   const sentence = sale.enteredPayment?.sentence;
   // Strip local refusals before storing them so answering the question cannot bring it back.
+  // sale.error can still hold the settle-only sentence from before the payment was cancelled, so both are dropped.
   const cartError = [removeError, withoutEnteredSentence(sale.error, sentence)]
-    .find(message => message && message !== finishedElsewhere && message !== settleOnly);
+    .find(message => message && message !== finishedElsewhere
+      && !(settleOnly && (message === SALE_SETTLE_ONLY || message === SALE_SETTLE_ONLY_PARK)));
   const stripRemove = (kind: StripKind, id: string) => {
     const refusal = removeFromStrip(sale, kind, id);
     setRemoveError(kind === 'line' ? null : withoutEnteredSentence(refusal, sentence));

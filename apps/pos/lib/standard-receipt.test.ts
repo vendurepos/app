@@ -149,8 +149,8 @@ it('keeps forbidden XML characters in the Standard dialog body', () => {
 });
 
 it('uses the thermal body width for the selected paper', () => {
-  expect(dialogReceiptHtml(full, LOCALE, '80mm')).toMatch(/^<style>[^<]*<\/style><div style="width: 48ch/);
-  expect(dialogReceiptHtml(full, LOCALE, '58mm')).toMatch(/^<style>[^<]*<\/style><div style="width: 32ch/);
+  expect(dialogReceiptHtml(full, LOCALE, '80mm')).toMatch(/^<style>[^<]*<\/style><div data-receipt-chars="48" style="width: 48ch/);
+  expect(dialogReceiptHtml(full, LOCALE, '58mm')).toMatch(/^<style>[^<]*<\/style><div data-receipt-chars="32" style="width: 32ch/);
 });
 
 it('sends one thermal receipt job and resolves on either kind of transport failure', async () => {

@@ -17,6 +17,11 @@ export const closureWords = (t: AppT) => ({
   late_refund: t('vendurepos.closure_words.late_refund'),
   late_refund_paid_before: t('vendurepos.closure_words.late_refund_paid_before'),
   late_refund_no_cash: t('vendurepos.closure_words.late_refund_no_cash'),
+  cards_to_check: t('vendurepos.closure_words.cards_to_check'),
+  late_card_payments: t('vendurepos.closure_words.late_card_payments'),
+  late_card_confirmed: t('vendurepos.closure_words.late_card_confirmed'),
+  late_card_not_taken: t('vendurepos.closure_words.late_card_not_taken'),
+  late_card_hold_open: t('vendurepos.closure_words.late_card_hold_open'),
 });
 
 // The document carries decimal strings; an absent figure stays blank.
@@ -49,6 +54,11 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
     ...('cash_display' in late ? [`  ${t('vendurepos.z_report.late_refund_cash', { amount: String(late.cash_display) })}`] : []),
     ...(late.tax_display ? [`  ${t('vendurepos.z_report.late_refund_tax', { amount: late.tax_display })}`] : []),
   ];
+  // Noted refunds paid in cash; one without a closure number may come from another till's session.
+  const notedCash = noted.filter((late) => 'cash' in late && Number(late.cash) > 0);
+  const { cards_to_check: toCheck, late_card_payments: lateCards } = z;
+  const lateCardLine = (card: { name: string; amount_display: string; closure_number: number; closed_at: Record<string, string> }) =>
+    `  ${t('vendurepos.z_report.late_card', { name: card.name, amount: card.amount_display, number: card.closure_number, datetime: card.closed_at.datetime })}`;
   return [
     t('vendurepos.z_report.title', { number: closure.number }),
     store,
@@ -78,6 +88,13 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
         ]),
       ];
     }),
+    // Card payments still to check at the close, then each one carried over from an earlier session.
+    ...(toCheck ? [
+      t('vendurepos.z_report.cards_to_check', { name: toCheck.name, count: toCheck.count, amount: toCheck.amount_display }),
+      ...(toCheck.carried ?? []).map((card) => `  ${card.closure_number === null
+        ? t('vendurepos.z_report.cards_to_check_carried_earlier', { amount: card.amount_display })
+        : t('vendurepos.z_report.cards_to_check_carried', { number: card.closure_number, datetime: card.closed_at.datetime, amount: card.amount_display })}`),
+    ] : []),
     ...(typeof note === 'string' && note.trim() !== '' ? [t('vendurepos.z_report.count_note', { note: note.trim() })] : []),
     // #595: refunds made in an earlier session and confirmed in this one; TallyUI's own note is English only, so ours prints.
     ...lateRefunds.flatMap(refundLines),
@@ -88,7 +105,28 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
         ? [`  ${t('vendurepos.z_report.noted_late_refund_closure', { number: late.closure_number })}`] : []),
     ]),
     ...(noted.length > 0 ? [t('vendurepos.z_report.noted_late_refund_note')] : []),
-    ...(noted.some((late) => 'cash' in late && Number(late.cash) > 0) ? [t('vendurepos.z_report.noted_late_refund_cash_note')] : []),
+    ...(notedCash.length > 0 ? [notedCash.some((late) => !('closure_number' in late && typeof late.closure_number === 'number'))
+      ? t('vendurepos.z_report.noted_late_refund_cash_note_earlier') : t('vendurepos.z_report.noted_late_refund_cash_note')] : []),
+    // Card payments of earlier sessions decided since; their totals are their own and in no other figure of this Z.
+    ...(lateCards ? [
+      lateCards.name,
+      ...lateCards.lines.flatMap((card) => [
+        lateCardLine(card),
+        ...(card.sale_count === undefined ? [] : [`    ${card.sale_count > 0
+          ? t('vendurepos.z_report.late_card_add_sale') : t('vendurepos.z_report.late_card_remove_sale')}`]),
+      ]),
+      ...(lateCards.lines.length > 0 ? [
+        ...(Number(lateCards.in) > 0 ? [`  ${t('vendurepos.z_report.late_card_in', { amount: String(lateCards.in_display) })}`] : []),
+        ...(Number(lateCards.out) > 0 ? [`  ${t('vendurepos.z_report.late_card_out', { amount: String(lateCards.out_display) })}`] : []),
+        ...(lateCards.net_display === undefined ? [] : [`  ${t('vendurepos.z_report.late_card_net', { amount: lateCards.net_display })}`]),
+        ...(lateCards.sale_count === undefined ? []
+          : [`  ${t('vendurepos.z_report.late_card_sales', { count: `${lateCards.sale_count > 0 ? '+' : ''}${lateCards.sale_count}` })}`]),
+        ...lateCards.tax_rates.map(({ rate, code, net_display: net, tax_display: tax }) => `  ${code
+          ? t('vendurepos.z_report.late_card_tax_code', { rate, code, net, tax }) : t('vendurepos.z_report.late_card_tax', { rate, net, tax })}`),
+      ] : []),
+      ...lateCards.unknown.flatMap((card) => [lateCardLine(card), `    ${t('vendurepos.z_report.late_card_unknown', { number: card.closure_number })}`]),
+      t('vendurepos.z_report.late_card_note'),
+    ] : []),
     ...frozenLine(closure.perpetual_sales_total_minor, t('vendurepos.z_report.perpetual_sales', { amount: String(z.perpetual_sales_total_display) })),
     ...frozenLine(closure.perpetual_refunds_total_minor, t('vendurepos.z_report.perpetual_refunds', { amount: String(z.perpetual_refunds_total_display) })),
     ...(typeof breakdowns.approved_by_name === 'string' && breakdowns.approved_by_name !== ''
