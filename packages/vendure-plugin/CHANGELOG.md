@@ -11,6 +11,7 @@
 
 - **A refused sale could be recorded later (#1370).** The till sends a sale again when no answer came back. If the store refused the first copy and a late copy arrived after the cause was put right, the late copy was recorded and a held card was charged, also when the cashier had settled the sale another way. The store now keeps the refusal, and the late copy gets the same answer. This works with every version of the POS app.
 - **Known limit:** `store_configuration`, `unsupported_currency` and `unsupported_tax_mode` are still not kept, because the till's Retry sends the same command after them. `unsupported_version` is not kept either. For these four a late copy can still be recorded.
+- **An item could be refunded twice when the dashboard and the till refunded it at the same moment (#1320).** This affected orders with one Stripe Terminal card, alone or with cash. The till refund now waits for the dashboard refund and is refused when the item is already refunded. A cash refund of such an order waits too.
 
 ### Upgrading
 
