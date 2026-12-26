@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The sales report can list its refunds.** `GET /tally/v1/reports/sales/v7` is v6's report plus `refundRows`: each refund with its order, reason, amount and time, and a minus row for a card refund that failed after it was counted. The list is null above 500 rows. v1 to v6 are unchanged. No POS app reads it yet.
+
 ## 0.20.0 (2026-12-26)
 
 **A closing report now counts the money that was in the drawer when it was counted, also when a sale or a refund went over the close. A till refund that was refused because the cashier may not refund stays refused, so it cannot pay later beside a second refund. A manager can end a held refund whose card the store cannot check in Stripe.**
