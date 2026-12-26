@@ -1,5 +1,5 @@
 import { vendureRecountCountedToStore, vendureRegisterApprovalToStore, type VendureMoneyUnits } from '@tallyui/connector-vendure';
-import { minorUnitDigits, type ServerCapabilities } from '@tallyui/core';
+import { minorUnitDigits, type RegisterHeldPayment, type ServerCapabilities } from '@tallyui/core';
 import { closureVariance, type ApprovalNeeded, type DrawerTerms } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { sessionContext, type Session } from './session';
@@ -69,7 +69,7 @@ export function lateRefunds(terms: DrawerTerms | null | undefined): { cash: numb
       - tenders.reduce((sum, { amountMinor }) => sum + amountMinor, 0),
   };
 }
-export type ApprovalFigure = { variance: Record<string, number> } | { counted: Record<string, number> };
+export type ApprovalFigure = { variance: Record<string, number> } | { counted: Record<string, number>; refundIds?: string[]; heldPayments?: RegisterHeldPayment[] };
 export type ApprovalOpening = { kind: 'typed' } | { kind: 'refused' } | { kind: 'unreachable' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure: ApprovalFigure };
 /** #1012: Advertised, either scale: send counted in store units.
  * Absent or unreadable, same scale: send variance.
@@ -147,7 +147,10 @@ async function postApproval(session: Session, input: ApprovalInput, units: Vendu
   const { sessionId, username, password } = input;
   let payload: ApprovalInput;
   try {
-    payload = 'counted' in input ? { sessionId, counted: vendureRecountCountedToStore(approvalTenders(input.counted), units), username, password }
+    payload = 'counted' in input ? vendureRegisterApprovalToStore({
+      sessionId, counted: vendureRecountCountedToStore(approvalTenders(input.counted), units),
+      refundIds: input.refundIds, heldPayments: input.heldPayments, username, password,
+    }, units)
       : vendureRegisterApprovalToStore({ sessionId, ...('closureId' in input ? { closureId: input.closureId } : { variance: input.variance }), username, password }, units);
   }
   catch { return { result: { ok: false, code: 'failed' } }; }

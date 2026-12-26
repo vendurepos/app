@@ -1,14 +1,15 @@
 import type { VendureMoneyUnits } from '@tallyui/connector-vendure';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, DialogContent, DialogTitle, Input, InputField, Label, Text } from '@tallyui/components';
-import type { ServerCapabilities } from '@tallyui/core';
+import type { RegisterHeldPayment, ServerCapabilities } from '@tallyui/core';
 import type { ApprovalNeeded, useRegisterSession } from '@tallyui/pos';
 import { approvalFailureText, approvalOpening, lateRefunds, requestManagerApproval, requestReapproval, type ApprovalFailureCode, type ApprovalFigure } from './manager-approval';
 import { typedApprover } from './register-approval';
 import type { Session } from './session';
 import { useAppT } from './use-app-t';
 
-type Approved = { approvedBy: string; approvedByName?: string; approval?: string; approvedVariance?: Record<string, number> };
+type Approved = { approvedBy: string; approvedByName?: string; approval?: string; approvedVariance?: Record<string, number>;
+  approvedRefundIds?: string[]; approvedHeldPayments?: RegisterHeldPayment[] };
 type Signed = { approvedBy: string; approvedByName: string; approval: string };
 /** What the open sheet is for: a typed name, or a manager's sign-in bound to one session and variance (a refused closure's by its id). */
 type Sheet = { kind: 'typed' } | { kind: 'refused' } | { kind: 'unreachable' } | { kind: 'manager'; sessionId: string; variance: Record<string, number>; figure?: ApprovalFigure; reapproval?: Pick<ApprovalNeeded, 'closureId' | 'code'>; liveAtStore: boolean;
@@ -18,7 +19,7 @@ type Sheet = { kind: 'typed' } | { kind: 'refused' } | { kind: 'unreachable' } |
 export function useApprovalSheet({ session, register, capabilities, units }: {
   session: Session; units: VendureMoneyUnits | null; register: ReturnType<typeof useRegisterSession>; capabilities: ServerCapabilities | undefined;
 }): {
-  approve: (input: { counted: Record<string, number> }) => Promise<Approved | null>;
+  approve: (input: { counted: Record<string, number>; leaveOut?: { saleId: string; amountMinor: number }[] }) => Promise<Approved | null>;
   /** Keeps count navigation disabled during the store info read and approval sheet. */
   approving: boolean;
   reapprove: (needed: ApprovalNeeded) => Promise<{ approvedBy: string; approval: string } | null>;
@@ -56,14 +57,28 @@ export function useApprovalSheet({ session, register, capabilities, units }: {
     setBusy(false);
     setSheet(next);
   });
-  const approve = async (input: { counted: Record<string, number> }) => {
+  const approve = async (input: { counted: Record<string, number>; leaveOut?: { saleId: string; amountMinor: number }[] }) => {
     const opening = await approvalOpening({ session, capabilities, liveAtStore: register.liveAtStore, sessionId: register.session?.id,
       units, counted: input.counted, expected: register.expected, late: lateRefunds(register.terms) });
     if (!mounted.current) return null;
     if (opening.kind !== 'manager') return show<Approved>({ kind: opening.kind });
-    const { variance } = opening;
+    const { variance, figure } = opening;
+    const approved: Pick<Approved, 'approvedRefundIds' | 'approvedHeldPayments'> = {};
+    if ('counted' in figure && (capabilities?.register ?? 0) >= 7) {
+      // #595, #1344: the store must work out approval against the same refunds and held payments as the close.
+      const { refundIds, heldPayments } = await register.actions.closureApprovalInput(input.counted, { leaveOut: input.leaveOut });
+      if (!mounted.current) return null;
+      if (refundIds !== undefined) {
+        figure.refundIds = refundIds;
+        approved.approvedRefundIds = refundIds;
+      }
+      if (heldPayments !== undefined) {
+        figure.heldPayments = heldPayments;
+        approved.approvedHeldPayments = heldPayments;
+      }
+    }
     return show<Approved>({ ...opening, liveAtStore: true,
-      result: ({ approvedBy, approvedByName, approval }) => ({ approvedBy, approvedByName, approval, approvedVariance: variance }) });
+      result: ({ approvedBy, approvedByName, approval }) => ({ approvedBy, approvedByName, approval, approvedVariance: variance, ...approved }) });
   };
   const reapprove = (needed: ApprovalNeeded) => show<{ approvedBy: string; approval: string }>({
     kind: 'manager', sessionId: needed.sessionId, variance: needed.variance, reapproval: { closureId: needed.closureId, code: needed.code }, liveAtStore: needed.liveAtStore,

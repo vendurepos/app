@@ -31,7 +31,8 @@ vi.mock('@tallyui/components', () => ({
 
 const session = { url: 'https://shop.example.com', token: 't', channelToken: 'chan' } as Session;
 const capabilities = { orderCreate: 5, register: 3, registerApproval: { thresholdMinor: 500 } } as ServerCapabilities;
-const register = { liveAtStore: true, session: { id: 'sess-1' }, expected: { cash: 10000, external: 2000 } } as unknown as ReturnType<typeof useRegisterSession>;
+const closureApprovalInput = vi.fn<ReturnType<typeof useRegisterSession>['actions']['closureApprovalInput']>();
+const register = { liveAtStore: true, session: { id: 'sess-1' }, expected: { cash: 10000, external: 2000 }, actions: { closureApprovalInput } } as unknown as ReturnType<typeof useRegisterSession>;
 const JPY_P2 = { precision: 2, currency: 'JPY', capabilities: { moneyUnits: 'store' } } as const;
 const EUR = { precision: 2, currency: 'EUR', capabilities: undefined };
 let approve: ReturnType<typeof useApprovalSheet>['approve'];
@@ -40,8 +41,8 @@ let reapprove: ReturnType<typeof useApprovalSheet>['reapprove'];
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
-function Host({ units, till = register }: { units: VendureMoneyUnits; till?: typeof register }) {
-  const sheet = useApprovalSheet({ session, capabilities, register: till, units });
+function Host({ units, till = register, caps = capabilities }: { units: VendureMoneyUnits; till?: typeof register; caps?: ServerCapabilities }) {
+  const sheet = useApprovalSheet({ session, capabilities: caps, register: till, units });
   approve = sheet.approve;
   approving = sheet.approving;
   reapprove = sheet.reapprove;
@@ -49,6 +50,7 @@ function Host({ units, till = register }: { units: VendureMoneyUnits; till?: typ
 }
 
 beforeEach(() => {
+  closureApprovalInput.mockReset();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div');
   root = createRoot(container);
@@ -60,7 +62,8 @@ afterEach(() => {
   for (const key of Object.keys(props)) delete props[key];
 });
 
-async function openSheet(info: object | Promise<object>, units: VendureMoneyUnits, status = 200, till = register) {
+async function openSheet(info: object | Promise<object>, units: VendureMoneyUnits, status = 200, till = register, caps = capabilities,
+  leaveOut?: { saleId: string; amountMinor: number }[]) {
   const posts: unknown[] = [];
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === `${session.url}/tally/v1/info` && (init?.method ?? 'GET') === 'GET') return Response.json(await info, { status });
@@ -71,10 +74,10 @@ async function openSheet(info: object | Promise<object>, units: VendureMoneyUnit
     throw new Error(`Unexpected request: ${url}`);
   });
   vi.stubGlobal('fetch', fetch);
-  await act(async () => root.render(createElement(Host, { units, till })));
+  await act(async () => root.render(createElement(Host, { units, till, caps })));
   const beforeApproval = approving;
   let pending!: ReturnType<typeof approve>;
-  await act(async () => { pending = approve({ counted: { cash: 9000, external: 2500 } }); });
+  await act(async () => { pending = approve({ counted: { cash: 9000, external: 2500 }, leaveOut }); });
   return { pending, posts, fetch, beforeApproval };
 }
 
@@ -144,6 +147,68 @@ it('an advertised store gets the counted figures in store units, and the till ke
   await submit();
   expect(posts).toEqual([{ sessionId: 'sess-1', counted: { cash: 900000, external: 250000 }, username: 'manager', password: 'pw-secret' }]);
   await expect(pending).resolves.toEqual({ approvedBy: '7', approvedByName: 'Mo Manager', approval: 'proof', approvedVariance: { cash: -1000, external: 500 } });
+});
+
+const at7 = { ...capabilities, register: 7 };
+const countedForm = { registerApprovalCounted: { v: 1 } };
+const credentials = { sessionId: 'sess-1', username: 'manager', password: 'pw-secret' };
+const signed = { approvedBy: '7', approvedByName: 'Mo Manager', approval: 'proof', approvedVariance: { cash: -1000, external: 500 } };
+
+it('s1: register 7 posts held payments in store units and returns the original amounts and opening variance', async () => {
+  const payment = { clientPaymentId: 'p1', method: 'cash', amountMinor: 904 };
+  closureApprovalInput.mockResolvedValue({ variance: { cash: 1 }, refundIds: ['r1', 'r2'], heldPayments: [payment] });
+  const { pending, posts } = await openSheet(countedForm, JPY_P2, 200, register, at7);
+  expect(closureApprovalInput).toHaveBeenCalledExactlyOnceWith({ cash: 9000, external: 2500 }, { leaveOut: undefined });
+  await submit();
+  expect(posts).toEqual([{ ...credentials, counted: { cash: 900000, external: 250000 },
+    refundIds: ['r1', 'r2'], heldPayments: [{ ...payment, amountMinor: 90400 }] }]);
+  await expect(pending).resolves.toEqual({ ...signed, approvedRefundIds: ['r1', 'r2'], approvedHeldPayments: [{ ...payment, amountMinor: 904 }] });
+});
+
+it.each([true, false])('s2: register 7 preserves whether empty lists were supplied (%s)', async (supplied) => {
+  const lists = supplied ? { refundIds: [], heldPayments: [] } : {};
+  closureApprovalInput.mockResolvedValue({ variance: {}, ...lists });
+  const { pending, posts } = await openSheet(countedForm, EUR, 200, register, at7);
+  await submit();
+  expect(posts).toStrictEqual([{ ...credentials, counted: { cash: 9000, external: 2500 }, ...lists }]);
+  await expect(pending).resolves.toStrictEqual(supplied ? { ...signed, approvedRefundIds: [], approvedHeldPayments: [] } : signed);
+});
+
+it('s3: register 5 approves counted figures without reading or returning lists', async () => {
+  const { pending, posts } = await openSheet(countedForm, EUR, 200, register, { ...capabilities, register: 5 });
+  await submit();
+  expect(closureApprovalInput).not.toHaveBeenCalled();
+  expect(posts).toEqual([{ ...credentials, counted: { cash: 9000, external: 2500 } }]);
+  await expect(pending).resolves.toStrictEqual(signed);
+});
+
+it('s4: register 7 without the counted form approves the variance without reading lists', async () => {
+  const { posts } = await openSheet({}, EUR, 200, register, at7);
+  await submit();
+  expect(closureApprovalInput).not.toHaveBeenCalled();
+  expect(posts).toEqual([{ ...credentials, variance: { cash: -1000, external: 500 } }]);
+});
+
+it('s5: the approval read leaves out the same sales as the close', async () => {
+  const leaveOut = [{ saleId: 'sale-1', amountMinor: 904 }];
+  closureApprovalInput.mockResolvedValue({ variance: {} });
+  await openSheet(countedForm, EUR, 200, register, at7, leaveOut);
+  expect(closureApprovalInput).toHaveBeenCalledExactlyOnceWith({ cash: 9000, external: 2500 }, { leaveOut });
+});
+
+it('s6: a failed list read rejects approval without opening a sheet or posting', async () => {
+  const error = new Error('read failed');
+  closureApprovalInput.mockRejectedValue(error);
+  let answerInfo!: (info: object) => void;
+  const info = new Promise<object>((resolve) => { answerInfo = resolve; });
+  const { pending, posts } = await openSheet(info, EUR, 200, register, at7);
+  await act(async () => {
+    answerInfo(countedForm);
+    await expect(pending).rejects.toBe(error);
+  });
+  expect(posts).toEqual([]);
+  expect(container.childElementCount).toBe(0);
+  expect(approving).toBe(false);
 });
 
 it("a store without the counted form at the currency's own precision gets the variance, as before", async () => {

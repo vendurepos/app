@@ -2,18 +2,36 @@
 
 ## Unreleased
 
-**A till refund that was refused because the cashier may not refund stays refused, so it cannot pay later beside a second refund.**
+**A closing report now counts the money that was in the drawer when it was counted, also when a sale or a refund went over the close. A till refund that was refused because the cashier may not refund stays refused, so it cannot pay later beside a second refund.**
 
-- No migration and no new option.
+- One migration, `TallyPosContract71792800000000`. No new option.
+- `/tally/v1/info` lists `order.create` 16 and 17 and register version 7.
+- The figures of a sale or refund that went over a close become right when the till is updated too.
+- **Changed behaviour, also for older tills:** a closing report counts a payment only when it was taken in that report's own session, or when neither the payment nor its sale names a session. Before, it counted every payment of every sale that the till listed. The same payment id counts once in a report, and a refund that another report has already named is left out.
 - **Changed behaviour:** when a refund is refused because the cashier lacks `TallyPosRefund`, someone who has it enters the refund again. Before, that person could send the refused one again and it paid. On a sale paid by card, a refund whose first answer was lost can then stay held at the till for up to an hour, unless a manager releases it.
+
+### Added
+
+- **A part-paid sale that is left over a register close (#1344).** The till says which session took each payment (`order.create` 17, `payments[].sessionId`), and the closure names the payments that were in the drawer on unfinished sales (register version 7, `heldPayments`). Each closure then expects the cash it held.
+- **A refund that is paid out in a later session (#595).** The closure names the refunds its drawer was counted against (register version 7, `refundIds`). Vendure takes off those, at its own amounts, and each refund counts in one closure only.
+- A manager's approval worked out by the store (`counted`) takes both lists, so it counts the same refunds and held payments as the closure.
 
 ### Fixed
 
 - **One refund could be paid twice (#1305).** This needed four steps: the first request of a refund hung in the store, the cashier's second try was refused because that cashier may not refund, a new refund was made, and the first request then went on. The refused refund is now kept under its id, and the first request finds it and does not pay. This works with every version of the POS app.
 
+### Upgrading
+
+1. **Run the migration before you start the new version.** It builds an index on the order table, and no order can be written while it does. On a store with many orders, run it outside opening hours.
+2. **While tills are updated, one refund can come off two closing reports:** the earlier one from an older till, and the later one that names it. The later one is right.
+3. **Rolling back to 0.19.0.** Let every till send its sales and closures first; 0.19.0 does not take the new versions. The new columns, table and index can stay. Then reload each till or sign in again: until then no count can be approved on it. A refund that was refused stays refused.
+
 ### Known gaps
 
-- The known gaps of 0.19.0 are still open.
+- When another session finishes a sale that names a payment of the open session, and the closing report neither lists the sale nor holds the payment, an approval by `counted` does not fit the closing report. It is refused `variance_mismatch`. Approve it by `closureId` instead.
+- The known gaps of 0.19.0 are still open. The two about closing reports (#595 and #1344) end for an updated till.
+- A refund that no closing report names is in none of them. A closing report from before the update does not change.
+- When a sale is refused after the close and never sent again, its cash stays in the closing report that took it.
 - When another till or the Dashboard refunds the same order while the first request is still running, both can pay if the order has enough money left. The store has not heard of the first request yet.
 
 ## 0.19.0 (2026-12-25)

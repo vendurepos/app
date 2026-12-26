@@ -4,7 +4,7 @@ import { ModuleRef } from '@nestjs/core';
 import { Administrator, ConfigService, Injector, NativeAuthenticationStrategy, Permission, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { In, IsNull, Not, type Repository } from 'typeorm';
 import { tallyPosApproveVariance } from '../config/permissions';
-import { TallyRegisterApproval } from '../entities/register.entities';
+import { TallyRegisterApproval, type TallyRegisterClosure } from '../entities/register.entities';
 import { TallyCommand } from '../entities/tally-command.entity';
 import type { OrderRefundEnvelope } from '../vendored/commands';
 import { attemptIdentifier } from './attempt-identifier';
@@ -14,6 +14,7 @@ import { transientKind } from './errors';
 import { RefundRefusals } from './refund-refusals';
 import { RegisterService } from './register.service';
 import { jsonbOf } from './sql-json';
+import { heldPaymentsError, refundIdsError } from './strict-shape';
 
 export const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -23,12 +24,12 @@ export type DroppedCommand = { commandId: string; registerId: string; type: stri
 /** #1012: or the till's counted figures, from which the store computes the variance against its own expected. */
 /** #970: a parked sale handed from `parkedBy` to `takenBy`; no session and no proof. */
 export type ApprovalBody = ({ sessionId: string; username: string; password: string; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
-  & ({ variance: Record<string, number>; closureId?: never; counted?: never } | { closureId: string; variance?: never; counted?: never }
-    | { counted: Record<string, number>; variance?: never; closureId?: never }))
-  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
-  | { parkedDiscard: { draftId: string; parkedBy: string; parkedAt: string }; sessionId: string; discardedBy: string; username: string; password: string; parkedSale?: never; takenBy?: never; variance?: never; closureId?: never; counted?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
-  | { droppedCommands: DroppedCommand[]; droppedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; refundRelease?: never; releasedBy?: never }
-  | { refundRelease: OrderRefundEnvelope<Record<string, unknown>>; releasedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never };
+  & ({ variance: Record<string, number>; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never } | { closureId: string; variance?: never; counted?: never; refundIds?: never; heldPayments?: never }
+    | { counted: Record<string, number>; refundIds?: string[]; heldPayments?: NonNullable<TallyRegisterClosure['heldPayments']>; variance?: never; closureId?: never }))
+  | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
+  | { parkedDiscard: { draftId: string; parkedBy: string; parkedAt: string }; sessionId: string; discardedBy: string; username: string; password: string; parkedSale?: never; takenBy?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
+  | { droppedCommands: DroppedCommand[]; droppedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; refundRelease?: never; releasedBy?: never }
+  | { refundRelease: OrderRefundEnvelope<Record<string, unknown>>; releasedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never };
 export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
 // Unique partial index from migration 1792500000000.
@@ -36,7 +37,7 @@ const PARKED_INDEX = 'IDX_tally_register_approval_parked';
 // Unique partial index from migration 1792600000000.
 const DROPPED_INDEX = 'IDX_tally_register_approval_dropped';
 const TENDERS = ['cash', 'external'];
-const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'refundRelease', 'releasedBy', 'username', 'password'];
+const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'refundIds', 'heldPayments', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'refundRelease', 'releasedBy', 'username', 'password'];
 const ONE_OF = 'Expected exactly one of variance, closureId, counted, parkedSale or parkedDiscard';
 const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\u0000');
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -55,6 +56,16 @@ export function approvalBody(body: unknown): ApprovalBody | string {
   if (!object(body)) return 'Expected a body of { sessionId, variance, username, password }';
   const unknown = Object.keys(body).find(key => !FIELDS.includes(key));
   if (unknown !== undefined) return 'unknown field in the body';
+  if (body.refundIds !== undefined) {
+    if (body.counted === undefined) return 'refundIds: allowed only with counted';
+    const error = refundIdsError(body.refundIds);
+    if (error) return error;
+  }
+  if (body.heldPayments !== undefined) {
+    if (body.counted === undefined) return 'heldPayments: allowed only with counted';
+    const error = heldPaymentsError(body.heldPayments);
+    if (error) return error;
+  }
   if (body.releasedBy !== undefined && body.refundRelease === undefined) return 'releasedBy: allowed only with refundRelease';
   if (body.refundRelease !== undefined) {
     if (['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy'].some(key => body[key] !== undefined)) return 'refundRelease: not allowed with the fields of another approval';
@@ -197,7 +208,7 @@ export class RegisterApprovalService {
         variance = data.variance;
       }
       // #1012: the counted form's variance is the store's, from its live expected by the close's own formula.
-      if (body.counted !== undefined) variance = await this.registers.countedApprovalVariance(tx, session, body.counted);
+      if (body.counted !== undefined) variance = await this.registers.countedApprovalVariance(tx, session, body.counted, body.refundIds, body.heldPayments);
       await this.lock(repo, limits);
       return this.admit(repo, { channelId, kind: 'variance', sessionId: session.id, variance, requestedBy, targetIdentifier });
     });

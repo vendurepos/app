@@ -84,8 +84,8 @@ describe('order.create v8, v9 and v10: shape only', () => {
     await expectRefused(command, 'payments[0].methodId: requires order.create version 10, command is version 7');
   });
 
-  it('(e) a v16 sale is unsupported_version, naming 15 as the highest', async () => {
-    const result = await send(sale(16));
-    expect(result).toMatchObject({ status: 'rejected', error: { code: 'unsupported_version', data: { orderCreate: 15 } } });
+  it('(e) a v18 sale is unsupported_version, naming 17 as the highest', async () => {
+    const result = await send(sale(18));
+    expect(result).toMatchObject({ status: 'rejected', error: { code: 'unsupported_version', data: { orderCreate: 17 } } });
   });
 });

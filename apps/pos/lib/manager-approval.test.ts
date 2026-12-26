@@ -200,6 +200,14 @@ describe('requestManagerApproval', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({ ...countedInput, counted: { cash, external: 0 } });
   });
 
+  it.each([[JPY_P2, 50000, 90400], [EUR_P2, 500, 904]] as const)('p1: posts refund ids and held payments in store units for %j', async (units, cash, amountMinor) => {
+    fetchMock.mockResolvedValue(Response.json({ approval: 'proof' }));
+    const payment = { clientPaymentId: 'p1', method: 'cash', amountMinor: 904 };
+    await requestManagerApproval(session, { ...countedInput, refundIds: ['r1', 'r2'], heldPayments: [payment] }, units);
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({ ...countedInput, counted: { cash, external: 0 },
+      refundIds: ['r1', 'r2'], heldPayments: [{ ...payment, amountMinor }] });
+  });
+
   it('refuses an unknown counted currency before posting', async () => {
     expect(await requestManagerApproval(session, countedInput, { ...JPY_P2, currency: 'XXX' })).toEqual({ ok: false, code: 'failed' });
     expect(fetchMock).not.toHaveBeenCalled();

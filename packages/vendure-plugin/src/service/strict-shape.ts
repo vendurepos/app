@@ -26,7 +26,7 @@ const LINE = { ...since(1, 'clientLineId variantId title quantity unitPriceMinor
 const FEE = since(1, 'clientFeeId name amountMinor amountIncludesTax taxStatus taxClass taxMinor');
 const SHIPPING = since(1, 'clientShippingId name methodId amountMinor amountIncludesTax taxStatus taxClass taxMinor');
 const LINE_CUSTOM = { ...since(1, 'name sku taxClass taxStatus'), ...since(14, 'virtual downloadable') };
-const PAYMENT = { ...since(1, 'clientPaymentId method amountMinor tenderedMinor changeMinor reference'), methodId: 10 };
+const PAYMENT = { ...since(1, 'clientPaymentId method amountMinor tenderedMinor changeMinor reference'), methodId: 10, sessionId: 17 };
 // TallyUI ADR-094: core has no version gate on cashRoundings, so it is accepted at every version.
 const CASH_ROUNDING = since(1, 'paymentId minor');
 const CUSTOMER = { email: 1, customerId: 3, billing: 8, shipping: 8, taxIds: 12 };
@@ -126,10 +126,35 @@ const REGISTER_PAYLOADS: Record<string, Fields> = {
   'register.movement.void': since(1, 'movementId sessionId voids createdAt createdBy'),
   'register.closure.submit': { ...since(1, 'closureId sessionId registerId number businessDay openedAt closedAt closedBy approvedBy tillExpected '
     + 'counted periodSalesTotalMinor periodRefundsTotalMinor perpetualSalesTotalMinor perpetualRefundsTotalMinor unsyncedCount '
-    + 'unsyncedTotalMinor softwareVersion orderIds movementIds'), ...since(3, 'approval'), ...since(4, 'openingFloat'), ...since(5, 'countNote') },
+    + 'unsyncedTotalMinor softwareVersion orderIds movementIds'), ...since(3, 'approval'), ...since(4, 'openingFloat'), ...since(5, 'countNote'), ...since(7, 'refundIds heldPayments') },
 };
 const METHOD_KINDS = since(1, 'cash external');
 const OPENING_FLOAT = since(4, 'countedMinor expectedMinor varianceMinor');
+
+export function refundIdsError(value: unknown): string | undefined {
+  if (!Array.isArray(value) || !value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 64 && !id.includes('\u0000'))) {
+    return 'refundIds: expected an array of non-empty strings of at most 64 characters';
+  }
+}
+
+export function heldPaymentsError(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return 'heldPayments: expected an array';
+  const seen = new Set<string>();
+  for (const [index, row] of value.entries()) {
+    const path = `heldPayments[${index}]`;
+    if (typeof row !== 'object' || row === null || (Object.getPrototypeOf(row) !== Object.prototype && Object.getPrototypeOf(row) !== null)
+      || Object.keys(row).length !== 3 || !['clientPaymentId', 'method', 'amountMinor'].every(key => Object.hasOwn(row, key))) {
+      return `${path}: expected exactly { clientPaymentId, method, amountMinor }`;
+    }
+    const { clientPaymentId, method, amountMinor } = row;
+    if (typeof clientPaymentId !== 'string' || !clientPaymentId.length || clientPaymentId.length > 64 || clientPaymentId.includes('\u0000') || seen.has(clientPaymentId)) {
+      return `${path}.clientPaymentId: expected a unique non-empty string of at most 64 characters`;
+    }
+    seen.add(clientPaymentId);
+    if (typeof method !== 'string' || !method.length) return `${path}.method: expected a non-empty string`;
+    if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) return `${path}.amountMinor: expected a positive safe integer`;
+  }
+}
 
 /** A register command's unknown fields and map keys by path, worded as strictShapeErrors words them, e.g.
  * 'counted.card: unknown key in register.closure.submit version 1'; [] when none. The payload's shape is already valid. */
@@ -173,6 +198,14 @@ export function registerStrictErrors(command: Record<string, unknown>, type: str
   if (type === 'register.closure.submit' && version >= 5 && countNote !== undefined && errors.length < 10 &&
       (typeof countNote !== 'string' || !countNote.trim().length || Array.from(countNote).length > COUNT_NOTE_MAX_CODE_POINTS)) {
     errors.push(`countNote: expected a non-blank string of at most ${COUNT_NOTE_MAX_CODE_POINTS} code points`);
+  }
+  if (type === 'register.closure.submit' && version >= 7 && payload.refundIds !== undefined && errors.length < 10) {
+    const error = refundIdsError(payload.refundIds);
+    if (error) errors.push(error);
+  }
+  if (type === 'register.closure.submit' && version >= 7 && payload.heldPayments !== undefined && errors.length < 10) {
+    const error = heldPaymentsError(payload.heldPayments);
+    if (error) errors.push(error);
   }
   return errors;
 }
