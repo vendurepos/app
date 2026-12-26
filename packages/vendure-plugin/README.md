@@ -589,7 +589,7 @@ Known limits:
 - A refund that Stripe has paid is never released.
 - A release needs the command as it was last sent, its version included.
 - When another till or the Dashboard refunds the same order while the first request is still running, the plugin has not heard of that request yet and cannot stop it. Both can pay when the order has enough money left.
-- A copy of a refund that only reaches the store after one of the refusals that are not final looks the same as a new send, and can pay. So does a copy that is running on a server while another server, still on 0.19.0 or older, gives the refusal, because an older version leaves no mark. If a new refund was made in the meantime, both can pay when the order has enough money left. The current POS app sends no such copy.
+- A copy of a refund that only reaches the store after one of the refusals that are not final looks the same as a new send, and can pay. So does a copy that is running on a server while another server, still on 0.19.0 or older, gives the refusal, because an older version leaves no mark. If a new refund was made in the meantime, both can pay when the order has enough money left. The current POS app is not exposed: it makes no other refund of an order while one has no final answer.
 - After going back to 0.19.0, a refusal that is not final reads as a kept one: that refund stays refused, and the cashier enters it again. It never reads as paid.
 - Held refunds are not in the Vendure admin's list of held sales.
 - A held refund that the hourly task has recorded answers `refund_recorded` to a till that sends version 4. Versions 1 to 3 keep getting 409.

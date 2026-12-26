@@ -34,7 +34,7 @@
 - A refund that no closing report names is in none of them. A closing report from before the update does not change.
 - When a sale is refused after the close and never sent again, its cash stays in the closing report that took it.
 - When another till or the Dashboard refunds the same order while the first request is still running, both can pay if the order has enough money left. The store has not heard of the first request yet.
-- A copy of a refund that only reaches the store after a refusal that can be put right looks the same as a new send, and can pay beside a new refund. The first request can also still pay when the refusal comes from a server that runs 0.19.0 or older, so update every server. The current POS app sends no such copy.
+- A copy of a refund that only reaches the store after a refusal that can be put right looks the same as a new send, and can pay beside a new refund. The first request can also still pay when the refusal comes from a server that runs 0.19.0 or older, so update every server. The current POS app is not exposed: it makes no other refund of an order while one has no final answer.
 
 ## 0.19.0 (2026-12-25)
 
