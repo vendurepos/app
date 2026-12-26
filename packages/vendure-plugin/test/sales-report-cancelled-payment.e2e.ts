@@ -287,4 +287,17 @@ describe('Sales report: a sale whose payment was cancelled (#1298)', () => {
     expect(notPaid).toMatchObject({ orderCount: 21, salesMinor: 2100 });
     expect(notPaid.orders).toEqual(codes.slice(1).reverse().map(code => ({ code, amountMinor: 100 })));
   });
+
+  it('(p14) counts only the till payment after both payments and the order are cancelled', async () => {
+    const registerId = randomUUID(), order = await sell(registerId);
+    await cancelPayment(order.payments[0].id);
+    await payRestByHand(order.id);
+    const replacement = (await readOrder(order.id)).payments.find(payment => payment.id !== order.payments[0].id)!;
+    expect(replacement).toMatchObject({ state: 'Settled', amount: 1000 });
+    await cancelPayment(replacement.id);
+    await cancelOrder(order.id);
+    const result = await report(registerId);
+    expect(result.orders.count).toBe(0);
+    expect(result.notPaid).toMatchObject({ orderCount: 1, salesMinor: 1000, orders: [{ code: order.code, amountMinor: 1000 }] });
+  });
 });
