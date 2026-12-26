@@ -6668,11 +6668,12 @@ const PRINTER_FAILED_AFTER_CLOSE = "Can't print on Front counter. Check that it 
  * A `hold` keeps each print request waiting until it settles, then answers as `reachable` says by then.
  */
 async function epsonPrinter(page: Page) {
-  const printer: { posts: number; reachable: boolean; hold?: Promise<void> } = { posts: 0, reachable: true };
+  const printer: { posts: number; bodies: string[]; reachable: boolean; hold?: Promise<void> } = { posts: 0, bodies: [], reachable: true };
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST' };
   await page.route((url) => url.hostname === PRINTER_HOST, async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     printer.posts++;
+    printer.bodies.push(route.request().postData() ?? '');
     await printer.hold;
     if (!printer.reachable) return route.abort('connectionrefused');
     // What the ePOS sink checks: a <response> element with success="true".
@@ -7094,6 +7095,70 @@ test.describe('with a network printer', () => {
     await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
     expect(await page.evaluate(() => window.printJobs)).toBe(1);
     expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
+  });
+
+  test('with Print receipts as an image on, an Epson network printer gets the receipt as a picture, and as text once it is off', async ({ page }) => {
+    const printer = await epsonPrinter(page);
+    const mugText = Buffer.from('Tally Fixture Mug', 'latin1').toString('hex');
+    const imageSwitch = page.getByTestId('printer-receipt-image');
+    async function printReceipt() {
+      await page.getByTestId('receipt').getByTestId('receipt-print').click();
+      await page.getByTestId('receipt-print-button').click();
+      await expect(page.getByTestId('receipt-print-status')).toHaveText('Sent to Front counter.');
+      return printer.bodies.at(-1)!;
+    }
+    await page.goto('/demo');
+    await page.getByTestId('demo-enter').click();
+    await expectSignedIn(page);
+    await addEpsonPrinter(page);
+    await page.getByTestId('printer-edit').click();
+    await expect(imageSwitch).toHaveAttribute('aria-checked', 'false');
+    await imageSwitch.click();
+    await page.getByTestId('printer-save').click();
+    await page.getByTestId('printer-edit').click();
+    await expect(imageSwitch).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('printer-receipt-image-help')).toBeVisible();
+    await imageSwitch.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath('23-settings-printing-image-vendurepos.png') });
+    await page.getByTestId('printer-cancel').click();
+    await page.getByTestId('settings-back').click();
+    await openRegister(page);
+    await sellMug(page);
+    const picture = await printReceipt();
+    expect(printer.posts).toBe(1);
+    expect(picture).not.toContain(mugText);
+    // GS v 0, 72 bytes a row, then the row count (low byte first) and the rows; one command per 255 rows.
+    const start = '1d7630004800';
+    expect(picture).toContain(start);
+    let blackRows = 0;
+    for (let at = picture.indexOf(start); picture.startsWith(start, at);) {
+      const rows = parseInt(picture.slice(at + 12, at + 14), 16) + 256 * parseInt(picture.slice(at + 14, at + 16), 16);
+      at += 16;
+      for (const end = at + rows * 144; at < end; at += 144) if (/[1-9a-f]/.test(picture.slice(at, at + 144))) blackRows++;
+    }
+    expect(blackRows).toBeGreaterThan(100);
+
+    await page.getByTestId('new-sale').click();
+    await openSettings(page, 'printing');
+    await page.getByTestId('printer-edit').click();
+    await imageSwitch.click();
+    await expect(imageSwitch).toHaveAttribute('aria-checked', 'false');
+    await page.getByTestId('printer-save').click();
+    await page.getByTestId('settings-back').click();
+    await sellMug(page);
+    const text = await printReceipt();
+    expect(printer.posts).toBe(2);
+    expect(text).toContain(mugText);
+    expect(text).not.toContain('1d7630');
+
+    // Other prints through the dialog, which has no picture to send.
+    await page.getByTestId('new-sale').click();
+    await openSettings(page, 'printing');
+    await page.getByTestId('printer-edit').click();
+    await expect(imageSwitch).toBeVisible();
+    await page.getByTestId('printer-vendor-generic').click();
+    await expect(page.getByTestId('printer-vendor-help')).toBeVisible();
+    await expect(imageSwitch).toHaveCount(0);
   });
 
   test('with an Epson network printer and Print after each sale on, the receipt goes to the printer by itself, once', async ({ page }) => {

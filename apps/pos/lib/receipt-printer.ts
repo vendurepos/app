@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import {
-  createEscPosTransport, createPrintQueue, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, ESCPOS_CODE_PAGES, mintUuid,
+  createBrowserReceiptDrawer, createEscPosTransport, createPrintQueue, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, ESCPOS_CODE_PAGES, mintUuid,
   printerCommands, receiptTemplateData,
   type EscPosCodePageName, type PrintJob, type PrinterProfile, type ReceiptData,
 } from '@tallyui/pos';
@@ -35,10 +35,17 @@ export function directPrinter(profiles: readonly PrinterProfile[], overrides: Re
 // address as it is now. One queue for the module: one printer prints one job at a time (v2's per-printer queue), and
 // a stalled printer never holds up another.
 const printers = new Map<string, PrinterProfile>();
+// The latest receipt's locale, for a receipt drawn as an image when its job starts. Only printReceiptTo sets it: a test page has none.
+let receiptLocale: string;
+const drawReceipt = createBrowserReceiptDrawer();
 const queue = createPrintQueue({
   transportFor: (id) => {
     const profile = printers.get(id)!;
-    return createEscPosTransport({ sink: directSinkFor(profile)!, profile });
+    return createEscPosTransport({
+      sink: directSinkFor(profile)!, drawReceipt, format: { formatDate: (iso) => receiptDate(iso, receiptLocale) },
+      // The transport reads `language` as saved, and a Star printer saved without one takes Star Line.
+      profile: { ...profile, language: printerLanguage(profile) },
+    });
   },
 });
 
@@ -69,7 +76,10 @@ export function thermalReceiptBytes(profile: PrinterProfile, receipt: ReceiptDat
 
 /** Prints `receipt` on `profile` through its queue; null once it printed, else the cashier's failure line. */
 export async function printReceiptTo(profile: PrinterProfile, receipt: ReceiptData, t: AppT, locale: string): Promise<string | null> {
-  return send(profile, () => ({ id: mintUuid(), kind: 'receipt', bytes: thermalReceiptBytes(profile, receipt, locale) }), t);
+  receiptLocale = locale;
+  // With no `bytes`, the transport draws the receipt and sends the picture.
+  return send(profile, () => profile.receiptAsImage === true ? { id: mintUuid(), kind: 'receipt', receipt: xmlSafe(receipt) }
+    : { id: mintUuid(), kind: 'receipt', bytes: thermalReceiptBytes(profile, receipt, locale) }, t);
 }
 
 // TallyUI's resolveCodePage is private; use its cp437 default for any name outside the table.

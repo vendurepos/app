@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, PAPER_COLUMNS, receiptTemplateData, type PrinterProfile, type ReceiptData } from '@tallyui/pos';
+import { buildReceiptData, createOrderBuilder, DEFAULT_RECEIPT_TEMPLATES, encodeThermalTemplate, PAPER_COLUMNS, printerCommands, receiptTemplateData, type DrawReceipt, type PrinterProfile, type ReceiptData } from '@tallyui/pos';
 import { receiptDate } from './receipt-date';
 import type { AppT } from './app-strings';
 import { directPrinter, printedOn, printFailed, printFailedAfterClose, printReceiptTo, printTestTo, thermalReceiptBytes } from './receipt-printer';
 import { englishT } from './__fixtures__/app-t-en';
+
+// Node cannot draw: a solid black picture stands for the browser's drawing. The rest of the package is real.
+const drawer = vi.hoisted(() => vi.fn<DrawReceipt>());
+vi.mock('@tallyui/pos', async (original) => ({ ...await original<typeof import('@tallyui/pos')>(), createBrowserReceiptDrawer: () => drawer }));
 
 const LOCALE = 'en-GB';
 
@@ -27,6 +31,8 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   fetchMock = vi.fn(async () => new Response(EPOS_OK, { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
+  drawer.mockReset().mockImplementation(async (_html, { widthDots }) => (
+    { width: widthDots, height: 8, data: new Uint8Array(widthDots * 8 * 4).map((_, i) => i % 4 === 3 ? 255 : 0) }));
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -166,11 +172,8 @@ it('G5: labels the cashier row "Till" on thermal paper for a till session, and "
   expect(staff.includes(latin1('Cashier'))).toBe(true);
 });
 
-it.each([
-  [epson, 0x04b8, 'esc-pos', '1b7400'],
-  [star, 0x0519, 'star-line', '1b1d7401'],
-] as const)('sends USB test pages and receipts in the $0.vendor printer language', async (base, vendorId, language, codePage) => {
-  const profile: PrinterProfile = { ...base, connectionType: 'usb', address: `webusb:${vendorId}:42:A` };
+/** A USB printer the browser has already allowed; the chunks written to it. */
+function stubUsbPrinter(vendorId: number): Uint8Array[] {
   const writes: Uint8Array[] = [];
   const device = {
     vendorId, productId: 42, serialNumber: 'A', opened: true,
@@ -184,6 +187,15 @@ it.each([
     },
   };
   vi.stubGlobal('navigator', { usb: { getDevices: async () => [device] } });
+  return writes;
+}
+
+it.each([
+  [epson, 0x04b8, 'esc-pos', '1b7400'],
+  [star, 0x0519, 'star-line', '1b1d7401'],
+] as const)('sends USB test pages and receipts in the $0.vendor printer language', async (base, vendorId, language, codePage) => {
+  const profile: PrinterProfile = { ...base, connectionType: 'usb', address: `webusb:${vendorId}:42:A` };
+  const writes = stubUsbPrinter(vendorId);
   expect(await printTestTo(profile, englishT)).toBeNull();
   const testPage = Buffer.concat(writes).toString('hex');
   expect(testPage).toContain(codePage);
@@ -192,6 +204,79 @@ it.each([
   expect(await printReceiptTo(profile, receipt, englishT, LOCALE)).toBeNull();
   expect(Buffer.concat(writes)).toEqual(Buffer.from(thermalReceiptBytes({ ...profile, language }, receipt, LOCALE)));
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+const command = (call: number) => String((fetchMock.mock.calls[call] as [string, RequestInit])[1].body).match(/<command>([0-9a-f]+)<\/command>/)![1];
+const drawnHtml = () => drawer.mock.calls[0][0];
+
+it.each([
+  ['U1', 42, '1d7630004800', 576],
+  ['U2', 32, '1d7630003000', 384],
+] as const)('%s: at %i columns, a receipt set to print as an image is one drawn picture', async (_id, columns, picture, widthDots) => {
+  expect(await printReceiptTo({ ...epson, columns, receiptAsImage: true }, receipt, englishT, LOCALE)).toBeNull();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(command(0)).toContain(picture);
+  expect(command(0)).not.toContain(hex('DEMO-1'));
+  expect(drawer).toHaveBeenCalledTimes(1);
+  expect(drawer.mock.calls[0][1].widthDots).toBe(widthDots);
+  expect(drawnHtml()).toContain('DEMO-1');
+});
+
+it('U3: sends the text receipt, undrawn, with the switch off or never set', async () => {
+  for (const profile of [{ ...epson, receiptAsImage: false }, epson]) {
+    fetchMock.mockClear();
+    expect(await printReceiptTo(profile, receipt, englishT, LOCALE)).toBeNull();
+    expect(command(0)).toBe(Buffer.from(thermalReceiptBytes(profile, receipt, LOCALE)).toString('hex'));
+  }
+  expect(drawer).not.toHaveBeenCalled();
+});
+
+it('U4: sends a Star printer with no saved language a Star Line picture', async () => {
+  const writes = stubUsbPrinter(0x0519);
+  const profile: PrinterProfile = { ...star, connectionType: 'usb', address: 'webusb:1305:42:A', receiptAsImage: true };
+  expect(await printReceiptTo(profile, receipt, englishT, LOCALE)).toBeNull();
+  const sent = Buffer.concat(writes).toString('hex');
+  expect(drawer).toHaveBeenCalledTimes(1);
+  expect(sent).not.toContain('1d7630');
+  expect(sent.startsWith(Buffer.from(printerCommands('star-line').init().bytes()).toString('hex'))).toBe(true);
+});
+
+it('U5: says it cannot print, and sends nothing, when the receipt cannot be drawn', async () => {
+  drawer.mockRejectedValue(new Error('no canvas'));
+  const profile = { ...epson, receiptAsImage: true };
+  expect(await printReceiptTo(profile, receipt, englishT, LOCALE)).toBe(printFailed(profile, englishT));
+  expect(drawer).toHaveBeenCalledTimes(1);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("U6: draws the receipt's date in its locale", async () => {
+  const date = receiptDate(receipt.header.date, 'sv-SE');
+  expect(date).not.toBe(receiptDate(receipt.header.date, LOCALE));
+  expect(await printReceiptTo({ ...epson, receiptAsImage: true }, receipt, englishT, 'sv-SE')).toBeNull();
+  expect(drawnHtml()).toContain(date);
+});
+
+it("U7: a queued image receipt keeps its locale when a test print is queued after it, and the test print is text", async () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  fetchMock.mockImplementationOnce(async () => { await held; return new Response(EPOS_OK, { status: 200 }); });
+  const profile = { ...epson, receiptAsImage: true };
+  const jobs = [printTestTo(profile, englishT), printReceiptTo(profile, receipt, englishT, 'sv-SE'), printTestTo(profile, englishT)];
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(drawer).not.toHaveBeenCalled();
+  release();
+  expect(await Promise.all(jobs)).toEqual([null, null, null]);
+  expect(drawnHtml()).toContain(receiptDate(receipt.header.date, 'sv-SE'));
+  expect(command(1)).toContain('1d7630004800');
+  expect(command(2)).toContain(hex('VendurePOS test print'));
+  expect(command(2)).not.toContain('1d7630');
+});
+
+it.each(['\u000b', '\ud800'])('U8: draws a receipt without the forbidden character %j', async (bad) => {
+  const data = { ...receipt, header: { ...receipt.header, storeName: 'Demo' + bad + ' store' } };
+  expect(await printReceiptTo({ ...epson, receiptAsImage: true }, data, englishT, LOCALE)).toBeNull();
+  expect(drawnHtml()).toContain('Demo store');
+  expect(drawnHtml()).not.toContain(bad);
 });
 
 it('names the unavailable USB printer and gives USB instructions before and after close', async () => {
