@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { Administrator, ConfigService, Injector, NativeAuthenticationStrategy, Permission, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { Administrator, ConfigService, Injector, NativeAuthenticationStrategy, OrderService, Permission, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { In, IsNull, Not, type Repository } from 'typeorm';
 import { tallyPosApproveVariance } from '../config/permissions';
 import { TallyRegisterApproval, type TallyRegisterClosure } from '../entities/register.entities';
@@ -29,7 +29,7 @@ export type ApprovalBody = ({ sessionId: string; username: string; password: str
   | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
   | { parkedDiscard: { draftId: string; parkedBy: string; parkedAt: string }; sessionId: string; discardedBy: string; username: string; password: string; parkedSale?: never; takenBy?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
   | { droppedCommands: DroppedCommand[]; droppedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; refundRelease?: never; releasedBy?: never }
-  | { refundRelease: OrderRefundEnvelope<Record<string, unknown>>; releasedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never };
+  | { refundRelease: OrderRefundEnvelope<Record<string, unknown>>; releasedBy: string; unreadConfirmed?: true; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never };
 export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
 // Unique partial index from migration 1792500000000.
@@ -37,7 +37,7 @@ const PARKED_INDEX = 'IDX_tally_register_approval_parked';
 // Unique partial index from migration 1792600000000.
 const DROPPED_INDEX = 'IDX_tally_register_approval_dropped';
 const TENDERS = ['cash', 'external'];
-const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'refundIds', 'heldPayments', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'refundRelease', 'releasedBy', 'username', 'password'];
+const FIELDS = ['sessionId', 'variance', 'closureId', 'counted', 'refundIds', 'heldPayments', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy', 'refundRelease', 'releasedBy', 'unreadConfirmed', 'username', 'password'];
 const ONE_OF = 'Expected exactly one of variance, closureId, counted, parkedSale or parkedDiscard';
 const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\u0000');
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -67,11 +67,13 @@ export function approvalBody(body: unknown): ApprovalBody | string {
     if (error) return error;
   }
   if (body.releasedBy !== undefined && body.refundRelease === undefined) return 'releasedBy: allowed only with refundRelease';
+  if ('unreadConfirmed' in body && (body.unreadConfirmed !== true || body.refundRelease === undefined)) return 'unreadConfirmed: expected true with refundRelease';
   if (body.refundRelease !== undefined) {
     if (['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy'].some(key => body[key] !== undefined)) return 'refundRelease: not allowed with the fields of another approval';
     const command = body.refundRelease;
     if (!object(command) || command.type !== 'order.refund' || !ORDER_REFUND_VERSIONS.includes(command.version as number)
       || !text(command.id, 64) || (command.id as string).startsWith(CUSTOMER_LOCK_ROW_PREFIX) || !object(command.payload)
+      || (body.unreadConfirmed && (!Number.isSafeInteger(command.payload.totalMinor) || (command.payload.totalMinor as number) <= 0))
       || !text(command.payload.orderId, 64) || !text(command.payload.clientRefundId, 64) || !text(command.payload.destination, 64)) {
       return "refundRelease: expected the refund's command as it was sent";
     }
@@ -129,7 +131,7 @@ export function approvalBody(body: unknown): ApprovalBody | string {
 
 const answer = (status: number, code: string, message: string): ApprovalAnswer => ({ status, body: { code, message } });
 const droppedAnswer = (row: TallyRegisterApproval): ApprovalAnswer => ({ status: 200, body: { drop: { id: row.id,
-  commandIds: row.droppedCommands!.map(command => command.commandId), droppedBy: row.takenBy, approvedBy: row.approvedBy,
+  commandIds: (row.droppedCommands as DroppedCommand[]).map(command => command.commandId), droppedBy: row.takenBy, approvedBy: row.approvedBy,
   approvedByName: row.approvedByName, droppedAt: row.usedAt!.toISOString() } } });
 const takeoverAnswer = ({ draftId, parkedBy, parkedAt, takenBy, approvedBy, approvedByName, usedAt }:
   Pick<TallyRegisterApproval, 'draftId' | 'parkedBy' | 'parkedAt' | 'takenBy' | 'approvedBy' | 'approvedByName' | 'usedAt'>): ApprovalAnswer =>
@@ -148,6 +150,7 @@ export class RegisterApprovalService {
   constructor(
     private connection: TransactionalConnection, private registers: RegisterService, private contexts: RequestContextService,
     private config: ConfigService, private moduleRef: ModuleRef, private refusals: RefundRefusals,
+    private orderService: OrderService,
   ) {}
 
   async approve(ctx: RequestContext, body: ApprovalBody): Promise<ApprovalAnswer> {
@@ -227,14 +230,19 @@ export class RegisterApprovalService {
     }
     const admin = await this.connection.getRepository(ctx, Administrator).findOneBy({ user: { id: user.id } });
     const approvedBy = String(user.id);
-    const approvedByName = `${admin?.firstName ?? ''} ${admin?.lastName ?? ''}`.trim() || user.identifier;
+    const name = `${admin?.firstName ?? ''} ${admin?.lastName ?? ''}`.trim();
+    const approvedByName = name || user.identifier;
     if (body.refundRelease !== undefined) {
       const command = body.refundRelease;
       try { return await this.transaction(ctx, async tx => {
         const repo = this.connection.getRepository(tx, TallyRegisterApproval);
-        const result = await this.refusals.release(tx, command);
+        const result = await this.refusals.release(tx, command, body.unreadConfirmed);
         if (result.kind === 'released') {
-          await repo.update(admitted, { approvedBy, approvedByName, usedAt: new Date(), usedByCommandId: command.id });
+          const { doubt } = result;
+          await repo.update(admitted, { approvedBy, approvedByName: doubt ? name : approvedByName, usedAt: new Date(), usedByCommandId: command.id,
+            ...(doubt && { droppedKey: String(doubt.orderId), droppedCommands: doubt.droppedCommands }) });
+          if (doubt) await this.orderService.addNoteToOrder(tx, { id: doubt.orderId, isPublic: false,
+            note: `Refund ${command.payload.clientRefundId} of ${doubt.amount} was released while Stripe could not be read. The customer may already have this money by card: look in Stripe. Cashier: ${body.releasedBy}. Approved by: ${name}.` });
         } else {
           await repo.delete(admitted);
           if (result.kind === 'refused') return answer(409, result.code, result.message);
@@ -242,6 +250,7 @@ export class RegisterApprovalService {
         const row = await repo.findOneByOrFail(result.kind === 'released' ? { id: admitted }
           : { channelId, kind: 'refund_release', usedByCommandId: command.id, approvedBy: Not(IsNull()) });
         return { status: 200, body: { release: { commandId: command.id, clientRefundId: command.payload.clientRefundId,
+          stripe: row.droppedCommands ? 'not_readable' : result.stripe,
           releasedBy: row.takenBy, approvedBy: row.approvedBy, approvedByName: row.approvedByName, releasedAt: row.usedAt!.toISOString() } } };
       }); } catch (error) {
         // A release may have committed even if its answer was lost. Keep its approved row.

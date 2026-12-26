@@ -3,9 +3,11 @@ import type { HistoryEntryType } from '@vendure/common/lib/generated-types';
 import { ConfigService, EntityNotFoundError, EventBus, HistoryService, ID, idsAreEqual, Logger, Order, OrderService, Payment, PaymentMethod, Refund, RefundEvent, RequestContext, RequestContextService, TransactionalConnection, Type } from '@vendure/core';
 import { In, Like, Raw } from 'typeorm';
 import { tallyRefundMethod } from '../config/strategies';
+import { TallyRegisterApproval } from '../entities/register.entities';
 import { minorToMajor } from '../vendored/money';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from './constants';
 import { loggerCtx } from './errors';
+import { refundDoubts } from './refund-doubt';
 import { jsonbOf } from './sql-json';
 import { isTallyStripePayment } from './stripe-marker';
 import { StripeRequestError, StripeTerminalClient, type ListedStripeRefund, type StripeRefund } from './stripe-terminal-client';
@@ -354,13 +356,15 @@ export class PendingRefundReconciler {
   }
 
   /** ADR 0015 decisions 1 and 4: the listed refunds of the payment that no Refund row stands for and that are old enough to record; `now` is the database's clock in Unix seconds. */
-  private withoutRow<T extends ListedStripeRefund>(listed: T[], payment: Payment, now: number): T[] {
+  private withoutRow<T extends ListedStripeRefund>(listed: T[], payment: Payment, now: number, doubts: Set<string> | undefined): T[] {
     const standing = new Set(payment.refunds.flatMap(row => [row.transactionId, row.metadata?.stripeRefundId, row.metadata?.tallyRefundKey]).filter(Boolean));
     return listed.filter(({ id, status, created, metadata }) => {
       const key = metadata?.tally_refund_key;
       if (status === 'failed' || status === 'canceled' || standing.has(id) || key && standing.has(key)) return false;
       const age = created === undefined ? 0 : now - created;
-      if (key?.endsWith(`-${payment.transactionId}-${payment.id}`)) return age > LOST_TILL_REFUND_SECONDS;
+      const suffix = `-${payment.transactionId}-${payment.id}`;
+      if (key?.endsWith(suffix)) return age > LOST_TILL_REFUND_SECONDS ||
+        (key.startsWith('tally-refund-') && doubts?.has(key.slice('tally-refund-'.length, -suffix.length)));
       return !key?.startsWith(`tally-refund-${payment.transactionId}-${payment.id}-`) || age > FOUND_ADMIN_REFUND_GRACE_SECONDS;
     });
   }
@@ -371,7 +375,8 @@ export class PendingRefundReconciler {
     const payment = await this.connection.getRepository(ctx, Payment).findOneOrFail({ where: { id: paymentId }, relations: ['refunds'] });
     if (payment.state !== 'Settled') return [];
     const [{ now }] = await refunds.query('SELECT EXTRACT(EPOCH FROM clock_timestamp())::float8 AS now');
-    const found = this.withoutRow(listed, payment, now).filter(({ id, status, amount, currency }) => {
+    const doubts = await refundDoubts(this.connection.getRepository(ctx, TallyRegisterApproval), [order.id]);
+    const found = this.withoutRow(listed, payment, now, doubts.get(String(order.id))).filter(({ id, status, amount, currency }) => {
       const problem = !['succeeded', 'pending', 'requires_action'].includes(status) ? `its status ${status} is unknown`
         : this.moneyPrecision() !== STRIPE_AMOUNT_DECIMALS ? `Vendure keeps money with ${this.moneyPrecision()} decimals, not ${STRIPE_AMOUNT_DECIMALS}`
           : currency?.toUpperCase() !== order.currencyCode ? `its currency is ${currency ?? 'not given'}, not ${order.currencyCode}` : undefined;
@@ -542,7 +547,8 @@ export class PendingRefundReconciler {
     const payments = await this.connection.rawConnection.getRepository(Payment).find({
       where: { state: 'Settled', transactionId: In([...byIntent.keys()]) }, relations: ['refunds', 'order', 'order.channels'], order: { id: 'ASC' },
     });
-    return payments.filter(isTallyStripePayment).map(payment => ({ payment, lacking: this.withoutRow(byIntent.get(payment.transactionId)!, payment, now) }))
+    const doubts = await refundDoubts(this.connection.rawConnection.getRepository(TallyRegisterApproval), payments.map(payment => payment.order.id));
+    return payments.filter(isTallyStripePayment).map(payment => ({ payment, lacking: this.withoutRow(byIntent.get(payment.transactionId)!, payment, now, doubts.get(String(payment.order.id))) }))
       .filter(({ lacking }) => lacking.length).map(({ payment, lacking }) => ({ payment, oldest: Math.min(...lacking.map(({ created }) => created ?? now)) }))
       .sort((left, right) => left.oldest - right.oldest).map(({ payment }) => payment);
   }
