@@ -56,7 +56,7 @@ describe('order.create v8, v9 and v10: shape only', () => {
     }
   });
 
-  it('a v9 sale with coupons[0].lines reaches coupon validation on each attempt', async () => {
+  it('a v9 sale with coupons[0].lines reaches coupon validation, and a second attempt gets the kept refusal', async () => {
     const command = sale(9);
     const payload = payloadOf(command);
     payload.coupons = [{ code: 'TEN', couponId: 'c1', discountMinor: 0, discountTaxMinor: 0,
@@ -64,7 +64,7 @@ describe('order.create v8, v9 and v10: shape only', () => {
     for (const attempt of [1, 2]) {
       expect(await send({ ...command, attempt })).toMatchObject({ status: 'rejected',
         error: { code: 'coupon_invalid', message: "Coupon TEN isn't valid", data: { couponCode: 'TEN' } } });
-      expect(await stored(command.id)).toBe(0);
+      expect(await stored(command.id)).toBe(1);
     }
   });
 

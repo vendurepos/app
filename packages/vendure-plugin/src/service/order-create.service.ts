@@ -33,7 +33,7 @@ import { compareVariantIds, CouponCodesService, inPriorityOrder } from './coupon
 import { couponFailures, couponPayloadErrors, type OrderCoupon, withoutCoupons } from './coupon-order';
 import { bridgeBoundMinor, isoResolutionFactor, rateToleranceMinor } from './bridge-bound';
 import {
-  CLAIM_LOCK_TIMEOUT, CREATED_AT_SKEW_MS, RECIPE_LOCK_TIMEOUT, claim as claimCommand, clientTimeRefusal, loneSurrogateRefusal, nulPath, refuse, replayRead,
+  CLAIM_LOCK_TIMEOUT, CREATED_AT_SKEW_MS, RECIPE_LOCK_TIMEOUT, claim as claimCommand, clientTimeRefusal, loneSurrogateRefusal, nulPath, refuse, replayRead, transientAfterClaim,
 } from './command-ledger';
 import {
   BusinessRejection, PLATFORM_ERROR_CODE, StoreConfigurationRefusal, TransientCommandError, internalErrorFor, loggerCtx, pluginBug,
@@ -111,12 +111,14 @@ function toVendure(address: SaleAddress): Parameters<OrderService['setShippingAd
   return { ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value)), streetLine1: address.address1 || '', countryCode: address.country! };
 }
 
-/** An unstored refusal after the claim (store-wide setup, TallyUI #219; a bridge over the bound, money P3 #7): the claim rolls back, so the same id is checked again. */
+/** A refusal after the claim that rolls the claim back; create() then keeps it in a transaction of its own (#1370), except UNSTORED_REFUSALS. */
 class SetupRefusal extends Error {
   constructor(readonly result: OrderCreateResult) {
     super(result.error!.code);
   }
 }
+/** #1370: unstored after the claim, as the till's Retry sends these again under the same command id (TallyUI SAME_COMMAND_CODES). */
+const UNSTORED_REFUSALS: ReadonlySet<string> = new Set(['store_configuration', 'unsupported_currency', 'unsupported_tax_mode']);
 /** What the recipe has written so far, for an admin when it cannot finish. */
 type SaleProgress = { written?: boolean; order?: Order; topUps: TopUp[] };
 
@@ -181,7 +183,7 @@ export class OrderCreateService {
       // 3. The collision lookup: a sale already recorded is answered by the collision guard after the claim.
       const recorded = await this.recordedAnywhere(ctx, payload.clientOrderId);
       // 4. A lone surrogate (#515), then the exempt channel gate, then value refusals (ruling 17's strict shape, amounts, quantities, v3 fiscal
-      // figures): unstored. Then the client-time stage (TallyUI #337): the envelope's createdAt, then the payload's; its own
+      // figures): unstored, but the two exempt refusals are kept (#1370). Then the client-time stage (TallyUI #337): the envelope's createdAt, then the payload's; its own
       // refusal with only time messages; the clock is the request's, read once. The exempt permission checks
       // run last. A recorded sale skips these checks: the
       // collision guard answers it, and its claim row holds only the id, channel, clientOrderId, fingerprint and status.
@@ -191,7 +193,7 @@ export class OrderCreateService {
           [['createdAt', command.createdAt], ['payload.createdAt', command.payload.createdAt]],
           (options?.requestTimeMs ?? Date.now()) + CREATED_AT_SKEW_MS)
           ?? this.exemptPermissionRefusal(ctx, command);
-      if (invalidValue) return invalidValue;
+      if (invalidValue) return invalidValue.error!.code === 'invalid_payload' ? invalidValue : await this.keepRefusal(ctx, command, invalidValue);
       // ADR 0002 "Currency": set before any line is added. A fresh context has no transaction.
       commandCtx = new RequestContext({
         req: ctx.req, apiType: ctx.apiType, channel: ctx.channel, session: ctx.session,
@@ -242,7 +244,7 @@ export class OrderCreateService {
         }
         return this.create(ctx, command, { ...options, repaired: true });
       }
-      if (error instanceof SetupRefusal) return error.result;
+      if (error instanceof SetupRefusal) return UNSTORED_REFUSALS.has(error.result.error!.code) ? error.result : this.keepRefusal(ctx, command, error.result);
       if (error instanceof StoreConfigurationRefusal) return error.message
         ? refuse(command.id, 'store_configuration', error.message) : storeConfiguration(command.id);
       if (error instanceof TransientCommandError) throw error;
@@ -250,6 +252,21 @@ export class OrderCreateService {
     }
     if (outcome.needsAdmin) throw new TransientCommandError(command.id, 'needs_admin', outcome.compensationError);
     return outcome.result;
+  }
+
+  /** #1370: keeps a refusal that left no row, so a late copy never records the sale. Another copy's row wins; a failed write is transient. */
+  private async keepRefusal(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, result: OrderCreateResult): Promise<OrderCreateResult> {
+    try {
+      await this.runTestHook('beforeStoringRejection', command.id);
+      return await this.connection.withTransaction(ctx, async tx => {
+        const standing = await this.claim(tx, command);
+        if (standing) return standing;
+        await this.connection.getRepository(tx, TallyCommand).update(command.id, { status: 'rejected', result: { ...result } });
+        return result;
+      });
+    } catch (error) {
+      throw error instanceof TransientCommandError ? error : transientAfterClaim(command.id, error, true);
+    }
   }
 
   /**
@@ -538,7 +555,7 @@ export class OrderCreateService {
     return errors.length ? refuse(id, 'invalid_payload', errors.join('; ')) : undefined;
   }
   // Front desk ruling #554 Q2: /info and order.create give the same answer; an exempt sale on a channel whose prices
-  // include tax is refused, unstored, whatever the payload's own mode says.
+  // include tax is refused, whatever the payload's own mode says.
   // This runs before the payload checks so an inclusive-mode payload from an inclusive-channel till gets the channel's answer.
   private exemptChannelRefusal(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>): OrderCreateResult | undefined {
     if (TAX_EXEMPT_SUPPORT.taxExempt && (command.payload as { taxExempt?: unknown }).taxExempt === true && ctx.channel.pricesIncludeTax) {
@@ -599,7 +616,7 @@ export class OrderCreateService {
 
   /**
    * Checked after the claim and before the recipe writes anything, so no event fires: store-wide setup
-   * (currency, configuration, order limits) rolls the claim back unstored; the state-dependent per-sale
+   * (currency, configuration, order limits) rolls the claim back; the state-dependent per-sale
    * facts (unknown_variant, underpaid) are stored on the claim. The recipe keeps the checks for races.
    */
   private async deterministicRefusal(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>, codes: string[], stripe: Array<PaymentMethod | undefined>, unexplained: Unexplained[]) {
@@ -626,7 +643,7 @@ export class OrderCreateService {
       stripe.push(method);
     }
     codes.push(...resolved.codes);
-    // TallyUI ADR-094: the cash rounding against the channel's own rounding methods (store configuration: unstored).
+    // TallyUI ADR-094: the cash rounding against the channel's own rounding methods (#1370: a refusal is kept).
     const cash = cashRoundingRefusal(command.payload, resolved.codes, resolved.listed);
     if (cash) throw new SetupRefusal(refuse(command.id, cash.code, cash.message, cash.data));
     unexplained.push(...cashRoundingUnexplained(command.payload, resolved.codes, resolved.listed));
@@ -929,7 +946,7 @@ export class OrderCreateService {
     }
     await orderRepository.query(`SET LOCAL lock_timeout = '${RECIPE_LOCK_TIMEOUT}'`);
     // 5.2a: v11's addresses are informational. Stored on the order (never on the customer's saved addresses), and the
-    // sale refused, unstored, when they would move it out of the tax zone the till priced it in.
+    // sale refused when they would move it out of the tax zone the till priced it in.
     const { billing, shipping: shippingAddress } = (command.version >= 11 && saleAddresses(payload)) || {};
     if (billing || shippingAddress) {
       const strategy = this.config.taxOptions.taxZoneStrategy;
@@ -1141,9 +1158,8 @@ export class OrderCreateService {
     const cashMinor = cashRoundingSum(payload);
     const goodsMinor = payload.totalMinor - cashMinor;
     const bridgeMinor = goodsMinor - serverMinor;
-    // Money P3 #7 (Front desk ruling, 2026-11-23): a bridge over the bound is not rounding. Refused, not stored: the
-    // sale rolls back with its claim (re-ruling 3: nothing raised after the first write is stored), so a resend checks
-    // again. A command already in the ledger replays its recorded answer before this point.
+    // Money P3 #7 (Front desk ruling, 2026-11-23): a bridge over the bound is not rounding. Refused: the
+    // sale rolls back with its claim, then create() keeps the refusal (#1370). A command already in the ledger replays its recorded answer before this point.
     const boundMinor = bridgeBoundMinor(order) * F;
     if (Math.abs(bridgeMinor) > boundMinor) {
       const figures = { expectedMinor: goodsMinor, serverMinor, bridgeMinor, boundMinor };

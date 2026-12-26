@@ -161,14 +161,14 @@ describe('order.create v11, AddressBasedTaxZoneStrategy', () => {
     expect(order.shippingAddress).toEqual(stored(DK));
   });
 
-  it('(i) a v11 sale with a DE shipping address is refused tax_zone_mismatch, unstored, and the v10 sale is applied', async () => {
+  it('(i) a v11 sale with a DE shipping address is refused tax_zone_mismatch, kept, and the v10 sale is applied', async () => {
     const command = sale(11, { email: 'i@example.com', shipping: DE });
     const before = await counts(command.id);
     for (const attempt of [1, 2]) {
       const result = await send(command, attempt);
       expect(result).toMatchObject({ status: 'rejected',
         error: { code: 'tax_zone_mismatch', data: { tillZone: 'Denmark', addressZone: 'Germany' } } });
-      expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+      expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 1 });
     }
     const v10 = await send(sale(10, { email: 'i@example.com' }));
     expect(v10.status).toBe('applied');
@@ -183,7 +183,7 @@ describe('order.create v11, AddressBasedTaxZoneStrategy', () => {
     const result = await send(command);
     expect(result, JSON.stringify(result)).toMatchObject({ status: 'rejected',
       error: { code: 'tax_zone_mismatch', data: { tillZone: 'Denmark', addressZone: 'Germany' } } });
-    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 1 });
     const v10 = await send(sale(10, undefined, lines));
     expect(v10.status, JSON.stringify(v10)).toBe('applied');
     expect((await readOrder(v10.serverRefs!.orderId)).totalWithTax).toBe(1000);
@@ -238,13 +238,13 @@ describe('order.create v11, AddressBasedTaxZoneStrategy', () => {
     expect(order.shippingAddress).toEqual(stored(DK));
   });
 
-  it('(m) a v11 sale with DK billing and DE shipping is refused tax_zone_mismatch, unstored', async () => {
+  it('(m) a v11 sale with DK billing and DE shipping is refused tax_zone_mismatch, kept', async () => {
     const command = sale(11, { email: 'm@example.com', billing: DK, shipping: DE });
     const before = await counts(command.id);
     const result = await send(command);
     expect(result).toMatchObject({ status: 'rejected',
       error: { code: 'tax_zone_mismatch', data: { tillZone: 'Denmark', addressZone: 'Germany' } } });
-    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 1 });
   });
 
   it('(n) a v11 sale with DE billing and no shipping is applied at the Denmark rate with only billing stored', async () => {
@@ -299,27 +299,27 @@ describe('order.create v11, a TaxLineCalculationStrategy that reads the postcode
       const result = await send(command, attempt);
       expect(result).toMatchObject(refusal);
       if (attempt === 1) expect(result.error!.message).toContain(command.payload.lines[0].clientLineId);
-      expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+      expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 1 });
     }
     const result = await send(sale(11, { email: 'p@example.com' }, lines));
     expect(result.status, JSON.stringify(result)).toBe('applied');
     expect((await readOrder(result.serverRefs!.orderId)).totalWithTax).toBe(1000);
   });
 
-  it('(q) a billing-only postcode that changes the rate refuses the sale, unstored', async () => {
+  it('(q) a billing-only postcode that changes the rate refuses the sale, and the refusal is kept', async () => {
     const command = sale(11, { email: 'q@example.com', billing: DK2100 });
     const before = await counts(command.id);
     expect(await send(command)).toMatchObject(refusal);
-    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 1 });
   });
 
-  it('(r) a strategy that throws without the postcode refuses the sale, unstored', async () => {
+  it('(r) a strategy that throws without the postcode refuses the sale, and the refusal is kept', async () => {
     strategy.throwWithoutPostcode = true;
     try {
       const command = sale(11, { email: 'r@example.com', shipping: DK });
       const before = await counts(command.id);
       expect(await send(command)).toMatchObject(refusal);
-      expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+      expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 1 });
     } finally {
       strategy.throwWithoutPostcode = false;
     }
@@ -354,10 +354,10 @@ describe('order.create v11, a subclass of the default TaxLineCalculationStrategy
   const refusal = { status: 'rejected', error: { code: 'tax_zone_mismatch',
     data: { tillZone: 'Denmark', addressZone: 'Denmark', cause: 'tax_lines' } } };
 
-  it('(t) a subclass of the default strategy is probed: a changed rate refuses the sale, unstored', async () => {
+  it('(t) a subclass of the default strategy is probed: a changed rate refuses the sale, and the refusal is kept', async () => {
     const command = sale(11, { email: 't@example.com', shipping: { ...DK, postcode: '2100' } });
     const before = await counts(command.id);
     expect(await send(command)).toMatchObject(refusal);
-    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 0 });
+    expect(await counts(command.id)).toEqual({ orders: before.orders, commands: 1 });
   });
 });

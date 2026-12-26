@@ -6,6 +6,15 @@
 
 - **The sales report can list its refunds.** `GET /tally/v1/reports/sales/v7` is v6's report plus `refundRows`: each refund with its order, reason, amount and time, and a minus row for a card refund that failed after it was counted. The list is null above 500 rows. v1 to v6 are unchanged. No POS app reads it yet.
 
+### Fixed
+
+- **A refused sale could be recorded later (#1370).** The till sends a sale again when no answer came back. If the store refused the first copy and a late copy arrived after the cause was put right, the late copy was recorded and a held card was charged, also when the cashier had settled the sale another way. The store now keeps the refusal, and the late copy gets the same answer. This works with every version of the POS app.
+- **Known limit:** `store_configuration`, `unsupported_currency` and `unsupported_tax_mode` are still not kept, because the till's Retry sends the same command after them. `unsupported_version` is not kept either. For these four a late copy can still be recorded.
+
+### Upgrading
+
+- **Changed behaviour for your own API clients:** after any other refusal of `order.create` that comes from the store's data, send the corrected sale with a new command id. The refused id always gets the first answer, and `idempotency_mismatch` when the payload has changed. The POS app already does this.
+
 ## 0.20.0 (2026-12-26)
 
 **A closing report now counts the money that was in the drawer when it was counted, also when a sale or a refund went over the close. A till refund that was refused because the cashier may not refund stays refused, so it cannot pay later beside a second refund. A manager can end a held refund whose card the store cannot check in Stripe.**

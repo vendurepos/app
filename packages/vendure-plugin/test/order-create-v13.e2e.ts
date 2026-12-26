@@ -44,14 +44,15 @@ describe('order.create 12 and 13', () => {
     expect(result.status).toBe('applied');
     return readOrder(result.serverRefs!.orderId);
   }
-  async function expectRefused(command: Sale, message: string, code = 'invalid_payload', send = run) {
+  /** `kept`: the command rows the refusal leaves, one for both sends when it is stored (#1370). */
+  async function expectRefused(command: Sale, message: string, code = 'invalid_payload', send = run, kept = 0) {
     const counts = async () => [await connection.rawConnection.getRepository(Order).count(),
       await connection.rawConnection.getRepository(TallyCommand).count()];
-    const before = await counts();
+    const [orders, rows] = await counts();
     const result = await send(command);
     expect(result).toMatchObject({ status: 'rejected', error: { code, message: expect.stringContaining(message) } });
     expect(await send({ ...command, attempt: 2 })).toEqual(result);
-    expect(await counts()).toEqual(before);
+    expect(await counts()).toEqual([orders, rows + kept]);
     return result;
   }
 
@@ -112,7 +113,7 @@ describe('order.create 12 and 13', () => {
   });
 
   it('R8: a reason does not grant exemption permission', async () => {
-    await expectRefused(mug(), 'TallyPosTaxExempt is required to exempt a sale from tax', 'forbidden', environment.run);
+    await expectRefused(mug(), 'TallyPosTaxExempt is required to exempt a sale from tax', 'forbidden', environment.run, 1);
   });
 
   it('R9: an inclusive channel still refuses exemption', async () => {
@@ -124,7 +125,7 @@ describe('order.create 12 and 13', () => {
     };
     try {
       await setMode(true);
-      await expectRefused(mug(), 'Tax exemption is unavailable on a channel whose prices include tax', 'tax_exempt_prices_include_tax');
+      await expectRefused(mug(), 'Tax exemption is unavailable on a channel whose prices include tax', 'tax_exempt_prices_include_tax', run, 1);
     } finally {
       await setMode(false);
     }

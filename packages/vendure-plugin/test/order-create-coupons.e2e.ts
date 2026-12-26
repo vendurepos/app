@@ -131,10 +131,14 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     expect(await connection.getRepository(ctx, TallyCommand).countBy({ id: command.id })).toBe(0);
     expect(await connection.getRepository(ctx, Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } })).toBe(0);
   }
+  async function kept(command: Sale) {
+    expect(await connection.getRepository(ctx, TallyCommand).findOneBy({ id: command.id })).toMatchObject({ status: 'rejected' });
+    expect(await connection.getRepository(ctx, Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } })).toBe(0);
+  }
   async function refused(command: Sale, code: string) {
     const result = await submit(command);
     expect(result).toMatchObject({ status: 'rejected', error: { code } });
-    await unstored(command);
+    await (code === 'invalid_payload' ? unstored : kept)(command);
     return result.error!;
   }
   const stock = () => connection.getRepository(ctx, StockLevel).find({
@@ -249,7 +253,7 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     }
   });
 
-  it('R1: disabling a priced code rolls everything back, and a resend after re-enabling records it', async () => {
+  it('R1: disabling a priced code rolls everything back, and a new command after re-enabling records it', async () => {
     const p = await promotion('DISABLE');
     const { command } = await sale(['disable']);
     const before = await stock();
@@ -258,7 +262,7 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     expect((await refused(command, 'coupon_invalid')).data).toEqual({ couponCode: 'disable', storeCode: 'COUPON_CODE_INVALID_ERROR' });
     expect(await stock()).toEqual(before);
     await change(p, { enabled: true });
-    expect((await recorded(command)).order.couponCodes).toEqual(['DISABLE']);
+    expect((await recorded({ ...command, id: randomUUID() })).order.couponCodes).toEqual(['DISABLE']);
   });
 
   it('R2: changed percentages report every mismatching coupon with both amounts', async () => {
@@ -365,7 +369,7 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     expect(winner.status).toBe('applied');
     expect(loser).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',
       data: { couponCode: row, storeCode: 'COUPON_CODE_LIMIT_ERROR' } } });
-    await unstored(second.command);
+    await kept(second.command);
     expect(await uses(p)).toBe(1);
     if (row === 'R7') {
       const { command, coupons } = second;
@@ -376,7 +380,7 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
       Reflect.deleteProperty(payload.display!, 'coupons');
       payload.lines[0].discountMinor = payload.discountMinor = discountMinor;
       payload.display!.lines[0].discounts.push({ discountId: 'manual', amountMinor: discountMinor });
-      const { order } = await recorded(command);
+      const { order } = await recorded({ ...command, id: randomUUID() });
       expect(order.totalWithTax).toBe(total);
       expect(order.promotions).toEqual([]);
       expect(order.couponCodes).toEqual([]);
@@ -445,7 +449,7 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     expect(winner.status).toBe('applied');
     expect(loser).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',
       data: { couponCode: row, storeCode: 'COUPON_CODE_LIMIT_ERROR' } } });
-    await unstored(second);
+    await kept(second);
     expect(updates).toEqual([]);
   });
 
@@ -557,7 +561,7 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
       const loser = results.find(({ result }) => result.status !== 'applied')!;
       expect(loser.result).toMatchObject({ status: 'rejected', error: { code: 'coupon_invalid',
         data: { couponCode: 'B1257', storeCode: 'COUPON_CODE_LIMIT_ERROR' } } });
-      await unstored(loser.command);
+      await kept(loser.command);
     });
   });
 

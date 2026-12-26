@@ -30,7 +30,7 @@ describe('till route permissions', () => {
     Object.assign(command.payload, { taxExempt: true, taxExemptReason: { text: 'Registered charity' } });
     return command;
   }
-  let refusedExempt: ReturnType<typeof exemptMug>;
+  let refusedExempt: ReturnType<typeof exemptMug>, appliedExempt: ReturnType<typeof exemptMug>;
   const headers = (extra: Record<string, string>) => ({
     'Content-Type': 'application/json', 'X-Tally-Protocol': '1', ...extra,
   });
@@ -142,14 +142,14 @@ describe('till route permissions', () => {
     expect(POS_TILL_PERMISSIONS).not.toContain('TallyPosTaxExempt');
   });
 
-  it('X2: a TallyPosSell-only exempt sale is refused forbidden, unstored, and its /info offers no exemption', async () => {
+  it('X2: a TallyPosSell-only exempt sale is refused forbidden, and its /info offers no exemption', async () => {
     const token = await tokenWith('TallyPosSell');
     refusedExempt = exemptMug();
     const response = await post({ commands: [refusedExempt] }, token);
     expect(response.status).toBe(200);
     expect(response.body.results[0]).toMatchObject({ id: refusedExempt.id, status: 'rejected',
       error: { code: 'forbidden', message: 'TallyPosTaxExempt is required to exempt a sale from tax' } });
-    expect(await ledgerFor(refusedExempt)).toBeNull();
+    expect(await ledgerFor(refusedExempt)).toMatchObject({ status: 'rejected' });
     expect(await ordersFor(refusedExempt)).toEqual([]);
     const body = await infoOf(token);
     expect(body).toMatchObject({ taxExempt: false, taxExemptCoupons: false });
@@ -163,19 +163,22 @@ describe('till route permissions', () => {
     expect(response.status).toBe(200);
     expect(response.body.results[0]).toMatchObject({ id: command.id, status: 'rejected',
       error: { code: 'forbidden', message: 'TallyPosTaxExempt is required to exempt a sale from tax' } });
-    expect(await ledgerFor(command)).toBeNull();
+    expect(await ledgerFor(command)).toMatchObject({ status: 'rejected' });
     expect(await ordersFor(command)).toEqual([]);
     const body = await infoOf(token);
     expect(body).toMatchObject({ taxExempt: false, taxExemptCoupons: false });
     expect(Object.hasOwn(body, 'taxExemptReason')).toBe(false);
   });
 
-  it('X4: with TallyPosTaxExempt the exempt sale applies untaxed, including the id X2 refused', async () => {
+  it('X4: with TallyPosTaxExempt the id X2 refused stays refused, and its sale applies untaxed under a new id', async () => {
     const token = await tokenWith('TallyPosSell', 'TallyPosTaxExempt');
     expect(await infoOf(token)).toMatchObject({ taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false });
-    const response = await post({ commands: [refusedExempt] }, token);
-    expect(response.body.results[0]).toMatchObject({ id: refusedExempt.id, status: 'applied' });
-    const orders = await ordersFor(refusedExempt);
+    appliedExempt = { ...refusedExempt, id: orderCommand([]).id };
+    expect((await post({ commands: [refusedExempt] }, token)).body.results[0]).toMatchObject({ id: refusedExempt.id, status: 'rejected', error: { code: 'forbidden' } });
+    expect(await ordersFor(refusedExempt)).toEqual([]);
+    const response = await post({ commands: [appliedExempt] }, token);
+    expect(response.body.results[0]).toMatchObject({ id: appliedExempt.id, status: 'applied' });
+    const orders = await ordersFor(appliedExempt);
     expect(orders).toHaveLength(1);
     const [order] = orders;
     expect(order.totalWithTax).toBe(order.total);
@@ -186,7 +189,9 @@ describe('till route permissions', () => {
     const token = await tokenWith('TallyPosSell');
     const command = mug();
     expect((await post({ commands: [command] }, token)).body.results[0]).toMatchObject({ id: command.id, status: 'applied' });
-    expect((await post({ commands: [refusedExempt] }, token)).body.results[0]).toMatchObject({ id: refusedExempt.id, status: 'duplicate' });
+    expect((await post({ commands: [appliedExempt] }, token)).body.results[0]).toMatchObject({ id: appliedExempt.id, status: 'duplicate' });
+    expect((await post({ commands: [refusedExempt] }, token)).body.results[0]).toMatchObject({ id: refusedExempt.id, status: 'rejected', error: { code: 'forbidden' } });
+    expect(await ordersFor(refusedExempt)).toHaveLength(1); // X4's: both ids carry the same sale
   });
 
   it('X6: a TallyPosTaxExempt-only administrator is refused: exempting does not grant selling', async () => {
