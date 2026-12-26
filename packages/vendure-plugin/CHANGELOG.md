@@ -19,7 +19,7 @@
 ### Fixed
 
 - **One refund could be paid twice (#1305).** This needed four steps: the first request of a refund hung in the store, the cashier's second try was refused because that cashier may not refund, a new refund was made, and the first request then went on. The refused refund is now kept under its id, and the first request finds it and does not pay. This works with every version of the POS app.
-- **The same could happen after a refusal that can be put right (#1366).** When the second try was refused because the payment method was disabled or unavailable, or because of the order's state, the cashier check or the payload, the first request could still pay beside a new refund. The store now remembers the refusal, and the first request pays nothing. Sending the same refund again still works once the cause is gone.
+- **The same could happen after a refusal that can be put right (#1366).** When the second try was refused because the payment method was disabled or unavailable, or because of the order's state or the payload, the first request could still pay beside a new refund. The store now remembers the refusal, and the first request pays nothing. The same holds when the first refund still waits behind another command in its request. Sending the same refund again still works once the cause is gone.
 
 ### Upgrading
 
@@ -34,7 +34,7 @@
 - A refund that no closing report names is in none of them. A closing report from before the update does not change.
 - When a sale is refused after the close and never sent again, its cash stays in the closing report that took it.
 - When another till or the Dashboard refunds the same order while the first request is still running, both can pay if the order has enough money left. The store has not heard of the first request yet.
-- A copy of a refund that only reaches the store after a refusal that can be put right looks the same as a new send, and can pay beside a new refund. The current POS app sends no such copy.
+- A copy of a refund that only reaches the store after a refusal that can be put right looks the same as a new send, and can pay beside a new refund. The first request can also still pay when the refusal comes from a server that runs 0.19.0 or older, so update every server. The current POS app sends no such copy.
 
 ## 0.19.0 (2026-12-25)
 

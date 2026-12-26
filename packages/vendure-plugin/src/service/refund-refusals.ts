@@ -61,6 +61,7 @@ export class RefundRefusals {
     return `Stripe already has ${sum} of this refund: ${legs}.`;
   }
 
+  /** The retry marks that stand when a request starts, read once for all its refunds (#1366). */
   async retryMarks(ctx: RequestContext, commands: { id: string; type: string }[]): Promise<Map<string, string>> {
     const ids = commands.filter(c => c.type === 'order.refund' && !c.id.includes('\0')).map(c => c.id);
     if (!ids.length) return new Map();
