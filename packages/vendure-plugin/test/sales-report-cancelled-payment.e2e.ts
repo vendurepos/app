@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Refund, TransactionalConnection } from '@vendure/core';
+import { Order, Refund, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CommandResult } from '../src/vendored/commands';
@@ -120,8 +120,9 @@ describe('Sales report: a sale whose payment was cancelled (#1298)', () => {
   async function payRestByHand(orderId: string) {
     const transition = parse(`mutation Transition($orderId: ID!, $state: String!) { transitionOrderToState(id: $orderId, state: $state) {
       ... on Order { state } ... on OrderStateTransitionError { message transitionError } } }`);
-    const arranging = await adminClient.query(transition, { orderId, state: 'ArrangingAdditionalPayment' });
-    expect(arranging.transitionOrderToState).toEqual({ state: 'ArrangingAdditionalPayment' });
+    // Vendure's own order process never reopens a delivered order; a store with its own process can.
+    const repo = server.app.get(TransactionalConnection).rawConnection.getRepository(Order);
+    await repo.update(environment.decode(orderId), { state: 'ArrangingAdditionalPayment' });
     const { addManualPaymentToOrder } = await adminClient.query(parse(`mutation Pay($orderId: ID!, $transactionId: String!) {
       addManualPaymentToOrder(input: { orderId: $orderId, method: "cash-5", transactionId: $transactionId, metadata: {} }) {
         ... on Order { state } ... on ErrorResult { message } } }`), { orderId, transactionId: `manual-${randomUUID()}` });
