@@ -354,7 +354,7 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(await release(second)).toEqual(releaseOf(second, 'not_readable'));
     const refusal = await post(b);
     expect(refusal).toMatchObject(required(b, 2000));
-    expect(refusal.error?.message).toContain('20.00 EUR of this sale');
+    expect(refusal.error?.message).toContain('20.00 EUR of refunds on this sale');
     expect(refusal.error?.data).toMatchObject({ refunds: expect.arrayContaining([a, second].map(command =>
       expect.objectContaining({ clientRefundId: command.payload.clientRefundId, amountMinor: 1000 }))) });
     expect(await rows(sale)).toHaveLength(0);
