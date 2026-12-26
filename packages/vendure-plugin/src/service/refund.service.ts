@@ -94,7 +94,7 @@ export class RefundService {
       if (timeRefusal) return timeRefusal;
       if (!ctx.userHasPermissions([tallyPosRefund.Permission])) {
         if (heldError) throw heldError;
-        return refuse(id, 'forbidden', 'TallyPosRefund is required to refund');
+        throw new Unstored(refuse(id, 'forbidden', 'TallyPosRefund is required to refund'));
       }
       // ADR 0010 decision 2: a failed card refund counts as failed in Vendure's refundable-amount check; committed before this command's locks.
       const reconcileId = this.orders.decodeId(payload.orderId);
