@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The sales report can list its refunds.** `GET /tally/v1/reports/sales/v7` is v6's report plus `refundRows`: each refund with its order, reason, amount and time, and a minus row for a card refund that failed after it was counted. The list is null above 500 rows. v1 to v6 are unchanged. No POS app reads it yet.
+
 ## 0.20.0 (2026-12-26)
 
 **A closing report now counts the money that was in the drawer when it was counted, also when a sale or a refund went over the close. A till refund that was refused because the cashier may not refund stays refused, so it cannot pay later beside a second refund. A manager can end a held refund whose card the store cannot check in Stripe.**
@@ -18,7 +24,6 @@
 - **A refund that is paid out in a later session (#595).** The closure names the refunds its drawer was counted against (register version 7, `refundIds`). Vendure takes off those, at its own amounts, and each refund counts in one closure only.
 - A manager's approval worked out by the store (`counted`) takes both lists, so it counts the same refunds and held payments as the closure.
 - **A manager can end a refund whose card cannot be read (#1323).** Before, a refund stayed held for good when the store could not read a card of the sale, for example after it changed its Stripe account. `refundRelease` now takes `unreadConfirmed: true`. The store asks Stripe again before the next refund of that sale that pays nothing to a card. If it still cannot see whether the first refund was paid, a manager must approve that refund too (`refund_approval_required`, `refundInDoubt`). This needs an updated POS app.
-- **The sales report can list its refunds.** `GET /tally/v1/reports/sales/v7` is v6's report plus `refundRows`: each refund with its order, reason, amount and time, and a minus row for a card refund that failed after it was counted. The list is null above 500 rows. v1 to v6 are unchanged. No POS app reads it yet.
 
 ### Fixed
 
