@@ -91,11 +91,12 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     expect(token).toBeTruthy();
     return { Authorization: `Bearer ${token}` };
   }
-  async function raw(command: unknown, auth = { Authorization: `Bearer ${adminClient.getAuthToken()}` }) {
+  async function batch(commands: unknown[], auth = { Authorization: `Bearer ${adminClient.getAuthToken()}` }) {
     const response = await fetch(`${base}/tally/v1/commands`, { method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Tally-Protocol': '1', ...auth }, body: JSON.stringify({ commands: [command] }) });
+      headers: { 'Content-Type': 'application/json', 'X-Tally-Protocol': '1', ...auth }, body: JSON.stringify({ commands }) });
     return { status: response.status, body: await response.json() };
   }
+  const raw = (command: unknown, auth?: { Authorization: string }) => batch([command], auth);
   async function post(command: unknown, auth?: { Authorization: string }): Promise<CommandResult> {
     const response = await raw(command, auth);
     expect(response.status).toBe(200);
@@ -114,7 +115,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
       tillExpected: { cash: 0 }, counted: { cash: 0 }, periodSalesTotalMinor: 0, periodRefundsTotalMinor: 0, perpetualSalesTotalMinor: 0,
       perpetualRefundsTotalMinor: 0, unsyncedCount: 0, unsyncedTotalMinor: 0, softwareVersion: '3.0.0-next.1', orderIds: [], movementIds: [] }))).toMatchObject({ status: 'applied' });
   }
-  async function sell(tenders: Array<'card' | 'cash'> = ['card']) {
+  async function sell(tenders: Array<'card' | 'cash'> = ['card'], session?: Awaited<ReturnType<typeof openSession>>) {
     const command = orderCommand([{ variantId: variantIds.mug[0], quantity: tenders.length, unitPriceMinor: 800 }]);
     const createdAt = new Date().toISOString();
     const payments = tenders.map(method => {
@@ -125,7 +126,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
         currency: 'eur', metadata: { tally_client_payment_id: clientPaymentId } });
       return { clientPaymentId, method: 'external', methodId: 'stripe-terminal', amountMinor: 1000, reference: pi };
     });
-    const result = await post({ ...command, version: 10, createdAt, payload: { ...command.payload, createdAt, payments } });
+    const result = await post({ ...command, version: 10, createdAt, payload: { ...command.payload, ...session, createdAt, payments } });
     expect(result, JSON.stringify(result.error)).toMatchObject({ status: 'applied' });
     const id = result.serverRefs!.orderId;
     const { order } = await adminClient.query(parse('query Order($id: ID!) { order(id: $id) { payments { id transactionId } } }'), { id });
@@ -135,8 +136,8 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     return { id, cards: cards.filter(card => intents.has(card.transactionId)) };
   }
   type Sale = Awaited<ReturnType<typeof sell>>;
-  async function tillRefund(sale: Sale, version = 4, destination = 'original_method') {
-    return envelope('order.refund', version, { clientRefundId: randomUUID(), orderId: sale.id, ...await openSession(), cashierRef: 'found-cashier',
+  async function tillRefund(sale: Sale, version = 4, destination = 'original_method', session?: Awaited<ReturnType<typeof openSession>>) {
+    return envelope('order.refund', version, { clientRefundId: randomUUID(), orderId: sale.id, ...(session ?? await openSession()), cashierRef: 'found-cashier',
       createdAt: new Date().toISOString(), lines: [], shippingMinor: 0, adjustmentMinor: 1000, destination, reason: 'Returned at till', totalMinor: 1000 });
   }
   type Command = Awaited<ReturnType<typeof tillRefund>>;
@@ -583,6 +584,100 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: 400 } });
     expect(await rows(sale)).toMatchObject([{ state: 'Settled', total: 400, metadata: { tallyClientRefundId: command.payload.clientRefundId } }]);
     expect(fake.createRefund).toHaveBeenCalledTimes(method === 'card' ? 1 : 0);
+  });
+
+  it.each(['cash', 'card'] as const)('(m11) A %s refund waiting behind C answers the later refusal and only B pays', async method => {
+    const session = await openSession();
+    const destination = method === 'cash' ? 'cash' : 'original_method';
+    const c = await tillRefund(await sell([method], session), 4, destination, session);
+    const sale = await sell([method], session);
+    const a = await tillRefund(sale, 4, destination, session);
+    const b = await tillRefund(sale, 4, destination, session);
+    a.payload.adjustmentMinor = a.payload.totalMinor = 400;
+    b.payload.adjustmentMinor = b.payload.totalMinor = 400;
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const payment = await connection.rawConnection.getRepository(Payment).findOneByOrFail({ order: { id: decode(sale.id) } });
+    const reached = gate(), resume = gate();
+    const original = reconciler.reconcileOrder.bind(reconciler);
+    const spy = vi.spyOn(reconciler, 'reconcileOrder').mockImplementationOnce(async (...args) => {
+      reached.open();
+      await resume.opened;
+      return original(...args);
+    });
+    const first = batch([c, a]);
+    let refusal: CommandResult;
+    try {
+      expect(await Promise.race([reached.opened, first])).toBeUndefined();
+      await methods.update({ code: payment.method }, { enabled: false });
+      try {
+        refusal = await post(a);
+        expect(refusal).toMatchObject({ id: a.id, status: 'rejected', error: { code: 'payment_method_disabled' } });
+        expect(refusal).not.toHaveProperty('retry');
+      } finally { await methods.update({ code: payment.method }, { enabled: true }); }
+      expect(await post(b)).toMatchObject({ status: 'applied', refund: { totalMinor: 400 } });
+    } finally { resume.open(); spy.mockRestore(); }
+    const response = await first;
+    expect(response.status).toBe(200);
+    expect(response.body.results).toEqual([expect.objectContaining({ id: c.id, status: 'applied' }), refusal]);
+    expect(await rows(sale)).toMatchObject([{ state: 'Settled', total: 400, metadata: { tallyClientRefundId: b.payload.clientRefundId } }]);
+    if (method === 'card') expect(stripe.filter(entry => entry.payment_intent === payment.transactionId)).toHaveLength(1);
+  });
+
+  it.each(['cash', 'card'] as const)('(m12) A %s refusal before the batch can be retried after C', async method => {
+    const session = await openSession();
+    const destination = method === 'cash' ? 'cash' : 'original_method';
+    const other = await sell([method], session);
+    const sale = await sell([method], session);
+    const c = await tillRefund(other, 4, destination, session);
+    const a = await tillRefund(sale, 4, destination, session);
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const payment = await connection.rawConnection.getRepository(Payment).findOneByOrFail({ order: { id: decode(sale.id) } });
+    await methods.update({ code: payment.method }, { enabled: false });
+    try {
+      expect(await post(a)).toMatchObject({ status: 'rejected', error: { code: 'payment_method_disabled' } });
+    } finally { await methods.update({ code: payment.method }, { enabled: true }); }
+    expect(await batch([c, a])).toMatchObject({ status: 200, body: { results: [{ id: c.id, status: 'applied' }, { id: a.id, status: 'applied' }] } });
+    expect(await rows(other)).toMatchObject([{ state: 'Settled', metadata: { tallyClientRefundId: c.payload.clientRefundId } }]);
+    expect(await rows(sale)).toMatchObject([{ state: 'Settled', metadata: { tallyClientRefundId: a.payload.clientRefundId } }]);
+  });
+
+  it('(m13) Two copies in one batch give the same refusal and a later request can retry', async () => {
+    const sale = await sell();
+    const a = await tillRefund(sale);
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    await methods.update({ code: 'stripe-terminal' }, { enabled: false });
+    try {
+      const response = await batch([a, a]);
+      expect(response.status).toBe(200);
+      const [refusal] = response.body.results;
+      expect(refusal).toMatchObject({ id: a.id, status: 'rejected', error: { code: 'payment_method_disabled' } });
+      expect(refusal).not.toHaveProperty('retry');
+      expect(response.body.results).toEqual([refusal, refusal]);
+      expect(await rows(sale)).toHaveLength(0);
+      expect(stripe).toHaveLength(0);
+    } finally { await methods.update({ code: 'stripe-terminal' }, { enabled: true }); }
+    expect(await post(a)).toMatchObject({ status: 'applied' });
+    expect(await rows(sale)).toMatchObject([{ state: 'Settled', metadata: { tallyClientRefundId: a.payload.clientRefundId } }]);
+    expect(stripe).toHaveLength(1);
+  });
+
+  it('(m14) A failed retry mark read stops the batch before the first command', async () => {
+    const session = await openSession();
+    const other = await sell(['card'], session);
+    const sale = await sell(['card'], session);
+    const c = await tillRefund(other, 4, 'original_method', session);
+    const a = await tillRefund(sale, 4, 'original_method', session);
+    const spy = vi.spyOn(server.app.get(RefundRefusals), 'retryMarks').mockRejectedValueOnce(new Error('read failed'));
+    try {
+      expect(await batch([c, a])).toMatchObject({ status: 503, body: { code: 'transient', id: c.id } });
+      expect(await rows(other)).toHaveLength(0);
+      expect(await rows(sale)).toHaveLength(0);
+      expect(stripe).toHaveLength(0);
+      expect(await ledger(c.id)).toBeNull();
+      expect(await ledger(a.id)).toBeNull();
+      expect(await batch([c, a])).toMatchObject({ status: 200, body: { results: [{ id: c.id, status: 'applied' }, { id: a.id, status: 'applied' }] } });
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally { spy.mockRestore(); }
   });
 
   it('A corrected payload can claim a retryable refusal in the same channel', async () => {

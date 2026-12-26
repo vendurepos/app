@@ -46,7 +46,7 @@ export class RefundService {
     private refusals: RefundRefusals,
   ) {}
 
-  async apply(ctx: RequestContext, command: OrderRefundEnvelope<Record<string, unknown>>, options: { requestTimeMs?: number } = {}): Promise<CommandResult | RefundResult> {
+  async apply(ctx: RequestContext, command: OrderRefundEnvelope<Record<string, unknown>>, options: { requestTimeMs?: number; retry?: string } = {}): Promise<CommandResult | RefundResult> {
     const { id, version } = command;
     const refusal = nulRefusal(command) ?? versionRefusal(id, version, 'order.refund', 'orderRefund', ORDER_REFUND_VERSIONS);
     if (refusal) return refusal;
@@ -74,10 +74,9 @@ export class RefundService {
     const { totalMinor, shippingMinor, adjustmentMinor } = payload;
     let claimed = false;
     let heldError: CommandNeedsAdminError | undefined;
-    const attempt: { retry?: string } = {};
     try {
       try {
-        const replay = await this.refusals.answer(ctx, command, attempt);
+        const replay = await this.refusals.answer(ctx, command, options);
         if (replay) return replay;
       } catch (error) {
         if (!(error instanceof CommandNeedsAdminError)) throw error;
@@ -104,7 +103,7 @@ export class RefundService {
         catch (error) { Logger.warn(`Could not reconcile Pending refunds before order.refund ${id}: ${error instanceof Error ? error.message : String(error)}`, loggerCtx); }
       }
       const applied = await this.connection.withTransaction(ctx, async tx => {
-        const claim = await this.refusals.claim(tx, command, attempt.retry);
+        const claim = await this.refusals.claim(tx, command, options.retry);
         if (claim.kind === 'superseded') return claim.result;
         if (claim.kind === 'taken') return;
         if (claim.kind === 'held') heldError = claim.error;

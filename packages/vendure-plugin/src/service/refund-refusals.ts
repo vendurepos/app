@@ -61,7 +61,16 @@ export class RefundRefusals {
     return `Stripe already has ${sum} of this refund: ${legs}.`;
   }
 
-  /** A new attempt takes its retry mark from the replay read, before reconciliation. */
+  async retryMarks(ctx: RequestContext, commands: { id: string; type: string }[]): Promise<Map<string, string>> {
+    const ids = commands.filter(c => c.type === 'order.refund' && !c.id.includes('\0')).map(c => c.id);
+    if (!ids.length) return new Map();
+    const ledger = this.connection.getRepository(ctx, TallyCommand);
+    const rows: { id: string; retry: string }[] = await ledger.query(`SELECT id, ${jsonbOf('result')} ->> 'retry' AS retry
+      FROM ${ledgerTablePath(ledger)} WHERE "channelId" = $1 AND id = ANY($2)
+      AND jsonb_typeof(${jsonbOf('result')} -> 'retry') = 'string'`, [String(ctx.channelId), ids]);
+    return new Map(rows.map(row => [row.id, row.retry]));
+  }
+
   async answer(ctx: RequestContext, command: RefundCommand, attempt?: { retry?: string }): Promise<RefundResult | undefined> {
     const { id } = command;
     const row = await this.connection.getRepository(ctx, TallyCommand).findOneBy({ id });
@@ -69,7 +78,6 @@ export class RefundRefusals {
     if (row.channelId === String(ctx.channelId) && typeof row.result?.retry === 'string') {
       const { retry, ...result } = row.result;
       if (!attempt) return result as RefundResult;
-      attempt.retry = retry;
       return undefined;
     }
     if (row.channelId !== String(ctx.channelId) || row.fingerprint !== commandFingerprint(command)) {
