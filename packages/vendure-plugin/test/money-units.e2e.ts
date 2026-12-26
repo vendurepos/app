@@ -54,7 +54,7 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
   }
   async function info(advertises: boolean, token?: string) {
     const body = await request('info', token);
-    expect(body.contracts.register).toEqual(advertises ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5]);
+    expect(body.contracts.register).toEqual(advertises ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 7]);
     if (advertises) expect(body.moneyUnits).toBe('store');
     else expect(body).not.toHaveProperty('moneyUnits');
   }
@@ -68,9 +68,9 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
     const command = open(version);
     const message = version === 5
       ? v5RefusalMessage
-      : "register version 6 is not supported on this channel: it does not carry money in the store's units; this server supports 1, 2, 3, 4, 5";
+      : "register version 6 is not supported on this channel: it does not carry money in the store's units; this server supports 1, 2, 3, 4, 5, 7";
     expect(await send(command, token)).toEqual({ id: command.id, status: 'rejected', error: { code: 'unsupported_version', message,
-      data: { register: version === 5 ? 6 : 5 } } });
+      data: { register: version === 5 ? 6 : 7 } } });
     expect(await sessions().countBy({ id: command.payload.sessionId })).toBe(0);
     expect(await commands().countBy({ id: command.id })).toBe(0);
   }
@@ -191,6 +191,57 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
         expect(await commands().countBy({ id: command.id })).toBe(0);
       }
     });
+    it('u1: a channel without store units accepts a v7 open, movement and closure', async () => {
+      await seed(5);
+      await info(false, yen.token);
+      const start = open(7);
+      await applied(start, yen.token);
+      const movementId = randomUUID();
+      await applied(envelope('register.movement.record', 7, { movementId, sessionId: start.payload.sessionId,
+        type: 'paid_in', amountMinor: 20, reason: 'float', createdAt: at }), yen.token);
+      await applied(close(7, start.payload, { movementIds: [movementId], counted: { cash: 1000020 }, refundIds: [] }), yen.token);
+    });
+    it('u2: a channel with store units refuses v5 and keeps raw amounts on a v7 closure', async () => {
+      await info(true, yen.token);
+      const start = open(7);
+      await applied(start, yen.token);
+      const old = close(5, start.payload);
+      expect(await send(old, yen.token)).toEqual({ id: old.id, status: 'rejected', error: {
+        code: 'unsupported_version', message: v5RefusalMessage, data: { register: 6 } } });
+      expect(await commands().countBy({ id: old.id })).toBe(0);
+      const command = close(7, start.payload, { refundIds: [] });
+      const figures = { expected: { cash: 1000000 }, variance: { cash: 0 } };
+      expect((await applied(command, yen.token)).register.closure).toMatchObject(figures);
+      expect(await closures().findOneByOrFail({ id: command.payload.closureId })).toMatchObject({ counted: { cash: 1000000 }, ...figures });
+    });
+    it.each([
+      { name: 'u5: a channel with store units counts held cash as sent', store: true },
+      { name: 'u6: a channel without store units counts held cash as sent', store: false },
+    ])('$name', async ({ store }) => {
+      if (!store) await seed(5);
+      await info(store, yen.token);
+      const start = open(7);
+      await applied(start, yen.token);
+      const heldPayments = [{ clientPaymentId: randomUUID(), method: 'cash', amountMinor: 600 }];
+      const result = await applied(close(7, start.payload, { heldPayments, counted: { cash: 1000600 } }), yen.token);
+      expect(result.register.closure.expected).toEqual({ cash: 1000600 });
+    });
+    it('u3: a v7 open without store units keeps the channel on legacy units after the older session is deleted', async () => {
+      await seed(5);
+      const legacy = await sessions().findOneByOrFail({ channelId: yen.id });
+      await info(false, yen.token);
+      const start = open(7);
+      await applied(start, yen.token);
+      expect(await sessions().findOneByOrFail({ id: start.payload.sessionId })).toMatchObject({ openVersion: 5 });
+      await sessions().delete({ channelId: yen.id, id: legacy.id });
+      await info(false, yen.token);
+    });
+    it('u4: a v7 open with store units stores openVersion 7', async () => {
+      await info(true, yen.token);
+      const start = open(7);
+      await applied(start, yen.token);
+      expect(await sessions().findOneByOrFail({ id: start.payload.sessionId })).toMatchObject({ openVersion: 7 });
+    });
     it('C1: the channel token isolates legacy sessions', async () => {
       await seed(5);
       await info(false, yen.token);
@@ -207,7 +258,7 @@ for (const precision of [2, 3, 0]) describe(`register money units at precision $
       await orders.create(ctx);
       for (const id of [randomUUID(), randomUUID()]) await orders.updateCustomFields(ctx, (await orders.create(ctx)).id, { tallyClientOrderId: id });
       expect(await bootstrapErrors()).toEqual([['Channel units-jpy-a (JPY, precision 2): register sessions: 3, register closures: 1, POS orders: 2. '
-        + 'It keeps register contract 1-5 without moneyUnits until that data is migrated. See "Money units per channel" in the @vendurepos/plugin README.', loggerCtx]]);
+        + 'It keeps register contracts 1-5 and 7 without moneyUnits until that data is migrated. See "Money units per channel" in the @vendurepos/plugin README.', loggerCtx]]);
     });
     it('B2: bootstrap is silent for EUR and for JPY without legacy sessions', async () => {
       await applied(open(4));

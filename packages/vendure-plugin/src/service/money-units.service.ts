@@ -35,7 +35,7 @@ export class MoneyUnitsService {
       const closures = await db.getRepository(TallyRegisterClosure).countBy({ channelId });
       const orders = await db.getRepository(Order).countBy({ channels: { id: channel.id }, customFields: { tallyClientOrderId: Not(IsNull()) } });
       Logger.error(`Channel ${channel.code} (${channel.defaultCurrencyCode}, precision ${precision}): register sessions: ${sessionCount}, `
-        + `register closures: ${closures}, POS orders: ${orders}. It keeps register contract 1-5 without moneyUnits until that data is migrated. `
+        + `register closures: ${closures}, POS orders: ${orders}. It keeps register contracts 1-5 and 7 without moneyUnits until that data is migrated. `
         + 'See "Money units per channel" in the @vendurepos/plugin README.', loggerCtx);
     }
   }

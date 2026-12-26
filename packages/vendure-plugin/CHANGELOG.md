@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+**A closing report now counts the money that was in the drawer when it was counted, also when a sale or a refund went over the close.**
+
+- One migration, `TallyPosContract71792800000000`. No new option.
+- `/tally/v1/info` lists `order.create` 16 and 17 and register version 7.
+- The figures of a sale or refund that went over a close become right when the till is updated too.
+- **Changed behaviour, also for older tills:** a closing report counts a payment only when it was taken in that report's own session, or when neither the payment nor its sale names a session. Before, it counted every payment of every sale that the till listed. The same payment id counts once in a report, and a refund that another report has already named is left out.
+
+### Added
+
+- **A part-paid sale that is left over a register close (#1344).** The till says which session took each payment (`order.create` 17, `payments[].sessionId`), and the closure names the payments that were in the drawer on unfinished sales (register version 7, `heldPayments`). Each closure then expects the cash it held.
+- **A refund that is paid out in a later session (#595).** The closure names the refunds its drawer was counted against (register version 7, `refundIds`). Vendure takes off those, at its own amounts, and each refund counts in one closure only.
+- A manager's approval worked out by the store (`counted`) takes both lists, so it counts the same refunds and held payments as the closure.
+
+### Upgrading
+
+1. **Run the migration before you start the new version.** It builds an index on the order table, and no order can be written while it does. On a store with many orders, run it outside opening hours.
+2. **While tills are updated, one refund can come off two closing reports:** the earlier one from an older till, and the later one that names it. The later one is right.
+3. **Rolling back to 0.19.0.** Let every till send its sales and closures first; 0.19.0 does not take the new versions. The new columns, table and index can stay.
+
+### Known gaps
+
+- When another session finishes a sale that names a payment of the open session, and the closing report neither lists the sale nor holds the payment, an approval by `counted` does not fit the closing report. It is refused `variance_mismatch`. Approve it by `closureId` instead.
+- The known gaps of 0.19.0 are still open. The two about closing reports (#595 and #1344) end for an updated till.
+- A refund that no closing report names is in none of them. A closing report from before the update does not change.
+- When a sale is refused after the close and never sent again, its cash stays in the closing report that took it.
+
 ## 0.19.0 (2026-12-25)
 
 **A register close that was refused because the manager's approval was no longer valid can be approved again. A till refund that was refused or held is kept, and the store says when it is over for good.**

@@ -31,7 +31,9 @@ export const TAX_EXEMPT_SUPPORT: TaxExemptSupport = { taxExempt: true, taxExempt
 // taxExemptReason (vendurepos/app#542); under 'required', an exempt sale without one is refused at every version.
 // 14 (TallyUI ADR-099) adds a custom line's informational virtual and downloadable flags: each must be true, and they are accepted and ignored (custom lines take no stock and are taxed by taxStatus/taxClass).
 // 15 adds the optional cashierCheckId (ADR 0014 Amendment 1); a refused id is a warning, never a refusal.
-export const ORDER_CREATE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+// 16 (TallyUI ADR-091) allows a fractional line quantity where the store declares decimalQuantity; this plugin does not, so a fraction stays refused.
+// 17 (TallyUI ADR-107, #1344) adds the optional payments[].sessionId, the till session that took the payment.
+export const ORDER_CREATE_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 // Fees, shipping and custom lines are honoured (ADR 0005), so /tally/v1/info advertises every accepted version.
 export const ADVERTISED_ORDER_CREATE_VERSIONS: readonly number[] = ORDER_CREATE_VERSIONS;
 
@@ -41,7 +43,8 @@ export const ADVERTISED_ORDER_CREATE_VERSIONS: readonly number[] = ORDER_CREATE_
 // 4 (TallyUI 6.11.0, desk ruling 2026-12-04) is 3 plus the closure's optional `openingFloat`.
 // 5 (TallyUI 6.30.0, #983) is 4 plus the closure's optional `countNote`.
 // 6 (TallyUI 6.33.0, Amendment 2 R9) is 5 with money in the store's units; accepted only on a channel that advertises moneyUnits 'store' (money-units.service.ts).
-export const REGISTER_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6];
+// 7 (TallyUI ADR-107, #595) is 5 plus the closure's optional refundIds and heldPayments; it says nothing about money units.
+export const REGISTER_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7];
 
 // medusapos ADR 0023: an issued approval proof is good for 15 minutes, then a v3 closure refuses it as expired.
 export const APPROVAL_TTL_MS = 15 * 60_000;

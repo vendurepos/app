@@ -65,12 +65,13 @@ export const orderLineCustomFields: CustomFieldConfig[] = [
 const orderIndexes = [
   { name: 'IDX_tally_order_register_id', field: 'tallyRegisterId' },
   { name: 'IDX_tally_order_session_id', field: 'tallySessionId' },
+  { name: 'IDX_tally_order_payment_session', field: 'tallySessionId', where: `"customFieldsTallypayments" LIKE '%"sessionId":%'` },
 ];
 
 /** Idempotent: Vendure runs plugin configuration once for runMigrations and again for bootstrap. */
 export function registerOrderIndexes() {
   const { indices } = getMetadataArgsStorage();
-  for (const { name, field } of orderIndexes) {
-    if (!indices.some(index => index.name === name)) Index(name)(CustomOrderFields.prototype, field);
+  for (const { name, field, where } of orderIndexes) {
+    if (!indices.some(index => index.name === name)) Index(name, [field], { where })(CustomOrderFields);
   }
 }
