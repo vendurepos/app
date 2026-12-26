@@ -16,6 +16,7 @@ import { buildRefundEnvelope, sendTillRefund, type RefundAttempt, type TillOrder
 
 const props: Record<string, any> = {};
 const approve = vi.fn();
+const approveDoubt = vi.fn();
 const onReload = vi.fn();
 const notice = (): RefundNeedsAdminNoticeProps => props.notice;
 vi.mock('@tallyui/pos', async (original) => {
@@ -23,7 +24,7 @@ vi.mock('@tallyui/pos', async (original) => {
   return { ...pos, releaseRefund: vi.fn(pos.releaseRefund) };
 });
 vi.mock('./refund-end-sheet', () => ({ useRefundEndSheet: () => ({
-  approve, dialog: createElement('div', { 'data-testid': 'approval-dialog' }),
+  approve, approveDoubt, dialog: createElement('div', { 'data-testid': 'approval-dialog' }),
 }) }));
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('@tallyui/components', () => {
@@ -79,6 +80,7 @@ const onRefunded = vi.fn();
 beforeEach(async () => {
   onRefunded.mockReset();
   approve.mockReset();
+  approveDoubt.mockReset();
   onReload.mockReset();
   vi.mocked(releaseRefund).mockClear();
   session = euroSession;
@@ -355,7 +357,7 @@ it('m6: without an open register a manager can still end the refund', async () =
   expect(notice().release?.onRelease).toBeTypeOf('function');
 });
 
-it('m7, m8: the store ends the held refund first, the till records it and the next refund uses two new ids', async () => {
+it('m7, m8, b4: the store ends the held refund first, the till records it and the next refund uses two new ids', async () => {
   await (await refunds.findOne(pending.id).exec())!.remove();
   await show(register('A', 'open'));
   const submit = async () => {
@@ -391,7 +393,7 @@ it('m7, m8: the store ends the held refund first, the till records it and the ne
     status: 'rejected', error: { code: 'released_by_manager', data: { ...manager, reason } },
   });
   expect(onReload).toHaveBeenCalledOnce();
-  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.ended')]);
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.refund_sheet.ended')]);
   for (const id of ['notice', 'refund-form', 'refund-send-again']) expect(all(id)).toEqual([]);
   expect(all('refund-start')).toHaveLength(1);
   await act(async () => { props['refund-start'].onPress(); });
@@ -431,4 +433,127 @@ it('m10: a local refusal goes back to the notice and leaves the sheet unchanged'
   expect(onReload).not.toHaveBeenCalled();
   expect(all('notice')).toHaveLength(1);
   for (const id of ['refund-start', 'refund-form', 'refund-message', 'refund-send-again']) expect(all(id)).toEqual([]);
+});
+
+it.each([['b3', true], ['b5', false]] as const)('%s records the release and remembers the store answer across the notice callbacks', async (_, unread) => {
+  await openHeld();
+  approve.mockResolvedValue({ ...manager, unread });
+  const release = notice().release!;
+  const { approvedBy, approvedByName } = (await release.approve!())!;
+  await show(register('B', 'open'));
+  await act(async () => { await release.onRelease({ reason: 'Reviewed', approvedBy, approvedByName }); });
+  expect(releaseRefund).toHaveBeenCalledOnce();
+  expect((await refunds.findOne(held.id).exec())!.toJSON()).toMatchObject({
+    status: 'rejected', error: { code: 'released_by_manager' },
+  });
+  expect(texts('refund-message')).toEqual([unread ? englishT('vendurepos.refund_sheet.ended_unread', { amount: '€9.52' })
+    : englishT('vendurepos.refund_sheet.ended')]);
+  expect(all('notice')).toEqual([]);
+  expect(sendTillRefund).not.toHaveBeenCalled();
+});
+
+it('b9 Check again on a release elsewhere makes no claim about Stripe', async () => {
+  await openHeld();
+  await act(async () => { notice().onCheckAgain!(); });
+  const error = { code: 'released_by_manager', message: 'Released' };
+  await act(async () => answer({ kind: 'answered', record: { ...pending, status: 'rejected', error },
+    outcome: { kind: 'rejected', released: true, error } }));
+  expect(all('notice')).toEqual([]);
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.ended_by_manager')]);
+});
+
+async function requireApproval(givenUpMinor: unknown) {
+  const last = sent().at(-1)!;
+  const error = { code: 'refund_approval_required', message: 'Store text', data: { orderId: order.id, givenUpMinor, refunds: [] } };
+  const record: PosRefund = { ...pending, status: 'rejected', commandId: last.id, id: last.payload.clientRefundId, envelope: last, error };
+  await act(async () => answer({ kind: 'answered', record, outcome: { kind: 'rejected', error, released: true } }));
+}
+
+async function newRefund() {
+  await (await refunds.findOne(pending.id).exec())!.remove();
+  await show(register('A', 'open'));
+  await act(async () => { props['refund-start'].onPress(); });
+  await act(async () => {
+    props['refund-qty-L1'].onChangeText('1');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  await act(async () => { props['refund-submit'].onPress(); });
+  expect(sendTillRefund).toHaveBeenCalledOnce();
+}
+
+it('b10, b11 waits for another press with the same form values and new ids', async () => {
+  await newRefund();
+  await requireApproval(500);
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.approval_required', { amount: '€5.00' })]);
+  expect(texts('refund-ask-manager')).toEqual(['Ask a manager']);
+  approveDoubt.mockResolvedValue(manager);
+  await act(async () => { await props['refund-ask-manager'].onPress(); });
+  expect(approveDoubt).toHaveBeenCalledWith({ orderId: 'order-1', totalMinor: 952, givenUpMinor: 500 });
+  expect(texts('refund-message')).toEqual(['Mo approved this refund. Press Refund within 15 minutes.']);
+  expect(all('refund-ask-manager')).toEqual([]);
+  expect(props['refund-qty-L1'].value).toBe('1');
+  expect(props['refund-reason'].value).toBe('Damaged');
+  expect(sendTillRefund).toHaveBeenCalledOnce();
+  await act(async () => { props['refund-submit'].onPress(); });
+  expect(sendTillRefund).toHaveBeenCalledTimes(2);
+  expect(sent()[1].id).not.toBe(sent()[0].id);
+  expect(sent()[1].payload.clientRefundId).not.toBe(sent()[0].payload.clientRefundId);
+});
+
+it('b11 closed sheet keeps the approval request and the same amount', async () => {
+  await newRefund();
+  await requireApproval(500);
+  approveDoubt.mockResolvedValue(null);
+  await act(async () => { await props['refund-ask-manager'].onPress(); });
+  expect(approveDoubt).toHaveBeenCalledOnce();
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.approval_required', { amount: '€5.00' })]);
+  expect(texts('refund-ask-manager')).toEqual(['Ask a manager']);
+  expect(sendTillRefund).toHaveBeenCalledOnce();
+});
+
+it('b12 another amount refused asks again with the new total', async () => {
+  await newRefund();
+  await requireApproval(500);
+  approveDoubt.mockResolvedValue(manager);
+  await act(async () => { await props['refund-ask-manager'].onPress(); });
+  await act(async () => { props['refund-qty-L1'].onChangeText('2'); });
+  await act(async () => { props['refund-submit'].onPress(); });
+  await requireApproval(600);
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.approval_required', { amount: '€6.00' })]);
+  expect(texts('refund-ask-manager')).toEqual(['Ask a manager']);
+  await act(async () => { await props['refund-ask-manager'].onPress(); });
+  expect(approveDoubt).toHaveBeenLastCalledWith({ orderId: 'order-1', totalMinor: 1904, givenUpMinor: 600 });
+  expect(sendTillRefund).toHaveBeenCalledTimes(2);
+});
+
+it('b11 ignores an approval that arrives after changing orders', async () => {
+  await newRefund();
+  await requireApproval(500);
+  let finish!: (value: typeof manager) => void;
+  approveDoubt.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  act(() => { void props['refund-ask-manager'].onPress(); });
+  order = { ...order, id: 'order-2' };
+  await show(register('A', 'open'));
+  await act(async () => { finish(manager); });
+  expect(all('refund-message')).toEqual([]);
+  expect(all('refund-ask-manager')).toEqual([]);
+  expect(sendTillRefund).toHaveBeenCalledOnce();
+});
+
+it('b15 Check again replaces the held notice with the approval request', async () => {
+  await openHeld();
+  await act(async () => { notice().onCheckAgain!(); });
+  await requireApproval(500);
+  expect(all('notice')).toEqual([]);
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.approval_required', { amount: '€5.00' })]);
+  expect(texts('refund-ask-manager')).toEqual(['Ask a manager']);
+  await act(async () => { props['refund-start'].onPress(); });
+  expect(all('refund-ask-manager')).toEqual([]);
+});
+
+it.each([undefined, 0, -1, 0.5, '500', Number.MAX_SAFE_INTEGER + 1])('b17 refuses givenUpMinor %s without asking a manager', async raw => {
+  await newRefund();
+  await requireApproval(raw);
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.refused_code', { code: 'refund_approval_required' })]);
+  expect(all('refund-ask-manager')).toEqual([]);
 });

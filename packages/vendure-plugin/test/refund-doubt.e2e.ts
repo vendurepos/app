@@ -150,7 +150,7 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(await approvals(command)).toMatchObject([{ approvedBy: manager.userId, takenBy: 'found-cashier', droppedKey: decode(sale.id),
       droppedCommands: { clientRefundId, amountMinor: 1000, unread } }]);
     expect(await notes(sale)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
-      note: `Refund ${clientRefundId} of 10.00 EUR was released while Stripe could not be read. The customer may already have this money by card: look in Stripe. Cashier: found-cashier. Approved by: Till Refund.` } }]);
+      note: `Refund ${clientRefundId} of 10.00 EUR was released while the card payment could not be checked in Stripe. The customer may already have part or all of it by card: look in the Stripe account that took the payment. Cashier: found-cashier. Approved by: Till Refund.` } }]);
     expect(await rows(sale)).toHaveLength(0);
     expect(fake.createRefund).not.toHaveBeenCalled();
   }
@@ -234,7 +234,7 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
   it('(r5) An unreadable card leaves a final refusal naming the release and no payment', async () => {
     const { sale, a, b, releasedAt } = await afterRelease();
     const result = { id: b.id, status: 'rejected', error: { code: 'refund_approval_required',
-      message: 'Stripe cannot be read, and 10.00 EUR of this sale was released without knowing whether Stripe paid it. The customer may already have that money by card. Look in Stripe before you hand over cash. A manager must approve this refund.',
+      message: 'The card payment cannot be checked in Stripe, and 10.00 EUR of refunds on this sale was released without knowing whether Stripe paid any of it. The customer may already have part or all of it by card. Look in the Stripe account that took the payment before you hand over cash. A manager must approve this refund.',
       data: { orderId: sale.id, givenUpMinor: 1000, refunds: [{ clientRefundId: a.payload.clientRefundId, amountMinor: 1000, approvedByName: 'Till Refund', releasedAt }] } } };
     expect(await post(b)).toEqual({ ...result, released: true });
     expect((await ledger(b.id))?.result).toEqual(result);
@@ -262,7 +262,7 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     const history = await notes(sale);
     expect(history).toHaveLength(2);
     expect(history).toContainEqual({ type: 'ORDER_NOTE', isPublic: false, data: {
-      note: `Refund ${b.payload.clientRefundId} was paid while Stripe could not be read; 10.00 EUR of this sale had been released before. Cashier: cashier-b. Approved by: Till Refund.` } });
+      note: `Refund ${b.payload.clientRefundId} was paid while the card payment could not be checked in Stripe; 10.00 EUR of refunds on this sale had been released before. Cashier: cashier-b. Approved by: Till Refund.` } });
     expect(fake.createRefund).not.toHaveBeenCalled();
   });
 
@@ -354,7 +354,7 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(await release(second)).toEqual(releaseOf(second, 'not_readable'));
     const refusal = await post(b);
     expect(refusal).toMatchObject(required(b, 2000));
-    expect(refusal.error?.message).toContain('20.00 EUR of this sale');
+    expect(refusal.error?.message).toContain('20.00 EUR of refunds on this sale');
     expect(refusal.error?.data).toMatchObject({ refunds: expect.arrayContaining([a, second].map(command =>
       expect.objectContaining({ clientRefundId: command.payload.clientRefundId, amountMinor: 1000 }))) });
     expect(await rows(sale)).toHaveLength(0);
@@ -397,6 +397,21 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
       transactionId: 're_' + randomUUID().replaceAll('-', ''), metadata: {}, paymentId: decode(sale.cards[0].id) }));
     await approve(sale);
     expect(await raw(b)).toMatchObject({ status: 503, body: { code: 'transient' } });
+    expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedAt: null }]);
+    expect(await rows(sale)).toMatchObject([{ id: pending.id, state: 'Pending' }]);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r13b) An approval cannot pay cash while a refund is pending on a payment Stripe no longer knows', async () => {
+    const { sale, b } = await afterRelease();
+    const pending = await connection.rawConnection.getRepository(Refund).save(new Refund({
+      items: 0, total: 100, shipping: 0, adjustment: 100, reason: 'test', method: 'stripe-terminal', state: 'Pending',
+      transactionId: 're_' + randomUUID().replaceAll('-', ''), metadata: {}, paymentId: decode(sale.cards[0].id) }));
+    await approve(sale);
+    const pi = sale.cards[0].transactionId;
+    fake.listRefunds.mockRejectedValue(new StripeRequestError(`No such payment_intent: '${pi}'`, 404, 'resource_missing', false));
+    expect(await post(b)).toMatchObject({ status: 'rejected', error: { code: 'payment_method_unavailable',
+      data: { stripeCheck: 'payment_unknown' } } });
     expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedAt: null }]);
     expect(await rows(sale)).toMatchObject([{ id: pending.id, state: 'Pending' }]);
     expect(fake.createRefund).not.toHaveBeenCalled();

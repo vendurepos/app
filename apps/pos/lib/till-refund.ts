@@ -288,7 +288,18 @@ export async function sendTillRefund(refunds: PosRefundCollection, transport: Co
   }
 }
 
-export type RefundMessage = { text: string; sendAgain: boolean; signInAgain: boolean; done: boolean };
+export type RefundDoubt = { orderId: string; totalMinor: number; givenUpMinor: number };
+export function refundDoubt(attempt: RefundAttempt): RefundDoubt | null {
+  if (attempt.kind !== 'answered' || attempt.outcome.kind !== 'rejected' || attempt.outcome.error.code !== 'refund_approval_required') return null;
+  const { wire, payload } = attempt.record.envelope;
+  const totalMinor = (wire ?? payload).totalMinor;
+  const givenUpMinor = attempt.outcome.error.data?.givenUpMinor;
+  if (typeof totalMinor !== 'number' || !Number.isSafeInteger(totalMinor) || totalMinor <= 0
+    || typeof givenUpMinor !== 'number' || !Number.isSafeInteger(givenUpMinor) || givenUpMinor <= 0) return null;
+  return { orderId: payload.orderId, totalMinor, givenUpMinor };
+}
+
+export type RefundMessage = { text: string; sendAgain: boolean; signInAgain: boolean; done: boolean; doubt?: RefundDoubt };
 
 /** The till refuses below 0 (#525) and the plugin refuses 0 (#469), so show the rounding-exceeds text straight away. */
 export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttempt, currency: string, t: AppT, precision = minorUnitDigits(currency)):
@@ -360,7 +371,13 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT,
       const { error } = outcome;
       if (error.data?.stripeCheck === 'payment_unknown') return message(t('vendurepos.till_refund.payment_unknown'));
       switch (error.code) {
-        case 'released_by_manager': return message(t('vendurepos.till_refund.ended'));
+        case 'released_by_manager': return message(t('vendurepos.till_refund.ended_by_manager'));
+        case 'refund_approval_required': {
+          const doubt = refundDoubt(attempt);
+          if (!doubt) return message(t('vendurepos.till_refund.refused_code', { code: error.code }));
+          const amount = toIsoMinor(doubt.givenUpMinor, precision, minorUnitDigits(currency));
+          return message(t('vendurepos.till_refund.approval_required', { amount: formatMoney({ amount, currency }) ?? '' }), { doubt });
+        }
         case 'found_refunds_unconfirmed':
           return message(error.data?.foundRefundsMinor === 0 ? t('vendurepos.till_refund.found_gone')
             : t('vendurepos.till_refund.refused_code', { code: error.code }));
