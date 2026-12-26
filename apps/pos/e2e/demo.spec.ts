@@ -3272,7 +3272,7 @@ test("Reports › this till's Refunds card opens the Refunds panel: each refund'
   await expect(panel).toHaveCount(0);
 });
 
-// The demo answers v5, which shows every card. The v4 switch is the only browser path
+// The demo answers v7, which shows every card. The v4 switch is the only browser path
 // to a hidden store card, so we can check that its open panel stays closed (#654).
 test('a store card the report hides closes its open panel, and it stays closed (#654)', async ({ page }) => {
   await page.addInitScript(key => localStorage.setItem(key, '4'), DEMO_REPORT_VERSION_KEY);
