@@ -83,6 +83,8 @@ it('reads the closure words TallyUI prints from the catalogue', () => {
     over: 'over', short: 'short', exact: 'exact', paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No sale', void: 'Void',
     discarded_parked_sale: 'Discarded parked sale', discarded_unreadable: 'Recorded at park, payments unreadable', late_refund: 'Late refund',
     late_refund_paid_before: 'Late refund, paid out before this session', late_refund_no_cash: 'Late refund, no cash',
+    cards_to_check: 'Card payments to check', late_card_payments: 'Card payments decided after their session closed',
+    late_card_confirmed: 'Confirmed', late_card_not_taken: 'Not taken', late_card_hold_open: 'Not taken, hold still open',
   });
   const keyT = ((key: string) => key) as AppT;
   expect(closureWords(keyT)).toEqual({
@@ -93,6 +95,9 @@ it('reads the closure words TallyUI prints from the catalogue', () => {
     late_refund: 'vendurepos.closure_words.late_refund',
     late_refund_paid_before: 'vendurepos.closure_words.late_refund_paid_before',
     late_refund_no_cash: 'vendurepos.closure_words.late_refund_no_cash',
+    cards_to_check: 'vendurepos.closure_words.cards_to_check', late_card_payments: 'vendurepos.closure_words.late_card_payments',
+    late_card_confirmed: 'vendurepos.closure_words.late_card_confirmed', late_card_not_taken: 'vendurepos.closure_words.late_card_not_taken',
+    late_card_hold_open: 'vendurepos.closure_words.late_card_hold_open',
   });
   const words = { ...closure, breakdowns: { ...closure.breakdowns, movements: [
     { ...(closure.breakdowns.movements as Record<string, unknown>[])[0], type: 'paid_in', reason: 'Change' },
@@ -145,6 +150,113 @@ it('z4: prints noted refunds after the late refund note and explains a cash shor
   ]);
   const cardOnly = { ...late, breakdowns: { ...late.breakdowns, noted_late_refunds: [card] } };
   expect(zReportLines(cardOnly, context, englishT)).toEqual([...before, 'Late refund, no cash €7.25', note, ...after]);
+});
+
+const cashNoteEarlier = 'Cash paid out before this session opened can show as a shortage where the drawer was next counted: at an earlier close, at this opening, or on another till that took the register over.';
+
+it('n1: names another till in the cash note when a refund paid in cash has no closure number', () => {
+  const numbered = { refund_id: 'refund-3', order_id: 'order-7', session_id: 'session-0', answer: 'paid_out',
+    by_method: { cash: 476 }, amount_minor: 476, closure_number: 2 };
+  const unnumbered = { refund_id: 'refund-5', order_id: 'order-5', session_id: 'session-x', answer: 'paid_out', by_method: { cash: 100 }, amount_minor: 100 };
+  const card = { refund_id: 'refund-4', order_id: 'order-6', session_id: 'session-x', answer: 'no_cash', by_method: { external: 725 }, amount_minor: 725 };
+  const added = (rows: object[]) => addedLines({ noted_late_refunds: rows }, 'Card expected €9.52');
+  const note = 'These refunds were made in an earlier session and are in no figure of this report.';
+  const numberedLines = ['Late refund, paid out before this session €4.76', '  In cash €4.76', '  Made in closure #2'];
+  expect(added([numbered, unnumbered])).toEqual([
+    ...numberedLines, 'Late refund, paid out before this session €1.00', '  In cash €1.00', note, cashNoteEarlier,
+  ]);
+  // A card refund without a number leaves today's note.
+  expect(added([numbered, card])).toEqual([...numberedLines, 'Late refund, no cash €7.25', note,
+    'Cash paid out before this session opened can show as a shortage where the drawer was next counted: at an earlier close, or at this opening.']);
+});
+
+/** The lines the Z gains from these breakdowns, all in one place right after `after`; the rest of the Z is as without them. */
+function addedLines(breakdowns: object, after: string, base = closure, currency = 'EUR', t = englishT): string[] {
+  const without = zReportLines(base, { ...context, currency }, t);
+  const lines = zReportLines({ ...base, breakdowns: { ...base.breakdowns, ...breakdowns } }, { ...context, currency }, t);
+  const from = without.indexOf(after) + 1, to = from + lines.length - without.length;
+  expect(from).toBeGreaterThan(0);
+  expect([...lines.slice(0, from), ...lines.slice(to)]).toEqual(without);
+  return lines.slice(from, to);
+}
+
+const carried = [
+  { order_id: 'order-7', payment_id: 'payment-7', session_id: 'session-0', closure_number: 2, closed_at: '2026-09-29T17:00:00.000Z', amount_minor: 1200 },
+  { order_id: 'order-6', payment_id: 'payment-6', session_id: 'session-x', amount_minor: 350 },
+];
+const toCheck = { count: 3, amount_minor: 2502, carried };
+const card = { order_id: 'order-9', payment_id: 'payment-9', session_id: 'session-0', closure_number: 2,
+  closed_at: '2026-09-29T17:00:00.000Z', method: 'external', state: 'captured', amount_minor: 1190 };
+const confirmed = { lines: [{ ...card, sale_count: 1, tax_rates: [{ rate_ppm: 190000, net_minor: 1000, tax_minor: 190 }] }],
+  in_minor: 1190, out_minor: 0, net_minor: 1190, sale_count: 1, tax_rates: [{ rate_ppm: 190000, net_minor: 1000, tax_minor: 190 }] };
+const unknownRow = { ...card, order_id: 'order-4', payment_id: 'payment-4', closure_number: 1, closed_at: '2026-09-28T17:00:00.000Z', amount_minor: 500 };
+const heading = 'Card payments decided after their session closed';
+const unknownLines = ['  Confirmed €5.00, closure #1, Sep 28, 2026, 17:00',
+  "    Closure #1 was closed by an earlier version, so this till can't tell whether its report counted this payment."];
+const lateNote = "These payments belong to earlier sessions. They are not in this report's sales, takings or tax.";
+
+it('c1: prints the card payments to check after the tenders and before the count note', () => {
+  const noted = { ...closure, breakdowns: { ...closure.breakdowns, variance_note: 'Till drawer jammed' } };
+  expect(addedLines({ cards_to_check: { count: 2, amount_minor: 1904 } }, 'Card expected €9.52', noted)).toEqual(['Card payments to check (2) €19.04']);
+});
+
+it('c2: prints each card payment carried over, with its closure when it has one', () => {
+  expect(addedLines({ cards_to_check: toCheck }, 'Card expected €9.52')).toEqual([
+    'Card payments to check (3) €25.02', '  Of these, closure #2, Sep 29, 2026, 17:00: €12.00', '  Of these, from an earlier session: €3.50',
+  ]);
+});
+
+it('k1: prints a late card payment confirmed, its sale and its tax, after the noted refunds', () => {
+  const noted = { ...late, breakdowns: { ...late.breakdowns, noted_late_refunds: [
+    { refund_id: 'refund-3', order_id: 'order-7', session_id: 'session-x', answer: 'paid_out', by_method: { cash: 476 }, amount_minor: 476 }] } };
+  const totals = ['  Added €11.90', '  Net change €11.90', '  Sales +1'];
+  const row = ['  Confirmed €11.90, closure #2, Sep 29, 2026, 17:00', '    Counts this sale and its tax in the totals of this list.'];
+  expect(addedLines({ late_card_payments: confirmed }, cashNoteEarlier, noted)).toEqual(
+    [heading, ...row, ...totals, '  Tax 19%: net €10.00, tax €1.90', lateNote]);
+  // A rate with a code names it, and the unknown rows follow the totals.
+  const coded = { ...confirmed, unknown: [unknownRow], tax_rates: [{ rate_ppm: 190000, code: 'DE', net_minor: 1000, tax_minor: 190 }] };
+  expect(addedLines({ late_card_payments: coded }, cashNoteEarlier, noted)).toEqual(
+    [heading, ...row, ...totals, '  Tax 19% (DE): net €10.00, tax €1.90', ...unknownLines, lateNote]);
+});
+
+it('k2: prints late card payments not taken, with the hold still open or not, and what they take off', () => {
+  const off = [{ rate_ppm: 190000, net_minor: -1000, tax_minor: -190 }];
+  const notTaken = { lines: [
+    { ...card, state: 'failed', hold_released: true, amount_minor: -1190, sale_count: -1, tax_rates: off },
+    { ...card, order_id: 'order-8', payment_id: 'payment-8', state: 'failed', hold_released: false, amount_minor: -300 },
+  ], in_minor: 0, out_minor: 1490, net_minor: -1490, sale_count: -1, tax_rates: off };
+  expect(addedLines({ late_card_payments: notTaken }, 'Card expected €9.52')).toEqual([
+    heading, '  Not taken -€11.90, closure #2, Sep 29, 2026, 17:00', '    Takes this sale and its tax off the totals of this list.',
+    '  Not taken, hold still open -€3.00, closure #2, Sep 29, 2026, 17:00',
+    '  Taken off €14.90', '  Net change -€14.90', '  Sales -1', '  Tax 19%: net -€10.00, tax -€1.90', lateNote,
+  ]);
+});
+
+it('k3: prints no totals when no late card payment has a known figure', () => {
+  const onlyUnknown = { lines: [], unknown: [unknownRow], in_minor: 0, out_minor: 0, net_minor: 0, sale_count: 0, tax_rates: [] };
+  expect(addedLines({ late_card_payments: onlyUnknown }, 'Card expected €9.52')).toEqual([heading, ...unknownLines, lateNote]);
+});
+
+it('k4: prints yen without decimals', () => {
+  expect(addedLines({ cards_to_check: { count: 1, amount_minor: 1200, carried: carried.slice(0, 1) }, late_card_payments: confirmed },
+    'Card expected ¥952', closure, 'JPY')).toEqual([
+    'Card payments to check (1) ¥1,200', '  Of these, closure #2, Sep 29, 2026, 17:00: ¥1,200',
+    heading, '  Confirmed ¥1,190, closure #2, Sep 29, 2026, 17:00', '    Counts this sale and its tax in the totals of this list.',
+    '  Added ¥1,190', '  Net change ¥1,190', '  Sales +1', '  Tax 19%: net ¥1,000, tax ¥190', lateNote,
+  ]);
+});
+
+it('reads the card payment lines from the catalogue', () => {
+  const z = 'vendurepos.z_report.';
+  const both = { cards_to_check: toCheck, late_card_payments: { ...confirmed, out_minor: 300, unknown: [unknownRow],
+    lines: [...confirmed.lines, { ...card, payment_id: 'payment-8', state: 'failed', hold_released: true, amount_minor: -300, sale_count: -1 }],
+    tax_rates: [...confirmed.tax_rates, { rate_ppm: 70000, code: 'DE', net_minor: 0, tax_minor: 0 }] } };
+  expect(addedLines(both, `${z}tender_expected`, { ...closure, counted: {}, variance: {}, expected: { external: 952 } }, 'EUR', ((key: string) => key) as AppT)).toEqual([
+    `${z}cards_to_check`, `  ${z}cards_to_check_carried`, `  ${z}cards_to_check_carried_earlier`,
+    'vendurepos.closure_words.late_card_payments', `  ${z}late_card`, `    ${z}late_card_add_sale`, `  ${z}late_card`, `    ${z}late_card_remove_sale`,
+    `  ${z}late_card_in`, `  ${z}late_card_out`, `  ${z}late_card_net`, `  ${z}late_card_sales`, `  ${z}late_card_tax`, `  ${z}late_card_tax_code`,
+    `  ${z}late_card`, `    ${z}late_card_unknown`, `${z}late_card_note`,
+  ]);
 });
 
 // z2 (#595): the whole list, so a closure without late refunds prints no line or note about them.

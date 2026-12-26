@@ -117,11 +117,18 @@ describe('SaleCart', () => {
     expect(host.textContent?.split(pos.SALE_FINISHED_ELSEWHERE_OPEN)).toHaveLength(2);
   });
 
-  it('s2 shows settle only once with or without the same error', async () => {
-    for (const error of [pos.SALE_SETTLE_ONLY, null]) {
-      await renderCart({ settleOnly: true, error });
-      expect(byId('cart-settle-only')?.textContent).toBe(pos.SALE_SETTLE_ONLY);
-      expect(host.textContent?.split(pos.SALE_SETTLE_ONLY)).toHaveLength(2);
+  it('s2 shows the settle only sentence for the order now, once, whatever settle only error is left', async () => {
+    const pending = { ...sale.order.payments[0], id: 'payment-in-motion', method: 'card', methodId: 'card', status: 'pending' as const };
+    const inMotion = { ...sale.order, payments: [...sale.order.payments, pending] };
+    for (const [order, shown, other] of [
+      [inMotion, pos.SALE_SETTLE_ONLY, pos.SALE_SETTLE_ONLY_PARK], [sale.order, pos.SALE_SETTLE_ONLY_PARK, pos.SALE_SETTLE_ONLY],
+    ] as const) {
+      for (const error of [pos.SALE_SETTLE_ONLY, pos.SALE_SETTLE_ONLY_PARK, null]) {
+        await renderCart({ order, settleOnly: true, error });
+        expect(byId('cart-settle-only')?.textContent).toBe(shown);
+        expect(host.textContent?.split(shown)).toHaveLength(2);
+        expect(host.textContent).not.toContain(other);
+      }
     }
   });
 
@@ -129,7 +136,7 @@ describe('SaleCart', () => {
     await renderCart({ settleOnly: true, finishedElsewhere: pos.SALE_FINISHED_ELSEWHERE_OPEN, error: null });
     expect(byId('cart-finished-elsewhere')?.textContent).toBe(pos.SALE_FINISHED_ELSEWHERE_OPEN);
     expect(byId('cart-settle-only')).toBeNull();
-    expect(host.textContent).not.toContain(pos.SALE_SETTLE_ONLY);
+    expect(host.textContent).not.toContain(pos.SALE_SETTLE_ONLY_PARK);
   });
 
   it('s4 leaves both warnings to the tender pane', async () => {
@@ -142,7 +149,7 @@ describe('SaleCart', () => {
 
   it('s5 shows a different error beside settle only', async () => {
     await renderCart({ settleOnly: true, error: pos.PARTIAL_UNRESOLVED });
-    expect(byId('cart-settle-only')?.textContent).toBe(pos.SALE_SETTLE_ONLY);
+    expect(byId('cart-settle-only')?.textContent).toBe(pos.SALE_SETTLE_ONLY_PARK);
     expect(host.textContent).toContain(pos.PARTIAL_UNRESOLVED);
   });
 });
