@@ -194,6 +194,8 @@ export const APP_EN = {
   'vendurepos.settings_printers.paper': 'Paper width',
   'vendurepos.settings_printers.paper_narrow': '58 mm',
   'vendurepos.settings_printers.paper_wide': '80 mm',
+  'vendurepos.settings_printers.receipt_as_image': 'Print receipts as an image',
+  'vendurepos.settings_printers.receipt_as_image_help': 'For scripts the printer cannot render (Arabic, Hebrew, Thai). Slower and larger than text.',
   'vendurepos.settings_printers.save': 'Save',
   'vendurepos.settings_printers.cancel': 'Cancel',
   'vendurepos.settings_printers.vendor_help': 'Receipts go to Epson and Star network printers directly. Other network printers print through the print dialog.',

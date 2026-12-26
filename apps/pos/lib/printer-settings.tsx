@@ -1,6 +1,6 @@
 import { useRef, useState, type JSX } from 'react';
 import { Platform } from 'react-native';
-import { Button, HStack, Input, InputField, Label, Text, ToggleGroup, ToggleGroupItem, VStack } from '@tallyui/components';
+import { Button, HStack, Input, InputField, Label, Switch, Text, ToggleGroup, ToggleGroupItem, VStack } from '@tallyui/components';
 import { mintUuid, PAPER_COLUMNS, SYSTEM_PRINTER_ID, type EscPosCodePageName, type PrinterProfile, type ReceiptPaper } from '@tallyui/pos';
 import {
   bluetoothAddress, bluetoothSupported, chooseBluetoothPrinter, isBluetoothAddress, rememberBluetoothPrinter, type BluetoothPrinterDevice,
@@ -45,7 +45,10 @@ export function PrinterSettings(): JSX.Element {
   const setMake = webUsb ? setUsbMake : webBluetooth ? setBluetoothMake : setVendor;
   const showVendor = connection === 'network' || webUsb || webBluetooth;
   const showCodePage = webUsb || webBluetooth || (connection === 'network' && (vendor === 'epson' || vendor === 'star'));
+  // Native has no drawing (and no print path yet).
+  const showReceiptAsImage = showCodePage && Platform.OS === 'web';
   const [paper, setPaper] = useState<ReceiptPaper>('80mm');
+  const [receiptAsImage, setReceiptAsImage] = useState(false);
   function openForm(profile?: PrinterProfile) {
     setEditing(profile ?? null);
     setName(profile?.name ?? '');
@@ -61,6 +64,7 @@ export function PrinterSettings(): JSX.Element {
     setPort(String(profile?.port ?? DEFAULT_PRINTER_PORT));
     setCodePage(profile ? printerCodePage(profile) : 'cp437');
     setPaper(profile ? printerPaper(profile) : '80mm');
+    setReceiptAsImage(profile?.receiptAsImage ?? false);
     setFormOpen(true);
   }
   async function testPrint(profile: PrinterProfile) {
@@ -89,6 +93,7 @@ export function PrinterSettings(): JSX.Element {
       port: connection === 'network'
         ? (Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535 ? portNumber : DEFAULT_PRINTER_PORT) : undefined,
       ...(showCodePage && { codePage }),
+      ...(showReceiptAsImage && { receiptAsImage }),
       columns: PAPER_COLUMNS[paper],
     });
     if (connection === 'bluetooth' && bluetoothDevice) rememberBluetoothPrinter(id, bluetoothDevice);
@@ -194,6 +199,14 @@ export function PrinterSettings(): JSX.Element {
             testID={`printer-paper-${item}`} accessibilityLabel={item === '58mm' ? t('vendurepos.settings_printers.paper_narrow') : t('vendurepos.settings_printers.paper_wide')}
             className={paper === item ? 'bg-secondary' : undefined}><Text>{item === '58mm' ? t('vendurepos.settings_printers.paper_narrow') : t('vendurepos.settings_printers.paper_wide')}</Text></ToggleGroupItem>)}
         </ToggleGroup>
+        {showReceiptAsImage && <HStack space="sm" className="items-center justify-between">
+          <VStack className="min-w-0 flex-1">
+            <Text>{t('vendurepos.settings_printers.receipt_as_image')}</Text>
+            <Text testID="printer-receipt-image-help" className="text-muted-foreground text-xs">{t('vendurepos.settings_printers.receipt_as_image_help')}</Text>
+          </VStack>
+          <Switch testID="printer-receipt-image" accessibilityLabel={t('vendurepos.settings_printers.receipt_as_image')}
+            checked={receiptAsImage} onCheckedChange={setReceiptAsImage} />
+        </HStack>}
         <Button testID="printer-save" disabled={name.trim() === ''} onPress={save}><Text>{t('vendurepos.settings_printers.save')}</Text></Button>
         <Button testID="printer-cancel" variant="outline" onPress={() => setFormOpen(false)}><Text>{t('vendurepos.settings_printers.cancel')}</Text></Button>
         {connection === 'network' && vendor === 'generic' && <Text testID="printer-vendor-help">
