@@ -176,6 +176,24 @@ it('refuses unknown units and converts both the live float and closure cash once
   } finally { fetch.mockRestore(); }
 });
 
+it('r4: reads a closure of register contract 8 as the same Closure without its two fields, in any store unit', async () => {
+  const fields = { leftOut: { orderIds: ['order-8'], paymentIds: ['payment-8'] }, latePayments: [{ clientOrderId: 'order-7', clientPaymentId: 'payment-7',
+    sessionId: 'session-7', state: 'captured', amountMinor: 1500000, saleCount: 1, taxRates: [{ ratePpm: 100000, netMinor: 1363600, taxMinor: 136400 }] }] };
+  const closures = async (item: object, units: Parameters<typeof fetchChannelClosures>[2]) => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ items: [{ id: read.registerId }] }))
+      .mockResolvedValueOnce(Response.json({ session: null, closures: { items: [item] } }));
+    try {
+      return (await fetchChannelClosures({ url: 'https://store.test', token: 't' } as Session, options.storeKey, units)).closures;
+    } finally { fetch.mockRestore(); }
+  };
+  for (const [currency, cash] of [['EUR', 15000], ['JPY', 150]] as const) {
+    const units = { precision: 2, currency, capabilities: { moneyUnits: 'store' as const } };
+    const plain = await closures(read, units);
+    expect(plain[0].counted.cash).toBe(cash);
+    expect(await closures({ ...read, ...fields }, units)).toEqual(plain);
+  }
+});
+
 const remote = closureFromRead(read, options.storeKey);
 const names = { 'drawer-2': 'Front counter' };
 

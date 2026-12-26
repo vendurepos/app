@@ -96,7 +96,7 @@ second copy on the other.
      TallyPosHashedAttemptIdentifiers1792400000000, TallyPosParkedIndexBothKinds1792500000000,
      TallyPosDroppedCommands1792600000000,
      TallyPosTerminalLeg1792700000000,
-     TallyPosContract71792800000000,
+     TallyPosContract71792800000000, TallyPosContract81792900000000,
    } from '@vendurepos/plugin';
 
    export const config: VendureConfig = {
@@ -114,7 +114,7 @@ second copy on the other.
          TallyPosHashedAttemptIdentifiers1792400000000, TallyPosParkedIndexBothKinds1792500000000,
          TallyPosDroppedCommands1792600000000,
          TallyPosTerminalLeg1792700000000,
-         TallyPosContract71792800000000,
+         TallyPosContract71792800000000, TallyPosContract81792900000000,
          /* your own migrations */
        ],
        // …
@@ -142,6 +142,7 @@ second copy on the other.
    Upgrading to `TallyPosDroppedCommands1792600000000`: run the migration before starting the new version. It adds two nullable columns and a unique partial index to `tally_register_approval`, for the records of till updates a manager dropped. A rollback can leave them in place; the old version ignores them. Running its `down` deletes every dropped-till-updates record, and with it the only copy of those updates.
    Upgrading to `TallyPosTerminalLeg1792700000000`: run the migration before starting the new version, with no card payment in progress at any till. A leg collected by the old version has no ledger row: `find` answers `unknown_payment`, its uncaptured hold lapses at Stripe, and the till asks for payment again. A rollback can leave the table in place; the old version ignores it. Run `down` only with no card payment in progress: it deletes every leg record, including the closes that prevent a released leg from being charged later.
    Upgrading to `TallyPosContract71792800000000`: run the migration before starting the new version. It adds two nullable columns to `tally_register_closure`, the table `tally_register_closure_refund` (which refund each closure counted) and a partial index on the order table. Building the index reads the order table once, and no order can be written while it runs, so on a store with many orders run it outside opening hours. A rollback can leave all of it in place; the old version ignores it. Before you roll back, let every till send its sales and closures: the old version does not take `order.create` 17 or register version 7. Running its `down` deletes the record of which refund each closure counted, so after a later upgrade a refund could be taken off a second closure.
+   Upgrading to `TallyPosContract81792900000000`: run the migration before starting the new version. It adds two nullable text columns, `leftOut` and `latePayments`, to `tally_register_closure`. A rollback can leave them in place; the old version ignores them. Before you roll back, let every till send its closures: the old version does not take register version 8. Running its `down` drops both columns and what register version 8 closures recorded in them.
    A replay is matched on the channel and the set of command ids alone: the same ids with different payloads return the record first stored, so a till never re-sends changed payloads under command ids it has already sent.
 
 2. POS orders send no order-confirmation email. If you use `@vendure/email-plugin` (an
@@ -419,7 +420,7 @@ Version 16 (TallyUI ADR-091) allows a fractional line quantity where the store d
 
 ### Register version 2: resume, take-over and unknown sessions
 
-The plugin implements register contract versions 1 to 7. `/tally/v1/info` lists `"register": [1, 2, 3, 4, 5, 6, 7]` on channels that advertise store money units and omits 6 elsewhere. Versions 3 to 7 are below. The design is ADR 0006 (`docs/adr/0006-register-v2.md`), after TallyUI ADR-078.
+The plugin implements register contract versions 1 to 8. `/tally/v1/info` lists `"register": [1, 2, 3, 4, 5, 6, 7, 8]` on channels that advertise store money units and omits 6 elsewhere. Versions 3 to 8 are below. The design is ADR 0006 (`docs/adr/0006-register-v2.md`), after TallyUI ADR-078.
 
 - Every open records the till's `deviceId`; a version 2 open also records `deviceName`.
 - **Resume.** A version 2 open from the till that holds the register's live session resumes that session instead of opening a new one. The id the till sent becomes a permanent alias: later commands and orders naming it act on the live session, and its sales count in the live figures.
@@ -502,21 +503,32 @@ Version 7 (TallyUI ADR-107, ADR-080 amendment 8) is version 5 with two additions
 - **A counted approval can differ from the closure.** The live figure counts a payment that names this session on any order the store has; the closure counts it only when it lists the order or holds the payment. The closure is then refused `register_approval_invalid` with `variance_mismatch`, and a new counted approval gives the same figure. An approval by `closureId` works. The same happens with a payment that names no session on an order that names none: the closure counts it and the live figure does not.
 - The store takes the closure's word for its held payments, as it does for `orderIds`. It does not check a held amount against the sale that follows.
 
+### Register version 8: what a closure left out, and its late card payments
+
+Version 8 (TallyUI 6.58.0, #1378) is version 7 with two optional additions: `register.closure.submit` may carry `leftOut` and `latePayments`. It says nothing about money units: the amounts are in the same unit as `counted`. The other four register commands are the same at version 8 as at version 7. Run the bundled migration `TallyPosContract81792900000000`, or generate your own, first.
+
+- `leftOut` is `{ orderIds, paymentIds }`: the sales and the payments that the till left out of this closure. A payment is left out when the till did not know its outcome yet, or knew that it had failed.
+- `latePayments` lists the card payments of earlier sessions that were settled after their own closure, and that this closure shows: `{ clientOrderId, clientPaymentId, sessionId, state, amountMinor }` each, with `saleCount` and `taxRates` when the sale itself counts here. `state` is `captured` or `failed`.
+- **The store keeps both as sent, and no figure reads them.** `expected`, `variance`, the approval threshold and the approval proof are the same with and without them.
+- The store does not look the ids up. An id it does not know is no error.
+- An id is a string of 1 to 64 characters, and stands once in its list; in `latePayments` that holds for `clientPaymentId`. An amount may be negative, and is 0 only with `saleCount`. A wrong shape, or either field below version 8, is refused `invalid_payload` and nothing is stored.
+- The register read returns both, also to a caller without `ApproveTallyPosVariance`: they hold ids and card amounts of earlier sessions, not the figures of this drawer.
+
 ### Money units per channel
 
 A POS channel sells only its default currency: `order.create` refuses a sale in any other currency, even one the channel offers, with `unsupported_currency`. Every money unit and register figure below is therefore the default currency's.
 
 Register contract 6 has version 5's exact fields. Every money figure is in the store's units: for example, at precision 2 a float of ¥10,000 is sent and stored as `1000000`. The plugin does not convert it.
 
-`GET /tally/v1/info` adds `moneyUnits: 'store'` and lists register versions 1–7 when the store precision equals the channel currency's ISO digits. All seven versions then use identical numbers. When the precision is finer, the channel advertises only if it has no session (open or closed) whose `openVersion` is null or below 6. Otherwise, or when the precision is coarser or the digits cannot be determined, `/info` omits `moneyUnits` and lists versions 1–5 and 7.
+`GET /tally/v1/info` adds `moneyUnits: 'store'` and lists register versions 1–8 when the store precision equals the channel currency's ISO digits. All eight versions then use identical numbers. When the precision is finer, the channel advertises only if it has no session (open or closed) whose `openVersion` is null or below 6. Otherwise, or when the precision is coarser or the digits cannot be determined, `/info` omits `moneyUnits` and lists versions 1–5, 7 and 8.
 
-On an advertising channel with finer precision, new commands below version 6 are refused with `unsupported_version` and `{ register: 6 }`: update the till to TallyUI 6.33.0 or later. A non-advertising channel refuses version 6 with `unsupported_version` and `{ register: 7 }`. Neither refusal is stored; previously recorded commands still replay.
+On an advertising channel with finer precision, new commands below version 6 are refused with `unsupported_version` and `{ register: 6 }`: update the till to TallyUI 6.33.0 or later. A non-advertising channel refuses version 6 with `unsupported_version` and `{ register: 8 }`. Neither refusal is stored; previously recorded commands still replay.
 
 TallyUI 6.33.0 is not enough on its own to make such a store work. Two gaps remain:
 - **No VendurePOS till yet.** The VendurePOS till app refuses to sign in to a store whose precision differs from its currency's digits until its remaining money conversions ship (vendurepos/app#1004).
 - **Some refunds are refused.** TallyUI up to and including 6.34.0 works out a till refund's total wrongly there when the sale has a till discount or a rounding line (TallyUI #2431). The till refuses the refund, or the plugin refuses it as `amount_mismatch`. Nothing is refunded.
 
-At server startup, each finer-precision channel with legacy sessions gets one error line naming its code, currency, precision and counts of register sessions, closures and POS orders. It keeps register contracts 1–5 and 7 without `moneyUnits` until that data is migrated. The plugin rewrites nothing.
+At server startup, each finer-precision channel with legacy sessions gets one error line naming its code, currency, precision and counts of register sessions, closures and POS orders. It keeps register contracts 1–5, 7 and 8 without `moneyUnits` until that data is migrated. The plugin rewrites nothing.
 
 `POST /tally/v1/terminal/collect` `amountMinor` is always hundredths (Stripe minor = ISO minor = Vendure raw): the plugin refuses card collection on any store whose precision is not 2 or whose currency is not two-decimal, so the till sends it unconverted.
 Vendure also assigns every order to the default channel, so on a default channel the line's POS-order count includes every channel's POS orders.
@@ -546,6 +558,7 @@ A till or back office reads one register of the active channel, to show or repri
 - The answer is `{ version: 1, register, counters, session, closures }`. `session` is the live session, or `null` when none is open. `closures` is `{ items, totalItems, skip, take }`, newest first, each item with the figures frozen at `register.closure.submit`.
 - A live `session` carries `openVersion`: the register contract version of the `register.session.open` that created it. It is `null` for a session stored before the plugin kept the version, which the store treats as version 1. Each live session in `GET /tally/v1/registers` carries it too. Both are additive at version 1.
 - Each closure item also carries `countNote`: the note a version 5 closure sent, cleaned, or `null`. Like `expected`, `variance` and `tillExpected`, it is left out for a caller without `ApproveTallyPosVariance`, because a cashier's note on the count usually names the shortfall.
+- Each closure item also carries `leftOut` and `latePayments`, exactly as a version 8 closure sent them, or `null`. The amounts in `latePayments` are in the closure's own unit, the same as its `counted`. TallyUI 6.58.0 does not read either field and does not convert these amounts; a client that shows them must convert them on a channel whose `/info` says `moneyUnits: 'store'`, where the store's units differ from the currency's, and nowhere else. Both are additive at version 1.
 - Each closure item also carries `countedFloatMinor` (its session's opening float), `paidInMinor` and `paidOutMinor`: the `paid_in` and `paid_out` movements in its `movementIds` that its `expected` counted, skipping each one voided by a void in that same list. The three fields are additive at version 1.
 - A live `session` also carries `movements`, every movement of the session oldest first (`id`, `type`, `amountMinor`, `reason`, `voids`, `createdAt`, `createdBy`), and `paidInMinor` and `paidOutMinor` over all of them under the closure item's rule, all additive at version 1.
 - `skip` (default 0) and `take` (default 20, at most 100) page the closures. Any other value answers 400 `invalid_query`.

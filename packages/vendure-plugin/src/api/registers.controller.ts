@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
 import { Allow, Ctx, Permission, RequestContext } from '@vendure/core';
 import { tallyPosSell } from '../config/permissions';
+import type { TallyRegisterClosure } from '../entities/register.entities';
 import { RegisterApprovalService, approvalBody } from '../service/register-approval.service';
 import { blindRegisterRead } from '../service/register-blind';
 import { RegisterService } from '../service/register.service';
@@ -48,6 +49,9 @@ export type TallyClosureRead = {
   orderIds: string[]; movementIds: string[];
   /** Register v5's count note (#983), null when none; omitted for a caller without ApproveTallyPosVariance. */
   countNote?: string | null;
+  /** Register v8's two fields as the till sent them, null when it sent none; amounts in the closure's own unit. Not withheld from a
+   * blind till: they hold ids and earlier sessions' card amounts, never this drawer's figures. */
+  leftOut: TallyRegisterClosure['leftOut']; latePayments: TallyRegisterClosure['latePayments'];
   countedFloatMinor: number; paidInMinor?: number; paidOutMinor?: number; receivedAt: string;
   /** #332: the closure used a manager's approval proof, so `approvedBy` is that manager's user id; false for every other closure. */
   approvalVerified: boolean;

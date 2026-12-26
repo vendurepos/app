@@ -63,6 +63,8 @@ type ClosureSubmitPayload = RegisterClosureSubmitPayload & {
   countNote?: string;
   refundIds?: string[];
   heldPayments?: NonNullable<TallyRegisterClosure['heldPayments']>;
+  leftOut?: NonNullable<TallyRegisterClosure['leftOut']>;
+  latePayments?: NonNullable<TallyRegisterClosure['latePayments']>;
 };
 type ConflictCode = RegisterConflictCode | 'register_approval_required' | 'register_approval_invalid';
 const sameFigures = (a: Record<string, number>, b: Record<string, number>) =>
@@ -73,7 +75,7 @@ const closureRead = (row: TallyRegisterClosure, session: TallyRegisterSession, m
   closureId: row.id, sessionId: row.sessionId, registerId: row.registerId, number: row.number, businessDay: row.businessDay,
   openedAt: row.openedAt, closedAt: row.closedAt, closedBy: row.closedBy, approvedBy: row.approvedBy,
   tillExpected: row.tillExpected, counted: row.counted, expected: row.expected, variance: row.variance,
-  countNote: row.countNote,
+  countNote: row.countNote, leftOut: row.leftOut, latePayments: row.latePayments,
   periodSalesTotalMinor: row.periodSalesTotalMinor, periodRefundsTotalMinor: row.periodRefundsTotalMinor,
   perpetualSalesTotalMinor: row.perpetualSalesTotalMinor, perpetualRefundsTotalMinor: row.perpetualRefundsTotalMinor,
   unsyncedCount: row.unsyncedCount, unsyncedTotalMinor: row.unsyncedTotalMinor, softwareVersion: row.softwareVersion,
@@ -87,7 +89,7 @@ export type RegisterEnvelope = RegisterCommandEnvelope<Record<string, unknown>>;
 type Status = 'open' | 'counting' | 'closed' | 'superseded';
 
 /**
- * TallyUI's five register commands at contract versions 1 to 7 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
+ * TallyUI's five register commands at contract versions 1 to 8 (ADR-078 adds the open's resume and take-over, ADR-082 the closure's
  * manager approval, ADR 0011 its opening float, #983 its count note and ADR-107 its refund ids and held payments), each in its own transaction, in
  * order.create's step order: shape, replay read, strict fields and client time, claim, the register's lock, the
  * state checks, the writes and the stored result. ADR-107 counts a payment in the session that took it.
@@ -120,9 +122,9 @@ export class RegisterService {
         if (advertises && command.version < 6) return refuse(id, 'unsupported_version',
           `register version ${command.version} is not supported on this channel: it carries money in the store's units (moneyUnits 'store'); update the till to TallyUI 6.33.0 or later`, { register: 6 });
         if (!advertises && command.version === 6) return refuse(id, 'unsupported_version',
-          "register version 6 is not supported on this channel: it does not carry money in the store's units; this server supports 1, 2, 3, 4, 5, 7", { register: 7 });
-        // MoneyUnitsService needs openVersion < 6 to see ISO minor units. A stored 7 could turn store units on over ISO data.
-        if (!advertises && command.version === 7) openVersion = 5;
+          "register version 6 is not supported on this channel: it does not carry money in the store's units; this server supports 1, 2, 3, 4, 5, 7, 8", { register: 8 });
+        // MoneyUnitsService needs openVersion < 6 to see ISO minor units. A stored 7 or 8 could turn store units on over ISO data.
+        if (!advertises && command.version >= 7) openVersion = 5;
       }
       // 3. A lone surrogate (#515), unknown fields and map keys (ADR-070 d1), then the client-time stage (field-kinds.md): unstored.
       const lone = ledger.loneSurrogateRefusal(id, command);
@@ -427,6 +429,8 @@ export class RegisterService {
         countNote: countNoteOf(p.countNote) ?? null,
         refundIds: p.refundIds ?? null,
         heldPayments: p.heldPayments ?? null,
+        leftOut: p.leftOut ?? null,
+        latePayments: p.latePayments ?? null,
         softwareVersion: p.softwareVersion, orderIds: p.orderIds, movementIds: p.movementIds, expected, variance, commandId,
       });
       if (named.length) {

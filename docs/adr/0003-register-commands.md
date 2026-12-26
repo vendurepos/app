@@ -195,6 +195,15 @@ version:
   (`IDX_tally_order_payment_session`). The query writes its predicate out
   as a literal, so that Postgres can match the index.
 
+Amended 2026-12-26 (#1378; register version 8): `leftOut` and `latePayments` are
+stored facts. `expected`, `variance`, the approval threshold and the approval
+proof do not read them. The store already leaves an unsettled Stripe Terminal
+payment out of `expected`, so it agrees with the till while the card is open. If
+the card settles before the closure arrives, the store counts it, and to take it
+off again would hide money the store holds. The threshold reads cash only, so a
+card in either field cannot ask for a manager. The register read gives both back
+as sent, and a stored closure is never rewritten.
+
 ### 6. Vendored from `@tallyui/core@3.0.0-next.1`, not a dependency
 
 `@tallyui/core` has a required `react` peer, which would land in every

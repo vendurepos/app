@@ -605,12 +605,15 @@ describe('order.create on Stripe Terminal tenders', () => {
     const registerId = randomUUID(), sessionId = randomUUID();
     const date = `2026-03-${day}`, createdAt = `${date}T12:00:00Z`;
     const headers = { Authorization: `Bearer ${adminClient.getAuthToken()}` };
-    const open = { id: randomUUID(), type: 'register.session.open', version: 1, createdAt, deviceId: 'report-till', attempt: 1,
-      payload: { registerId, sessionId, openedAt: createdAt, countedFloatMinor: 0 } };
-    const response = await fetch(`${base}/tally/v1/commands`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', 'X-Tally-Protocol': '1' },
-      body: JSON.stringify({ commands: [open] }) });
-    expect(response.status).toBe(200);
-    expect((await response.json()).results[0]).toMatchObject({ status: 'applied' });
+    async function apply(type: string, version: number, fields: Record<string, unknown>) {
+      const command = { id: randomUUID(), type, version, createdAt, deviceId: 'report-till', attempt: 1,
+        payload: { registerId, sessionId, openedAt: createdAt, ...fields } };
+      const response = await fetch(`${base}/tally/v1/commands`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', 'X-Tally-Protocol': '1' },
+        body: JSON.stringify({ commands: [command] }) });
+      expect(response.status).toBe(200);
+      expect((await response.json()).results[0]).toMatchObject({ status: 'applied' });
+    }
+    await apply('register.session.open', 1, { countedFloatMinor: 0 });
     async function read(path: string) {
       const response = await fetch(`${base}/tally/v1/${path}`, { headers });
       expect(response.status).toBe(200);
@@ -628,6 +631,13 @@ describe('order.create on Stripe Terminal tenders', () => {
       sell(...payments: TenderPayment[]) { return sellCommand(sale(...payments)); },
       sellAs(cashierRef: string, ...payments: TenderPayment[]) { return sellCommand(sale(...payments), cashierRef); },
       async session() { return (await read(`registers/${registerId}`)).session; },
+      async close(fields: Record<string, unknown>) {
+        await apply('register.closure.submit', 8, { closureId: randomUUID(), number: 1, closedAt: createdAt,
+          periodSalesTotalMinor: 0, periodRefundsTotalMinor: 0, perpetualSalesTotalMinor: 0, perpetualRefundsTotalMinor: 0,
+          unsyncedCount: 0, unsyncedTotalMinor: 0, softwareVersion: '3.0.0-next.1', movementIds: [], ...fields });
+        const { closures } = await read(`registers/${registerId}`);
+        return closures.items.find((item: { sessionId: string }) => item.sessionId === sessionId);
+      },
       report(version: 'v1' | 'v5' = 'v5', filterRegister = true, cashierId?: string) {
         const params = new URLSearchParams({ from: `${date}T00:00:00Z`, to: `${date}T23:59:59Z`, ...(filterRegister && { registerId }) });
         if (cashierId !== undefined) params.set('cashierId', cashierId);
@@ -671,6 +681,24 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(report.notPaid).toEqual({ orderCount: 1, salesMinor: leg.amountMinor, receivedMinor: 0, received: [], note: notPaidNote,
         orders: [{ code: result.serverRefs!.displayId, amountMinor: leg.amountMinor }] });
     }
+  });
+
+  it.each([
+    { name: 'uncertain', prepare: makeCaptureUncertain, warning: 'payment_capture_uncertain', state: 'Authorized' },
+    { name: 'refused', prepare: () => { fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false)); },
+      warning: 'payment_capture_failed', state: 'Error' },
+  ])('(c22b) closes at version 8 with a card that is $name: the store leaves it out of expected on its own', async ({ prepare, warning, state }) => {
+    const till = await reportTill(20), leg = card(sale().payload.totalMinor - 300), command = sale(cash(300), leg);
+    prepare();
+    const result = await till.sellCommand(command);
+    expect(result).toMatchObject({ warnings: [{ code: warning }] });
+    expect((await orderOf(result)).payments.find(payment => payment.transactionId === leg.reference)?.state).toBe(state);
+    const orderIds = [command.payload.clientOrderId], sent = { leftOut: { orderIds, paymentIds: [leg.clientPaymentId] }, latePayments: [] };
+    const item = await till.close({ orderIds, tillExpected: { cash: 300 }, counted: { cash: 300 }, ...sent });
+    expect(item).toMatchObject({ expected: { cash: 300 }, variance: { cash: 0 } });
+    expect(item.expected.external ?? 0).toBe(0);
+    expect(item.variance.external ?? 0).toBe(0);
+    expect({ leftOut: item.leftOut, latePayments: item.latePayments }).toEqual(sent);
   });
 
   it('(c23) counts a sale once when an admin settles its uncertain capture later', async () => {
