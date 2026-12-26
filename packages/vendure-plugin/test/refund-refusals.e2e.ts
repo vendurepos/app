@@ -212,6 +212,16 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     expect(fake.createRefund).not.toHaveBeenCalled();
   });
 
+  it('(z1b) Held, failed at Stripe, resent by a cashier without the refund right', async () => {
+    const { command, refund } = await hold(await sell());
+    const before = await ledger(command.id);
+    const expected = holdOf(command, refund);
+    refund.status = 'failed';
+    expect(await raw(command, await tokenWith(['TallyPosSell']))).toEqual(expected);
+    expect(await ledger(command.id)).toEqual(before);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
   it('(z2) Held, resent and still refused', async () => {
     const { command, refund } = await hold(await sell());
     refuseNext(command, 'quantity_exceeds');
