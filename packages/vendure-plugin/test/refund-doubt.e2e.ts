@@ -6,6 +6,7 @@ import { RECONCILE_TASK_MAX_PAYMENTS } from '../src/config/pending-refund-task';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { TallyRegisterApproval } from '../src/entities/register.entities';
 import { TallyCommand } from '../src/entities/tally-command.entity';
+import { ledgerTablePath } from '../src/service/command-ledger';
 import { MAX_APPROVAL_FAILURES_PER_ACTOR } from '../src/service/constants';
 import { OrderCreateService } from '../src/service/order-create.service';
 import { PendingRefundReconciler, tillRefundKey } from '../src/service/pending-refund-reconciler';
@@ -88,16 +89,17 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(await post(envelope('register.session.open', 1, { ...session, openedAt: new Date().toISOString(), countedFloatMinor: 5000 }))).toMatchObject({ status: 'applied' });
     return session;
   }
-  async function sell(count = 1) {
-    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: count, unitPriceMinor: 800 }]);
+  async function sell(count = 1, cashUnits = 0) {
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: count + cashUnits, unitPriceMinor: 800 }]);
     const createdAt = new Date().toISOString();
-    const payments = Array.from({ length: count }, () => {
+    const terminal = Array.from({ length: count }, () => {
       const clientPaymentId = randomUUID();
       const pi = 'pi_' + randomUUID().replaceAll('-', '');
       intents.set(pi, { object: 'payment_intent', id: pi, status: 'succeeded', amount: 1000, amount_capturable: 0, amount_received: 1000,
         currency: 'eur', metadata: { tally_client_payment_id: clientPaymentId } });
       return { clientPaymentId, method: 'external', methodId: 'stripe-terminal', amountMinor: 1000, reference: pi };
     });
+    const payments = cashUnits ? [{ clientPaymentId: randomUUID(), method: 'cash', amountMinor: cashUnits * 1000 }, ...terminal] : terminal;
     const result = await post({ ...command, version: 10, createdAt, payload: { ...command.payload, createdAt, payments } });
     expect(result, JSON.stringify(result.error)).toMatchObject({ status: 'applied' });
     const id = result.serverRefs!.orderId;
@@ -105,7 +107,7 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     const cards: Array<{ id: string; transactionId: string }> = order.payments;
     cards.sort((a, b) => Number(decode(a.id)) - Number(decode(b.id)));
     fake.listRefunds.mockClear();
-    return { id, cards };
+    return { id, cards: cards.filter(card => intents.has(card.transactionId)) };
   }
   type Sale = Awaited<ReturnType<typeof sell>>;
   async function tillRefund(sale: Sale) {
@@ -152,6 +154,224 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(await rows(sale)).toHaveLength(0);
     expect(fake.createRefund).not.toHaveBeenCalled();
   }
+
+  async function afterRelease(cashUnits = 2, count = 1) {
+    const sale = await sell(count, cashUnits), a = await tillRefund(sale), b = await tillRefund(sale);
+    fake.listRefunds.mockRejectedValue(outage);
+    const released = await release(a);
+    expect(released).toEqual(releaseOf(a, 'not_readable'));
+    fake.listRefunds.mockClear();
+    return { sale, a, b, releasedAt: released.body.release.releasedAt };
+  }
+  const approvalRows = () => connection.rawConnection.getRepository(TallyRegisterApproval);
+  const forSale = (sale: Sale) => ({ kind: 'refund_in_doubt' as const, droppedKey: decode(sale.id) });
+  async function approve(sale: Sale, totalMinor = 1000, givenUpMinor = 1000) {
+    const refundInDoubt = { orderId: sale.id, totalMinor, givenUpMinor };
+    const response = await fetch(`${base}/tally/v1/register-approvals`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminClient.getAuthToken()}` },
+      body: JSON.stringify({ refundInDoubt, refundedBy: 'cashier-b', username: manager.username, password: 'till-password' }) });
+    const body = await response.json();
+    expect(response.status, JSON.stringify(body)).toBe(200);
+    expect(body).toEqual({ refundApproval: { ...refundInDoubt, approvedBy: manager.userId, approvedByName: 'Till Refund', expiresAt: expect.any(String) } });
+    expect(Date.parse(body.refundApproval.expiresAt)).toBeGreaterThan(Date.now());
+  }
+  const required = (b: Command, givenUpMinor = 1000) => ({ id: b.id, status: 'rejected', released: true, error: {
+    code: 'refund_approval_required', data: { orderId: b.payload.orderId, givenUpMinor } } });
+  const appliedCash = { status: 'applied', refund: { totalMinor: 1000, byMethod: { cash: 1000 } } };
+
+  it('(r1) The cash plan checks Stripe again and goes ahead when nothing was paid', async () => {
+    const { sale, b } = await afterRelease();
+    fake.listRefunds.mockImplementation(list);
+    expect(await post(b)).toMatchObject(appliedCash);
+    expect(fake.listRefunds).toHaveBeenCalledTimes(2); // reconciliation, then under the order lock
+    expect(fake.listRefunds).toHaveBeenCalledWith(sale.cards[0].transactionId);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect(await notes(sale)).toHaveLength(1);
+  });
+
+  it('(r1c) A card plan goes ahead when nothing was paid', async () => {
+    const { sale, b } = await afterRelease(0);
+    fake.listRefunds.mockImplementation(list);
+    expect(await post(b)).toMatchObject({ status: 'applied' });
+    expect(fake.createRefund).toHaveBeenCalledTimes(1);
+    expect(await rows(sale)).toMatchObject([{ transactionId: stripe[0].id }]);
+  });
+
+  it.each([['(r2)', 2], ['(r2c)', 0]] as const)('%s A is recorded before B asks to confirm the found refund', async (_, cash) => {
+    const { sale, a, b } = await afterRelease(cash);
+    const refund = landed(sale, a);
+    fake.listRefunds.mockImplementation(list);
+    expect(await post(b)).toMatchObject({ status: 'rejected', error: { code: 'found_refunds_unconfirmed', data: { foundRefundsMinor: 1000 } } });
+    expect(await rows(sale)).toMatchObject([{ transactionId: refund.id, metadata: { tallyClientRefundId: a.payload.clientRefundId, tallyFoundAtStripe: expect.any(String) } }]);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 2, 3])('(r3) Version %i names the found Stripe refund before paying cash', async version => {
+    const { sale, a, b } = await afterRelease();
+    const refund = landed(sale, a);
+    fake.listRefunds.mockImplementation(list);
+    expect(await post({ ...b, version })).toMatchObject({ status: 'rejected', error: { code: 'payment_method_unavailable',
+      message: expect.stringContaining(`refund_mismatch: Stripe refund ${refund.id} for 1000`) } });
+    expect(await rows(sale)).toMatchObject([{ transactionId: refund.id }]);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r4) A Stripe refund above the card payment cannot be recorded and blocks cash', async () => {
+    const { sale, a, b } = await afterRelease();
+    const refund = landed(sale, a);
+    refund.amount = 1001;
+    fake.listRefunds.mockImplementation(list);
+    expect(await post(b)).toMatchObject({ status: 'rejected', error: { code: 'payment_method_unavailable',
+      message: `Vendure did not settle the refund under payment method stripe-terminal (refund_mismatch: Stripe refund ${refund.id} for 1001 is not recorded in Vendure; reconcile in Stripe before refunding); nothing was refunded` } });
+    expect(await rows(sale)).toHaveLength(0);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r5) An unreadable card leaves a final refusal naming the release and no payment', async () => {
+    const { sale, a, b, releasedAt } = await afterRelease();
+    const result = { id: b.id, status: 'rejected', error: { code: 'refund_approval_required',
+      message: 'Stripe cannot be read, and 10.00 EUR of this sale was released without knowing whether Stripe paid it. The customer may already have that money by card. Look in Stripe before you hand over cash. A manager must approve this refund.',
+      data: { orderId: sale.id, givenUpMinor: 1000, refunds: [{ clientRefundId: a.payload.clientRefundId, amountMinor: 1000, approvedByName: 'Till Refund', releasedAt }] } } };
+    expect(await post(b)).toEqual({ ...result, released: true });
+    expect((await ledger(b.id))?.result).toEqual(result);
+    fake.listRefunds.mockImplementation(list);
+    expect(await post(b)).toEqual({ ...result, released: true });
+    expect(await rows(sale)).toHaveLength(0);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r5c) Stripe still cannot be read on a card plan', async () => {
+    const { sale, b } = await afterRelease(0);
+    expect(await raw(b)).toMatchObject({ status: 503, body: { code: 'transient' } });
+    expect(await rows(sale)).toHaveLength(0);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r6) Approval pays cash once and adds one private note', async () => {
+    const { sale, b } = await afterRelease();
+    await approve(sale);
+    expect(await post(b)).toMatchObject(appliedCash);
+    expect(await post(b)).toMatchObject({ status: 'duplicate' });
+    expect(await rows(sale)).toMatchObject([{ total: 1000, metadata: { tallyClientRefundId: b.payload.clientRefundId } }]);
+    expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedAt: expect.any(Date), usedByCommandId: b.id, takenBy: 'cashier-b',
+      variance: null, approvedBy: manager.userId, droppedCommands: { totalMinor: 1000, givenUpMinor: 1000 } }]);
+    const history = await notes(sale);
+    expect(history).toHaveLength(2);
+    expect(history).toContainEqual({ type: 'ORDER_NOTE', isPublic: false, data: {
+      note: `Refund ${b.payload.clientRefundId} was paid while Stripe could not be read; 10.00 EUR of this sale had been released before. Cashier: cashier-b. Approved by: Till Refund.` } });
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r7) A 503 at the ledger write rolls back approval use and the note until retry', async () => {
+    const { sale, b } = await afterRelease();
+    await approve(sale);
+    const repo = connection.rawConnection.getRepository(TallyCommand);
+    const table = ledgerTablePath(repo);
+    await repo.query(`ALTER TABLE ${table} ADD CONSTRAINT no_applied CHECK ("status" <> 'applied') NOT VALID`);
+    try {
+      expect((await raw(b)).status).toBe(503);
+      expect(await ledger(b.id)).toBeNull();
+      expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedAt: null, usedByCommandId: null }]);
+      expect(await rows(sale)).toHaveLength(0);
+      expect(await notes(sale)).toHaveLength(1);
+    } finally { await repo.query(`ALTER TABLE ${table} DROP CONSTRAINT no_applied`); }
+    expect(await post(b)).toMatchObject(appliedCash);
+    expect(await rows(sale)).toHaveLength(1);
+    expect(await notes(sale)).toHaveLength(2);
+    expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedByCommandId: b.id }]);
+  });
+
+  it('(r8a) An approval for another sale cannot pay this refund', async () => {
+    const { sale, b } = await afterRelease();
+    fake.listRefunds.mockImplementation(list);
+    const other = await afterRelease();
+    await approve(other.sale);
+    expect(await post(b)).toMatchObject(required(b));
+    expect(await rows(sale)).toHaveLength(0);
+    expect(await approvalRows().findBy(forSale(other.sale))).toMatchObject([{ usedAt: null }]);
+  });
+
+  it.each([['(r8b)', 999, 1000], ['(r8c)', 1000, 999]] as const)(
+    '%s The refund total and the sum in doubt must both match', async (_, total, sum) => {
+      const { sale, b } = await afterRelease();
+      await approve(sale, total, sum);
+      expect(await post(b)).toMatchObject(required(b));
+      expect(await rows(sale)).toHaveLength(0);
+      expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedAt: null }]);
+    });
+
+  it('(r8d) An expired approval cannot pay', async () => {
+    const { sale, b } = await afterRelease();
+    await approve(sale);
+    await approvalRows().update(forSale(sale), { expiresAt: new Date(Date.now() - 1000) });
+    expect(await post(b)).toMatchObject(required(b));
+    expect(await rows(sale)).toHaveLength(0);
+  });
+
+  it('(r8e) A used approval cannot pay another refund of the same amount', async () => {
+    const { sale, b } = await afterRelease();
+    await approve(sale);
+    expect(await post(b)).toMatchObject(appliedCash);
+    const next = await tillRefund(sale);
+    expect(await post(next)).toMatchObject(required(next));
+    expect(await rows(sale)).toHaveLength(1);
+    expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedByCommandId: b.id }]);
+  });
+
+  it('(r9) Another till sees the refusal and can send a new refund with approval', async () => {
+    const { sale, a, b } = await afterRelease();
+    b.deviceId = 'second-till';
+    expect(b.payload.registerId).not.toBe(a.payload.registerId);
+    expect(await post(b)).toMatchObject(required(b));
+    await approve(sale);
+    expect(await post(b)).toMatchObject(required(b));
+    const next = { ...b, id: randomUUID(), payload: { ...b.payload, clientRefundId: randomUUID() } };
+    expect(await post(next)).toMatchObject(appliedCash);
+    expect(await rows(sale)).toMatchObject([{ metadata: { tallyRegisterId: b.payload.registerId, tallyClientRefundId: next.payload.clientRefundId } }]);
+  });
+
+  it('(r10) Two releases count once each even when both name two unread cards', async () => {
+    const { sale, a, b } = await afterRelease(2, 2);
+    await approve(sale);
+    const second = await tillRefund(sale);
+    expect(await release(second)).toEqual(releaseOf(second, 'not_readable'));
+    const refusal = await post(b);
+    expect(refusal).toMatchObject(required(b, 2000));
+    expect(refusal.error?.message).toContain('20.00 EUR of this sale');
+    expect(refusal.error?.data).toMatchObject({ refunds: expect.arrayContaining([a, second].map(command =>
+      expect.objectContaining({ clientRefundId: command.payload.clientRefundId, amountMinor: 1000 }))) });
+    expect(await rows(sale)).toHaveLength(0);
+    await approve(sale, 1000, 2000);
+    expect(await post(await tillRefund(sale))).toMatchObject(appliedCash);
+    expect(await rows(sale)).toHaveLength(1);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it.each([1000, 2500])('(r11) A newly unreadable second card stops a refund of %i even with approval', async amount => {
+    const sale = await sell(2, 2), a = await tillRefund(sale), b = await tillRefund(sale);
+    fake.listRefunds.mockImplementation(async pi => { if (pi === sale.cards[0].transactionId) throw outage; return list(pi); });
+    await expectDoubt(sale, a, [sale.cards[0].transactionId]);
+    fake.listRefunds.mockRejectedValue(outage);
+    b.payload.totalMinor = b.payload.adjustmentMinor = amount;
+    await approve(sale, amount);
+    expect(await raw(b)).toMatchObject({ status: 503, body: { code: 'transient' } });
+    expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedAt: null }]);
+    expect(await rows(sale)).toHaveLength(0);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r12) Approval cannot refund a card to destination cash', async () => {
+    const { sale, b } = await afterRelease(0);
+    b.payload.destination = 'cash';
+    const refused = { status: 'rejected', error: { code: 'invalid_payload',
+      message: `destination: cash cannot refund Stripe Terminal payment ${sale.cards[0].id}; refund it to original_method` } };
+    expect(await post(b)).toMatchObject(refused);
+    await approve(sale);
+    expect(await post(b)).toMatchObject(refused);
+    expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedAt: null }]);
+    expect(await rows(sale)).toHaveLength(0);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
 
   it('(u1) An unreadable card without confirmation leaves nothing stored', async () => {
     const sale = await sell(), command = await tillRefund(sale);

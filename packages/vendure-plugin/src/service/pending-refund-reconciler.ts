@@ -376,7 +376,7 @@ export class PendingRefundReconciler {
     if (payment.state !== 'Settled') return [];
     const [{ now }] = await refunds.query('SELECT EXTRACT(EPOCH FROM clock_timestamp())::float8 AS now');
     const doubts = await refundDoubts(this.connection.getRepository(ctx, TallyRegisterApproval), [order.id]);
-    const found = this.withoutRow(listed, payment, now, doubts.get(String(order.id))).filter(({ id, status, amount, currency }) => {
+    const found = this.withoutRow(listed, payment, now, new Set(doubts.get(String(order.id))?.map(d => d.clientRefundId))).filter(({ id, status, amount, currency }) => {
       const problem = !['succeeded', 'pending', 'requires_action'].includes(status) ? `its status ${status} is unknown`
         : this.moneyPrecision() !== STRIPE_AMOUNT_DECIMALS ? `Vendure keeps money with ${this.moneyPrecision()} decimals, not ${STRIPE_AMOUNT_DECIMALS}`
           : currency?.toUpperCase() !== order.currencyCode ? `its currency is ${currency ?? 'not given'}, not ${order.currencyCode}` : undefined;
@@ -548,7 +548,7 @@ export class PendingRefundReconciler {
       where: { state: 'Settled', transactionId: In([...byIntent.keys()]) }, relations: ['refunds', 'order', 'order.channels'], order: { id: 'ASC' },
     });
     const doubts = await refundDoubts(this.connection.rawConnection.getRepository(TallyRegisterApproval), payments.map(payment => payment.order.id));
-    return payments.filter(isTallyStripePayment).map(payment => ({ payment, lacking: this.withoutRow(byIntent.get(payment.transactionId)!, payment, now, doubts.get(String(payment.order.id))) }))
+    return payments.filter(isTallyStripePayment).map(payment => ({ payment, lacking: this.withoutRow(byIntent.get(payment.transactionId)!, payment, now, new Set(doubts.get(String(payment.order.id))?.map(d => d.clientRefundId))) }))
       .filter(({ lacking }) => lacking.length).map(({ payment, lacking }) => ({ payment, oldest: Math.min(...lacking.map(({ created }) => created ?? now)) }))
       .sort((left, right) => left.oldest - right.oldest).map(({ payment }) => payment);
   }

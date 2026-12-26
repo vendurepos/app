@@ -22,18 +22,18 @@ type RefundCommand = OrderRefundEnvelope<Record<string, unknown>>;
  * A copy that passed the check earlier would still pay. */
 const STORED_REFUSALS: ReadonlySet<string> = new Set([
   'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
-  'not_till_order', 'no_open_session', 'forbidden', 'found_refunds_unconfirmed', PLATFORM_ERROR_CODE,
+  'not_till_order', 'no_open_session', 'forbidden', 'found_refunds_unconfirmed', 'refund_approval_required', PLATFORM_ERROR_CODE,
 ]);
 
 @Injectable()
 export class RefundRefusals {
   constructor(private connection: TransactionalConnection, private orders: OrderCreateService, private reconciler: PendingRefundReconciler) {}
 
-  private async inspect(tx: RequestContext, command: RefundCommand) {
+  private async inspect(tx: RequestContext, command: RefundCommand, recordedOnly = false) {
     const payload = command.payload as unknown as OrderRefundPayload;
     const orderId = this.orders.decodeId(payload.orderId);
     if (orderId === undefined) return { possible: false, recorded: false } as const;
-    const payments = payload.destination === 'cash' ? [] : await this.connection.getRepository(tx, Payment).find({
+    const payments = recordedOnly || payload.destination === 'cash' ? [] : await this.connection.getRepository(tx, Payment).find({
       where: { order: { id: orderId } }, relations: ['order'], order: { id: 'ASC' },
     });
     const cards = payments.filter(isTallyStripePayment);
@@ -107,7 +107,7 @@ export class RefundRefusals {
       if (released && await this.connection.getRepository(tx, TallyRegisterApproval).existsBy({
         channelId: locked.channelId, kind: 'refund_release', usedByCommandId: id, approvedBy: Not(IsNull()), droppedCommands: Not(IsNull()),
       })) return { ...result, released: true as const };
-      const check = await this.inspect(tx, command);
+      const check = await this.inspect(tx, command, result.error?.code === 'refund_approval_required');
       if (!check.possible) return check.recorded ? result : { ...result, released: true as const };
       if (check.own.length) {
         if (released) return result;

@@ -292,7 +292,8 @@ export class TallyRegisterClosure {
  * A `parked_discard` row records a manager's approval to discard a parked sale that holds payments; `takenBy` holds the asking cashier (`discardedBy`) and `sessionId` the till's session as sent.
  * A `dropped_commands` row records a manager's approval to drop till updates that will never reach the store; `takenBy` holds the asking cashier (`droppedBy`) and `droppedCommands` the full list.
  * On a `refund_release` row, `takenBy` holds the asking cashier (`releasedBy`) and `usedByCommandId` the refund's command id.
- * Only for unread cards, `droppedKey` is the decoded order id and `droppedCommands` records the refund and unread PaymentIntents. */
+ * Only for unread cards, `droppedKey` is the decoded order id and `droppedCommands` records the refund and unread PaymentIntents.
+ * A `refund_in_doubt` approval stores the decoded order id, the two amounts and the asking cashier (`takenBy`). */
 @Entity()
 // #974: the rate-limit window and the prune read failures only.
 @Index('IDX_tally_register_approval_actor_failures', ['requestedBy', 'createdAt'], { where: `"approvedBy" IS NULL` })
@@ -310,7 +311,7 @@ export class TallyRegisterApproval {
   channelId: string;
 
   @Column('varchar', { default: 'variance' })
-  kind: 'variance' | 'parked_takeover' | 'parked_discard' | 'dropped_commands' | 'refund_release';
+  kind: 'variance' | 'parked_takeover' | 'parked_discard' | 'dropped_commands' | 'refund_release' | 'refund_in_doubt';
 
   @Column('varchar', { nullable: true, unique: true })
   tokenHash: string | null;
@@ -364,7 +365,7 @@ export class TallyRegisterApproval {
 
   /** #1102: the dropped till updates as parsed from the till's JSON (numbers past 2^53 lose precision; duplicate keys keep the last), set when the manager's approval is recorded. */
   @Column('simple-json', { nullable: true })
-  droppedCommands: DroppedCommand[] | RefundDoubt | null;
+  droppedCommands: DroppedCommand[] | RefundDoubt | { totalMinor: number; givenUpMinor: number } | null;
 
   @CreateDateColumn({ type: 'timestamp with time zone' })
   createdAt: Date;

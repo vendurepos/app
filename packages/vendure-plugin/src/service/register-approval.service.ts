@@ -11,6 +11,8 @@ import { attemptIdentifier } from './attempt-identifier';
 import { channelPermissions } from './channel-permissions';
 import { APPROVAL_FAILURE_WINDOW_MS, APPROVAL_TTL_MS, COMMANDS_BODY_MAX_BYTES, CUSTOMER_LOCK_ROW_PREFIX, MAX_APPROVAL_FAILURES_PER_ACTOR, MAX_APPROVAL_FAILURES_PER_IDENTIFIER, MAX_DROPPED_COMMANDS, MAX_DROPPED_COMMANDS_BYTES, ORDER_REFUND_VERSIONS, REGISTER_LOCK_NAMESPACE } from './constants';
 import { transientKind } from './errors';
+import { OrderCreateService } from './order-create.service';
+import { refundDoubts } from './refund-doubt';
 import { RefundRefusals } from './refund-refusals';
 import { RegisterService } from './register.service';
 import { jsonbOf } from './sql-json';
@@ -29,6 +31,7 @@ export type ApprovalBody = ({ sessionId: string; username: string; password: str
   | { parkedSale: { draftId: string; parkedBy: string; parkedAt: string }; takenBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
   | { parkedDiscard: { draftId: string; parkedBy: string; parkedAt: string }; sessionId: string; discardedBy: string; username: string; password: string; parkedSale?: never; takenBy?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
   | { droppedCommands: DroppedCommand[]; droppedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; refundRelease?: never; releasedBy?: never }
+  | { refundInDoubt: { orderId: string; totalMinor: number; givenUpMinor: number }; refundedBy: string; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never; refundRelease?: never; releasedBy?: never }
   | { refundRelease: OrderRefundEnvelope<Record<string, unknown>>; releasedBy: string; unreadConfirmed?: true; username: string; password: string; sessionId?: never; variance?: never; closureId?: never; counted?: never; refundIds?: never; heldPayments?: never; parkedSale?: never; takenBy?: never; parkedDiscard?: never; discardedBy?: never; droppedCommands?: never; droppedBy?: never };
 export type ApprovalAnswer = { status: number; body: Record<string, unknown> };
 
@@ -54,7 +57,8 @@ function parkedTriple(sale: unknown, field: 'parkedSale' | 'parkedDiscard') {
 /** The route's body, or the 400 message; the message never quotes a value, so the password is never echoed. */
 export function approvalBody(body: unknown): ApprovalBody | string {
   if (!object(body)) return 'Expected a body of { sessionId, variance, username, password }';
-  const unknown = Object.keys(body).find(key => !FIELDS.includes(key));
+  const fields = 'refundInDoubt' in body ? ['refundInDoubt', 'refundedBy', 'username', 'password'] : FIELDS;
+  const unknown = Object.keys(body).find(key => !fields.includes(key));
   if (unknown !== undefined) return 'unknown field in the body';
   if (body.refundIds !== undefined) {
     if (body.counted === undefined) return 'refundIds: allowed only with counted';
@@ -68,7 +72,14 @@ export function approvalBody(body: unknown): ApprovalBody | string {
   }
   if (body.releasedBy !== undefined && body.refundRelease === undefined) return 'releasedBy: allowed only with refundRelease';
   if ('unreadConfirmed' in body && (body.unreadConfirmed !== true || body.refundRelease === undefined)) return 'unreadConfirmed: expected true with refundRelease';
-  if (body.refundRelease !== undefined) {
+  if ('refundInDoubt' in body) {
+    const refund = body.refundInDoubt;
+    if (!object(refund) || Object.keys(refund).length !== 3 || !text(refund.orderId, 64)
+      || [refund.totalMinor, refund.givenUpMinor].some(value => !Number.isSafeInteger(value) || (value as number) <= 0)) {
+      return 'refundInDoubt: expected orderId and positive safe integers totalMinor and givenUpMinor';
+    }
+    if (!text(body.refundedBy, 255)) return 'refundedBy: expected a non-empty string of at most 255 characters';
+  } else if (body.refundRelease !== undefined) {
     if (['sessionId', 'variance', 'closureId', 'counted', 'parkedSale', 'takenBy', 'parkedDiscard', 'discardedBy', 'droppedCommands', 'droppedBy'].some(key => body[key] !== undefined)) return 'refundRelease: not allowed with the fields of another approval';
     const command = body.refundRelease;
     if (!object(command) || command.type !== 'order.refund' || !ORDER_REFUND_VERSIONS.includes(command.version as number)
@@ -150,7 +161,7 @@ export class RegisterApprovalService {
   constructor(
     private connection: TransactionalConnection, private registers: RegisterService, private contexts: RequestContextService,
     private config: ConfigService, private moduleRef: ModuleRef, private refusals: RefundRefusals,
-    private orderService: OrderService,
+    private orderService: OrderService, private orders: OrderCreateService,
   ) {}
 
   async approve(ctx: RequestContext, body: ApprovalBody): Promise<ApprovalAnswer> {
@@ -172,6 +183,13 @@ export class RegisterApprovalService {
       const repo = this.connection.getRepository(tx, TallyRegisterApproval);
       // #1155: READ COMMITTED lets the count see failures committed while waiting for the lock, whatever the database default.
       await repo.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      if ('refundInDoubt' in body) {
+        const orderId = this.orders.decodeId(body.refundInDoubt.orderId);
+        if (orderId === undefined || !await this.orderService.findOne(tx, orderId)) return answer(404, 'approval_order_unknown', 'This order is not known to the store.');
+        if (!(await refundDoubts(repo, [orderId])).size) return answer(409, 'refund_approval_not_needed', 'This refund needs no approval. Send it again.');
+        await this.lock(repo, limits);
+        return this.admit(repo, { channelId, kind: 'refund_in_doubt', sessionId: null, variance: null, droppedKey: String(orderId), takenBy: body.refundedBy, requestedBy, targetIdentifier });
+      }
       if (body.refundRelease !== undefined) {
         await this.lock(repo, limits);
         return this.admit(repo, { channelId, kind: 'refund_release', sessionId: null, variance: null, takenBy: body.releasedBy, requestedBy, targetIdentifier });
@@ -224,6 +242,7 @@ export class RegisterApprovalService {
     const permissions = channelPermissions(user, ctx.channelId);
     if (!permissions.includes(Permission.SuperAdmin) && !permissions.includes(tallyPosApproveVariance.Permission as Permission)) {
       return answer(403, 'approval_forbidden', body.refundRelease ? "This user can't approve releasing a refund."
+        : 'refundInDoubt' in body ? "This user can't approve this refund."
         : body.droppedCommands ? "This user can't approve dropping till updates."
         : body.parkedDiscard ? "This user can't approve discarding a parked sale."
         : body.parkedSale ? "This user can't approve taking over a parked sale." : "This user can't approve register variances.");
@@ -232,6 +251,13 @@ export class RegisterApprovalService {
     const approvedBy = String(user.id);
     const name = `${admin?.firstName ?? ''} ${admin?.lastName ?? ''}`.trim();
     const approvedByName = name || user.identifier;
+    if ('refundInDoubt' in body) {
+      const { orderId, totalMinor, givenUpMinor } = body.refundInDoubt;
+      const expiresAt = new Date(Date.now() + APPROVAL_TTL_MS);
+      await this.transaction(ctx, tx => this.connection.getRepository(tx, TallyRegisterApproval)
+        .update(admitted, { approvedBy, approvedByName: name, expiresAt, droppedCommands: { totalMinor, givenUpMinor } }));
+      return { status: 200, body: { refundApproval: { orderId, totalMinor, givenUpMinor, approvedBy, approvedByName: name, expiresAt: expiresAt.toISOString() } } };
+    }
     if (body.refundRelease !== undefined) {
       const command = body.refundRelease;
       try { return await this.transaction(ctx, async tx => {
