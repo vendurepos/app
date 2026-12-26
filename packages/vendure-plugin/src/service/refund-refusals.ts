@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Logger, Payment, Refund, RequestContext, TransactionalConnection } from '@vendure/core';
 import { Raw } from 'typeorm';
@@ -60,11 +61,26 @@ export class RefundRefusals {
     return `Stripe already has ${sum} of this refund: ${legs}.`;
   }
 
-  /** The stored row's answer. `undefined`: no row. Throws CommandNeedsAdminError for a held refund. */
-  async answer(ctx: RequestContext, command: RefundCommand): Promise<RefundResult | undefined> {
+  /** The retry marks that stand when a request starts, read once for all its refunds (#1366). */
+  async retryMarks(ctx: RequestContext, commands: { id: string; type: string }[]): Promise<Map<string, string>> {
+    const ids = commands.filter(c => c.type === 'order.refund' && !c.id.includes('\0')).map(c => c.id);
+    if (!ids.length) return new Map();
+    const ledger = this.connection.getRepository(ctx, TallyCommand);
+    const rows: { id: string; retry: string }[] = await ledger.query(`SELECT id, ${jsonbOf('result')} ->> 'retry' AS retry
+      FROM ${ledgerTablePath(ledger)} WHERE "channelId" = $1 AND id = ANY($2)
+      AND jsonb_typeof(${jsonbOf('result')} -> 'retry') = 'string'`, [String(ctx.channelId), ids]);
+    return new Map(rows.map(row => [row.id, row.retry]));
+  }
+
+  async answer(ctx: RequestContext, command: RefundCommand, attempt?: { retry?: string }): Promise<RefundResult | undefined> {
     const { id } = command;
     const row = await this.connection.getRepository(ctx, TallyCommand).findOneBy({ id });
     if (!row) return undefined;
+    if (row.channelId === String(ctx.channelId) && typeof row.result?.retry === 'string') {
+      const { retry, ...result } = row.result;
+      if (!attempt) return result as RefundResult;
+      return undefined;
+    }
     if (row.channelId !== String(ctx.channelId) || row.fingerprint !== commandFingerprint(command)) {
       return replayAnswer(ctx, command, row) as RefundResult;
     }
@@ -142,11 +158,18 @@ export class RefundRefusals {
     return { kind: 'released' } as const;
   }
 
-  /** The refund's own claim. `claimed`: a new row. `held`: a held refund's row, now locked, with its stored error. `taken`: another row stands; ask `answer` after the transaction. */
-  async claim(tx: RequestContext, command: RefundCommand): Promise<{ kind: 'claimed' } | { kind: 'held'; error: CommandNeedsAdminError } | { kind: 'taken' }> {
+  /** A changed mark means another copy was refused while this request was running. */
+  async claim(tx: RequestContext, command: RefundCommand, retry?: string): Promise<
+    { kind: 'claimed' } | { kind: 'held'; error: CommandNeedsAdminError } | { kind: 'taken' } | { kind: 'superseded'; result: RefundResult }> {
     const { id } = command;
-    const { row, fingerprint } = await this.claimRow(tx, command);
+    const { ledger, row, fingerprint } = await this.claimRow(tx, command);
     if (!row) return { kind: 'claimed' };
+    if (row.channelId === String(tx.channelId) && typeof row.result?.retry === 'string') {
+      const { retry: mark, ...result } = row.result;
+      if (mark !== retry) return { kind: 'superseded', result: result as RefundResult };
+      await ledger.update(id, { status: 'pending', channelId: String(tx.channelId), fingerprint, result: null, createdAt: () => 'now()' });
+      return { kind: 'claimed' };
+    }
     if (row.channelId !== String(tx.channelId) || row.fingerprint !== fingerprint || row.status !== 'needs_admin') return { kind: 'taken' };
     const { reason, message } = row.result!.needsAdmin as { reason: string; message: string };
     return { kind: 'held', error: new CommandNeedsAdminError(id, reason, message) };
@@ -160,9 +183,10 @@ export class RefundRefusals {
         await ledger.query(`SET LOCAL lock_timeout = '${RECIPE_LOCK_TIMEOUT}'`);
         const { reason, message } = error;
         return ledger.query(`INSERT INTO ${ledgerTablePath(ledger)} AS standing ("id", "channelId", "fingerprint", "status", "result")
-          VALUES ($1, $2, $3, 'needs_admin', $4) ON CONFLICT (id) DO UPDATE SET "result" = EXCLUDED."result"
-          WHERE standing.status = 'needs_admin' AND standing."channelId" = EXCLUDED."channelId"
-            AND standing.fingerprint = EXCLUDED.fingerprint RETURNING id`,
+          VALUES ($1, $2, $3, 'needs_admin', $4) ON CONFLICT (id) DO UPDATE
+          SET status = EXCLUDED.status, fingerprint = EXCLUDED.fingerprint, result = EXCLUDED.result
+          WHERE standing."channelId" = EXCLUDED."channelId" AND ((standing.status = 'needs_admin'
+            AND standing.fingerprint = EXCLUDED.fingerprint) OR ${jsonbOf('standing.result')} ->> 'retry' IS NOT NULL) RETURNING id`,
         [command.id, String(tx.channelId), commandFingerprint(command), JSON.stringify({ needsAdmin: { reason, message } })]);
       });
       if (!rows.length) return (await this.answer(ctx, command))!;
@@ -176,18 +200,19 @@ export class RefundRefusals {
   /** What a refusal of the attempt becomes. */
   async refused(ctx: RequestContext, command: RefundCommand, result: CommandResult, held: CommandNeedsAdminError | undefined): Promise<RefundResult> {
     const code = result.error!.code;
-    if (!STORED_REFUSALS.has(code)) {
-      if (held && code !== 'refund_recorded') throw held;
-      return result as RefundResult;
-    }
+    if (code === 'refund_recorded') return result as RefundResult;
+    const retryable = !STORED_REFUSALS.has(code);
+    if (held && retryable) throw held;
     const { id } = command;
     const stillHeld = await this.connection.withTransaction(ctx, async tx => {
       const ledger = this.connection.getRepository(tx, TallyCommand);
       await ledger.query(`SET LOCAL lock_timeout = '${RECIPE_LOCK_TIMEOUT}'`);
       if (!held) {
-        await ledger.query(`INSERT INTO ${ledgerTablePath(ledger)} ("id", "channelId", "fingerprint", "status", "result")
-          VALUES ($1, $2, $3, 'rejected', $4) ON CONFLICT (id) DO NOTHING`,
-        [id, String(tx.channelId), commandFingerprint(command), JSON.stringify(result)]);
+        await ledger.query(`INSERT INTO ${ledgerTablePath(ledger)} AS standing ("id", "channelId", "fingerprint", "status", "result")
+          VALUES ($1, $2, $3, 'rejected', $4) ON CONFLICT (id) DO UPDATE
+          SET fingerprint = EXCLUDED.fingerprint, result = EXCLUDED.result, "createdAt" = now()
+          WHERE standing."channelId" = EXCLUDED."channelId" AND ${jsonbOf('standing.result')} ->> 'retry' IS NOT NULL`,
+        [id, String(tx.channelId), commandFingerprint(command), JSON.stringify(retryable ? { ...result, retry: randomUUID() } : result)]);
         return;
       }
       const row = await ledger.findOneOrFail({ where: { id }, lock: { mode: 'pessimistic_write' } });

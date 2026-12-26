@@ -142,7 +142,9 @@ describe('order.refund v1', () => {
     expect(await post(command, token)).toEqual({ id: command.id, status: 'rejected', ...(stored ? { released: true } : {}), error: { code, message, ...(data ? { data } : {}) } });
     const row = await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id });
     if (stored) expect(row).toMatchObject({ status: 'rejected' });
-    else expect(row).toBeNull();
+    else if (['payment_method_disabled', 'payment_method_unavailable', 'order_state', 'cashier_check_refused', 'invalid_payload'].includes(code)) {
+      expect(row).toMatchObject({ status: 'rejected', result: { retry: expect.any(String) } });
+    } else expect(row).toBeNull();
     expect((await readOrder(orderId)).payments.flatMap(payment => payment.refunds)).toEqual(before);
   }
 
@@ -859,7 +861,7 @@ describe('order.refund v1', () => {
   });
 
   // 3.2a-2 review (s): Vendure refunds only under an enabled method, so a disabled one is refused before any refund.
-  it('(s) a refund reaching a disabled Tally method is payment_method_disabled with nothing written, and applies once enabled', async () => {
+  it('(s) a refund reaching a disabled Tally method is payment_method_disabled with nothing paid, and applies once enabled', async () => {
     const { createPaymentMethod } = await adminClient.query<{ createPaymentMethod: { id: string } }>(parse(`
       mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }`), { input: {
       code: 'voucher-card', enabled: true, handler: { code: 'tally-pos', arguments: [{ name: 'tender', value: 'card' }] },

@@ -23,6 +23,7 @@ export class TallyCommand {
   fingerprint: string;
 
   /** 'pending' while claimed, then 'applied' or 'rejected', or 'needs_admin' until an admin resolves a sale (VP2).
+   * A 'rejected' refund with result.retry may be tried again by a request that saw that mark at the start (#1366).
    * 'needs_admin' also holds a refund at Stripe (no clientOrderId), which the till's next send tries again (tallyui#3250).
    * 'lock' on the rows that are not commands (#1262). */
   @Column('varchar')

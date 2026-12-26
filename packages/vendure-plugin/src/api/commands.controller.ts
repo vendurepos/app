@@ -9,6 +9,7 @@ import type { OrderCreateResult } from '../service/order-create.service';
 import { blindCommandResult } from '../service/register-blind';
 import { REGISTER_TYPES, RegisterService } from '../service/register.service';
 import type { RegisterEnvelope, RegisterResult } from '../service/register.service';
+import { RefundRefusals } from '../service/refund-refusals';
 import { RefundService } from '../service/refund.service';
 import type { CommandEnvelope, CommandResult, OrderCreatePayload, OrderRefundEnvelope } from '../vendored/commands';
 
@@ -52,7 +53,7 @@ export function validateBatch(body: unknown): { commands: Envelope[] } | { messa
  */
 @Controller('tally/v1')
 export class TallyCommandsController {
-  constructor(private orders: OrderCreateService, private registers: RegisterService, private refunds: RefundService) {}
+  constructor(private orders: OrderCreateService, private registers: RegisterService, private refunds: RefundService, private refusals: RefundRefusals) {}
 
   @Post('commands')
   @HttpCode(200)
@@ -81,14 +82,16 @@ export class TallyCommandsController {
     const results: Array<OrderCreateResult | RegisterResult | CommandResult> = [];
     // TallyUI #337: the client-time upper bound is the server clock read once per request, the same for every command in the batch.
     const requestTimeMs = Date.now();
+    let marks: Map<string, string> | undefined;
     for (const command of batch.commands) {
       try {
+        marks ??= await this.refusals.retryMarks(ctx, batch.commands);
         // ADR 0003: order.create and register.* commands mix in one batch, applied in array order.
         results.push(REGISTER_TYPES.includes(command.type as never)
           // 4.3c: withheld when sent, so the ledger row keeps the figures and a holder's resend still sees them.
           ? blindCommandResult(ctx, await this.registers.apply(ctx, command as unknown as RegisterEnvelope, { requestTimeMs }))
           : (command.type as string) === 'order.refund'
-          ? await this.refunds.apply(ctx, command as unknown as OrderRefundEnvelope<Record<string, unknown>>, { requestTimeMs })
+          ? await this.refunds.apply(ctx, command as unknown as OrderRefundEnvelope<Record<string, unknown>>, { requestTimeMs, retry: marks.get(command.id) })
           : await this.orders.create(ctx, command, { requestTimeMs }));
       } catch (error) {
         // Stop at the first transient result; the earlier commands have committed and replay as duplicate.
