@@ -1217,6 +1217,61 @@ describe('#1321: Stripe no longer has the payment', () => {
   });
 });
 
+describe('#1305: no other refund of the order while one is unanswered', () => {
+  const sale = order();
+  const a = buildRefundEnvelope(sale, draft, till, 2, ids);
+  const b = buildRefundEnvelope(sale, draft, till, 2, { id: 'command-b', clientRefundId: 'refund-b', now: NOW });
+  const readers = { readVersion: async () => 4, readRefund: async () => null };
+  const pendingA = { id: ids.clientRefundId, commandId: ids.id, status: 'pending' };
+  const timeout: TransportOutcome = { kind: 'retry', reason: 'timeout' };
+
+  it.each(['payment_method_disabled', 'payment_method_unavailable', 'order_state'])(
+    'keeps A pending and does not send B after a resend refused with %s', async code => {
+      const fake = transport(timeout, { kind: 'results', results: [
+        { id: a.id, status: 'rejected', error: { code, message: code } },
+      ] }, applied(b.id));
+      await sendTillRefund(refunds, fake, a, undefined, readers);
+      await sendTillRefund(refunds, fake, a, undefined, readers);
+      expect(await pendingRefund(refunds, sale.id)).toMatchObject(pendingA);
+      const attempt = await sendTillRefund(refunds, fake, b, undefined, readers);
+      expect(attempt).toMatchObject({ kind: 'pending', record: pendingA });
+      expect(fake.send.mock.calls.map(([batch]) => batch[0].id)).toEqual([a.id, a.id]);
+      expect(await refunds.findOne('refund-b').exec()).toBeNull();
+    });
+
+  it('does not send B while A is in flight or after A times out', async () => {
+    const started = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<TransportOutcome>();
+    const fake = transport();
+    fake.send.mockImplementationOnce(() => {
+      started.resolve();
+      return answer.promise;
+    }).mockResolvedValueOnce(applied(b.id));
+    const first = sendTillRefund(refunds, fake, a, undefined, readers);
+    await started.promise;
+    const second = sendTillRefund(refunds, fake, b, undefined, readers);
+    for (let i = 0; i < 3; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(fake.send.mock.calls.map(([batch]) => batch[0].id)).toEqual([a.id]);
+    answer.resolve(timeout);
+    await first;
+    expect(await second).toMatchObject({ kind: 'pending', record: pendingA });
+    expect(fake.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends and applies B when the store releases A on the refused resend', async () => {
+    const code = 'payment_method_disabled';
+    const fake = transport(timeout, { kind: 'results', results: [
+      { id: a.id, status: 'rejected', released: true, error: { code, message: code } },
+    ] }, applied(b.id));
+    await sendTillRefund(refunds, fake, a, undefined, readers);
+    await sendTillRefund(refunds, fake, a, undefined, readers);
+    expect((await refunds.findOne(ids.clientRefundId).exec())?.status).toBe('rejected');
+    const attempt = await sendTillRefund(refunds, fake, b, undefined, readers);
+    expect(attempt).toMatchObject({ kind: 'answered', outcome: { kind: 'applied' }, record: { id: 'refund-b', status: 'applied' } });
+    expect(fake.send.mock.calls.map(([batch]) => batch[0].id)).toEqual([a.id, a.id, b.id]);
+  });
+});
+
 describe('#1328: a refund recorded after its register session was closed', () => {
   const eur = (amount: number) => formatMoney({ amount, currency: 'EUR' });
   const CLOSED = 'The register session of this refund was already closed.';
