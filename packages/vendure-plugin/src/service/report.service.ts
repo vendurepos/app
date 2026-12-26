@@ -97,6 +97,17 @@ export type TallySalesReportV6 = Omit<TallySalesReportV5, 'version'> & {
   // null when the query names registerId or cashierId, since an online order has neither.
   online: { orderCount: number; salesMinor: number } | null;
 };
+/** One entry of the report's refund figures. */
+export type TallyRefundRow = {
+  kind: 'refund' | 'correction';
+  id: string; orderId: string; orderCode: string;
+  reason: string | null;
+  amountMinor: number;
+  at: string;
+};
+export type TallySalesReportV7 = Omit<TallySalesReportV6, 'version'> & { version: 7; refundRows: TallyRefundRow[] | null };
+// Above this many refunds and corrections combined, omit the whole list.
+const REFUND_ROWS_MAX = 500;
 // Vendure has no brand field, so a store labels brands with a facet of this code; the app's till side reads the same code.
 const BRAND_FACET_CODE = 'brand';
 // loadV2's sold variants: every sold variant of the counted orders, unsliced, on the products' line basis.
@@ -205,6 +216,7 @@ export class ReportService {
   // The zone node-pg wrote tallySaleAt in, read once.
   private readonly writerZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   private readonly rawPage = RAW_PAGE;
+  private readonly refundRowsMax = REFUND_ROWS_MAX;
 
   constructor(private connection: TransactionalConnection, private ids: OrderCreateService, private channels: ChannelService) {}
 
@@ -465,6 +477,32 @@ export class ReportService {
         { regular: 'Regular', seller: 'Seller' })
       .getRawMany<{ count: string; sales: string | null }>();
     return { ...report, version: 6, online: { orderCount: minor(row?.count), salesMinor: minor(row?.sales) } };
+  }
+
+  /** GET /tally/v1/reports/sales/v7: v6's report unchanged, plus one row for each counted refund and each correction (ADR 0010 d3). */
+  async salesV7(ctx: RequestContext, query: SalesQueryV2): Promise<TallySalesReportV7> {
+    const report = await this.salesV6(ctx, query);
+    const refundRows: TallyRefundRow[] = [];
+    for (const [kind, instant, builder] of [
+      ['refund', REFUND_AT, this.posRefundsV2(ctx, query)],
+      ['correction', OBSERVED_AT, this.posRefundsV2(ctx, query, 'observed')],
+    ] as const) {
+      const rows = await builder.select('refund.id', 'id').addSelect('sale.id', 'orderId').addSelect('sale.code', 'orderCode')
+        .addSelect('refund.reason', 'reason').addSelect('refund.total', 'total').addSelect(instant, 'at')
+        .limit(this.refundRowsMax + 1)
+        .getRawMany<{ id: ID; orderId: ID; orderCode: string; reason: string | null; total: string; at: Date }>();
+      if (refundRows.length + rows.length > this.refundRowsMax) return { ...report, version: 7, refundRows: null };
+      for (const row of rows) {
+        const total = minor(row.total);
+        refundRows.push({ kind, id: this.ids.encodeId(row.id), orderId: this.ids.encodeId(row.orderId),
+          orderCode: row.orderCode, reason: row.reason || null, amountMinor: kind === 'refund' ? total : 0 - total,
+          at: row.at.toISOString() });
+      }
+    }
+    const ascending = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    refundRows.sort((a, b) => ascending(a.at, b.at) || ascending(a.id, b.id)
+      || (a.kind === b.kind ? 0 : a.kind === 'refund' ? -1 : 1));
+    return { ...report, version: 7, refundRows };
   }
 
   /** Returns the inferred walk and the keyed walk's changes for the candidate refunds on this side. */
