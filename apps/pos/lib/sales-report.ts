@@ -47,7 +47,12 @@ export type SalesReportV6 = Omit<SalesReportV5, 'version'> & {
   version: 6;
   online: { orderCount: number; salesMinor: number } | null;
 };
-export type SalesReport = SalesReportV2 | SalesReportV3 | SalesReportV4 | SalesReportV5 | SalesReportV6;
+/** The plugin's `TallySalesReportV7`: v6 plus the entries `refunds` is made of, oldest first; a correction is a minus. Null above 500 rows. */
+export type SalesReportV7 = Omit<SalesReportV6, 'version'> & {
+  version: 7;
+  refundRows: { kind: 'refund' | 'correction'; id: string; orderId: string; orderCode: string; reason: string | null; amountMinor: number; at: string }[] | null;
+};
+export type SalesReport = SalesReportV2 | SalesReportV3 | SalesReportV4 | SalesReportV5 | SalesReportV6 | SalesReportV7;
 export type SalesReportQuery = { from: string; to: string; timezone: string; registerId?: string; cashierId?: string };
 export type SalesReportOutcome =
   | { status: 'ok'; report: SalesReport }
@@ -60,10 +65,12 @@ type Init = { signal?: AbortSignal };
 export const fetchSalesReportV2 = (session: Session, query: SalesReportQuery, units: VendureMoneyUnits | null, init?: Init) => fetchReport('v2', session, query, units, init);
 
 /**
- * v6 first; a plugin older than v6 (404) answers v5, and so on down to v2; one older than v2 is unsupported, as v2 alone
+ * v7 first; a plugin older than v7 (404) answers v6, and so on down to v2; one older than v2 is unsupported, as v2 alone
  * answers. Any other answer (a refusal, an error) is final: it never falls back.
  */
 export async function fetchSalesReport(session: Session, query: SalesReportQuery, units: VendureMoneyUnits | null, init?: Init): Promise<SalesReportOutcome> {
+  const v7 = await fetchReport('v7', session, query, units, init);
+  if (v7.status !== 'unsupported') return v7;
   const v6 = await fetchReport('v6', session, query, units, init);
   if (v6.status !== 'unsupported') return v6;
   const v5 = await fetchReport('v5', session, query, units, init);
@@ -74,7 +81,7 @@ export async function fetchSalesReport(session: Session, query: SalesReportQuery
   return v3.status === 'unsupported' ? fetchSalesReportV2(session, query, units, init) : v3;
 }
 
-async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6', session: Session, query: SalesReportQuery, units: VendureMoneyUnits | null, init?: Init): Promise<SalesReportOutcome> {
+async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7', session: Session, query: SalesReportQuery, units: VendureMoneyUnits | null, init?: Init): Promise<SalesReportOutcome> {
   if (!units) return { status: 'error', message: 'The store money has not been read' };
   const params = new URLSearchParams({ from: query.from, to: query.to, timezone: query.timezone });
   if (query.registerId !== undefined) params.set('registerId', query.registerId);
@@ -87,12 +94,24 @@ async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6', session: S
     if (response.status === 403) return { status: 'forbidden' };
     const body: unknown = await response.json().catch(() => null);
     if (response.ok && body && typeof body === 'object') {
-      const raw = body as SalesReport;
-      const report = vendureSalesReportToIso(raw, units);
+      // v7's rows are taken off first: TallyUI's converter never sees a correction or a minus. Older answers have no such key.
+      const { refundRows: rows, ...raw } = body as SalesReportV7;
+      const report = vendureSalesReportToIso(raw, units) as SalesReport;
       // Start from raw rows so a later TallyUI that converts this path won't convert them twice.
       if (raw.notPaid?.orders && report.notPaid) report.notPaid.orders = raw.notPaid.orders.map(row => ({
         ...row, amountMinor: vendureSalesReportToIso({ notPaid: { salesMinor: row.amountMinor } }, units).notPaid.salesMinor,
       }));
+      // The rows in the same way, but only a list of refunds alone; any other list, or a row that cannot be converted, is null.
+      if (rows !== undefined) {
+        const v7 = report as SalesReportV7;
+        try {
+          v7.refundRows = Array.isArray(rows) && rows.every(row => row.kind === 'refund' && row.amountMinor >= 0)
+            ? rows.map(row => ({ ...row, amountMinor: vendureSalesReportToIso({ notPaid: { salesMinor: row.amountMinor } }, units).notPaid.salesMinor }))
+            : null;
+        } catch {
+          v7.refundRows = null;
+        }
+      }
       return { status: 'ok', report };
     }
     const message = (body as { message?: unknown } | null)?.message;

@@ -1,9 +1,20 @@
 import { vendureSalesReportToIso } from '@tallyui/connector-vendure';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
-import { fetchSalesReport, fetchSalesReportV2, type SalesReportV2, type SalesReportV3, type SalesReportV4, type SalesReportV5, type SalesReportV6 } from './sales-report';
+import { fetchSalesReport, fetchSalesReportV2, type SalesReportV2, type SalesReportV3, type SalesReportV4, type SalesReportV5, type SalesReportV6, type SalesReportV7 } from './sales-report';
+import { cardPanel } from './reports-card-panels';
 import type { Session } from './session';
 import { NO_MARGIN, reportsView, storeAnswer, storeSalesFigures } from './store-sales';
+
+// Every key and value given to TallyUI's report converter, taken at the call; the converter still does its real work.
+const given = vi.hoisted((): unknown[] => []);
+vi.mock('@tallyui/connector-vendure', async (importActual) => {
+  const actual = await importActual<typeof import('@tallyui/connector-vendure')>();
+  return { ...actual, vendureSalesReportToIso: (...args: Parameters<typeof actual.vendureSalesReportToIso>) => {
+    JSON.stringify(args, (key, value: unknown) => { given.push(key, value); return value; });
+    return actual.vendureSalesReportToIso(...args);
+  } };
+});
 
 const session: Session = {
   url: 'https://shop.example.com', email: 'till@example.com', token: 'session-token', channelToken: 'channel-token',
@@ -157,21 +168,97 @@ describe('fetchSalesReport', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('P0v6: asks v6 first, and returns its answer as is', async () => {
-    const v6: SalesReportV6 = { ...v5, version: 6, online: { orderCount: 2, salesMinor: 3000 } };
-    fetchMock.mockResolvedValue(Response.json(v6));
-    expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'ok', report: v6 });
+  const v6: SalesReportV6 = { ...v5, version: 6, online: { orderCount: 2, salesMinor: 3000 } };
+  const row = (id: string, amountMinor: number): NonNullable<SalesReportV7['refundRows']>[number] =>
+    ({ kind: 'refund', id, orderId: `o${id}`, orderCode: `T-${id}`, reason: null, amountMinor, at: `2026-11-17T1${id}:00:00.000Z` });
+  // v6's figures plus two refunds, raw 1200.00 and 50.00.
+  const v7: SalesReportV7 = { ...v6, version: 7, refunds: { count: 2, totalMinor: 125000, orderCount: 2 }, refundRows: [row('1', 120000), row('2', 5000)] };
+
+  it('asks v7 first, and returns its answer as is', async () => {
+    fetchMock.mockResolvedValue(Response.json(v7));
+    expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'ok', report: v7 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(path(0)).toBe('/tally/v1/reports/sales/v6');
+    expect(path(0)).toBe('/tally/v1/reports/sales/v7');
   });
 
-  it('P0: falls back to v5 on a v6 404, and maps its cashiers as TallyUI keys and sorts them, with no cashier as ""', async () => {
+  it.each([
+    ['not an array', { 0: row('1', 125000) }], ['a null row', [null, row('1', 120000), row('2', 5000)]],
+    ['a fraction', [row('1', 119999.5), row('2', 5000.5)]], ['an amount as text', [row('1', 120000), { ...row('2', 5000), amountMinor: '5000' }]],
+    ['no amount', [row('1', 125000), { ...row('2', 0), amountMinor: undefined }]],
+  ])('(s10) from the raw answer: %s opens Orders and the figures still show', async (_name, refundRows) => {
+    for (const units of [EUR_P2, JPY_P2]) {
+      fetchMock.mockImplementation(async () => Response.json({ ...v7, refundRows }));
+      const outcome = await fetchSalesReport(session, query, units);
+      fetchMock.mockImplementation(async () => Response.json({ ...v7, refundRows: null }));
+      const whole = await fetchSalesReport(session, query, units);
+      const answer = storeAnswer(outcome, outcome, day, day, true);
+      if (answer.status !== 'ok') throw new Error(answer.status);
+      expect(answer).toEqual(storeAnswer(whole, whole, day, day, true));
+      expect(answer.figures.refunds).toStrictEqual({ count: 2, amountMinor: units === JPY_P2 ? 1250 : 125000, orders: 2 });
+      expect(cardPanel('refunds', answer.figures)).toBeNull();
+    }
+  });
+
+  it('(s12) yen kept at 2 decimals: the rows and the total are both in ISO yen, and they add up', async () => {
+    fetchMock.mockResolvedValue(Response.json(v7));
+    const outcome = await fetchSalesReport(session, query, JPY_P2);
+    if (outcome.status !== 'ok') throw new Error(outcome.status);
+    const { refunds } = storeSalesFigures(outcome.report, null, day, day);
+    expect(refunds.amountMinor).toBe(1250);
+    expect(refunds.rows?.map(({ id, amountMinor }) => [id, amountMinor])).toEqual([['2', 50], ['1', 1200]]);
+  });
+
+  const correction = { ...row('2', -4400), kind: 'correction' as const };
+  it.each([
+    ['a refund and a correction', [row('1', 70100), correction], false], ['only a correction, above zero', [{ ...correction, amountMinor: 4400 }], false],
+    ['a refund of -1', [row('1', -1)], false], ['two refunds', [row('1', 70100), row('2', 33300)], true],
+  ])('(s17) the converter never sees the refund rows, nor a correction or a minus on its own: %s', async (_name, refundRows, converts) => {
+    for (const units of [JPY_P2, EUR_P2]) {
+      fetchMock.mockImplementation(async () => Response.json({ ...v7, refundRows: null }));
+      const whole = await fetchSalesReport(session, query, units);
+      if (whole.status !== 'ok') throw new Error(whole.status);
+      fetchMock.mockImplementation(async () => Response.json({ ...v7, refundRows }));
+      given.length = 0;
+      const outcome = await fetchSalesReport(session, query, units);
+      expect(given).toContain('byMethod');
+      expect(given).not.toContain('refundRows');
+      if (!converts) for (const { amountMinor } of refundRows) expect(given).not.toContain(amountMinor);
+      const rows = converts ? refundRows.map((each) => ({ ...each, amountMinor: units === JPY_P2 ? each.amountMinor / 100 : each.amountMinor })) : null;
+      expect(outcome).toStrictEqual({ status: 'ok', report: { ...whole.report, refundRows: rows } });
+    }
+  });
+
+  it('(s13) P0v6: falls back to v6 on a v7 404 with its answer as is, and Refunds opens Orders', async () => {
+    fetchMock.mockResolvedValueOnce(notFound());
+    fetchMock.mockResolvedValue(Response.json(v6));
+    expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'ok', report: v6 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect([path(0), path(1)]).toEqual(['/tally/v1/reports/sales/v7', '/tally/v1/reports/sales/v6']);
+    const figures = storeSalesFigures(v6, null, day, day);
+    expect(figures.refunds).toStrictEqual({ count: 0, amountMinor: 0, orders: 0 });
+    expect(cardPanel('refunds', figures)).toBeNull();
+    expect(storeSalesFigures({ ...v6, version: 7, refundRows: null }, null, day, day)).toStrictEqual(figures);
+  });
+
+  it.each([[403, 'forbidden'], [500, 'error']] as const)('(s14) a %i on v7 shows this till\'s figures, and v6 is not asked', async (status, expected) => {
+    fetchMock.mockImplementation(async () => Response.json({ message: 'no' }, { status }));
+    const outcome = await fetchSalesReport(session, query, EUR_P2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(path(0)).toBe('/tally/v1/reports/sales/v7');
+    const answer = storeAnswer(outcome, outcome, day, day, true);
+    expect(answer).toEqual({ status: expected });
+    const till = { figures: storeSalesFigures(report, null, day, day), hourly: null, spread: { current: { medianMinor: 0, largestMinor: 0 }, comparison: undefined } };
+    expect(reportsView(answer, () => till, [], englishT)).toMatchObject({ storeWide: false, figures: till.figures });
+  });
+
+  it('P0: falls back to v5 on a v7 and v6 404, and maps its cashiers as TallyUI keys and sorts them, with no cashier as ""', async () => {
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(v5));
     const outcome = await fetchSalesReport(session, query, EUR_P2);
     expect(outcome).toEqual({ status: 'ok', report: v5 });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect([path(0), path(1)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5']);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect([path(1), path(2)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5']);
     expect(storeSalesFigures(v5, null, day, day).cashiers).toEqual([
       { key: '', amountMinor: 500, orders: 2, share: 500 / 1500 },
       { key: 'a@x', amountMinor: 500, orders: 1, share: 500 / 1500 },
@@ -202,20 +289,22 @@ describe('fetchSalesReport', () => {
   });
 
   it('P0d: never falls back from a v6 refusal (403): no v5, v4, v3 or v2 request', async () => {
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json({ code: 'forbidden', message: 'The sales report needs TallyPosSell and ReadOrder' }, { status: 403 }));
     expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'forbidden' });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(path(0)).toBe('/tally/v1/reports/sales/v6');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(path(1)).toBe('/tally/v1/reports/sales/v6');
   });
 
-  it('P1: falls back to v4 on a v6 and v5 404, and maps its rounding into net, with median, largest and categories as for v3', async () => {
+  it('P1: falls back to v4 on a v7, v6 and v5 404, and maps its rounding into net, with median, largest and categories as for v3', async () => {
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(v4));
     const outcome = await fetchSalesReport(session, query, EUR_P2);
     expect(outcome).toEqual({ status: 'ok', report: v4 });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect([path(0), path(1), path(2)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5', '/tally/v1/reports/sales/v4']);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect([path(1), path(2), path(3)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5', '/tally/v1/reports/sales/v4']);
     const figures = storeSalesFigures(v4, null, day, day);
     expect(figures.totals.items).toBe(3);
     expect(figures.whereSold.channel).toEqual([{ key: 'store', amountMinor: 1000, orders: 2, share: 1 }]);
@@ -227,15 +316,16 @@ describe('fetchSalesReport', () => {
     expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, [], englishT).hide).toEqual(['brands', 'cashiers']);
   });
 
-  it('P2: falls back to v3 on a v6, v5 and v4 404, and maps its median, largest and categories as products map, with no rounding', async () => {
+  it('P2: falls back to v3 on a v7, v6, v5 and v4 404, and maps its median, largest and categories as products map, with no rounding', async () => {
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(v3));
     const outcome = await fetchSalesReport(session, query, EUR_P2);
     expect(outcome).toEqual({ status: 'ok', report: v3 });
-    expect([path(0), path(1), path(2), path(3)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5', '/tally/v1/reports/sales/v4', '/tally/v1/reports/sales/v3']);
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect([path(1), path(2), path(3), path(4)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5', '/tally/v1/reports/sales/v4', '/tally/v1/reports/sales/v3']);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     const figures = storeSalesFigures(v3, null, day, day);
     expect(figures.totals).toMatchObject({ medianMinor: 500, largestMinor: 600, roundingMinor: 0, grossMinor: 1000, netMinor: 1000 - 200 });
     // Equal sales and quantity fall back to the name, as products do.
@@ -248,7 +338,8 @@ describe('fetchSalesReport', () => {
     expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, [], englishT).hide).toEqual(['brands', 'cashiers']);
   });
 
-  it('P3: falls back to v2 on a v6, v5, v4 and v3 404, without median, largest or categories', async () => {
+  it('P3: falls back to v2 on a v7, v6, v5, v4 and v3 404, without median, largest or categories', async () => {
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
@@ -257,12 +348,12 @@ describe('fetchSalesReport', () => {
     const signal = new AbortController().signal;
     const outcome = await fetchSalesReport(session, { ...query, cashierId: 'cashier-1' }, EUR_P2, { signal });
     expect(outcome).toEqual({ status: 'ok', report });
-    expect([path(0), path(1), path(2), path(3), path(4)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5',
+    expect([path(1), path(2), path(3), path(4), path(5)]).toEqual(['/tally/v1/reports/sales/v6', '/tally/v1/reports/sales/v5',
       '/tally/v1/reports/sales/v4', '/tally/v1/reports/sales/v3', '/tally/v1/reports/sales/v2']);
     expect(params(0)).toEqual({ ...query, cashierId: 'cashier-1' });
-    expect(params(4)).toEqual({ ...query, cashierId: 'cashier-1' });
+    expect(params(5)).toEqual({ ...query, cashierId: 'cashier-1' });
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ signal });
-    expect(fetchMock.mock.calls[4][1]).toMatchObject({ signal });
+    expect(fetchMock.mock.calls[5][1]).toMatchObject({ signal });
     const figures = storeSalesFigures(report, null, day, day);
     expect(figures.totals.medianMinor).toBeUndefined();
     expect(figures.totals.largestMinor).toBeUndefined();
@@ -271,23 +362,25 @@ describe('fetchSalesReport', () => {
     expect(reportsView(storeAnswer(outcome, outcome, day, day, true), neverTill, [], englishT).hide).toEqual(['brands', 'cashiers', 'categories']);
   });
 
-  it('P4: answers unsupported when v6, v5, v4, v3 and v2 are all missing', async () => {
+  it('P4: answers unsupported when v7, v6, v5, v4, v3 and v2 are all missing', async () => {
     fetchMock.mockImplementation(async () => notFound());
     expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'unsupported' });
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
   it('P5: never falls back from a v4 refusal (403): no v3 or v2 request', async () => {
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json({ code: 'forbidden', message: 'The sales report needs TallyPosSell and ReadOrder' }, { status: 403 }));
     expect(await fetchSalesReport(session, query, EUR_P2)).toEqual({ status: 'forbidden' });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(path(2)).toBe('/tally/v1/reports/sales/v4');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(path(3)).toBe('/tally/v1/reports/sales/v4');
   });
 
   it('P6: a v4 body without cashRounding is a failed answer', async () => {
     const { cashRounding: _missing, ...broken } = v4;
+    fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValueOnce(notFound());
     fetchMock.mockResolvedValue(Response.json(broken));

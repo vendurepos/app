@@ -7,7 +7,8 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReportsPanel } from './reports-panel';
-import type { StoreSales } from './store-sales';
+import type { SalesReportV7 } from './sales-report';
+import { storeAnswer, type StoreSales } from './store-sales';
 
 vi.mock('react-native', () => ({
   Platform: { OS: 'web' }, ScrollView: ({ children }: { children: ReactNode }) => children,
@@ -42,6 +43,16 @@ function render(answer: StoreSales) {
       collections={null} currency="EUR" timezone="Europe/Madrid" onOpenOrders={onOpenOrders} />
   ));
 }
+// The store's answer as the app makes it from a v7 report.
+function storeWith(refundRows: unknown, count: number, totalMinor: number) {
+  const day = { from: '2026-11-17', to: '2026-11-17' };
+  const report = { version: 7, orders: { count: 0, salesMinor: 0, itemCount: 0, discountsMinor: 0 }, refunds: { count, totalMinor, orderCount: count },
+    byMethod: [], byDay: [], byHour: [], products: [], taxes: [], categories: [], cashiers: [], brands: [], online: null,
+    cashRounding: { salesMinor: 0 }, refundRows } as unknown as SalesReportV7;
+  return storeAnswer({ status: 'ok', report }, { status: 'ok', report }, day, day, true);
+}
+const row = (id: string, amountMinor: number, kind = 'refund') =>
+  ({ kind, id, orderId: `o${id}`, orderCode: `T-${id}`, reason: null, amountMinor, at: `2026-11-17T1${id}:00:00.000Z` });
 const pressRefunds = () => act(async () => container.querySelector('button')!.click());
 
 beforeEach(() => {
@@ -63,6 +74,31 @@ it.each([online, { status: 'loading' } as const])('opens Orders without a panel 
   expect(onOpenOrders).toHaveBeenCalledTimes(1);
   expect(panels.at(-1)!.card).toBeNull();
   expect(panels.every(({ card }) => card === null)).toBe(true);
+});
+
+it.each<[string, unknown[], string[], number]>([
+  ['(s1) two refunds', [row('1', 952), row('2', 500)], ['2', '1'], 1452],
+  ['(s2) no refund', [], [], 0],
+])('%s: the store view opens the panel with the rows, newest first', async (_name, rows, ids, totalMinor) => {
+  await render(storeWith(rows, rows.length, totalMinor));
+  await pressRefunds();
+  const panel = panels.at(-1)!;
+  expect(panel.card).toBe('refunds');
+  expect(panel.figures.refunds.rows!.map(({ id }) => id)).toEqual(ids);
+  expect(panel.figures.refunds.amountMinor).toBe(totalMinor);
+  expect(onOpenOrders).not.toHaveBeenCalled();
+});
+
+it.each<[string, unknown, number, number]>([
+  ['(s3) a correction beside refunds', [row('1', 952), row('2', -500, 'correction')], 1, 452],
+  ['(s4) only a correction', [row('1', -1000, 'correction')], 0, -1000],
+  ['(s5) a refund row with a minus', [row('1', 952), row('2', -500)], 2, 452],
+  ['(s6) the list left out', null, 501, 1452],
+])('%s: the store view opens Orders, and no panel gets a row', async (_name, rows, count, totalMinor) => {
+  await render(storeWith(rows, count, totalMinor));
+  await pressRefunds();
+  expect(onOpenOrders).toHaveBeenCalledTimes(1);
+  expect(panels.every(({ card, figures: shown }) => card === null && !('rows' in shown.refunds))).toBe(true);
 });
 
 it('opens Refunds offline with the till list and the refund time in Madrid', async () => {

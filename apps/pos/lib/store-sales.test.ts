@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SalesFigures } from '@tallyui/pos';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
-import type { SalesReportOutcome, SalesReportV2, SalesReportV4, SalesReportV5, SalesReportV6 } from './sales-report';
-import { NO_MARGIN, reportsView, shownStore, storeAnswer, storeHourly, storeSalesFigures, type Spread, type StoreSales } from './store-sales';
+import { cardPanel } from './reports-card-panels';
+import type { SalesReportOutcome, SalesReportV2, SalesReportV4, SalesReportV5, SalesReportV6, SalesReportV7 } from './sales-report';
+import { NO_MARGIN, refundRowsOf, reportsView, shownStore, storeAnswer, storeHourly, storeSalesFigures, type Spread, type StoreSales } from './store-sales';
 
 const DAY = { from: '2026-11-20', to: '2026-11-20' };
 const BEFORE = { from: '2026-11-19', to: '2026-11-19' };
@@ -106,6 +107,68 @@ describe('storeSalesFigures', () => {
   it('a period with online orders and no POS sale shows only the Online row', () => {
     const report: SalesReportV6 = { ...V6, orders: { ...V6.orders, count: 0, salesMinor: 0 } };
     expect(storeSalesFigures(report, null, DAY, BEFORE).whereSold.channel).toEqual([{ key: 'online', amountMinor: 3000, orders: 2, share: 1 }]);
+  });
+
+  // v7's rows as the plugin sends them, oldest first: 952 + 500 = 1452.
+  type Row = NonNullable<SalesReportV7['refundRows']>[number];
+  const FIRST: Row = { kind: 'refund', id: '1', orderId: '11', orderCode: 'T-11', reason: 'Damaged', amountMinor: 952, at: '2026-11-20T09:00:00.000Z' };
+  const SECOND: Row = { ...FIRST, id: '2', orderId: '12', orderCode: 'T-12', reason: 'Too big', amountMinor: 500, at: '2026-11-20T14:00:00.000Z' };
+  const v7 = (refundRows: unknown, count = 2, totalMinor = 1452) =>
+    ({ ...V6, version: 7, refunds: { count, totalMinor, orderCount: count }, refundRows }) as SalesReportV7;
+
+  it('(s1) two refunds, both in the figures: the panel, newest first, with both amounts and the total of the card', () => {
+    const report = v7([FIRST, SECOND]);
+    const { refunds } = storeSalesFigures(report, null, DAY, BEFORE);
+    expect(refunds).toStrictEqual({ count: 2, amountMinor: 1452, orders: 2, rows: [
+      { id: '2', orderId: '12', orderReference: 'T-12', at: '2026-11-20T14:00:00.000Z', amountMinor: 500, reason: 'Too big' },
+      { id: '1', orderId: '11', orderReference: 'T-11', at: '2026-11-20T09:00:00.000Z', amountMinor: 952, reason: 'Damaged' },
+    ] });
+    expect(cardPanel('refunds', { refunds })).toBe('refunds');
+    expect(report.refundRows).toEqual([FIRST, SECOND]);
+  });
+
+  it('(s2) no refund: the panel with no rows', () => {
+    const { refunds } = storeSalesFigures(v7([], 0, 0), null, DAY, BEFORE);
+    expect(refunds).toStrictEqual({ count: 0, amountMinor: 0, orders: 0, rows: [] });
+    expect(cardPanel('refunds', { refunds })).toBe('refunds');
+  });
+
+  it.each<[string, unknown, number, number]>([
+    ['(s3) a correction beside refunds', [FIRST, { ...SECOND, kind: 'correction', amountMinor: -500 }], 1, 452],
+    ['(s4) only a correction', [{ ...FIRST, kind: 'correction', amountMinor: -1000 }], 0, -1000],
+    ['(s5) a refund row with a minus', [FIRST, { ...SECOND, amountMinor: -500 }], 2, 452],
+    ['(s6) the list left out', null, 501, 1452],
+    ['(s7) one row missing', [FIRST, SECOND], 3, 1452],
+    ['(s8) the sum differs by 1', [FIRST, SECOND], 2, 1453],
+    ['(s9) the same id twice', [FIRST, { ...SECOND, id: '1' }], 2, 1452],
+    ['(s10) not an array', { 0: FIRST, length: 1 }, 1, 952],
+    ['(s10) a null row', [FIRST, null], 2, 952],
+    ['(s10) an unknown kind', [FIRST, { ...SECOND, kind: 'void' }], 2, 1452],
+    ['(s10) a bad date', [FIRST, { ...SECOND, at: 'yesterday' }], 2, 1452],
+    ['(s10) a date that is not text', [FIRST, { ...SECOND, at: 1795183200000 }], 2, 1452],
+    ['(s10) a fraction', [{ ...FIRST, amountMinor: 951.5 }, { ...SECOND, amountMinor: 500.5 }], 2, 1452],
+    ['(s10) an empty id', [FIRST, { ...SECOND, id: '' }], 2, 1452],
+    ['(s10) an empty order id', [FIRST, { ...SECOND, orderId: '' }], 2, 1452],
+    ['(s10) no order code', [FIRST, { ...SECOND, orderCode: null }], 2, 1452],
+  ])('%s: Orders, no rows, and the figures as they are', (_name, refundRows, count, totalMinor) => {
+    const figures = storeSalesFigures(v7(refundRows, count, totalMinor), null, DAY, BEFORE);
+    expect(figures.refunds).toStrictEqual({ count, amountMinor: totalMinor, orders: count });
+    expect(figures.totals).toMatchObject({ grossMinor: 1000, refundsMinor: totalMinor, grossAfterRefundsMinor: 1000 - totalMinor });
+    expect(cardPanel('refunds', figures)).toBeNull();
+  });
+
+  it('(s11) no reason: the panel, with reason absent', () => {
+    const rows = refundRowsOf(v7([{ ...FIRST, reason: null }, { ...SECOND, reason: '' }]));
+    expect(rows).toHaveLength(2);
+    for (const row of rows!) expect(row).not.toHaveProperty('reason');
+  });
+
+  it('(s15) a correction in the comparison period only: the panel', () => {
+    const compare = v7([{ ...FIRST, kind: 'correction', amountMinor: -1000 }], 0, -1000);
+    const figures = storeSalesFigures(v7([FIRST, SECOND]), compare, DAY, BEFORE);
+    expect(figures.refunds.rows?.map((row) => row.id)).toEqual(['2', '1']);
+    expect(cardPanel('refunds', figures)).toBe('refunds');
+    expect(figures.comparison?.totals.refundsMinor).toBe(-1000);
   });
 
   it('takes the tax headline from the sum of tax rows, not orders.taxMinor', () => {
