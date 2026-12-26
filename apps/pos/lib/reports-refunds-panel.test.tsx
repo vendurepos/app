@@ -76,11 +76,14 @@ it.each([online, { status: 'loading' } as const])('opens Orders without a panel 
   expect(panels.every(({ card }) => card === null)).toBe(true);
 });
 
-it.each<[string, unknown[], string[], number]>([
+it.each<[string, ReturnType<typeof row>[], string[], number]>([
   ['(s1) two refunds', [row('1', 952), row('2', 500)], ['2', '1'], 1452],
   ['(s2) no refund', [], [], 0],
+  ['(r16, was s3) a correction beside refunds', [row('1', 952), row('2', -500, 'correction')], ['correction-2', '1'], 452],
+  ['(r16, was s4) only a correction', [row('1', -1000, 'correction')], ['correction-1'], -1000],
+  ['(r16) a refund and its own correction', [row('1', 952), row('1', -952, 'correction')], ['correction-1', '1'], 0],
 ])('%s: the store view opens the panel with the rows, newest first', async (_name, rows, ids, totalMinor) => {
-  await render(storeWith(rows, rows.length, totalMinor));
+  await render(storeWith(rows, rows.filter(({ kind }) => kind === 'refund').length, totalMinor));
   await pressRefunds();
   const panel = panels.at(-1)!;
   expect(panel.card).toBe('refunds');
@@ -90,8 +93,6 @@ it.each<[string, unknown[], string[], number]>([
 });
 
 it.each<[string, unknown, number, number]>([
-  ['(s3) a correction beside refunds', [row('1', 952), row('2', -500, 'correction')], 1, 452],
-  ['(s4) only a correction', [row('1', -1000, 'correction')], 0, -1000],
   ['(s5) a refund row with a minus', [row('1', 952), row('2', -500)], 2, 452],
   ['(s6) the list left out', null, 501, 1452],
 ])('%s: the store view opens Orders, and no panel gets a row', async (_name, rows, count, totalMinor) => {
