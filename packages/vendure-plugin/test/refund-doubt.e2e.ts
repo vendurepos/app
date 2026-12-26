@@ -150,7 +150,7 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(await approvals(command)).toMatchObject([{ approvedBy: manager.userId, takenBy: 'found-cashier', droppedKey: decode(sale.id),
       droppedCommands: { clientRefundId, amountMinor: 1000, unread } }]);
     expect(await notes(sale)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
-      note: `Refund ${clientRefundId} of 10.00 EUR was released while Stripe could not be read. The customer may already have part or all of it by card: look in the Stripe account that took the payment. Cashier: found-cashier. Approved by: Till Refund.` } }]);
+      note: `Refund ${clientRefundId} of 10.00 EUR was released while the card payment could not be checked in Stripe. The customer may already have part or all of it by card: look in the Stripe account that took the payment. Cashier: found-cashier. Approved by: Till Refund.` } }]);
     expect(await rows(sale)).toHaveLength(0);
     expect(fake.createRefund).not.toHaveBeenCalled();
   }
@@ -262,7 +262,7 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     const history = await notes(sale);
     expect(history).toHaveLength(2);
     expect(history).toContainEqual({ type: 'ORDER_NOTE', isPublic: false, data: {
-      note: `Refund ${b.payload.clientRefundId} was paid while Stripe could not be read; 10.00 EUR of this sale had been released before. Cashier: cashier-b. Approved by: Till Refund.` } });
+      note: `Refund ${b.payload.clientRefundId} was paid while the card payment could not be checked in Stripe; 10.00 EUR of refunds on this sale had been released before. Cashier: cashier-b. Approved by: Till Refund.` } });
     expect(fake.createRefund).not.toHaveBeenCalled();
   });
 

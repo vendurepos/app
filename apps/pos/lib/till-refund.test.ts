@@ -1369,7 +1369,7 @@ describe('#1328: a refund recorded after its register session was closed', () =>
 
 describe('#1326, #1327: a refund that Stripe already holds', () => {
   const HELD = 'Stripe already has 3.00 EUR of this refund: re_1 for 3.00 EUR. It is not recorded in Vendure.';
-  const REST = "That money may already have gone back to the customer. Don't give back any cash until a manager has checked it in Stripe. The till can't start another refund for this order until this one is finished.";
+  const REST = "That money may already have gone back to the customer. Don't give back any cash until a manager has checked it in the Stripe account that took the payment. The till can't start another refund for this order until this one is finished.";
   const held = { text: `${HELD} ${REST}`, sendAgain: true, signInAgain: false, done: false };
   const session = { url: 'http://127.0.0.1:3200/', email: 'cashier@example.com', token: 'test-token',
     settings: { currency: 'EUR', pricesIncludeTax: false, taxRatesPpm: { default: 190000 } }, stock: { trackInventory: true, outOfStockThreshold: 2 } };
