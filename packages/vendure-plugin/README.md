@@ -590,7 +590,7 @@ Known limits:
 - A refund with `destination: original_method`, on a sale with a card that cannot be read, gets the mark only when a manager releases it, or when its refusal is `refund_approval_required`. This includes a card that was charged by another Stripe account.
 - The store can say only what Stripe shows at that moment. A manager who approves a refund without looking in Stripe can still pay the customer twice.
 - When Stripe paid one card of a refund and another card of the sale cannot be read, the refund stays held, and a manager cannot release it. The customer may have only a part of the money. The till cannot pay the rest until the card can be read.
-- After a release while a card could not be read, a refund that pays nothing to a card is refused, with an approval too, as long as an unread card has a refund in Vendure that Stripe did not settle. Refund that sale in the Vendure dashboard, after looking in Stripe.
+- After a release while a card could not be read, a refund that pays nothing to a card is refused, with an approval too, as long as an unread card has a refund in Vendure that Stripe did not settle. Refund that sale in the Vendure dashboard, after looking in the Stripe account that took the payment.
 - The approval for a refund after such a release is asked only at the till. A refund made in the Vendure dashboard is not stopped.
 - A refund that Stripe has paid is never released. When Vendure cannot record it either, it stays held at the till. The customer already has what Stripe paid, so do not pay that again. Each "Check again" tries to record it, and never pays it again. If that keeps failing, leave the entry and correct the books by hand.
 - A release needs the command as it was last sent, its version included.
