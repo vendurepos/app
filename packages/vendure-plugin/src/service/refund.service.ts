@@ -176,7 +176,7 @@ export class RefundService {
         const tenders = payments.filter(isTender);
         const cards = tenders.filter(isTallyStripePayment);
         const approvals = this.connection.getRepository(tx, TallyRegisterApproval);
-        const doubts = cards.length && payload.destination !== 'cash' ? (await refundDoubts(approvals, [order.id])).get(String(order.id)) : undefined;
+        const doubts = cards.length ? (await refundDoubts(approvals, [order.id])).get(String(order.id)) : undefined;
         // This refund's money already paid out, by Stripe (`stripe`) or by another processor, that a command which is not applied leaves unrecorded in Vendure.
         const paidOut: Array<{ transactionId: string; total: number; stripe: boolean }> = [];
         const already = () => `already refunded at the card processor and not recorded in Vendure: ${paidOut.map(leg => `${leg.transactionId} for ${leg.total}`).join(', ')}`;
@@ -345,9 +345,10 @@ export class RefundService {
         const unsettled = (card: Payment) => card.refunds.some(({ state, metadata }) => state !== 'Failed'
           && !(state === 'Settled' && typeof metadata?.stripeRefundId === 'string' && metadata.stripeRefundId.length > 0));
         const passedOver = () => unsettled(cards[0]) && plan.some(({ payment }) => tenders.indexOf(payment) > tenders.indexOf(cards[0]));
-        // #1306, #1321, #1323: always ask for split cards or a release in doubt. Only a plan without a card can keep a read failure.
+        // #1306, #1321, #1323: always ask for split cards. With one card, a cash destination checks a release in doubt only for a cash-only plan.
         const reachesCard = plan.some(({ payment }) => isTallyStripePayment(payment));
-        if (!(version >= 4 && unconfirmed) && (cards.length > 1 || (cards.length === 1 && payload.destination !== 'cash' && (doubts || reachesCard || passedOver())))) {
+        if (!(version >= 4 && unconfirmed) && (cards.length > 1 || (cards.length === 1 &&
+          (payload.destination === 'cash' ? doubts && !reachesCard : doubts || reachesCard || passedOver())))) {
           await askStripe(cards, !!doubts && !reachesCard);
           ({ plan, left } = planOf());
           if (found.size && readErrors.size) throw readErrors.values().next().value;

@@ -322,6 +322,19 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedByCommandId: b.id }]);
   });
 
+  it('(r8f) Two tills refunding at the same time can use one approval only once', async () => {
+    const { sale, b } = await afterRelease();
+    const other = await tillRefund(sale);
+    other.deviceId = 'second-till';
+    await approve(sale);
+    const [first, second] = await Promise.all([post(b), post(other)]);
+    const [paid, refused] = first.status === 'applied' ? [b, other] : [other, b];
+    expect(first.status === 'applied' ? first : second).toMatchObject({ id: paid.id, ...appliedCash });
+    expect(first.status === 'applied' ? second : first).toMatchObject(required(refused));
+    expect(await rows(sale)).toMatchObject([{ total: 1000, metadata: { tallyClientRefundId: paid.payload.clientRefundId } }]);
+    expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedByCommandId: paid.id }]);
+  });
+
   it('(r9) Another till sees the refusal and can send a new refund with approval', async () => {
     const { sale, a, b } = await afterRelease();
     b.deviceId = 'second-till';
@@ -403,6 +416,85 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(await requestApproval({ orderId: sale.id, totalMinor: 1000, givenUpMinor: 1000 })).toEqual({
       status: 409, body: { code: 'refund_approval_not_needed', message: 'This refund needs no approval. Send it again.' } });
     expect(await approvalRows().findBy(forSale(sale))).toHaveLength(0);
+  });
+
+  it('(r15a) Destination cash needs approval while Stripe is unreadable and pays once with it', async () => {
+    const { sale, b } = await afterRelease();
+    b.payload.destination = 'cash';
+    expect(await post(b)).toMatchObject(required(b));
+    expect(await ledger(b.id)).toMatchObject({ status: 'rejected', result: { error: { code: 'refund_approval_required' } } });
+    expect(await rows(sale)).toHaveLength(0);
+    expect(fake.listRefunds).toHaveBeenCalledWith(sale.cards[0].transactionId);
+    await approve(sale);
+    const next = await tillRefund(sale);
+    next.payload.destination = 'cash';
+    expect(await post(next)).toMatchObject(appliedCash);
+    expect(await post(next)).toMatchObject({ status: 'duplicate' });
+    expect(await rows(sale)).toMatchObject([{ total: 1000, metadata: { tallyClientRefundId: next.payload.clientRefundId } }]);
+    expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedByCommandId: next.id }]);
+    expect(await notes(sale)).toHaveLength(2);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r15b) Destination cash on version 3 names the found Stripe refund before paying cash', async () => {
+    const { sale, a, b } = await afterRelease();
+    b.payload.destination = 'cash';
+    const refund = landed(sale, a);
+    fake.listRefunds.mockImplementation(list);
+    expect(await post({ ...b, version: 3 })).toMatchObject({ status: 'rejected', error: { code: 'payment_method_unavailable',
+      message: expect.stringContaining(`refund_mismatch: Stripe refund ${refund.id} for 1000`) } });
+    expect(await rows(sale)).toMatchObject([{ transactionId: refund.id }]);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r15c) Destination cash checks Stripe again and goes ahead when nothing was paid', async () => {
+    const { sale, b } = await afterRelease();
+    b.payload.destination = 'cash';
+    fake.listRefunds.mockImplementation(list);
+    expect(await post(b)).toMatchObject(appliedCash);
+    expect(fake.listRefunds).toHaveBeenCalledTimes(2);
+    expect(fake.listRefunds).toHaveBeenCalledWith(sale.cards[0].transactionId);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect(await notes(sale)).toHaveLength(1);
+  });
+
+  it('(r16) Cash needs approval when Stripe no longer knows the payment', async () => {
+    const sale = await sell(1, 2), a = await tillRefund(sale), b = await tillRefund(sale);
+    const pi = sale.cards[0].transactionId;
+    fake.listRefunds.mockRejectedValue(new StripeRequestError(`No such payment_intent: '${pi}'`, 404, 'resource_missing', false));
+    await expectDoubt(sale, a);
+    expect(await post(b)).toMatchObject(required(b));
+    expect(await rows(sale)).toHaveLength(0);
+    await approve(sale);
+    const next = await tillRefund(sale);
+    expect(await post(next)).toMatchObject(appliedCash);
+    expect(await post(next)).toMatchObject({ status: 'duplicate' });
+    expect(await rows(sale)).toMatchObject([{ total: 1000, metadata: { tallyClientRefundId: next.payload.clientRefundId } }]);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r17) Cash needs approval when the card payment has no matching method', async () => {
+    const sale = await sell(1, 2), a = await tillRefund(sale), b = await tillRefund(sale);
+    const payments = connection.rawConnection.getRepository(Payment);
+    const payment = await payments.findOneByOrFail({ id: decode(sale.cards[0].id) });
+    const { createPaymentMethod: spare } = await adminClient.query(parse('mutation Create($input: CreatePaymentMethodInput!) { createPaymentMethod(input: $input) { id } }'), { input: {
+      code: 'stripe-spare-r17', enabled: true, translations: [{ languageCode: 'en', name: 'Stripe Spare', description: '' }],
+      handler: { code: 'tally-stripe-terminal', arguments: [{ name: 'secretKey', value: 'sk_test_refund' }, { name: 'locationId', value: 'tml_test' }] } } });
+    try {
+      await payments.update(payment.id, { method: 'stripe-gone' });
+      await expectDoubt(sale, a);
+      expect(await post(b)).toMatchObject(required(b));
+      expect(await rows(sale)).toHaveLength(0);
+      await approve(sale);
+      const next = await tillRefund(sale);
+      expect(await post(next)).toMatchObject(appliedCash);
+      expect(await post(next)).toMatchObject({ status: 'duplicate' });
+      expect(await rows(sale)).toMatchObject([{ total: 1000, metadata: { tallyClientRefundId: next.payload.clientRefundId } }]);
+      expect(fake.createRefund).not.toHaveBeenCalled();
+    } finally {
+      await payments.update(payment.id, { method: payment.method });
+      await adminClient.query(parse('mutation Delete($id: ID!) { deletePaymentMethod(id: $id) { result } }'), { id: spare.id });
+    }
   });
 
   it('(u1) An unreadable card without confirmation leaves nothing stored', async () => {
