@@ -19,12 +19,13 @@
 ### Fixed
 
 - **One refund could be paid twice (#1305).** This needed four steps: the first request of a refund hung in the store, the cashier's second try was refused because that cashier may not refund, a new refund was made, and the first request then went on. The refused refund is now kept under its id, and the first request finds it and does not pay. This works with every version of the POS app.
+- **The same could happen after a refusal that can be put right (#1366).** When the second try was refused because the payment method was disabled or unavailable, or because of the order's state, the cashier check or the payload, the first request could still pay beside a new refund. The store now remembers the refusal, and the first request pays nothing. Sending the same refund again still works once the cause is gone.
 
 ### Upgrading
 
 1. **Run the migration before you start the new version.** It builds an index on the order table, and no order can be written while it does. On a store with many orders, run it outside opening hours.
 2. **While tills are updated, one refund can come off two closing reports:** the earlier one from an older till, and the later one that names it. The later one is right.
-3. **Rolling back to 0.19.0.** Let every till send its sales and closures first; 0.19.0 does not take the new versions. The new columns, table and index can stay. Then reload each till or sign in again: until then no count can be approved on it. A refund that was refused stays refused.
+3. **Rolling back to 0.19.0.** Let every till send its sales and closures first; 0.19.0 does not take the new versions. The new columns, table and index can stay. Then reload each till or sign in again: until then no count can be approved on it. A refund that was refused stays refused, also one that could be sent again on this version: the cashier enters it again. It never reads as paid.
 
 ### Known gaps
 
@@ -33,7 +34,7 @@
 - A refund that no closing report names is in none of them. A closing report from before the update does not change.
 - When a sale is refused after the close and never sent again, its cash stays in the closing report that took it.
 - When another till or the Dashboard refunds the same order while the first request is still running, both can pay if the order has enough money left. The store has not heard of the first request yet.
-- On a till that still runs an older version of the POS app, a refund can also be paid twice when its first request hangs and its second try is refused because the payment method is disabled or unavailable (`payment_method_disabled`, `payment_method_unavailable`). One passing refusal from Stripe is enough. These refusals are not kept, so that the same refund can be paid once the cause is gone. Reload every till: the current app starts no other refund of an order while one has no final answer. `order_state` is not kept either; whether it can do the same is not proven.
+- A copy of a refund that only reaches the store after a refusal that can be put right looks the same as a new send, and can pay beside a new refund. The current POS app sends no such copy.
 
 ## 0.19.0 (2026-12-25)
 
