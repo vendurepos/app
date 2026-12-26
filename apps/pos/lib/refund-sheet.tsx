@@ -62,7 +62,8 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<RefundMessage | null>(null);
   const [record, setRecord] = useState<PosRefund | null>(null);
-  const { approve, dialog } = useRefundEndSheet({ session, cashierRef });
+  const { approve, approveDoubt, dialog } = useRefundEndSheet({ session, cashierRef, currency: order.currencyCode });
+  const unread = useRef(false);
   // The envelope Send again resends; while it is set the form and the start button stay hidden.
   const [resend, setResend] = useState<OrderRefundEnvelope | null>(null);
   const [correction, setCorrection] = useState<RefundCorrection | null>(null);
@@ -181,7 +182,11 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
   // If the till's half fails, "Check again" ends it because the store answers released: true.
   const release: NonNullable<RefundNeedsAdminNoticeProps['release']> | undefined = held && record ? {
     refundId: record.id, amount: money(record.envelope.payload.totalMinor), orderReference: order.code,
-    approve: () => approve(record.envelope),
+    approve: async () => {
+      const approval = await approve(record.envelope);
+      unread.current = approval?.unread === true;
+      return approval;
+    },
     onRelease: async ({ reason, approvedBy, approvedByName }) => {
       const result = await releaseRefund({ refunds, id: record.id, commandId: record.commandId, reason, approvedBy, approvedByName,
         sessionId: openSessionId(), registerId: deviceId, currency: order.currencyCode });
@@ -192,7 +197,9 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
         setFormOpen(false);
         clearForm();
         mintIds();
-        setMessage({ text: t('vendurepos.till_refund.ended'), sendAgain: false, signInAgain: false, done: false });
+        const text = unread.current ? t('vendurepos.refund_sheet.ended_unread', { amount: money(record.envelope.payload.totalMinor) })
+          : t('vendurepos.refund_sheet.ended');
+        setMessage({ text, sendAgain: false, signInAgain: false, done: false });
         onReload();
       }
       return result;
@@ -204,6 +211,13 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
       {held && record ? <RefundNeedsAdminNotice reason={held.reason} message={stripe ? undefined : held.message}
         onCheckAgain={needsRegister ? undefined : () => void send(() => record.envelope, false)} release={release} /> : null}
       {message && (!held || stripe || message.signInAgain) ? <Text testID="refund-message">{message.text}</Text> : null}
+      {message?.doubt ? <Button testID="refund-ask-manager" disabled={sending} onPress={async () => {
+        const approved = await approveDoubt(message.doubt!);
+        if (approved) setMessage(current => current !== message ? current : {
+          text: t('vendurepos.refund_sheet.approved', { name: approved.approvedByName || approved.approvedBy }),
+          sendAgain: false, signInAgain: false, done: false,
+        });
+      }}><Text>{t('vendurepos.refund_sheet.ask_manager')}</Text></Button> : null}
       {message?.signInAgain ? <SignInAgain session={session} onSignedIn={() => {}} /> : null}
       {dialog}
       {/* The money leaves a drawer, so sending again needs an open register too (#595); the refund waits until then. */}

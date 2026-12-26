@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.20.0 (2026-12-26)
 
-**A closing report now counts the money that was in the drawer when it was counted, also when a sale or a refund went over the close. A till refund that was refused because the cashier may not refund stays refused, so it cannot pay later beside a second refund.**
+**A closing report now counts the money that was in the drawer when it was counted, also when a sale or a refund went over the close. A till refund that was refused because the cashier may not refund stays refused, so it cannot pay later beside a second refund. A manager can end a held refund whose card the store cannot check in Stripe.**
 
 - One migration, `TallyPosContract71792800000000`. No new option.
 - `/tally/v1/info` lists `order.create` 16 and 17 and register version 7, and `refundRelease: { v: 2 }`.
@@ -29,12 +29,16 @@
 
 1. **Run the migration before you start the new version.** It builds an index on the order table, and no order can be written while it does. On a store with many orders, run it outside opening hours.
 2. **While tills are updated, one refund can come off two closing reports:** the earlier one from an older till, and the later one that names it. The later one is right.
-3. **Rolling back to 0.19.0.** Let every till send its sales and closures first; 0.19.0 does not take the new versions. The new columns, table and index can stay. Then reload each till or sign in again: until then no count can be approved on it. A refund that was refused stays refused, also one that could be sent again on this version: the cashier enters it again. It never reads as paid.
+3. **Update the POS app too.** An older app cannot end a refund whose card the store cannot check. When this version asks for a manager's approval of a refund, an older app shows the refusal, and nothing is paid.
+4. **Rolling back to 0.19.0.** Let every till send its sales and closures first; 0.19.0 does not take the new versions. The new columns, table and index can stay. Then reload each till or sign in again: until then no count can be approved on it. A refund that was refused stays refused, also one that could be sent again on this version: the cashier enters it again. It never reads as paid. 0.19.0 does not ask for a manager's approval after a refund that was ended without a check in Stripe, so settle those sales in the Stripe account that took the payment before you go back.
 
 ### Known gaps
 
 - When another session finishes a sale that names a payment of the open session, and the closing report neither lists the sale nor holds the payment, an approval by `counted` does not fit the closing report. It is refused `variance_mismatch`. Approve it by `closureId` instead.
-- The known gaps of 0.19.0 are still open. The two about closing reports (#595 and #1344) end for an updated till.
+- The known gaps of 0.19.0 are still open. For an updated till these end: the two about closing reports (#595 and #1344), and the one about a refund that cannot be ended while a card cannot be read (#1323).
+- **A manager who approves a refund without looking in Stripe can still pay the customer twice (#1323).** The store can say only what Stripe shows at that moment. The approval is asked at the till; a refund made in the Vendure dashboard is not stopped by it.
+- When Stripe paid one card of a refund and another card of the sale cannot be read, the refund stays held, and a manager cannot end it. The till cannot pay the rest until the card can be read (#1323).
+- **A late copy of a refused sale can still be recorded (#1370).** Some refusals of a sale leave nothing in the store, for example a total that does not match. When a slow first copy of that sale arrives after the cause is gone, the store records it and takes a card payment that is still held.
 - When a sale has a settled and a cancelled payment and the sales report leaves it out, a refund on its settled payment is still in the refund figures (#1298).
 - A POS app older than this version shows no line for a sale that the sales report leaves out (#1298).
 - A refund that no closing report names is in none of them. A closing report from before the update does not change.

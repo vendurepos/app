@@ -14,7 +14,7 @@ import type { AppT } from './app-strings';
 import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, confirmedRefund, correctedRefund, fetchTillDiscounts, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
-  draftTotalMinor, refundDraftProblem, refundLimits,
+  draftTotalMinor, refundDoubt, refundDraftProblem, refundLimits,
   refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, roundingReturned, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
   type TillOrder,
@@ -1022,12 +1022,48 @@ describe('a refund an admin must finish (needs_admin)', () => {
     expect(heldRefund(parked('payment_failed'))).toEqual({ reason: 'payment_failed', message: 'Ask a manager' });
   });
 
-  it('m11: a released_by_manager rejection says the manager ended the refund', () => {
+  it('m11, b9: a released_by_manager rejection says the manager ended the refund', () => {
     const error = { code: 'released_by_manager', message: 'Released' };
     expect(say({ kind: 'rejected', error, released: true }, { ...base, status: 'rejected', error })).toEqual({
-      text: 'A manager ended this refund. The store found nothing paid back. You can start a new refund for this order.',
+      text: 'A manager ended this refund. You can start a new refund for this order.',
       sendAgain: false, signInAgain: false, done: false,
     });
+  });
+
+  it('b16 uses the refused wire total unchanged and displays the doubt in ISO yen', () => {
+    const error = { code: 'refund_approval_required', message: 'Store text', data: { orderId: 'order-1', givenUpMinor: 100000 } };
+    const wire = { ...envelope.payload, totalMinor: 95201 } as unknown as NonNullable<PosRefund['envelope']['wire']>;
+    const attempt: RefundAttempt = { kind: 'answered', outcome: { kind: 'rejected', error },
+      record: { ...base, status: 'rejected', envelope: { ...envelope, wire } } };
+    expect(refundDoubt(attempt)).toEqual({ orderId: 'order-1', totalMinor: 95201, givenUpMinor: 100000 });
+    expect(refundMessage(attempt, 'JPY', englishT, 2).text).toBe(englishT('vendurepos.till_refund.approval_required', { amount: '¥1,000' }));
+  });
+
+  it("b16 keeps the store's own amount through the transport", async () => {
+    const session = {
+      url: 'http://127.0.0.1:3200/', email: 'cashier@example.com', token: 'test-token',
+      settings: { currency: 'JPY', pricesIncludeTax: false, taxRatesPpm: { default: 190000 } },
+      stock: { trackInventory: true, outOfStockThreshold: 2 },
+    };
+    const sale = { ...order(), currencyCode: 'JPY', lines: [line('L1', 2, 190400)] };
+    const envelope = buildRefundEnvelope(sale, draft, till, 2, ids, refundVersion({ orderCreate: 1, orderRefund: 2 }));
+    const error = { code: 'refund_approval_required', message: 'Store text', data: { orderId: 'order-1', givenUpMinor: 100000 } };
+    const results = [{ id: envelope.id, status: 'rejected', error }];
+    const fetch = vi.fn().mockResolvedValue(Response.json({ results }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const attempt = await sendTillRefund(refunds, storeRefundTransport(session, { currency: 'JPY', precision: 2 }), envelope);
+      const { totalMinor } = JSON.parse(fetch.mock.calls[0][1].body).commands[0].payload;
+      expect(refundDoubt(attempt)).toEqual({ orderId: 'order-1', totalMinor, givenUpMinor: 100000 });
+      expect(refundMessage(attempt, 'JPY', englishT, 2).text).toContain('¥1,000');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each([undefined, 0, -1, 1.5, '952', Number.MAX_SAFE_INTEGER + 1])('b17 rejects an invalid wire total %s even with a valid payload', totalMinor => {
+    const error = { code: 'refund_approval_required', message: 'Store text', data: { givenUpMinor: 500 } };
+    const wire = { ...envelope.payload, totalMinor } as unknown as NonNullable<PosRefund['envelope']['wire']>;
+    expect(refundDoubt({ kind: 'answered', outcome: { kind: 'rejected', error },
+      record: { ...base, status: 'rejected', envelope: { ...envelope, wire } } })).toBeNull();
   });
 
   it("says TallyUI's needs_admin line for the store's first answer, whatever the record says", () => {
@@ -1333,7 +1369,7 @@ describe('#1328: a refund recorded after its register session was closed', () =>
 
 describe('#1326, #1327: a refund that Stripe already holds', () => {
   const HELD = 'Stripe already has 3.00 EUR of this refund: re_1 for 3.00 EUR. It is not recorded in Vendure.';
-  const REST = "That money may already have gone back to the customer. Don't give back any cash until a manager has checked it in Stripe. The till can't start another refund for this order until this one is finished.";
+  const REST = "That money may already have gone back to the customer. Don't give back any cash until a manager has checked it in the Stripe account that took the payment. The till can't start another refund for this order until this one is finished.";
   const held = { text: `${HELD} ${REST}`, sendAgain: true, signInAgain: false, done: false };
   const session = { url: 'http://127.0.0.1:3200/', email: 'cashier@example.com', token: 'test-token',
     settings: { currency: 'EUR', pricesIncludeTax: false, taxRatesPpm: { default: 190000 } }, stock: { trackInventory: true, outOfStockThreshold: 2 } };

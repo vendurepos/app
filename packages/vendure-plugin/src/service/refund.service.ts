@@ -408,11 +408,11 @@ export class RefundService {
               approvedBy: Not(IsNull()), usedAt: IsNull(), expiresAt: MoreThan(new Date()) })).find(({ droppedCommands: data }) =>
               data && 'totalMinor' in data && data.totalMinor === server && data.givenUpMinor === givenUpMinor);
             if (!approval) throw new Unstored(refuse(id, 'refund_approval_required',
-              `Stripe cannot be read, and ${amount} of this sale was released without knowing whether Stripe paid it. The customer may already have that money by card. Look in Stripe before you hand over cash. A manager must approve this refund.`,
+              `The card payment cannot be checked in Stripe, and ${amount} of refunds on this sale was released without knowing whether Stripe paid any of it. The customer may already have part or all of it by card. Look in the Stripe account that took the payment before you hand over cash. A manager must approve this refund.`,
               { orderId: payload.orderId, givenUpMinor, refunds }));
             await approvals.update(approval.id, { usedAt: new Date(), usedByCommandId: id });
             await this.orderService.addNoteToOrder(tx, { id: order.id, isPublic: false,
-              note: `Refund ${payload.clientRefundId} was paid while Stripe could not be read; ${amount} of this sale had been released before. Cashier: ${approval.takenBy}. Approved by: ${approval.approvedByName}.` });
+              note: `Refund ${payload.clientRefundId} was paid while the card payment could not be checked in Stripe; ${amount} of refunds on this sale had been released before. Cashier: ${approval.takenBy}. Approved by: ${approval.approvedByName}.` });
           }
         } else if (unread.length) throw unreadable(unread[0]);
         // ADR 0015: these stop the refund before the first POST, unless its own money at Stripe already covers every card's share; the handler records that.

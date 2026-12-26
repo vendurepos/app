@@ -396,3 +396,15 @@ it('#1008: the till store-precision refusal tells the cashier to sign in again',
   expect(englishT('vendurepos.till_screen.store_precision', { currency: 'JPY', precision: 2, digits: 0 }))
     .toBe("This store keeps JPY to 2 decimal places, but JPY uses 0. No sales until the store's money precision is set to 0. Then sign out and sign in again.");
 });
+
+it('b18 a refund given up on a split sale never says that its whole amount is on the card', () => {
+  const values = { amount: '€30.00', total: '€30.00' };
+  expect(englishT('vendurepos.till_refund.approval_required', values))
+    .toBe("Nothing was refunded. The store can't check this sale's card payment in Stripe, and €30.00 of refunds on this sale was ended without knowing whether any of it was paid to the card. A manager must look in the Stripe account that took the payment, and approve this refund.");
+  expect(englishT('vendurepos.refund_sheet.ended_unread', values))
+    .toBe('A manager ended this refund without a full check at Stripe. The customer may already have part or all of €30.00 by card. The next refund for this order may need a manager.');
+  expect(englishT('vendurepos.refund_end.unread_warning', values))
+    .toBe("The store can't check this sale's card payment in Stripe, so it can't tell whether any of this €30.00 refund was paid back to the card. The customer may already have part or all of it. Look in the Stripe account that took the payment before you end this refund, and before anyone gives back cash. If the store has changed accounts, that may be the old one.");
+  expect(englishT('vendurepos.refund_end.doubt_intro', values))
+    .toBe("The store can't check this sale's card payment in Stripe. The customer may already have part or all of €30.00 by card. Look in the Stripe account that took the payment before you hand over cash. If the store has changed accounts, that may be the old one. Signing in here lets the store make one refund of €30.00 for this order in the next 15 minutes.");
+});
