@@ -5,7 +5,7 @@
 **A closing report now counts the money that was in the drawer when it was counted, also when a sale or a refund went over the close. A till refund that was refused because the cashier may not refund stays refused, so it cannot pay later beside a second refund.**
 
 - One migration, `TallyPosContract71792800000000`. No new option.
-- `/tally/v1/info` lists `order.create` 16 and 17 and register version 7.
+- `/tally/v1/info` lists `order.create` 16 and 17 and register version 7, and `refundRelease: { v: 2 }`.
 - The figures of a sale or refund that went over a close become right when the till is updated too.
 - **Changed behaviour, also for older tills:** a closing report counts a payment only when it was taken in that report's own session, or when neither the payment nor its sale names a session. Before, it counted every payment of every sale that the till listed. The same payment id counts once in a report, and a refund that another report has already named is left out.
 - **Changed behaviour:** when a refund is refused because the cashier lacks `TallyPosRefund`, someone who has it enters the refund again. Before, that person could send the refused one again and it paid. On a sale paid by card, a refund whose first answer was lost can then stay held at the till for up to an hour, unless a manager releases it.
@@ -15,6 +15,7 @@
 - **A part-paid sale that is left over a register close (#1344).** The till says which session took each payment (`order.create` 17, `payments[].sessionId`), and the closure names the payments that were in the drawer on unfinished sales (register version 7, `heldPayments`). Each closure then expects the cash it held.
 - **A refund that is paid out in a later session (#595).** The closure names the refunds its drawer was counted against (register version 7, `refundIds`). Vendure takes off those, at its own amounts, and each refund counts in one closure only.
 - A manager's approval worked out by the store (`counted`) takes both lists, so it counts the same refunds and held payments as the closure.
+- **A manager can end a refund whose card cannot be read (#1323).** Before, a refund stayed held for good when the store could not read a card of the sale, for example after it changed its Stripe account. `refundRelease` now takes `unreadConfirmed: true`. The store asks Stripe again before the next refund of that sale that pays nothing to a card. If it still cannot see whether the first refund was paid, a manager must approve that refund too (`refund_approval_required`, `refundInDoubt`). This needs an updated POS app.
 
 ### Fixed
 
