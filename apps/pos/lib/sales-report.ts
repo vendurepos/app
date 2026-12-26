@@ -94,18 +94,22 @@ async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7', ses
     if (response.status === 403) return { status: 'forbidden' };
     const body: unknown = await response.json().catch(() => null);
     if (response.ok && body && typeof body === 'object') {
-      const raw = body as SalesReport;
-      const report = vendureSalesReportToIso(raw, units);
+      // v7's rows are taken off first: TallyUI's converter never sees a correction or a minus. Older answers have no such key.
+      const { refundRows: rows, ...raw } = body as SalesReportV7;
+      const report = vendureSalesReportToIso(raw, units) as SalesReport;
       // Start from raw rows so a later TallyUI that converts this path won't convert them twice.
       if (raw.notPaid?.orders && report.notPaid) report.notPaid.orders = raw.notPaid.orders.map(row => ({
         ...row, amountMinor: vendureSalesReportToIso({ notPaid: { salesMinor: row.amountMinor } }, units).notPaid.salesMinor,
       }));
-      // v7's refund rows in the same way; a row that cannot be converted drops the list, never the figures.
-      if ('refundRows' in raw && 'refundRows' in report && Array.isArray(raw.refundRows)) {
+      // The rows in the same way, but only a list of refunds alone; any other list, or a row that cannot be converted, is null.
+      if (rows !== undefined) {
+        const v7 = report as SalesReportV7;
         try {
-          report.refundRows = raw.refundRows.map(row => ({ ...row, amountMinor: vendureSalesReportToIso({ notPaid: { salesMinor: row.amountMinor } }, units).notPaid.salesMinor }));
+          v7.refundRows = Array.isArray(rows) && rows.every(row => row.kind === 'refund' && row.amountMinor >= 0)
+            ? rows.map(row => ({ ...row, amountMinor: vendureSalesReportToIso({ notPaid: { salesMinor: row.amountMinor } }, units).notPaid.salesMinor }))
+            : null;
         } catch {
-          report.refundRows = null;
+          v7.refundRows = null;
         }
       }
       return { status: 'ok', report };

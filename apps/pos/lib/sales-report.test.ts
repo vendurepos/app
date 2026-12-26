@@ -6,6 +6,16 @@ import { cardPanel } from './reports-card-panels';
 import type { Session } from './session';
 import { NO_MARGIN, reportsView, storeAnswer, storeSalesFigures } from './store-sales';
 
+// Every key and value given to TallyUI's report converter, taken at the call; the converter still does its real work.
+const given = vi.hoisted((): unknown[] => []);
+vi.mock('@tallyui/connector-vendure', async (importActual) => {
+  const actual = await importActual<typeof import('@tallyui/connector-vendure')>();
+  return { ...actual, vendureSalesReportToIso: (...args: Parameters<typeof actual.vendureSalesReportToIso>) => {
+    JSON.stringify(args, (key, value: unknown) => { given.push(key, value); return value; });
+    return actual.vendureSalesReportToIso(...args);
+  } };
+});
+
 const session: Session = {
   url: 'https://shop.example.com', email: 'till@example.com', token: 'session-token', channelToken: 'channel-token',
   settings: { currency: 'EUR', pricesIncludeTax: false, taxRatesPpm: { default: 0 } },
@@ -196,6 +206,26 @@ describe('fetchSalesReport', () => {
     const { refunds } = storeSalesFigures(outcome.report, null, day, day);
     expect(refunds.amountMinor).toBe(1250);
     expect(refunds.rows?.map(({ id, amountMinor }) => [id, amountMinor])).toEqual([['2', 50], ['1', 1200]]);
+  });
+
+  const correction = { ...row('2', -4400), kind: 'correction' as const };
+  it.each([
+    ['a refund and a correction', [row('1', 70100), correction], false], ['only a correction, above zero', [{ ...correction, amountMinor: 4400 }], false],
+    ['a refund of -1', [row('1', -1)], false], ['two refunds', [row('1', 70100), row('2', 33300)], true],
+  ])('(s17) the converter never sees the refund rows, nor a correction or a minus on its own: %s', async (_name, refundRows, converts) => {
+    for (const units of [JPY_P2, EUR_P2]) {
+      fetchMock.mockImplementation(async () => Response.json({ ...v7, refundRows: null }));
+      const whole = await fetchSalesReport(session, query, units);
+      if (whole.status !== 'ok') throw new Error(whole.status);
+      fetchMock.mockImplementation(async () => Response.json({ ...v7, refundRows }));
+      given.length = 0;
+      const outcome = await fetchSalesReport(session, query, units);
+      expect(given).toContain('byMethod');
+      expect(given).not.toContain('refundRows');
+      if (!converts) for (const { amountMinor } of refundRows) expect(given).not.toContain(amountMinor);
+      const rows = converts ? refundRows.map((each) => ({ ...each, amountMinor: units === JPY_P2 ? each.amountMinor / 100 : each.amountMinor })) : null;
+      expect(outcome).toStrictEqual({ status: 'ok', report: { ...whole.report, refundRows: rows } });
+    }
   });
 
   it('(s13) P0v6: falls back to v6 on a v7 404 with its answer as is, and Refunds opens Orders', async () => {
