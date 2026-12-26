@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Payment, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
+import { Order, Payment, PaymentMethod, Refund, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { RECONCILE_TASK_MAX_PAYMENTS } from '../src/config/pending-refund-task';
@@ -308,11 +308,14 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
   });
 
   it.each(['order_state', 'payment_method_unavailable', 'payment_method_disabled', 'cashier_check_refused', 'invalid_payload'])(
-    '(z9) Each refusal that is not stored, %s', async code => {
+    '(z9) Each refusal that can be tried again, %s', async code => {
       const command = await tillRefund(await sell());
       const refusal = refuseNext(command, code);
-      expect(await post(command)).toEqual(refusal);
-      expect(await ledger(command.id)).toBeNull();
+      const answer = await post(command);
+      expect(answer).toEqual(refusal);
+      expect(answer).not.toHaveProperty('retry');
+      expect(answer).not.toHaveProperty('released');
+      expect(await ledger(command.id)).toMatchObject({ status: 'rejected', result: { ...refusal, retry: expect.any(String) } });
       expect(await post(command)).toMatchObject({ status: 'applied' });
       expect(fake.createRefund).toHaveBeenCalledTimes(1);
     });
@@ -455,6 +458,198 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
       refuseNext(command, 'no_open_session');
       expect((await raw(command)).status).toBe(503);
       expect(await ledger(command.id)).toBeNull();
+    } finally { await repo.query(`ALTER TABLE ${table} DROP CONSTRAINT no_rejected`); }
+    expect(await post(command)).toMatchObject({ status: 'applied' });
+  });
+
+  it.each([
+    ['(m1)', 'cash', 'payment_method_disabled', 'B'],
+    ['(m2)', 'card', 'payment_method_disabled', 'B'],
+    ['(m3)', 'card', 'payment_method_unavailable', 'B'],
+    ['(m4)', 'cash', 'order_state', 'B'],
+    ['(m5)', 'card', 'payment_method_disabled', 'A3'],
+    ['(m6)', 'card', undefined, 'A1'],
+    ['(m7)', 'card', 'payment_method_disabled', 'B'],
+  ] as const)('%s Delayed %s refund, later refusal %s, only %s pays', async (scenario, method, code, winner) => {
+    const sale = await sell([method]);
+    const command = await tillRefund(sale, 4, method === 'cash' ? 'cash' : 'original_method');
+    command.payload.adjustmentMinor = command.payload.totalMinor = 400;
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const orders = connection.rawConnection.getRepository(Order);
+    const order = await orders.findOneByOrFail({ id: decode(sale.id) });
+    const payment = await connection.rawConnection.getRepository(Payment).findOneByOrFail({ order: { id: order.id } });
+    const original = reconciler.reconcileOrder.bind(reconciler);
+    const spy = vi.spyOn(reconciler, 'reconcileOrder');
+    const resume = gate();
+    const copies: Promise<CommandResult>[] = [];
+    let refusal: CommandResult | undefined;
+    let mark: unknown;
+    let paid = command;
+    let applied: CommandResult | undefined;
+    try {
+      for (let round = 0; round < (scenario === '(m7)' ? 2 : 1); round++) {
+        const reached = gate();
+        spy.mockImplementationOnce(async (...args) => {
+          reached.open();
+          await resume.opened;
+          return original(...args);
+        });
+        const copy = post(command);
+        copies.push(copy);
+        expect(await Promise.race([reached.opened, copy])).toBeUndefined();
+        if (!code) break;
+        if (code === 'payment_method_disabled') await methods.update({ code: payment.method }, { enabled: false });
+        if (code === 'order_state') await orders.update(order.id, { state: 'Cancelled' });
+        if (code === 'payment_method_unavailable') {
+          fake.createRefund.mockRejectedValueOnce(new StripeRequestError('Refund amount is too large', 400, undefined, false, 'invalid_request_error'));
+        }
+        try {
+          refusal = await post(command);
+          expect(refusal).toMatchObject({ id: command.id, status: 'rejected', error: { code } });
+          expect(refusal).not.toHaveProperty('retry');
+          expect(refusal).not.toHaveProperty('released');
+          const row = await ledger(command.id);
+          expect(row).toMatchObject({ status: 'rejected', result: { ...refusal, retry: expect.any(String) } });
+          expect(row!.result!.retry).not.toBe(mark);
+          mark = row!.result!.retry;
+        } finally {
+          if (code === 'payment_method_disabled') await methods.update({ code: payment.method }, { enabled: true });
+          if (code === 'order_state') await orders.update(order.id, { state: order.state });
+        }
+      }
+      if (winner === 'B') {
+        paid = await tillRefund(sale, 4, command.payload.destination);
+        paid.payload.adjustmentMinor = paid.payload.totalMinor = 400;
+      }
+      if (winner !== 'A1') {
+        applied = await post(paid);
+        expect(applied).toMatchObject({ status: 'applied', refund: { totalMinor: 400 } });
+      }
+    } finally { resume.open(); spy.mockRestore(); }
+    for (const answer of await Promise.all(copies)) {
+      if (winner === 'A1') expect(answer).toMatchObject({ status: 'applied', refund: { totalMinor: 400 } });
+      else if (winner === 'A3') expect(answer).toEqual({ ...applied, status: 'duplicate' });
+      else expect(answer).toEqual(refusal);
+    }
+    expect(await rows(sale)).toMatchObject([{ state: 'Settled', total: 400, metadata: { tallyClientRefundId: paid.payload.clientRefundId } }]);
+    expect(stripe).toHaveLength(method === 'card' ? 1 : 0);
+    expect(fake.createRefund).toHaveBeenCalledTimes(scenario === '(m3)' ? 2 : stripe.length);
+  });
+
+  it('(m8) A copy waits for the claim and answers duplicate even with the card method disabled', async () => {
+    const sale = await sell();
+    const command = await tillRefund(sale);
+    command.payload.adjustmentMinor = command.payload.totalMinor = 400;
+    const reached = gate(), resume = gate();
+    fake.createRefund.mockImplementationOnce(async (pi, amount, key) => {
+      reached.open();
+      await resume.opened;
+      return atStripe(pi, amount, { key });
+    });
+    const first = post(command);
+    await reached.opened;
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    await methods.update({ code: 'stripe-terminal' }, { enabled: false });
+    try {
+      const second = post(command);
+      try {
+        await vi.waitFor(async () => {
+          const waiting = await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+            AND state = 'active' AND wait_event_type = 'Lock' AND query ILIKE '%INSERT INTO%tally_command%'`);
+          expect(waiting.length).toBeGreaterThan(0);
+        }, { interval: 50, timeout: 5000 });
+      } finally { resume.open(); }
+      const applied = await first;
+      expect(applied).toMatchObject({ status: 'applied', refund: { totalMinor: 400 } });
+      expect(await second).toEqual({ ...applied, status: 'duplicate' });
+    } finally { await methods.update({ code: 'stripe-terminal' }, { enabled: true }); }
+    expect(await rows(sale)).toMatchObject([{ state: 'Settled', total: 400, metadata: { tallyClientRefundId: command.payload.clientRefundId } }]);
+    expect(stripe).toHaveLength(1);
+    expect(fake.createRefund).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['cash', 'card'] as const)('(m10) A single %s refusal can be retried after enabling the method', async method => {
+    const sale = await sell([method]);
+    const command = await tillRefund(sale, 4, method === 'cash' ? 'cash' : 'original_method');
+    command.payload.adjustmentMinor = command.payload.totalMinor = 400;
+    const methods = connection.rawConnection.getRepository(PaymentMethod);
+    const payment = await connection.rawConnection.getRepository(Payment).findOneByOrFail({ order: { id: decode(sale.id) } });
+    await methods.update({ code: payment.method }, { enabled: false });
+    try {
+      expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'payment_method_disabled' } });
+      expect(await rows(sale)).toHaveLength(0);
+      expect(fake.createRefund).not.toHaveBeenCalled();
+    } finally { await methods.update({ code: payment.method }, { enabled: true }); }
+    expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: 400 } });
+    expect(await rows(sale)).toMatchObject([{ state: 'Settled', total: 400, metadata: { tallyClientRefundId: command.payload.clientRefundId } }]);
+    expect(fake.createRefund).toHaveBeenCalledTimes(method === 'card' ? 1 : 0);
+  });
+
+  it('A corrected payload can claim a retryable refusal in the same channel', async () => {
+    const sale = await sell();
+    const command = await tillRefund(sale, 4, 'cash');
+    expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload' } });
+    const row = (await ledger(command.id))!;
+    expect(row.result?.retry).toEqual(expect.any(String));
+    const repo = connection.rawConnection.getRepository(TallyCommand);
+    await repo.update(command.id, { channelId: 'other-channel' });
+    try {
+      expect(await post(command)).toMatchObject({ status: 'rejected', error: { code: 'idempotency_mismatch', data: { reason: 'command_in_other_channel' } } });
+    } finally { await repo.update(command.id, { channelId: row.channelId }); }
+    command.payload.destination = 'original_method';
+    const applied = await post(command);
+    expect(applied).toMatchObject({ status: 'applied' });
+    expect(await post(command)).toEqual({ ...applied, status: 'duplicate' });
+    expect(fake.createRefund).toHaveBeenCalledTimes(1);
+  });
+
+  it('A permanent refusal replaces a retryable refusal', async () => {
+    const command = await tillRefund(await sell());
+    const retryable = refuseNext(command, 'order_state');
+    expect(await post(command)).toEqual(retryable);
+    const refusal = refuseNext(command, 'no_open_session');
+    expect(await post(command)).toEqual(refusal);
+    expect((await ledger(command.id))?.result).toEqual(refusal);
+    expect(await post(command)).toEqual(refusal);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('A manager can release a refund with a retryable refusal', async () => {
+    const command = await tillRefund(await sell());
+    const refusal = refuseNext(command, 'payment_method_disabled');
+    expect(await post(command)).toEqual(refusal);
+    expect(await release(command)).toEqual(releaseOf(command));
+    expect((await ledger(command.id))?.result).toEqual(released(command));
+    expect(await post(command)).toEqual({ ...released(command), released: true });
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('A hold replaces a retryable refusal when Stripe has paid and the order is cancelled', async () => {
+    const sale = await sell();
+    const command = await tillRefund(sale);
+    const refusal = refuseNext(command, 'payment_method_disabled');
+    expect(await post(command)).toEqual(refusal);
+    await lose(command);
+    expect(await ledger(command.id)).toMatchObject({ status: 'rejected', result: { ...refusal, retry: expect.any(String) } });
+    await connection.rawConnection.getRepository(Order).update(decode(sale.id), { state: 'Cancelled' });
+    const hold = holdOf(command, stripe[0]);
+    expect(await raw(command)).toEqual(hold);
+    const row = await ledger(command.id);
+    expect(row?.status).toBe('needs_admin');
+    expect(row?.result).toEqual({ needsAdmin: { reason: hold.body.reason, message: hold.body.message } });
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('A failed write of a retryable refusal asks the till to try again', async () => {
+    const command = await tillRefund(await sell());
+    const repo = connection.rawConnection.getRepository(TallyCommand);
+    const table = ledgerTablePath(repo);
+    await repo.query(`ALTER TABLE ${table} ADD CONSTRAINT no_rejected CHECK ("status" <> 'rejected') NOT VALID`);
+    try {
+      refuseNext(command, 'payment_method_disabled');
+      expect((await raw(command)).status).toBe(503);
+      expect(await ledger(command.id)).toBeNull();
+      expect(fake.createRefund).not.toHaveBeenCalled();
     } finally { await repo.query(`ALTER TABLE ${table} DROP CONSTRAINT no_rejected`); }
     expect(await post(command)).toMatchObject({ status: 'applied' });
   });

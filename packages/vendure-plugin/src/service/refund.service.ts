@@ -74,9 +74,10 @@ export class RefundService {
     const { totalMinor, shippingMinor, adjustmentMinor } = payload;
     let claimed = false;
     let heldError: CommandNeedsAdminError | undefined;
+    const attempt: { retry?: string } = {};
     try {
       try {
-        const replay = await this.refusals.answer(ctx, command);
+        const replay = await this.refusals.answer(ctx, command, attempt);
         if (replay) return replay;
       } catch (error) {
         if (!(error instanceof CommandNeedsAdminError)) throw error;
@@ -103,7 +104,8 @@ export class RefundService {
         catch (error) { Logger.warn(`Could not reconcile Pending refunds before order.refund ${id}: ${error instanceof Error ? error.message : String(error)}`, loggerCtx); }
       }
       const applied = await this.connection.withTransaction(ctx, async tx => {
-        const claim = await this.refusals.claim(tx, command);
+        const claim = await this.refusals.claim(tx, command, attempt.retry);
+        if (claim.kind === 'superseded') return claim.result;
         if (claim.kind === 'taken') return;
         if (claim.kind === 'held') heldError = claim.error;
         claimed = true;
