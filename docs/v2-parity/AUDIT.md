@@ -28,7 +28,7 @@ v2 paths below are under `monorepo/`; "core" means `packages/core/src`.
 | 1. Redrawn UI: area navigation | Partial | Present | 1.1, 1.2 |
 | 2. Theme, Scale, Fonts, Icons settings | Missing | Present (gap: v2's named themes beyond light and dark, shared) | 9.2 |
 | 3. Tender pane, split payments | Partial | Present | 3.1–3.4 |
-| 4. Registers: float, pay in/out, count, numbered closures | Present, with gaps | Present | 6.2–6.6, 8.2 |
+| 4. Registers: float, pay in/out, count, numbered closures | Present, with gaps | Present (gaps: carrying the drawer to another store; the opening float and the "Close by" time are set on each device, where v2 sets them on the store) | 6.2–6.6, 8.2 |
 | 5. Offline cash sales and outbox | Present, with a gap | Present | 10.3 |
 | 6. Reports | Missing | Present (gap: the Orders card's own panel) | 8.1, 8.2 |
 | 7. Refunds | Partial | Present | 7.4 |
@@ -128,10 +128,10 @@ v2 paths below are under `monorepo/`; "core" means `packages/core/src`.
 | Close waits for unsynced sales | Present | `apps/pos/lib/closure-hold.ts`; e2e "a closure waits for its session's orders" |
 | Resume a lost till, take-over | Present | `apps/pos/lib/register-conflict-card.tsx`, ADR 0006 |
 | X report mid-shift | Present | **app**: Print X-report in the register panel and on Reports' drawer card (6.2, #264), `apps/pos/lib/x-report.ts` and `print-x-report.ts` |
-| Closure history and Z reprint | Present | **app**: Closures in the cashier sheet and Reports › Closures, every register's closures, with filters, CSV and a Z reprint (8.2), `apps/pos/lib/closure-history.ts`. **plugin**: the `closures` of `GET /tally/v1/registers/:id` |
-| Manager approval checked by the server | Present | **plugin**: `POST /tally/v1/register-approvals` checks `ApproveTallyPosVariance`. **app**: a manager signs in at the till (#339), `apps/pos/lib/register-approval.ts` and `manager-approval.ts` |
-| Blind counting, overdue-close prompt, hand-over slip | Present | **app**: blind counting (4.3b, #389), the overdue offer in `apps/pos/app/index.tsx`, `apps/pos/lib/handover-slip.ts` |
-| Take the drawer with you | Not checked again since 10 November | |
+| Closure history and Z reprint | Present | **app**: every register's closures with a Z reprint, in the cashier sheet (the last 92 days) and in Reports › Closures (with filters and CSV) (8.2), `apps/pos/lib/closure-history.ts`. **plugin**: the `closures` of `GET /tally/v1/registers/:id` |
+| Manager approval checked by the server | Present | **plugin**: `POST /tally/v1/register-approvals` checks `ApproveTallyPosVariance`. It is on only when the merchant sets the `registerApproval` option; without it the till takes a typed name that nobody checks. **app**: a manager signs in at the till (#339), `apps/pos/lib/register-approval.ts` and `manager-approval.ts` |
+| Blind counting, overdue-close prompt, hand-over slip | Present | **app**: blind counting (4.3b, #389), TallyUI's overdue offer, given its close time in `apps/pos/app/index.tsx`, `apps/pos/lib/handover-slip.ts` |
+| Take the drawer with you | Missing | v2 offers it when the cashier switches store: it closes this register and opens the other store's with that float. TallyUI left it out (`switch-confirm.tsx`). Here a store is a Vendure channel, and changing store means signing in again |
 | Blind close: the server withholds expected and movement amounts from non-holders of ApproveTallyPosVariance | Present | **plugin** (4.3c, #399; 4.3d, #414): `register-blind.ts` leaves out, for a caller without ApproveTallyPosVariance on the active channel, GET /tally/v1/registers/:id's session `expected`, `paidInMinor` and `paidOutMinor` and each closure's `expected`, `variance`, `tillExpected`, `paidInMinor` and `paidOutMinor`, a register command answer's session `expected` and closure `expected` and `variance`, and `register_approval_required`'s `data.variance`. Each movement's own amount and the opening float still go out. It strips on send, so the ledger keeps the figures. Since 4.3d, POST /tally/v1/register-approvals takes either a `variance` or the refused closure's `closureId`, so a blind till asks for approval by closure without ever holding the variance. **app**: counts blind for such a till (4.3b, #389); copes with the missing keys (#399) and asks for approval by `closureId` (#414) |
 
 ### 5. Offline cash sales and outbox
@@ -155,10 +155,10 @@ v2 paths below are under `monorepo/`; "core" means `packages/core/src`.
   - Path: `apps/main/app/(app)/(drawer)/reports/index`.
 - **Here: Present** (8.1, 8.2).
   - **app:** Reports sits in the rail and opens a panel over the sale (`apps/pos/lib/reports-panel.tsx`).
-    - Online it shows the store's figures, from every till. Offline, or when the store refuses, it shows this till's own.
-    - Filters: period, status, cashier and register.
+    - Online it shows the store's figures, from every till; Where sold also counts the storefront's orders. Offline, or when the store refuses, it shows this till's own.
+    - Filters: period, cashier and register, and status on the till's own figures only.
     - The hero has the total, orders, average order and items, v2's "vs yesterday" comparison, and bars by hour or by day.
-    - Cards: Orders, Payments, Products, Categories, Taxes, Refunds, Brands, Cashiers and Where sold. Every card but Orders opens its own panel, with a CSV export; Refunds opens the Orders screen instead when the store answers no complete list (an older plugin, or more than 500 refunds and corrections in the period).
+    - Cards: Orders, Payments, Products, Categories, Taxes, Refunds, Brands, Cashiers and Where sold. Every card but Orders opens its own panel, with a CSV export on the web; Refunds opens the Orders screen instead while the figures load, or when the store answers no complete list of refunds (an older plugin, for example).
     - Reports › Closures lists every register's closures and opens each one's Z report. The drawer card prints the X report, and Print summary prints the period's figures.
   - **plugin:** `GET /tally/v1/reports/sales/v7`, totalled on the server (`src/service/report.service.ts`). The app falls back to older versions on an older plugin, and leaves out the cards those do not answer.
 - **Gap:**
@@ -204,11 +204,13 @@ v2 paths below are under `monorepo/`; "core" means `packages/core/src`.
   - **plugin:** a Stripe Terminal `PaymentMethodHandler` (`src/config/stripe-terminal-handler.ts`), added by the merchant as a Vendure payment method, and the `/tally/v1/terminal` routes: `readers`, `collect`, `find`, `status` and `cancel`.
   - **app:** the method is a card tile at checkout, driven by TallyUI's `createServerTerminalDriver`: send to the reader, cancel, approve or decline, then capture. Settings › Card readers lists the store's readers with their status, and keeps the choice on this device: one reader per till, as in v2, also with two Stripe methods (desk ruling 2026-12-05).
   - A store without such a method records card as an external payment, as before.
-  - Proof: `terminal.spec.ts` c1–c9 against a Stripe test-mode simulated reader. It runs on the Mac mini, not in CI.
+  - Proof: `apps/pos/e2e/terminal.spec.ts` against a Stripe test-mode simulated reader. It runs on the Mac mini, not in CI.
 - **Gap:**
   - **plugin + shared:** other providers (v2 has SumUp), with v2's provider badge.
   - **shared:** Tap to Pay and Bluetooth readers, with their firmware and battery.
-  - #731 (closed) lists three smaller TallyUI gaps, in how a refusal and an offline tile show. Whether TallyUI has fixed them since was not checked. None moves money.
+  - **shared:** `reader_busy` and `reader_offline` show as those codes, not as a sentence (from #731).
+  - **app:** offline, the card tile does not say so: TallyUI's `offline` prop is not passed (from #731).
+  - **shared:** after an `unauthorized` answer to a collect, the payment stays held and can only be voided (from #731).
 
 ### 10. Sync and store health
 - **v2:**
@@ -418,7 +420,7 @@ This was the build order on 2026-11-10, money and the cashier's day first. By 20
 
 The register approval gap in §4 is done on the app side by #339 (a manager signs in at the till). The store setting stays off until a till opens its register at v3 (TallyUI/tallyui#1105).
 
-**What's next now:** this audit is a snapshot. The live list is each row's *Left:* in `CHECKLIST.md`. On 2026-12-26 three rows are not ticked: 8.1 (Reports), 9.3 (languages) and 9.5 (receipt templates).
+**What's next now:** this audit is a snapshot. The live list is each row's *Left:* in `CHECKLIST.md`. On 2026-12-26 three rows are not ticked: 8.1 (Reports), 9.3 (languages, with the Standard receipt's English labels) and 9.5 (printing: a v2 screenshot to pair with).
 
 ## Needs from shared packages
 
