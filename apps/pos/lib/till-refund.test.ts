@@ -14,7 +14,7 @@ import type { AppT } from './app-strings';
 import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, confirmedRefund, correctedRefund, fetchTillDiscounts, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
-  draftTotalMinor, refundDraftProblem, refundLimits,
+  draftTotalMinor, refundDoubt, refundDraftProblem, refundLimits,
   refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, roundingReturned, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
   type TillOrder,
@@ -1022,12 +1022,28 @@ describe('a refund an admin must finish (needs_admin)', () => {
     expect(heldRefund(parked('payment_failed'))).toEqual({ reason: 'payment_failed', message: 'Ask a manager' });
   });
 
-  it('m11: a released_by_manager rejection says the manager ended the refund', () => {
+  it('m11, b9: a released_by_manager rejection says the manager ended the refund', () => {
     const error = { code: 'released_by_manager', message: 'Released' };
     expect(say({ kind: 'rejected', error, released: true }, { ...base, status: 'rejected', error })).toEqual({
-      text: 'A manager ended this refund. The store found nothing paid back. You can start a new refund for this order.',
+      text: 'A manager ended this refund. You can start a new refund for this order.',
       sendAgain: false, signInAgain: false, done: false,
     });
+  });
+
+  it('b16 uses the refused wire total unchanged and displays the doubt in ISO yen', () => {
+    const error = { code: 'refund_approval_required', message: 'Store text', data: { orderId: 'order-1', givenUpMinor: 100000 } };
+    const wire = { ...envelope.payload, totalMinor: 95201 } as unknown as NonNullable<PosRefund['envelope']['wire']>;
+    const attempt: RefundAttempt = { kind: 'answered', outcome: { kind: 'rejected', error },
+      record: { ...base, status: 'rejected', envelope: { ...envelope, wire } } };
+    expect(refundDoubt(attempt)).toEqual({ orderId: 'order-1', totalMinor: 95201, givenUpMinor: 100000 });
+    expect(refundMessage(attempt, 'JPY', englishT, 2).text).toBe(englishT('vendurepos.till_refund.approval_required', { amount: '¥1,000' }));
+  });
+
+  it.each([undefined, 0, -1, 1.5, '952', Number.MAX_SAFE_INTEGER + 1])('b17 rejects an invalid wire total %s even with a valid payload', totalMinor => {
+    const error = { code: 'refund_approval_required', message: 'Store text', data: { givenUpMinor: 500 } };
+    const wire = { ...envelope.payload, totalMinor } as unknown as NonNullable<PosRefund['envelope']['wire']>;
+    expect(refundDoubt({ kind: 'answered', outcome: { kind: 'rejected', error },
+      record: { ...base, status: 'rejected', envelope: { ...envelope, wire } } })).toBeNull();
   });
 
   it("says TallyUI's needs_admin line for the store's first answer, whatever the record says", () => {

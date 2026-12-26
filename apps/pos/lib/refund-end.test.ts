@@ -3,7 +3,7 @@ import type { PosRefund } from '@tallyui/pos';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { approvalFailureText } from './manager-approval';
-import { refundEndFailureText, refundReleaseAdvertised, requestRefundRelease } from './refund-end';
+import { readRefundReleaseAdvertised, refundEndFailureText, refundReleaseAdvertised, requestRefundApproval, requestRefundRelease } from './refund-end';
 import { sessionContext, type Session } from './session';
 
 const session = { url: 'https://shop.example.com', token: 'till-token', channelToken: 'chan' } as Session;
@@ -27,9 +27,41 @@ it('requires a positive integer refundRelease version', () => {
   for (const flag of [{ v: 0 }, { v: 1.5 }, { v: '1' }, true, null, []]) expect(refundReleaseAdvertised({ refundRelease: flag })).toBe(false);
 });
 
-it('q1 returns only the manager for the matching release', async () => {
+it('q1 returns the manager and Stripe status for the matching release', async () => {
   fetchMock.mockResolvedValue(Response.json({ release }));
-  expect(await requestRefundRelease(session, input)).toEqual({ ok: true, approvedBy: '7', approvedByName: 'Mo' });
+  expect(await requestRefundRelease(session, input)).toEqual({ ok: true, approvedBy: '7', approvedByName: 'Mo', unread: false });
+});
+
+it('b1, b2 distinguishes the advertised version, no feature and an unreadable store', async () => {
+  for (const v of [undefined, 0, -1, 1.5, '2', 1, 2, 3]) {
+    fetchMock.mockResolvedValueOnce(Response.json({ refundRelease: { v } }));
+    expect(await readRefundReleaseAdvertised(session)).toBe(typeof v === 'number' && [1, 2, 3].includes(v) ? v : 0);
+  }
+  fetchMock.mockRejectedValueOnce(new Error('offline'));
+  expect(await readRefundReleaseAdvertised(session)).toBeNull();
+});
+
+it.each([
+  ['b3', true, 'not_readable'], ['b3 repeat', false, 'not_readable'],
+  ['b4', false, 'nothing_paid'], ['b4', false, 'no_card'], ['b4', false, undefined], ['b5', true, 'nothing_paid'],
+] as const)('%s uses the returned Stripe status for confirmed=%s stripe=%s', async (_, confirmed, stripe) => {
+  fetchMock.mockResolvedValueOnce(Response.json({ release: { ...release, stripe } }));
+  const flag = confirmed ? { unreadConfirmed: true as const } : {};
+  expect(await requestRefundRelease(session, { ...input, ...flag })).toEqual({
+    ok: true, approvedBy: '7', approvedByName: 'Mo', unread: stripe === 'not_readable',
+  });
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ refundRelease: envelope, ...credentials, ...flag });
+});
+
+it('b14 rejects a malformed or mismatched 200 even with a known error code', async () => {
+  const refundInDoubt = { orderId: 'order-1', totalMinor: 500, givenUpMinor: 200 };
+  const approval = { ...refundInDoubt, approvedBy: '7', approvedByName: 'Mo' };
+  for (const change of [{ orderId: 'other' }, { totalMinor: 501 }, { givenUpMinor: 201 }, { approvedBy: ' ' },
+    { approvedBy: 7 }, { approvedByName: null }, ...Object.keys(approval).map(key => ({ [key]: undefined }))]) {
+    fetchMock.mockResolvedValueOnce(Response.json({ refundApproval: { ...approval, ...change }, code: 'approval_forbidden' }));
+    expect(await requestRefundApproval(session, { refundInDoubt, refundedBy: 'lee', username: 'manager', password: 'secret' }))
+      .toEqual({ ok: false, code: 'failed' });
+  }
 });
 
 it('q2 refuses a different, incomplete or unreadable release even with a known error code', async () => {
