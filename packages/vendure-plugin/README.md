@@ -12,7 +12,7 @@ commands, a 1 MiB (1,048,576-byte) body (`COMMANDS_BODY_MAX_BYTES`)) and `GET /t
 
 **Rejections and events.** Every deterministic refusal is answered before the sale writes anything,
 so it emits no event. A command already in the ledger always replays its recorded answer first. A
-malformed or out-of-range payload (`invalid_payload`: shape, amounts, quantities, fiscal figures, a `createdAt` more than a day ahead) is refused before any claim and not stored. The
+malformed or out-of-range payload (`invalid_payload`: shape, amounts, quantities, fiscal figures, a `createdAt` more than a day ahead) is refused before any claim and not stored. A late copy of a sale dated too far ahead is recorded if it arrives once that time is less than a day away. The
 state-dependent facts about the sale (`unknown_variant`, `underpaid`) are stored on the command's
 ledger claim. The store's setup (`store_configuration`, including the order limits
 `orderItemsLimit` and `orderLineItemsLimit`, and `unsupported_currency`, which refuses any currency but the channel's default) is not stored, so the same
