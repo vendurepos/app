@@ -15,6 +15,8 @@ export const closureWords = (t: AppT) => ({
   discarded_parked_sale: t('vendurepos.closure_words.discarded_parked_sale'),
   discarded_unreadable: t('vendurepos.closure_words.discarded_unreadable'),
   late_refund: t('vendurepos.closure_words.late_refund'),
+  late_refund_paid_before: t('vendurepos.closure_words.late_refund_paid_before'),
+  late_refund_no_cash: t('vendurepos.closure_words.late_refund_no_cash'),
 });
 
 // The document carries decimal strings; an absent figure stays blank.
@@ -41,6 +43,12 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
   const { breakdowns } = z;
   const note = closureFigures(closure).varianceNote;
   const lateRefunds = z.late_refunds ?? [];
+  const noted = z.noted_late_refunds ?? [];
+  const refundLines = (late: typeof lateRefunds[number]) => [
+    t('vendurepos.z_report.late_refund', { name: String(late.name), amount: late.amount_display }),
+    ...('cash_display' in late ? [`  ${t('vendurepos.z_report.late_refund_cash', { amount: String(late.cash_display) })}`] : []),
+    ...(late.tax_display ? [`  ${t('vendurepos.z_report.late_refund_tax', { amount: late.tax_display })}`] : []),
+  ];
   return [
     t('vendurepos.z_report.title', { number: closure.number }),
     store,
@@ -72,12 +80,15 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
     }),
     ...(typeof note === 'string' && note.trim() !== '' ? [t('vendurepos.z_report.count_note', { note: note.trim() })] : []),
     // #595: refunds made in an earlier session and confirmed in this one; TallyUI's own note is English only, so ours prints.
-    ...lateRefunds.flatMap((late) => [
-      t('vendurepos.z_report.late_refund', { name: String(late.name), amount: late.amount_display }),
-      ...('cash_display' in late ? [`  ${t('vendurepos.z_report.late_refund_cash', { amount: String(late.cash_display) })}`] : []),
-      ...(late.tax_display ? [`  ${t('vendurepos.z_report.late_refund_tax', { amount: late.tax_display })}`] : []),
-    ]),
+    ...lateRefunds.flatMap(refundLines),
     ...(lateRefunds.length > 0 ? [t('vendurepos.z_report.late_refund_note')] : []),
+    ...noted.flatMap((late) => [
+      ...refundLines(late),
+      ...('closure_number' in late && typeof late.closure_number === 'number'
+        ? [`  ${t('vendurepos.z_report.noted_late_refund_closure', { number: late.closure_number })}`] : []),
+    ]),
+    ...(noted.length > 0 ? [t('vendurepos.z_report.noted_late_refund_note')] : []),
+    ...(noted.some((late) => 'cash' in late && Number(late.cash) > 0) ? [t('vendurepos.z_report.noted_late_refund_cash_note')] : []),
     ...frozenLine(closure.perpetual_sales_total_minor, t('vendurepos.z_report.perpetual_sales', { amount: String(z.perpetual_sales_total_display) })),
     ...frozenLine(closure.perpetual_refunds_total_minor, t('vendurepos.z_report.perpetual_refunds', { amount: String(z.perpetual_refunds_total_display) })),
     ...(typeof breakdowns.approved_by_name === 'string' && breakdowns.approved_by_name !== ''
