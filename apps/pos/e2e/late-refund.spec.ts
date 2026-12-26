@@ -12,6 +12,8 @@ const CHANNEL_TOKEN = 'vendurepos-dev-pos';
 const USERNAME = 'superadmin';
 const PASSWORD = 'superadmin';
 const LATE_NOTE = "Late refunds were made in an earlier session and confirmed in this one. They are in the expected amounts, but not in this report's refund, tax and rounding totals.";
+const NOTED_NOTE = 'These refunds were made in an earlier session and are in no figure of this report.';
+const CASH_NOTE = 'Cash paid out before this session opened shows as a shortage where the drawer was next counted: at an earlier close, or at this opening.';
 
 type SentCommand = { id: string; type: string; version: number; payload: Record<string, unknown> };
 type CommandResult = { id: string; status: string; error?: { code: string }; register?: { closure?: { expected?: Record<string, number>; variance?: Record<string, number> } } };
@@ -97,8 +99,7 @@ async function approve(page: Page) {
   await page.getByTestId('approver-confirm').click();
 }
 
-/** Session A up to the refund sent again in session B: two mugs sold in A, one refunded there with its answer lost, A closed. */
-async function lateRefund(page: Page, till: Till, approval: 'none' | 'here' | 'panel', noRegisterShot?: string, approvalShot?: string) {
+async function sellTwoMugs(page: Page, till: Till) {
   await signIn(page);
   await openRegister(page, '100.00');
   // Two mugs, €8.00 + 19 % = €9.52 each, paid in cash.
@@ -111,6 +112,11 @@ async function lateRefund(page: Page, till: Till, approval: 'none' | 'here' | 'p
   await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
   await page.getByTestId('receipt').getByTestId('new-sale').click();
   await till.answer('order.create', 'applied');
+}
+
+/** Session A up to the refund sent again in session B: two mugs sold in A, one refunded there with its answer lost, A closed. */
+async function lateRefund(page: Page, till: Till, approval: 'none' | 'here' | 'panel', noRegisterShot?: string, approvalShot?: string) {
+  await sellTwoMugs(page, till);
 
   // The refund reaches the store; only its answer is lost.
   await openSale(page);
@@ -330,3 +336,82 @@ test('c1: a part-paid sale parked over a close counts its first payment in that 
   expect(second.register!.closure).toMatchObject({ expected: { cash: 11000 }, variance: { cash: 0 } });
   expect(till.approvals).toHaveLength(1);
 });
+
+for (const [title, answer] of [
+  ['d1: a refund answered after close and not yet paid comes out of the next drawer', 'not-yet'],
+  ['d2: a refund answered after close and already paid is noted on the next Z without changing cash', 'paid-out'],
+] as const) {
+  test(title, async ({ page }, testInfo) => {
+    const till = capture(page);
+    await sellTwoMugs(page, till);
+    await openSale(page);
+    const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    await page.route('**/tally/v1/commands', async (route) => {
+      if (!(route.request().postData() ?? '').includes('"order.refund"')) return route.continue();
+      const response = await route.fetch();
+      expect((await response.json()).results[0].status).toBe('applied');
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    const sheet = page.getByTestId('refund-sheet');
+    await sheet.getByTestId('refund-start').click();
+    await sheet.getByTestId(/^refund-qty-/).first().fill('1');
+    await sheet.getByTestId('refund-reason').fill('Damaged');
+    await expect(sheet.getByTestId('refund-total')).toHaveText('Refund €9.52');
+    await sheet.getByTestId('refund-submit').click();
+    await held.promise;
+    await page.getByTestId('orders-open').click();
+
+    await count(page, '119.04');
+    await expectClosureCash(page, 'Expected', '€119.04');
+    await till.answer('register.closure.submit', 'applied');
+    const closure = page.getByTestId('closure-sheet');
+    const numberA = (await closure.getByTestId('closure-title').innerText()).match(/#(\d+)/)![1];
+    await closure.getByTestId('closure-done').click();
+    release.resolve();
+    await till.answer('order.refund', 'applied');
+    await openSale(page);
+    await expect(page.getByTestId(/^order-sheet-refund-/)).toHaveText('Refunded €9.52 · Settled');
+    await expect(sheet.getByTestId('refund-message')).toHaveCount(0);
+    await page.getByTestId('orders-open').click();
+
+    const card = page.getByTestId('open-register-card');
+    const pick = card.getByTestId(/^open-register-late-refund-pick-/);
+    await expect(pick).toHaveCount(1);
+    await expect(pick).toHaveAccessibleName(/€9\.52/);
+    await expect(card.getByTestId('open-register-late-refund-needed')).toBeVisible();
+    if (answer === 'paid-out') await page.screenshot({ path: testInfo.outputPath('late-refund-question.png') });
+    await card.getByTestId(new RegExp(`^open-register-late-refund-${answer}-`)).click();
+    await openRegister(page, '100.00');
+    if (answer === 'not-yet') {
+      const refundIds = [till.sent('order.refund')[0].payload.clientRefundId];
+      await closeB(page, till, { expected: 9048, variance: -100 }, { counted: { cash: 8948 }, refundIds, heldPayments: [] });
+      expect(till.sent('register.closure.submit').at(-1)).toMatchObject({ version: 7, payload: { refundIds } });
+    } else {
+      await count(page, '100.00');
+      await expectClosureCash(page, 'Expected', '€100.00');
+      await expectClosureCash(page, 'Counted', '€100.00');
+      await expect.poll(() => till.sent('register.closure.submit').length, { timeout: 30_000 }).toBe(2);
+      const closed = await till.answer('register.closure.submit', 'applied');
+      expect(closed.register!.closure).toMatchObject({ expected: { cash: 10000 }, variance: { cash: 0 } });
+      expect(till.approvals).toEqual([]);
+      expect(till.sent('register.closure.submit').at(-1)!.payload.refundIds).toEqual([]);
+    }
+
+    await closure.getByTestId('closure-print').click();
+    const printed = page.frameLocator('#vendurepos-print').locator('p');
+    await expect(printed.first()).toHaveText(/^Z report · Closure #\d+$/);
+    const lines = await printed.allTextContents();
+    if (answer === 'not-yet') {
+      expect(lines).toEqual(expect.arrayContaining(['Cash expected €90.48', 'Late refund €9.52', '  In cash €9.52', LATE_NOTE]));
+      expect(lines.filter(line => /^(Late refund,|  Made in closure #)/.test(line) || line === NOTED_NOTE || line === CASH_NOTE)).toEqual([]);
+    } else {
+      expect(lines).toEqual(expect.arrayContaining(['Cash expected €100.00', 'Late refund, paid out before this session €9.52',
+        '  In cash €9.52', `  Made in closure #${numberA}`, NOTED_NOTE, CASH_NOTE]));
+      expect(lines).not.toContain(LATE_NOTE);
+    }
+    expect(till.sent('order.refund')).toHaveLength(1);
+    expect(await storeRefunds(page, till)).toEqual([{ total: 952, state: 'Settled' }]);
+  });
+}

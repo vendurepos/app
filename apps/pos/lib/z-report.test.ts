@@ -82,6 +82,7 @@ it('reads the closure words TallyUI prints from the catalogue', () => {
   expect(closureWords(englishT)).toEqual({
     over: 'over', short: 'short', exact: 'exact', paid_in: 'Paid in', paid_out: 'Paid out', no_sale: 'No sale', void: 'Void',
     discarded_parked_sale: 'Discarded parked sale', discarded_unreadable: 'Recorded at park, payments unreadable', late_refund: 'Late refund',
+    late_refund_paid_before: 'Late refund, paid out before this session', late_refund_no_cash: 'Late refund, no cash',
   });
   const keyT = ((key: string) => key) as AppT;
   expect(closureWords(keyT)).toEqual({
@@ -90,6 +91,8 @@ it('reads the closure words TallyUI prints from the catalogue', () => {
     no_sale: 'vendurepos.closure_words.no_sale', void: 'vendurepos.closure_words.void',
     discarded_parked_sale: 'vendurepos.closure_words.discarded_parked_sale', discarded_unreadable: 'vendurepos.closure_words.discarded_unreadable',
     late_refund: 'vendurepos.closure_words.late_refund',
+    late_refund_paid_before: 'vendurepos.closure_words.late_refund_paid_before',
+    late_refund_no_cash: 'vendurepos.closure_words.late_refund_no_cash',
   });
   const words = { ...closure, breakdowns: { ...closure.breakdowns, movements: [
     { ...(closure.breakdowns.movements as Record<string, unknown>[])[0], type: 'paid_in', reason: 'Change' },
@@ -122,6 +125,26 @@ it('z3: reads the late refund lines from the catalogue', () => {
     'vendurepos.z_report.late_refund', '  vendurepos.z_report.late_refund_cash', '  vendurepos.z_report.late_refund_tax',
     'vendurepos.z_report.late_refund', 'vendurepos.z_report.late_refund_note',
   ]);
+});
+
+it('z4: prints noted refunds after the late refund note and explains a cash shortage only for cash', () => {
+  const cash = { refund_id: 'refund-3', order_id: 'order-7', session_id: 'session-0', answer: 'paid_out',
+    by_method: { cash: 476 }, amount_minor: 476, tax_minor: 76, closure_number: 2 };
+  const card = { refund_id: 'refund-4', order_id: 'order-6', session_id: 'session-0', answer: 'no_cash',
+    by_method: { external: 725 }, amount_minor: 725 };
+  const lines = zReportLines(late, context, englishT);
+  const at = lines.indexOf('Perpetual sales €19.04');
+  const before = lines.slice(0, at), after = lines.slice(at);
+  const note = 'These refunds were made in an earlier session and are in no figure of this report.';
+  const both = { ...late, breakdowns: { ...late.breakdowns, noted_late_refunds: [cash, card] } };
+  expect(zReportLines(both, context, englishT)).toEqual([
+    ...before, 'Late refund, paid out before this session €4.76', '  In cash €4.76', '  Tax €0.76', '  Made in closure #2',
+    'Late refund, no cash €7.25', note,
+    'Cash paid out before this session opened shows as a shortage where the drawer was next counted: at an earlier close, or at this opening.',
+    ...after,
+  ]);
+  const cardOnly = { ...late, breakdowns: { ...late.breakdowns, noted_late_refunds: [card] } };
+  expect(zReportLines(cardOnly, context, englishT)).toEqual([...before, 'Late refund, no cash €7.25', note, ...after]);
 });
 
 // z2 (#595): the whole list, so a closure without late refunds prints no line or note about them.
