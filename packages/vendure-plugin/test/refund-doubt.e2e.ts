@@ -165,12 +165,16 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
   }
   const approvalRows = () => connection.rawConnection.getRepository(TallyRegisterApproval);
   const forSale = (sale: Sale) => ({ kind: 'refund_in_doubt' as const, droppedKey: decode(sale.id) });
-  async function approve(sale: Sale, totalMinor = 1000, givenUpMinor = 1000) {
-    const refundInDoubt = { orderId: sale.id, totalMinor, givenUpMinor };
+  async function requestApproval(refundInDoubt: { orderId: string; totalMinor: number; givenUpMinor: number }) {
     const response = await fetch(`${base}/tally/v1/register-approvals`, { method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminClient.getAuthToken()}` },
       body: JSON.stringify({ refundInDoubt, refundedBy: 'cashier-b', username: manager.username, password: 'till-password' }) });
-    const body = await response.json();
+    return { status: response.status, body: await response.json() };
+  }
+  async function approve(sale: Sale, totalMinor = 1000, givenUpMinor = 1000) {
+    const refundInDoubt = { orderId: sale.id, totalMinor, givenUpMinor };
+    const response = await requestApproval(refundInDoubt);
+    const { body } = response;
     expect(response.status, JSON.stringify(body)).toBe(200);
     expect(body).toEqual({ refundApproval: { ...refundInDoubt, approvedBy: manager.userId, approvedByName: 'Till Refund', expiresAt: expect.any(String) } });
     expect(Date.parse(body.refundApproval.expiresAt)).toBeGreaterThan(Date.now());
@@ -371,6 +375,34 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedAt: null }]);
     expect(await rows(sale)).toHaveLength(0);
     expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r13) An approval cannot pay cash while a refund on the unread card is still pending', async () => {
+    const { sale, b } = await afterRelease();
+    const pending = await connection.rawConnection.getRepository(Refund).save(new Refund({
+      items: 0, total: 100, shipping: 0, adjustment: 100, reason: 'test', method: 'stripe-terminal', state: 'Pending',
+      transactionId: 're_' + randomUUID().replaceAll('-', ''), metadata: {}, paymentId: decode(sale.cards[0].id) }));
+    await approve(sale);
+    expect(await raw(b)).toMatchObject({ status: 503, body: { code: 'transient' } });
+    expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedAt: null }]);
+    expect(await rows(sale)).toMatchObject([{ id: pending.id, state: 'Pending' }]);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(r14a) The store refuses approval for an unknown order or an invalid order id', async () => {
+    const before = await approvalRows().countBy({ kind: 'refund_in_doubt' });
+    for (const orderId of [environment.encode(999999), 'not-an-id']) {
+      expect(await requestApproval({ orderId, totalMinor: 1000, givenUpMinor: 1000 })).toMatchObject({
+        status: 404, body: { code: 'approval_order_unknown' } });
+      expect(await approvalRows().countBy({ kind: 'refund_in_doubt' })).toBe(before);
+    }
+  });
+
+  it('(r14b) The store refuses approval for a sale without a release in doubt', async () => {
+    const sale = await sell();
+    expect(await requestApproval({ orderId: sale.id, totalMinor: 1000, givenUpMinor: 1000 })).toEqual({
+      status: 409, body: { code: 'refund_approval_not_needed', message: 'This refund needs no approval. Send it again.' } });
+    expect(await approvalRows().findBy(forSale(sale))).toHaveLength(0);
   });
 
   it('(u1) An unreadable card without confirmation leaves nothing stored', async () => {
