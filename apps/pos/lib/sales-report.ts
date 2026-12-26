@@ -10,6 +10,8 @@ export type SalesReportV2 = {
   from: string; to: string; timezone: string; currencyCode: string;
   registerId: string | null; cashierId: string | null;
   orders: { count: number; salesMinor: number; taxMinor: number; discountsMinor: number; itemCount: number };
+  // Absent orders means the plugin predates this field.
+  notPaid?: { orderCount: number; orders?: { code: string; amountMinor: number }[] };
   refunds: { count: number; totalMinor: number; orderCount: number };
   byMethod: { method: string; salesMinor: number; refundsMinor: number; orderCount: number; refundCount: number }[];
   byDay: { day: string; orderCount: number; salesMinor: number; refundsMinor: number }[];
@@ -84,7 +86,15 @@ async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6', session: S
     if (response.status === 404) return { status: 'unsupported' };
     if (response.status === 403) return { status: 'forbidden' };
     const body: unknown = await response.json().catch(() => null);
-    if (response.ok && body && typeof body === 'object') return { status: 'ok', report: vendureSalesReportToIso(body as SalesReport, units) };
+    if (response.ok && body && typeof body === 'object') {
+      const raw = body as SalesReport;
+      const report = vendureSalesReportToIso(raw, units);
+      // Start from raw rows so a later TallyUI that converts this path won't convert them twice.
+      if (raw.notPaid?.orders && report.notPaid) report.notPaid.orders = raw.notPaid.orders.map(row => ({
+        ...row, amountMinor: vendureSalesReportToIso({ notPaid: { salesMinor: row.amountMinor } }, units).notPaid.salesMinor,
+      }));
+      return { status: 'ok', report };
+    }
     const message = (body as { message?: unknown } | null)?.message;
     return { status: 'error', message: typeof message === 'string' ? message : `Sales report failed (HTTP ${response.status})` };
   } catch (error) {

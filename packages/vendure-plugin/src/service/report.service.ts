@@ -19,9 +19,9 @@ export type TallySalesReport = {
   currencyCode: string;
   registerId: string | null;
   orders: { count: number; salesMinor: number; taxMinor: number; discountsMinor: number };
-  // #678: excluded orders with a possible card charge (unsettled), or only cancelled/released legs and settled payments below the total (notPaid).
+  // Excluded orders with a possible card charge (unsettled), or a cancelled payment of any method or a released card hold and settled payments below the total (notPaid).
   unsettled: LeftOutLine;
-  notPaid: LeftOutLine;
+  notPaid: LeftOutLine & { orders: Array<{ code: string; amountMinor: number }> };
   // refunds, byMethod and byDay count marked-failed originals at their own date; observed-date corrections are −total, count 0 (ADR 0010 d3).
   refunds: { count: number; totalMinor: number };
   byMethod: Array<{ method: string; salesMinor: number; refundsMinor: number }>;   // sorted by method, ascending
@@ -103,6 +103,8 @@ const BRAND_FACET_CODE = 'brand';
 type SoldVariant = { id: ID; quantity: number; salesMinor: number };
 const hourKey = (instant: string) => `to_char(${instant} AT TIME ZONE :timezone, 'YYYY-MM-DD"T"HH24')`;
 const MAX_PRODUCTS = 100;
+// Show the newest unpaid sales. orderCount includes the rest.
+const LEFT_OUT_ORDERS_MAX = 20;
 // Orders are loaded for products and taxes (OrderLine prices and Order.taxSummary are getters, not columns) this many at a time.
 const ORDER_PAGE = 500;
 // Measured on the year fixture: four raw reads can load larger pages without the joined cartesian product.
@@ -279,26 +281,39 @@ export class ReportService {
   }
 
   /** Count excluded orders at their full sale value and explain why a missing capture is not proof of no charge. */
-  private async leftOutLine(orders: SelectQueryBuilder<Order>, kind: 'unsettled' | 'notPaid'): Promise<LeftOutLine> {
-    const [row] = await orders.select('COUNT(*)', 'count').addSelect('SUM(o.subTotalWithTax + o.shippingWithTax)', 'sales')
+  private leftOutLine(orders: SelectQueryBuilder<Order>, kind: 'notPaid'): Promise<TallySalesReport['notPaid']>;
+  private leftOutLine(orders: SelectQueryBuilder<Order>, kind: 'unsettled'): Promise<LeftOutLine>;
+  private async leftOutLine(orders: SelectQueryBuilder<Order>, kind: 'unsettled' | 'notPaid') {
+    const total = 'o.subTotalWithTax + o.shippingWithTax';
+    const amount = kind === 'unsettled' ? total : `CASE WHEN o.state = 'Cancelled' THEN
+      (SELECT SUM(till.amount) FROM payment till WHERE till."orderId" = o.id AND ${jsonbOf('till.metadata')} ? 'tender')
+      ELSE ${total} END`;
+    const [row] = await orders.select('COUNT(*)', 'count').addSelect(`SUM(${amount})`, 'sales')
       .getRawMany<{ count: string; sales: string | null }>();
     const orderCount = minor(row.count);
     const methods = await orders.clone().innerJoin('o.payments', 'p', "p.state = 'Settled'").select(SALE_METHOD, 'method')
       .addSelect('SUM(p.amount)', 'amount').groupBy(SALE_METHOD).having('SUM(p.amount) <> 0').getRawMany<{ method: string; amount: string }>();
     const received = methods.sort((left, right) => left.method < right.method ? -1 : left.method > right.method ? 1 : 0).map(({ method, amount }) => ({ method, amountMinor: minor(amount) }));
     const note = orderCount === 0 ? null : kind === 'notPaid' ? (orderCount === 1
-      ? '1 sale is left out of these figures because its card payment was cancelled or its card hold was released. That card was not charged, so the sale is not fully paid: check the order in the Vendure dashboard.'
-      : `${orderCount} sales are left out of these figures because their card payments were cancelled or their card holds were released. Those cards were not charged, so these sales are not fully paid: check the orders in the Vendure dashboard.`) : orderCount === 1
+      ? '1 sale is left out of these figures because a payment on it was cancelled or its card hold was released. That payment was not taken, so the sale is not fully paid: check the order in the Vendure dashboard.'
+      : `${orderCount} sales are left out of these figures because payments on them were cancelled or their card holds were released. Those payments were not taken, so these sales are not fully paid: check the orders in the Vendure dashboard.`) : orderCount === 1
       ? '1 sale is left out of these figures because its card payment was not captured or the capture is unconfirmed. The card may still have been charged: check the order in Stripe and in the Vendure dashboard.'
       : `${orderCount} sales are left out of these figures because their card payments were not captured or the capture is unconfirmed. A card may still have been charged: check the orders in Stripe and in the Vendure dashboard.`;
-    return { orderCount, salesMinor: minor(row.sales), receivedMinor: received.reduce((sum, entry) => sum + entry.amountMinor, 0), received, note };
+    const line = { orderCount, salesMinor: minor(row.sales), receivedMinor: received.reduce((sum, entry) => sum + entry.amountMinor, 0), received, note };
+    if (kind === 'unsettled') return line;
+    const list = await orders.select('o.code', 'code').addSelect(amount, 'amount')
+      .orderBy('o.customFields.tallySaleAt', 'DESC').addOrderBy('o.id', 'DESC').limit(LEFT_OUT_ORDERS_MAX)
+      .getRawMany<{ code: string; amount: string | null }>();
+    return { ...line, orders: list.map(({ code, amount }) => ({ code, amountMinor: minor(amount) })) };
   }
 
   /** POS sales: order.create recorded them in full (tallyPayments is written last), not rejected (ADR-068 d13.6), in the channel's currency. */
   private posOrders(ctx: RequestContext, query: SalesQuery, settled: 'settled' | 'unsettled' | 'notPaid' = 'settled') {
     const unsettledLeg = `EXISTS (SELECT 1 FROM payment leg WHERE leg."orderId" = o.id AND ${unsettledStripePaymentSql('leg')})`;
+    const cancelledLeg = `EXISTS (SELECT 1 FROM payment leg WHERE leg."orderId" = o.id AND leg.state = 'Cancelled')`;
     const possibleCharge = `EXISTS (SELECT 1 FROM payment leg WHERE leg."orderId" = o.id AND ${chargeMayHaveBeenTakenSql('leg')})`;
-    const covered = `((SELECT COALESCE(SUM(paid.amount), 0) FROM payment paid WHERE paid."orderId" = o.id AND paid.state = 'Settled') >= o.subTotalWithTax + o.shippingWithTax)`;
+    const covered = `EXISTS (SELECT 1 FROM payment paid WHERE paid."orderId" = o.id AND paid.state = 'Settled'
+      HAVING COUNT(*) > 0 AND SUM(paid.amount) >= o.subTotalWithTax + o.shippingWithTax)`;
     const builder = this.connection.getRepository(ctx, Order).createQueryBuilder('o')
       .innerJoin('o.channels', 'channel')
       .where('channel.id = :channelId', { channelId: ctx.channelId })
@@ -308,7 +323,9 @@ export class ReportService {
       .andWhere('o.currencyCode = :currency', { currency: ctx.channel.defaultCurrencyCode })
       .andWhere(`${SALE_AT} >= CAST(:from AS timestamptz)`, { writerZone: this.writerZone, from: query.from })
       .andWhere(`${SALE_AT} < CAST(:to AS timestamptz)`, { to: query.to });
-    builder.andWhere(settled === 'settled' ? `(NOT ${unsettledLeg} OR (${covered} AND NOT ${possibleCharge}))` : `${unsettledLeg} AND ${settled === 'unsettled' ? possibleCharge : `NOT ${possibleCharge} AND NOT ${covered}`}`);
+    builder.andWhere(settled === 'settled' ? `(NOT (${unsettledLeg} OR ${cancelledLeg}) OR (${covered} AND NOT ${possibleCharge}))`
+      : settled === 'unsettled' ? `(${unsettledLeg} AND ${possibleCharge})`
+      : `((${unsettledLeg} OR ${cancelledLeg}) AND NOT ${possibleCharge} AND NOT ${covered})`);
     return query.registerId === undefined ? builder
       : builder.andWhere('o.customFields.tallyRegisterId = :registerId', { registerId: query.registerId });
   }
@@ -317,6 +334,7 @@ export class ReportService {
   private posRefunds(ctx: RequestContext, query: SalesQuery, at: 'made' | 'observed' = 'made') {
     const instant = at === 'made' ? REFUND_AT : OBSERVED_AT;
     const builder = (at === 'made' ? channelRefunds : channelFailedCorrections)(this.connection, ctx)
+      .andWhere("payment.state <> 'Cancelled'")
       .andWhere('sale.customFields.tallyClientOrderId IS NOT NULL')
       .andWhere('sale.currencyCode = :currency', { currency: ctx.channel.defaultCurrencyCode })
       .andWhere(`${instant} >= CAST(:from AS timestamptz)`, { from: query.from })
@@ -458,6 +476,7 @@ export class ReportService {
       const qb = channelRefunds(this.connection, ctx).andWhere('sale.id IN (:...saleIds)', { saleIds });
       const lines = qb.subQuery().select('1').from(RefundLine, 'rl').where('rl.refundId = refund.id');
       const rows = await qb
+        .andWhere("payment.state <> 'Cancelled'")
         .select('sale.id', 'saleId').addSelect('CAST(refund.id AS text)', 'id').addSelect(REFUND_AT, 'createdAt')
         .addSelect(`refund.shipping > 0 OR EXISTS ${lines.getQuery()}`, 'carriesLines').setParameters(lines.getParameters())
         .addSelect('refund.total', 'total').addSelect(`${ROUNDING} IS NOT NULL`, 'keyed')

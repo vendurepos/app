@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import { Button, SalesCardPanel, SalesCards, SalesFiltersBar, Tabs, TabsList, TabsTrigger, Text, VStack, type SalesPanelId } from '@tallyui/components';
 import type { PosOrder, PosRefundCollection } from '@tallyui/pos';
-import type { ProductTraits } from '@tallyui/core';
+import { formatMoney, type ProductTraits } from '@tallyui/core';
 import type { RxCollection } from 'rxdb';
 import type { AppT } from './app-strings';
 import { useDateLocale } from './language-setting';
@@ -27,6 +27,14 @@ import { useStoreSales } from './use-store-sales';
 /** The help line only over the store's Categories card (a v3 answer); the till view and a v2 answer have none. */
 export function categoriesHelp(view: Pick<ReportsView, 'storeWide' | 'hide'>, t: AppT): string | null {
   return view.storeWide && !view.hide.includes('categories') ? t('vendurepos.reports.categories_help') : null;
+}
+
+export function paymentCancelledLines(view: Pick<ReportsView, 'paymentCancelled'>, currency: string, t: AppT): string[] {
+  if (!view.paymentCancelled) return [];
+  const { rows, more } = view.paymentCancelled;
+  const lines = rows.map(({ code, amountMinor }) => t('vendurepos.reports.payment_cancelled', { code, amount: formatMoney({ amount: amountMinor, currency }) ?? '' }));
+  if (more > 0) lines.push(t('vendurepos.reports.payment_cancelled_more', { count: more }));
+  return lines;
 }
 
 export function ReportsPanel({ session, units, orders, refunds, products, traits, collections, currency, timezone, drawer, closures, onOpenOrders }: {
@@ -78,6 +86,7 @@ export function ReportsPanel({ session, units, orders, refunds, products, traits
   const storeCashierName = useMemo(() => storeCashierNameOf(cashierName), [cashierName]);
   const shownCashierName = view.storeWide ? storeCashierName : cashierName;
   const categoriesHelpText = categoriesHelp(view, t);
+  const cancelledLines = paymentCancelledLines(view, currency, t);
   const visiblePanel = openCard && !view.hide.includes(openCard) ? cardPanel(openCard, view.figures) : null;
   useEffect(() => { if (openCard && !visiblePanel) setOpenCard(null); }, [openCard, visiblePanel]);
   // The web downloads the period's figures as the closures sheet does: a Blob URL on an <a download>.
@@ -95,7 +104,7 @@ export function ReportsPanel({ session, units, orders, refunds, products, traits
   };
   const exportCsv = () => {
     setExportFailed(false);
-    downloadCsv(salesCsv(view.figures, currency, t, view.tillOnly), salesCsvFileName(view.figures, view.tillOnly));
+    downloadCsv(salesCsv(view.figures, currency, t, view.tillOnly, view.paymentCancelled), salesCsvFileName(view.figures, view.tillOnly));
   };
   return (
     <VStack testID="reports-panel" className="flex-1">
@@ -123,11 +132,16 @@ export function ReportsPanel({ session, units, orders, refunds, products, traits
             <Text testID="reports-categories-help" className="text-sm text-muted-foreground">{categoriesHelpText}</Text>
           ) : null}
           <TillSalesHero figures={view.figures} filters={filters} onFiltersChange={setFilters} currency={currency} hourly={view.hourly} spread={view.spread} />
+          {cancelledLines.length > 0 ? (
+            <View testID="reports-payment-cancelled">
+              {cancelledLines.map(line => <Text key={line} className="text-sm text-muted-foreground">{line}</Text>)}
+            </View>
+          ) : null}
           <View dataSet={{ print: 'hide' }} className="gap-1">
             <View className="flex-row gap-2">
               <Button testID="reports-print-summary" variant="secondary" onPress={() => {
                 setPrintFailed(false);
-                printLines(t('vendurepos.reports.print_title'), salesSummaryLines(view.figures, currency, t, view.tillOnly)).catch(() => setPrintFailed(true));
+                printLines(t('vendurepos.reports.print_title'), salesSummaryLines(view.figures, currency, t, view.tillOnly, view.paymentCancelled)).catch(() => setPrintFailed(true));
               }}><Text>{t('vendurepos.reports.print_summary')}</Text></Button>
               {Platform.OS === 'web' ? (
                 <Button testID="reports-export-csv" variant="secondary" onPress={exportCsv}><Text>{t('vendurepos.reports.export_csv')}</Text></Button>
