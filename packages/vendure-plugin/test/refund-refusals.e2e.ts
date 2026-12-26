@@ -150,7 +150,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
   const approvals = (command?: Command) => connection.rawConnection.getRepository(TallyRegisterApproval).find({
     where: { kind: 'refund_release', ...(command && { usedByCommandId: command.id }) }, order: { createdAt: 'ASC' },
   });
-  const releaseOf = (command: Command) => ({ status: 200, body: { release: { commandId: command.id, clientRefundId: command.payload.clientRefundId,
+  const releaseOf = (command: Command, stripe: 'nothing_paid' | 'no_card') => ({ status: 200, body: { release: { stripe, commandId: command.id, clientRefundId: command.payload.clientRefundId,
     releasedBy: 'found-cashier', approvedBy: manager.userId, approvedByName: 'Till Refund', releasedAt: expect.any(String) } } });
   const released = ({ id }: Command) => ({ id, status: 'rejected', error: { code: 'released_by_manager',
     message: 'A manager released this refund; nothing was refunded' } });
@@ -713,7 +713,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     const command = await tillRefund(await sell());
     const refusal = refuseNext(command, 'payment_method_disabled');
     expect(await post(command)).toEqual(refusal);
-    expect(await release(command)).toEqual(releaseOf(command));
+    expect(await release(command)).toEqual(releaseOf(command, 'nothing_paid'));
     expect((await ledger(command.id))?.result).toEqual(released(command));
     expect(await post(command)).toEqual({ ...released(command), released: true });
     expect(fake.createRefund).not.toHaveBeenCalled();
@@ -826,7 +826,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     expect(await post(command)).toEqual(refusal);
     await age(command.id, 1);
     const answer = await release(command);
-    expect(answer).toEqual(releaseOf(command));
+    expect(answer).toEqual(releaseOf(command, 'nothing_paid'));
     const records = await approvals(command);
     expect(records).toMatchObject([{ sessionId: null, variance: null, takenBy: 'found-cashier', approvedBy: manager.userId, approvedByName: 'Till Refund' }]);
     expect(answer.body.release.releasedAt).toBe(records[0].usedAt!.toISOString());
@@ -841,7 +841,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     const command = await tillRefund(sale);
     await lose(command, { lands: false });
     expect(await ledger(command.id)).toBeNull();
-    expect(await release(command)).toEqual(releaseOf(command));
+    expect(await release(command)).toEqual(releaseOf(command, 'nothing_paid'));
     expect(await ledger(command.id)).toMatchObject({ status: 'rejected', result: released(command) });
     expect(await post(command)).toEqual({ ...released(command), released: true });
     expect(fake.createRefund).not.toHaveBeenCalled();
@@ -856,7 +856,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     expect(await ledger(command.id)).toEqual(before);
     expect(await approvals()).toHaveLength(count);
     refund.status = 'failed';
-    expect(await release(command)).toEqual(releaseOf(command));
+    expect(await release(command)).toEqual(releaseOf(command, 'nothing_paid'));
     expect(await post(command)).toEqual({ ...released(command), released: true });
     expect(fake.createRefund).not.toHaveBeenCalled();
   });
@@ -946,7 +946,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     const command = await tillRefund(await sell());
     const before = (await approvals()).length;
     const first = await release(command);
-    expect(first).toEqual(releaseOf(command));
+    expect(first).toEqual(releaseOf(command, 'nothing_paid'));
     expect(await release(command)).toEqual(first);
     expect(await approvals()).toHaveLength(before + 1);
     expect(await release(command, { password: 'wrong-password' })).toEqual({ status: 401,
@@ -970,7 +970,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     const copy = post(command);
     await reached.opened;
     try {
-      expect(await release(command)).toEqual(releaseOf(command));
+      expect(await release(command)).toEqual(releaseOf(command, 'nothing_paid'));
     } finally { resume.open(); spy.mockRestore(); }
     expect(await copy).toEqual({ ...released(command), released: true });
     expect(fake.createRefund).not.toHaveBeenCalled();
@@ -1018,7 +1018,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     const sale = await sell();
     const command = await tillRefund(sale);
     const { pi, key } = await lose(command, { lands: false });
-    expect(await release(command)).toEqual(releaseOf(command));
+    expect(await release(command)).toEqual(releaseOf(command, 'nothing_paid'));
     const before = await ledger(command.id);
     expect(before).toMatchObject({ status: 'rejected', result: released(command) });
     const refund = atStripe(pi, 1000, { key });
@@ -1062,7 +1062,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     for (const method of ['card', 'cash'] as const) {
       const command = await tillRefund(await sell([method]), 4, method === 'card' ? 'cash' : 'original_method');
       vi.clearAllMocks();
-      expect(await release(command)).toEqual(releaseOf(command));
+      expect(await release(command)).toEqual(releaseOf(command, 'no_card'));
       expect(await post(command)).toEqual({ ...released(command), released: true });
       for (const request of Object.values(fake)) expect(request).not.toHaveBeenCalled();
     }
@@ -1143,6 +1143,6 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
       expect((await release(command)).status).toBe(500);
     } finally { spy.mockRestore(); }
     expect(await approvals()).toHaveLength(count);
-    expect(await release(command)).toEqual(releaseOf(command));
+    expect(await release(command)).toEqual(releaseOf(command, 'nothing_paid'));
   });
 });

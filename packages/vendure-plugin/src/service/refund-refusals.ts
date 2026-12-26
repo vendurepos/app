@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Logger, Payment, Refund, RequestContext, TransactionalConnection } from '@vendure/core';
-import { Raw } from 'typeorm';
+import { IsNull, Not, Raw } from 'typeorm';
 import { lockStripePaymentIntent } from '../config/stripe-terminal-handler';
+import { TallyRegisterApproval } from '../entities/register.entities';
 import { TallyCommand } from '../entities/tally-command.entity';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload } from '../vendored/commands';
 import { commandFingerprint } from '../vendored/fingerprint';
@@ -21,18 +22,18 @@ type RefundCommand = OrderRefundEnvelope<Record<string, unknown>>;
  * A copy that passed the check earlier would still pay. */
 const STORED_REFUSALS: ReadonlySet<string> = new Set([
   'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
-  'not_till_order', 'no_open_session', 'forbidden', 'found_refunds_unconfirmed', PLATFORM_ERROR_CODE,
+  'not_till_order', 'no_open_session', 'forbidden', 'found_refunds_unconfirmed', 'refund_approval_required', PLATFORM_ERROR_CODE,
 ]);
 
 @Injectable()
 export class RefundRefusals {
   constructor(private connection: TransactionalConnection, private orders: OrderCreateService, private reconciler: PendingRefundReconciler) {}
 
-  private async inspect(tx: RequestContext, command: RefundCommand) {
+  private async inspect(tx: RequestContext, command: RefundCommand, recordedOnly = false) {
     const payload = command.payload as unknown as OrderRefundPayload;
     const orderId = this.orders.decodeId(payload.orderId);
     if (orderId === undefined) return { possible: false, recorded: false } as const;
-    const payments = payload.destination === 'cash' ? [] : await this.connection.getRepository(tx, Payment).find({
+    const payments = recordedOnly || payload.destination === 'cash' ? [] : await this.connection.getRepository(tx, Payment).find({
       where: { order: { id: orderId } }, relations: ['order'], order: { id: 'ASC' },
     });
     const cards = payments.filter(isTallyStripePayment);
@@ -41,9 +42,9 @@ export class RefundRefusals {
     }
     const lookups = await Promise.allSettled(cards.map(payment => this.reconciler.findTillRefund(tx, payment, payload.clientRefundId)));
     const own: StripeRefund[] = [];
-    let unreadable = false;
-    for (const lookup of lookups) {
-      if (lookup.status === 'rejected' || lookup.value === 'no_method' || lookup.value === 'payment_unknown') unreadable = true;
+    const unread = new Set<string>();
+    for (const [index, lookup] of lookups.entries()) {
+      if (lookup.status === 'rejected' || lookup.value === 'no_method' || lookup.value === 'payment_unknown') unread.add(cards[index].transactionId);
       else if (lookup.value.own) own.push(lookup.value.own);
     }
     const recorded = await this.connection.getRepository(tx, Refund).createQueryBuilder('refund')
@@ -51,7 +52,7 @@ export class RefundRefusals {
       .where('sale.id = :orderId AND refund.state != :failed', { orderId, failed: 'Failed' })
       .andWhere(`${jsonbOf('refund.metadata')} ->> 'tallyClientRefundId' = :clientRefundId`, { clientRefundId: payload.clientRefundId }).getExists();
     if (!cards.length) return { possible: false, recorded } as const;
-    return { possible: true, own, unreadable, recorded, currencyCode: cards[0].order.currencyCode } as const;
+    return { possible: true, own, unreadable: unread.size > 0, unread, recorded, orderId, currencyCode: cards[0].order.currencyCode } as const;
   }
 
   private stripeMessage({ own, currencyCode }: { own: StripeRefund[]; currencyCode: string }) {
@@ -103,9 +104,12 @@ export class RefundRefusals {
       }
       if (locked.status !== 'rejected') return replayAnswer(ctx, command, locked) as RefundResult;
       const result = { ...locked.result, status: 'rejected' } as RefundResult;
-      const check = await this.inspect(tx, command);
-      if (!check.possible) return check.recorded ? result : { ...result, released: true as const };
       const released = result.error?.code === 'released_by_manager';
+      if (released && await this.connection.getRepository(tx, TallyRegisterApproval).existsBy({
+        channelId: locked.channelId, kind: 'refund_release', usedByCommandId: id, approvedBy: Not(IsNull()), droppedCommands: Not(IsNull()),
+      })) return { ...result, released: true as const };
+      const check = await this.inspect(tx, command, result.error?.code === 'refund_approval_required');
+      if (!check.possible) return check.recorded ? result : { ...result, released: true as const };
       if (check.own.length) {
         if (released) return result;
         const reason = 'held_at_stripe';
@@ -134,7 +138,7 @@ export class RefundRefusals {
     return { ledger, row, fingerprint };
   }
 
-  async release(tx: RequestContext, command: RefundCommand) {
+  async release(tx: RequestContext, command: RefundCommand, unreadConfirmed?: true) {
     const { id } = command;
     const { ledger, row, fingerprint } = await this.claimRow(tx, command);
     const refused = async (code: string, message: string) => {
@@ -150,12 +154,18 @@ export class RefundRefusals {
     if (check.recorded) return recorded();
     if (check.possible) {
       if (check.own.length) return refused('refund_paid', this.stripeMessage(check) + ' It was not released.');
-      if (check.unreadable) return refused('refund_unreadable', "The store can't read every card payment of this sale, so it can't tell whether this refund was paid. It was not released.");
+      if (check.unreadable && !unreadConfirmed) return refused('refund_unreadable', "The store can't read every card payment of this sale, so it can't tell whether this refund was paid. It was not released.");
     }
-    if (row?.status === 'rejected' && (row.result?.error as CommandResult['error'])?.code === 'released_by_manager') return { kind: 'already_released' } as const;
+    const stripe = check.possible ? 'nothing_paid' : 'no_card';
+    if (row?.status === 'rejected' && (row.result?.error as CommandResult['error'])?.code === 'released_by_manager') return { kind: 'already_released', stripe } as const;
     const result = refuse(id, 'released_by_manager', 'A manager released this refund; nothing was refunded');
     await ledger.update(id, { status: 'rejected', result: { ...result } });
-    return { kind: 'released' } as const;
+    const { clientRefundId, totalMinor: amountMinor } = command.payload as unknown as OrderRefundPayload;
+    const doubt = check.possible && check.unreadable ? {
+      orderId: check.orderId, amount: this.reconciler.formatMoney(amountMinor, this.reconciler.moneyPrecision(), check.currencyCode),
+      droppedCommands: { clientRefundId, amountMinor, unread: [...check.unread].sort() },
+    } : undefined;
+    return { kind: 'released', stripe, doubt } as const;
   }
 
   /** A changed mark means another copy was refused while this request was running. */
