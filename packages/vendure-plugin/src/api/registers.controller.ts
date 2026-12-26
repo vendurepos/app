@@ -49,7 +49,7 @@ export type TallyClosureRead = {
   orderIds: string[]; movementIds: string[];
   /** Register v5's count note (#983), null when none; omitted for a caller without ApproveTallyPosVariance. */
   countNote?: string | null;
-  /** Register v8's two fields as the till sent them, null when it sent none; amounts in the store's own unit. Not withheld from a
+  /** Register v8's two fields as the till sent them, null when it sent none; amounts in the closure's own unit. Not withheld from a
    * blind till: they hold ids and earlier sessions' card amounts, never this drawer's figures. */
   leftOut: TallyRegisterClosure['leftOut']; latePayments: TallyRegisterClosure['latePayments'];
   countedFloatMinor: number; paidInMinor?: number; paidOutMinor?: number; receivedAt: string;
