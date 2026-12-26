@@ -402,6 +402,21 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(fake.createRefund).not.toHaveBeenCalled();
   });
 
+  it('(r13b) An approval cannot pay cash while a refund is pending on a payment Stripe no longer knows', async () => {
+    const { sale, b } = await afterRelease();
+    const pending = await connection.rawConnection.getRepository(Refund).save(new Refund({
+      items: 0, total: 100, shipping: 0, adjustment: 100, reason: 'test', method: 'stripe-terminal', state: 'Pending',
+      transactionId: 're_' + randomUUID().replaceAll('-', ''), metadata: {}, paymentId: decode(sale.cards[0].id) }));
+    await approve(sale);
+    const pi = sale.cards[0].transactionId;
+    fake.listRefunds.mockRejectedValue(new StripeRequestError(`No such payment_intent: '${pi}'`, 404, 'resource_missing', false));
+    expect(await post(b)).toMatchObject({ status: 'rejected', error: { code: 'payment_method_unavailable',
+      data: { stripeCheck: 'payment_unknown' } } });
+    expect(await approvalRows().findBy(forSale(sale))).toMatchObject([{ usedAt: null }]);
+    expect(await rows(sale)).toMatchObject([{ id: pending.id, state: 'Pending' }]);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
   it('(r14a) The store refuses approval for an unknown order or an invalid order id', async () => {
     const before = await approvalRows().countBy({ kind: 'refund_in_doubt' });
     for (const orderId of [environment.encode(999999), 'not-an-id']) {

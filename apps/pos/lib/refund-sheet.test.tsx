@@ -500,6 +500,17 @@ it('b10, b11 waits for another press with the same form values and new ids', asy
   expect(sent()[1].payload.clientRefundId).not.toBe(sent()[0].payload.clientRefundId);
 });
 
+it('b11 closed sheet keeps the approval request and the same amount', async () => {
+  await newRefund();
+  await requireApproval(500);
+  approveDoubt.mockResolvedValue(null);
+  await act(async () => { await props['refund-ask-manager'].onPress(); });
+  expect(approveDoubt).toHaveBeenCalledOnce();
+  expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.approval_required', { amount: '€5.00' })]);
+  expect(texts('refund-ask-manager')).toEqual(['Ask a manager']);
+  expect(sendTillRefund).toHaveBeenCalledOnce();
+});
+
 it('b12 another amount refused asks again with the new total', async () => {
   await newRefund();
   await requireApproval(500);
