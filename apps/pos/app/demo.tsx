@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { Platform, Text as NativeText, View } from 'react-native';
 import { Link, Redirect, Stack } from 'expo-router';
 import Head from 'expo-router/head';
 import { Button, Card, CardContent, CardHeader, CardTitle, HStack, Text, VStack } from '@tallyui/components';
@@ -6,13 +7,21 @@ import { trackDemoEvent } from '../lib/demo/analytics';
 import { DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_STORE_NAME, DEMO_STORE_ORIGIN } from '../lib/demo/fetch';
 import { DEMO_MODE } from '../lib/demo/mode';
 import { useSession } from '../lib/session-context';
+import { useStackColors } from '../lib/theme-colors';
 import { useSignIn } from '../lib/use-sign-in';
 import { useAppT } from '../lib/use-app-t';
+
+// react-navigation's own web title font, so the replaced title looks the same.
+const WEB_TITLE_FONT = {
+  fontFamily: 'system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol"',
+  fontSize: 18,
+};
 
 export default function DemoScreen() {
   const { session } = useSession();
   const { pending, error, submit } = useSignIn();
   const t = useAppT();
+  const { headerTitleStyle } = useStackColors();
   // Record the card once on mount, before sign-in can change the session.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (DEMO_MODE && !session) trackDemoEvent('demo_opened'); }, []);
@@ -20,8 +29,18 @@ export default function DemoScreen() {
   if (session) return <Redirect href="/" />;
 
   return (
-    <VStack className="flex-1 items-center justify-center bg-background p-6">
-      <Stack.Screen options={{ title: t('vendurepos.demo.screen_title') }} />
+    <VStack role="main" aria-label={DEMO_STORE_NAME} className="flex-1 items-center justify-center bg-background p-6">
+      <Stack.Screen options={{
+        title: t('vendurepos.demo.screen_title'),
+        // The navigator's title bar has no landmark of its own.
+        ...(Platform.OS === 'web' && {
+          headerTitle: ({ children }) => (
+            <View role="banner">
+              <NativeText role="heading" aria-level={1} numberOfLines={1} style={[WEB_TITLE_FONT, headerTitleStyle]}>{children}</NativeText>
+            </View>
+          ),
+        }),
+      }} />
       <Head><title>{t('vendurepos.demo.head_title')}</title></Head>
       <Card className="w-full max-w-[420px]">
         <CardHeader>

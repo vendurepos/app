@@ -7849,6 +7849,20 @@ test('the demo page says what to try and links to the site and the quick start',
   expect(cspConsole).toEqual([]);
 });
 
+test('the demo page keeps its title bar in a banner and its content in one main', async ({ page }) => {
+  await page.goto('/demo');
+  await expect(page.getByRole('main')).toHaveCount(1);
+  // lib/demo/fetch.ts's DEMO_STORE_NAME (see DEMO_STORE_ORIGIN above for why it is not imported).
+  const main = page.getByRole('main', { name: 'VendurePOS demo store', exact: true });
+  for (const id of ['demo-try', 'demo-enter', 'demo-credentials', 'demo-link-site']) {
+    await expect(main.getByTestId(id)).toBeVisible();
+  }
+  const banner = page.getByRole('banner');
+  await expect(banner).toHaveCount(1);
+  await expect(banner.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(main.getByRole('banner')).toHaveCount(0);
+});
+
 test('a demo cashier splits a sale between cash and card', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
