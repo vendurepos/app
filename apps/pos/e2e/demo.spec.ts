@@ -7470,15 +7470,6 @@ test.describe('with a network printer', () => {
       }
       expect(await preview.locator('html').evaluate((root) => root.scrollWidth <= root.clientWidth)).toBe(true);
       const previewHtml = await preview.locator('body').innerHTML();
-      const srcdoc = await preview.owner().getAttribute('srcdoc');
-      const printPage = await page.context().newPage();
-      const printWidth = id === 'thermal-80mm' ? 272 : 181;
-      await printPage.emulateMedia({ media: 'print' });
-      await printPage.setViewportSize({ width: printWidth, height: 1000 });
-      await printPage.setContent('<!DOCTYPE html>' + srcdoc);
-      expect(await printPage.locator('*').evaluateAll((elements) => elements.every((el) => el.getBoundingClientRect().right <= window.innerWidth))).toBe(true);
-      expect(await printPage.locator('body > div').evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(printWidth * 0.95);
-      await printPage.close();
       if (id === 'thermal-80mm') {
         await page.setViewportSize({ width: 960, height: 600 });
         await page.mouse.move(480, 0);
@@ -7490,6 +7481,14 @@ test.describe('with a network printer', () => {
       expect(await page.evaluate(() => window.printJobs)).toBe(prints);
       expect(await page.evaluate(() => window.printedHtml.at(-1))).toBe(previewHtml);
       expect(await page.evaluate(() => window.printedModes.at(-1))).toBe('CSS1Compat');
+      const printPage = await page.context().newPage();
+      const printWidth = id === 'thermal-80mm' ? 272 : 181;
+      await printPage.emulateMedia({ media: 'print' });
+      await printPage.setViewportSize({ width: printWidth, height: 1000 });
+      await printPage.setContent('<!DOCTYPE html>' + await page.evaluate(() => window.printedPages.at(-1) ?? ''));
+      expect(await printPage.locator('*').evaluateAll((elements) => elements.every((el) => el.getBoundingClientRect().right <= window.innerWidth))).toBe(true);
+      expect(await printPage.locator('body > [data-receipt-chars]').evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(printWidth * 0.95);
+      await printPage.close();
       expect(await page.evaluate(() => window.printsWithSheet)).toBe(0);
       expect(await page.evaluate(() => window.pagePrints)).toBe(0);
       await open.click();

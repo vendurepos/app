@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 
 declare global {
-  interface Window { printJobs: number; printCalls: number; printsWithSheet: number; pagePrints: number; printedHtml: string[]; printedModes: string[]; printedCellFontSizes: string[] }
+  interface Window { printJobs: number; printCalls: number; printsWithSheet: number; pagePrints: number; printedHtml: string[]; printedPages: string[]; printedModes: string[]; printedCellFontSizes: string[] }
 }
 
 /**
@@ -11,7 +11,8 @@ declare global {
  * the hand-over); printCalls counts the frame prints, 500 ms later. A later job removes an earlier frame before it prints,
  * but the superseded frame's print() still runs under the recorder, so printCalls counts it too, with an empty
  * printedHtml entry. A check that nothing went to the dialog reads printJobs; a poll for a print may read either.
- * printedHtml keeps each frame's body HTML at print time, printedModes its document.compatMode ('CSS1Compat' is standards
+ * printedHtml keeps each frame's body HTML at print time, printedPages keeps the whole document, with the style
+ * TallyUI's frame adds, printedModes its document.compatMode ('CSS1Compat' is standards
  * mode) and printedCellFontSizes its first td's computed font-size (TallyUI removes the frame 1 s after the print, so
  * these are read as it prints); printsWithSheet counts the prints whose job was handed over, or printed, while the print
  * sheet was in the document.
@@ -26,6 +27,7 @@ export async function recordPrints(page: Page): Promise<void> {
     window.printsWithSheet = 0;
     window.pagePrints = 0;
     window.printedHtml = [];
+    window.printedPages = [];
     window.printedModes = [];
     window.printedCellFontSizes = [];
     window.print = () => { window.pagePrints++; };
@@ -45,6 +47,7 @@ export async function recordPrints(page: Page): Promise<void> {
             if (sheetAtJob || sheetShown()) window.printsWithSheet++;
             const frameDoc = frame.contentDocument;
             window.printedHtml.push(frameDoc?.body.innerHTML ?? '');
+            window.printedPages.push(frameDoc?.documentElement.outerHTML ?? '');
             window.printedModes.push(frameDoc?.compatMode ?? '');
             const cell = frameDoc?.querySelector('td');
             window.printedCellFontSizes.push(cell ? frameWindow.getComputedStyle(cell).fontSize : '');
