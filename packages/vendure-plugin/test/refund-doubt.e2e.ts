@@ -150,7 +150,7 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
     expect(await approvals(command)).toMatchObject([{ approvedBy: manager.userId, takenBy: 'found-cashier', droppedKey: decode(sale.id),
       droppedCommands: { clientRefundId, amountMinor: 1000, unread } }]);
     expect(await notes(sale)).toEqual([{ type: 'ORDER_NOTE', isPublic: false, data: {
-      note: `Refund ${clientRefundId} of 10.00 EUR was released while Stripe could not be read. The customer may already have this money by card: look in Stripe. Cashier: found-cashier. Approved by: Till Refund.` } }]);
+      note: `Refund ${clientRefundId} of 10.00 EUR was released while Stripe could not be read. The customer may already have part or all of it by card: look in the Stripe account that took the payment. Cashier: found-cashier. Approved by: Till Refund.` } }]);
     expect(await rows(sale)).toHaveLength(0);
     expect(fake.createRefund).not.toHaveBeenCalled();
   }
@@ -234,7 +234,7 @@ describe('a manager releases a refund with unread cards (#1323)', () => {
   it('(r5) An unreadable card leaves a final refusal naming the release and no payment', async () => {
     const { sale, a, b, releasedAt } = await afterRelease();
     const result = { id: b.id, status: 'rejected', error: { code: 'refund_approval_required',
-      message: 'Stripe cannot be read, and 10.00 EUR of this sale was released without knowing whether Stripe paid it. The customer may already have that money by card. Look in Stripe before you hand over cash. A manager must approve this refund.',
+      message: 'The card payment cannot be checked in Stripe, and 10.00 EUR of refunds on this sale was released without knowing whether Stripe paid any of it. The customer may already have part or all of it by card. Look in the Stripe account that took the payment before you hand over cash. A manager must approve this refund.',
       data: { orderId: sale.id, givenUpMinor: 1000, refunds: [{ clientRefundId: a.payload.clientRefundId, amountMinor: 1000, approvedByName: 'Till Refund', releasedAt }] } } };
     expect(await post(b)).toEqual({ ...result, released: true });
     expect((await ledger(b.id))?.result).toEqual(result);

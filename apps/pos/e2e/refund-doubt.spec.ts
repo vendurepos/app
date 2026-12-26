@@ -116,13 +116,13 @@ test('ending an unreadable refund and approving the next one leaves payment to t
   await page.getByTestId('refund-approver-username').fill(USERNAME);
   await password.fill(PASSWORD);
   await confirm.click();
-  await expect(page.getByText("The store can't read Stripe, so it can't tell whether €9.52 was paid back to the card. The customer may already have this money. Look in Stripe before you end this refund, and before anyone gives back cash.", { exact: true })).toBeVisible();
+  await expect(page.getByText("The store can't check this sale's card payment in Stripe, so it can't tell whether any of this €9.52 refund was paid back to the card. The customer may already have part or all of it. Look in the Stripe account that took the payment before you end this refund, and before anyone gives back cash. If the store has changed accounts, that may be the old one.", { exact: true })).toBeVisible();
   await expect(confirm).toHaveText('End refund anyway');
   await expect(password).toHaveValue('');
   await page.screenshot({ path: testInfo.outputPath('second-step.png') });
   await password.fill(PASSWORD);
   await confirm.click();
-  await expect(message).toHaveText('A manager ended this refund without a check at Stripe. The customer may already have €9.52 by card. The next refund for this order may need a manager.');
+  await expect(message).toHaveText('A manager ended this refund without a full check at Stripe. The customer may already have part or all of €9.52 by card. The next refund for this order may need a manager.');
   expect(approvals).toMatchObject([{ refundRelease: { id: refunds[0].id } }, { refundRelease: { id: refunds[0].id }, unreadConfirmed: true }]);
   expect(approvals[0]).not.toHaveProperty('unreadConfirmed');
 
@@ -136,7 +136,7 @@ test('ending an unreadable refund and approving the next one leaves payment to t
     return query.startsWith('query Order(') && variables.id === refunds[1].payload.orderId;
   });
   await submit.click();
-  const refusal = "Nothing was refunded. The store can't read Stripe, and €9.52 of this sale was ended without knowing whether it was paid to the card. A manager must look in Stripe and approve this refund.";
+  const refusal = "Nothing was refunded. The store can't check this sale's card payment in Stripe, and €9.52 of refunds on this sale was ended without knowing whether any of it was paid to the card. A manager must look in the Stripe account that took the payment, and approve this refund.";
   await expect(message).toHaveText(refusal);
   await expect(ask).toBeVisible();
   await message.scrollIntoViewIfNeeded();
@@ -146,7 +146,7 @@ test('ending an unreadable refund and approving the next one leaves payment to t
   await expect(message).toHaveText(refusal);
   await expect(ask).toBeVisible();
   await ask.click();
-  await expect(page.getByText('The customer may already have €9.52 by card. Look in Stripe before you hand over cash. Signing in here lets the store make one refund of €9.52 for this order in the next 15 minutes.', { exact: true })).toBeVisible();
+  await expect(page.getByText("The store can't check this sale's card payment in Stripe. The customer may already have part or all of €9.52 by card. Look in the Stripe account that took the payment before you hand over cash. If the store has changed accounts, that may be the old one. Signing in here lets the store make one refund of €9.52 for this order in the next 15 minutes.", { exact: true })).toBeVisible();
   await expect(confirm).toHaveText('Approve refund');
   await page.screenshot({ path: testInfo.outputPath('approval.png') });
   await page.getByTestId('refund-approver-username').fill(USERNAME);

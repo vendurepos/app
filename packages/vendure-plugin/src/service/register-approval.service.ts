@@ -268,7 +268,7 @@ export class RegisterApprovalService {
           await repo.update(admitted, { approvedBy, approvedByName: doubt ? name : approvedByName, usedAt: new Date(), usedByCommandId: command.id,
             ...(doubt && { droppedKey: String(doubt.orderId), droppedCommands: doubt.droppedCommands }) });
           if (doubt) await this.orderService.addNoteToOrder(tx, { id: doubt.orderId, isPublic: false,
-            note: `Refund ${command.payload.clientRefundId} of ${doubt.amount} was released while Stripe could not be read. The customer may already have this money by card: look in Stripe. Cashier: ${body.releasedBy}. Approved by: ${name}.` });
+            note: `Refund ${command.payload.clientRefundId} of ${doubt.amount} was released while Stripe could not be read. The customer may already have part or all of it by card: look in the Stripe account that took the payment. Cashier: ${body.releasedBy}. Approved by: ${name}.` });
         } else {
           await repo.delete(admitted);
           if (result.kind === 'refused') return answer(409, result.code, result.message);

@@ -1039,6 +1039,26 @@ describe('a refund an admin must finish (needs_admin)', () => {
     expect(refundMessage(attempt, 'JPY', englishT, 2).text).toBe(englishT('vendurepos.till_refund.approval_required', { amount: '¥1,000' }));
   });
 
+  it("b16 keeps the store's own amount through the transport", async () => {
+    const session = {
+      url: 'http://127.0.0.1:3200/', email: 'cashier@example.com', token: 'test-token',
+      settings: { currency: 'JPY', pricesIncludeTax: false, taxRatesPpm: { default: 190000 } },
+      stock: { trackInventory: true, outOfStockThreshold: 2 },
+    };
+    const sale = { ...order(), currencyCode: 'JPY', lines: [line('L1', 2, 190400)] };
+    const envelope = buildRefundEnvelope(sale, draft, till, 2, ids, refundVersion({ orderCreate: 1, orderRefund: 2 }));
+    const error = { code: 'refund_approval_required', message: 'Store text', data: { orderId: 'order-1', givenUpMinor: 100000 } };
+    const results = [{ id: envelope.id, status: 'rejected', error }];
+    const fetch = vi.fn().mockResolvedValue(Response.json({ results }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const attempt = await sendTillRefund(refunds, storeRefundTransport(session, { currency: 'JPY', precision: 2 }), envelope);
+      const { totalMinor } = JSON.parse(fetch.mock.calls[0][1].body).commands[0].payload;
+      expect(refundDoubt(attempt)).toEqual({ orderId: 'order-1', totalMinor, givenUpMinor: 100000 });
+      expect(refundMessage(attempt, 'JPY', englishT, 2).text).toContain('¥1,000');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it.each([undefined, 0, -1, 1.5, '952', Number.MAX_SAFE_INTEGER + 1])('b17 rejects an invalid wire total %s even with a valid payload', totalMinor => {
     const error = { code: 'refund_approval_required', message: 'Store text', data: { givenUpMinor: 500 } };
     const wire = { ...envelope.payload, totalMinor } as unknown as NonNullable<PosRefund['envelope']['wire']>;

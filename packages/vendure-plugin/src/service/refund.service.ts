@@ -408,7 +408,7 @@ export class RefundService {
               approvedBy: Not(IsNull()), usedAt: IsNull(), expiresAt: MoreThan(new Date()) })).find(({ droppedCommands: data }) =>
               data && 'totalMinor' in data && data.totalMinor === server && data.givenUpMinor === givenUpMinor);
             if (!approval) throw new Unstored(refuse(id, 'refund_approval_required',
-              `Stripe cannot be read, and ${amount} of this sale was released without knowing whether Stripe paid it. The customer may already have that money by card. Look in Stripe before you hand over cash. A manager must approve this refund.`,
+              `The card payment cannot be checked in Stripe, and ${amount} of refunds on this sale was released without knowing whether Stripe paid any of it. The customer may already have part or all of it by card. Look in the Stripe account that took the payment before you hand over cash. A manager must approve this refund.`,
               { orderId: payload.orderId, givenUpMinor, refunds }));
             await approvals.update(approval.id, { usedAt: new Date(), usedByCommandId: id });
             await this.orderService.addNoteToOrder(tx, { id: order.id, isPublic: false,
