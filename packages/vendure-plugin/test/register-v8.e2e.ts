@@ -238,13 +238,13 @@ describe('what a closure left out and its late payments (contract 8)', () => {
     ...cases('leftOut', 'leftOut: expected exactly { orderIds, paymentIds }',
       [[], 'bad', null, { orderIds: [] }, { paymentIds: [] }, { ...both.leftOut, note: 'x' }]),
     ...['orderIds', 'paymentIds'].flatMap(key => cases('leftOut', `leftOut.${key}: expected an array of unique non-empty strings of at most 64 characters`,
-      ['bad', null, [5], [''], [long], [NUL], ['a', 'a']].map(ids => ({ ...both.leftOut, [key]: ids })))),
+      ['bad', null, [5], [''], [long], [NUL], ['a', 'a'], [['a']]].map(ids => ({ ...both.leftOut, [key]: ids })))),
     ...cases('latePayments', 'latePayments: expected an array', [{}, 'bad', null]),
     ...cases('latePayments', rowError, [[], 'bad', null, ...Object.keys(late).map(key => without(late, key)), { ...late, note: 'x' },
       without(sold, 'taxRates'), without(sold, 'saleCount')].map(value => [value])),
     ...['clientOrderId', 'sessionId'].flatMap(key =>
-      row(`latePayments[0].${key}: expected a non-empty string of at most 64 characters`, key, ['', long, NUL, 5])),
-    ...row(uniqueError(0), 'clientPaymentId', ['', long, NUL, 5]),
+      row(`latePayments[0].${key}: expected a non-empty string of at most 64 characters`, key, ['', long, NUL, 5, ['a']])),
+    ...row(uniqueError(0), 'clientPaymentId', ['', long, NUL, 5, ['a']]),
     ...cases('latePayments', uniqueError(1), [[late, late]]),
     ...row('latePayments[0].state: expected captured or failed', 'state', ['pending', null]),
     ...row('latePayments[0].amountMinor: expected a safe integer, not 0 without saleCount', 'amountMinor', [0, 1.5, unsafe, '700']),
@@ -252,7 +252,7 @@ describe('what a closure left out and its late payments (contract 8)', () => {
     ...row('latePayments[0].taxRates: expected an array', 'taxRates', ['bad', null], sold),
     ...row(rateError, 'taxRates', [[], 'bad', null, ...Object.keys(rate).map(key => without(rate, key)), { ...rate, note: 'x' }, { ...rate, ratePpm: -1 },
       ...Object.keys(rate).flatMap(key => [1.5, unsafe].map(value => ({ ...rate, [key]: value }))),
-      ...['', NUL, 5].map(code => ({ ...rate, code }))].map(value => [value]), sold),
+      ...['', NUL, 5, ['a']].map(code => ({ ...rate, code }))].map(value => [value]), sold),
     ...row(rateError.replace('taxRates[0]', 'taxRates[1]'), 'taxRates', [[rate, null]], sold),
   ])('s1: $value is refused: $message', async ({ field, value, message }) => {
     const command = closure(await open(), { counted: { cash: 10000 }, [field]: value });
