@@ -281,6 +281,7 @@ describe('POS till API keys', () => {
     const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800, ratePpm: 0 }]);
     Object.assign(command, { version: 13 });
     Object.assign(command.payload, { taxExempt: true, taxExemptReason: { text: 'Registered charity' } });
+    const retried = { ...command, id: orderCommand([]).id };
     for (const [device, taxExempt] of [[keyA, false], [keyB, true]] as const) {
       const headers = keyHeaders(device.apiKey);
       const info = await fetch(`${base}/tally/v1/info`, { headers });
@@ -291,12 +292,13 @@ describe('POS till API keys', () => {
       else expect(Object.hasOwn(body, 'taxExemptReason')).toBe(false);
       const response = await fetch(`${base}/tally/v1/commands`, {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', 'X-Tally-Protocol': '1' },
-        body: JSON.stringify({ commands: [command] }),
+        body: JSON.stringify({ commands: taxExempt ? [command, retried] : [command] }),
       });
       expect(response.status).toBe(200);
       const { results } = await response.json();
-      expect(results).toMatchObject([taxExempt ? { id: command.id, status: 'applied' } : { id: command.id, status: 'rejected',
-        error: { code: 'forbidden', message: 'TallyPosTaxExempt is required to exempt a sale from tax' } }]);
+      expect(results).toMatchObject([{ id: command.id, status: 'rejected',
+        error: { code: 'forbidden', message: 'TallyPosTaxExempt is required to exempt a sale from tax' } },
+      ...(taxExempt ? [{ id: retried.id, status: 'applied' }] : [])]);
     }
   });
 });

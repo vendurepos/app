@@ -64,7 +64,7 @@ describe('order.create v6 and v7: the sale note', () => {
     expect(result.error!.message).toContain('note: requires order.create version 7, command is version 6');
   });
 
-  it('checks v6 coupon codes and display references and still refuses Any picks, unstored', async () => {
+  it('checks v6 coupon codes and display references and still refuses Any picks, and keeps only the coupon refusal', async () => {
     for (const field of ['coupons', 'display.coupons', 'lines[0].anyAttributes']) {
       const command = sale(6);
       const payload = command.payload as unknown as Record<string, any>;
@@ -75,7 +75,7 @@ describe('order.create v6 and v7: the sale note', () => {
       expect(result).toMatchObject({ status: 'rejected', error: { code: field === 'coupons' ? 'coupon_invalid' : 'invalid_payload' } });
       expect(result.error!.message).toContain(field === 'coupons' ? "Coupon SAVE5 isn't valid"
         : field === 'display.coupons' ? 'display.coupons[0].code: expected a coupons[].code' : `${field}: not supported by this server`);
-      expect(await stored(command.id)).toBe(0);
+      expect(await stored(command.id)).toBe(field === 'coupons' ? 1 : 0);
     }
   });
 
