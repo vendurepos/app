@@ -1,4 +1,4 @@
-import type { Margin, SalesFigures } from '@tallyui/pos';
+import { csvFromCells, type Margin, type SalesFigures } from '@tallyui/pos';
 import { expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
@@ -37,6 +37,15 @@ it('writes the summary, payments, products, categories and taxes as plain decima
     '"Categories","Kitchen","3","16.00"',
     '"Taxes","VAT 19%","","3.04"',
   ].join('\r\n'));
+});
+
+it('appends cancelled sales and the remaining count, passing codes through csvFromCells', () => {
+  const rows = [{ code: 'T-2', amountMinor: 1234 }, { code: '=1+1', amountMinor: 50 }];
+  const csv = salesCsv(figures, 'EUR', englishT);
+  const listed = [csv, '"Payment cancelled","T-2","","12.34"', csvFromCells([['Payment cancelled', '=1+1', '', '0.50']])].join('\r\n');
+  expect(salesCsv(figures, 'EUR', englishT, null, null)).toBe(csv);
+  expect(salesCsv(figures, 'EUR', englishT, null, { rows, more: 0 })).toBe(listed);
+  expect(salesCsv(figures, 'EUR', englishT, null, { rows, more: 3 })).toBe(listed + '\r\n"Payment cancelled","3 more","3",""');
 });
 
 it('reads every word from the catalogue', () => {

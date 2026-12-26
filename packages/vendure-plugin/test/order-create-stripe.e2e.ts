@@ -592,7 +592,7 @@ describe('order.create on Stripe Terminal tenders', () => {
   });
 
   const singularNote = '1 sale is left out of these figures because its card payment was not captured or the capture is unconfirmed. The card may still have been charged: check the order in Stripe and in the Vendure dashboard.';
-  const notPaidNote = '1 sale is left out of these figures because its card payment was cancelled or its card hold was released. That card was not charged, so the sale is not fully paid: check the order in the Vendure dashboard.';
+  const notPaidNote = '1 sale is left out of these figures because a payment on it was cancelled or its card hold was released. That payment was not taken, so the sale is not fully paid: check the order in the Vendure dashboard.';
 
   function makeCaptureUncertain() {
     fake.capturePaymentIntent.mockImplementationOnce(async () => {
@@ -647,7 +647,7 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect(report.orders).toMatchObject({ count: 0, salesMinor: 0 });
     expect(report.byMethod).toEqual([]);
     expect(report.unsettled).toEqual({ orderCount: 1, salesMinor: total, receivedMinor: 300, received: [{ method: 'cash', amountMinor: 300 }], note: singularNote });
-    expect(report.notPaid).toEqual({ orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null });
+    expect(report.notPaid).toEqual({ orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null, orders: [] });
     for (const key of ['cashiers', 'products', 'taxes', 'categories', 'brands', 'byHour', 'byDay']) {
       expect(report[key], key).toEqual([]);
     }
@@ -668,7 +668,8 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(report.orders).toMatchObject({ count: 0, salesMinor: 0 });
       expect(report.byMethod).toEqual([]);
       expect(report.unsettled.orderCount).toBe(0);
-      expect(report.notPaid).toEqual({ orderCount: 1, salesMinor: leg.amountMinor, receivedMinor: 0, received: [], note: notPaidNote });
+      expect(report.notPaid).toEqual({ orderCount: 1, salesMinor: leg.amountMinor, receivedMinor: 0, received: [], note: notPaidNote,
+        orders: [{ code: result.serverRefs!.displayId, amountMinor: leg.amountMinor }] });
     }
   });
 
@@ -815,7 +816,8 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(mixed.payments.find(payment => payment.transactionId === pending.reference)?.state).toBe('Authorized');
     } finally { fake.capturePaymentIntent.mockImplementation(capture); }
     const report = await till.report();
-    expect(report.notPaid).toEqual({ orderCount: 1, salesMinor: total, receivedMinor: 300, received: [{ method: 'cash', amountMinor: 300 }], note: notPaidNote });
+    expect(report.notPaid).toEqual({ orderCount: 1, salesMinor: total, receivedMinor: 300, received: [{ method: 'cash', amountMinor: 300 }], note: notPaidNote,
+      orders: [{ code: order.code, amountMinor: total }] });
     expect(report.unsettled.orderCount).toBe(1);
     expect(report.orders.count).toBe(0);
     const { expected } = await till.session();
@@ -830,7 +832,7 @@ describe('order.create on Stripe Terminal tenders', () => {
       await till.sell(leg);
     }
     expect((await till.report()).notPaid).toMatchObject({ orderCount: 2,
-      note: '2 sales are left out of these figures because their card payments were cancelled or their card holds were released. Those cards were not charged, so these sales are not fully paid: check the orders in the Vendure dashboard.' });
+      note: '2 sales are left out of these figures because payments on them were cancelled or their card holds were released. Those payments were not taken, so these sales are not fully paid: check the orders in the Vendure dashboard.' });
   });
 
   async function payRestByHand(orderId: string) {
@@ -856,7 +858,7 @@ describe('order.create on Stripe Terminal tenders', () => {
       const report = await till.report(version);
       expect(report.orders).toMatchObject({ count: 1, salesMinor: leg.amountMinor });
       expect(report.byMethod).toMatchObject([{ method: 'cash', salesMinor: leg.amountMinor }]);
-      expect(report.notPaid).toEqual({ orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null });
+      expect(report.notPaid).toEqual({ orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null, orders: [] });
       expect(report.unsettled.orderCount).toBe(0);
     }
   });
@@ -977,6 +979,33 @@ describe('order.create on Stripe Terminal tenders', () => {
       expect(report.orders).toMatchObject({ count: 1, salesMinor: total });
       expect(report).toMatchObject({ notPaid: { orderCount: 0 }, unsettled: { orderCount: 0 } });
     }
+  });
+
+  it('(n1) keeps an uncertain capture unsettled after cash is cancelled until the card is cancelled too', async () => {
+    const till = await reportTill(10), leg = card(sale().payload.totalMinor - 300);
+    makeCaptureUncertain();
+    const order = await orderOf(await till.sell(cash(300), leg));
+    const cancel = parse('mutation Cancel($id: ID!) { cancelPayment(id: $id) { ... on Payment { state } } }');
+    const cashLeg = order.payments.find(payment => payment.state === 'Settled')!;
+    const cardLeg = order.payments.find(payment => payment.transactionId === leg.reference)!;
+    expect((await adminClient.query(cancel, { id: environment.encode(cashLeg.id) })).cancelPayment).toEqual({ state: 'Cancelled' });
+    expect(await till.report()).toMatchObject({ unsettled: { orderCount: 1 }, notPaid: { orderCount: 0 }, orders: { count: 0 } });
+    expect((await adminClient.query(cancel, { id: environment.encode(cardLeg.id) })).cancelPayment).toEqual({ state: 'Cancelled' });
+    expect(await till.report()).toMatchObject({ unsettled: { orderCount: 0 }, notPaid: { orderCount: 1 }, orders: { count: 0 } });
+  });
+
+  it('(n2) keeps the original amount on notPaid when the order is cancelled after a released hold', async () => {
+    const till = await reportTill(11), leg = card();
+    fake.capturePaymentIntent.mockRejectedValueOnce(new StripeRequestError('declined', 402, 'card_declined', false));
+    const order = await orderOf(await till.sell(leg));
+    expect(order.payments).toMatchObject([{ state: 'Error', metadata: { stripeHold: 'released' } }]);
+    const { cancelOrder } = await adminClient.query(parse(`mutation Cancel($input: CancelOrderInput!) {
+      cancelOrder(input: $input) { __typename ... on ErrorResult { errorCode message } }
+    }`), { input: { orderId: environment.encode(order.id), reason: 'Sale cancelled' } });
+    expect(cancelOrder).toEqual({ __typename: 'Order' });
+    const report = await till.report();
+    expect(report.orders.count).toBe(0);
+    expect(report.notPaid).toMatchObject({ orderCount: 1, salesMinor: leg.amountMinor, orders: [{ code: order.code, amountMinor: leg.amountMinor }] });
   });
 
   const setVariantEnabled = parse(`mutation Enable($id: ID!, $enabled: Boolean!) {

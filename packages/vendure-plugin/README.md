@@ -598,7 +598,9 @@ Known limits:
 A dashboard refund of a till payment is recorded as `Failed`, with the reason in its metadata, when it would pay out more than
 was paid, when the payment was cancelled (#1278), or when something else is changing the order at that moment. Nothing is
 refunded on that payment. A refund that met another change of the order can be made again (#1263). A cancelled payment can no
-longer be refunded: to do both, refund first and cancel after.
+longer be refunded. Cancel a payment only when its money was not taken: the sales report then leaves the sale and the refunds on
+that payment out, and lists the sale under `notPaid` (#1298). **Known limit:** when a payment on a delivered sale is cancelled by
+mistake, Vendure's default order process has no way back; the sale cannot be paid again from the dashboard.
 
 **Known limit: a coupon-only change of an order.** When an admin modifies an order by changing only its coupons, and something
 else is changing the order at that moment, Vendure saves the change and marks it settled although its refund is `Failed`. Make that
@@ -614,7 +616,9 @@ The active channel's POS sales and refunds in a time range, every figure but dis
 - A refund counts on the date it was made, which may be outside its sale's range. Figures are gross; no net-of-refunds figure is given.
 - The answer's top-level keys are `version` (1), `from`, `to`, `timezone`, `currencyCode`, `registerId`, `orders` (count, sales, tax, discounts), `refunds` (count, total), `byMethod`, `byDay`, `unsettled` and `notPaid`.
 - `unsettled` (every version): orders excluded from sales because at least one unsettled Stripe Terminal leg may have charged the card. Both `unsettled` and `notPaid` follow the report's filters: `orderCount` and `salesMinor` count whole orders, while `receivedMinor` and `received` give their settled payments in total and by method. `note` explains the exclusion, or is null when the count is zero.
-- `notPaid` (every version): orders excluded because every unsettled Stripe leg is `Cancelled`, or `Error` with a released hold. Any other unsettled Stripe leg keeps the order under `unsettled`. On either line, `received` ties to the register: the order's settled legs count in the register's expected amounts and appear here by method.
+- `notPaid` (every version): orders excluded because a payment on them was cancelled, whatever its method, or a card hold was released (`Error`), and their settled payments do not cover the order (#1298). A Stripe leg that may have charged the card keeps the order under `unsettled`. For an order that is itself `Cancelled`, `salesMinor` counts the payments the till sent, because Vendure takes the goods out of the total of such an order; a fee, a discount, cash rounding or shipping stays in it.
+- `notPaid.orders` (every version): the newest 20 of these orders, each with `code` and `amountMinor`. `orderCount` counts all of them. The POS app shows them in Reports, in the printed summary and in the CSV.
+- A refund on a cancelled payment is not in the refund figures: no money was taken for it. **Known limit:** when a sale has a settled and a cancelled payment and is left out, a refund on its settled payment is still in the refund figures. On either line, `received` ties to the register: the order's settled legs count in the register's expected amounts and appear here by method.
 - `discounts` is gross, the tax-inclusive amount the till took off, summed per POS discount from its tax lines. On a store using Vendure's `OrderLevelTaxCalculationStrategy`, which rounds tax once per rate group, Discounts can differ from what came off the order total by up to 1 minor unit per tax rate in the order.
 - `/tally/v1/info` does not list the route. Its shape is this plugin's own until TallyUI has a report contract.
 - `GET /tally/v1/reports/sales/v4` (same permissions; v2's query, which adds `cashierId`) answers v3's report with `version` 4 and `cashRounding` (TallyUI ADR-094, docs/adr/0009-cash-rounding.md):

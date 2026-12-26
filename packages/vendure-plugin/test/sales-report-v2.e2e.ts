@@ -233,7 +233,7 @@ describe('GET /tally/v1/reports/sales/v2', () => {
     return {
       version: 2, ...range, timezone, currencyCode: 'EUR', registerId: filter.registerId ?? null, cashierId: filter.cashierId ?? null,
       unsettled: { orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null },
-      notPaid: { orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null },
+      notPaid: { orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null, orders: [] },
       orders: totals,
       refunds: { count: refunds.length, totalMinor: refunds.reduce((sum, item) => sum + item.refund.total, 0),
         orderCount: new Set(refunds.map(item => item.order.id)).size },
@@ -282,7 +282,7 @@ describe('GET /tally/v1/reports/sales/v2', () => {
       const { orders: { itemCount, ...orders }, refunds: { orderCount, ...refunds }, byMethod, byDay, from, to, timezone, currencyCode, registerId } = await v2(params);
       expect({ version: 1, from, to, timezone, currencyCode, registerId, orders, refunds, byDay,
         unsettled: { orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null },
-        notPaid: { orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null },
+        notPaid: { orderCount: 0, salesMinor: 0, receivedMinor: 0, received: [], note: null, orders: [] },
         byMethod: byMethod.map(row => ({ method: row.method, salesMinor: row.salesMinor, refundsMinor: row.refundsMinor })),
       } satisfies TallySalesReport).toEqual(one.body);
     }
