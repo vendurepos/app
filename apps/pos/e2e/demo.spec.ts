@@ -2957,7 +2957,7 @@ test("Reports shows the till's sale for today, and a scan closes it and adds", a
   await expect(page.getByTestId('cart')).toContainText('Tally Fixture Mug');
 });
 
-test("Reports › a card's head opens its panel as v2: Payments, Products and Taxes with Close and Export CSV; Orders and Refunds open the Orders screen", async ({ page }) => {
+test("Reports › a card's head opens its panel as v2: Payments, Products, Taxes and Refunds with Close and Export CSV; Orders opens the Orders screen", async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
@@ -3022,14 +3022,17 @@ test("Reports › a card's head opens its panel as v2: Payments, Products and Ta
   await expect(page.getByTestId('card-brands')).toBeVisible();
   await expect(page.getByTestId('card-cashiers')).toBeVisible();
 
-  // The Orders screen stands in for Orders and for Refunds over the store's figures, which carry no refund rows.
+  // The Orders screen stands in for Orders; Refunds opens its panel once the store's figures are in, here with no refund.
   await page.getByTestId('card-orders-open').click();
   await expect(page.getByTestId('reports-panel')).toHaveCount(0);
   await expect(page.getByTestId('orders-panel')).toBeVisible();
   await page.getByTestId('reports-open').click();
+  await expect(page.getByTestId('reports-panel')).toBeVisible();
+  await expect(page.getByTestId('reports-till-only')).toHaveCount(0);
   await page.getByTestId('card-refunds-open').click();
-  await expect(page.getByTestId('reports-panel')).toHaveCount(0);
-  await expect(page.getByTestId('orders-panel')).toBeVisible();
+  await expect(panel.getByText('Refunds', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('detail-panel-row-0')).toHaveCount(0);
+  await expect(page.getByTestId('orders-panel')).toHaveCount(0);
 });
 
 test("Reports shows the store's figures online, and this till's only when offline", async ({ page }) => {
@@ -3178,7 +3181,8 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 });
 
-test("Reports › this till's Refunds card opens the Refunds panel: each refund's order, time, reason and amount, and its CSV", async ({ page }) => {
+// Sells two mugs, refunds one of them (€9.52, "Damaged") and opens Reports.
+async function reportsAfterRefund(page: Page) {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
@@ -3208,6 +3212,31 @@ test("Reports › this till's Refunds card opens the Refunds panel: each refund'
 
   await page.getByTestId('reports-open').click();
   await expect(page.getByTestId('reports-panel')).toBeVisible();
+}
+
+test("Reports › the store's Refunds card opens the Refunds panel with the store's refunds", async ({ page }) => {
+  await reportsAfterRefund(page);
+  await expect(page.getByTestId('card-refunds')).toContainText('€9.52');
+  await expect(page.getByTestId('reports-till-only')).toHaveCount(0);
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.getByTestId('card-refunds-open').click();
+  await expect(page.getByTestId('detail-panel').getByText('Refunds', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('detail-panel-scope')).toHaveText(/^\d{4}-\d{2}-\d{2}$/);
+  const row = page.getByTestId('detail-panel-row-0');
+  await expect(row).toContainText('#DEMO-');
+  await expect(row).toContainText(/\d{2}:\d{2}/);
+  await expect(row).toContainText('Damaged');
+  await expect(row).toContainText('€9.52');
+  await expect(page.getByTestId('detail-panel-row-1')).toHaveCount(0);
+  await expect(page.getByTestId('detail-panel-total')).toContainText('€9.52');
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: test.info().outputPath('10s-reports-refunds-store-vendurepos.png') });
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
+  expect(download.suggestedFilename()).toMatch(/^sales-refunds-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
+});
+
+test("Reports › this till's Refunds card opens the Refunds panel: each refund's order, time, reason and amount, and its CSV", async ({ page }) => {
+  await reportsAfterRefund(page);
   await page.context().setOffline(true);
   const marker = page.getByTestId('reports-till-only');
   await expect(marker).toHaveText('This till only, offline');
@@ -3234,16 +3263,16 @@ test("Reports › this till's Refunds card opens the Refunds panel: each refund'
   expect(csv.split('\r\n')[1]).toMatch(/^"#DEMO-[^"]*","\d{2}:\d{2}[^"]*","Damaged",/);
   expect(csv.split('\r\n')[1]).toContain('9.52');
 
+  // Back online the panel stays open and switches to the store's refunds, as the Brands panel does.
   await page.context().setOffline(false);
   await expect(marker).toHaveCount(0);
+  await expect(page.getByTestId('detail-panel-scope')).not.toContainText('This till only');
+  await expect(row).toContainText('€9.52');
+  await page.getByTestId('detail-panel-close').click();
   await expect(panel).toHaveCount(0);
-  await page.context().setOffline(true);
-  await expect(marker).toHaveText('This till only, offline');
-  await expect(panel).toHaveCount(0);
-  await page.context().setOffline(false);
 });
 
-// The demo answers v5, which shows every card. The v4 switch is the only browser path
+// The demo answers v7, which shows every card. The v4 switch is the only browser path
 // to a hidden store card, so we can check that its open panel stays closed (#654).
 test('a store card the report hides closes its open panel, and it stays closed (#654)', async ({ page }) => {
   await page.addInitScript(key => localStorage.setItem(key, '4'), DEMO_REPORT_VERSION_KEY);
