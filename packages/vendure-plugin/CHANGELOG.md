@@ -5,6 +5,7 @@
 ### Added
 
 - **The sales report can list its refunds.** `GET /tally/v1/reports/sales/v7` is v6's report plus `refundRows`: each refund with its order, reason, amount and time, and a minus row for a card refund that failed after it was counted. The list is null above 500 rows. v1 to v6 are unchanged. The POS app's Refunds panel reads it.
+- **The store keeps what a closing report left out, and the late card payments it lists (#1378).** Register version 8 is version 7 plus `leftOut` and `latePayments`. The store keeps both with the closing report, and `GET /tally/v1/registers/:id` returns them. No figure changes, and no closing report needs a manager because of them. No screen shows them yet.
 
 ### Fixed
 
@@ -13,6 +14,8 @@
 
 ### Upgrading
 
+- **Run the migration `TallyPosContract81792900000000` before you start the new version.** It adds two columns that may be empty to the closing reports.
+- **Rolling back to 0.20.0.** Let every till send its closing reports first; 0.20.0 does not take register version 8. The new columns can stay.
 - **Changed behaviour for your own API clients:** after any other refusal of `order.create` that comes from the store's data, send the corrected sale with a new command id. The refused id always gets the first answer, and `idempotency_mismatch` when the payload has changed. The POS app already does this.
 
 ## 0.20.0 (2026-12-26)
