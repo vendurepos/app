@@ -261,13 +261,13 @@ it('10.2n: unknown product reads null, and a POST of salePrice is refused invali
 // The seeded till sales' days (seeds 2 and 3); the storefront order (seed 1) is on 2025-12-28.
 const SEED_DAYS = { from: '2025-12-28T00:00:00.000Z', to: '2025-12-31T00:00:00.000Z', timezone: 'UTC' };
 
-it('answers the v6 sales report from the seeded till sales in exact cents, with the storefront order only as online', async () => {
+it('answers the v7 sales report from the seeded till sales in exact cents, with the storefront order only as online', async () => {
   const session = await signedIn();
   const outcome = await fetchSalesReport(session, SEED_DAYS, { precision: 2, currency: 'EUR', capabilities: undefined });
   expect(outcome.status).toBe('ok');
   if (outcome.status !== 'ok') throw new Error(outcome.status);
   const { report } = outcome;
-  expect(report).toMatchObject({ version: 6, ...SEED_DAYS, currencyCode: 'EUR', registerId: null, cashierId: null, productsTruncated: false });
+  expect(report).toMatchObject({ version: 7, ...SEED_DAYS, currencyCode: 'EUR', registerId: null, cashierId: null, productsTruncated: false });
   // The storefront order (seed 1) is online, on the same per-order total as orders.salesMinor, and in no till figure below.
   const web = new DemoStore(storage).order('1') as unknown as VendureOrder;
   expect('online' in report ? report.online : undefined).toEqual({ orderCount: 1, salesMinor: web.subTotalWithTax + web.shippingWithTax });
@@ -310,7 +310,7 @@ it('answers the v6 sales report from the seeded till sales in exact cents, with 
   expect(original).not.toHaveBeenCalled();
 });
 
-it("the till's catalogue join names the same category as the store's v6 report for each seeded till sale", async () => {
+it("the till's catalogue join names the same category as the store's v7 report for each seeded till sale", async () => {
   const session = await signedIn();
   const context = sessionContext(session);
   const connector = createVendureConnector({ barcodeField: 'barcode' });
@@ -327,7 +327,7 @@ it("the till's catalogue join names the same category as the store's v6 report f
   const collections = await listCollectionImages(context);
   const join = catalogueJoin(products, traits, collections);
   const outcome = await fetchSalesReport(session, SEED_DAYS, { precision: 2, currency: 'EUR', capabilities: undefined });
-  if (outcome.status !== 'ok' || outcome.report.version !== 6) throw new Error('Expected the v6 sales report');
+  if (outcome.status !== 'ok' || outcome.report.version !== 7) throw new Error('Expected the v7 sales report');
   const { report } = outcome;
   const storeCategories = report.categories.map(({ collectionId, name }) => ({ id: collectionId, name }));
   const tillCategories = new Map<string, { id: string; name: string }>();
@@ -343,7 +343,7 @@ it("the till's catalogue join names the same category as the store's v6 report f
   expect(new Set(tillCategories.values())).toEqual(new Set(storeCategories));
 });
 
-it('filters the v6 report by register and cashier, with no online figure, and answers 403 under the report_forbidden key', async () => {
+it('filters the v7 report by register and cashier, with no online figure, and answers 403 under the report_forbidden key', async () => {
   const session = await signedIn();
   const report = async (filter: { registerId?: string; cashierId?: string }) => {
     const outcome = await fetchSalesReport(session, { ...SEED_DAYS, ...filter }, { precision: 2, currency: 'EUR', capabilities: undefined });
@@ -375,23 +375,26 @@ it('refuses a customer note only when the e2e refusal switch is set (#930)', asy
 it('answers as a v4 plugin when the e2e report-version switch is 4 (#654)', async () => {
   const session = await signedIn();
   storage.setItem(DEMO_REPORT_VERSION_KEY, '4');
-  const v5 = await fetch(`${session.url}/tally/v1/reports/sales/v5?${new URLSearchParams(SEED_DAYS)}`, { headers: sessionContext(session).headers });
-  expect(v5.status).toBe(404);
+  for (const version of ['v7', 'v5']) {
+    const newer = await fetch(`${session.url}/tally/v1/reports/sales/${version}?${new URLSearchParams(SEED_DAYS)}`, { headers: sessionContext(session).headers });
+    expect(newer.status).toBe(404);
+  }
   const outcome = await fetchSalesReport(session, SEED_DAYS, { precision: 2, currency: 'EUR', capabilities: undefined });
   if (outcome.status !== 'ok') throw new Error(outcome.status);
   expect(outcome.report).toMatchObject({ version: 4, cashRounding: expect.any(Object) });
   expect(outcome.report).not.toHaveProperty('cashiers');
   expect(outcome.report).not.toHaveProperty('brands');
+  expect(outcome.report).not.toHaveProperty('refundRows');
 });
 
-it('P7: answers only the v6 report, with no cash rounding, and advertises no cashRounding', async () => {
+it('P7: answers only the v7 report, with no cash rounding, and advertises no cashRounding', async () => {
   const session = await signedIn();
-  for (const version of ['v5', 'v4', 'v3']) {
+  for (const version of ['v6', 'v5', 'v4', 'v3']) {
     const older = await fetch(`${session.url}/tally/v1/reports/sales/${version}?${new URLSearchParams(SEED_DAYS)}`, { headers: sessionContext(session).headers });
     expect(older.status).toBe(404);
   }
   const outcome = await fetchSalesReport(session, SEED_DAYS, { precision: 2, currency: 'EUR', capabilities: undefined });
-  expect(outcome).toMatchObject({ status: 'ok', report: { version: 6,
+  expect(outcome).toMatchObject({ status: 'ok', report: { version: 7,
     cashRounding: { salesMinor: 0, orderCount: 0, unexplainedOrderCount: 0, refundedMinor: 0, refundCount: 0, netMinor: 0 } } });
   expect(DEMO_INFO).not.toHaveProperty('cashRounding');
   expect(original).not.toHaveBeenCalled();
@@ -1031,6 +1034,26 @@ async function expectedCash(session: Session, id: string) {
   const [result] = await send(session, register('register.session.transition', id, { sessionId: 'session', status: 'open', at: TIME }));
   return result.register!.session!.expected!.cash;
 }
+
+it('answers one refund row for each refund it counts, oldest first, with the order code, reason and time', async () => {
+  const session = await signedIn();
+  await send(session, OPEN, ORDER, SPLIT);
+  // The later refund is made first and has no reason; the earlier one goes back on two payments, so it is two refunds.
+  const later = refundEnvelope(await detail(session, '4'), 1, 'later');
+  const { reason: _none, ...payload } = later.payload;
+  expect((await send(session, { ...later, payload: { ...payload, createdAt: '2026-10-01T11:00:00.000Z' } },
+    refundEnvelope(await detail(session, '5'), 3, 'both'))).map(result => result.status)).toEqual(['applied', 'applied']);
+  const outcome = await fetchSalesReport(session, { from: '2026-10-01T00:00:00.000Z', to: '2026-10-02T00:00:00.000Z', timezone: 'UTC' },
+    { precision: 2, currency: 'EUR', capabilities: undefined });
+  if (outcome.status !== 'ok' || outcome.report.version !== 7) throw new Error('Expected the v7 sales report');
+  const [first, split] = [(await detail(session, '4')).code, (await detail(session, '5')).code];
+  expect(outcome.report.refunds).toEqual({ count: 3, totalMinor: 952 + 2856, orderCount: 2 });
+  expect(outcome.report.refundRows).toEqual([
+    { kind: 'refund', id: '2', orderId: '5', orderCode: split, reason: 'Damaged', amountMinor: 2000, at: TIME },
+    { kind: 'refund', id: '3', orderId: '5', orderCode: split, reason: 'Damaged', amountMinor: 856, at: TIME },
+    { kind: 'refund', id: '1', orderId: '4', orderCode: first, reason: null, amountMinor: 952, at: '2026-10-01T11:00:00.000Z' },
+  ]);
+});
 
 it('refunds a till sale a mug at a time: on the order, back in stock, out of expected cash, then nothing left', async () => {
   const session = await signedIn();

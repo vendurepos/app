@@ -35,7 +35,7 @@
  * POST /tally/v1/coupons/price — apps/pos/lib/coupon-pricing.ts.
  * POST /tally/v1/orders/:code/receipt-email — apps/pos/lib/receipt-email.ts.
  * GET and POST /tally/v1/products/:id/edit — the till's product edit via @tallyui/connector-vendure productEdit (10.2n).
- * GET /tally/v1/reports/sales/v5 — apps/pos/lib/sales-report.ts via lib/use-store-sales.ts.
+ * GET /tally/v1/reports/sales/v7 — apps/pos/lib/sales-report.ts via lib/use-store-sales.ts.
  */
 import { COMMANDS_PATH } from '@tallyui/core';
 import type { SalesReportV4 } from '../sales-report';
@@ -88,8 +88,8 @@ export const DEMO_PRIVATE_COLLECTION_KEY = 'vendurepos.demo.private_collection';
 export const DEMO_FACETS_REFUSED_KEY = 'vendurepos.demo.facets_refused';
 // e2e only: refuse customer notes as a role without UpdateCustomer.
 export const DEMO_CUSTOMER_NOTE_REFUSED_KEY = 'vendurepos.demo.customer_note_refused';
-// The plugin's v6 sales report route (reports.controller.ts).
-const SALES_REPORT_PATH = '/tally/v1/reports/sales/v6';
+// The plugin's v7 sales report route (reports.controller.ts).
+const SALES_REPORT_PATH = '/tally/v1/reports/sales/v7';
 const SALES_REPORT_V4_PATH = '/tally/v1/reports/sales/v4';
 // Vendure's Admin GraphQL route.
 const ADMIN_PATH = '/admin-api';
@@ -242,7 +242,7 @@ export function installDemoStore(origin: string, options: { storage?: DemoStorag
       const report = store.salesReport({ from, to, timezone: search.get('timezone') ?? 'UTC',
         registerId: search.get('registerId') ?? undefined, cashierId: search.get('cashierId') ?? undefined });
       if (!reportV4) return reply(report);
-      const { cashiers: _cashiers, brands: _brands, online: _online, ...rest } = report;
+      const { cashiers: _cashiers, brands: _brands, online: _online, refundRows: _refundRows, ...rest } = report;
       return reply({ ...rest, version: 4 } satisfies SalesReportV4);
     }
     if (route !== ADMIN_PATH) return reply({ statusCode: NOT_FOUND, message: `Cannot ${request.method} ${route}`, error: 'Not Found' }, undefined, NOT_FOUND);
