@@ -96,8 +96,8 @@ describe('cash rounding: order.create (ADR-094 P1b)', () => {
   const mirrorSale = () => roundedSale(217, [...[0, 1, 2, 3].map(() => cash10(30)), ...[4, 5, 6, 7].map(() => cash10(20))],
     [...[0, 1, 2, 3].map(index => ({ index, minor: 5 })), ...[4, 5, 6].map(index => ({ index, minor: -4 })), { index: 7, minor: -25 }]);
 
-  // Refused, unstored and with no order; a second send gets the same answer.
-  async function expectRefused(command: ReturnType<typeof roundedSale>, code: RefusalCode, message?: string) {
+  // Refused, the refusal kept (payload errors, rows 21 and 24, are not) and with no order; a second send gets the same answer.
+  async function expectRefused(command: ReturnType<typeof roundedSale>, code: RefusalCode, message?: string, rows = 1) {
     let first: unknown;
     for (const attempt of [1, 2]) {
       const result = await send({ ...command, attempt });
@@ -105,7 +105,7 @@ describe('cash rounding: order.create (ADR-094 P1b)', () => {
       if (message) expect(result.error!.message).toContain(message);
       if (attempt === 1) first = result.error;
       else expect(result.error).toEqual(first);
-      expect(await stored(command.id)).toBe(0);
+      expect(await stored(command.id)).toBe(rows);
       expect(await ordersOf(command)).toBe(0);
     }
     return first as { code: string; message: string; data?: Record<string, unknown> };
@@ -327,7 +327,7 @@ describe('cash rounding: order.create (ADR-094 P1b)', () => {
   describe('(f) amounts', () => {
     it('row 21: payments that do not add up to totalMinor are refused', async () => {
       await expectRefused(roundedSale(1003, [cash5(1010)], [{ index: 0, minor: 2 }]), 'invalid_payload',
-        'cashRoundings: the payments must add up to totalMinor exactly when the order carries cash rounding');
+        'cashRoundings: the payments must add up to totalMinor exactly when the order carries cash rounding', 0);
     });
 
     it('row 22: a goods total more than the bridge bound off the server\'s is refused total_mismatch', async () => {
@@ -355,7 +355,7 @@ describe('cash rounding: order.create (ADR-094 P1b)', () => {
       for (const [message, change] of cases) {
         const command = roundedSale(1003, [cash5(1005)], [{ index: 0, minor: 2 }]);
         change(payloadOf(command));
-        await expectRefused(command, 'invalid_payload', message);
+        await expectRefused(command, 'invalid_payload', message, 0);
       }
     });
 

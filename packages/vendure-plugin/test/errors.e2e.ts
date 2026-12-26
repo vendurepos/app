@@ -472,7 +472,7 @@ describe('error classes (ADR 0002 §2)', () => {
     }
   });
 
-  it('money P3 #7: a bridge at the bound applies with the total_mismatch warning; one over it is refused, not stored, no event, and the corrected resend applies', async () => {
+  it('money P3 #7: a bridge at the bound applies with the total_mismatch warning; one over it is refused, kept, no event, and the corrected sale applies under a new id', async () => {
     const atBound = offsetBy(orderCommand([mug()]), 2);
     expect(await run(atBound)).toMatchObject({ status: 'applied', totalWarnings: [
       { code: 'total_mismatch', expectedMinor: 1002, serverMinor: 1000, bridgeMinor: 2 },
@@ -488,8 +488,8 @@ describe('error classes (ADR 0002 §2)', () => {
         message: "The POS total 1003 differs from the server's 1000 by 3, more than the 2 allowed for rounding",
         data: { expectedMinor: 1003, serverMinor: 1000, bridgeMinor: 3, boundMinor: 2 },
       } });
-      expect(await counts()).toEqual(before);
-      expect(await ledgerFor(over)).toBeNull();
+      expect(await counts()).toEqual({ ...before, ledger: before.ledger + 1 });
+      expect(await ledgerFor(over)).toMatchObject({ status: 'rejected' });
       expect(warn).toHaveBeenCalledTimes(1);
       for (const part of [over.id, 'total_mismatch', `"clientOrderId":"${over.payload.clientOrderId}"`,
         '"version":3', '"expectedMinor":1003', '"serverMinor":1000', '"bridgeMinor":3', '"boundMinor":2']) {
@@ -499,13 +499,15 @@ describe('error classes (ADR 0002 §2)', () => {
       expect(await run(under)).toMatchObject({ status: 'rejected', error: {
         code: 'total_mismatch', data: { expectedMinor: 997, serverMinor: 1000, bridgeMinor: -3, boundMinor: 2 },
       } });
-      expect(await counts()).toEqual(before);
+      expect(await counts()).toEqual({ ...before, ledger: before.ledger + 2 });
       await new Promise(resolve => setTimeout(resolve, 300));
       expect(delivered).toEqual([]);
       const fixed = structuredClone(over);
       offsetBy(fixed, -3);
+      expect(await run(fixed)).toMatchObject({ status: 'rejected', error: { code: 'idempotency_mismatch' } });
+      fixed.id = orderCommand([]).id;
       const result = await run(fixed);
-      expect(result).toMatchObject({ id: over.id, status: 'applied' });
+      expect(result).toMatchObject({ id: fixed.id, status: 'applied' });
       expect(result.totalWarnings?.some(warning => warning.code === 'total_mismatch') ?? false).toBe(false);
     } finally {
       warn.mockRestore();
@@ -513,12 +515,12 @@ describe('error classes (ADR 0002 §2)', () => {
     }
   });
 
-  it('money P3 #7: every command version is bounded: a version 2 sale one over the bound is refused, not stored', async () => {
+  it('money P3 #7: every command version is bounded: a version 2 sale one over the bound is refused, and the refusal kept', async () => {
     const input = offsetBy(orderCommand([mug()], undefined, undefined, { version: 2 }), 3);
     const before = await counts();
     expect(await run(input)).toMatchObject({ status: 'rejected', error: { code: 'total_mismatch', data: { boundMinor: 2 } } });
-    expect(await counts()).toEqual(before);
-    expect(await ledgerFor(input)).toBeNull();
+    expect(await counts()).toEqual({ ...before, ledger: before.ledger + 1 });
+    expect(await ledgerFor(input)).toMatchObject({ status: 'rejected' });
   });
 
   it('money P3 #7: a sale recorded with a bridge over the bound replays its recorded answer', async () => {

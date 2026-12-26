@@ -64,7 +64,7 @@ describe('order.create v8, v9 and v10: shape only', () => {
     for (const attempt of [1, 2]) {
       expect(await send({ ...command, attempt })).toMatchObject({ status: 'rejected',
         error: { code: 'coupon_invalid', message: "Coupon TEN isn't valid", data: { couponCode: 'TEN' } } });
-      expect(await stored(command.id)).toBe(0);
+      expect(await stored(command.id)).toBe(1);
     }
   });
 

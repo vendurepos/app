@@ -292,31 +292,31 @@ describe('order.create per-sale tax exemption', () => {
     expect(await info()).toMatchObject({ taxExempt: true, taxExemptReason: 'required' });
   });
 
-  it('E16: an exempt sale from a context without TallyPosTaxExempt is refused forbidden, unstored', async () => {
+  it('E16: an exempt sale from a context without TallyPosTaxExempt is refused forbidden, kept', async () => {
     const command = mug();
     expect(await runAnonymous(command)).toMatchObject({ status: 'rejected',
       error: { code: 'forbidden', message: 'TallyPosTaxExempt is required to exempt a sale from tax' } });
-    expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
-    expect(await run(command)).toMatchObject({ status: 'applied' });
+    expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toMatchObject({ status: 'rejected' });
+    expect(await run({ ...command, id: randomUUID() })).toMatchObject({ status: 'applied' });
   });
 
-  it('E17: an exempt sale on a prices-include-tax channel is refused tax_exempt_prices_include_tax, unstored, whatever its payload mode', async () => {
+  it('E17: an exempt sale on a prices-include-tax channel is refused tax_exempt_prices_include_tax, kept, whatever its payload mode', async () => {
     const command = mug();
     try {
       await setMode(true);
       expect(await run(command)).toMatchObject({ status: 'rejected', error: { code: 'tax_exempt_prices_include_tax',
         message: 'Tax exemption is unavailable on a channel whose prices include tax' } });
-      expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+      expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toMatchObject({ status: 'rejected' });
 
       const next = mug();
       Object.assign(next.payload, { pricesIncludeTax: true });
       expect(await run(next)).toMatchObject({ status: 'rejected', error: { code: 'tax_exempt_prices_include_tax',
         message: 'Tax exemption is unavailable on a channel whose prices include tax' } });
-      expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: next.id })).toBeNull();
+      expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: next.id })).toMatchObject({ status: 'rejected' });
     } finally {
       await setMode(false);
     }
-    expect(await run(command)).toMatchObject({ status: 'applied' });
+    expect(await run({ ...command, id: randomUUID() })).toMatchObject({ status: 'applied' });
   });
 
   it('E18: without TallyPosTaxExempt on a prices-include-tax channel, the channel refusal answers', async () => {
