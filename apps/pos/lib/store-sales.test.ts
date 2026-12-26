@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { SalesFigures } from '@tallyui/pos';
+import { refundRowAmount, type SalesFigures } from '@tallyui/pos';
 import { englishT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { cardPanel } from './reports-card-panels';
@@ -133,9 +133,43 @@ describe('storeSalesFigures', () => {
     expect(cardPanel('refunds', { refunds })).toBe('refunds');
   });
 
+  // The store saw the failure after the last refund, and sends the correction with its refund's id.
+  const reversed = (row: Row, amountMinor = -row.amountMinor, at = '2026-11-20T15:00:00.000Z'): Row => ({ ...row, kind: 'correction', amountMinor, at });
+  const shownFirst = { id: '1', orderId: '11', orderReference: 'T-11', at: FIRST.at, amountMinor: 952, reason: 'Damaged' };
+  const shownSecond = { id: '2', orderId: '12', orderReference: 'T-12', at: SECOND.at, amountMinor: 500, reason: 'Too big' };
+  const shownReversed = { kind: 'correction', at: '2026-11-20T15:00:00.000Z' };
+  it.each<[string, Row[], number, number, object[]]>([
+    ['(r1) a refund and the correction of another', [FIRST, reversed(SECOND)], 1, 452,
+      [{ ...shownSecond, ...shownReversed, id: 'correction-2', amountMinor: -500 }, shownFirst]],
+    ['(r2) only a correction', [reversed(FIRST, -1000)], 0, -1000, [{ ...shownFirst, ...shownReversed, id: 'correction-1', amountMinor: -1000 }]],
+    ['(r3) a refund and its own correction, with one id', [FIRST, reversed(FIRST)], 1, 0,
+      [{ ...shownFirst, ...shownReversed, id: 'correction-1', amountMinor: -952 }, shownFirst]],
+    ['(r4) two refunds and two corrections', [FIRST, reversed(FIRST, -952, '2026-11-20T10:00:00.000Z'), SECOND, reversed({ ...SECOND, id: '3' }, -200)], 2, 300,
+      [{ ...shownSecond, ...shownReversed, id: 'correction-3', amountMinor: -200 }, shownSecond,
+        { ...shownFirst, kind: 'correction', id: 'correction-1', at: '2026-11-20T10:00:00.000Z', amountMinor: -952 }, shownFirst]],
+  ])('%s: the panel, newest first, and the rows add up to the card', (_name, refundRows, count, totalMinor, rows) => {
+    const figures = storeSalesFigures(v7(refundRows, count, totalMinor), null, DAY, BEFORE);
+    expect(figures.refunds).toStrictEqual({ count, amountMinor: totalMinor, orders: count, rows });
+    expect(figures.refunds.rows!.reduce((sum, row) => sum + refundRowAmount(row)!, 0)).toBe(totalMinor);
+    expect(cardPanel('refunds', figures)).toBe('refunds');
+  });
+
+  it.each([['0 - 0', 0 - 0], ['-0', -0]])('(r11) a correction of %s: the panel, with an amount of 0', (_name, amountMinor) => {
+    const { refunds } = storeSalesFigures(v7([reversed(FIRST, amountMinor)], 0, 0), null, DAY, BEFORE);
+    expect(refunds).toMatchObject({ count: 0, amountMinor: 0, rows: [{ id: 'correction-1', kind: 'correction' }] });
+    expect(refunds.rows!.map(refundRowAmount)).toStrictEqual([0]);
+    expect(cardPanel('refunds', { refunds })).toBe('refunds');
+  });
+
   it.each<[string, unknown, number, number]>([
-    ['(s3) a correction beside refunds', [FIRST, { ...SECOND, kind: 'correction', amountMinor: -500 }], 1, 452],
-    ['(s4) only a correction', [{ ...FIRST, kind: 'correction', amountMinor: -1000 }], 0, -1000],
+    ['(r5) the same correction twice', [reversed(FIRST), reversed(FIRST)], 0, -1904],
+    ['(r6) a correction above zero', [reversed(FIRST, 952)], 0, 952],
+    ['(r8) a correction counted as a refund', [FIRST, reversed(SECOND)], 2, 452],
+    ['(r9) a correction left out of the total', [FIRST, reversed(SECOND)], 1, 952],
+    ['(r10) a correction with an empty id', [FIRST, { ...reversed(SECOND), id: '' }], 1, 452],
+    ['(r10) a correction with a bad date', [FIRST, { ...reversed(SECOND), at: 'yesterday' }], 1, 452],
+    ['(r10) a correction with no order code', [FIRST, { ...reversed(SECOND), orderCode: null }], 1, 452],
+    ['(r10) a correction with a fraction', [FIRST, reversed(SECOND, -500.5)], 1, 451.5],
     ['(s5) a refund row with a minus', [FIRST, { ...SECOND, amountMinor: -500 }], 2, 452],
     ['(s6) the list left out', null, 501, 1452],
     ['(s7) one row missing', [FIRST, SECOND], 3, 1452],

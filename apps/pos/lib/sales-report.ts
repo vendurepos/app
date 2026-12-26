@@ -52,6 +52,9 @@ export type SalesReportV7 = Omit<SalesReportV6, 'version'> & {
   version: 7;
   refundRows: { kind: 'refund' | 'correction'; id: string; orderId: string; orderCode: string; reason: string | null; amountMinor: number; at: string }[] | null;
 };
+/** Whether a refund row's kind and sign fit: a refund is zero or more, a correction zero or less. */
+export const refundRowFits = (row: { kind: string; amountMinor: number }) =>
+  row.kind === 'refund' ? row.amountMinor >= 0 : row.kind === 'correction' && row.amountMinor <= 0;
 export type SalesReport = SalesReportV2 | SalesReportV3 | SalesReportV4 | SalesReportV5 | SalesReportV6 | SalesReportV7;
 export type SalesReportQuery = { from: string; to: string; timezone: string; registerId?: string; cashierId?: string };
 export type SalesReportOutcome =
@@ -94,18 +97,18 @@ async function fetchReport(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7', ses
     if (response.status === 403) return { status: 'forbidden' };
     const body: unknown = await response.json().catch(() => null);
     if (response.ok && body && typeof body === 'object') {
-      // v7's rows are taken off first: TallyUI's converter never sees a correction or a minus. Older answers have no such key.
+      // v7's rows are taken off first: TallyUI's report converter does not convert them. Older answers have no such key.
       const { refundRows: rows, ...raw } = body as SalesReportV7;
       const report = vendureSalesReportToIso(raw, units) as SalesReport;
       // Start from raw rows so a later TallyUI that converts this path won't convert them twice.
       if (raw.notPaid?.orders && report.notPaid) report.notPaid.orders = raw.notPaid.orders.map(row => ({
         ...row, amountMinor: vendureSalesReportToIso({ notPaid: { salesMinor: row.amountMinor } }, units).notPaid.salesMinor,
       }));
-      // The rows in the same way, but only a list of refunds alone; any other list, or a row that cannot be converted, is null.
+      // The rows in the same way, the kind as sent; a list with a row whose kind and sign do not fit, or that cannot be converted, is null.
       if (rows !== undefined) {
         const v7 = report as SalesReportV7;
         try {
-          v7.refundRows = Array.isArray(rows) && rows.every(row => row.kind === 'refund' && row.amountMinor >= 0)
+          v7.refundRows = Array.isArray(rows) && rows.every(refundRowFits)
             ? rows.map(row => ({ ...row, amountMinor: vendureSalesReportToIso({ notPaid: { salesMinor: row.amountMinor } }, units).notPaid.salesMinor }))
             : null;
         } catch {

@@ -3181,8 +3181,8 @@ test("Reports shows the store's figures online, and this till's only when offlin
   await expect(page.getByTestId('detail-panel')).toHaveCount(0);
 });
 
-// Sells two mugs, refunds one of them (€9.52, "Damaged") and opens Reports.
-async function reportsAfterRefund(page: Page) {
+// Sells two mugs and refunds one of them (€9.52, "Damaged").
+async function refundOneMug(page: Page) {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
   await expectSignedIn(page);
@@ -3209,7 +3209,11 @@ async function reportsAfterRefund(page: Page) {
   await expect(sheet.getByTestId('refund-total')).toHaveText('Refund €9.52');
   await sheet.getByTestId('refund-submit').click();
   await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €9.52 to the original payment.');
+}
 
+// The same, then opens Reports.
+async function reportsAfterRefund(page: Page) {
+  await refundOneMug(page);
   await page.getByTestId('reports-open').click();
   await expect(page.getByTestId('reports-panel')).toBeVisible();
 }
@@ -3233,6 +3237,46 @@ test("Reports › the store's Refunds card opens the Refunds panel with the stor
   await page.screenshot({ path: test.info().outputPath('10s-reports-refunds-store-vendurepos.png') });
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
   expect(download.suggestedFilename()).toMatch(/^sales-refunds-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
+});
+
+test("Reports › a refund the card processor reversed is listed as reversed in the store's Refunds panel", async ({ page }) => {
+  await refundOneMug(page);
+  // The demo store has no failed refunds: its v7 answer gets the correction the plugin sends when the store saw one fail.
+  await page.evaluate(() => {
+    const pass = window.fetch;
+    window.fetch = async (input, init) => {
+      const response = await pass(input, init);
+      if (!String(input).includes('/tally/v1/reports/sales/v7')) return response;
+      const report = await response.json();
+      const [refund] = report.refundRows;
+      // The comparison period has no refund.
+      if (!refund) return Response.json(report);
+      report.refundRows.push({ ...refund, kind: 'correction', amountMinor: -refund.amountMinor, at: new Date(Date.parse(refund.at) + 60_000).toISOString() });
+      report.refunds.totalMinor = 0;
+      report.byDay.at(-1).refundsMinor = 0;
+      report.byHour.at(-1).refundsMinor = 0;
+      return Response.json(report);
+    };
+  });
+  await page.getByTestId('reports-open').click();
+  await expect(page.getByTestId('card-refunds')).toContainText('€0.00');
+  await expect(page.getByTestId('card-refunds')).not.toContainText('None in this period');
+  await expect(page.getByTestId('reports-till-only')).toHaveCount(0);
+  await page.setViewportSize({ width: 960, height: 600 });
+  await page.getByTestId('card-refunds-open').click();
+  await expect(page.getByTestId('detail-panel').getByText('Refunds', { exact: true })).toBeVisible();
+  const reversed = page.getByTestId('detail-panel-row-0');
+  await expect(reversed).toContainText('Refund reversed');
+  await expect(reversed).toContainText('Damaged');
+  await expect(reversed).toContainText(/[-−]€9\.52/);
+  const refund = page.getByTestId('detail-panel-row-1');
+  await expect(refund).toContainText('Damaged');
+  await expect(refund).toContainText('€9.52');
+  await expect(refund).not.toContainText('Refund reversed');
+  await expect(page.getByTestId('detail-panel-row-2')).toHaveCount(0);
+  await expect(page.getByTestId('detail-panel-total')).toContainText('€0.00');
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: test.info().outputPath('10t-reports-refund-reversed-vendurepos.png') });
 });
 
 test("Reports › this till's Refunds card opens the Refunds panel: each refund's order, time, reason and amount, and its CSV", async ({ page }) => {

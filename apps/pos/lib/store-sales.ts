@@ -1,7 +1,7 @@
 import type { SalesCardId, SalesOption } from '@tallyui/components';
 import { daysOf, type DayRange, type SalesFigures } from '@tallyui/pos';
 import type { AppT } from './app-strings';
-import type { SalesReport, SalesReportOutcome, SalesReportV4, SalesReportV5, SalesReportV6, SalesReportV7 } from './sales-report';
+import { refundRowFits, type SalesReport, type SalesReportOutcome, type SalesReportV4, type SalesReportV5, type SalesReportV6, type SalesReportV7 } from './sales-report';
 import type { OrderSpread } from './till-reports';
 
 export type Hourly = { hours: number[]; compareHours: number[] };
@@ -88,16 +88,21 @@ function cashierRows(r: Report, grossMinor: number): SalesFigures['cashiers'] {
     .sort((a, b) => b.amountMinor - a.amountMinor || codeUnit(a.key, b.key));
 }
 
-/** v7's refunds for the Refunds panel, newest first. Undefined unless the list is complete, has no correction and adds up to `refunds`. */
+/**
+ * v7's refunds and corrections for the Refunds panel, newest first. Undefined unless the list is complete and adds up to
+ * `refunds`, whose count is of refunds only. A correction has its refund's id, so it is given one of its own.
+ */
 export function refundRowsOf(report: Report): SalesFigures['refunds']['rows'] {
   if (!fromV7(report) || !Array.isArray(report.refundRows)) return undefined;
   const { refundRows: rows, refunds } = report;
   const filled = (value: unknown) => typeof value === 'string' && value !== '';
-  const sound = rows.every((row) => row?.kind === 'refund' && [row.id, row.orderId, row.orderCode, row.at].every(filled)
-    && !Number.isNaN(Date.parse(row.at)) && Number.isSafeInteger(row.amountMinor) && row.amountMinor >= 0);
-  if (!sound || new Set(rows.map((row) => row.id)).size !== rows.length || rows.length !== refunds?.count
+  const sound = rows.every((row) => row && refundRowFits(row) && [row.id, row.orderId, row.orderCode, row.at].every(filled)
+    && !Number.isNaN(Date.parse(row.at)) && Number.isSafeInteger(row.amountMinor));
+  if (!sound || new Set(rows.map((row) => `${row.kind}-${row.id}`)).size !== rows.length
+    || rows.filter((row) => row.kind === 'refund').length !== refunds?.count
     || rows.reduce((sum, row) => sum + row.amountMinor, 0) !== refunds.totalMinor) return undefined;
-  return rows.map(({ id, orderId, orderCode, at, amountMinor, reason }) => ({ id, orderId, orderReference: orderCode, at, amountMinor,
+  return rows.map(({ kind, id, orderId, orderCode, at, amountMinor, reason }) => ({
+    ...(kind === 'correction' ? { kind, id: `correction-${id}` } : { id }), orderId, orderReference: orderCode, at, amountMinor,
     ...(reason && filled(reason) ? { reason } : {}) })).reverse();
 }
 

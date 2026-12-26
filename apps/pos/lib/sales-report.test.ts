@@ -210,9 +210,11 @@ describe('fetchSalesReport', () => {
 
   const correction = { ...row('2', -4400), kind: 'correction' as const };
   it.each([
-    ['a refund and a correction', [row('1', 70100), correction], false], ['only a correction, above zero', [{ ...correction, amountMinor: 4400 }], false],
-    ['a refund of -1', [row('1', -1)], false], ['two refunds', [row('1', 70100), row('2', 33300)], true],
-  ])('(s17) the converter never sees the refund rows, nor a correction or a minus on its own: %s', async (_name, refundRows, converts) => {
+    ['(r13) a refund and a correction', [row('1', 70100), correction], true], ['(r13) only a correction', [correction], true],
+    ['(r13) two refunds', [row('1', 70100), row('2', 33300)], true],
+    ['(r14) a correction above zero', [{ ...correction, amountMinor: 4400 }], false], ['(r14) a refund of -1', [row('1', -1)], false],
+    ['(r14) an unknown kind', [{ ...row('2', 4400), kind: 'void' }], false],
+  ])('%s: rows of a fitting kind and sign are converted one by one, others are null, and the report converter never gets the list', async (_name, refundRows, converts) => {
     for (const units of [JPY_P2, EUR_P2]) {
       fetchMock.mockImplementation(async () => Response.json({ ...v7, refundRows: null }));
       const whole = await fetchSalesReport(session, query, units);
@@ -226,6 +228,16 @@ describe('fetchSalesReport', () => {
       const rows = converts ? refundRows.map((each) => ({ ...each, amountMinor: units === JPY_P2 ? each.amountMinor / 100 : each.amountMinor })) : null;
       expect(outcome).toStrictEqual({ status: 'ok', report: { ...whole.report, refundRows: rows } });
     }
+  });
+
+  it('(r15) yen kept at 2 decimals: a refund and its own correction round alike, and add up to 0', async () => {
+    const refundRows = [row('1', 125050), { ...row('1', -125050), kind: 'correction' }];
+    fetchMock.mockResolvedValue(Response.json({ ...v7, refunds: { count: 1, totalMinor: 0, orderCount: 1 }, refundRows }));
+    const outcome = await fetchSalesReport(session, query, JPY_P2);
+    if (outcome.status !== 'ok') throw new Error(outcome.status);
+    const { refunds } = storeSalesFigures(outcome.report, null, day, day);
+    expect(refunds).toMatchObject({ count: 1, amountMinor: 0 });
+    expect(refunds.rows?.map(({ id, amountMinor }) => [id, amountMinor])).toEqual([['correction-1', -1251], ['1', 1251]]);
   });
 
   it('(s13) P0v6: falls back to v6 on a v7 404 with its answer as is, and Refunds opens Orders', async () => {
