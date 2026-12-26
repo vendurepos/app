@@ -39,7 +39,7 @@ describe('GET /tally/v1/reports/sales/v7', () => {
     session = await openSession(A);
     const second = await openSession(B);
 
-    // Create these in reverse time order. Till commands require a reason and a positive total.
+    // Create the first two refunds in reverse time order. Till commands require a reason and a positive total.
     [noReason] = await refund(await sell(), 3, { reason: '' });
     [cash] = await refund(await sell(), 2);
     [rounded] = await refund(await sell('rounded'), 4);
@@ -214,6 +214,9 @@ describe('GET /tally/v1/reports/sales/v7', () => {
   });
   it('r8: only the correction falls in the period', async () => {
     expect((await report(range(9))).refundRows).toEqual([correction]);
+    expect((await report({ ...range(9), registerId: A, cashierId: 'cashier-1' })).refundRows).toEqual([correction]);
+    expect((await report({ ...range(9), registerId: B })).refundRows).toEqual([]);
+    expect((await report({ ...range(9), cashierId: 'cashier-2' })).refundRows).toEqual([]);
   });
   it('r9: the failure is observed after the period', async () => {
     expect((await report(range(8))).refundRows).toEqual([failed]);
