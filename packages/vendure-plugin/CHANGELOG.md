@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+**A till refund that was refused because the cashier may not refund stays refused, so it cannot pay later beside a second refund.**
+
+- No migration and no new option.
+- **Changed behaviour:** when a refund is refused because the cashier lacks `TallyPosRefund`, someone who has it enters the refund again. Before, that person could send the refused one again and it paid. On a sale paid by card, a refund whose first answer was lost can then stay held at the till for up to an hour, unless a manager releases it.
+
+### Fixed
+
+- **One refund could be paid twice (#1305).** This needed four steps: the first request of a refund hung in the store, the cashier's second try was refused because that cashier may not refund, a new refund was made, and the first request then went on. The refused refund is now kept under its id, and the first request finds it and does not pay. This works with every version of the POS app.
+
+### Known gaps
+
+- The known gaps of 0.19.0 are still open.
+- When another till or the Dashboard refunds the same order while the first request is still running, both can pay if the order has enough money left. The store has not heard of the first request yet.
+
 ## 0.19.0 (2026-12-25)
 
 **A register close that was refused because the manager's approval was no longer valid can be approved again. A till refund that was refused or held is kept, and the store says when it is over for good.**
