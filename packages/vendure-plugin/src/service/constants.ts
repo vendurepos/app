@@ -44,7 +44,8 @@ export const ADVERTISED_ORDER_CREATE_VERSIONS: readonly number[] = ORDER_CREATE_
 // 5 (TallyUI 6.30.0, #983) is 4 plus the closure's optional `countNote`.
 // 6 (TallyUI 6.33.0, Amendment 2 R9) is 5 with money in the store's units; accepted only on a channel that advertises moneyUnits 'store' (money-units.service.ts).
 // 7 (TallyUI ADR-107, #595) is 5 plus the closure's optional refundIds and heldPayments; it says nothing about money units.
-export const REGISTER_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7];
+// 8 (TallyUI 6.58.0, #1378) is 7 plus the closure's optional leftOut and latePayments; it says nothing about money units.
+export const REGISTER_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8];
 
 // medusapos ADR 0023: an issued approval proof is good for 15 minutes, then a v3 closure refuses it as expired.
 export const APPROVAL_TTL_MS = 15 * 60_000;

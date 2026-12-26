@@ -126,7 +126,7 @@ const REGISTER_PAYLOADS: Record<string, Fields> = {
   'register.movement.void': since(1, 'movementId sessionId voids createdAt createdBy'),
   'register.closure.submit': { ...since(1, 'closureId sessionId registerId number businessDay openedAt closedAt closedBy approvedBy tillExpected '
     + 'counted periodSalesTotalMinor periodRefundsTotalMinor perpetualSalesTotalMinor perpetualRefundsTotalMinor unsyncedCount '
-    + 'unsyncedTotalMinor softwareVersion orderIds movementIds'), ...since(3, 'approval'), ...since(4, 'openingFloat'), ...since(5, 'countNote'), ...since(7, 'refundIds heldPayments') },
+    + 'unsyncedTotalMinor softwareVersion orderIds movementIds'), ...since(3, 'approval'), ...since(4, 'openingFloat'), ...since(5, 'countNote'), ...since(7, 'refundIds heldPayments'), ...since(8, 'leftOut latePayments') },
 };
 const METHOD_KINDS = since(1, 'cash external');
 const OPENING_FLOAT = since(4, 'countedMinor expectedMinor varianceMinor');
@@ -153,6 +153,54 @@ export function heldPaymentsError(value: unknown): string | undefined {
     seen.add(clientPaymentId);
     if (typeof method !== 'string' || !method.length) return `${path}.method: expected a non-empty string`;
     if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) return `${path}.amountMinor: expected a positive safe integer`;
+  }
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+const isId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 64 && !value.includes('\u0000');
+const hasKeys = (value: Record<string, unknown>, required: string[], optional: string[] = []) =>
+  required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
+
+function leftOutError(value: unknown): string | undefined {
+  if (!isPlainObject(value) || !hasKeys(value, ['orderIds', 'paymentIds'])) return 'leftOut: expected exactly { orderIds, paymentIds }';
+  for (const key of ['orderIds', 'paymentIds']) {
+    const ids = value[key];
+    if (!Array.isArray(ids) || !ids.every(isId) || new Set(ids).size !== ids.length) {
+      return `leftOut.${key}: expected an array of unique non-empty strings of at most 64 characters`;
+    }
+  }
+}
+
+function latePaymentsError(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return 'latePayments: expected an array';
+  const seen = new Set<string>();
+  for (const [index, row] of value.entries()) {
+    const path = `latePayments[${index}]`;
+    if (!isPlainObject(row) || !hasKeys(row, ['clientOrderId', 'clientPaymentId', 'sessionId', 'state', 'amountMinor'], ['saleCount', 'taxRates'])
+      || Object.hasOwn(row, 'saleCount') !== Object.hasOwn(row, 'taxRates')) {
+      return `${path}: expected clientOrderId, clientPaymentId, sessionId, state, amountMinor, and saleCount with taxRates or neither`;
+    }
+    for (const key of ['clientOrderId', 'sessionId']) {
+      if (!isId(row[key])) return `${path}.${key}: expected a non-empty string of at most 64 characters`;
+    }
+    const { clientPaymentId, state, amountMinor, saleCount, taxRates } = row;
+    if (!isId(clientPaymentId) || seen.has(clientPaymentId)) {
+      return `${path}.clientPaymentId: expected a unique non-empty string of at most 64 characters`;
+    }
+    seen.add(clientPaymentId);
+    if (state !== 'captured' && state !== 'failed') return `${path}.state: expected captured or failed`;
+    const counted = Object.hasOwn(row, 'saleCount');
+    if (!Number.isSafeInteger(amountMinor) || (amountMinor === 0 && !counted)) {
+      return `${path}.amountMinor: expected a safe integer, not 0 without saleCount`;
+    }
+    if (!counted) continue;
+    if (saleCount !== 1 && saleCount !== -1) return `${path}.saleCount: expected 1 or -1`;
+    if (!Array.isArray(taxRates)) return `${path}.taxRates: expected an array`;
+    const bad = taxRates.findIndex(rate => !isPlainObject(rate) || !hasKeys(rate, ['ratePpm', 'netMinor', 'taxMinor'], ['code'])
+      || !Number.isSafeInteger(rate.ratePpm) || (rate.ratePpm as number) < 0 || !Number.isSafeInteger(rate.netMinor) || !Number.isSafeInteger(rate.taxMinor)
+      || (Object.hasOwn(rate, 'code') && (typeof rate.code !== 'string' || !rate.code.length || rate.code.includes('\u0000'))));
+    if (bad !== -1) return `${path}.taxRates[${bad}]: expected { ratePpm, code?, netMinor, taxMinor }`;
   }
 }
 
@@ -205,6 +253,14 @@ export function registerStrictErrors(command: Record<string, unknown>, type: str
   }
   if (type === 'register.closure.submit' && version >= 7 && payload.heldPayments !== undefined && errors.length < 10) {
     const error = heldPaymentsError(payload.heldPayments);
+    if (error) errors.push(error);
+  }
+  if (type === 'register.closure.submit' && version >= 8 && payload.leftOut !== undefined && errors.length < 10) {
+    const error = leftOutError(payload.leftOut);
+    if (error) errors.push(error);
+  }
+  if (type === 'register.closure.submit' && version >= 8 && payload.latePayments !== undefined && errors.length < 10) {
+    const error = latePaymentsError(payload.latePayments);
     if (error) errors.push(error);
   }
   return errors;

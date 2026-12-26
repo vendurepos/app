@@ -263,6 +263,14 @@ export class TallyRegisterClosure {
   @Column('simple-json', { nullable: true })
   heldPayments: { clientPaymentId: string; method: string; amountMinor: number }[] | null;
 
+  // Register v8's leftOut and latePayments (#1378), as sent; null when the till did not say. Amounts are in the closure's own unit.
+  @Column('simple-json', { nullable: true })
+  leftOut: { orderIds: string[]; paymentIds: string[] } | null;
+
+  @Column('simple-json', { nullable: true })
+  latePayments: { clientOrderId: string; clientPaymentId: string; sessionId: string; state: 'captured' | 'failed'; amountMinor: number;
+    saleCount?: 1 | -1; taxRates?: { ratePpm: number; code?: string; netMinor: number; taxMinor: number }[] }[] | null;
+
   @Column('simple-json')
   orderIds: string[];
 
