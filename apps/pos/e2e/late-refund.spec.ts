@@ -367,7 +367,7 @@ for (const [title, answer] of [
     await expectClosureCash(page, 'Expected', '€119.04');
     await till.answer('register.closure.submit', 'applied');
     const closure = page.getByTestId('closure-sheet');
-    const numberA = (await closure.getByTestId('closure-title').innerText()).match(/#(\d+)/)![1];
+    const numberA = (await closure.getByTestId('closure-number').innerText()).match(/#(\d+)/)![1];
     await closure.getByTestId('closure-done').click();
     release.resolve();
     await till.answer('order.refund', 'applied');
