@@ -24,7 +24,7 @@ So the same payload can come from different sales whose correct entries differ. 
 
 1. **Storage.** The rounding is one untaxed Vendure surcharge per order, SKU `TALLY-CASH-ROUNDING`, equal to Σ minor. It is outside the TALLY-ROUNDING bridge and its bound. The bridge reconciles the goods total, `totalMinor − Σ minor`, so the order total equals `payload.totalMinor` to the minor unit.
 2. **Configuration.** A cash method's rounding increment and mode are handler args (P1a). They are listed in `/info`. The `cashRounding` capability gates the whole feature. `cashRoundings` is accepted at every content version, as in TallyUI core. A cash payment without a `methodId` (versions below 10) counts as a rounding leg under any enabled rounding method.
-3. **Refused** (unstored, so a resend after a config fix is checked again):
+3. **Refused** (amended 2026-12-26, vendurepos/app#1370: a refusal that depends on the channel's methods is stored, so a resend after a config fix needs a new command id; before, none was stored):
    - shape: at most 16 entries, unique ids that each name a sent payment, each minor a non-zero safe integer;
    - Σ amount ≠ total;
    - a goods total outside the bridge bound;

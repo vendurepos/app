@@ -694,6 +694,23 @@ per line and surcharge (rounded up) giving a `tax_rate_mismatch` warning
 v2. vendurepos/app#38 decided the next step; see the §5 bullet on
 subtotal and tax warnings.
 
+**Which refusals are stored (amended 2026-12-26, vendurepos/app#1370).**
+This replaces "not stored" wherever this ADR says it of one of the
+refusals named here. `total_mismatch`, `coupon_invalid`,
+`tax_zone_mismatch`, `forbidden`, `tax_exempt_prices_include_tax`, and an
+`invalid_payload` from the cash rounding check, are stored as a
+`rejected` command. The sale rolls back first and the refusal is written
+in a transaction of its own; a row that another copy left in between
+wins, and a refusal that cannot be written is a transient 503. Before
+this, a late copy of the request that arrived after the cause was put
+right was recorded, and a held card was captured, although the cashier
+might have settled the sale another way. The till's Retry sends a new
+command id after these refusals, or offers no Retry. After
+`store_configuration`, `unsupported_currency` and `unsupported_tax_mode`
+it sends the same id, so those stay unstored and the gap stays open for
+them, and for `unsupported_version`. An `invalid_payload` from the
+payload's own values is not stored either: it is refused again every time.
+
 ## Consequences
 
 **Spike S1 comes first.** On vendure-dev, with the vendored contract code,

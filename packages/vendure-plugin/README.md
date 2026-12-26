@@ -16,11 +16,14 @@ malformed or out-of-range payload (`invalid_payload`: shape, amounts, quantities
 state-dependent facts about the sale (`unknown_variant`, `underpaid`) are stored on the command's
 ledger claim. The store's setup (`store_configuration`, including the order limits
 `orderItemsLimit` and `orderLineItemsLimit`, and `unsupported_currency`, which refuses any currency but the channel's default) is not stored, so the same
-command applies once the store is fixed. A till total that differs from Vendure's by more than
+command applies once the store is fixed. Known limit: the till's Retry sends that same command, so the store cannot tell it from a late copy. If such a sale was settled another way, a copy that arrives after the store is fixed is still recorded. A till total that differs from Vendure's by more than
 max(2, one per order line) minor units (`total_mismatch`, with the four figures in `error.data`) is
-refused the same way, not stored, after the whole sale rolls back, and the server logs one warning
+refused after the whole sale rolls back, and the server logs one warning
 line for it; a smaller difference is bridged by a `POS rounding` surcharge with a `total_mismatch`
-warning. Once the sale has started writing (Vendure publishes its first event there), a
+warning. That refusal is stored, like every other one the store gives because of its own data
+(`coupon_invalid`, `tax_zone_mismatch`, `forbidden`, `tax_exempt_prices_include_tax`, and an
+`invalid_payload` from the cash rounding check): the same command then always gets that answer, also
+when a late copy of it arrives after the store was changed (#1370). A corrected sale needs a new command id. Once the sale has started writing (Vendure publishes its first event there), a
 failure rolls the whole transaction back as a transient 503 and Vendure drops the events it had
 emitted; the resend is checked again. A plugin bug before that point is a stored `internal_error`.
 
@@ -245,7 +248,7 @@ both on the method, and advertises `cashRounding: { v: 1 }`. The till then round
 the rounding in `order.create`'s `cashRoundings`, which the plugin stores as one untaxed `POS cash rounding`
 surcharge, so the order's total is what the till took (docs/adr/0009-cash-rounding.md).
 
-The plugin checks the rounding against the channel's own methods and refuses it, unstored, when:
+The plugin checks the rounding against the channel's own methods and refuses it when:
 
 - a cash leg is not a multiple of its increment;
 - the payments do not add up to the total;
@@ -275,12 +278,12 @@ Shop API, a receipt, the order history or an error message. The plugin charges t
 as sent and never works out a net. It moves every line onto the plugin's `POS no tax` tax category. It charges fees and
 shipping with no tax, whatever their `taxStatus`. The stored order's total is the untaxed subtotal.
 
-On a channel whose prices include tax, a new exempt sale is refused, unstored, as `tax_exempt_prices_include_tax`,
-whatever the sale's own `pricesIncludeTax` says, before any check of the payload itself. Otherwise, without `TallyPosTaxExempt`, it is refused, unstored, as
-`forbidden`. A recorded sale replays as recorded, and a new command id for a `clientOrderId` already recorded is
+On a channel whose prices include tax, a new exempt sale is refused as `tax_exempt_prices_include_tax`,
+whatever the sale's own `pricesIncludeTax` says, before any check of the payload itself. Otherwise, without `TallyPosTaxExempt`, it is refused as
+`forbidden`. Both refusals are stored. A recorded sale replays as recorded, and a new command id for a `clientOrderId` already recorded is
 answered by that clientOrderId's recorded sale. Like a refund, an exempt sale rung offline is refused at sync if the
 cashier has since lost the permission. The till has already taken payment by then. The sale waits in Needs attention,
-and once the cashier's role holds `TallyPosTaxExempt` again, sending it again applies it under the same command id.
+and once the cashier's role holds `TallyPosTaxExempt` again, Retry sends it under a new command id and it applies. The refused command itself stays refused.
 
 The plugin refuses a sale, unstored, as `invalid_payload` when:
 
