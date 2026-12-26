@@ -140,7 +140,7 @@ it('z4: prints noted refunds after the late refund note and explains a cash shor
   expect(zReportLines(both, context, englishT)).toEqual([
     ...before, 'Late refund, paid out before this session €4.76', '  In cash €4.76', '  Tax €0.76', '  Made in closure #2',
     'Late refund, no cash €7.25', note,
-    'Cash paid out before this session opened shows as a shortage where the drawer was next counted: at an earlier close, or at this opening.',
+    'Cash paid out before this session opened can show as a shortage where the drawer was next counted: at an earlier close, or at this opening.',
     ...after,
   ]);
   const cardOnly = { ...late, breakdowns: { ...late.breakdowns, noted_late_refunds: [card] } };

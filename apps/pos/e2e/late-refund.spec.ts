@@ -13,7 +13,7 @@ const USERNAME = 'superadmin';
 const PASSWORD = 'superadmin';
 const LATE_NOTE = "Late refunds were made in an earlier session and confirmed in this one. They are in the expected amounts, but not in this report's refund, tax and rounding totals.";
 const NOTED_NOTE = 'These refunds were made in an earlier session and are in no figure of this report.';
-const CASH_NOTE = 'Cash paid out before this session opened shows as a shortage where the drawer was next counted: at an earlier close, or at this opening.';
+const CASH_NOTE = 'Cash paid out before this session opened can show as a shortage where the drawer was next counted: at an earlier close, or at this opening.';
 
 type SentCommand = { id: string; type: string; version: number; payload: Record<string, unknown> };
 type CommandResult = { id: string; status: string; error?: { code: string }; register?: { closure?: { expected?: Record<string, number>; variance?: Record<string, number> } } };
