@@ -6,12 +6,13 @@ import type { OrderSpread } from './till-reports';
 
 export type Hourly = { hours: number[]; compareHours: number[] };
 export type Spread = { current: OrderSpread; comparison: OrderSpread | undefined };
+export type PaymentCancelled = { rows: { code: string; amountMinor: number }[]; more: number };
 export type StoreSales =
   | { status: 'loading' | 'offline' | 'forbidden' | 'unsupported' | 'error' }
   // categories: the report was v3 or later, so the Categories card has the store's figures (v2 has none, and hides it).
   // cashiers: the report was v5, so the Cashiers card has the store's figures (before v5 it is hidden, #643).
   // brands: the report was v5, so the Brands card has the store's figures (before v5 it is hidden, #645).
-  | { status: 'ok'; figures: SalesFigures; hourly: Hourly | null; categories?: true; cashiers?: true; brands?: true };
+  | { status: 'ok'; figures: SalesFigures; hourly: Hourly | null; categories?: true; cashiers?: true; brands?: true; paymentCancelled?: PaymentCancelled };
 type Report = SalesReport;
 // v3 and later carry the median, largest and categories.
 const fromV3 = (r: Report): r is Exclude<Report, { version: 2 }> => r.version >= 3;
@@ -24,6 +25,7 @@ const fromV6 = (r: Report): r is SalesReportV6 => r.version >= 6;
 export type ReportsView = {
   storeWide: boolean; figures: SalesFigures; hourly: Hourly | null; spread: Spread | null;
   hide: SalesCardId[]; statusOptions: SalesOption[]; tillOnly: string | null;
+  paymentCancelled: PaymentCancelled | null;
 };
 
 // The route carries no cost prices, so the store's margin is unknown, as the local figures' margin with nothing costed.
@@ -149,12 +151,14 @@ export function reportsView(
   if (store.status === 'ok') {
     const hide: SalesCardId[] = [...(store.brands ? [] : ['brands' as const]), ...(store.cashiers ? [] : ['cashiers' as const]), ...(store.categories ? [] : ['categories' as const])];
     // The v2 route has no sync status: every store order is on the server.
-    return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide, statusOptions: [{ value: 'all', label: t('vendurepos.store_sales.status_all') }], tillOnly: null };
+    return { storeWide: true, figures: store.figures, hourly: store.hourly, spread: null, hide, statusOptions: [{ value: 'all', label: t('vendurepos.store_sales.status_all') }],
+      tillOnly: null, paymentCancelled: store.paymentCancelled ?? null };
   }
   const local = till();
   // Front desk ruling 3 (8.1f): the line over this till's own figures when the store's are not shown.
   return {
     storeWide: false, figures: local.figures, hourly: local.hourly, spread: local.spread, hide: [], statusOptions: tillStatusOptions,
+    paymentCancelled: null,
     tillOnly: store.status === 'offline' || store.status === 'error' ? t('vendurepos.store_sales.till_only_offline') : t('vendurepos.store_sales.till_only'),
   };
 }
@@ -170,7 +174,9 @@ export function storeAnswer(a: SalesReportOutcome, b: SalesReportOutcome, range:
   if (a.status === 'ok' && b.status === 'ok') {
     // fetchSalesReport accepts any JSON object, so a report missing a field throws here: that is a failed answer.
     try {
+      const { notPaid } = a.report;
       return { status: 'ok', figures: storeSalesFigures(a.report, b.report, range, compare), hourly: storeHourly(a.report, b.report, range, compare, oneDay),
+        ...(notPaid?.orders?.length ? { paymentCancelled: { rows: notPaid.orders, more: Math.max(0, notPaid.orderCount - notPaid.orders.length) } } : {}),
         ...(fromV3(a.report) ? { categories: true as const } : {}), ...(fromV5(a.report) ? { cashiers: true as const, brands: true as const } : {}) };
     } catch {
       return { status: 'error' };

@@ -26,6 +26,15 @@ it("prints one day's summary with its payments", () => {
   ]);
 });
 
+it('prints cancelled sales after payments, with the remaining count only when positive', () => {
+  const rows = [{ code: 'T-2', amountMinor: 1234 }, { code: 'T-1', amountMinor: 50 }];
+  const summary = salesSummaryLines(figures, 'EUR', englishT);
+  const listed = [...summary, 'Payment cancelled T-2 €12.34', 'Payment cancelled T-1 €0.50'];
+  expect(salesSummaryLines(figures, 'EUR', englishT, null, null)).toEqual(summary);
+  expect(salesSummaryLines(figures, 'EUR', englishT, null, { rows, more: 0 })).toEqual(listed);
+  expect(salesSummaryLines(figures, 'EUR', englishT, null, { rows, more: 3 })).toEqual([...listed, 'Payment cancelled: 3 more']);
+});
+
 it('prints a range of days as from – to', () => {
   const lines = salesSummaryLines({ ...figures, range: { from: '2026-11-10', to: '2026-11-17' } }, 'EUR', englishT);
   expect(lines[1]).toBe('2026-11-10 – 2026-11-17');
