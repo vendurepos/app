@@ -793,6 +793,9 @@ it proves each of these with a test:
    `@Transaction` retry matches only the code `deadlock_detected`
    (`transaction-wrapper.js:106`), never 40P01.
 
+   *Amended 2026-12-27 (#1398).* The admin now reads a plain message that says
+   the change was not saved and what to do. The server still does not retry.
+
    *Amended 2026-12-04 (#720).* Two such fulfillments listing the orders in
    opposite order deadlocked the same way, and since #715, which makes every
    Vendure stock write lock its order first, so could one such fulfillment
