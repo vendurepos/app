@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Logger, OrderService, Payment, Refund, RequestContextService, TransactionalConnection, defaultRefundProcess } from '@vendure/core';
+import { Logger, OrderLine, OrderService, Payment, Refund, RequestContextService, TransactionalConnection, defaultRefundProcess } from '@vendure/core';
 import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
 import { RefundAmountError } from '@vendure/core/dist/common/error/generated-graphql-admin-errors';
 import { parse } from 'graphql';
@@ -2061,6 +2061,15 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await dashboardRefund(b.encoded, 1000, itemOf(order, 1000))).toEqual(settled(1000));
     expect(await allRefunds(order)).toEqual({ rows: [[a.encoded, 500, 'Failed'], [b.encoded, 500, 'Failed'], [b.encoded, 1000, 'Settled']].sort(),
       stripe: [[a.pi, 500, 'failed'], [b.pi, 500, 'failed'], [b.pi, 1000, 'succeeded']] });
+  });
+
+  it('(z16) row 21: a mug whose placed quantity Vendure did not record can be refunded, once (#1391)', async () => {
+    const { order, pi, encoded } = await mugAndPrintSale(['card']);
+    const mug = itemOf(order, 1000);
+    // 0 is the column's default.
+    await connection.rawConnection.getRepository(OrderLine).update(decode(mug[0].orderLineId), { orderPlacedQuantity: 0 });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await mugRefused(await dashboardRefund(encoded, 1000, mug), order, encoded, { rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
   });
 
   /** `quantity` mugs and one print on a card whose capture is uncertain: Vendure lets an admin modify a till order only while it is not delivered. */
