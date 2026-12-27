@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { Args, Mutation, Parent, Query, ResolveField, Resolver } from '@nestjs/graphql';
-import { Allow, ChannelService, Ctx, ID, Logger, Order, OrderService, Payment, PaymentMethod, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, Transaction, TransactionalConnection, UserInputError, idsAreEqual } from '@vendure/core';
-import type { CancelOrderInput } from '@vendure/common/lib/generated-types';
+import { Allow, ChannelService, Ctx, ID, Logger, Order, OrderService, Payment, PaymentMethod, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, Transaction, TransactionalConnection, UserInputError, idsAreEqual, isGraphQlErrorResult } from '@vendure/core';
+import type { CancelOrderInput, ModifyOrderInput } from '@vendure/common/lib/generated-types';
 import { IsNull, Not } from 'typeorm';
 import { tallyPosResetDisplayDevice } from '../config/permissions';
 import { POS_TILL_PERMISSIONS, POS_TILL_ROLE_CODE } from '../config/pos-till-role';
@@ -126,19 +126,35 @@ export class TallyAdminResolver {
     private reconciler: PendingRefundReconciler, private orders: OrderService,
   ) {}
 
-  // #1299: Vendure's cancelOrder, with a till order locked first. Vendure reads the lines and later writes the quantity it
-  // read, less its own, so a second cancel has to wait before Vendure reads anything. The write takes the lock and, as
-  // #1251 in refund.service.ts, makes a waiter above READ COMMITTED fail (40001).
+  // #1299, #1317: Vendure's cancelOrder and modifyOrder, with a till order locked first. Vendure reads the lines and later
+  // writes the quantities it read, with its own change, so a second request has to wait before Vendure reads anything. The
+  // write takes the lock and, as #1251 in refund.service.ts, makes a waiter above READ COMMITTED fail (40001).
+  private async lockTillOrder(ctx: RequestContext, orderId: ID) {
+    const orders = this.connection.getRepository(ctx, Order);
+    const order = await orders.findOne({ where: { id: orderId } });
+    if (order && isPosOrder(order.customFields as Parameters<typeof isPosOrder>[0])) {
+      await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: order.id }).callListeners(false).execute();
+    }
+  }
+
   @Transaction()
   @Mutation()
   @Allow(Permission.UpdateOrder)
   async cancelOrder(@Ctx() ctx: RequestContext, @Args() { input }: { input: CancelOrderInput }) {
-    const orders = this.connection.getRepository(ctx, Order);
-    const order = await orders.findOne({ where: { id: input.orderId } });
-    if (order && isPosOrder(order.customFields as Parameters<typeof isPosOrder>[0])) {
-      await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: order.id }).callListeners(false).execute();
-    }
+    await this.lockTillOrder(ctx, input.orderId);
     return this.orders.cancelOrder(ctx, input);
+  }
+
+  @Transaction('manual')
+  @Mutation()
+  @Allow(Permission.UpdateOrder)
+  async modifyOrder(@Ctx() ctx: RequestContext, @Args() { input }: { input: ModifyOrderInput }) {
+    await this.connection.startTransaction(ctx);
+    await this.lockTillOrder(ctx, input.orderId);
+    const result = await this.orders.modifyOrder(ctx, input);
+    if (input.dryRun || isGraphQlErrorResult(result)) await this.connection.rollBackTransaction(ctx);
+    else await this.connection.commitOpenTransaction(ctx);
+    return result;
   }
 
   @Mutation()

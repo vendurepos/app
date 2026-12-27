@@ -208,11 +208,13 @@ describe('#1261: an admin cancel and a till refund never put the same items back
   it.each([
     ['read committed', 'tracked', FREE], ['repeatable read', 'tracked', FREE], ['serializable', 'tracked', FREE],
     ['repeatable read', 'untracked', UNTRACKED], ['serializable', 'untracked', UNTRACKED],
-  ] as const)('B: a till refund at %s that waited behind a cancel does not restock the cancelled %s line again', async (level, _, item) => {
+    // The dashboard's cancelOrder writes the order row itself (#1299); for another caller only forCancellation does.
+    ['repeatable read', 'untracked (service)', UNTRACKED, cancelInService], ['serializable', 'untracked (service)', UNTRACKED, cancelInService],
+  ] as const)('B: a till refund at %s that waited behind a cancel does not restock the cancelled %s line again', async (level, _, item, by = cancel) => {
     const sale = await sell(2, [item, MUG]);
     const command = refund(sale, 2);
     const [answer, response] = await race(
-      () => cancel(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 2 }]), () => send(command, level));
+      () => by(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 2 }]), () => send(command, level));
     const after = { state: 'Delivered', lines: [{ stock: 0, cancelled: 2 }, { stock: -2, cancelled: 0 }] };
     expect(await stored(sale)).toEqual(after);
     expect(answer).toEqual({ state: 'Delivered' });
@@ -357,6 +359,38 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before, releases: [2] });
     expect(second).toEqual(releaseRefusal(sale, 2, 0));
     expect((await stored(sale)).state).toBe('Cancelled');
+  });
+
+  it('S: of two cancels of 2 of the 3 allocated items of a dashboard order at once, the second is left to Vendure', async () => {
+    const before = await allocated(MUG.stored());
+    const shipping = await admin('mutation($input: CreateShippingMethodInput!) { createShippingMethod(input: $input) { id } }', { input: {
+      code: 'standard', fulfillmentHandler: 'manual-fulfillment', translations: [{ languageCode: 'en', name: 'Standard', description: '' }],
+      checker: { code: 'default-shipping-eligibility-checker', arguments: [{ name: 'orderMinimum', value: '0' }] },
+      calculator: { code: 'default-shipping-calculator', arguments: [
+        { name: 'rate', value: '500' }, { name: 'includesTax', value: 'auto' }, { name: 'taxRate', value: '0' }] } } }) as { id: string };
+    const { id } = await admin('mutation { createDraftOrder { id } }', {}) as { id: string };
+    const step = async (types: string, call: string, variables: Record<string, unknown>) => expect(await admin(
+      `mutation($id: ID!, ${types}) { ${call} { __typename } }`, { id, ...variables })).toEqual({ __typename: 'Order' });
+    await step('$input: AddItemToDraftOrderInput!', 'addItemToDraftOrder(orderId: $id, input: $input)',
+      { input: { productVariantId: MUG.variantId(), quantity: 3 } });
+    await step('$input: CreateCustomerInput!', 'setCustomerForDraftOrder(orderId: $id, input: $input)',
+      { input: { firstName: 'Dash', lastName: 'Board', emailAddress: 'dashboard-order@till.example' } });
+    await step('$input: CreateAddressInput!', 'setDraftOrderShippingAddress(orderId: $id, input: $input)',
+      { input: { streetLine1: 'Street 1', city: 'Copenhagen', postalCode: '1000', countryCode: 'DK' } });
+    await step('$method: ID!', 'setDraftOrderShippingMethod(orderId: $id, shippingMethodId: $method)', { method: shipping.id });
+    await step('$state: String!', 'transitionOrderToState(id: $id, state: $state)', { state: 'ArrangingPayment' });
+    await step('$method: String!', 'addManualPaymentToOrder(input: { orderId: $id, method: $method, metadata: {} })', { method: 'bank-transfer' });
+    const sale = await admin(`query($id: ID!) { order(id: $id) { id state customFields { tallyClientOrderId }
+      fulfillments { id } lines { id quantity } } }`, { id }) as Sale;
+    expect(sale).toEqual({ id, state: 'PaymentSettled', customFields: { tallyClientOrderId: null }, fulfillments: [],
+      lines: [{ id: expect.any(String), quantity: 3 }] });
+    expect(await allocated(MUG.stored())).toBe(before + 3);
+
+    const two = () => cancelInService(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 2 }]);
+    // Pins only that the plugin's check stays out of an order that is not a till order. Releasing 4 of 3 is not right: it
+    // is what Vendure itself does (#1277).
+    expect(await race(two, two, releasing())).toEqual([{ state: 'PaymentSettled' }, { state: 'PaymentSettled' }]);
+    expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before - 1, releases: [2, 2] });
   });
 
   it('T: a cancel that waited while the items were fulfilled again is refused, and puts them back in stock when sent again', async () => {
@@ -587,6 +621,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()) }).toEqual({ lines: [{ stock: -1, fulfilled: 1 }], allocated: before });
     });
 
+    // Above read committed as test AA: the first fulfilment wrote the order row, so the second already fails on its lock.
     it.each(LEVELS)('AB: of two fulfilments of 2 of 3 items at once, the second, at %s, is refused', async level => {
       const { sale, before } = await sellAllocated(3);
       const fulfilments = await count();
@@ -595,7 +630,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()), fulfilments: await count() })
         .toEqual({ lines: [{ stock: -2, fulfilled: 2 }], allocated: before + 1, fulfilments: fulfilments + 1 });
       expect(second).toEqual(level === 'read committed' ? saleRefusal(sale.lines[0], 2, 1)
-        : { errors: [expect.stringContaining('could not serialize access')] });
+        : { errors: [expect.stringContaining('current transaction is aborted')] });
     });
 
     it.each(['Shipped', 'Delivered'])('AG: with 2 of 3 items %s, the second of two fulfilments of the last one at once is refused', async state => {
@@ -637,6 +672,79 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       await makeStorefront(sale);
       expect(await race(() => fulfilAgain(sale, 2), () => fulfilAgain(sale, 2), selling())).toEqual([done, done]);
       expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()) }).toEqual({ lines: [{ stock: -4, fulfilled: 4 }], allocated: before - 2 });
+    });
+
+    // #1312, #1300: a fulfilment only locked the order row, so a request that waited behind it above read committed went on
+    // with its old view: the till put nothing back, and the admin released items that were fulfilled again.
+    const live = async (sale: Sale) => (await connection.rawConnection.query(`SELECT line.quantity FROM order_line_reference line
+      JOIN fulfillment ON fulfillment.id = line."fulfillmentId" WHERE line."orderLineId" = $1 AND fulfillment.state <> 'Cancelled'`,
+    [decode(sale.lines[0].id)])).map((row: { quantity: number }) => row.quantity);
+
+    it.each(LEVELS)('BJ: a till refund of 2 of 3 at %s that waited while they were fulfilled again puts 2 back in stock', async level => {
+      const { sale } = await sellAllocated(3);
+      const command = refund(sale, 2);
+      const facts = async () => ({ line: (await stored(sale)).lines[0], refunds: (await connection.rawConnection.query(
+        'SELECT refund.id FROM refund JOIN payment ON payment.id = refund."paymentId" WHERE payment."orderId" = $1', [decode(sale.id)])).length });
+      const [again, response] = await race(() => fulfilAgain(sale, 3), () => send(command, level), selling());
+      expect(again).toEqual(done);
+      const body = await response.json();
+      if (level !== 'read committed') {
+        expect({ http: response.status, body, ...await facts() }).toEqual({ http: 503,
+          body: expect.objectContaining({ code: 'transient', id: command.id }), line: { stock: -3, cancelled: 3 }, refunds: 0 });
+      }
+      expect(level === 'read committed' ? body.results[0] : await post(command, level)).toMatchObject({ id: command.id, status: 'applied' });
+      expect(await facts()).toEqual({ line: { stock: -1, cancelled: 5 }, refunds: 1 });
+    });
+
+    it.each([
+      [3, 'read committed', 'read committed', 'dashboard'], [3, 'repeatable read', 'read committed', 'dashboard'], [3, 'serializable', 'read committed', 'dashboard'],
+      [2, 'read committed', 'read committed', 'dashboard'], [2, 'repeatable read', 'read committed', 'dashboard'], [2, 'serializable', 'read committed', 'dashboard'],
+      [2, 'read committed', 'read committed', 'service'], [2, 'repeatable read', 'read committed', 'service'], [2, 'serializable', 'read committed', 'service'],
+      [2, 'repeatable read', 'repeatable read', 'dashboard'], [2, 'serializable', 'serializable', 'dashboard'],
+    ] as const)('BK: a cancel of 2 of %i untracked items at %s that waited while they were fulfilled again at %s (%s) releases none', async (quantity, level, fulfilLevel, caller) => {
+      const { sale } = await sellAllocated(quantity, [UNTRACKED, MUG]);
+      const send = () => (caller === 'service' ? cancelInService : cancel)(sale, level, [{ orderLineId: sale.lines[0].id, quantity: 2 }]);
+      const facts = async () => ({ cancelled: (await stored(sale)).lines[0].cancelled, fulfilled: await live(sale), releases: await releases(sale),
+        left: (await connection.rawConnection.query('SELECT quantity FROM order_line WHERE id = $1', [decode(sale.lines[0].id)]))[0].quantity });
+      const [again, answer] = await race(() => fulfilAgain(sale, quantity, fulfilLevel), send, selling());
+      expect(again).toEqual(done);
+      // Above read committed the order row refuses it; at read committed only a caller without the resolver's lock is refused, as in test T.
+      const refused = level !== 'read committed' ? { errors: [expect.stringContaining('could not serialize access')] }
+        : caller === 'service' ? releaseRefusal(sale, 2, 0) : undefined;
+      if (refused) {
+        expect({ answer, ...await facts() }).toEqual({ answer: refused, cancelled: quantity, fulfilled: [quantity], releases: [], left: quantity });
+      }
+      expect({ answer: refused ? await send() : answer, ...await facts() })
+        .toEqual({ answer: { state: 'Delivered' }, cancelled: quantity + 2, fulfilled: [quantity], releases: [], left: quantity - 2 });
+    });
+
+    it('BL: a fulfilment of a till order runs no Order subscriber and leaves updatedAt alone', async () => {
+      const { sale } = await sellAllocated(2);
+      const updatedAt = () => connection.rawConnection.query('SELECT "updatedAt"::text FROM "order" WHERE id = $1', [decode(sale.id)]);
+      const before = await updatedAt();
+      const updates: string[] = [];
+      const subscribers = connection.rawConnection.subscribers;
+      const subscriber: typeof subscribers[number] = {
+        listenTo: () => Order, beforeUpdate: () => { updates.push('before'); }, afterUpdate: () => { updates.push('after'); },
+      };
+      subscribers.push(subscriber);
+      try {
+        expect(await fulfilAgain(sale, 2)).toEqual(done);
+      } finally {
+        subscribers.splice(subscribers.indexOf(subscriber), 1);
+      }
+      expect(updates).toEqual([]);
+      expect(await updatedAt()).toEqual(before);
+    });
+
+    it('BM: a fulfilment of a storefront order does not write its row', async () => {
+      const { sale } = await sellAllocated(2);
+      await makeStorefront(sale);
+      // As test BE explains.
+      const row = () => connection.rawConnection.query('SELECT xmin::text FROM "order" WHERE id = $1', [decode(sale.id)]);
+      const before = await row();
+      expect(await fulfilAgain(sale, 2)).toEqual(done);
+      expect(await row()).toEqual(before);
     });
   });
 
