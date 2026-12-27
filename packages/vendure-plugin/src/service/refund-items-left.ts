@@ -1,0 +1,31 @@
+import { OrderLine, OrderModificationLine, RefundLine, type ID, type Payment, type RequestContext, type TransactionalConnection } from '@vendure/core';
+import { In, MoreThan, Not } from 'typeorm';
+
+/**
+ * #1391: the refusal of a dashboard refund that names more of an order line than is left to refund, or undefined.
+ * Call it under the lock that a till refund of the order takes too, never for the till's own refund.
+ * A Failed refund paid nothing, so it does not count; one marked failed neither, for this is how the admin pays the customer after all.
+ */
+export async function refundItemsExceeded(
+  connection: TransactionalConnection, ctx: RequestContext, payment: Payment, orderId: ID, named: Array<{ orderLineId: ID; quantity: number }> | null | undefined,
+): Promise<string | undefined> {
+  if (!named?.length) return undefined;
+  const ids = [...new Set(named.map(line => line.orderLineId))];
+  const lines = await connection.getRepository(ctx, OrderLine).find({ where: { id: In(ids) }, relations: { productVariant: true } });
+  const raised = await connection.getRepository(ctx, OrderModificationLine).find({ where: { orderLineId: In(ids), quantity: MoreThan(0) } });
+  const refunded = await connection.getRepository(ctx, RefundLine).find({
+    where: { orderLineId: In(ids), refund: { state: Not('Failed'), payment: { order: { id: orderId } } } }, relations: { refund: true } });
+  // The dashboard sends one refund per payment, each naming every item, so its refunds of the other payments may be parts of this one.
+  // Known remainder: an item it refunded in full on one payment and names again on another looks the same, and is not refused.
+  const counted = refunded.filter(({ refund }) => refund.metadata?.tallyClientRefundId != null || String(refund.paymentId) === String(payment.id));
+  const over = lines.flatMap(line => {
+    const sum = (rows: Array<{ orderLineId: ID; quantity: number }>) =>
+      rows.reduce((total, row) => total + (String(row.orderLineId) === String(line.id) ? row.quantity : 0), 0);
+    // A cancel ("return to stock") lowers quantity before the refund, and orderPlacedQuantity leaves out what an admin added later.
+    const sold = Math.max(line.quantity, line.orderPlacedQuantity + sum(raised));
+    const left = Math.max(0, sold - sum(counted));
+    return sum(named) > left ? [`${sum(named)} of ${line.productVariant.sku} (${left} left)`] : [];
+  });
+  return over.length ? `refund_quantity_exceeds: this refund names more than is left to refund: ${over.join(', ')}; nothing was refunded on this payment. `
+    + 'Reload the order. To give more money back anyway, refund an amount without choosing items.' : undefined;
+}

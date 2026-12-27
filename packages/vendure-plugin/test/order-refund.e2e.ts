@@ -1398,12 +1398,12 @@ describe('order.refund v1', () => {
     });
 
     const paidOf = (order: ReadOrder) => order.payments.reduce((sum, payment) => sum + payment.amount, 0);
-    async function dashboard(order: ReadOrder, level: Level, amount = paidOf(order), payment = order.payments[0]): Promise<Answer> {
+    async function dashboard(order: ReadOrder, level: Level, amount = paidOf(order), payment = order.payments[0], lines?: Array<{ orderLineId: string; quantity: number }>): Promise<Answer> {
       const response = await fetch(`${urls[level]}/admin-api`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminClient.getAuthToken()}` },
         body: JSON.stringify({ query: `mutation Refund($input: RefundOrderInput!) { refundOrder(input: $input) {
           ... on Refund { id total state metadata } ... on ErrorResult { errorCode message } } }`,
-        variables: { input: { paymentId: payment.id, amount, shipping: 0, adjustment: 0, reason: 'Back office' } } }),
+        variables: { input: { paymentId: payment.id, amount, lines, shipping: 0, adjustment: 0, reason: 'Back office' } } }),
       });
       return await response.json() as Answer;
     }
@@ -1581,6 +1581,68 @@ describe('order.refund v1', () => {
       expect(await expectRefunded(order, 0)).toEqual([]);
       expect(await dashboard(order, 'read committed', standing.amount, standing)).toMatchObject(settled);
       expect(await expectRefunded(order, standing.amount)).toHaveLength(1);
+    });
+
+    // #1391: a dashboard refund names more of an item than is left. The row numbers are those of the table in the PR.
+    async function sellMugs(quantity: number) {
+      const { order } = await sellDiscounted([{ variantId: variantIds.mug[0], unitPriceMinor: 800, quantity }, { variantId: variantIds.print[0], unitPriceMinor: 4500 }]);
+      const mug = order.lines.find(line => line.productVariant.id === variantIds.mug[0])!;
+      return { order, mugs: (named: number) => [{ orderLineId: mug.id, quantity: named }],
+        till: async () => refundFor(order, await openSession(), { lines: [{ orderLineId: mug.id, quantity: 1, restock: true }], shippingMinor: 0 }) };
+    }
+    const tooMany = (named: number, left: number) => ({ data: { refundOrder: { state: 'Failed', metadata: { tallyRefundError:
+      `refund_quantity_exceeds: this refund names more than is left to refund: ${named} of mug-800 (${left} left); nothing was refunded on this payment. Reload the order. To give more money back anyway, refund an amount without choosing items.` } } } });
+    const rowsOf = async (order: ReadOrder) => (await readOrder(order.id)).payments.flatMap(payment => payment.refunds.map(refund => [refund.total, refund.state])).sort();
+
+    it('(I) row 2: a mug the till refunded is not paid again from the dashboard (#1391)', async () => {
+      const { order, mugs, till } = await sellMugs(1);
+      expect(await post(await till())).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+      const answer = await dashboard(order, 'read committed', 1000, order.payments[0], mugs(1));
+      expect(await rowsOf(order)).toEqual([[1000, 'Failed'], [1000, 'Settled']]);
+      expect(answer).toMatchObject(tooMany(1, 0));
+    });
+
+    it('(J) row 6: a mug the dashboard refunded is refused at the till as before (#1391)', async () => {
+      const { order, mugs, till } = await sellMugs(1);
+      expect(await dashboard(order, 'read committed', 1000, order.payments[0], mugs(1))).toMatchObject(settled);
+      expect(await post(await till())).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds', data: { lines: [{ ...mugs(1)[0], refundableQuantity: 0 }] } } });
+      expect(await rowsOf(order)).toEqual([[1000, 'Settled']]);
+    });
+
+    it.each<Level>(['read committed', 'repeatable read', 'serializable'])('(K) row 8: a dashboard refund of a mug at %s that began before the till refunded it pays nothing (#1391)', async level => {
+      const { order, mugs, till } = await sellMugs(1);
+      const command = await till();
+      const admin = hold('dashboard', 'before');
+      let answer: Answer;
+      try {
+        const pending = started(dashboard(order, level, 1000, order.payments[0], mugs(1)));
+        await admin.reached();
+        expect(await bounded(post(command), 15000)).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+        admin.release();
+        answer = await bounded(pending, 15000);
+      } finally { admin.end(); }
+      if (level === 'read committed') {
+        expect(await rowsOf(order)).toEqual([[1000, 'Failed'], [1000, 'Settled']]);
+        expect(answer).toMatchObject(tooMany(1, 0));
+      } else {
+        expect(await rowsOf(order)).toEqual([[1000, 'Settled']]);
+        expect(answer.errors).toMatchObject([{ message: expect.stringContaining('could not serialize access') }]);
+      }
+    });
+
+    it('(L) row 15: of two mugs the till refunds one and the dashboard the other, and then none is left (#1391)', async () => {
+      const { order, mugs, till } = await sellMugs(2);
+      expect(await post(await till())).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+      expect(await dashboard(order, 'read committed', 1000, order.payments[0], mugs(1))).toMatchObject(settled);
+      expect(await dashboard(order, 'read committed', 1000, order.payments[0], mugs(1))).toMatchObject(tooMany(1, 0));
+      expect(await rowsOf(order)).toEqual([[1000, 'Failed'], [1000, 'Settled'], [1000, 'Settled']]);
+    });
+
+    it('(M) row 16: of two mugs the till refunded one, so a dashboard refund of two is refused with one left (#1391)', async () => {
+      const { order, mugs, till } = await sellMugs(2);
+      expect(await post(await till())).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+      expect(await dashboard(order, 'read committed', 2000, order.payments[0], mugs(2))).toMatchObject(tooMany(2, 1));
+      expect(await rowsOf(order)).toEqual([[1000, 'Settled'], [2000, 'Failed']]);
     });
   });
 });
