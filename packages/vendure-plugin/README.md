@@ -627,6 +627,11 @@ longer be refunded. Cancel a payment only when its money was not taken: the sale
 that payment out, and lists the sale under `notPaid` (#1298). **Known limit:** when a payment on a delivered sale is cancelled by
 mistake, Vendure's default order process has no way back; the sale cannot be paid again from the dashboard.
 
+The dashboard can say that a refund was processed when it failed (#1392). The refund's state and the reason are in the payment's
+details on the order page. When one part of a refund over several payments failed because the order was busy, check the
+refunds of all payments of the order first. Only if the customer is still owed money, refund what is owed, and no more
+than that part, from that part's own payment or, if it has too little left, from another one (#1279).
+
 **Known limit: a coupon-only change of an order.** When an admin modifies an order by changing only its coupons, and something
 else is changing the order at that moment, Vendure saves the change and marks it settled although its refund is `Failed`. Make that
 refund by hand from the order. The order must be in the `Modifying` state, which a till sale does not reach in Vendure's default process.
