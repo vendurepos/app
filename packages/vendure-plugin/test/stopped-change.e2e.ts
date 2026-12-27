@@ -55,12 +55,24 @@ describe('#1398: a dashboard order change stopped by another action', () => {
     ['setOrderCustomer(input: { orderId: "T_1", customerId: "T_1" })', 'updateOrderCustomer', CHANGE_STOPPED],
     ['transitionOrderToState(id: "T_1", state: "Modifying")', 'transitionToState', CHANGE_STOPPED],
     ['transitionFulfillmentToState(id: "T_1", state: "Shipped")', 'transitionFulfillmentToState', CHANGE_STOPPED],
-    ['transitionPaymentToState(id: "T_1", state: "Settled")', 'transitionPaymentToState', CHANGE_STOPPED],
+    ['transitionPaymentToState(id: "T_1", state: "Settled")', 'transitionPaymentToState', SETTLE_PAYMENT_STOPPED],
+    ['transitionPaymentToState(id: "T_1", state: "Cancelled")', 'transitionPaymentToState', CANCEL_PAYMENT_STOPPED],
+    ['transitionPaymentToState(id: "T_1", state: "Declined")', 'transitionPaymentToState', CHANGE_STOPPED],
   ] as const)('1: %s', async (field, method, message) => {
     const spy = vi.spyOn(orders, method).mockRejectedValueOnce(deadlock());
     const answer = await mutation(field);
     expect(spy).toHaveBeenCalledOnce();
     expect(answer).toEqual({ errors: [message] });
+  });
+
+  it('1: transitionPaymentToState with Settled as a variable', async () => {
+    const spy = vi.spyOn(orders, 'transitionPaymentToState').mockRejectedValueOnce(deadlock());
+    const { errors } = await send('admin-api', {
+      query: 'mutation ($state: String!) { transitionPaymentToState(id: "T_1", state: $state) { __typename } }',
+      variables: { state: 'Settled' },
+    });
+    expect(spy).toHaveBeenCalledOnce();
+    expect(errors.map((error: { message: string }) => error.message)).toEqual([SETTLE_PAYMENT_STOPPED]);
   });
 
   async function sell() {
