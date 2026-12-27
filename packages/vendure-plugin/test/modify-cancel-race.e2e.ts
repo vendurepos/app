@@ -151,7 +151,7 @@ describe('#1317: a modify and a cancel, or two modifies, of one till order at on
   }
   const kept = { state: 'Modifying' };
   const shows = (quantity: number, totalWithTax: number) => ({ ...kept, totalWithTax, lines: [{ quantity }] });
-  const failed = { errors: ['could not serialize access due to concurrent update'] };
+  const failed = { errors: ['Another change to this order was running at the same moment, so this change was not saved. Reload the order and try again.'] };
   const surcharge = { adjustOrderLines: undefined, surcharges: [{ description: 'Gift wrap', price: 100, priceIncludesTax: true }] };
   it.each<[string, number, Record<string, unknown>, Level, Awaited<ReturnType<typeof facts>>, Answer]>([
     ['1: a modify to 5', 5, {}, 'read committed', { total: 5000, lines: [{ quantity: 5, stock: -2, allocated: 3 }], refunds: [] }, shows(5, 5000)],

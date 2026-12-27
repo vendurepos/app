@@ -8,7 +8,7 @@ import { POS_TILL_PERMISSIONS, POS_TILL_ROLE_CODE } from '../config/pos-till-rol
 import { TallyCommand } from '../entities/tally-command.entity';
 import { TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
 import { DisplaySignallingService } from '../service/display-signalling.service';
-import { loggerCtx } from '../service/errors';
+import { loggerCtx, transientKind } from '../service/errors';
 import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
 import { PendingRefundReconciler } from '../service/pending-refund-reconciler';
@@ -118,6 +118,10 @@ export class TallyAdminRefundResolver {
   }
 }
 
+// #1396: two admin actions on one order can each hold what the other needs, and then Postgres stops one of them.
+const CANCEL_PAYMENT_STOPPED = 'Another change to this order was running at the same moment, so the cancelled payment was not saved. The card may already be released. Cancel the payment again.';
+const CHANGE_STOPPED = 'Another change to this order was running at the same moment, so this change was not saved. Reload the order and try again.';
+
 @Resolver()
 export class TallyAdminResolver {
   constructor(
@@ -137,12 +141,26 @@ export class TallyAdminResolver {
     }
   }
 
+  // It still throws, so the transaction rolls back as before.
+  private orStopped<T>(message: string, action: () => Promise<T>): Promise<T> {
+    return action().catch(error => { throw transientKind(error) === 'deadlock' ? new UserInputError(message) : error; });
+  }
+
   @Transaction()
   @Mutation()
   @Allow(Permission.UpdateOrder)
-  async cancelOrder(@Ctx() ctx: RequestContext, @Args() { input }: { input: CancelOrderInput }) {
-    await this.lockTillOrder(ctx, input.orderId);
-    return this.orders.cancelOrder(ctx, input);
+  cancelPayment(@Ctx() ctx: RequestContext, @Args() { id }: { id: ID }) {
+    return this.orStopped(CANCEL_PAYMENT_STOPPED, () => this.orders.cancelPayment(ctx, id));
+  }
+
+  @Transaction()
+  @Mutation()
+  @Allow(Permission.UpdateOrder)
+  cancelOrder(@Ctx() ctx: RequestContext, @Args() { input }: { input: CancelOrderInput }) {
+    return this.orStopped(CHANGE_STOPPED, async () => {
+      await this.lockTillOrder(ctx, input.orderId);
+      return this.orders.cancelOrder(ctx, input);
+    });
   }
 
   @Transaction('manual')
@@ -150,11 +168,13 @@ export class TallyAdminResolver {
   @Allow(Permission.UpdateOrder)
   async modifyOrder(@Ctx() ctx: RequestContext, @Args() { input }: { input: ModifyOrderInput }) {
     await this.connection.startTransaction(ctx);
-    await this.lockTillOrder(ctx, input.orderId);
-    const result = await this.orders.modifyOrder(ctx, input);
-    if (input.dryRun || isGraphQlErrorResult(result)) await this.connection.rollBackTransaction(ctx);
-    else await this.connection.commitOpenTransaction(ctx);
-    return result;
+    return this.orStopped(CHANGE_STOPPED, async () => {
+      await this.lockTillOrder(ctx, input.orderId);
+      const result = await this.orders.modifyOrder(ctx, input);
+      if (input.dryRun || isGraphQlErrorResult(result)) await this.connection.rollBackTransaction(ctx);
+      else await this.connection.commitOpenTransaction(ctx);
+      return result;
+    });
   }
 
   @Mutation()
