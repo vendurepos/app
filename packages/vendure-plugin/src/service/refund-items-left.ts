@@ -1,10 +1,11 @@
-import { OrderLine, OrderModificationLine, RefundLine, type ID, type Payment, type RequestContext, type TransactionalConnection } from '@vendure/core';
+import { OrderLine, OrderModificationLine, Refund, RefundLine, type ID, type Payment, type RequestContext, type TransactionalConnection } from '@vendure/core';
 import { In, MoreThan, Not } from 'typeorm';
 
 /**
  * #1391: the refusal of a dashboard refund that names more of an order line than is left to refund, or undefined.
  * Call it under the lock that a till refund of the order takes too, never for the till's own refund.
- * A Failed refund paid nothing, so it does not count; one marked failed neither, for this is how the admin pays the customer after all.
+ * A Failed refund paid nothing, so it does not count, and one marked failed neither, for this is how the admin pays the customer after all.
+ * But a till refund over several payments names its items on its first part only: they count until every part has Failed.
  */
 export async function refundItemsExceeded(
   connection: TransactionalConnection, ctx: RequestContext, payment: Payment, orderId: ID, named: Array<{ orderLineId: ID; quantity: number }> | null | undefined,
@@ -14,10 +15,13 @@ export async function refundItemsExceeded(
   const lines = await connection.getRepository(ctx, OrderLine).find({ where: { id: In(ids) }, relations: { productVariant: true } });
   const raised = await connection.getRepository(ctx, OrderModificationLine).find({ where: { orderLineId: In(ids), quantity: MoreThan(0) } });
   const refunded = await connection.getRepository(ctx, RefundLine).find({
-    where: { orderLineId: In(ids), refund: { state: Not('Failed'), payment: { order: { id: orderId } } } }, relations: { refund: true } });
+    where: { orderLineId: In(ids), refund: { payment: { order: { id: orderId } } } }, relations: { refund: true } });
+  const standing = await connection.getRepository(ctx, Refund).find({ where: { state: Not('Failed'), payment: { order: { id: orderId } } } });
+  const tillRefunds = new Set(standing.map(refund => refund.metadata?.tallyClientRefundId));
   // The dashboard sends one refund per payment, each naming every item, so its refunds of the other payments may be parts of this one.
   // Known remainder: an item it refunded in full on one payment and names again on another looks the same, and is not refused.
-  const counted = refunded.filter(({ refund }) => refund.metadata?.tallyClientRefundId != null || String(refund.paymentId) === String(payment.id));
+  const counted = refunded.filter(({ refund }) => refund.metadata?.tallyClientRefundId != null ? tillRefunds.has(refund.metadata.tallyClientRefundId)
+    : refund.state !== 'Failed' && String(refund.paymentId) === String(payment.id));
   const over = lines.flatMap(line => {
     const sum = (rows: Array<{ orderLineId: ID; quantity: number }>) =>
       rows.reduce((total, row) => total + (String(row.orderLineId) === String(line.id) ? row.quantity : 0), 0);

@@ -139,8 +139,8 @@ describe('order.refund on Stripe Terminal tenders', () => {
   type Card = { id: string; pi: string; encoded: string };
   type Row = [paymentId: string, total: number, state: string];
   /** One mug costs 1000 with tax: card A pays 500, card B the rest. */
-  async function twoCardSale(quantity = 2, pis = [0, 1].map(() => 'pi_' + randomUUID().replaceAll('-', ''))) {
-    const sale = orderCommand([{ variantId: variantIds.mug[0], quantity, unitPriceMinor: 800 }]);
+  async function twoCardSale(quantity = 2, pis = [0, 1].map(() => 'pi_' + randomUUID().replaceAll('-', '')), more: Parameters<typeof orderCommand>[0] = []) {
+    const sale = orderCommand([{ variantId: variantIds.mug[0], quantity, unitPriceMinor: 800 }, ...more]);
     sale.payload.payments = [
       { clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: 500 },
       { clientPaymentId: randomUUID(), method: 'external', reference: 'card-2', amountMinor: sale.payload.totalMinor - 500 },
@@ -2028,6 +2028,39 @@ describe('order.refund on Stripe Terminal tenders', () => {
     status = 'succeeded';
     expect(await dashboardRefund(encoded, 1000, itemOf(order, 1000))).toEqual(settled(1000));
     expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1000, 'Failed'], [encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'failed'], [pi, 1000, 'succeeded']] });
+  });
+
+  /** The till refunds the mug of a mug and a print, 500 on each card. Stripe answers `pending` for the first parts and then fails them. */
+  async function splitRefundFails(pending: number) {
+    const { order, a, b } = await twoCardSale(1, undefined, [{ variantId: variantIds.print[0], quantity: 1, unitPriceMinor: 4500 }]);
+    const land = fake.createRefund.getMockImplementation()!;
+    for (let part = 0; part < pending; part++) fake.createRefund.mockImplementationOnce(async (...args) => Object.assign(await land(...args), { status: 'pending' }));
+    expect(await post(await itemRefund(order, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000, refunds: [
+      { paymentId: a.encoded, totalMinor: 500, state: 'Pending' }, { paymentId: b.encoded, totalMinor: 500, state: pending > 1 ? 'Pending' : 'Settled' }] } });
+    for (const refund of stripe.slice(0, pending)) refund.status = 'failed';
+    await adminClient.query(parse('mutation Free($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { state } }'), { orderId: order.id });
+    // Only the first part names the mug.
+    const parts = await connection.rawConnection.getRepository(Refund).find({ where: { payment: { order: { id: decode(order.id) } } }, relations: { lines: true }, order: { id: 'ASC' } });
+    expect(parts.map(part => [encode(part.paymentId), part.total, part.state, part.lines.length])).toEqual([
+      [a.encoded, 500, 'Failed', 1], [b.encoded, 500, pending > 1 ? 'Failed' : 'Settled', 0]]);
+    return { order, a, b };
+  }
+
+  it('(z14) row 19: a mug the till refunded on two cards is not paid again when the first part failed and the other was paid (#1391)', async () => {
+    const { order, a, b } = await splitRefundFails(1);
+    const rows: Row[] = [[a.encoded, 500, 'Failed'], [b.encoded, 500, 'Settled']];
+    const atStripe: Array<[string, number, string]> = [[a.pi, 500, 'failed'], [b.pi, 500, 'succeeded']];
+    await mugRefused(await dashboardRefund(b.encoded, 1000, itemOf(order, 1000)), order, b.encoded, { rows, stripe: atStripe });
+    // The part that failed is paid as an amount without items: 500 + 500 is the price of the mug.
+    expect(await dashboardRefund(b.encoded, 500)).toEqual(settled(500));
+    expect(await allRefunds(order)).toEqual({ rows: [...rows, [b.encoded, 1000, 'Failed'], [b.encoded, 500, 'Settled']].sort(), stripe: [...atStripe, [b.pi, 500, 'succeeded']] });
+  });
+
+  it('(z15) row 20: a mug whose till refund failed on both cards can be refunded from the dashboard (#1391)', async () => {
+    const { order, a, b } = await splitRefundFails(2);
+    expect(await dashboardRefund(b.encoded, 1000, itemOf(order, 1000))).toEqual(settled(1000));
+    expect(await allRefunds(order)).toEqual({ rows: [[a.encoded, 500, 'Failed'], [b.encoded, 500, 'Failed'], [b.encoded, 1000, 'Settled']].sort(),
+      stripe: [[a.pi, 500, 'failed'], [b.pi, 500, 'failed'], [b.pi, 1000, 'succeeded']] });
   });
 
   /** `quantity` mugs and one print on a card whose capture is uncertain: Vendure lets an admin modify a till order only while it is not delivered. */
