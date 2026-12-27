@@ -112,6 +112,16 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
       .findOneOrFail({ where: { lines: { id: orderLine.id } } });
     return isPosOrder(order.customFields as Parameters<typeof isPosOrder>[0]);
   }
+  // As #1251 in refund.service.ts: a lock alone changes nothing, so a till refund or an admin cancel waiting for it above READ
+  // COMMITTED would go on with its old view (#1312, #1300). Now it fails (40001): the till sends it again, an admin tries again.
+  // Written at every isolation level: the one that waits may have another.
+  private async writeOrder(ctx: RequestContext, orderLine: OrderLine) {
+    const connection = this.injector.get(TransactionalConnection);
+    const orders = connection.getRepository(ctx, Order);
+    if (!orders.manager.queryRunner?.isTransactionActive) return;
+    const { order } = await connection.getRepository(ctx, OrderLine).findOneOrFail({ where: { id: orderLine.id }, relations: ['order'] });
+    await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: order.id }).callListeners(false).execute();
+  }
   async forRelease(...args: Parameters<StockLocationStrategy['forRelease']>) {
     const [ctx, , orderLine, quantity] = args;
     await this.lockOrderStock('forRelease', ctx, orderLine);
@@ -146,6 +156,7 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
       throw new UserInputError(`Order line ${orderLine.id}: ${quantity} would be fulfilled, but only `
         + `${Math.max(0, line.quantity - (fulfilled - quantity))} of it is left to fulfil. Nothing was changed; reload the order and try again.`);
     }
+    await this.writeOrder(ctx, orderLine);
     return this.inner.forSale(...args);
   }
   async forCancellation(...args: Parameters<StockLocationStrategy['forCancellation']>) {
@@ -163,12 +174,7 @@ export class TallyStockLocationStrategy implements StockLocationStrategy {
       throw new UserInputError(`Order line ${orderLine.id}: ${quantity} would go back into stock, but only ${Math.max(0, left)} of it is `
         + 'still out. Nothing was changed; reload the order. If a fulfilment cannot be cancelled, cancel the order instead.');
     }
-    const orders = connection.getRepository(ctx, Order);
-    if (orders.manager.queryRunner?.isTransactionActive) {
-      const { order } = await connection.getRepository(ctx, OrderLine).findOneOrFail({ where: { id: orderLine.id }, relations: ['order'] });
-      // As #1251 in refund.service.ts: a till refund waiting above READ COMMITTED fails (40001) and is sent again.
-      await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: order.id }).callListeners(false).execute();
-    }
+    await this.writeOrder(ctx, orderLine);
     return this.inner.forCancellation(...args);
   }
   async forAllocation(...args: Parameters<StockLocationStrategy['forAllocation']>) {
