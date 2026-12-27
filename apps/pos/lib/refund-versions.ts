@@ -2,7 +2,7 @@ import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload, OrderRefundResult } from '@tallyui/core';
 import type { CommandTransport, TransportOutcome } from '@tallyui/pos';
 
-// TallyUI 6.58.0 types only versions 1 to 3. foundRefundsMinor is in the store's raw units.
+// TallyUI 6.59.0 types only versions 1 to 3. foundRefundsMinor is in the store's raw units.
 export type RefundVersion = 1 | 2 | 3 | 4;
 export type FoundRefundsPayload = OrderRefundPayload & { foundRefundsMinor?: number };
 

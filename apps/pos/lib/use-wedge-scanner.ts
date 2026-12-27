@@ -23,10 +23,11 @@ function moneyField(target: HTMLElement | null) {
   return mode === 'decimal' || mode === 'numeric' ? target : null;
 }
 
-const POPOVER_PANELS = '[data-testid="quantity-popover-panel"], [data-testid="price-popover-panel"]';
-// TallyUI's line popover sets its panel's pointer events to none while it closes.
+const POPOVER_PANELS = ['quantity-popover', 'price-popover', 'product-edit-basePrice', 'product-edit-salePrice', 'product-edit-stockOnHand']
+  .map((id) => `[data-testid="${id}-panel"]`).join(', ');
+// TallyUI's keypads set their panel's pointer events to none while they close.
 function isOpen(panel: HTMLElement) { return getComputedStyle(panel).pointerEvents !== 'none'; }
-/** The open quantity or price keypad (not one closing) takes keys wherever the focus is. The payment keypad takes them inside its pane. */
+/** An open keypad of a cart line or the product edit sheet (not one closing) takes keys wherever the focus is. The payment keypad takes them inside its pane. */
 function keypad(target: HTMLElement | null): HTMLElement | null {
   return Array.from(document.querySelectorAll<HTMLElement>(POPOVER_PANELS)).find(isOpen)
     ?? (target instanceof HTMLElement ? target.closest<HTMLElement>('[data-testid="tender-pane"]') : null);
@@ -61,9 +62,10 @@ function letGo(holder: object) {
  * Composing characters pass but count towards the run.
  * As in WCPOS, a key typed into a text input, textarea or contenteditable belongs to the typist whatever its
  * speed, and drops any burst begun outside it: a field handles its own Enter (the catalogue's search looks the code up).
- * A money field is the exception (Front desk, 2026-09-30: a barcode in an amount is a money error). A money field and
- * the payment, quantity and price keypads each hold their own keys. Focus changes and early delivery keep the run
- * intact. Enter drops any keys still held for a scan or delivers them for typing.
+ * A money field is the exception (Front desk, 2026-09-30: a barcode in an amount is a money error). A money field, the
+ * payment keypad, a cart line's quantity and price keypads and the product edit sheet's price and stock keypads each
+ * hold their own keys. Focus changes and early delivery keep the run intact. Enter drops any keys still held for a scan
+ * or delivers them for typing.
  * No timing rule can tell these cases apart: a digit typed within a gap before a scan is read with it, so the code
  * is not found and the digit is lost. Tab in a money field mid-scan, before the shortest length, or a full stall there
  * leaves the preceding digits in the amount. The whole code still scans and its Enter is stopped.
@@ -100,7 +102,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           field.setSelectionRange(start + keys.length, start + keys.length);
           continue;
         }
-        // Every open popover listens on the whole document, so replay digits only into the line popover they were
+        // Every open popover listens on the whole document, so replay digits only into the keypad they were
         // typed in and only while it is open. Its panel stands in for a remounted button. The payment pane never falls back.
         const popover = field.matches(POPOVER_PANELS) ? field : null;
         const open = popover?.isConnected && isOpen(popover);
@@ -157,7 +159,7 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           return;
         }
         event.preventDefault();
-        event.stopPropagation();
+        event.stopImmediatePropagation();
         if (!scan) {
           stopped.add(event.key);
           return;
@@ -186,12 +188,12 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
           held.set(field, entry);
           holders.add(held);
           if (!money) {
-            event.stopPropagation();
+            event.stopImmediatePropagation();
             if (state !== 'IDLE' && !event.repeat) stopped.add(event.key);
           }
         } else if (state === 'AFTER' || (state === 'RUN' && !event.repeat)) {
           event.preventDefault();
-          event.stopPropagation();
+          event.stopImmediatePropagation();
           stopped.add(event.key);
         }
       }
@@ -210,16 +212,18 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       }
       if (!stopped.delete(event.key)) return;
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
     }
-    // Capture, so keys can be stopped before a focused control or a keypad's document listener sees them.
-    document.addEventListener('keydown', onKeyDown, true);
-    document.addEventListener('keyup', onKeyUp, true);
+    // Capture on window, so keys can be stopped before a focused control or a keypad's listeners see them. TallyUI's
+    // keypads also listen in window's capture phase, added later when one opens: there a scan's keys would close the
+    // keypad and be swallowed with its Enter. Only stopImmediatePropagation keeps a key from them on the same target.
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
     return () => {
       clearTimeout(release);
       clearTimeout(settle);
-      document.removeEventListener('keydown', onKeyDown, true);
-      document.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
       letGo(held);
     };
   }, []);

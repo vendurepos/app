@@ -1038,6 +1038,65 @@ it('a scan with a price popover open types nothing into it', () => {
   expect(enters).not.toHaveBeenCalled();
 });
 
+const SHEET_PANELS = ['product-edit-basePrice-panel', 'product-edit-salePrice-panel', 'product-edit-stockOnHand-panel'];
+
+it.each(SHEET_PANELS)('a scan with %s open types nothing into it', (testId) => {
+  const { value } = keypad(testId, false);
+  type(CODE, WEDGE_GAP_MS, document.body);
+  vi.advanceTimersByTime(100);
+  expect(value()).toBe('');
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it.each(SHEET_PANELS)('two digits rolled together both reach %s, in order', (testId) => {
+  const { value } = keypad(testId, false);
+  type('12', WEDGE_GAP_MS, document.body, false);
+  vi.advanceTimersByTime(100);
+  expect(value()).toBe('12');
+  expect(onScan).not.toHaveBeenCalled();
+});
+
+/** The keys that reach a capture listener added to `window` after the hook's, as an open TallyUI keypad's is. */
+function laterWindowKeys(on: 'keydown' | 'keyup' = 'keydown') {
+  const keys: string[] = [];
+  const listen = (event: KeyboardEvent) => { keys.push(event.key); };
+  window.addEventListener(on, listen, true);
+  cleanups.push(() => window.removeEventListener(on, listen, true));
+  return keys;
+}
+
+it('a scan with a quantity popover open shows none of its keys to a later window listener', () => {
+  keypad('quantity-popover-panel', false);
+  const keys = laterWindowKeys();
+  type(CODE, WEDGE_GAP_MS);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(keys).toEqual([]);
+});
+
+it('a scan with no keypad open shows a later window listener only its first key', () => {
+  const keys = laterWindowKeys();
+  type(CODE, WEDGE_GAP_MS);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(keys).toEqual([CODE[0]]);
+});
+
+it('the keyup of a stopped key does not reach a later window listener', () => {
+  const keys = laterWindowKeys('keyup');
+  keyPresses([...CODE], WEDGE_GAP_MS, document.body);
+  expect(keys).toEqual([CODE[0]]);
+});
+
+it('digits typed at human speed into an open keypad reach a later window listener once each', () => {
+  const { value } = keypad('quantity-popover-panel', false);
+  const keys = laterWindowKeys();
+  type('120', 150, document.body, false);
+  vi.advanceTimersByTime(100);
+  expect(keys).toEqual(['1', '2', '0']);
+  expect(value()).toBe('120');
+});
+
 it('a digit typed just before the quantity keypad remounts its buttons still goes in', () => {
   const { panel, button, value } = keypad('quantity-popover-panel', false);
   type('3', WEDGE_GAP_MS, button, false);

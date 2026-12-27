@@ -505,6 +505,17 @@ test('a scan with the quantity keypad open leaves the quantity alone', async ({ 
   await expect(line.getByTestId('quantity-popover-trigger')).toHaveText('3');
 });
 
+test('a scan with the quantity keypad open adds the item', async ({ page }) => {
+  await demoTill(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const cart = page.getByTestId('cart');
+  const mug = cart.getByTestId('cart-line-TALLY-MUG');
+  await openQuantityPopover(page, mug);
+  await wedgeScan(page, 'APP-APRON');
+  await expect(cart.getByTestId('cart-line-APP-APRON').getByTestId('quantity-popover-trigger')).toHaveText('1');
+  await expect(mug.getByTestId('quantity-popover-trigger')).toHaveText('1');
+});
+
 test("an unmatched scan's notice is a line above the catalogue and the cart, however long the code", async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await page.goto('/demo');
@@ -1750,6 +1761,50 @@ test('the Products panel edits one variant of a multi-variant product, and its s
   await expect(page.getByTestId('cart')).toBeVisible();
 });
 
+/** Opens the edit sheet's regular price keypad and waits for its store read: a key before that is refused and closes it. */
+async function openSheetPrice(page: Page) {
+  const keypad = page.getByTestId('product-edit-basePrice-panel');
+  await expect(async () => {
+    if ((await keypad.count()) === 0) await page.getByTestId('product-edit-basePrice').click({ timeout: 2_000 });
+    await expect(keypad).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+  await expect(page.getByTestId('product-edit-sheet').getByTestId('product-edit-busy')).toHaveCount(0);
+  return keypad;
+}
+
+/** Types a regular price into the edit sheet's keypad at human speed, and commits it. */
+async function typeSheetPrice(page: Page, price: string) {
+  const keypad = await openSheetPrice(page);
+  await page.keyboard.type(price, { delay: 60 });
+  await expect(page.getByTestId('product-edit-basePrice-value')).toHaveText(price);
+  await page.getByTestId('product-edit-basePrice-done').click();
+  await expect(keypad).toHaveCount(0);
+}
+
+test("a scan with the edit sheet's price keypad open adds the item and changes no price", async ({ page }) => {
+  await demoTill(page);
+  const mugPrice = async () => (await demoState(page))?.variants?.[MUG_VARIANT_ID]?.price;
+  const openMugPrice = async () => {
+    const { panel } = await mugInProducts(page);
+    await panel.getByTestId(`product-edit-${MUG_VARIANT_ID}`).click();
+    const keypad = await openSheetPrice(page);
+    // The keypad shows the price just read from the store.
+    await expect(page.getByTestId('product-edit-basePrice-value')).toHaveText('8.00');
+    return [keypad, page.getByTestId('product-edit-sheet'), panel];
+  };
+  const covers = await openMugPrice();
+  await wedgeScan(page, 'TALLY-MUG');
+  await expect(page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+  for (const cover of covers) await expect(cover).toHaveCount(0);
+  expect(await mugPrice()).toBeUndefined();
+
+  await openMugPrice();
+  await wedgeScan(page, '400638133393');
+  await expect(page.getByTestId('scan-not-found')).toBeVisible();
+  for (const cover of covers) await expect(cover).toHaveCount(0);
+  expect(await mugPrice()).toBeUndefined();
+});
+
 test('the Products panel row chevron opens the product edit sheet: rename and reprice the mug, and the till re-pulls it (10.2n)', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
@@ -1769,13 +1824,10 @@ test('the Products panel row chevron opens the product edit sheet: rename and re
   await expect(sheet).toContainText('Edit Tally Studio Mug');
 
   const price = sheet.getByTestId('product-edit-basePrice');
-  await expect(price).toHaveValue('8.00');
-  // The sheet's price cell reads the store on focus and takes typing only once that read lands.
-  await price.click();
-  await expect(async () => { await price.fill('9.25'); await expect(price).toHaveValue('9.25', { timeout: 1000 }); }).toPass();
-  await price.press('Tab');
+  await expect(price).toHaveText('€8.00');
+  await typeSheetPrice(page, '9.25');
   await expect.poll(async () => (await demoState(page))?.variants?.[MUG_VARIANT_ID]?.price).toBe(925);
-  await expect(price).toHaveValue('9.25');
+  await expect(price).toHaveText('€9.25');
   // The demo-pairs size, as 10e; the PNG is made docs/v2-parity/demo-pairs/08k-product-edit-vendurepos.webp (cwebp -q 80).
   await page.setViewportSize({ width: 960, height: 600 });
   await page.screenshot({ path: test.info().outputPath('08k-product-edit-vendurepos.png') });
@@ -1804,11 +1856,8 @@ test("a variant row's chevron edits that variant's price, and the product's grou
   await panel.getByTestId(`product-edit-${largeId}`).click();
   const sheet = page.getByTestId('product-edit-sheet');
   const price = sheet.getByTestId('product-edit-basePrice');
-  await expect(price).toHaveValue('29.99');
-  // The sheet's price cell reads the store on focus and takes typing only once that read lands.
-  await price.click();
-  await expect(async () => { await price.fill('31.75'); await expect(price).toHaveValue('31.75', { timeout: 1000 }); }).toPass();
-  await price.press('Tab');
+  await expect(price).toHaveText('€29.99');
+  await typeSheetPrice(page, '31.75');
   await expect.poll(async () => (await demoState(page))?.variants?.[largeId]?.price).toBe(3175);
   expect((await demoState(page))?.variants?.[smallId]?.price).toBeUndefined();
   await sheet.getByRole('button', { name: 'Close', exact: true }).click();
