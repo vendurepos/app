@@ -718,6 +718,23 @@ describe('order.create on Stripe Terminal tenders', () => {
     expect(report.notPaid.orderCount).toBe(0);
   });
 
+  // #1163: the capture was uncertain, then somebody raised the authorization in Stripe and captured the raised amount.
+  it('(c23b) does not settle an uncertain capture for which Stripe received more than the payment', async () => {
+    const leg = card(), raised = leg.amountMinor + 100;
+    makeCaptureUncertain();
+    const result = await post(sale(leg));
+    const [payment] = (await orderOf(result)).payments;
+    expect(payment).toMatchObject({ state: 'Authorized', amount: leg.amountMinor });
+    Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount: raised, amount_received: raised, amount_capturable: 0 });
+    const { settlePayment } = await adminClient.query(parse(`mutation Settle($id: ID!) { settlePayment(id: $id) {
+      ... on Payment { state } ... on ErrorResult { errorCode } ... on SettlePaymentError { paymentErrorMessage } } }`),
+    { id: environment.encode(payment.id) });
+    expect(settlePayment).toEqual({ errorCode: 'SETTLE_PAYMENT_ERROR',
+      paymentErrorMessage: `capture_failed: PaymentIntent ${leg.reference} is succeeded, received ${raised} of ${leg.amountMinor}` });
+    expect((await orderOf(result)).payments).toMatchObject([{ id: payment.id, state: 'Error' }]);
+    expect(fake.capturePaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
   it('(c24) counts a sale with a captured Stripe leg as before', async () => {
     const till = await reportTill(24), total = sale().payload.totalMinor, leg = card(total - 300);
     await till.sell(cash(300), leg);
