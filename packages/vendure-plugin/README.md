@@ -655,8 +655,18 @@ choosing items. **Known limits:**
 - The dashboard adds shipping to the amounts without naming it, so the shipping of the order is allowed once on top of the items.
   A second refund of an item that costs no more than the shipping is therefore not refused.
 - Two admins who refund the same item at the same moment, one on the card and one on another payment, can both be paid.
-- The dashboard proposes an item's price without its till discount. When that amount is split over two payments, the second part
-  can be refused. The same goes for a fee or a cash rounding that is added to the amount.
+- **The dashboard proposes too much for an item that was discounted at the till (#1414).** The refund window takes the price before
+  that discount: for a mug of 9.52 that the customer got for 4.76 it proposes 9.52. That is paid back when the payments of the
+  order have that much left. Refund such an item at the till, which takes the discount off. In a discounted
+  sale of several products from before #460 the till cannot refund one of them; use the dashboard for that. In the dashboard:
+  1. Choose the items and the shipping first. A later change of these puts the proposed amount back.
+  2. Tick **Override** and enter the total that the customer paid for the chosen items, plus the shipping if you refund it. The
+     order page shows the discount as "Surcharge: POS discount", without the name of the item. It is for the whole line: for one
+     of two mugs, take off half of it.
+  3. Check the amount on the **Refund** button before you press it.
+
+  When the proposed amount is split over two payments, the second part can be refused.
+- When a fee or a cash rounding is added to an amount that is split over two payments, the second part can be refused.
 
 **Known limit: a coupon-only change of an order.** When an admin modifies an order by changing only its coupons, and something
 else is changing the order at that moment, Vendure saves the change and marks it settled although its refund is `Failed`. Make that
