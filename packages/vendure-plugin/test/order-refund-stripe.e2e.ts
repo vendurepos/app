@@ -4,7 +4,7 @@ import { Logger, OrderLine, OrderService, Payment, Refund, RequestContextService
 import type { RefundProcess } from '@vendure/core/dist/config/refund/refund-process';
 import { RefundAmountError } from '@vendure/core/dist/common/error/generated-graphql-admin-errors';
 import { parse } from 'graphql';
-import { In } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { TallyRegisterClosure } from '../src/entities/register.entities';
@@ -2144,5 +2144,76 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
     const [refund] = await connection.rawConnection.getRepository(Refund).find({ where: { paymentId: decode(encoded) }, relations: { lines: true } });
     expect(refund.lines.map(line => [encode(line.orderLineId), line.quantity])).toEqual([[mug.id, 1]]);
+  });
+
+  [
+    { name: '(z17) both mugs are refunded once after an admin adds a second and returns both to stock', placed: 1, restock: true },
+    { name: '(z18) both mugs are refunded after an admin adds a second without return to stock', placed: 1, restock: false },
+    { name: '(z19) all four mugs are refunded after an admin adds a fourth and returns all to stock', placed: 3, restock: true },
+  ].forEach(({ name, placed, restock }) => it(`${name} (#1395)`, async () => {
+    const { order, pi, encoded, mug, to, modify, capture, mugLine } = await authorizedSale(placed);
+    const { tallyUnitPrice, tallyClientLineId, tallyPriceIncludesTax } = (await connection.rawConnection.getRepository(OrderLine).findOneByOrFail({ id: decode(mug.id) })).customFields;
+    await to('Modifying');
+    await modify({ addItems: [{ productVariantId: variantIds.mug[0], quantity: 1, customFields: { tallyUnitPrice, tallyClientLineId, tallyPriceIncludesTax } }] });
+    const quantity = placed + 1, amount = quantity * 1000;
+    expect(await mugLine()).toEqual({ quantity, placed });
+    await to('ArrangingAdditionalPayment');
+    expect(await adminClient.query(parse(`mutation Pay($input: ManualPaymentInput!) { addManualPaymentToOrder(input: $input) {
+      ... on Order { id } ... on ErrorResult { errorCode message } } }`), { input: { orderId: order.id, method: 'cash-desk', transactionId: 'added', metadata: {} } })).toEqual({ addManualPaymentToOrder: { id: order.id } });
+    await to('PaymentAuthorized');
+    await capture();
+    const mugs = [{ orderLineId: mug.id, quantity }];
+    if (restock) {
+      expect(await returnToStock(order, mugs)).toEqual({ cancelOrder: { state: 'PaymentSettled' } });
+      expect(await mugLine()).toEqual({ quantity: 0, placed });
+    }
+    const answer = await dashboardRefund(encoded, amount, mugs);
+    const [refund] = (await readOrder(order.id)).payments.find(row => row.id === encoded)!.refunds;
+    expect(answer, String(refund.metadata.stripeRefundError)).toEqual(settled(amount));
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, amount, 'Settled']], stripe: [[pi, amount, 'succeeded']] });
+    if (placed === 1 && restock) await mugRefused(await dashboardRefund(encoded, 1000, itemOf(order, 1000)), order, encoded,
+      { rows: [[encoded, amount, 'Settled']], stripe: [[pi, amount, 'succeeded']] });
+  }));
+
+  it('(z20) naming the same line twice in one cancellation does not leave a third mug to refund (#1395)', async () => {
+    const { order, encoded, mug, capture, mugLine } = await authorizedSale(2);
+    await capture();
+    const one = { orderLineId: mug.id, quantity: 1 };
+    expect(await returnToStock(order, [one, one])).toEqual({ cancelOrder: { state: 'PaymentSettled' } });
+    expect(await mugLine()).toEqual({ quantity: 1, placed: 2 });
+    expect(await dashboardRefund(encoded, 3000, [{ orderLineId: mug.id, quantity: 3 }])).toEqual({ refundOrder: { total: 3000, state: 'Failed' } });
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 3000, 'Failed']], stripe: [] });
+    const [refused] = (await readOrder(order.id)).payments.find(row => row.id === encoded)!.refunds;
+    expect(refused.metadata).toEqual({ stripeRefundError: noneLeft.replace('1 of mug-800 (0 left)', '3 of mug-800 (2 left)') });
+  });
+
+  it('(z21) both mugs are refunded after the whole order is cancelled (#1395)', async () => {
+    const { order, pi, encoded, mug, capture, mugLine } = await authorizedSale(2);
+    await capture();
+    expect(await adminClient.query(parse(`mutation Cancel($input: CancelOrderInput!) {
+      cancelOrder(input: $input) { ... on Order { state } ... on ErrorResult { errorCode message } } }`), { input: { orderId: order.id, reason: 'Dashboard' } })).toEqual({ cancelOrder: { state: 'Cancelled' } });
+    expect(await mugLine()).toEqual({ quantity: 0, placed: 2 });
+    expect(await dashboardRefund(encoded, 2000, [{ orderLineId: mug.id, quantity: 2 }])).toEqual(settled(2000));
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 2000, 'Settled']], stripe: [[pi, 2000, 'succeeded']] });
+  });
+
+  it('(z22) returning a mug to stock during a second dashboard refund does not pay it twice (#1395)', async () => {
+    const { order, pi, encoded } = await mugAndPrintSale(['card']);
+    const mug = itemOf(order, 1000);
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    const find = Repository.prototype.find, history = connection.rawConnection.getMetadata('OrderHistoryEntry').target;
+    let first = true;
+    const spy = vi.spyOn(Repository.prototype, 'find').mockImplementation(async function (this: Repository<OrderLine>, options) {
+      const rows = await find.call(this, options);
+      if (first && (this.target === OrderLine || this.target === history)) {
+        first = false;
+        expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+      }
+      return rows;
+    });
+    let answer;
+    try { answer = await dashboardRefund(encoded, 1000, mug); } finally { spy.mockRestore(); }
+    expect(first).toBe(false);
+    await mugRefused(answer, order, encoded, { rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
   });
 });
