@@ -43,8 +43,8 @@ export class StripeTerminalClient {
     if (!/^(sk|rk)_\S+$/.test(secretKey)) throw new StripeConfigurationError('Stripe secret key must start with sk_ or rk_');
   }
 
-  retrievePaymentIntent(id: string): Promise<StripePaymentIntent> {
-    return this.request('GET', `/payment_intents/${encodeURIComponent(id)}?expand[]=latest_charge`, body => body?.object === 'payment_intent' && body.id === id);
+  retrievePaymentIntent(id: string, deadlineMs?: number): Promise<StripePaymentIntent> {
+    return this.request('GET', `/payment_intents/${encodeURIComponent(id)}?expand[]=latest_charge`, body => body?.object === 'payment_intent' && body.id === id, undefined, undefined, deadlineMs);
   }
 
   capturePaymentIntent(id: string, amountToCapture: number, idempotencyKey: string): Promise<StripePaymentIntent> {

@@ -20,6 +20,9 @@ export class BusinessRejection extends Error {
   }
 }
 
+/** #1302: a card read by the recipe got no usable answer from Stripe. The attempt rolls back before any capture, and the route's 503 says so. */
+export class StripeUnansweredRejection extends BusinessRejection {}
+
 /**
  * A store-configuration fault found after the claim (a refused PaymentSettled with enough payment,
  * review 13): the order and the claim roll back and, as before the claim, nothing is stored.

@@ -133,7 +133,10 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
    * minor units, is over `thresholdMinor` (either way, in Vendure's stored money units at the store's precision) needs a manager's proof
    * from `POST /tally/v1/register-approvals`, and `/info` advertises the threshold. Do not set
    * this yet: with it set, a register opens only at v3 (#334), and TallyUI's till still opens at v1 or v2 until TallyUI/tallyui#1105 ships. */
-  registerApproval?: { thresholdMinor: number } };
+  registerApproval?: { thresholdMinor: number };
+  /** The longest time in milliseconds that a sale waits for Stripe's card reads together while it holds its stock rows (#1302).
+   * 1 to 4999, default 3000: another sale of the same product fails after waiting 5000 for those rows. */
+  stripeReadLimitMs?: number };
 
 /** VendurePOS: TallyUI's order.create (ADR 0002) and register commands (ADR 0003), one Postgres transaction per command. */
 @VendurePlugin({
@@ -210,6 +213,8 @@ export class TallyPosPlugin implements OnApplicationBootstrap {
 
   /** `TallyPosPlugin.init({ customerDisplay: { iceServers } })`: the ICE servers `/info` advertises (TallyUI ADR-085 d7). */
   static init(options: TallyPosPluginOptions): typeof TallyPosPlugin {
+    const limit = options.stripeReadLimitMs;
+    if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 4_999)) throw new Error(`TallyPosPlugin.init: stripeReadLimitMs must be a whole number of milliseconds from 1 to 4999, not ${String(limit)}`);
     TallyPosPlugin.options = options;
     return TallyPosPlugin;
   }

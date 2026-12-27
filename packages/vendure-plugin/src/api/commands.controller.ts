@@ -3,7 +3,7 @@ import { Allow, Ctx, Logger, Permission, RequestContext } from '@vendure/core';
 import { tallyPosSell } from '../config/permissions';
 import { markTallyRoute } from '../config/strategies';
 import { CUSTOMER_LOCK_ROW_PREFIX } from '../service/constants';
-import { CommandNeedsAdminError, TransientCommandError, loggerCtx } from '../service/errors';
+import { CommandNeedsAdminError, StripeUnansweredRejection, TransientCommandError, loggerCtx } from '../service/errors';
 import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
 import { blindCommandResult } from '../service/register-blind';
@@ -15,6 +15,8 @@ import type { CommandEnvelope, CommandResult, OrderCreatePayload, OrderRefundEnv
 
 // TallyUI ADR-038: a batch holds 1 to 50 commands; more answers 413 batch_too_large (ruling 18).
 const MAX_COMMANDS = 50;
+// An earlier attempt may have charged the card, so this speaks of this attempt only (#1302).
+const STRIPE_UNANSWERED_MESSAGE = 'Stripe did not answer in time. This attempt did not charge the card.';
 
 type StatusResponse = { status(code: number): unknown };
 type Envelope = CommandEnvelope<OrderCreatePayload>;
@@ -108,7 +110,7 @@ export class TallyCommandsController {
           return { code: 'in_progress', id: command.id };
         }
         res.status(503);
-        return { code: 'transient', id: command.id, message: 'Temporary failure, retry later.' };
+        return { code: 'transient', id: command.id, message: cause instanceof StripeUnansweredRejection ? STRIPE_UNANSWERED_MESSAGE : 'Temporary failure, retry later.' };
       }
       await this.orders.runTestHook('afterCommit', command.id);
     }

@@ -1,17 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { isGraphQlErrorResult, Logger, Order, OrderService, Payment, Refund, RequestContextService, StockMovementService, TransactionalConnection } from '@vendure/core';
+import { isGraphQlErrorResult, Logger, Order, OrderService, Payment, Refund, RequestContextService, type RequestContext, StockMovementService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OrderCreateService, TallyCommand } from '../src';
+import { OrderCreateService, TallyCommand, TallyPosPlugin } from '../src';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { STRIPE_INTENT_LOCK_NAMESPACE, STRIPE_TERMINAL_SETUP_REFUSAL } from '../src/service/constants';
 import { PluginBugError } from '../src/service/errors';
 import { STOCK_LOCK_TIMEOUT, TEST_HOOKS_ENV, type OrderCreateResult } from '../src/service/order-create.service';
 import type { TenderPayment } from '../src/service/payment-methods.service';
 import { isTallyStripePayment } from '../src/service/stripe-marker';
-import { STRIPE_RECORDING_LOOKUP_DEADLINE_MS, stripeRecordingNote } from '../src/service/stripe-recording-note';
-import { StripeRequestError, type StripeDispute, type StripePaymentIntent, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
+import { STRIPE_READ_LIMIT_MS, startStripeReadBudget, withinStripeReadBudget } from '../src/service/stripe-read-budget';
+import { stripeRecordingNote } from '../src/service/stripe-recording-note';
+import { StripeRequestError, StripeTerminalClient, type FetchLike, type StripeDispute, type StripePaymentIntent, type StripeRefund } from '../src/service/stripe-terminal-client';
 import { TallyTerminalService } from '../src/service/terminal.service';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -2148,8 +2149,10 @@ describe('order.create on Stripe Terminal tenders', () => {
         expect.objectContaining({ state: 'Settled', amount: leg.amountMinor, transactionId: leg.reference }))));
       expect(await privateNotes(result)).toEqual(notes);
     }
-    const lookups = () => [fake.listRefunds.mock.calls, fake.listDisputes.mock.calls];
-    const oneEach = (...legs: Array<ReturnType<typeof card>>) => Array(2).fill(legs.map(leg => [leg.reference, STRIPE_RECORDING_LOOKUP_DEADLINE_MS]));
+    /** Per list the PaymentIntents asked for, and whether the deadline is above 0 and at most the limit: the reads before used some of it (#1302). */
+    const lookups = () => [fake.listRefunds.mock.calls, fake.listDisputes.mock.calls].map(calls =>
+      (calls as unknown as Array<[string, number]>).map(([pi, deadlineMs]) => [pi, deadlineMs > 0 && deadlineMs <= STRIPE_READ_LIMIT_MS]));
+    const oneEach = (...legs: Array<ReturnType<typeof card>>) => Array(2).fill(legs.map(leg => [leg.reference, true]));
 
     it('(n-A) a held card, the normal sale: no lookup and no note', async () => {
       const leg = card();
@@ -2263,7 +2266,213 @@ describe('order.create on Stripe Terminal tenders', () => {
 
     it('gives up before another sale of the same variant stops waiting for its stock rows', () => {
       const [, seconds] = /^(\d+)s$/.exec(STOCK_LOCK_TIMEOUT)!;
-      expect(STRIPE_RECORDING_LOOKUP_DEADLINE_MS).toBeLessThan(Number(seconds) * 1000);
+      expect(STRIPE_READ_LIMIT_MS).toBeLessThan(Number(seconds) * 1000);
+    });
+  });
+
+  describe('one limit for the waits on Stripe while a sale holds its stock rows (#1302)', () => {
+    const LIMIT = 800;
+    // Room for timers and a busy machine, well below the gaps between the times the rows use.
+    const SLACK = 300;
+    // Beyond every limit here: a call without a deadline is answered then, and one with a deadline is aborted long before.
+    const NEVER = 7_000;
+    const UNANSWERED = 'Stripe did not answer in time. This attempt did not charge the card.';
+    /** The delay of the nth read of a PaymentIntent in one attempt (1 and 2 are the pre-check's, 3 and 4 the recipe's), and of the lists. */
+    type Slow = { read?: (nth: number, pi: string) => number; lists?: number };
+    let slow: Slow;
+    let calls: Array<{ what: string; pi: string; nth: number; ms: number }>;
+    let posts: string[];
+    let refunds: StripeRefund[];
+
+    const stripeFetch: FetchLike = async (url, { method, signal }) => {
+      const { pathname, searchParams } = new URL(url);
+      const [, , resource, id, action] = pathname.split('/');
+      const what = [method, resource, action].filter(Boolean).join(' '), pi = id ?? searchParams.get('payment_intent') ?? '';
+      const call = { what, pi, nth: calls.filter(other => other.what === what && other.pi === pi).length + 1, ms: 0 };
+      calls.push(call);
+      if (method === 'POST') posts.push(`${what} ${pi}`);
+      const isList = resource === 'refunds' || resource === 'disputes', startedAt = performance.now();
+      try { await delay((method === 'POST' ? 0 : isList ? slow.lists : slow.read?.(call.nth, pi)) ?? 0, undefined, { signal }); }
+      finally { call.ms = performance.now() - startedAt; }
+      const intent = intents.get(pi)!;
+      if (action === 'capture') Object.assign(intent, { status: 'succeeded', amount_received: intent.amount, amount_capturable: 0 });
+      const body = isList ? { object: 'list', data: resource === 'refunds' ? refunds : [], has_more: false } : structuredClone(intent);
+      return { status: 200, json: async () => body };
+    };
+    const setClient = (client: StripeTerminalClient) => {
+      clientFor.mockImplementation(() => client);
+      server.app.get(OrderCreateService).clientFor = () => client;
+    };
+    beforeEach(() => {
+      [slow, calls, posts, refunds] = [{}, [], [], []];
+      setClient(new StripeTerminalClient('sk_test_order', stripeFetch));
+      TallyPosPlugin.options.stripeReadLimitMs = LIMIT;
+    });
+    afterEach(() => {
+      setClient(fake as unknown as StripeTerminalClient);
+      delete TallyPosPlugin.options.stripeReadLimitMs;
+    });
+
+    const captured = (leg: ReturnType<typeof card>) => {
+      Object.assign(intents.get(leg.reference)!, { status: 'succeeded', amount_received: leg.amountMinor, amount_capturable: 0 });
+      return leg;
+    };
+    const capture = (leg: ReturnType<typeof card>) => `POST payment_intents capture ${leg.reference}`;
+    const inRecipe = (ms: number) => (nth: number) => nth > 2 ? ms : 0;
+    async function send(command: ReturnType<typeof sale>, given: Slow = {}) {
+      [slow, calls] = [given, []];
+      const response = await request(command);
+      return { status: response.status, body: await response.json() };
+    }
+    /** How long the last attempt waited for the recipe's reads, one after the other, and for the lists, side by side. */
+    const waited = () => calls.filter(({ what, nth }) => what === 'GET payment_intents' && nth > 2).reduce((sum, { ms }) => sum + ms, 0)
+      + Math.max(0, ...calls.filter(({ what }) => what === 'GET refunds' || what === 'GET disputes').map(({ ms }) => ms));
+    const shop = async () => (await connection.rawConnection.query(`SELECT (SELECT count(*)::int FROM payment) AS payments,
+      sum("stockOnHand")::int AS "onHand", sum("stockAllocated")::int AS allocated FROM stock_level WHERE "productVariantId" = $1`,
+      [decode(variantIds.mug[0])]))[0] as { payments: number; onHand: number; allocated: number };
+    const ordersOf = (command: ReturnType<typeof sale>) =>
+      connection.rawConnection.getRepository(Order).countBy({ customFields: { tallyClientOrderId: command.payload.clientOrderId } });
+    /** The answer is an applied sale with exactly these payments, delivered, and one mug less than `before`. */
+    async function expectApplied(answer: Awaited<ReturnType<typeof send>>, command: ReturnType<typeof sale>, before: Awaited<ReturnType<typeof shop>>) {
+      expect(answer).toMatchObject({ status: 200, body: { results: [{ status: 'applied' }] } });
+      const [result] = answer.body.results as OrderCreateResult[], { payments } = command.payload;
+      expect(result).not.toHaveProperty('warnings');
+      const order = await orderOf(result);
+      expect(order.state).toBe('Delivered');
+      expect(order.payments).toHaveLength(payments.length);
+      expect(order.payments).toEqual(expect.arrayContaining(payments.map(({ amountMinor, method, reference }) => expect.objectContaining(
+        { state: 'Settled', amount: amountMinor, ...(method === 'cash' ? { method: 'tally-pos' } : { method: code, transactionId: reference }) }))));
+      expect(await shop()).toEqual({ ...before, payments: before.payments + payments.length, onHand: before.onHand - 1 });
+      return result;
+    }
+    /** Past the limit in a read the sale is undone and nothing moves at Stripe; the till's resend then completes it on the same PaymentIntents. */
+    async function expectUndoneThenApplied(command: ReturnType<typeof sale>, given: Slow, held: Array<ReturnType<typeof card>>) {
+      const before = await shop(), stripe = structuredClone(intents);
+      expect(await send(command, given)).toEqual({ status: 503, body: { code: 'transient', id: command.id, message: UNANSWERED } });
+      expect(waited()).toBeLessThan(LIMIT + SLACK);
+      expect(await shop()).toEqual(before);
+      expect(await ordersOf(command)).toBe(0);
+      expect(await stored(command.id)).toBeNull();
+      expect(posts).toEqual([]);
+      expect(intents).toEqual(stripe);
+      const result = await expectApplied(await send(command), command, before);
+      expect(await ordersOf(command)).toBe(1);
+      // Every POST of both attempts: no new PaymentIntent, no cancel, one capture per held card.
+      expect(posts).toEqual(held.map(capture));
+      expect(await privateNotes(result)).toEqual([]);
+    }
+    const unreadNote = (leg: ReturnType<typeof card>) => expect.stringMatching(new RegExp(
+      `^Stripe had already captured card payment ${leg.reference} when the till recorded this sale, but its refunds and disputes could not be read \\(`));
+
+    it('(1) one held card, Stripe quick: applied', async () => {
+      const leg = card(), command = sale(leg), before = await shop();
+      expect(await privateNotes(await expectApplied(await send(command), command, before))).toEqual([]);
+      expect(posts).toEqual([capture(leg)]);
+    });
+
+    it.each([['2', 'first', 3], ['3', 'second', 4]] as const)('(%s) the %s read under the stock lock is never answered: 503, and the resend completes the sale', async (_row, _which, hung) => {
+      const leg = card();
+      await expectUndoneThenApplied(sale(leg), { read: nth => nth === hung ? NEVER : 0 }, [leg]);
+    });
+
+    it('(4) two held cards, whose four reads are above the limit only together: 503, and the resend completes the sale', async () => {
+      const legs = [card(400), card(600)];
+      await expectUndoneThenApplied(sale(...legs), { read: inRecipe(350) }, legs);
+    });
+
+    it('(5) two held cards, whose four reads stay below the limit together: applied', async () => {
+      const legs = [card(400), card(600)], command = sale(...legs), before = await shop();
+      await expectApplied(await send(command, { read: inRecipe(100) }), command, before);
+      expect(posts).toEqual(legs.map(capture));
+    });
+
+    it('(6) cash and one held card that is never answered: 503 without the cash, and the resend completes the sale', async () => {
+      const leg = card(650);
+      await expectUndoneThenApplied(sale(cash(350), leg), { read: inRecipe(NEVER) }, [leg]);
+    });
+
+    it('(7) a captured card whose lists are never answered: applied, and the note says so', async () => {
+      const leg = captured(card()), command = sale(leg), before = await shop();
+      const result = await expectApplied(await send(command, { lists: NEVER }), command, before);
+      expect(posts).toEqual([]);
+      expect(await privateNotes(result)).toEqual([unreadNote(leg)]);
+    });
+
+    it('(8) as 7 after reads that used most of the limit: the lists get only what is left', async () => {
+      const leg = captured(card()), command = sale(leg), before = await shop();
+      const result = await expectApplied(await send(command, { read: inRecipe(300), lists: NEVER }), command, before);
+      expect(posts).toEqual([]);
+      expect(await privateNotes(result)).toEqual([unreadNote(leg)]);
+      expect(waited()).toBeLessThan(LIMIT + SLACK);
+    });
+
+    it('(9) one captured card, and a held card that is never answered: 503, and the resend captures only the held one', async () => {
+      const first = captured(card(400)), second = card(600);
+      await expectUndoneThenApplied(sale(first, second), { read: (nth, pi) => pi === second.reference && nth > 2 ? NEVER : 0 }, [second]);
+    });
+
+    it('(10) at the default limit, a cash sale of the same product that waits for the stock rows is applied', async () => {
+      delete TallyPosPlugin.options.stripeReadLimitMs;
+      const leg = captured(card()), before = await shop();
+      const cardSale = send(sale(leg), { read: () => 1_200, lists: NEVER });
+      // The recipe's first read starts after its stock lock.
+      await vi.waitFor(() => expect(calls.some(({ nth }) => nth === 3)).toBe(true), { timeout: 10_000, interval: 10 });
+      const cashSale = await request(sale(cash(1000)));
+      const answer = await cardSale;
+      expect({ status: cashSale.status, body: await cashSale.json() }).toMatchObject({ status: 200, body: { results: [{ status: 'applied' }] } });
+      expect(answer).toMatchObject({ status: 200, body: { results: [{ status: 'applied' }] } });
+      expect(await privateNotes(answer.body.results[0])).toEqual([unreadNote(leg)]);
+      expect(waited()).toBeGreaterThan(3_000 - SLACK);
+      expect(waited()).toBeLessThan(3_000 + SLACK);
+      expect(await shop()).toEqual({ ...before, payments: before.payments + 2, onHand: before.onHand - 2 });
+    });
+
+    it("(11) the pre-check's reads take longer than the limit, the recipe's are quick: applied", async () => {
+      const leg = card(), command = sale(leg), before = await shop();
+      await expectApplied(await send(command, { read: nth => nth > 2 ? 0 : LIMIT + 100 }), command, before);
+      expect(posts).toEqual([capture(leg)]);
+    });
+
+    it('(12) only a custom line, so no stock rows, and reads longer than the limit: applied', async () => {
+      const leg = card(), before = await shop();
+      const custom = orderCommand([{ custom: { name: 'Item', taxStatus: 'none' }, quantity: 1, unitPriceMinor: 1000, ratePpm: 0 }]);
+      const command = { ...custom, version: 10, payload: { ...custom.payload, payments: [leg] } };
+      // No mug is sold here.
+      await expectApplied(await send(command, { read: inRecipe(LIMIT + 100) }), command, { ...before, onHand: before.onHand + 1 });
+      expect(posts).toEqual([capture(leg)]);
+    });
+
+    it('(13) a pause longer than the limit outside Stripe does not count: the lists are read', async () => {
+      const leg = captured(card()), command = sale(leg), before = await shop(), recipe = server.app.get(OrderCreateService);
+      refunds = [stripeRefund(leg.reference, 300, 'succeeded')];
+      recipe.testObserver = async stage => { if (stage === 'finalPass') await delay(LIMIT + 200); };
+      try {
+        const result = await expectApplied(await send(command), command, before);
+        expect(await privateNotes(result)).toEqual([expect.stringContaining('and Stripe shows: refund re_error of 3.00 EUR (succeeded).')]);
+      } finally { recipe.testObserver = undefined; }
+    });
+
+    it('(14) with no time left Stripe is not called, and the note says why the lists could not be read', async () => {
+      const ctx = {} as RequestContext, reason = "Stripe's answers for this sale took longer than 20 ms together";
+      startStripeReadBudget(ctx, 20);
+      // A read that fails uses up time like one that answers.
+      await expect(withinStripeReadBudget(ctx, async deadlineMs => { await delay(40); throw new Error(`deadline ${deadlineMs}`); })).rejects.toThrow('deadline 20');
+      const read = vi.fn(async () => 'answer'), list = vi.fn();
+      const refusal = await withinStripeReadBudget(ctx, read).catch(error => error);
+      expect(refusal).toBeInstanceOf(StripeRequestError);
+      expect(refusal).toMatchObject({ uncertain: true, message: reason });
+      expect(read).not.toHaveBeenCalled();
+      expect(await stripeRecordingNote([{ paymentIntentId: 'pi_1', clientFor: () => ({ listRefunds: list, listDisputes: list }) as unknown as StripeTerminalClient }], 'EUR', ctx))
+        .toBe(`Stripe had already captured card payment pi_1 when the till recorded this sale, but its refunds and disputes could not be read (${reason}). Check in Stripe whether money was given back.`);
+      expect(list).not.toHaveBeenCalled();
+    });
+
+    it('(14) without a budget a read has no deadline, and each list gets the whole limit', async () => {
+      const ctx = {} as RequestContext, list = vi.fn(async () => ({ object: 'list', data: [], has_more: false }));
+      expect(await withinStripeReadBudget(ctx, async deadlineMs => deadlineMs)).toBeUndefined();
+      expect(await stripeRecordingNote([{ paymentIntentId: 'pi_1', clientFor: () => ({ listRefunds: list, listDisputes: list }) as unknown as StripeTerminalClient }], 'EUR', ctx, 700))
+        .toBeUndefined();
+      expect(list.mock.calls).toEqual([['pi_1', 700], ['pi_1', 700]]);
     });
   });
 

@@ -24,7 +24,7 @@ it.each([
   expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
 });
 
-it.each(['listRefunds', 'listDisputes'] as const)('%s honours a deadline of its own', { timeout: 2_000 }, async list => {
+it.each(['retrievePaymentIntent', 'listRefunds', 'listDisputes'] as const)('%s honours a deadline of its own', { timeout: 2_000 }, async list => {
   const fetch = vi.fn<FetchLike>(() => new Promise(() => {}));
   await expect(new StripeTerminalClient(secret, fetch)[list]('pi_1', 20)).rejects.toMatchObject({ uncertain: true, message: 'Stripe did not answer within 20 ms' });
   expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);

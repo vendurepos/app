@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   DefaultTaxLineCalculationStrategy,
   Allocation, ConfigService, Country, Customer, CustomerService, ID, Logger, Order, OrderCalculator, OrderLine, OrderModifier, OrderService, PaymentMethod, PaymentService,
@@ -22,7 +22,7 @@ import { fiscalFiguresErrors } from '../vendored/fiscal-figures';
 import { payloadShapeErrors } from '../vendored/payload-shape';
 import { ratePpmFromPercent } from '../vendored/tax-exact';
 import {
-  STRIPE_TERMINAL_SETUP_REFUSAL,
+  STRIPE_TERMINAL_SETUP_REFUSAL, TALLY_PLUGIN_OPTIONS,
   IN_STORE_COLLECTION, CUSTOMER_LOCK_NAMESPACE, CUSTOMER_LOCK_ROW_PREFIX, ORDER_CREATE_VERSIONS, TALLY_CUSTOM_ITEM_SKU, TALLY_DISCOUNT_SKU, TALLY_FEE_SKU,
   TALLY_NO_TAX_CATEGORY, TALLY_CASH_ROUNDING_SKU, TALLY_ROUNDING_SKU, TALLY_STRIPE_TERMINAL_HANDLER_CODE, TAX_EXEMPT_SUPPORT, WALK_IN_EMAIL, SHOP_CANCEL_REASON,
 } from './constants';
@@ -36,7 +36,7 @@ import {
   CLAIM_LOCK_TIMEOUT, CREATED_AT_SKEW_MS, RECIPE_LOCK_TIMEOUT, claim as claimCommand, clientTimeRefusal, loneSurrogateRefusal, nulPath, refuse, replayRead, transientAfterClaim,
 } from './command-ledger';
 import {
-  BusinessRejection, PLATFORM_ERROR_CODE, StoreConfigurationRefusal, TransientCommandError, internalErrorFor, loggerCtx, pluginBug,
+  BusinessRejection, PLATFORM_ERROR_CODE, StoreConfigurationRefusal, StripeUnansweredRejection, TransientCommandError, internalErrorFor, loggerCtx, pluginBug,
   transientKind, unwrap,
 } from './errors';
 import { PaymentMethodsService, handlerLabel } from './payment-methods.service';
@@ -44,6 +44,7 @@ import type { MethodFallback, TenderPayment } from './payment-methods.service';
 import { StoreSetupService } from './store-setup.service';
 import { strictShapeErrors } from './strict-shape';
 import { isTallyStripePayment } from './stripe-marker';
+import { STRIPE_READ_LIMIT_MS, startStripeReadBudget } from './stripe-read-budget';
 import { stripeRecordingNote } from './stripe-recording-note';
 import { StripeConfigurationError, StripeTerminalClient } from './stripe-terminal-client';
 import { resolveTaxCategory } from './tax-class';
@@ -153,6 +154,7 @@ export class OrderCreateService {
     private zoneService: ZoneService,
     private tenderMethods: PaymentMethodsService,
     private couponCodes: CouponCodesService,
+    @Optional() @Inject(TALLY_PLUGIN_OPTIONS) private readonly options: { stripeReadLimitMs?: number } = {},
   ) {}
 
   private get taxRounding(): TaxRounding {
@@ -993,6 +995,8 @@ export class OrderCreateService {
     // Ruling 5: Vendure's stock writes are absolute values from unlocked reads, so a concurrent sale of the variant
     // lost its update (VP3 investigation Q2). Outside the order-save try, so a lock timeout here is a 503.
     if (requested.size) await this.lockStock(ctx, [...requested.values()].map(({ variant }) => variant.id));
+    const stripeReadLimitMs = this.options.stripeReadLimitMs ?? STRIPE_READ_LIMIT_MS;
+    if (requested.size) startStripeReadBudget(ctx, stripeReadLimitMs);
     // ADR 0002 "Stock": top up a shortage before addItemToOrder, which would otherwise save the
     // line at the saleable quantity, and before ArrangingPayment, which checks saleable stock again.
     const topUps: TopUp[] = [];
@@ -1261,7 +1265,7 @@ export class OrderCreateService {
           Logger.warn(`order.create ${command.id} refused store_configuration at payments[${index}]: ${payment.errorMessage.slice('store_configuration: '.length)}`, loggerCtx);
           throw new StoreConfigurationRefusal(STRIPE_TERMINAL_SETUP_REFUSAL);
         }
-        else if (payment.state !== 'Settled') throw new BusinessRejection('payment_unverified', payment.errorMessage ?? `Stripe Terminal payment ${tender.clientPaymentId} was not verified`);
+        else if (payment.state !== 'Settled') throw new (payment.state === 'Error' ? StripeUnansweredRejection : BusinessRejection)('payment_unverified', payment.errorMessage ?? `Stripe Terminal payment ${tender.clientPaymentId} was not verified`);
         else alreadyCaptured.push({ paymentIntentId: payment.transactionId,
           clientFor: () => this.clientFor(stripe[index]!.handler.args.find(arg => arg.name === 'secretKey')!.value) });
       } else if (payment.state !== 'Settled') throw new StoreConfigurationRefusal();
@@ -1314,7 +1318,7 @@ export class OrderCreateService {
       + unexplained.map(({ sumMinor, paymentId, lowMinor, highMinor }) => `${sumMinor} at payment ${paymentId}, outside the allowed ${lowMinor} to ${highMinor}`).join('; ')
       + ". Check this sale's payments before relying on its total." });
     // #1153: Stripe captured these before this sale, so money may have gone back already. A note only: the payment stays Settled in full.
-    const stripeNote = alreadyCaptured.length ? await stripeRecordingNote(alreadyCaptured, order.currencyCode) : undefined;
+    const stripeNote = alreadyCaptured.length ? await stripeRecordingNote(alreadyCaptured, order.currencyCode, ctx, stripeReadLimitMs) : undefined;
     if (stripeNote) {
       await this.orders.addNoteToOrder(ctx, { id: order.id, isPublic: false, note: stripeNote });
       if (stripeNote.includes(' could not be read (')) Logger.warn(`order.create ${command.id}: ${stripeNote}`, loggerCtx);
