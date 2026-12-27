@@ -44,6 +44,7 @@ declare global {
     bluetoothWrites: string;
     bluetoothChoices: number;
     fakeScanner: EventTarget;
+    keyTimes: { key: string; pressed: number; handled: number }[];
     ordersRequests: number; releaseOrders: () => void;
     orderRequestBodies: string[];
     couponPricing: 'ok' | 'hold' | 'down';
@@ -514,6 +515,48 @@ test('a scan with the quantity keypad open adds the item', async ({ page }) => {
   await wedgeScan(page, 'APP-APRON');
   await expect(cart.getByTestId('cart-line-APP-APRON').getByTestId('quantity-popover-trigger')).toHaveText('1');
   await expect(mug.getByTestId('quantity-popover-trigger')).toHaveText('1');
+});
+
+test('a price typed on the keypad while the page is busy is not taken for a scan', async ({ page }) => {
+  // Added before the app's own listeners, so it sees each real key as the page starts to handle it.
+  await page.addInitScript(() => {
+    window.keyTimes = [];
+    window.addEventListener('keydown', (event) => {
+      if (event.isTrusted) window.keyTimes.push({ key: event.key, pressed: event.timeStamp, handled: performance.now() });
+    }, true);
+  });
+  await demoTill(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const line = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  await line.getByTestId('price-popover-trigger').click();
+  await expect(page.getByTestId('price-popover-value')).toBeVisible();
+  await page.evaluate(() => { window.keyTimes = []; });
+
+  const cdp = await page.context().newCDPSession(page);
+  const typed = [...'1234.56', 'Enter'];
+  // Long enough for every key at 100 ms apart: none is handled until all are pressed.
+  await page.evaluate(() => {
+    setTimeout(() => { const start = performance.now(); while (performance.now() - start < 1_200); }, 0);
+  });
+  await page.waitForTimeout(60);
+  // Not awaited one by one: the busy page answers none of them until it is free.
+  const sent: Promise<unknown>[] = [];
+  for (const key of typed) {
+    const code = key === 'Enter' ? 'Enter' : key === '.' ? 'Period' : `Digit${key}`;
+    const windowsVirtualKeyCode = key === 'Enter' ? 13 : key === '.' ? 190 : key.charCodeAt(0);
+    const press = { key, code, windowsVirtualKeyCode };
+    sent.push(cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: key === 'Enter' ? '\r' : key, ...press }));
+    sent.push(cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...press }));
+    await page.waitForTimeout(100);
+  }
+  await Promise.all(sent);
+
+  const times = await page.evaluate(() => window.keyTimes);
+  expect(times.map(({ key }) => key)).toEqual(typed);
+  // The page was busy: it handled the first key only after the last one was pressed.
+  expect(times[0].handled).toBeGreaterThan(times[times.length - 1].pressed);
+  await expect(page.getByTestId('price-popover-value')).toHaveCount(0);
+  await expect(line).toContainText('€1,234.56');
 });
 
 test("an unmatched scan's notice is a line above the catalogue and the cart, however long the code", async ({ page }) => {
@@ -1761,7 +1804,10 @@ test('the Products panel edits one variant of a multi-variant product, and its s
   await expect(page.getByTestId('cart')).toBeVisible();
 });
 
-/** Opens the edit sheet's regular price keypad and waits for its store read: a key before that is refused and closes it. */
+/**
+ * Opens the edit sheet's regular price keypad and waits for its store read. TallyUI takes keys during that read; it
+ * refuses them, and closes the keypad, when the field is idle or its change was already sent.
+ */
 async function openSheetPrice(page: Page) {
   const keypad = page.getByTestId('product-edit-basePrice-panel');
   await expect(async () => {

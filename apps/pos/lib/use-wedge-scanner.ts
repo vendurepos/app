@@ -87,12 +87,12 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
     const stopped = new Set<string>();
     let lastKeyAt = -Infinity;
     let gapMs = WEDGE_KEY_GAP_MS;
-    const held = new Map<HTMLElement, { keys: string; value?: string; target: HTMLElement | null }>();
+    const held = new Map<HTMLElement, { keys: string; times: number[]; value?: string; target: HTMLElement | null }>();
     let replaying = false;
     let release: ReturnType<typeof setTimeout> | undefined;
     let settle: ReturnType<typeof setTimeout> | undefined;
     function flush(only?: HTMLElement) {
-      for (const [field, { keys, value, target }] of held) {
+      for (const [field, { keys, times, value, target }] of held) {
         if (only && field !== only) continue;
         held.delete(field);
         if (field instanceof HTMLInputElement) {
@@ -109,8 +109,11 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
         const to = popover && !open ? null : target?.isConnected ? target : open ? popover : null;
         if (!to?.isConnected || keypad(to) !== field) continue;
         replaying = true;
-        for (const key of keys) {
-          to.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        for (const [i, key] of [...keys].entries()) {
+          const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+          // TallyUI's keypads tell a scan from typing by key times, so a replayed key keeps the time it was pressed.
+          Object.defineProperty(event, 'timeStamp', { value: times[i] });
+          to.dispatchEvent(event);
         }
         replaying = false;
       }
@@ -182,8 +185,9 @@ export function useWedgeScanner(onScan: (code: string) => boolean | void | null,
       if (!event.isComposing && event.keyCode !== 229) {
         if (field && (money || (/^[0-9.,]$/.test(event.key) && !event.altKey))) {
           event.preventDefault();
-          const entry = held.get(field) ?? { keys: '', value: money?.value, target };
+          const entry = held.get(field) ?? { keys: '', times: [], value: money?.value, target };
           entry.keys += event.key;
+          entry.times.push(event.timeStamp);
           entry.target = target;
           held.set(field, entry);
           holders.add(held);

@@ -841,13 +841,13 @@ it('leaves a scanner-fast burst into a text field such as the search to the fiel
 });
 
 /**
- * Delivers `keys` to `target` stamped `from` on, 2 ms apart, without moving the clock: keys a wedge sent while the main
- * thread was stalled, queued, and handled only now with the timeStamps they were pressed at.
+ * Delivers `keys` to `target` stamped `from` on, `gapMs` apart, without moving the clock: keys a wedge (or, slower, a
+ * cashier) sent while the main thread was stalled, queued, and handled only now with the timeStamps they were pressed at.
  */
-function queued(keys: string[], from: number, target: Element) {
+function queued(keys: string[], from: number, target: Element, gapMs = 2) {
   keys.forEach((key, i) => {
     const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-    Object.defineProperty(event, 'timeStamp', { value: from + i * 2 });
+    Object.defineProperty(event, 'timeStamp', { value: from + i * gapMs });
     target.dispatchEvent(event);
   });
 }
@@ -1095,6 +1095,19 @@ it('digits typed at human speed into an open keypad reach a later window listene
   vi.advanceTimersByTime(100);
   expect(keys).toEqual(['1', '2', '0']);
   expect(value()).toBe('120');
+});
+
+it('digits typed into an open keypad while the page was busy keep the times they were pressed at', () => {
+  keypad('price-popover-panel', false);
+  const seen: [string, number][] = [];
+  const listen = (event: KeyboardEvent) => { seen.push([event.key, event.timeStamp]); };
+  window.addEventListener('keydown', listen, true);
+  cleanups.push(() => window.removeEventListener('keydown', listen, true));
+  const from = performance.now();
+  vi.advanceTimersByTime(500);
+  queued(['1', '2', '.', '5', 'Enter'], from, document.body, 100);
+  expect(seen).toEqual([['1', from], ['2', from + 100], ['.', from + 200], ['5', from + 300], ['Enter', from + 400]]);
+  expect(onScan).not.toHaveBeenCalled();
 });
 
 it('a digit typed just before the quantity keypad remounts its buttons still goes in', () => {
