@@ -74,7 +74,7 @@ it.each(['Created', 'Authorized', 'Declined', 'Error', 'Cancelled'] as const)('o
   await tallyPaymentHandler.init(new Injector({ get: () => connection } as unknown as ConstructorParameters<typeof Injector>[0]));
   const unsettled = Object.assign(new Payment({ id: 'p-1', amount: 500, state }), { metadata: payment.metadata });
   expect(await tallyPaymentHandler.createRefund(ctx, input, 500, order, unsettled, [], method)).toEqual({ state: 'Failed', metadata: {
-    tallyRefundError: `refund_payment_not_settled: this payment is ${state}; nothing was refunded, reload the order` } });
+    tallyRefundError: `refund_payment_not_settled: this payment is ${state}; nothing was refunded on this payment. Reload the order and check its other payments` } });
 });
 
 it('tallyRefundMethod falls back to the tally-pos code when the payment has no tender method', () => {

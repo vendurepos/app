@@ -1472,7 +1472,7 @@ describe('order.refund v1', () => {
       if (level === 'read committed') {
         const paid = paidOf(order);
         expect(answer).toMatchObject({ data: { refundOrder: { state: 'Failed', metadata: { tallyRefundError:
-          `refund_exceeds_payment: refund ${paid} would take this payment's refunds to ${2 * paid}, above its ${paid}; nothing was refunded, reload the order` } } } });
+          `refund_exceeds_payment: refund ${paid} would take this payment's refunds to ${2 * paid}, above its ${paid}; nothing was refunded on this payment. Reload the order and check the refunds of all its payments` } } } });
       } else {
         expect(answer.errors).toMatchObject([{ message: expect.stringContaining('could not serialize access') }]);
         expect(refunds).toMatchObject([{ state: 'Settled', metadata: { tallySessionId: session.sessionId } }]);
@@ -1537,8 +1537,30 @@ describe('order.refund v1', () => {
         first = await bounded(pending, 15000);
       } finally { admin.end(); }
       await expectRefunded(order, paidOf(order));
-      expect(second).toMatchObject(failed('refund_order_busy'));
+      expect(second.data?.refundOrder).toMatchObject({ state: 'Failed' });
+      expect(second.data?.refundOrder.metadata).toEqual({ tallyRefundError: 'refund_order_busy: another refund or change of this order was in progress; nothing was refunded on this payment. '
+        + 'Reload the order and check the refunds of all its payments. Only if the customer is still owed money, refund what is owed, at most the amount of this refund, from this payment or, if it has too little left, from another payment of the order. '
+        + 'Set the refund total by hand if the total shown is not what is owed or the items can no longer be chosen' });
       expect(first).toMatchObject(settled);
+    });
+
+    it('(N) a dashboard refund that failed as busy is paid when it is sent again (#1279)', async () => {
+      const { order } = await sell(1);
+      const rest = paidOf(order) - 400;
+      const admin = hold('dashboard', 'after');
+      try {
+        const pending = started(dashboard(order, 'read committed', 400));
+        await admin.reached();
+        expect(await bounded(dashboard(order, 'read committed', rest), 5000)).toMatchObject(failed('refund_order_busy'));
+        admin.release();
+        expect(await bounded(pending, 15000)).toMatchObject(settled);
+      } finally { admin.end(); }
+      await expectRefunded(order, 400);
+      // The Failed row must not count: with it, this refund would no longer fit the payment.
+      expect(400 + 2 * rest).toBeGreaterThan(paidOf(order));
+      expect(await dashboard(order, 'read committed', rest)).toMatchObject(settled);
+      const refunds = await expectRefunded(order, 400 + rest);
+      expect(refunds.map(refund => [refund.total, refund.state]).sort()).toEqual([[400, 'Settled'], [rest, 'Failed'], [rest, 'Settled']]);
     });
 
     it('(F) a refund outside a transaction settles without metadata', async () => {
@@ -1564,7 +1586,7 @@ describe('order.refund v1', () => {
       const first = await dashboard(order, 'read committed');
       expect(await expectRefunded(order, 0)).toMatchObject([{ state: 'Failed' }]);
       expect(first).toMatchObject({ data: { refundOrder: { state: 'Failed', metadata: { tallyRefundError:
-        'refund_payment_not_settled: this payment is Cancelled; nothing was refunded, reload the order' } } } });
+        'refund_payment_not_settled: this payment is Cancelled; nothing was refunded on this payment. Reload the order and check its other payments' } } } });
       expect(await dashboard(order, 'read committed')).toMatchObject(failed('refund_payment_not_settled'));
       expect(await expectRefunded(order, 0)).toMatchObject([{ state: 'Failed' }, { state: 'Failed' }]);
     });
