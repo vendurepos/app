@@ -1539,7 +1539,7 @@ describe('order.refund v1', () => {
       await expectRefunded(order, paidOf(order));
       expect(second.data?.refundOrder).toMatchObject({ state: 'Failed' });
       expect(second.data?.refundOrder.metadata).toEqual({ tallyRefundError: 'refund_order_busy: another refund or change of this order was in progress; nothing was refunded on this payment. '
-        + 'Reload the order and check the refunds of all its payments. Only if the customer is still owed money, refund what is owed from this payment, at most the amount of this refund. '
+        + 'Reload the order and check the refunds of all its payments. Only if the customer is still owed money, refund what is owed, at most the amount of this refund, from this payment or, if it has too little left, from another payment of the order. '
         + 'Set the refund total by hand if the total shown is not what is owed or the items can no longer be chosen' });
       expect(first).toMatchObject(settled);
     });

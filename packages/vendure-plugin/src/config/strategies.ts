@@ -304,7 +304,7 @@ export const tallyPaymentHandler = new PaymentMethodHandler({
     if (orders.manager.queryRunner?.isTransactionActive) {
       const locked = await orders.createQueryBuilder('order').select('order.id').setLock('for_no_key_update').setOnLocked('skip_locked')
         .where('order.id = :id', { id: order.id }).getOne();
-      if (!locked) return failed('refund_order_busy: another refund or change of this order was in progress; nothing was refunded on this payment. Reload the order and check the refunds of all its payments. Only if the customer is still owed money, refund what is owed from this payment, at most the amount of this refund. Set the refund total by hand if the total shown is not what is owed or the items can no longer be chosen');
+      if (!locked) return failed('refund_order_busy: another refund or change of this order was in progress; nothing was refunded on this payment. Reload the order and check the refunds of all its payments. Only if the customer is still owed money, refund what is owed, at most the amount of this refund, from this payment or, if it has too little left, from another payment of the order. Set the refund total by hand if the total shown is not what is owed or the items can no longer be chosen');
       // #1251: change the row, so a till refund waiting above READ COMMITTED fails (40001) and is sent again instead of missing this refund.
       await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: locked.id }).callListeners(false).execute();
     }
