@@ -602,9 +602,13 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     const saleRefusal = (line: Line, quantity: number, left: number) => ({ errors: [`Order line ${decode(line.id)}: ${quantity} would `
       + `be fulfilled, but only ${left} of it is left to fulfil. Nothing was changed; reload the order and try again.`] });
     const done = { id: expect.any(String) };
+    const stopped = { errors: [
+      'Another change was running at the same moment, so this change was not saved. Reload the order and try again.',
+    ] };
 
     // The cancel wrote the order row, so above read committed the lock of tallyFulfillmentProcess fails already. Vendure catches
-    // that error ("could not serialize access"), and the next statement reports the aborted transaction.
+    // that error ("could not serialize access"), the next statement reports the aborted transaction, and #1398 gives that
+    // a plain message.
     it.each([
       ['read committed', 'till'], ['repeatable read', 'till'], ['serializable', 'till'], ['read committed', 'added'],
     ] as const)('AA: fulfilling 3 at %s that waited behind a cancel of 2 of them (%s line) is refused, and 1 can be fulfilled', async (level, kind) => {
@@ -616,7 +620,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()), fulfilments: await count() })
         .toEqual({ lines: [{ stock: 0, fulfilled: 0 }], allocated: before + 1, fulfilments });
       expect(second).toEqual(level === 'read committed' ? saleRefusal(sale.lines[0], 3, 1)
-        : { errors: [expect.stringContaining('current transaction is aborted')] });
+        : stopped);
       expect(await fulfilAgain(sale, 1, level)).toEqual(done);
       expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()) }).toEqual({ lines: [{ stock: -1, fulfilled: 1 }], allocated: before });
     });
@@ -630,7 +634,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       expect({ lines: await sold(sale), allocated: await allocated(MUG.stored()), fulfilments: await count() })
         .toEqual({ lines: [{ stock: -2, fulfilled: 2 }], allocated: before + 1, fulfilments: fulfilments + 1 });
       expect(second).toEqual(level === 'read committed' ? saleRefusal(sale.lines[0], 2, 1)
-        : { errors: [expect.stringContaining('current transaction is aborted')] });
+        : stopped);
     });
 
     it.each(['Shipped', 'Delivered'])('AG: with 2 of 3 items %s, the second of two fulfilments of the last one at once is refused', async state => {

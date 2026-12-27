@@ -1474,7 +1474,8 @@ describe('order.refund v1', () => {
         expect(answer).toMatchObject({ data: { refundOrder: { state: 'Failed', metadata: { tallyRefundError:
           `refund_exceeds_payment: refund ${paid} would take this payment's refunds to ${2 * paid}, above its ${paid}; nothing was refunded on this payment. Reload the order and check the refunds of all its payments` } } } });
       } else {
-        expect(answer.errors).toMatchObject([{ message: expect.stringContaining('could not serialize access') }]);
+        expect(answer.errors).toMatchObject([{ message: expect.stringContaining(
+          'Another change was running at the same moment, so this change was not saved. If it paid money back') }]);
         expect(refunds).toMatchObject([{ state: 'Settled', metadata: { tallySessionId: session.sessionId } }]);
       }
     });
@@ -1648,7 +1649,8 @@ describe('order.refund v1', () => {
         expect(answer).toMatchObject(tooMany(1, 0));
       } else {
         expect(await rowsOf(order)).toEqual([[1000, 'Settled']]);
-        expect(answer.errors).toMatchObject([{ message: expect.stringContaining('could not serialize access') }]);
+        expect(answer.errors).toMatchObject([{ message: expect.stringContaining(
+          'Another change was running at the same moment, so this change was not saved. If it paid money back') }]);
       }
     });
 
