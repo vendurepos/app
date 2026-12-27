@@ -51,7 +51,11 @@ export class StoppedChangeInterceptor implements NestInterceptor {
       try {
         return await lastValueFrom(next.handle());
       } catch (error) {
-        throw transientKind(error) === 'deadlock' ? new UserInputError(message) : error;
+        // Vendure swallows the error at the plugin's order lock. Only the failed savepoint release gets here.
+        const err = error as { driverError?: { code?: unknown }; code?: unknown };
+        const failedSavepoint = (field === 'addFulfillmentToOrder' || field === 'transitionFulfillmentToState')
+          && (err?.driverError?.code ?? err?.code) === '25P02';
+        throw transientKind(error) === 'deadlock' || failedSavepoint ? new UserInputError(message) : error;
       }
     });
   }

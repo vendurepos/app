@@ -1,7 +1,8 @@
-import { CustomerService, OrderService, TransactionalConnection } from '@vendure/core';
+import { CustomerService, OrderService, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
+import { createStorefrontMethods, guestOrder } from './shop';
 
 const CANCEL_PAYMENT_STOPPED = 'Another change was running at the same moment, so the cancelled payment was not saved. '
   + 'The card may already be released. Reload the order, and cancel the payment again if it is still authorized.';
@@ -13,7 +14,10 @@ const REFUND_STOPPED = 'Another change was running at the same moment, so this c
   + 'If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.';
 
 describe('#1398: a dashboard order change stopped by another action', () => {
-  const environment = createPluginTestEnvironment({ customFields: { Order: [{ name: 'giftNote', type: 'string', public: true }] } });
+  const environment = createPluginTestEnvironment({
+    customFields: { Order: [{ name: 'giftNote', type: 'string', public: true }] },
+    paymentOptions: { paymentMethodHandlers: [dummyPaymentHandler] },
+  });
   const { server, adminClient, shopClient, variantIds, decode } = environment;
   let connection: TransactionalConnection;
   let orders: OrderService;
@@ -126,7 +130,7 @@ describe('#1398: a dashboard order change stopped by another action', () => {
     expect(answer).toEqual({ errors: [REFUND_STOPPED] });
   });
 
-  it.each([undefined, '55P03'])('4: addNoteToOrder keeps its own message with code %s', async code => {
+  it.each([undefined, '55P03', '25P02'])('4: addNoteToOrder keeps its own message with code %s', async code => {
     const error = Object.assign(new Error('something else broke'), code && { driverError: { code } });
     vi.spyOn(orders, 'addNoteToOrder').mockRejectedValueOnce(error);
     expect(await mutation(note)).toEqual({ errors: [error.message] });
@@ -147,5 +151,72 @@ describe('#1398: a dashboard order change stopped by another action', () => {
   it('5: an alias for addNoteToOrder gives the same message', async () => {
     vi.spyOn(orders, 'addNoteToOrder').mockRejectedValueOnce(deadlock());
     expect(await mutation(`x: ${note}`)).toEqual({ errors: [CHANGE_STOPPED] });
+  });
+
+  async function blocked() {
+    const until = Date.now() + 10_000;
+    while (Date.now() < until) {
+      const [{ n }] = await sql(`SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`);
+      if (n > 0) return;
+      await new Promise(resolve => { setTimeout(resolve, 20); });
+    }
+    throw new Error('nothing waited');
+  }
+
+  async function against(first: string, field: string, then: string) {
+    const other = connection.rawConnection.createQueryRunner();
+    await other.connect();
+    await other.query('BEGIN');
+    try {
+      await other.query(`SET LOCAL deadlock_timeout = '30s'`);
+      await other.query(first);
+      const running = mutation(field);
+      await blocked();
+      await other.query(then);
+      await other.query('COMMIT');
+      return await running;
+    } catch (error) {
+      await other.query('ROLLBACK');
+      throw error;
+    } finally { await other.release(); }
+  }
+
+  it('6: a fulfilment of two orders stopped by a real deadlock', async () => {
+    const { standardShippingId, dummyPaymentCode } = await createStorefrontMethods(adminClient);
+    async function shopOrder(email: string) {
+      const shop = await guestOrder(shopClient, variantIds.mug[0], email);
+      await shop.setShipping(standardShippingId);
+      await shop.arrangePayment();
+      const paid = await shop.pay(dummyPaymentCode);
+      expect(paid.state).toBe('PaymentSettled');
+      const { data: { order } } = await send('admin-api', { query: `{ order(id: "${paid.id}") { id lines { id } } }` });
+      return { id: order.id, line: order.lines[0].id };
+    }
+    const one = await shopOrder('one@example.com');
+    const two = await shopOrder('two@example.com');
+    const lock = (id: string) => `SELECT id FROM "order" WHERE id = ${decode(id)} FOR NO KEY UPDATE`;
+    const fulfil = `addFulfillmentToOrder(input: {
+      lines: [{ orderLineId: "${one.line}", quantity: 1 }, { orderLineId: "${two.line}", quantity: 1 }],
+      handler: { code: "manual-fulfillment", arguments: [{ name: "method", value: "Post" }, { name: "trackingCode", value: "" }] }
+    })`;
+    const rows = () => sql('SELECT id, state FROM fulfillment ORDER BY id');
+    const before = await rows();
+    const added = await against(lock(two.id), fulfil, lock(one.id));
+    expect(await rows()).toEqual(before);
+    const { data: { addFulfillmentToOrder: made } } = await send('admin-api', {
+      query: `mutation { ${fulfil} { ... on Fulfillment { id state } } }`,
+    });
+    expect(made.state).toBe('Pending');
+
+    const cancel = `transitionFulfillmentToState(id: "${made.id}", state: "Cancelled")`;
+    const cancelled = await against(lock(two.id), cancel, lock(one.id));
+    expect(await sql('SELECT state FROM fulfillment WHERE id = $1', [decode(made.id)])).toEqual([{ state: 'Pending' }]);
+    const { data: { transitionFulfillmentToState: again } } = await send('admin-api', {
+      query: `mutation { ${cancel} { ... on Fulfillment { state } } }`,
+    });
+    expect(again.state).toBe('Cancelled');
+    expect(added).toEqual({ errors: [CHANGE_STOPPED] });
+    expect(cancelled).toEqual({ errors: [CHANGE_STOPPED] });
   });
 });
