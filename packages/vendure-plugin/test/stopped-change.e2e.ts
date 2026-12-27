@@ -117,7 +117,7 @@ describe('#1398: a dashboard order change stopped by another action', () => {
 
   it('3: refundOrder stopped at commit saves no refund', async () => {
     const { payment } = await sell();
-    const field = `refundOrder(input: { paymentId: "${payment}", amount: 100, reason: "Return" })`;
+    const field = `refundOrder(input: { paymentId: "${payment}", amount: 100, shipping: 0, adjustment: 0, reason: "Return" })`;
     const refunds = () => sql('SELECT id FROM refund WHERE "paymentId" = $1', [decode(payment)]);
     const answer = await stoppedAtCommit(field, 'refund', payment);
     expect(await refunds()).toEqual([]);

@@ -36,7 +36,14 @@ export class StoppedChangeInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler) {
     const { isGraphQL, info } = parseContext(context);
     if (!isGraphQL || info.parentType !== info.schema.getMutationType() || !info.schema.getQueryType()?.getFields().administrators) return next.handle();
-    const message = messages.get(info.fieldName);
+    let field = info.fieldName;
+    if (field === 'transitionPaymentToState') {
+      // Vendure calls the payment provider for these two states before saving.
+      const { state } = context.getArgByIndex<{ state: string }>(1);
+      if (state === 'Settled') field = 'settlePayment';
+      if (state === 'Cancelled') field = 'cancelPayment';
+    }
+    const message = messages.get(field);
     if (!message) return next.handle();
 
     // Vendure's @Transaction returns of(promise). Await it here, outside the resolver, to catch a failed commit too.
