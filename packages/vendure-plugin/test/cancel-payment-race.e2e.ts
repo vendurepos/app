@@ -9,9 +9,10 @@ import { StripeRequestError, type StripePaymentIntent, type StripeTerminalClient
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
-const CANCEL_STOPPED = 'Another change to this order was running at the same moment, so the cancelled payment was not saved. '
+const CANCEL_STOPPED = 'Another change was running at the same moment, so the cancelled payment was not saved. '
   + 'The card may already be released. Cancel the payment again.';
-const CHANGE_STOPPED = 'Another change to this order was running at the same moment, so this change was not saved. Reload the order and try again.';
+const MODIFY_STOPPED = 'Another change was running at the same moment, so this change was not saved. '
+  + 'If it paid money back, check the payment provider first: the refund may already be paid. Then reload the order and try again.';
 
 const bounded = <T>(work: Promise<T>) => Promise.race([work, new Promise<never>((_, reject) => {
   setTimeout(() => reject(new Error('Timed out after 15 s')), 15_000).unref();
@@ -149,7 +150,7 @@ describe('#1396: a payment cancel and a change of one order that stop each other
     const sale = await covered();
     const before = await facts(sale);
     expect(before).toEqual({ state: 'Modifying', total: 1000, quantity: 1, refunds: ['2000 Failed'], modifications: 1 });
-    expect(await race(sale, 700)).toEqual({ cancelled: { state: 'Cancelled' }, changed: { errors: [CHANGE_STOPPED] } });
+    expect(await race(sale, 700)).toEqual({ cancelled: { state: 'Cancelled' }, changed: { errors: [MODIFY_STOPPED] } });
     // The saved cancel leaves only the cash, which covers the order, so Vendure settles the order.
     expect(await facts(sale)).toEqual({ ...before, state: 'PaymentSettled' });
     expect([await cardState(sale), intents.get(sale.intent)!.status]).toEqual(['Cancelled', 'canceled']);
