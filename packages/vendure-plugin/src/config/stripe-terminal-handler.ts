@@ -6,6 +6,7 @@ import { isMarkedFailed } from '../service/channel-refunds';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
 import { loggerCtx } from '../service/errors';
 import { ConvergenceAbortError, PendingRefundReconciler, REFUND_RUNNING, tillRefundKey } from '../service/pending-refund-reconciler';
+import { refundItemsExceeded } from '../service/refund-items-left';
 import { withinStripeReadBudget } from '../service/stripe-read-budget';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient, type StripePaymentIntent, type StripeRefund } from '../service/stripe-terminal-client';
 import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
@@ -31,6 +32,8 @@ export type StripeTerminalDeps = {
   paymentIntentHeldElsewhere: (ctx: RequestContext, paymentIntentId: string, orderId: ID) => Promise<{ paymentId: ID; orderId: ID; orderCode: string } | undefined>;
   /** The payment's Refund rows as the database holds them now; read after the PaymentIntent lock (#604). */
   recordedRefunds: (ctx: RequestContext, payment: Payment) => Promise<Array<Pick<Refund, 'transactionId' | 'state' | 'metadata'>>>;
+  /** #1391: why a dashboard refund of these order lines names more than is left to refund, if it does; read after the PaymentIntent lock. */
+  itemsExceeded: (ctx: RequestContext, payment: Payment, orderId: ID, lines: Array<{ orderLineId: ID; quantity: number }> | null | undefined) => Promise<string | undefined>;
   /** Moves the payment's Pending refunds on by Stripe's list, under the PaymentIntent lock (ADR 0010 decision 2). */
   convergePendingRefunds: (ctx: RequestContext, order: Order, payment: Payment, list: { data: StripeRefund[] }, secretKey: string) => Promise<Array<{ id: ID; state: string }> | void>;
 };
@@ -71,6 +74,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
   const paymentIntentHeldElsewhere = deps?.paymentIntentHeldElsewhere ?? ((ctx, id, orderId) => stripePaymentIntentHeldElsewhere(connection, ctx, id, orderId));
   const recordedRefunds = deps?.recordedRefunds ?? (async (ctx, payment) =>
     connection.getRepository(ctx, Refund).find({ where: { paymentId: payment.id } }));
+  const itemsExceeded = deps?.itemsExceeded ?? ((ctx, payment, orderId, lines) => refundItemsExceeded(connection, ctx, payment, orderId, lines));
   const convergePendingRefunds = deps?.convergePendingRefunds ?? (async (ctx, order, payment, list, secretKey) => {
     // ADR 0010 d2, app#615 item 5: only a failure before publication with a clean rollback lets the refund carry on.
     const runner = connection.getRepository(ctx, Refund).manager.queryRunner;
@@ -280,6 +284,8 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         const unrecorded = live.find(refund => !recorded.has(refund.id));
         if (unrecorded) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_mismatch: Stripe refund ${unrecorded.id} for ${unrecorded.amount} is not recorded in Vendure; reconcile in Stripe before refunding` } };
+        const exceeded = till ? undefined : await itemsExceeded(ctx, payment, order.id, input.lines);
+        if (exceeded) return { state: 'Failed', metadata: { ...metadata, stripeRefundError: exceeded } };
         let refund: StripeRefund;
         try {
           refund = await client.createRefund(payment.transactionId, amount, key);

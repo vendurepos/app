@@ -622,7 +622,8 @@ Known limits:
 ### Refunds made in the Vendure dashboard
 
 A dashboard refund of a till payment is recorded as `Failed`, with the reason in its metadata, when it would pay out more than
-was paid, when the payment was cancelled (#1278), or when something else is changing the order at that moment. Nothing is
+was paid, when it names more of an item than is left to refund (#1391), when the payment was cancelled (#1278), or when
+something else is changing the order at that moment. Nothing is
 refunded on that payment. A refund that met another change of the order can be made again (#1263). A cancelled payment can no
 longer be refunded. Cancel a payment only when its money was not taken: the sales report then leaves the sale and the refunds on
 that payment out, and lists the sale under `notPaid` (#1298). **Known limit:** when a payment on a delivered sale is cancelled by
