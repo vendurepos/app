@@ -2205,7 +2205,8 @@ describe('order.refund on Stripe Terminal tenders', () => {
     let first = true;
     const spy = vi.spyOn(Repository.prototype, 'find').mockImplementation(async function (this: Repository<OrderLine>, options) {
       const rows = await find.call(this, options);
-      if (first && (this.target === OrderLine || this.target === history)) {
+      const relations = options?.relations;
+      if (first && (this.target === history || (this.target === OrderLine && !Array.isArray(relations) && relations?.productVariant))) {
         first = false;
         expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
       }
