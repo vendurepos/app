@@ -12,7 +12,7 @@ import { englishT } from './__fixtures__/app-t-en';
 it('a1 offers receipt actions and auto-prints only when due', () => {
   expect(receiptActions('print', englishT)).toEqual({ print: true, email: true, notice: null, noticePrints: false });
   expect(receiptActions('wait', englishT)).toEqual({ print: false, email: false, noticePrints: true,
-    notice: 'Not paid yet: the store has not confirmed the card payment. Printing waits until it does.' });
+    notice: 'Card approved, waiting for the store. Don’t take this payment again: the till keeps sending the sale by itself. Printing waits until the store confirms it.' });
   expect(receiptActions('not_paid', englishT)).toEqual({ print: false, email: false, noticePrints: true,
     notice: 'Not paid: the store did not take the card payment. Check this sale in Orders before giving a receipt.' });
   expect(autoPrintDue(null, null, 'print')).toBe(false);
