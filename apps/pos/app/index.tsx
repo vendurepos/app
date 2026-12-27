@@ -131,7 +131,7 @@ import { useConnectivity } from '../lib/use-connectivity';
 import { useCatalogueView } from '../lib/use-catalogue-view';
 import { useCatalogueFilters } from '../lib/use-catalogue-filters';
 import { MIN_REGISTER, readCapabilities, refreshSaleCapabilities, useSaleSettings, type MoneyHold, type MoneyRecheck } from '../lib/use-sale-settings';
-import { cardReaderMethodIds } from '../lib/tender-methods';
+import { cardReaderMethodIds, settlesLater } from '../lib/tender-methods';
 import { useTenderMethods } from '../lib/use-tender-methods';
 import { useShippingMethods } from '../lib/use-shipping-methods';
 import { usePaymentDrivers } from '../lib/payment-drivers';
@@ -190,6 +190,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const [moneyHeld, setMoneyHeld] = useState(false);
   const catalogue = useCatalogue(session, moneyHeld);
   const connectivity = useConnectivity(moneyHeld || catalogue.refusal !== null);
+  const offline = connectivity !== 'online';
   const customersShown = useCustomersReadable(session);
   const { connector, stockOverlay, stockOverlayAsOf } = catalogue;
   const collections = useCollections(session);
@@ -578,7 +579,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     <View dataSet={{ print: 'hide' }}>
       <RegisterBar register={register} registerId={boundRegisterId} multiRegister={place.multiRegister} registerName={place.registerName} storeName="VendurePOS"
         // The bar reads Offline for both offline and degraded connections.
-        online={connectivity === 'online'}
+        online={!offline}
         onOpenPanel={() => setRegisterOpen(true)} cashier={{ name: shownName, onPress: () => setCashierOpen(true) }}
         className="[&_[data-testid=register-bar-open-panel]]:hidden"
         syncStatus={<>
@@ -770,6 +771,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                     <SyncNowControl {...syncProps} above={storeText('text-xs text-muted-foreground')} />
                   </HStack> : null}
                   tenderMethods={tenderMethods}
+                  offline={offline}
                   shippingMethods={shippingMethods}
                   collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
@@ -867,7 +869,7 @@ function outboxNotice({ authRequired, refused }: OutboxState, t: AppT): string |
 }
 
 function Sale({
-  cartHead, catalogueFoot,
+  cartHead, catalogueFoot, offline,
   countRegisterName, onCloseAndPrint, identity, cashierCheckId, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
@@ -883,6 +885,8 @@ function Sale({
   cashierCheckId?: string;
   /** The store's tender methods, shared with the Card readers section. */
   tenderMethods: PaymentMethodDescriptor[] | undefined;
+  /** The register bar reads Offline. */
+  offline: boolean;
   shippingMethods: ReturnType<typeof useShippingMethods>;
   /** Opens Settings at Card readers from the tender's reader line. */
   onCardReaderSettings(): void;
@@ -1105,7 +1109,7 @@ function Sale({
   const tenderPane = (
     <ScrollView>
       <ReaderUnknownNotice order={sale.order} drivers={drivers} t={t} />
-      <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} percentSplit completeOnPaid={completeWhenPaid} onOpenReaderSettings={onCardReaderSettings} />
+      <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} percentSplit completeOnPaid={completeWhenPaid} offline={offline} settlesLater={settlesLater} onOpenReaderSettings={onCardReaderSettings} />
     </ScrollView>
   );
   const lockedCart = (
