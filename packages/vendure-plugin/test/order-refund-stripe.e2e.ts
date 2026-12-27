@@ -2248,4 +2248,18 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await dashboardRefund(encoded, 2000, mugs)).toEqual(settled(2000));
     expect(await allRefunds(order)).toEqual({ rows: [[encoded, 2000, 'Settled']], stripe: [[pi, 2000, 'succeeded']] });
   });
+
+  it('(z24) a mug whose fulfilment an admin cancelled is refunded only once (#1395)', async () => {
+    const { order, pi, encoded } = await mugAndPrintSale(['card']);
+    const mug = itemOf(order, 1000);
+    const sale = await adminClient.query<{ order: { fulfillments: Array<{ id: string }> } }>(parse(`query Order($id: ID!) {
+      order(id: $id) { fulfillments { id } } }`), { id: order.id });
+    expect(await adminClient.query(parse(`mutation Cancel($id: ID!) { transitionFulfillmentToState(id: $id, state: "Cancelled") {
+      ... on Fulfillment { state } ... on ErrorResult { errorCode } } }`), { id: sale.order.fulfillments[0].id })).toEqual({ transitionFulfillmentToState: { state: 'Cancelled' } });
+    const [{ sum }] = await connection.rawConnection.query(
+      `SELECT sum(quantity)::int AS sum FROM stock_movement WHERE type = 'ALLOCATION' AND "orderLineId" = $1`, [decode(mug[0].orderLineId)]);
+    expect(sum).toBe(2);
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await mugRefused(await dashboardRefund(encoded, 1000, mug), order, encoded, { rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
+  });
 });
