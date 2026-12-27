@@ -359,6 +359,38 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     expect((await stored(sale)).state).toBe('Cancelled');
   });
 
+  it('S: of two cancels of 2 of the 3 allocated items of a dashboard order at once, the second is left to Vendure', async () => {
+    const before = await allocated(MUG.stored());
+    const shipping = await admin('mutation($input: CreateShippingMethodInput!) { createShippingMethod(input: $input) { id } }', { input: {
+      code: 'standard', fulfillmentHandler: 'manual-fulfillment', translations: [{ languageCode: 'en', name: 'Standard', description: '' }],
+      checker: { code: 'default-shipping-eligibility-checker', arguments: [{ name: 'orderMinimum', value: '0' }] },
+      calculator: { code: 'default-shipping-calculator', arguments: [
+        { name: 'rate', value: '500' }, { name: 'includesTax', value: 'auto' }, { name: 'taxRate', value: '0' }] } } }) as { id: string };
+    const { id } = await admin('mutation { createDraftOrder { id } }', {}) as { id: string };
+    const step = async (types: string, call: string, variables: Record<string, unknown>) => expect(await admin(
+      `mutation($id: ID!, ${types}) { ${call} { __typename } }`, { id, ...variables })).toEqual({ __typename: 'Order' });
+    await step('$input: AddItemToDraftOrderInput!', 'addItemToDraftOrder(orderId: $id, input: $input)',
+      { input: { productVariantId: MUG.variantId(), quantity: 3 } });
+    await step('$input: CreateCustomerInput!', 'setCustomerForDraftOrder(orderId: $id, input: $input)',
+      { input: { firstName: 'Dash', lastName: 'Board', emailAddress: 'dashboard-order@till.example' } });
+    await step('$input: CreateAddressInput!', 'setDraftOrderShippingAddress(orderId: $id, input: $input)',
+      { input: { streetLine1: 'Street 1', city: 'Copenhagen', postalCode: '1000', countryCode: 'DK' } });
+    await step('$method: ID!', 'setDraftOrderShippingMethod(orderId: $id, shippingMethodId: $method)', { method: shipping.id });
+    await step('$state: String!', 'transitionOrderToState(id: $id, state: $state)', { state: 'ArrangingPayment' });
+    await step('$method: String!', 'addManualPaymentToOrder(input: { orderId: $id, method: $method, metadata: {} })', { method: 'bank-transfer' });
+    const sale = await admin(`query($id: ID!) { order(id: $id) { id state customFields { tallyClientOrderId }
+      fulfillments { id } lines { id quantity } } }`, { id }) as Sale;
+    expect(sale).toEqual({ id, state: 'PaymentSettled', customFields: { tallyClientOrderId: null }, fulfillments: [],
+      lines: [{ id: expect.any(String), quantity: 3 }] });
+    expect(await allocated(MUG.stored())).toBe(before + 3);
+
+    const two = () => cancelInService(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 2 }]);
+    // Pins only that the plugin's check stays out of an order that is not a till order. Releasing 4 of 3 is not right: it
+    // is what Vendure itself does (#1277).
+    expect(await race(two, two, releasing())).toEqual([{ state: 'PaymentSettled' }, { state: 'PaymentSettled' }]);
+    expect({ allocated: await allocated(MUG.stored()), releases: await releases(sale) }).toEqual({ allocated: before - 1, releases: [2, 2] });
+  });
+
   it('T: a cancel that waited while the items were fulfilled again is refused, and puts them back in stock when sent again', async () => {
     const { sale, before } = await sellAllocated(2);
     // Vendure's default fulfilment process keeps the service of the last instance started, here the serializable one. It
