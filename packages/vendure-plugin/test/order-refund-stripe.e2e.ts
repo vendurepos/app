@@ -207,8 +207,9 @@ describe('order.refund on Stripe Terminal tenders', () => {
   /** The refund rows Vendure holds for a card, without the Failed ones. */
   const recorded = async (order: ReadOrder, card: Card) => (await readOrder(order.id)).payments.find(row => row.id === card.encoded)!.refunds
     .filter(row => row.state !== 'Failed').map(row => [row.total, row.state, row.transactionId]);
-  /** Sends a dashboard refund on the card and holds its POST at Stripe, sends the till's refund, and lets Stripe answer once the till waits for the PaymentIntent lock. */
-  async function whileInFlight(card: Card, command: unknown, { amount = 50, lines = [] as Array<{ orderLineId: string; quantity: number }>, answer = 'succeeded', send = post as (command: unknown) => Promise<unknown> } = {}) {
+  /** Sends a dashboard refund on the card and holds its POST at Stripe, sends the till's refund, and lets Stripe answer once the till waits for the PaymentIntent lock.
+   * With `spread`, the dashboard refund names no amount, so Vendure refunds the lines over all payments, the card (its share is `amount`) first. */
+  async function whileInFlight(card: Card, command: unknown, { amount = 50, lines = [] as Array<{ orderLineId: string; quantity: number }>, answer = 'succeeded', spread = false, send = post as (command: unknown) => Promise<unknown> } = {}) {
     let release!: () => void;
     let reached!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
@@ -221,7 +222,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
     });
     const dashboard = adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) { refundOrder(input: $input) {
       ... on Refund { total state } ... on ErrorResult { errorCode message } } }`),
-    { input: { paymentId: card.encoded, amount, lines, shipping: 0, adjustment: 0, reason: 'Dashboard' } });
+    { input: { paymentId: card.encoded, ...(spread ? {} : { amount }), lines, shipping: 0, adjustment: 0, reason: 'Dashboard' } });
     let till: Promise<unknown> | undefined;
     try {
       await Promise.race([started, dashboard]);
@@ -2029,6 +2030,22 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await dashboardRefund(encoded, 1000, itemOf(order, 1000))).toEqual(settled(1000));
     expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1000, 'Failed'], [encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'failed'], [pi, 1000, 'succeeded']] });
   });
+
+  [
+    { name: 'as an amount without items', named: false },
+    { name: 'naming the item', named: true },
+  ].forEach(({ name, named }) => it(`(z13) the cash part of a dashboard refund fails while the till waits to refund the same mug, and is paid when it is sent again ${name} (#1392)`, async () => {
+    const sale = await cardFirstSale();
+    const { order, pi, encoded } = sale;
+    const cash = cashOf(sale), mug = itemOf(order, 1000);
+    expect(await whileInFlight(cardOf(sale), await itemRefund(order, 1000), { amount: 500, lines: mug, spread: true }))
+      .toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds', data: { lines: [{ ...mug[0], refundableQuantity: 0 }] } } });
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 500, 'Settled'], [cash, 500, 'Failed']].sort(), stripe: [[pi, 500, 'succeeded']] });
+    expect((await readOrder(order.id)).payments.find(row => row.id === cash)!.refunds.map(refund => refund.metadata))
+      .toEqual([{ tallyRefundError: expect.stringMatching(/^refund_order_busy: /) }]);
+    expect(await dashboardRefund(cash, 500, named ? mug : [])).toEqual(settled(500));
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 500, 'Settled'], [cash, 500, 'Failed'], [cash, 500, 'Settled']].sort(), stripe: [[pi, 500, 'succeeded']] });
+  }));
 
   /** `quantity` mugs and one print on a card whose capture is uncertain: Vendure lets an admin modify a till order only while it is not delivered. */
   async function authorizedSale(quantity: number) {
