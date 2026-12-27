@@ -298,14 +298,14 @@ export const tallyPaymentHandler = new PaymentMethodHandler({
     if (orders.manager.queryRunner?.isTransactionActive) {
       const locked = await orders.createQueryBuilder('order').select('order.id').setLock('for_no_key_update').setOnLocked('skip_locked')
         .where('order.id = :id', { id: order.id }).getOne();
-      if (!locked) return failed('refund_order_busy: another refund or change of this order was in progress; nothing was refunded on this payment. Reload the order and check the refunds of all its payments. If the customer is still owed money, refund it again from this payment. If the items can no longer be chosen, set the refund total by hand');
+      if (!locked) return failed('refund_order_busy: another refund or change of this order was in progress; nothing was refunded on this payment. Reload the order and check the refunds of all its payments. Only if the customer is still owed money, refund what is owed from this payment, at most the amount of this refund. Set the refund total by hand if the total shown is not what is owed or the items can no longer be chosen');
       // #1251: change the row, so a till refund waiting above READ COMMITTED fails (40001) and is sent again instead of missing this refund.
       await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: locked.id }).callListeners(false).execute();
     }
     const refunds = await paymentConnection.getRepository(ctx, Refund).find({ where: { paymentId: payment.id } });
     const total = refunds.filter(refund => refund.state !== 'Failed').reduce((sum, refund) => sum + refund.total, 0) + amount;
     if (total > payment.amount) {
-      return failed(`refund_exceeds_payment: refund ${amount} would take this payment's refunds to ${total}, above its ${payment.amount}; nothing was refunded on this payment. Reload the order and check its other payments`);
+      return failed(`refund_exceeds_payment: refund ${amount} would take this payment's refunds to ${total}, above its ${payment.amount}; nothing was refunded on this payment. Reload the order and check the refunds of all its payments`);
     }
     const exceeded = await refundItemsExceeded(paymentConnection, ctx, payment, order.id, input.lines);
     return exceeded ? failed(exceeded) : { state: 'Settled' };

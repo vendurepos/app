@@ -1472,7 +1472,7 @@ describe('order.refund v1', () => {
       if (level === 'read committed') {
         const paid = paidOf(order);
         expect(answer).toMatchObject({ data: { refundOrder: { state: 'Failed', metadata: { tallyRefundError:
-          `refund_exceeds_payment: refund ${paid} would take this payment's refunds to ${2 * paid}, above its ${paid}; nothing was refunded on this payment. Reload the order and check its other payments` } } } });
+          `refund_exceeds_payment: refund ${paid} would take this payment's refunds to ${2 * paid}, above its ${paid}; nothing was refunded on this payment. Reload the order and check the refunds of all its payments` } } } });
       } else {
         expect(answer.errors).toMatchObject([{ message: expect.stringContaining('could not serialize access') }]);
         expect(refunds).toMatchObject([{ state: 'Settled', metadata: { tallySessionId: session.sessionId } }]);
@@ -1539,8 +1539,8 @@ describe('order.refund v1', () => {
       await expectRefunded(order, paidOf(order));
       expect(second.data?.refundOrder).toMatchObject({ state: 'Failed' });
       expect(second.data?.refundOrder.metadata).toEqual({ tallyRefundError: 'refund_order_busy: another refund or change of this order was in progress; nothing was refunded on this payment. '
-        + 'Reload the order and check the refunds of all its payments. If the customer is still owed money, refund it again from this payment. '
-        + 'If the items can no longer be chosen, set the refund total by hand' });
+        + 'Reload the order and check the refunds of all its payments. Only if the customer is still owed money, refund what is owed from this payment, at most the amount of this refund. '
+        + 'Set the refund total by hand if the total shown is not what is owed or the items can no longer be chosen' });
       expect(first).toMatchObject(settled);
     });
 
