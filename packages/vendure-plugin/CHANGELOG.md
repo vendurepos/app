@@ -11,6 +11,7 @@
 
 - **A refused sale could be recorded later (#1370).** The till sends a sale again when no answer came back. If the store refused the first copy and a late copy arrived after the cause was put right, the late copy was recorded and a held card was charged, also when the cashier had settled the sale another way. The store now keeps the refusal, and the late copy gets the same answer. This works with every version of the POS app.
 - **Known limit:** `store_configuration`, `unsupported_currency` and `unsupported_tax_mode` are still not kept, because the till's Retry sends the same command after them. `unsupported_version` is not kept either. For these four a late copy can still be recorded.
+- **Changing a till order's quantities while another admin cancels items of it no longer loses one of the two changes (#1317).** Before, both answers said that it worked, but one change was lost, and in the worst case too much was refunded and too many items went back into stock. Now the second one waits for the first. This affects only orders that Vendure lets an admin modify: sales whose card payment is still authorized, or more if the store uses its own order process.
 
 ### Upgrading
 
