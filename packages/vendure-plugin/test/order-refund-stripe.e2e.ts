@@ -2462,4 +2462,40 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect((await readOrder(order.id)).payments.find(row => row.id === encoded)!.refunds[0].metadata).toEqual({ stripeRefundError: paidTwice });
     expect(fake.createRefund).not.toHaveBeenCalled();
   });
+
+  it('(aa19) 15.00 typed for one of two mugs counts as one mug (#1404)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 2 });
+    const { order, encoded, pi } = sale, cash = cashOf(sale), mug = itemOf(order, 2000);
+    expect(await dashboardRefund(encoded, 1500, mug)).toEqual(settled(1500));
+    expect(await dashboardRefund(cash, 1000, mug)).toEqual(settled(1000));
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1500, 'Settled'], [cash, 1000, 'Settled']].sort(), stripe: [[pi, 1500, 'succeeded']] });
+  });
+
+  it('(aa20) the shipping is allowed once for the order, not once per item (#1404)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { shipping: 800, extra: [{ variantId: variantIds.beans[0], quantity: 1, unitPriceMinor: 428 }] });
+    const { order, encoded, pi } = sale, cash = cashOf(sale), mug = itemOf(order, 1000), beans = itemOf(order, 535);
+    expect(await dashboardRefund(encoded, 1535, [...mug, ...beans])).toEqual(settled(1535));
+    expect(await dashboardRefund(cash, 535, beans)).toEqual(settled(535));
+    expect(await dashboardRefund(cash, 600, mug)).toEqual({ refundOrder: { total: 600, state: 'Failed' } });
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1535, 'Settled'], [cash, 535, 'Settled'], [cash, 600, 'Failed']].sort(), stripe: [[pi, 1535, 'succeeded']] });
+    expect((await readOrder(order.id)).payments.find(row => row.id === cash)!.refunds.find(row => row.state === 'Failed')!.metadata).toEqual({ tallyRefundError: paidTwice });
+  });
+
+  it('(aa21) half cents do not refuse the second of two discounted mugs (#1404)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 2, discountMinor: 4 });
+    const { order, encoded, pi } = sale, cash = cashOf(sale), mug = itemOf(order, 2000);
+    expect(await dashboardRefund(encoded, 998, mug)).toEqual(settled(998));
+    expect(await dashboardRefund(encoded, 598, mug)).toEqual(settled(598));
+    expect(await dashboardRefund(cash, 400, mug)).toEqual(settled(400));
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 998, 'Settled'], [encoded, 598, 'Settled'], [cash, 400, 'Settled']].sort(),
+      stripe: [[pi, 998, 'succeeded'], [pi, 598, 'succeeded']] });
+  });
+
+  it('(aa22) two mugs in one refund are split over both payments (#1404)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 2 });
+    const { order, encoded, pi } = sale, cash = cashOf(sale), mugs = itemOf(order, 2000, 2);
+    expect(await dashboardRefund(encoded, 1200, mugs)).toEqual(settled(1200));
+    expect(await dashboardRefund(cash, 800, mugs)).toEqual(settled(800));
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1200, 'Settled'], [cash, 800, 'Settled']].sort(), stripe: [[pi, 1200, 'succeeded']] });
+  });
 });
