@@ -313,7 +313,7 @@ export const tallyPaymentHandler = new PaymentMethodHandler({
     if (total > payment.amount) {
       return failed(`refund_exceeds_payment: refund ${amount} would take this payment's refunds to ${total}, above its ${payment.amount}; nothing was refunded on this payment. Reload the order and check the refunds of all its payments`);
     }
-    const exceeded = await refundItemsExceeded(paymentConnection, ctx, payment, order.id, input.lines);
+    const exceeded = await refundItemsExceeded(paymentConnection, ctx, payment, order.id, input.lines, amount);
     return exceeded ? failed(exceeded) : { state: 'Settled' };
   },
 });
