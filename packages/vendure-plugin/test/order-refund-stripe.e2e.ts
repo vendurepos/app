@@ -2197,16 +2197,36 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await allRefunds(order)).toEqual({ rows: [[encoded, 2000, 'Settled']], stripe: [[pi, 2000, 'succeeded']] });
   });
 
+  it('(z22) two history entries for one return to stock do not pay the mug twice (#1395)', async () => {
+    const { order, pi, encoded } = await mugAndPrintSale(['card']);
+    const mug = itemOf(order, 1000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    await connection.rawConnection.query(`INSERT INTO history_entry ("orderId", "administratorId", type, "isPublic", data, discriminator)
+      SELECT "orderId", "administratorId", type, "isPublic", data, discriminator FROM history_entry
+      WHERE "orderId" = $1 AND type = 'ORDER_CANCELLATION'`, [decode(order.id)]);
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await mugRefused(await dashboardRefund(encoded, 1000, mug), order, encoded, { rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
+  });
+
+  it('(z22) a return to stock whose decrease was lost does not pay the mug twice (#1395)', async () => {
+    const { order, pi, encoded } = await mugAndPrintSale(['card']);
+    const mug = itemOf(order, 1000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    await connection.rawConnection.query('UPDATE order_line SET quantity = 1 WHERE id = $1', [decode(mug[0].orderLineId)]);
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await mugRefused(await dashboardRefund(encoded, 1000, mug), order, encoded, { rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
+  });
+
   it('(z22) returning a mug to stock during a second dashboard refund does not pay it twice (#1395)', async () => {
     const { order, pi, encoded } = await mugAndPrintSale(['card']);
     const mug = itemOf(order, 1000);
     expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
-    const find = Repository.prototype.find, history = connection.rawConnection.getMetadata('OrderHistoryEntry').target;
+    const find = Repository.prototype.find;
     let first = true;
     const spy = vi.spyOn(Repository.prototype, 'find').mockImplementation(async function (this: Repository<OrderLine>, options) {
       const rows = await find.call(this, options);
       const relations = options?.relations;
-      if (first && (this.target === history || (this.target === OrderLine && !Array.isArray(relations) && relations?.productVariant))) {
+      if (first && this.target === OrderLine && !Array.isArray(relations) && relations?.productVariant) {
         first = false;
         expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
       }
@@ -2216,5 +2236,16 @@ describe('order.refund on Stripe Terminal tenders', () => {
     try { answer = await dashboardRefund(encoded, 1000, mug); } finally { spy.mockRestore(); }
     expect(first).toBe(false);
     await mugRefused(answer, order, encoded, { rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
+  });
+
+  it('(z23) both mugs are refunded after return to stock even when short stock left no allocations (#1395)', async () => {
+    const { order, pi, encoded, mug, capture, mugLine } = await authorizedSale(2);
+    await capture();
+    await connection.rawConnection.query(`DELETE FROM stock_movement WHERE type = 'ALLOCATION' AND "orderLineId" = $1`, [decode(mug.id)]);
+    const mugs = [{ orderLineId: mug.id, quantity: 2 }];
+    expect(await returnToStock(order, mugs)).toEqual({ cancelOrder: { state: 'PaymentSettled' } });
+    expect(await mugLine()).toEqual({ quantity: 0, placed: 2 });
+    expect(await dashboardRefund(encoded, 2000, mugs)).toEqual(settled(2000));
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 2000, 'Settled']], stripe: [[pi, 2000, 'succeeded']] });
   });
 });
