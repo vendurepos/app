@@ -1,0 +1,51 @@
+import { createRequire } from 'node:module';
+import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
+import { parseContext, UserInputError } from '@vendure/core';
+import { transientKind } from '../service/errors';
+
+const { defer, lastValueFrom } = createRequire(require.resolve('@vendure/core'))('rxjs') as typeof import('rxjs');
+
+// Two admin actions can each hold what the other needs, and then Postgres stops one of them.
+// The payment provider may already have released a card, charged it or paid a refund before Vendure saves.
+const CANCEL_PAYMENT_STOPPED = 'Another change was running at the same moment, so the cancelled payment was not saved. The card may already be released. Reload the order, and cancel the payment again if it is still authorized.';
+const SETTLE_PAYMENT_STOPPED = 'Another change was running at the same moment, so the settled payment was not saved. The customer may already be charged. Reload the order, and settle the payment again if it is still authorized.';
+const CHANGE_STOPPED = 'Another change was running at the same moment, so this change was not saved. Reload the order and try again.';
+const REFUND_STOPPED = 'Another change was running at the same moment, so this change was not saved. If it paid money back, the refund may already be paid: check the payment provider first. If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.';
+
+const messages = new Map([
+  ['cancelPayment', CANCEL_PAYMENT_STOPPED],
+  ['settlePayment', SETTLE_PAYMENT_STOPPED],
+  ['modifyOrder', REFUND_STOPPED],
+  ['refundOrder', REFUND_STOPPED],
+  ['cancelOrder', CHANGE_STOPPED],
+  ['settleRefund', CHANGE_STOPPED],
+  ['addManualPaymentToOrder', CHANGE_STOPPED],
+  ['addFulfillmentToOrder', CHANGE_STOPPED],
+  ['addNoteToOrder', CHANGE_STOPPED],
+  ['updateOrderNote', CHANGE_STOPPED],
+  ['deleteOrderNote', CHANGE_STOPPED],
+  ['setOrderCustomFields', CHANGE_STOPPED],
+  ['setOrderCustomer', CHANGE_STOPPED],
+  ['transitionOrderToState', CHANGE_STOPPED],
+  ['transitionFulfillmentToState', CHANGE_STOPPED],
+  ['transitionPaymentToState', CHANGE_STOPPED],
+]);
+
+@Injectable()
+export class StoppedChangeInterceptor implements NestInterceptor {
+  intercept(context: ExecutionContext, next: CallHandler) {
+    const { isGraphQL, info } = parseContext(context);
+    if (!isGraphQL || info.parentType !== info.schema.getMutationType() || !info.schema.getQueryType()?.getFields().administrators) return next.handle();
+    const message = messages.get(info.fieldName);
+    if (!message) return next.handle();
+
+    // Vendure's @Transaction returns of(promise). Await it here, outside the resolver, to catch a failed commit too.
+    return defer(async () => {
+      try {
+        return await lastValueFrom(next.handle());
+      } catch (error) {
+        throw transientKind(error) === 'deadlock' ? new UserInputError(message) : error;
+      }
+    });
+  }
+}

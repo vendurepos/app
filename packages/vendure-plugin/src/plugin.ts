@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { OnApplicationBootstrap } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import {
   defaultFulfillmentProcess, defaultRefundProcess,
   SettingsStoreScopes,
@@ -18,6 +19,7 @@ import { TallyReportsController } from './api/reports.controller';
 import { TallyShopHistoryEntryResolver, TallyShopRefundResolver } from './api/shop-api';
 import { TallyProductEditController } from './api/product-edit.controller';
 import { TallyStockEditController } from './api/stock-edit.controller';
+import { StoppedChangeInterceptor } from './api/stopped-change.interceptor';
 import { TallyTerminalController } from './api/terminal.controller';
 import { orderCustomFields, orderLineCustomFields, registerOrderIndexes } from './config/custom-fields';
 import { tallyReconcilePendingRefundsTask } from './config/pending-refund-task';
@@ -147,6 +149,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
   providers: [OrderCreateService, PaymentMethodsService, RegisterService, MoneyUnitsService, RegisterApprovalService, RefundService, ReportService, StoreSetupService, DisplaySignallingService, ReceiptEmailLimits,
     PendingRefundReconciler, RefundRefusals, StoreEpochService, CashierCheckService,
     CouponCodesService, CouponPricingService, TallyTerminalService, ProductEditService, ShippingMethodsService,
+    { provide: APP_INTERCEPTOR, useClass: StoppedChangeInterceptor },
     { provide: TALLY_DISPLAY_OPTIONS, useFactory: () => TallyPosPlugin.options.customerDisplay ?? {} },
     { provide: TALLY_PLUGIN_OPTIONS, useFactory: () => TallyPosPlugin.options },
     { provide: TALLY_RECEIPT_EMAIL, useFactory: () => receiptEmailCaps(TallyPosPlugin.options.receiptEmail) }],
