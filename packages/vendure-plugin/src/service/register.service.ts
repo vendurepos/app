@@ -23,7 +23,7 @@ import {
 } from './command-ledger';
 // A namespace import: RegisterService has its own claim and replayAnswer methods.
 import * as ledger from './command-ledger';
-import { REGISTER_LOCK_NAMESPACE, REGISTER_VERSIONS } from './constants';
+import { REGISTER_LOCK_NAMESPACE, REGISTER_VERSIONS, TALLY_PLUGIN_OPTIONS } from './constants';
 import { TransientCommandError } from './errors';
 import { MoneyUnitsService, moneyUnitsExponentGap } from './money-units.service';
 import { OrderCreateService, TEST_HOOKS_ENV } from './order-create.service';
@@ -54,8 +54,7 @@ const countedMovements = (movementIds: string[], sessionMovements: TallyRegister
 export const closeApprovalVariance = (counted: Record<string, number>, expected: Record<string, number>) =>
   ({ ...deriveVariance(counted, expected), cash: (counted.cash ?? 0) - (expected.cash ?? 0) });
 
-/** The plugin's `init` options, read at each command so a test may toggle them. */
-export const TALLY_PLUGIN_OPTIONS = Symbol('TALLY_PLUGIN_OPTIONS');
+export { TALLY_PLUGIN_OPTIONS };
 export type RegisterApprovalOptions = { registerApproval?: { thresholdMinor: number } };
 // Register v3 (ADR-082): the closure's opaque proof and the two refusals, which the vendored copies predate.
 type ClosureSubmitPayload = RegisterClosureSubmitPayload & {

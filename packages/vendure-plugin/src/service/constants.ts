@@ -1,3 +1,6 @@
+/** The plugin's `init` options, read at each command so a test may toggle them. */
+export const TALLY_PLUGIN_OPTIONS = Symbol('TALLY_PLUGIN_OPTIONS');
+
 // The one walk-in placeholder customer shared by every channel. Its own module, so StoreSetupService and
 // OrderCreateService share it without importing each other.
 export const WALK_IN_EMAIL = 'walk-in@vendurepos.invalid';

@@ -7,6 +7,7 @@ import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from
 import { loggerCtx } from '../service/errors';
 import { ConvergenceAbortError, PendingRefundReconciler, REFUND_RUNNING, tillRefundKey } from '../service/pending-refund-reconciler';
 import { refundItemsExceeded } from '../service/refund-items-left';
+import { withinStripeReadBudget } from '../service/stripe-read-budget';
 import { StripeConfigurationError, StripeRequestError, StripeTerminalClient, type StripePaymentIntent, type StripeRefund } from '../service/stripe-terminal-client';
 import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
 
@@ -111,7 +112,7 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
       const tender = metadata.tender;
       const id = tender?.reference;
       if (typeof id !== 'string' || !/^pi_[A-Za-z0-9]{1,255}$/.test(id)) return decline('no Stripe PaymentIntent id on the payment');
-      const verify = () => Promise.resolve().then(() => clientFor(args.secretKey).retrievePaymentIntent(id)).then(pi => {
+      const verify = () => withinStripeReadBudget(ctx, async ms => clientFor(args.secretKey).retrievePaymentIntent(id, ms)).then(pi => {
         if (pi.status !== 'requires_capture' && pi.status !== 'succeeded') return decline(`PaymentIntent ${id} is ${pi.status}`);
         if (pi.status === 'requires_capture' && pi.amount_capturable !== amount) return decline(`PaymentIntent ${id} has ${pi.amount_capturable} capturable, expected ${amount}`);
         if (pi.status === 'succeeded' && pi.amount_received !== amount) return decline(`PaymentIntent ${id} has ${pi.amount_received} captured, expected ${amount}`);

@@ -1,10 +1,8 @@
+import type { RequestContext } from '@vendure/core';
 import { STRIPE_NON_TWO_DECIMAL_CURRENCIES } from '../config/stripe-terminal-handler';
 import { minorToMajor } from '../vendored/money';
+import { STRIPE_READ_LIMIT_MS, withinStripeReadBudget } from './stripe-read-budget';
 import type { StripeDispute, StripeRefund, StripeTerminalClient } from './stripe-terminal-client';
-
-/** #1153: the lookup runs inside the sale's transaction, so it is bounded; a sale never waits longer for a note.
- * It must stay below STOCK_LOCK_TIMEOUT: the sale holds its stock rows meanwhile, and another sale of the same variant fails at that timeout. */
-export const STRIPE_RECORDING_LOOKUP_DEADLINE_MS = 3_000;
 
 // Stripe sends these two in hundredths, although they have no decimals (docs.stripe.com/currencies, "Special cases": 5 ISK is sent as 500).
 const SENT_IN_HUNDREDTHS = new Set(['ISK', 'UGX']);
@@ -32,12 +30,12 @@ async function read(kind: 'refund' | 'dispute', currency: string, list: () => Pr
   }
 }
 
-/** #1153: what Stripe shows was given back on card payments it had captured before this sale; undefined when nothing. Never throws. */
-export async function stripeRecordingNote(legs: Array<{ paymentIntentId: string; clientFor: () => StripeTerminalClient }>, currency: string): Promise<string | undefined> {
+/** #1153: what Stripe shows was given back on card payments it had captured before this sale; undefined when nothing. Never throws. The lists wait within `ctx`'s Stripe read budget (#1302), or `limitMs` without one. */
+export async function stripeRecordingNote(legs: Array<{ paymentIntentId: string; clientFor: () => StripeTerminalClient }>, currency: string, ctx?: RequestContext, limitMs = STRIPE_READ_LIMIT_MS): Promise<string | undefined> {
   const notes = await Promise.all(legs.map(async ({ paymentIntentId, clientFor }) => {
     const reads = await Promise.all([
-      read('refund', currency, () => clientFor().listRefunds(paymentIntentId, STRIPE_RECORDING_LOOKUP_DEADLINE_MS)),
-      read('dispute', currency, () => clientFor().listDisputes(paymentIntentId, STRIPE_RECORDING_LOOKUP_DEADLINE_MS)),
+      read('refund', currency, () => withinStripeReadBudget(ctx, (ms = limitMs) => clientFor().listRefunds(paymentIntentId, ms))),
+      read('dispute', currency, () => withinStripeReadBudget(ctx, (ms = limitMs) => clientFor().listDisputes(paymentIntentId, ms))),
     ]);
     const shown = reads.map(({ text }) => text).filter(Boolean).join('; ');
     const failed = reads.filter(({ error }) => error !== undefined);
