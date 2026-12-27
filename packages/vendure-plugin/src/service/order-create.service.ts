@@ -51,7 +51,7 @@ import { resolveTaxCategory } from './tax-class';
 import { taxExemptPayloadErrors, taxExemptReasonErrors } from './tax-exempt';
 import { type CashierCheckRefused, cashierCheckRefusedNote, verifyCashierCheck } from './cashier-attribution';
 import { taxRoundingFor, type TaxRounding } from './tax-rounding';
-import { MAX_INT4, maxMoneyMinor, valueRangeErrors } from './value-ranges';
+import { MAX_INT4, MAX_STRING, maxMoneyMinor, valueRangeErrors } from './value-ranges';
 
 /**
  * @deprecated Read `warnings`. It carries `tax_rate_mismatch` since app#528 and `total_mismatch` since app#528 half 2.
@@ -560,6 +560,7 @@ export class OrderCreateService {
   // include tax is refused, whatever the payload's own mode says.
   // This runs before the payload checks so an inclusive-mode payload from an inclusive-channel till gets the channel's answer.
   private exemptChannelRefusal(ctx: RequestContext, command: CommandEnvelope<OrderCreatePayload>): OrderCreateResult | undefined {
+    if (command.payload.clientOrderId.length > MAX_STRING) return undefined;
     if (TAX_EXEMPT_SUPPORT.taxExempt && (command.payload as { taxExempt?: unknown }).taxExempt === true && ctx.channel.pricesIncludeTax) {
       return refuse(command.id, 'tax_exempt_prices_include_tax', 'Tax exemption is unavailable on a channel whose prices include tax');
     }

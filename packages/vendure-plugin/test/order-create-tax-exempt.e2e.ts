@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { ConfigService, Logger, Order, RequestContextService, TransactionalConnection, User } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -323,6 +323,31 @@ describe('order.create per-sale tax exemption', () => {
     try {
       await setMode(true);
       expect(await runAnonymous(mug())).toMatchObject({ status: 'rejected', error: { code: 'tax_exempt_prices_include_tax' } });
+    } finally {
+      await setMode(false);
+    }
+  });
+
+  it('E18a: a 3000-character clientOrderId is rejected without storing the refusal (#1381)', async () => {
+    const command = mug();
+    command.payload.clientOrderId = randomBytes(1500).toString('hex');
+    try {
+      await setMode(true);
+      expect(await run(command)).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload',
+        message: expect.stringContaining('clientOrderId: expected at most 255 characters') } });
+      expect(await connection.rawConnection.getRepository(TallyCommand).countBy({ id: command.id })).toBe(0);
+    } finally {
+      await setMode(false);
+    }
+  });
+
+  it('E18b: a 255-character clientOrderId keeps the channel refusal (#1381)', async () => {
+    const command = mug();
+    command.payload.clientOrderId = 'a'.repeat(255);
+    try {
+      await setMode(true);
+      expect(await run(command)).toMatchObject({ status: 'rejected', error: { code: 'tax_exempt_prices_include_tax' } });
+      expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toMatchObject({ status: 'rejected' });
     } finally {
       await setMode(false);
     }
