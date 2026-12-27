@@ -235,6 +235,17 @@ When `order.create` records a sale whose card Stripe had already captured, and S
 
 While `order.create` holds the stock rows of a sale, it reads each card payment at Stripe. For a card that Stripe had already captured, it also reads the refunds and disputes. All these waits together last at most 3,000 ms. `TallyPosPlugin.init({ stripeReadLimitMs })` sets another limit, a whole number from 1 to 4,999. It must stay below 5,000, because another sale of the same product waits 5 seconds for those rows and then fails. The default was chosen from times measured on a Stripe test account, and a live account can be slower. If the limit passes while a card payment is read, the sale is undone, that attempt charges no card, and the answer is 503. The till can send the same sale again, and it uses the same card authorization. If the limit passes while the refunds and disputes are read, the sale is saved, and the private note says that they could not be read. The charge itself, and the requests that follow a failed charge, have no limit yet (#1397).
 
+What the limit changes when Stripe is slow: the time from the first send of one card sale until the store had it. These are test runs with a simulated Stripe that was slow for the first 20 seconds, and the sale was sent again 1 second after each 503. The card was charged once in every run.
+
+| A read at Stripe takes | Without a limit | With the default limit |
+|---|---|---|
+| 2 seconds | 8.2 s | 21.7 s, after two 503 answers |
+| 5 seconds | 20.2 s | 24.5 s, after one 503 answer |
+| 9 seconds | 27.3 s | 22.3 s, after one 503 answer |
+| 10 seconds, but only the first one | 10.2 s | 4.3 s, after one 503 answer |
+
+A store whose Stripe is often slow may raise `stripeReadLimitMs`, up to 4,999.
+
 ### Shipping methods
 
 `GET /tally/v1/info` lists the channel's shipping methods as `shippingMethods` with `id` (the method's code) and
