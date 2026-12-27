@@ -9,6 +9,7 @@ import type { FulfillmentProcess, Injector, OrderItemPriceCalculationStrategy, P
 import { isPosOrder } from '../api/shop-api';
 import { IN_STORE_COLLECTION, MAX_CASH_ROUNDING_INCREMENT_MINOR } from '../service/constants';
 import { loggerCtx } from '../service/errors';
+import { refundItemsExceeded } from '../service/refund-items-left';
 
 export const TALLY_PAYMENT_METHOD_CODE = 'tally-pos';
 export const TALLY_SHIPPING_METHOD_CODE = 'tally-in-store';
@@ -309,9 +310,11 @@ export const tallyPaymentHandler = new PaymentMethodHandler({
     }
     const refunds = await paymentConnection.getRepository(ctx, Refund).find({ where: { paymentId: payment.id } });
     const total = refunds.filter(refund => refund.state !== 'Failed').reduce((sum, refund) => sum + refund.total, 0) + amount;
-    return total > payment.amount
-      ? failed(`refund_exceeds_payment: refund ${amount} would take this payment's refunds to ${total}, above its ${payment.amount}; nothing was refunded, reload the order`)
-      : { state: 'Settled' };
+    if (total > payment.amount) {
+      return failed(`refund_exceeds_payment: refund ${amount} would take this payment's refunds to ${total}, above its ${payment.amount}; nothing was refunded, reload the order`);
+    }
+    const exceeded = await refundItemsExceeded(paymentConnection, ctx, payment, order.id, input.lines);
+    return exceeded ? failed(exceeded) : { state: 'Settled' };
   },
 });
 
