@@ -208,11 +208,13 @@ describe('#1261: an admin cancel and a till refund never put the same items back
   it.each([
     ['read committed', 'tracked', FREE], ['repeatable read', 'tracked', FREE], ['serializable', 'tracked', FREE],
     ['repeatable read', 'untracked', UNTRACKED], ['serializable', 'untracked', UNTRACKED],
-  ] as const)('B: a till refund at %s that waited behind a cancel does not restock the cancelled %s line again', async (level, _, item) => {
+    // The dashboard's cancelOrder writes the order row itself (#1299); for another caller only forCancellation does.
+    ['repeatable read', 'untracked (service)', UNTRACKED, cancelInService], ['serializable', 'untracked (service)', UNTRACKED, cancelInService],
+  ] as const)('B: a till refund at %s that waited behind a cancel does not restock the cancelled %s line again', async (level, _, item, by = cancel) => {
     const sale = await sell(2, [item, MUG]);
     const command = refund(sale, 2);
     const [answer, response] = await race(
-      () => cancel(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 2 }]), () => send(command, level));
+      () => by(sale, 'read committed', [{ orderLineId: sale.lines[0].id, quantity: 2 }]), () => send(command, level));
     const after = { state: 'Delivered', lines: [{ stock: 0, cancelled: 2 }, { stock: -2, cancelled: 0 }] };
     expect(await stored(sale)).toEqual(after);
     expect(answer).toEqual({ state: 'Delivered' });
