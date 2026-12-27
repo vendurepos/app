@@ -237,7 +237,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
       release();
       await Promise.allSettled([dashboard, till]);
     }
-    expect(await dashboard).toEqual({ refundOrder: { total: amount, state: answer === 'failed' ? 'Failed' : 'Settled' } });
+    expect(await dashboard).toEqual({ refundOrder: { total: amount, state: answer === 'failed' ? 'Failed' : answer === 'pending' ? 'Pending' : 'Settled' } });
     return till;
   }
   /** The refunds this till refund sent to Stripe since the last mockClear. */
@@ -1824,5 +1824,81 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(postedBy(nothing.command.payload.clientRefundId)).toEqual([]);
     expect((await readOrder(nothing.order.id)).payments.flatMap(row => row.refunds.map(refund => [row.id, refund.total, refund.state])).sort())
       .toEqual([...nothing.others, [cashOf(nothing), 300, 'Settled']].sort());
+  });
+
+  // #1320: an order with one card, alone or beside cash. The row numbers are those of the table in the PR.
+  /** One mug (1000 with tax) and one print (5625), so that the card has room for a second refund of the mug. Cash pays 3000, the card the rest. */
+  async function mugAndPrintSale(tenders: Array<'card' | 'cash'>) {
+    const sale = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }, { variantId: variantIds.print[0], quantity: 1, unitPriceMinor: 4500 }]);
+    sale.payload.payments = tenders.map(tender => tender === 'cash' ? { clientPaymentId: randomUUID(), method: 'cash', amountMinor: 3000 }
+      : { clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: sale.payload.totalMinor - (tenders.includes('cash') ? 3000 : 0) });
+    const result = await post(sale);
+    expect(result).toMatchObject({ status: 'applied' });
+    const order = await readOrder(result.serverRefs!.orderId);
+    const payment = (await payments().findBy({ id: In(order.payments.map(row => decode(row.id))) })).find(row => row.metadata.tender.method === 'external')!;
+    const pi = 'pi_' + randomUUID().replaceAll('-', '');
+    const metadata: Payment['metadata'] = { ...payment.metadata, tender: { ...payment.metadata.tender, reference: pi }, stripe: { paymentIntentId: pi, brand: 'visa', last4: '4242' } };
+    await payments().update(payment.id, { method: 'stripe-terminal', transactionId: pi, metadata });
+    return { order, pi, paymentId: payment.id, encoded: encode(payment.id) };
+  }
+  /** The till's refund of the one item that costs `totalMinor`. */
+  async function itemRefund(order: ReadOrder, totalMinor: number, destination = 'original_method') {
+    const command = await refundFor(order);
+    const lines = order.lines.filter(line => line.proratedLinePriceWithTax === totalMinor).map(line => ({ orderLineId: line.id, quantity: 1, restock: true }));
+    expect(lines).toHaveLength(1);
+    return { ...command, payload: { ...command.payload, lines, destination, totalMinor } };
+  }
+  /** All refunds of the order: the rows on every payment in Vendure, cash included, and what Stripe holds on the card. */
+  async function allRefunds(order: ReadOrder) {
+    const rows = (await readOrder(order.id)).payments.flatMap(row => row.refunds.map(refund => [row.id, refund.total, refund.state]));
+    return { rows: rows.sort(), stripe: stripe.map(entry => [entry.payment_intent, entry.amount, entry.status]) };
+  }
+
+  [
+    { name: 'row 1: card', tenders: ['card'] as const },
+    { name: 'row 2: cash, then card', tenders: ['cash', 'card'] as const },
+    { name: 'row 3: cash, then card, refunded in cash', tenders: ['cash', 'card'] as const, destination: 'cash' },
+    { name: 'row 4: card, then cash', tenders: ['card', 'cash'] as const },
+    { name: 'row 6: card, and Stripe fails the dashboard refund', tenders: ['card'] as const, answer: 'failed', state: 'Failed' },
+    { name: 'row 7: card, and the dashboard refund stays pending', tenders: ['card'] as const, answer: 'pending', state: 'Pending' },
+  ].forEach(({ name, tenders, destination, answer = 'succeeded', state = 'Settled' }) => it(`(y1) ${name}: a mug in flight in the dashboard counts for a till refund of the same mug, unless Stripe fails it (#1320)`, async () => {
+    const sale = await mugAndPrintSale([...tenders]);
+    const { order, pi, encoded } = sale;
+    const command = await itemRefund(order, 1000, destination);
+    const [{ orderLineId }] = command.payload.lines;
+    const result = await whileInFlight(cardOf(sale), command, { amount: 1000, lines: [{ orderLineId, quantity: 1 }], answer });
+    const paid = answer === 'failed';
+    expect(result).toMatchObject(paid ? appliedOn(cardOf(sale), 1000)
+      : { status: 'rejected', error: { code: 'quantity_exceeds', data: { lines: [{ orderLineId, quantity: 1, refundableQuantity: 0 }] } } });
+    expect(postedBy(command.payload.clientRefundId)).toEqual(paid ? [[pi, 1000]] : []);
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1000, state], ...(paid ? [[encoded, 1000, 'Settled']] : [])],
+      stripe: [[pi, 1000, answer], ...(paid ? [[pi, 1000, 'succeeded']] : [])] });
+  }));
+
+  it('(y2) row 5: an amount in flight on the card is counted before the till refunds the whole order, and a new refund of the rest is paid on the card and in cash (#1320)', async () => {
+    const sale = await cardFirstSale();
+    const { order, pi, encoded } = sale;
+    const command = await moneyRefund(order, 1000);
+    expect(await whileInFlight(cardOf(sale), command, { amount: 200 })).toMatchObject({ status: 'rejected',
+      error: { code: 'amount_mismatch', data: { expectedMinor: 1000, serverMinor: 800 } } });
+    expect(postedBy(command.payload.clientRefundId)).toEqual([]);
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 200, 'Settled']], stripe: [[pi, 200, 'succeeded']] });
+    const rest = await moneyRefund(order, 800);
+    expect(await post(rest)).toMatchObject({ status: 'applied', refund: { totalMinor: 800, refunds: [
+      { paymentId: encoded, totalMinor: 300, state: 'Settled' }, { paymentId: cashOf(sale), totalMinor: 500, state: 'Settled' }] } });
+    expect(postedBy(rest.payload.clientRefundId)).toEqual([[pi, 300]]);
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 200, 'Settled'], [encoded, 300, 'Settled'], [cashOf(sale), 500, 'Settled']].sort(),
+      stripe: [[pi, 200, 'succeeded'], [pi, 300, 'succeeded']] });
+  });
+
+  it('(y3) row 8: with the mug in flight in the dashboard, a till refund of the print is paid too (#1320)', async () => {
+    const sale = await mugAndPrintSale(['card']);
+    const { order, pi, encoded } = sale;
+    const command = await itemRefund(order, 5625);
+    const mug = order.lines.find(line => line.proratedLinePriceWithTax === 1000)!;
+    expect(await whileInFlight(cardOf(sale), command, { amount: 1000, lines: [{ orderLineId: mug.id, quantity: 1 }] })).toMatchObject(appliedOn(cardOf(sale), 5625));
+    expect(postedBy(command.payload.clientRefundId)).toEqual([[pi, 5625]]);
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1000, 'Settled'], [encoded, 5625, 'Settled']],
+      stripe: [[pi, 1000, 'succeeded'], [pi, 5625, 'succeeded']] });
   });
 });

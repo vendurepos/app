@@ -169,10 +169,10 @@ export class RefundService {
         const isTender = (payment: Payment) => payment.metadata?.tender && payment.state === 'Settled';
         const loaded = await loadPayments();
         const split = loaded.filter(payment => isTender(payment) && isTallyStripePayment(payment));
-        // #1309: an admin refund that holds a card's lock commits while this waits for it. With two or more cards, wait here and read again, so that everything below counts that refund before any card is paid.
+        // #1309: an admin refund that holds a card's lock commits while this waits for it. With one card or more, wait here and read again, so that everything below counts that refund before anything is paid.
         // #1046: sorted, and after the order row: the order order.create (#1030) and the admin rejection use, so a split-card refund cannot deadlock against them.
-        if (split.length > 1) await lockIntents(split);
-        const payments = split.length > 1 ? await loadPayments() : loaded;
+        if (split.length) await lockIntents(split);
+        const payments = split.length ? await loadPayments() : loaded;
         const tenders = payments.filter(isTender);
         const cards = tenders.filter(isTallyStripePayment);
         const approvals = this.connection.getRepository(tx, TallyRegisterApproval);
@@ -195,7 +195,7 @@ export class RefundService {
         const askStripe = async (asking = cards, keepUnread = false) => {
           if (asked) return; // #1328: a late refund asks early; a second answer would count its money twice.
           asked = true;
-          await lockIntents(cards); // For an order with one card; two or more are locked already.
+          await lockIntents(cards); // Locked already, except a card payment that became Settled between the two reads.
           const lookups = await Promise.all(asking.map(payment => this.reconciler.findTillRefund(tx, payment, payload.clientRefundId).catch(error => {
             if (!keepUnread) throw error;
             readErrors.set(payment, new Error(`refund_uncertain: could not read the refunds of ${payment.transactionId}`));
@@ -435,8 +435,6 @@ export class RefundService {
             throw refusal(card, 'payment_method_unavailable', `${mismatch(card.method, newest.metadata.stripeRefundId, newest.total)}; ${tail()}`);
           }
         }
-        // Every card is locked by now: one card since askStripe (#1321), two or more since before their refunds were read (#1309).
-        if (stripe && cards.length < 2) await lockIntents(cards);
         const paidNow: PaidNow[] = [];
         const lateNote: { found: string[]; paid: string[] } = { found: [], paid: [] };
         for (const { payment, share } of plan) {
