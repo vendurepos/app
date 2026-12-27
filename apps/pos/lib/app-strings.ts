@@ -435,7 +435,7 @@ export const APP_EN = {
   'vendurepos.parked_discard.gone': 'This parked sale is no longer on this till.',
   'vendurepos.parked_discard.changed': 'This parked sale changed while the store answered. Nothing was discarded; try again.',
   'vendurepos.pay_gate.open_register': 'Open the register to take payment.',
-  'vendurepos.receipt_hold.wait': 'Not paid yet: the store has not confirmed the card payment. Printing waits until it does.',
+  'vendurepos.receipt_hold.wait': 'Card approved, waiting for the store. Don’t take this payment again: the till keeps sending the sale by itself. Printing waits until the store confirms it.',
   'vendurepos.receipt_hold.not_paid': 'Not paid: the store did not take the card payment. Check this sale in Orders before giving a receipt.',
   'vendurepos.products.col_image': 'Image',
   'vendurepos.products.col_name': 'Name',
