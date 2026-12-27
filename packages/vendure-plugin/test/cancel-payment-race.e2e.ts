@@ -10,9 +10,10 @@ import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 const CANCEL_STOPPED = 'Another change was running at the same moment, so the cancelled payment was not saved. '
-  + 'The card may already be released. Cancel the payment again.';
+  + 'The card may already be released. Reload the order, and cancel the payment again if it is still authorized.';
 const MODIFY_STOPPED = 'Another change was running at the same moment, so this change was not saved. '
-  + 'If it paid money back, check the payment provider first: the refund may already be paid. Then reload the order and try again.';
+  + 'If it paid money back, the refund may already be paid: check the payment provider first. '
+  + 'If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.';
 
 const bounded = <T>(work: Promise<T>) => Promise.race([work, new Promise<never>((_, reject) => {
   setTimeout(() => reject(new Error('Timed out after 15 s')), 15_000).unref();

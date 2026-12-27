@@ -152,7 +152,8 @@ describe('#1317: a modify and a cancel, or two modifies, of one till order at on
   const kept = { state: 'Modifying' };
   const shows = (quantity: number, totalWithTax: number) => ({ ...kept, totalWithTax, lines: [{ quantity }] });
   const failed = { errors: ['Another change was running at the same moment, so this change was not saved. '
-    + 'If it paid money back, check the payment provider first: the refund may already be paid. Then reload the order and try again.'] };
+    + 'If it paid money back, the refund may already be paid: check the payment provider first. '
+    + 'If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.'] };
   const surcharge = { adjustOrderLines: undefined, surcharges: [{ description: 'Gift wrap', price: 100, priceIncludesTax: true }] };
   it.each<[string, number, Record<string, unknown>, Level, Awaited<ReturnType<typeof facts>>, Answer]>([
     ['1: a modify to 5', 5, {}, 'read committed', { total: 5000, lines: [{ quantity: 5, stock: -2, allocated: 3 }], refunds: [] }, shows(5, 5000)],

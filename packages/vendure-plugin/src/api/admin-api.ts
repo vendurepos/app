@@ -120,9 +120,9 @@ export class TallyAdminRefundResolver {
 
 // #1396: two admin actions can each hold what the other needs, and then Postgres stops one of them.
 // modifyOrder has its own text, because it pays refunds before it saves.
-const CANCEL_PAYMENT_STOPPED = 'Another change was running at the same moment, so the cancelled payment was not saved. The card may already be released. Cancel the payment again.';
+const CANCEL_PAYMENT_STOPPED = 'Another change was running at the same moment, so the cancelled payment was not saved. The card may already be released. Reload the order, and cancel the payment again if it is still authorized.';
 const CHANGE_STOPPED = 'Another change was running at the same moment, so this change was not saved. Reload the order and try again.';
-const MODIFY_STOPPED = 'Another change was running at the same moment, so this change was not saved. If it paid money back, check the payment provider first: the refund may already be paid. Then reload the order and try again.';
+const MODIFY_STOPPED = 'Another change was running at the same moment, so this change was not saved. If it paid money back, the refund may already be paid: check the payment provider first. If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.';
 
 @Resolver()
 export class TallyAdminResolver {
