@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { Args, Mutation, Parent, Query, ResolveField, Resolver } from '@nestjs/graphql';
 import { Allow, ChannelService, Ctx, ID, Logger, Order, OrderService, Payment, PaymentMethod, Permission, Refund, RequestContext, RequestContextCacheService, RoleService, Transaction, TransactionalConnection, UserInputError, idsAreEqual, isGraphQlErrorResult } from '@vendure/core';
-import type { CancelOrderInput, ModifyOrderInput } from '@vendure/common/lib/generated-types';
+import type { CancelOrderInput, ModifyOrderInput, RefundOrderInput } from '@vendure/common/lib/generated-types';
 import { IsNull, Not } from 'typeorm';
 import { tallyPosResetDisplayDevice } from '../config/permissions';
 import { POS_TILL_PERMISSIONS, POS_TILL_ROLE_CODE } from '../config/pos-till-role';
@@ -12,6 +12,7 @@ import { loggerCtx } from '../service/errors';
 import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
 import { PendingRefundReconciler } from '../service/pending-refund-reconciler';
+import { paidItemPrices, refundAbovePaid } from '../service/refund-items-left';
 import { isTallyStripePayment } from '../service/stripe-marker';
 import { isPosOrder } from './shop-api';
 
@@ -59,10 +60,23 @@ type TallyDisplayDeviceDisplay {
   lastSeenAt: DateTime
 }
 
+"What the customer paid for an item that has its own till discount."
+type TallyPaidItemPrice {
+  orderLineId: ID!
+  "How many of the item were sold."
+  quantity: Int!
+  "One item with tax, before the till discount. Vendure proposes this price for a refund."
+  priceWithTax: Money!
+  "One item with tax, after the till discount."
+  paidWithTax: Money!
+}
+
 extend type Query {
   tallyNeedsAdminCommands: [TallyNeedsAdminCommand!]!
   "The active channel's customer-display devices, most recent till call first. Needs TallyPosResetDisplayDevice."
   tallyDisplayDevices: [TallyDisplayDevice!]!
+  "The items of a till order in the active channel that have their own till discount. Empty for any other order. Needs ReadOrder."
+  tallyPaidItemPrices(orderId: ID!): [TallyPaidItemPrice!]!
 }
 
 "A refund tallyReconcilePendingRefunds checked, or found at Stripe and recorded."
@@ -145,6 +159,17 @@ export class TallyAdminResolver {
     return this.orders.cancelOrder(ctx, input);
   }
 
+  // #1414: Vendure's refundOrder, refused before any money moves when it asks more for the items it names than the customer paid.
+  // It throws because the dashboard calls a refund that comes back Failed "processed successfully", and shows an error as one.
+  @Transaction()
+  @Mutation()
+  @Allow(Permission.UpdateOrder)
+  async refundOrder(@Ctx() ctx: RequestContext, @Args() { input }: { input: RefundOrderInput }) {
+    const refusal = await refundAbovePaid(this.connection, ctx, input, (minor, currency) => this.reconciler.formatMoney(minor, this.reconciler.moneyPrecision(), currency));
+    if (refusal) throw new UserInputError(refusal);
+    return this.orders.refundOrder(ctx, input);
+  }
+
   @Transaction('manual')
   @Mutation()
   @Allow(Permission.UpdateOrder)
@@ -161,6 +186,13 @@ export class TallyAdminResolver {
   @Allow(Permission.UpdateOrder)
   tallyReconcilePendingRefunds(@Ctx() ctx: RequestContext, @Args() { orderId }: { orderId: ID }) {
     return this.reconciler.reconcileOrder(ctx, orderId, { recordFound: true });
+  }
+
+  @Query()
+  @Allow(Permission.ReadOrder)
+  async tallyPaidItemPrices(@Ctx() ctx: RequestContext, @Args() { orderId }: { orderId: ID }) {
+    const order = await this.connection.getRepository(ctx, Order).findOne({ where: { id: orderId, channels: { id: ctx.channelId } } });
+    return order && isPosOrder(order.customFields as Parameters<typeof isPosOrder>[0]) ? paidItemPrices(this.connection, ctx, order.id) : [];
   }
 
   @Mutation()

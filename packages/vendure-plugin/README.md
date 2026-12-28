@@ -579,6 +579,10 @@ A till or back office reads one register of the active channel, to show or repri
 - `/tally/v1/info` does not list the route. A plugin without it answers 404 with Vendure's own body.
 - A live `session` also carries `failedRefunds`: card refunds that Stripe failed after the session counted them, oldest first, as `{ refundId, method, amountMinor, observedAt, orderCode }`. `orderCode` is the Vendure order code of the sale the refund belongs to, so a till can name the order to retry or pay out. `expected` still counts them as refunded, and `observedAt` is the time the plugin saw the failure. It is additive at version 1 and is not on `GET /tally/v1/registers`.
 
+### Prices paid after a till discount
+
+The Admin query `tallyPaidItemPrices(orderId: ID!)` (`ReadOrder`) answers, for each item of a till order with its own till discount, `orderLineId`, `quantity` sold, `priceWithTax` before that discount and `paidWithTax`, both for one item.
+
 ### Refunds that stay Pending
 
 A card processor can accept a refund and pay it out later (ADR 0010). The plugin adds a refund process to `paymentOptions.refundProcess` that allows Pending → Pending, so such a refund stays `Pending` until it is known. If you set your own list, keep `defaultRefundProcess` in it. The process also re-reads each refund row under a lock on every transition, under any payment handler. A transition whose stored state has moved on, such as a second admin settling a refund already settled, is refused: `Refund <id> is Settled now, not Pending; reload the order before changing it`.
@@ -655,18 +659,22 @@ choosing items. **Known limits:**
 - The dashboard adds shipping to the amounts without naming it, so the shipping of the order is allowed once on top of the items.
   A second refund of an item that costs no more than the shipping is therefore not refused.
 - Two admins who refund the same item at the same moment, one on the card and one on another payment, can both be paid.
-- **The dashboard proposes too much for an item that was discounted at the till (#1414).** The refund window takes the price before
-  that discount: for a mug of 9.52 that the customer got for 4.76 it proposes 9.52. That is paid back when the payments of the
-  order have that much left. Refund such an item at the till, which takes the discount off. In a discounted
-  sale of several products from before #460 the till cannot refund one of them; use the dashboard for that. In the dashboard:
-  1. Choose the items and the shipping first. A later change of these puts the proposed amount back.
-  2. Tick **Override** and enter the total that the customer paid for the chosen items, plus the shipping if you refund it. The
-     order page shows the discount as "Surcharge: POS discount", without the name of the item. It is for the whole line: for one
-     of two mugs, take off half of it.
-  3. Check the amount on the **Refund** button before you press it.
+- One item of which several were sold can, over two payments, get up to its price on each of them.
+- When an amount that names items is split over two payments, the second part can be refused.
 
-  When the proposed amount is split over two payments, the second part can be refused.
-- When a fee or a cash rounding is added to an amount that is split over two payments, the second part can be refused.
+**More than the customer paid for the items (#1414).** The refund window proposes the price before a till discount: for a mug of
+9.52 that the customer got for 4.76 it proposes 9.52. A refund that names items and asks for more than the customer paid for them,
+plus the shipping of the order, is refused with a message that names the price paid. No money moves and no refund is recorded.
+
+- The **Till discounts** block on the order page shows what the customer paid for each discounted item. Choose the items and the
+  shipping first, then tick **Override** and enter that price, plus the shipping if you refund it. A later change of the items
+  puts the proposed amount back.
+- If **Return to stock** was ticked, the items are already back in stock after the refusal. Clear that box before you try again.
+- To pay back more as goodwill, refund an amount without choosing items.
+- **Known limits:** a till discount that is not linked to its item is not taken off, so the price before the discount can still be
+  paid back; the block says when that is so. A fee or a cash rounding that is added to the amount of chosen items is refused:
+  refund it without choosing items. When an admin adds more of a discounted item to an order that is not yet delivered, the price
+  paid is the average of all of them.
 
 **Known limit: a coupon-only change of an order.** When an admin modifies an order by changing only its coupons, and something
 else is changing the order at that moment, Vendure saves the change and marks it settled although its refund is `Failed`. Make that
