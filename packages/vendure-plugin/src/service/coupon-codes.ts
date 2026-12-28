@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   ConfigService, Customer, Logger, Promotion, PromotionItemAction, PromotionLineAction, PromotionOrderAction,
-  PromotionService, PromotionShippingAction, RequestContext, TransactionalConnection,
+  PromotionService, PromotionShippingAction, RequestContext, TransactionalConnection, TranslatorService,
 } from '@vendure/core';
 import { BusinessRejection, loggerCtx } from './errors';
 
@@ -40,6 +40,7 @@ export class CouponCodesService {
 
   constructor(
     private connection: TransactionalConnection, private promotionService: PromotionService, private config: ConfigService,
+    private translator: TranslatorService,
   ) {}
 
   refuse(ctx: RequestContext, code: string, kind: keyof typeof refusalTexts, errorCode: string = kind) {
@@ -124,7 +125,8 @@ export class CouponCodesService {
       }
       // Vendure keeps the side-effect hooks in non-public fields; bracket access lets us refuse them before pricing.
       if (actions.some(action => action?.['onActivateFn'] || action?.['onDeactivateFn'])) return this.refuse(ctx, code, 'side-effects');
-      promotions.push(promotion);
+      // #1419: Vendure stores the promotion's name with the discount, and validateCouponCode answers it untranslated.
+      promotions.push(this.translator.translate(promotion, ctx));
     }
     return { promotions };
   }

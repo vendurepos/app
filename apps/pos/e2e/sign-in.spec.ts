@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { devices, expect, test, type Page, type Request, type Response, type Route } from '@playwright/test';
 import { APP_EN } from '../lib/app-strings';
 import { CART_LINES, lineAction, openQuantityPopover } from './cart-line';
@@ -1131,6 +1133,80 @@ test('a coupon the store refuses at send is reopened and recorded at the price p
     expect(await storeOrders(sent[0].payload.clientOrderId)).toEqual([]);
   } finally {
     if (!deleted) await removePromotion();
+  }
+});
+
+/** Takes the discount's name out of a stored sale, as plugin 0.15.0 to 0.20.0 stored it (#1419). scripts/e2e.sh and smoke-web.sh name the compose project and the database. */
+function storeWithoutDiscountName(clientOrderId: string) {
+  const answer = execFileSync('docker', ['compose', 'exec', '-T', 'postgres', 'psql', '-X', '-U', 'vendure', '-d', process.env.VENDURE_DB_NAME ?? 'vendure',
+    '-v', 'ON_ERROR_STOP=1', '-v', `sale=${clientOrderId}`], {
+    cwd: resolve(__dirname, '../../../dev/vendure-store'),
+    encoding: 'utf8',
+    input: `UPDATE order_line line SET adjustments = (SELECT jsonb_agg(entry - 'description')::text FROM jsonb_array_elements(line.adjustments::jsonb) entry)
+      FROM "order" sale WHERE line."orderId" = sale.id AND sale."customFieldsTallyclientorderid" = :'sale' AND line.adjustments LIKE '%"description":%';`,
+  });
+  expect(answer.trim()).toBe('UPDATE 1');
+}
+
+test("coupon sales stored without and with the discount's name are listed, opened and refunded beside a plain sale (#1419)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const { sent, couponCode, removePromotion, admin } = await startCouponSale(page);
+  try {
+    const sold: string[] = [];
+    // Sells mugs for cash and answers the sale's id on the store, once it is there.
+    const sell = async (mugs: number, total: string, coupon: boolean) => {
+      for (let mug = 0; mug < mugs; mug++) await page.getByTestId('product-tile-Tally Fixture Mug').click();
+      if (coupon) await addCoupon(page, couponCode);
+      await expect(page.getByTestId('cart').getByTestId('cart-total')).toHaveText(total);
+      await checkout(page);
+      await typeAmount(page, '20.00');
+      await takePayment(page);
+      await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+      await page.getByTestId('receipt').getByTestId('new-sale').click();
+      const next = () => sent.map(({ payload }) => payload.clientOrderId).find((id) => !sold.includes(id));
+      await expect.poll(next).toBeTruthy();
+      const clientOrderId = next()!;
+      sold.push(clientOrderId);
+      let id = '';
+      await expect.poll(async () => {
+        const { orders } = await admin('query ($id: String!) { orders(options: { filter: { tallyClientOrderId: { eq: $id } } }) { items { id } } }', { id: clientOrderId });
+        return id = orders.items[0]?.id ?? '';
+      }, { timeout: 30_000 }).not.toBe('');
+      return id;
+    };
+    // 2 × 800 − 10 % = 1440, tax 273.6 -> 274: 1714. One mug: 720 + 137 = 857.
+    const old = await sell(2, '€17.14', true);
+    const fresh = await sell(1, '€8.57', true);
+    const plain = await sell(1, '€9.52', false);
+    // Orders reads the store when it opens, so the old sale is made before that.
+    storeWithoutDiscountName(sold[0]);
+
+    await page.getByTestId('orders-open').click();
+    await chooseTillOrders(page);
+    const panel = page.getByTestId('orders-panel');
+    for (const id of [old, fresh, plain]) await expect(panel.getByTestId(`order-row-${id}`)).toBeVisible({ timeout: 30_000 });
+
+    const sheet = page.getByTestId('refund-sheet');
+    const refundOneMug = async (id: string, total: string) => {
+      await panel.getByTestId(`order-open-${id}`).click();
+      await expect(page.getByTestId('order-sheet')).toContainText(total);
+      await sheet.getByTestId('refund-start').click();
+      await sheet.getByTestId(/^refund-qty-/).first().fill('1');
+      await sheet.getByTestId('refund-reason').fill('Damaged');
+      await expect(sheet.getByTestId('refund-total')).toHaveText('Refund €8.57');
+      await sheet.getByTestId('refund-submit').click();
+      await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €8.57 to the original payment.');
+    };
+    await refundOneMug(old, '€17.14');
+    await sheet.getByTestId('refund-start').click();
+    await expect(sheet.getByTestId('refund-form')).toContainText('1 left to refund');
+    await page.getByTestId('order-sheet-close').click();
+    await refundOneMug(fresh, '€8.57');
+    await expect(sheet.getByTestId('refund-start')).toHaveCount(0);
+    expect(await cspViolations(page)).toEqual([]);
+    expect(cspConsole).toEqual([]);
+  } finally {
+    await removePromotion();
   }
 });
 
