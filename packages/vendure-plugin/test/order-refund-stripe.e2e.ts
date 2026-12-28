@@ -3360,6 +3360,27 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await paidBack(order)).toBe(2000);
   });
 
+  it('(ad24) row 13: a refund that is pending at Stripe and settles after the minute still belongs to its cancel (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    status = 'pending';
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual({ refundOrder: { total: 1000, state: 'Pending' } });
+    status = 'succeeded';
+    await cancelBefore(order, 58);
+    await delay(3000);
+    stripe.at(-1)!.status = 'succeeded';
+    expect(await adminClient.query(parse('mutation Settle($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { state } }'), { orderId: order.id }))
+      .toEqual({ tallyReconcilePendingRefunds: [{ state: 'Settled' }] });
+    const refund = await connection.rawConnection.getRepository(Refund).findOneByOrFail({ paymentId: decode(encoded) });
+    const [cancel] = await connection.rawConnection.query(
+      `SELECT "createdAt" FROM history_entry WHERE "orderId" = $1 AND type = 'ORDER_CANCELLATION'`, [decode(order.id)]);
+    expect(refund.state).toBe('Settled');
+    expect(refund.updatedAt.getTime() - cancel.createdAt.getTime()).toBeGreaterThan(60_000);
+    expect(refund.createdAt.getTime() - cancel.createdAt.getTime()).toBeLessThan(60_000);
+    await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 2000 });
+    expect(await paidBack(order)).toBe(2000);
+  });
+
   it('(ad13) row 14: the till discount still covers both mugs after a return to stock (#1428)', async () => {
     const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2, discountMinor: 400 }), mug = itemOf(order, 2000);
     expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
