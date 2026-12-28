@@ -14,7 +14,7 @@ import { addCoupon, addOrderDiscount, enterCoupon } from './order-discount';
 import { installPressLog, reportPressLog } from './press-log';
 import { recordPrints } from './print-recorder';
 import { chooseTillOrders, dismissParkedSales, expectClosureCash, openAllProducts, openRegister, openRegisterPanel, parkSale, productTile } from './register';
-import { wedgeScan } from './wedge';
+import { timedKeys, wedgeScan } from './wedge';
 const OPEN_REGISTER_TEXT = APP_EN['vendurepos.pay_gate.open_register'];
 
 // TallyUI 6.46.0 charge-form.tsx labels the name field by charge kind.
@@ -24,6 +24,15 @@ const CHARGE_NAME_LABEL: Record<string, string> = { Fee: 'Fee Name', Shipping: '
 async function openSettings(page: Page, section: string) {
   await page.getByTestId('settings-open').click();
   await page.getByTestId(`settings-section-${section}`).click();
+}
+
+async function saveBarcodeSettings(page: Page, { gap, minLength }: { gap?: string; minLength?: string }) {
+  await openSettings(page, 'barcode');
+  if (gap) await page.getByTestId('scanner-key-gap').fill(gap);
+  if (minLength) await page.getByTestId('scanner-min-length').fill(minLength);
+  await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-saved')).toBeVisible();
+  await page.getByTestId('settings-back').click();
 }
 
 declare global {
@@ -556,6 +565,61 @@ test('a price typed on the keypad while the page is busy is not taken for a scan
   expect(times[0].handled).toBeGreaterThan(times[times.length - 1].pressed);
   await expect(page.getByTestId('price-popover-value')).toHaveCount(0);
   await expect(line).toContainText('€1,234.56');
+});
+
+test('a price whose first two keys come fast is written, not taken for a scan (TallyUI #3466)', async ({ page }) => {
+  await demoTill(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const line = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  await line.getByTestId('price-popover-trigger').click();
+  await expect(page.getByTestId('price-popover-value')).toBeVisible();
+  await timedKeys(page, [...'1234.56', 'Enter'], [10, 120, 120, 120, 120, 120, 120]);
+  await expect(page.getByTestId('price-popover-value')).toHaveCount(0);
+  await expect(line).toContainText('€1,234.56');
+});
+
+test('the cart keypads go by the scanner settings without a reload', async ({ page }) => {
+  await demoTill(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const line = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  await saveBarcodeSettings(page, { gap: '10' });
+  await line.getByTestId('price-popover-trigger').click();
+  await expect(page.getByTestId('price-popover-value')).toBeVisible();
+  await timedKeys(page, [...'1234.56', 'Enter'], Array(7).fill(15));
+  await expect(page.getByTestId('price-popover-value')).toHaveCount(0);
+  await expect(line).toContainText('€1,234.56');
+
+  await saveBarcodeSettings(page, { gap: '24', minLength: '12' });
+  await line.getByTestId('price-popover-trigger').click();
+  await expect(page.getByTestId('price-popover-value')).toBeVisible();
+  await timedKeys(page, [...'2345.67', 'Enter'], Array(7).fill(15));
+  await expect(page.getByTestId('price-popover-value')).toHaveCount(0);
+  await expect(line).toContainText('€2,345.67');
+});
+
+test('a short scan into an open keypad changes neither the price nor the quantity', async ({ page }) => {
+  await demoTill(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await saveBarcodeSettings(page, { minLength: '4' });
+  const line = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
+  const before = await line.innerText();
+  await line.getByTestId('price-popover-trigger').click();
+  const price = page.getByTestId('price-popover-value');
+  await expect(price).toBeVisible();
+  await wedgeScan(page, '40063');
+  await expect(page.getByTestId('scan-not-found')).toContainText('40063');
+  if (await price.isVisible()) await page.keyboard.press('Escape');
+  await expect(price).toHaveCount(0);
+  await expect(line).toHaveText(before, { useInnerText: true });
+
+  await openQuantityPopover(page, line);
+  await wedgeScan(page, '40064');
+  await expect(page.getByTestId('scan-not-found')).toContainText('40064');
+  const quantity = page.getByTestId('quantity-popover');
+  if (await quantity.isVisible()) await page.keyboard.press('Escape');
+  await expect(quantity).toHaveCount(0);
+  await expect(line.getByTestId('quantity-popover-trigger')).toHaveText('1');
+  await expect(line).toHaveText(before, { useInnerText: true });
 });
 
 test("an unmatched scan's notice is a line above the catalogue and the cart, however long the code", async ({ page }) => {
@@ -4708,6 +4772,13 @@ test("Settings › General › Cart columns show an item's image and SKU, and Sp
   await expect(lines.getByTestId('cart-line-sku')).toHaveText(['TALLY-MUG', 'TALLY-MUG']);
   await expect(lines.getByTestId('quantity-popover-trigger')).toHaveText(['1', '1']);
   await expect(cart.getByTestId('cart-total')).toHaveText(total);
+  await product.click();
+  await expect(lines).toHaveCount(3);
+  await expect(lines.getByTestId('quantity-popover-trigger')).toHaveText(['1', '1', '1']);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await wedgeScan(page, 'TALLY-MUG');
+  await expect(lines).toHaveCount(4);
+  await expect(lines.getByTestId('quantity-popover-trigger')).toHaveText(['1', '1', '1', '1']);
   await openSettings(page, 'general');
   await page.getByTestId('cart-column-price').click();
   await expect(page.getByTestId('cart-column-price')).toHaveAttribute('aria-checked', 'false');

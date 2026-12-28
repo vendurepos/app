@@ -26,3 +26,22 @@ export async function wedgeScan(page: Page, code: string, end: string[] = ['Ente
     }
   }, [...code, ...end]);
 }
+
+/**
+ * Keys with set times between them, however loaded the machine: gapsMs[i] separates key i from key i + 1.
+ * For keypads only, this types into no input field.
+ */
+export async function timedKeys(page: Page, keys: string[], gapsMs: number[]) {
+  await page.evaluate(({ keys, gapsMs }) => {
+    let value = performance.now() - gapsMs.reduce((sum, gap) => sum + gap, 0);
+    for (const [i, key] of keys.entries()) {
+      const target = document.activeElement ?? document.body;
+      const init = { key, bubbles: true, cancelable: true };
+      const event = new KeyboardEvent('keydown', init);
+      Object.defineProperty(event, 'timeStamp', { value });
+      target.dispatchEvent(event);
+      target.dispatchEvent(new KeyboardEvent('keyup', init));
+      if (i < gapsMs.length) value += gapsMs[i];
+    }
+  }, { keys, gapsMs });
+}
