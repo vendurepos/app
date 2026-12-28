@@ -2254,19 +2254,19 @@ describe('order.refund on Stripe Terminal tenders', () => {
     const mug = itemOf(order, 1000);
     expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
     const find = Repository.prototype.find;
-    let first = true;
+    let reads = 0;
     const spy = vi.spyOn(Repository.prototype, 'find').mockImplementation(async function (this: Repository<OrderLine>, options) {
       const rows = await find.call(this, options);
       const relations = options?.relations;
-      if (first && this.target === OrderLine && !Array.isArray(relations) && relations?.productVariant) {
-        first = false;
+      // The first read is the price check before the refund (#1414), the second is the check under the lock.
+      if (this.target === OrderLine && !Array.isArray(relations) && relations?.productVariant && ++reads === 2) {
         expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
       }
       return rows;
     });
     let answer;
     try { answer = await dashboardRefund(encoded, 1000, mug); } finally { spy.mockRestore(); }
-    expect(first).toBe(false);
+    expect(reads).toBeGreaterThanOrEqual(2);
     await mugRefused(answer, order, encoded, { rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
   });
 
