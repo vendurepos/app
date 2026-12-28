@@ -64,13 +64,14 @@ jobs:
 
   # The Vendure plugin is standalone npm with its own lockfile; it needs no secrets.
   plugin-e2e:
-    name: Vendure plugin e2e (shard ${{ matrix.shard }}/3)
+    name: Vendure plugin e2e (shard ${{ matrix.shard }}/5)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-    # 850 s across 61 files on 2026-11-21 is about 300 s per shard, so 15 minutes is 3x headroom.
+        shard: [1, 2, 3, 4, 5]
+    # Five shards since 2026-12-28: three took 8 to 15 minutes against the 15-minute limit, and one was cancelled by it (app#1422).
+    # The whole suite takes about 36 minutes on these runners. When a shard passes 12 minutes, add shards, not minutes.
     timeout-minutes: 15
     services:
       postgres:
@@ -102,7 +103,7 @@ jobs:
       - run: npm ci
       # Some e2e files read the build output (test/dashboard-packaging.e2e.ts reads dist/).
       - run: npm run build
-      - run: npx vitest run --maxWorkers=1 --shard=${{ matrix.shard }}/3
+      - run: npx vitest run --maxWorkers=1 --shard=${{ matrix.shard }}/5
 
   # A gate: it keeps the required check's name, and always() means a failed or cancelled shard can never leave it skipped.
   plugin:
