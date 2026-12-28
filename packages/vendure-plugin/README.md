@@ -658,7 +658,10 @@ choosing items. **Known limits:**
 
 - The dashboard adds shipping to the amounts without naming it, so the shipping of the order is allowed once on top of the items.
   A second refund of an item that costs no more than the shipping is therefore not refused.
-- Two admins who refund the same item at the same moment, one on the card and one on another payment, can both be paid.
+- Two admins who refund the same item at the same moment, one on a payment of this plugin and one on a payment of another plugin,
+  can both be paid.
+- When two admins refund different items of one order at the same moment, one on the card and one on another payment, the second
+  refund can be refused. It can be made again.
 - One item of which several were sold can, over two payments, get up to its price on each of them.
 - When an amount that names items is split over two payments, the second part can be refused.
 

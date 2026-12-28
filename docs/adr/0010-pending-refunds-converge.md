@@ -1,6 +1,6 @@
 # 0010. Pending card refunds converge without the merchant's scheduler
 
-- Status: Accepted (front desk, 2026-12-02, on app#613). Amended by decision 7 (front desk, 2026-12-05, app#735).
+- Status: Accepted (front desk, 2026-12-02, on app#613). Amended by decision 7 (front desk, 2026-12-05, app#735) and by decision 8 (front desk, 2026-12-28, app#1412).
 - Date: 2026-12-01
 - Issue: #598 part (b). Part (a) is app#611.
 
@@ -130,6 +130,15 @@ Vendure 3.7.3 behaves as follows:
    - After convergence, the handler reads the payment's refunds again under the lock. If a Pending row with no `stripeRefundId` carries this key, the refund is refused Failed with `refund_pending: a refund of {amount} on {pi} under this key is still waiting for Stripe; wait until it is recorded or marked as not reached, then reload the order`, and nothing is sent to Stripe.
    - A click that read the refunds before an earlier row existed rebuilds that row's key even after the row failed, and Stripe would replay its first answer to that key. So before the POST, when no live Stripe refund under the key is left to adopt (a live one that only a Failed row names is adopted, #604), if any row of the payment in any state carries this key, the refund is refused Failed with `refund_key_used: a {state} refund on {pi} already carries this refund's key; reload the order before refunding again`, and nothing is sent to Stripe. A row carries the key as its `tallyRefundKey`, or through its Stripe refund, which Stripe lists with this key. A retry after a fresh read gets a new key (the failed count moves on), and a row Stripe failed at once carries neither, so neither is refused.
    - The reconciler never adopts by key a Stripe refund that is already recorded on another row of the payment (as its `stripeRefundId` or `transactionId`), or that it adopted earlier in the same pass. The row is warned about, stamped `tallyCheckedAt` and left as it is. A Pending row left this way also gets, the first time, `tallyUnmatchedAt` and a private `ORDER_NOTE`: "Card refund of {amount} stays pending: Stripe's refund {id} under its key ({key}) is already recorded on another refund of this payment, so the POS does not record it twice. This refund still counts as paid out. Check the order's refunds in Stripe. Do not pay the customer again until you have." A Failed row gets no note: it does not count as paid out (app#738 item 1). Like any note, the first-time note counts as published: in the handler's pass, a later failure in the same pass refuses the refund with `convergence_incomplete` instead of rolling back and carrying on.
+
+8. **A dashboard card refund that names items also takes the order row** (app#1412; front desk, 2026-12-28).
+   - The card handler held only the PaymentIntent lock and the cash handler only the Order row, so a card refund and a cash refund of the same item, made at the same moment from two dashboards, did not see each other and were both paid.
+   - Before it counts the items, the card handler now tries the Order row `FOR NO KEY UPDATE SKIP LOCKED`, in the order of decision 1: PaymentIntent first, then the order, never waiting for the order. If the row is held, the refund is stored `Failed`, nothing is sent to Stripe, and the reason says that the order is being changed. The holder need not be a refund: a return to stock, a delivery or the till holds the same row.
+   - It writes the row back unchanged, so that a cash refund above READ COMMITTED that began before the card refund was saved fails instead of missing it.
+   - A refund that Stripe already has under this key is adopted without taking the row, because its money has already left Stripe. A cash refund of the same item at that moment is not stopped by it.
+   - A card refund of an amount without items does not take the row. Each payment has its own limit, so such a refund and another one at the same moment cannot pay back more than the payments together.
+   - Costs accepted by the front desk: the Order row is held during one Stripe request, at most 15 s, and other writes to that order wait that long (the till stops waiting after 10 s and sends its command again); two correct refunds of different items at the same moment need a second try.
+   - Found in the review: one refund that Vendure spreads over two cards holds the row over up to four requests, at most 60 s. The dashboard sends one request per payment, so this needs a direct API call without an amount.
 
 ## Consequences
 
