@@ -673,7 +673,8 @@ plus the shipping of the order, is refused with a message that names the price p
 - To pay back more as goodwill, refund an amount without choosing items.
 - **Known limits:** a till discount that is not linked to its item is not taken off, so the price before the discount can still be
   paid back; the block says when that is so. A fee or a cash rounding that is added to the amount of chosen items is refused:
-  refund it without choosing items.
+  refund it without choosing items. When an admin adds more of a discounted item to an order that is not yet delivered, the price
+  paid is the average of all of them.
 
 **Known limit: a coupon-only change of an order.** When an admin modifies an order by changing only its coupons, and something
 else is changing the order at that moment, Vendure saves the change and marks it settled although its refund is `Failed`. Make that
