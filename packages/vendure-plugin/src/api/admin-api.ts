@@ -78,6 +78,12 @@ type TallyRefundItemsLeft {
   quantityLeft: Int!
   "True when dashboard refunds of the item on several payments paid less than they name, so the count can be wrong. Check the order before refunding more."
   uncertain: Boolean!
+  "The line's quantity with the items added back that a dashboard refund returned to stock. Use it in place of OrderLine.quantity."
+  quantity: Int!
+  "The line's price with tax for that quantity, before the till's discount. Use it in place of proratedLinePriceWithTax."
+  lineTotalWithTax: Money!
+  "How many were cancelled in Vendure without a refund the store can match, and were not refunded since. The till cannot refund these; the dashboard can."
+  cancelled: Int!
 }
 
 extend type Query {

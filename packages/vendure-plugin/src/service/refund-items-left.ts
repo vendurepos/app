@@ -49,13 +49,17 @@ export async function refundItemsExceeded(
     + 'Reload the order and check the refunds on its other payments. If the customer is still owed money, refund the rest as an amount without choosing items.' : undefined;
 }
 
+async function cancellationsOf(connection: TransactionalConnection, ctx: RequestContext, orderId: ID) {
+  const history = connection.rawConnection.getMetadata('OrderHistoryEntry').target as Type<{
+    order: { id: ID }; type: string; createdAt: Date; data: { lines?: Array<{ orderLineId: ID; quantity: number }>; reason?: string };
+  }>;
+  return connection.getRepository(ctx, history).find({ where: { order: { id: orderId }, type: 'ORDER_CANCELLATION' } });
+}
+
 /** Each line of the order with how many of it were sold; `sum` adds up the quantities of the line in other rows. */
 async function soldLines(connection: TransactionalConnection, ctx: RequestContext, orderId: ID) {
   // Read history first so a cancellation between reads can only undercount.
-  const history = connection.rawConnection.getMetadata('OrderHistoryEntry').target as Type<{
-    order: { id: ID }; type: string; data: { lines?: Array<{ orderLineId: ID; quantity: number }> };
-  }>;
-  const cancellations = await connection.getRepository(ctx, history).find({ where: { order: { id: orderId }, type: 'ORDER_CANCELLATION' } });
+  const cancellations = await cancellationsOf(connection, ctx, orderId);
   const lines = await connection.getRepository(ctx, OrderLine).find({ where: { order: { id: orderId } }, relations: { productVariant: true } });
   const ids = lines.map(line => line.id);
   const modifications = await connection.getRepository(ctx, OrderModificationLine).find({ where: { orderLineId: In(ids) } });
@@ -101,18 +105,20 @@ async function paidPrices(connection: TransactionalConnection, ctx: RequestConte
 // One payment's quantities count even at a partial price, but together the payments can cover more items.
 // Allow shipping once for the order because the dashboard adds it to the amount without naming it.
 // One split item and two items each refunded in part can look identical. Uncertain marks that ambiguity.
-export async function refundedItems(connection: TransactionalConnection, ctx: RequestContext, orderId: ID, refunds: Refund[]):
-  Promise<Map<string, { refunded: number; uncertain: boolean }>> {
+async function refundedItems(connection: TransactionalConnection, ctx: RequestContext, orderId: ID, refunds: Refund[]) {
   const counted = refunds.filter(refund => refund.state !== 'Failed' || isMarkedFailed(refund));
   const till = counted.filter(refund => refund.metadata?.tallyClientRefundId != null);
   const dashboard = counted.filter(refund => refund.metadata?.tallyClientRefundId == null && refund.lines.length);
   const paidOut = dashboard.filter(refund => refund.state !== 'Failed');
   const payments = new Set(dashboard.map(refund => String(refund.paymentId)));
-  const result = new Map<string, { refunded: number; uncertain: boolean }>();
+  const result = new Map<string, { refunded: number; dashboard: number; uncertain: boolean }>();
   if (payments.size <= 1) {
-    for (const { orderLineId, quantity } of counted.flatMap(refund => refund.lines)) {
+    for (const refund of counted) for (const { orderLineId, quantity } of refund.lines) {
       const id = String(orderLineId);
-      result.set(id, { refunded: (result.get(id)?.refunded ?? 0) + quantity, uncertain: false });
+      const item = result.get(id) ?? { refunded: 0, dashboard: 0, uncertain: false };
+      item.refunded += quantity;
+      if (refund.metadata?.tallyClientRefundId == null) item.dashboard += quantity;
+      result.set(id, item);
     }
     return result;
   }
@@ -139,20 +145,62 @@ export async function refundedItems(connection: TransactionalConnection, ctx: Re
   const roundDown = above <= shipping + paidOut.length + 1e-6;
   for (const { id, fromTill, perPayment, share, floor, uncertain } of shares) {
     const rounded = roundDown ? floor : Math.ceil(share - 1e-9);
-    result.set(id, { refunded: fromTill + Math.max(perPayment, rounded), uncertain });
+    const dashboard = Math.max(perPayment, rounded);
+    result.set(id, { refunded: fromTill + dashboard, dashboard, uncertain });
   }
   return result;
 }
 
-export async function refundItemsLeft(connection: TransactionalConnection, ctx: RequestContext, orderId: ID):
-  Promise<Array<{ orderLineId: ID; quantityLeft: number; uncertain: boolean }>> {
+/** What the till counts with for a line of the order: `quantity` and the line's price for it, after dashboard returns to stock are added back. */
+export type RefundableLine = {
+  id: ID; quantity: number; proratedLinePriceWithTax: number; refunded: number; uncertain: boolean; cancelled: number;
+};
+
+// Allow one minute between the dashboard's cancel and the start of its refund.
+const DASHBOARD_REFUND_WINDOW_MS = 60_000;
+
+/**
+ * #1428: the dashboard cancels before it refunds, so the item would come off twice.
+ * The refund's createdAt is the start of its transaction, before the payment is asked.
+ * A cancel that no refund belongs to stays off because the item may have been paid back as an amount.
+ */
+export async function refundableLines(connection: TransactionalConnection, ctx: RequestContext, orderId: ID, lines: OrderLine[], refunds: Refund[]):
+  Promise<RefundableLine[]> {
+  const items = await refundedItems(connection, ctx, orderId, refunds);
+  const counted = refunds.filter(refund => refund.metadata?.tallyClientRefundId == null && (refund.state !== 'Failed' || isMarkedFailed(refund)));
+  const modification = connection.rawConnection.getMetadata('OrderModification').target as Type<{ order: { id: ID } }>;
+  const edited = await connection.getRepository(ctx, modification).existsBy({ order: { id: orderId } });
+  const history = edited ? [] : (await cancellationsOf(connection, ctx, orderId)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  return lines.map(line => {
+    const id = String(line.id);
+    const { refunded = 0, dashboard = 0, uncertain = false } = items.get(id) ?? {};
+    const cancels = history.flatMap(({ createdAt, data }) => {
+      const row = data.lines?.filter(row => String(row.orderLineId) === id).at(-1);
+      return row ? [{ createdAt, reason: data.reason, quantity: row.quantity }] : [];
+    });
+    const matched = new Set<typeof cancels[number]>();
+    for (const refund of counted) {
+      const cancel = cancels.filter(row => row.createdAt <= refund.createdAt).at(-1);
+      if (!cancel?.reason || cancel.reason !== refund.reason || refund.createdAt.getTime() - cancel.createdAt.getTime() > DASHBOARD_REFUND_WINDOW_MS) continue;
+      const named = refund.lines.reduce((sum, row) => sum + (String(row.orderLineId) === id ? row.quantity : 0), 0);
+      if (named === cancel.quantity) matched.add(cancel);
+    }
+    const placed = Math.max(line.orderPlacedQuantity, line.quantity);
+    const quantity = line.quantity + Math.min(dashboard, placed - line.quantity, [...matched].reduce((sum, row) => sum + row.quantity, 0));
+    const priced = quantity === line.quantity ? line : new OrderLine(line);
+    if (priced !== line) priced.quantity = quantity;
+    return { id: line.id, quantity, proratedLinePriceWithTax: priced.proratedLinePriceWithTax, refunded, uncertain,
+      cancelled: Math.max(0, placed - Math.max(quantity, refunded)) };
+  });
+}
+
+export async function refundItemsLeft(connection: TransactionalConnection, ctx: RequestContext, orderId: ID) {
   const payments = await connection.getRepository(ctx, Payment).find({ where: { order: { id: orderId } }, relations: ['refunds', 'refunds.lines'] });
   const lines = await connection.getRepository(ctx, OrderLine).find({ where: { order: { id: orderId } } });
-  const items = await refundedItems(connection, ctx, orderId, payments.flatMap(payment => payment.refunds));
-  return lines.map(line => {
-    const item = items.get(String(line.id));
-    return { orderLineId: line.id, quantityLeft: Math.max(0, line.quantity - (item?.refunded ?? 0)), uncertain: item?.uncertain ?? false };
-  });
+  const items = await refundableLines(connection, ctx, orderId, lines, payments.flatMap(payment => payment.refunds));
+  return items.map(({ id, quantity, refunded, uncertain, proratedLinePriceWithTax, cancelled }) => ({
+    orderLineId: id, quantityLeft: Math.max(0, quantity - refunded), uncertain, quantity, lineTotalWithTax: proratedLinePriceWithTax, cancelled,
+  }));
 }
 
 /** #1414: one row per line of the order that has a linked till discount. */

@@ -585,9 +585,11 @@ The Admin query `tallyPaidItemPrices(orderId: ID!)` (`ReadOrder`) answers, for e
 
 ### Items left to refund
 
-The Admin query `tallyRefundItemsLeft(orderId: ID!)` (`ReadOrder`) answers, for each item of a till order, `orderLineId`, `quantityLeft` (how many `order.refund` still accepts) and `uncertain`. `/tally/v1/info` lists it as `refundItemsLeft: { v: 1 }`.
+The Admin query `tallyRefundItemsLeft(orderId: ID!)` (`ReadOrder`) answers, for each item of a till order, `orderLineId`, `quantityLeft` (how many `order.refund` still accepts), `uncertain`, `quantity`, `lineTotalWithTax` and `cancelled`. `/tally/v1/info` lists it as `refundItemsLeft: { v: 1 }`.
 
 Vendure's dashboard names an item on every payment that a refund is split over. The plugin counts such an item once: the larger of what one payment's dashboard refunds name and what the refunds together paid for. The same stored refunds can also mean two items, each refunded for a part of its price. `uncertain` is then `true`, and someone should check the order before refunding more.
+
+"Return to stock" in the dashboard's refund window cancels the items before it refunds them, which lowers the line's quantity. The plugin adds them back when the refund names the same item, quantity and reason and starts within a minute of the cancel. `quantity` and `lineTotalWithTax` are the line's quantity and price with those items; use them in place of the order line's own. An item that was cancelled without such a refund is in `cancelled`. The till cannot refund it, because the customer may have been paid back as an amount; if not, refund it in the dashboard.
 
 ### Refunds that stay Pending
 

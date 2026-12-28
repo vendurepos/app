@@ -3100,4 +3100,303 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await itemsLeftOf(order)).toEqual([]);
     expect(await itemsLeftOf({ id: encode(999999) })).toEqual([]);
   });
+
+  type SoldRow = { quantityLeft: number; quantity: number; lineTotalWithTax: number; cancelled?: number; uncertain?: boolean };
+
+  async function soldRow(order: ReadOrder, linePrice: number, row: SoldRow) {
+    const [{ orderLineId }] = itemOf(order, linePrice);
+    const { tallyRefundItemsLeft } = await adminClient.query<{ tallyRefundItemsLeft: Array<SoldRow & { orderLineId: string }> }>(
+      parse(`query Left($id: ID!) { tallyRefundItemsLeft(orderId: $id) {
+        orderLineId quantityLeft uncertain quantity lineTotalWithTax cancelled
+      } }`), { id: order.id });
+    expect(tallyRefundItemsLeft.find(item => item.orderLineId === orderLineId)).toEqual({ orderLineId, cancelled: 0, uncertain: false, ...row });
+    return orderLineId;
+  }
+
+  async function soldLeft(order: ReadOrder, linePrice: number, row: SoldRow, unitMinor = 1000) {
+    const orderLineId = await soldRow(order, linePrice, row);
+    const { quantityLeft, cancelled = 0 } = row;
+    const command = await tillMugs(order, linePrice, quantityLeft + 1, unitMinor);
+    const refused = await post(command);
+    expect(refused).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds' } });
+    expect(refused.error?.data?.lines).toEqual([{ orderLineId, quantity: quantityLeft + 1, refundableQuantity: quantityLeft,
+      ...(cancelled > 0 ? { cancelled } : {}) }]);
+    expect(refused.error?.message).toBe(cancelled
+      ? 'A refunded quantity is more than the line has left to refund. Items that were cancelled in Vendure can only be refunded in its dashboard'
+      : 'A refunded quantity is more than the line has left to refund');
+    expect(postedBy(command.payload.clientRefundId)).toEqual([]);
+  }
+
+  async function lastMug(order: ReadOrder, linePrice: number, row: Omit<SoldRow, 'quantityLeft'>, unitMinor = 1000) {
+    await soldLeft(order, linePrice, { ...row, quantityLeft: 1 }, unitMinor);
+    expect(await post(await tillMugs(order, linePrice, 1, unitMinor))).toMatchObject({ status: 'applied', refund: { totalMinor: unitMinor } });
+    const beforeRefusal = await paidBack(order);
+    await soldLeft(order, linePrice, { ...row, quantityLeft: 0 }, unitMinor);
+    return beforeRefusal;
+  }
+
+  async function paidBack(order: ReadOrder) {
+    return (await allRefunds(order)).rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0);
+  }
+
+  async function cancelBefore(order: ReadOrder, seconds: number) {
+    await connection.rawConnection.query(`UPDATE history_entry SET "createdAt" =
+      (SELECT max(refund."createdAt") FROM refund JOIN payment ON payment.id = refund."paymentId" WHERE payment."orderId" = $1) - make_interval(secs => $2)
+      WHERE "orderId" = $1 AND type = 'ORDER_CANCELLATION'`, [decode(order.id), seconds]);
+  }
+
+  async function failedRefund(paymentId: string, mug: ReturnType<typeof itemOf>) {
+    status = 'failed';
+    expect(await dashboardRefund(paymentId, 1000, mug)).toEqual({ refundOrder: { total: 1000, state: 'Failed' } });
+    status = 'succeeded';
+  }
+
+  it('(ad1) row 1: one of two mugs returned to stock leaves one to refund at the till (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 2000 })).toBe(2000);
+    expect(await paidBack(order)).toBe(2000);
+  });
+
+  it('(ad2) row 2: a return to stock split over card and cash counts once (#1428)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 2 });
+    const { order, encoded } = sale, mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 500, mug)).toEqual(settled(500));
+    expect(await dashboardRefund(cashOf(sale), 500, mug)).toEqual(settled(500));
+    await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 2000, uncertain: true });
+    expect(await paidBack(order)).toBe(2000);
+  });
+
+  it('(ad3) row 3: the till refunds one mug before the dashboard returns another to stock (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 3 }), mug = itemOf(order, 3000);
+    expect(await post(await tillMugs(order, 3000, 1))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await lastMug(order, 3000, { quantity: 3, lineTotalWithTax: 3000 });
+    expect(await paidBack(order)).toBe(3000);
+  });
+
+  it('(ad4) row 4: a dashboard refund without a cancel follows a return to stock (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 3 }), mug = itemOf(order, 3000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await lastMug(order, 3000, { quantity: 3, lineTotalWithTax: 3000 });
+    expect(await paidBack(order)).toBe(3000);
+  });
+
+  it('(ad5) row 5: two successive returns to stock leave no mug to refund (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await soldLeft(order, 2000, { quantityLeft: 0, quantity: 2, lineTotalWithTax: 2000 });
+    expect(await paidBack(order)).toBe(2000);
+  });
+
+  it('(ad6) row 6: a Back office cancel stays off when the dashboard refunds the other mug (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await adminClient.query(parse(`mutation Cancel($input: CancelOrderInput!) {
+      cancelOrder(input: $input) { ... on Order { state } ... on ErrorResult { errorCode message } } }`),
+    { input: { orderId: order.id, lines: mug, reason: 'Back office' } })).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await soldLeft(order, 2000, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled: 1 });
+  });
+
+  it('(ad7) row 7: only the dashboard can refund the mug cancelled after a till refund (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await post(await tillMugs(order, 2000, 1))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    await soldLeft(order, 2000, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled: 1 });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await paidBack(order)).toBe(2000);
+    expect((await itemsLeftOf(order)).find(row => row.orderLineId === mug[0].orderLineId)?.quantityLeft).toBe(0);
+  });
+
+  it('(ad8) row 8: a refund five minutes after a failed refund leaves the cancel unmatched (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    await failedRefund(encoded, mug);
+    await cancelBefore(order, 300);
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await soldLeft(order, 2000, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled: 1 });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await paidBack(order)).toBe(2000);
+  });
+
+  it('(ad9) row 9: an amount without items after a failed refund leaves the cancel unmatched (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    await failedRefund(encoded, mug);
+    await cancelBefore(order, 300);
+    expect(await dashboardRefund(encoded, 1000)).toEqual(settled(1000));
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await soldLeft(order, 2000, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled: 1 });
+    expect(await paidBack(order)).toBe(2000);
+  });
+
+  it('(ad10) row 10: the next return to stock after a failed refund matches only its own cancel (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    await failedRefund(encoded, mug);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await soldLeft(order, 2000, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled: 1 });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await paidBack(order)).toBe(2000);
+  });
+
+  [{ row: 11, seconds: 59 }, { row: 12, seconds: 61 }].forEach(({ row, seconds }) => {
+    it(`(ad11) row ${row}: the dashboard refunds a mug ${seconds} seconds after the cancel (#1428)`, async () => {
+      const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+      expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+      expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+      await cancelBefore(order, seconds);
+      if (seconds === 59) await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 2000 });
+      else await soldLeft(order, 2000, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled: 1 });
+    });
+  });
+
+  it('(ad12) row 13: a slow payment finishes after the minute but the refund started within it (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    const land = fake.createRefund.getMockImplementation()!;
+    let called!: Date, answered!: Date;
+    fake.createRefund.mockImplementationOnce(async (...args) => {
+      called = (await connection.rawConnection.query('SELECT localtimestamp AS now'))[0].now;
+      await delay(3000);
+      const result = await land(...args);
+      answered = (await connection.rawConnection.query('SELECT localtimestamp AS now'))[0].now;
+      return result;
+    });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    const refund = await connection.rawConnection.getRepository(Refund).findOneByOrFail({ paymentId: decode(encoded) });
+    expect(refund.createdAt.getTime()).toBeLessThanOrEqual(called.getTime());
+    expect(answered.getTime() - refund.createdAt.getTime()).toBeGreaterThanOrEqual(3000);
+    await cancelBefore(order, 58);
+    const [cancel] = await connection.rawConnection.query(
+      `SELECT "createdAt" FROM history_entry WHERE "orderId" = $1 AND type = 'ORDER_CANCELLATION'`, [decode(order.id)]);
+    expect(answered.getTime() - cancel.createdAt.getTime()).toBeGreaterThan(60_000);
+    await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 2000 });
+    expect(await paidBack(order)).toBe(2000);
+  });
+
+  it('(ad13) row 14: the till discount still covers both mugs after a return to stock (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2, discountMinor: 400 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 750, mug)).toEqual(settled(750));
+    await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 2000 }, 750);
+    expect(await paidBack(order)).toBe(1500);
+  });
+
+  it('(ad14) row 15: a promotion still covers both mugs after a return to stock (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    const lines = connection.rawConnection.getRepository(OrderLine), id = decode(mug[0].orderLineId);
+    await lines.update(id, { adjustments: [{ adjustmentSource: 'PROMOTION:1', type: 'DISTRIBUTED_ORDER_PROMOTION' as OrderLine['adjustments'][number]['type'],
+      description: 'Half price', amount: -400 }] });
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 750, mug)).toEqual(settled(750));
+    await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 1500 }, 750);
+    expect(await paidBack(order)).toBe(1500);
+  });
+
+  it('(ad15) row 16: a return to stock on an edited order leaves the current quantity unchanged (#1428)', async () => {
+    const { order, encoded, mug, to, modify, capture } = await authorizedSale(1);
+    await to('Modifying');
+    await modify({ adjustOrderLines: [{ orderLineId: mug.id, quantity: 3 }] });
+    await to('ArrangingAdditionalPayment');
+    expect(await adminClient.query(parse(`mutation Pay($input: ManualPaymentInput!) { addManualPaymentToOrder(input: $input) {
+      ... on Order { id } ... on ErrorResult { errorCode message } } }`), { input: { orderId: order.id, method: 'cash-desk', transactionId: 'added', metadata: {} } })).toEqual({ addManualPaymentToOrder: { id: order.id } });
+    await to('PaymentAuthorized');
+    await capture();
+    const one = itemOf(order, 1000);
+    expect(await returnToStock(order, one)).toEqual({ cancelOrder: { state: 'PaymentSettled' } });
+    expect(await dashboardRefund(encoded, 1000, one)).toEqual(settled(1000));
+    await soldRow(order, 1000, { quantityLeft: 1, quantity: 2, lineTotalWithTax: 2000 });
+  });
+
+  [
+    { name: 'another reason', mugs: 2, cancelled: 1 },
+    { name: 'another quantity', mugs: 3, cancelled: 2 },
+    { name: 'the refund first', mugs: 2, cancelled: 1 },
+    { name: 'no reason on either', mugs: 2, cancelled: 1 },
+  ].forEach(({ name, mugs, cancelled }) => {
+    it(`(ad16) row 17: the cancel stays off with ${name} (#1428)`, async () => {
+      const { order, encoded } = await mugAndPrintSale(['card'], { mugs });
+      const linePrice = mugs * 1000, mug = itemOf(order, linePrice);
+      if (name === 'the refund first') expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+      if (name === 'no reason on either') {
+        expect(await adminClient.query(parse(`mutation Cancel($input: CancelOrderInput!) {
+          cancelOrder(input: $input) { ... on Order { state } ... on ErrorResult { errorCode message } } }`),
+        { input: { orderId: order.id, lines: mug } })).toEqual({ cancelOrder: { state: 'Delivered' } });
+        expect(await refundOf({ paymentId: encoded, amount: 1000, lines: mug })).toEqual(settled(1000));
+      } else {
+        expect(await returnToStock(order, itemOf(order, linePrice, cancelled))).toEqual({ cancelOrder: { state: 'Delivered' } });
+        if (name === 'another reason') expect(await refundOf({ paymentId: encoded, amount: 1000, lines: mug, reason: 'Other' })).toEqual(settled(1000));
+        if (name === 'another quantity') expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+      }
+      await soldLeft(order, linePrice, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled });
+    });
+  });
+
+  it('(ad17) row 18: one refund names the mug and print but only the mug went back to stock (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 6625, [...mug, ...itemOf(order, 5625)])).toEqual(settled(6625));
+    await soldRow(order, 5625, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 5625 });
+    await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 2000 });
+    expect(await paidBack(order)).toBe(7625);
+  });
+
+  it('(ad18) row 19: a return to stock marked failed on the card and paid in cash counts once (#1428)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 2 });
+    const { order, encoded } = sale, mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    status = 'pending';
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual({ refundOrder: { total: 1000, state: 'Pending' } });
+    status = 'succeeded';
+    stripe.at(-1)!.status = 'failed';
+    await adminClient.query(parse('mutation Free($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { state } }'), { orderId: order.id });
+    expect(await dashboardRefund(cashOf(sale), 1000, mug)).toEqual(settled(1000));
+    await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 2000 });
+    expect(await paidBack(order)).toBe(2000);
+  });
+
+  it('(ad19) row 20: two refunds after two cancels both belong to the newest cancel (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 3 }), mug = itemOf(order, 3000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await soldLeft(order, 3000, { quantityLeft: 0, quantity: 2, lineTotalWithTax: 2000, cancelled: 1 });
+  });
+
+  it('(ad20) row 21: two half-paid returns to stock on different payments add back only one mug (#1428)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 2 });
+    const { order, encoded } = sale, mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 500, mug)).toEqual(settled(500));
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(cashOf(sale), 500, mug)).toEqual(settled(500));
+    await soldLeft(order, 2000, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled: 1, uncertain: true });
+  });
+
+  it('(ad21) row 22: two returns to stock add back only one mug when the line lost one decrease (#1428)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await connection.rawConnection.getRepository(OrderLine).update(decode(mug[0].orderLineId), { quantity: 1 });
+    await soldLeft(order, 2000, { quantityLeft: 0, quantity: 2, lineTotalWithTax: 2000 });
+  });
+
+  it('(ad22) row 23: the full quantities and prices are left when nothing was refunded (#1428)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await soldRow(order, 2000, { quantityLeft: 2, quantity: 2, lineTotalWithTax: 2000 });
+    await soldRow(order, 5625, { quantityLeft: 1, quantity: 1, lineTotalWithTax: 5625 });
+  });
 });
