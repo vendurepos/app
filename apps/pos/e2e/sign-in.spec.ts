@@ -1182,13 +1182,13 @@ test("coupon sales stored without and with the discount's name are listed, opene
     storeWithoutDiscountName(sold[0]);
 
     await page.getByTestId('orders-open').click();
-    await chooseTillOrders(page);
+    await page.getByTestId('orders-scope-store').click();
     const panel = page.getByTestId('orders-panel');
-    for (const id of [old, fresh, plain]) await expect(panel.getByTestId(`order-row-${id}`)).toBeVisible({ timeout: 30_000 });
+    for (const id of [old, fresh, plain]) await expect(panel.getByTestId(`orders-row-${id}`)).toBeVisible({ timeout: 30_000 });
 
     const sheet = page.getByTestId('refund-sheet');
     const refundOneMug = async (id: string, total: string) => {
-      await panel.getByTestId(`order-open-${id}`).click();
+      await panel.getByTestId(`orders-row-${id}`).click();
       await expect(page.getByTestId('order-sheet')).toContainText(total);
       await sheet.getByTestId('refund-start').click();
       await sheet.getByTestId(/^refund-qty-/).first().fill('1');
