@@ -3471,7 +3471,8 @@ describe('order.refund on Stripe Terminal tenders', () => {
     stripe.at(-1)!.status = 'failed';
     await adminClient.query(parse('mutation Free($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { state } }'), { orderId: order.id });
     expect(await dashboardRefund(cashOf(sale), 1000, mug)).toEqual(settled(1000));
-    await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 2000 });
+    // Two payments name the mug, so the read marks the line (#1425).
+    await lastMug(order, 2000, { quantity: 2, lineTotalWithTax: 2000, uncertain: true });
     expect(await paidBack(order)).toBe(2000);
   });
 
