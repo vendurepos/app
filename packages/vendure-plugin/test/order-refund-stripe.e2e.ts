@@ -208,7 +208,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
   /** The refund rows Vendure holds for a card, without the Failed ones. */
   const recorded = async (order: ReadOrder, card: Card) => (await readOrder(order.id)).payments.find(row => row.id === card.encoded)!.refunds
     .filter(row => row.state !== 'Failed').map(row => [row.total, row.state, row.transactionId]);
-  /** Sends a dashboard refund on the card and holds its POST at Stripe, sends the till's refund, and lets Stripe answer once the till waits for the PaymentIntent lock.
+  /** Sends a dashboard refund on the card and holds its POST at Stripe, sends the till's refund, and lets Stripe answer once the till waits for the order row or the PaymentIntent lock.
    * With `spread`, the dashboard refund names no amount, so Vendure refunds the lines over all payments, the card (its share is `amount`) first. */
   async function whileInFlight(card: Card, command: unknown, { amount = 50, lines = [] as Array<{ orderLineId: string; quantity: number }>, answer = 'succeeded', spread = false, send = post as (command: unknown) => Promise<unknown> } = {}) {
     let release!: () => void;
@@ -232,7 +232,9 @@ describe('order.refund on Stripe Terminal tenders', () => {
       let waiting = false;
       for (let attempt = 0; attempt < 100 && !waiting; attempt++) {
         await delay(50);
-        const [{ n }] = await connection.rawConnection.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = CAST($1 AS oid)", [STRIPE_INTENT_LOCK_NAMESPACE]);
+        const [{ n }] = lines.length
+          ? await connection.rawConnection.query("SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.locktype = 'transactionid' AND NOT l.granted AND a.datname = current_database()")
+          : await connection.rawConnection.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = CAST($1 AS oid)", [STRIPE_INTENT_LOCK_NAMESPACE]);
         waiting = n >= 1;
       }
       expect(waiting).toBe(true);
@@ -2047,23 +2049,45 @@ describe('order.refund on Stripe Terminal tenders', () => {
   it('(z28) of a card refund and a cash refund of the same mug from two dashboards at once, card first, only one is paid (#1412)', async () => {
     const sale = await mugAndPrintSale(['cash', 'card']);
     const { order, pi, encoded } = sale;
-    const { answered, first } = await refundMugTwice(order, encoded, cashOf(sale), 'card');
+    const cash = cashOf(sale);
+    const { answered, first, second } = await refundTwice(
+      () => dashboardRefund(encoded, 1000, itemOf(order, 1000)), () => dashboardRefund(cash, 1000, itemOf(order, 1000)), 'card');
     expect(answered).toBe(true);
     expect(await first).toEqual(settled(1000));
     const refunds = await allRefunds(order);
     expect(refunds.rows.filter(row => row[2] !== 'Failed')).toEqual([[encoded, 1000, 'Settled']]);
     expect(refunds.stripe).toEqual([[pi, 1000, 'succeeded']]);
+    expect(await second).toEqual({ refundOrder: { total: 1000, state: 'Failed' } });
+    expect((await readOrder(order.id)).payments.find(row => row.id === cash)!.refunds.map(refund => refund.metadata))
+      .toEqual([{ tallyRefundError: expect.stringMatching(/^refund_order_busy: /) }]);
+    expect(await dashboardRefund(cash, 1000, itemOf(order, 1000))).toEqual({ refundOrder: { total: 1000, state: 'Failed' } });
+    const newest = await connection.rawConnection.getRepository(Refund).findOneOrFail({ where: { paymentId: decode(cash) }, order: { id: 'DESC' } });
+    expect(newest.metadata.tallyRefundError).toMatch(/^refund_quantity_exceeds: /);
+    const after = await allRefunds(order);
+    expect(after.rows.filter(row => row[2] !== 'Failed')).toEqual([[encoded, 1000, 'Settled']]);
+    expect(after.stripe).toEqual([[pi, 1000, 'succeeded']]);
   });
 
   it('(z29) of a cash refund and a card refund of the same mug from two dashboards at once, cash first, only one is paid (#1412)', async () => {
     const sale = await mugAndPrintSale(['cash', 'card']);
     const { order, encoded } = sale, cash = cashOf(sale);
-    const { answered, first } = await refundMugTwice(order, cash, encoded, 'cash');
+    const { answered, first, second } = await refundTwice(
+      () => dashboardRefund(cash, 1000, itemOf(order, 1000)), () => dashboardRefund(encoded, 1000, itemOf(order, 1000)), 'cash');
     expect(answered).toBe(true);
     expect(await first).toEqual(settled(1000));
     const refunds = await allRefunds(order);
     expect(refunds.rows.filter(row => row[2] !== 'Failed')).toEqual([[cash, 1000, 'Settled']]);
     expect(refunds.stripe).toEqual([]);
+    expect(await second).toEqual({ refundOrder: { total: 1000, state: 'Failed' } });
+    expect((await readOrder(order.id)).payments.find(row => row.id === encoded)!.refunds.map(refund => refund.metadata))
+      .toEqual([{ stripeRefundError: 'This order is being changed right now, so this payment was not refunded. Nothing was sent to the card. Try again in a moment.' }]);
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect(await dashboardRefund(encoded, 1000, itemOf(order, 1000))).toEqual({ refundOrder: { total: 1000, state: 'Failed' } });
+    const newest = await connection.rawConnection.getRepository(Refund).findOneOrFail({ where: { paymentId: decode(encoded) }, order: { id: 'DESC' } });
+    expect(newest.metadata.stripeRefundError).toEqual(noneLeft);
+    const after = await allRefunds(order);
+    expect(after.rows.filter(row => row[2] !== 'Failed')).toEqual([[cash, 1000, 'Settled']]);
+    expect(after.stripe).toEqual([]);
   });
 
   it('(z30) of two refunds of the same mug from two dashboards at once, on two cards, only one is paid (#1412)', async () => {
@@ -2074,7 +2098,8 @@ describe('order.refund on Stripe Terminal tenders', () => {
     const payment = await payments().findOneByOrFail({ id: decode(a) });
     const metadata: Payment['metadata'] = { ...payment.metadata, tender: { ...payment.metadata.tender, method: 'external', reference: pi }, stripe: { paymentIntentId: pi, brand: 'visa', last4: '4242' } };
     await payments().update(payment.id, { method: 'stripe-terminal', transactionId: pi, metadata });
-    const { answered, first } = await refundMugTwice(order, a, encoded, 'card');
+    const { answered, first } = await refundTwice(
+      () => dashboardRefund(a, 1000, itemOf(order, 1000)), () => dashboardRefund(encoded, 1000, itemOf(order, 1000)), 'card');
     // The second waits: the first refund holds card B's lock too, until it is saved.
     expect(answered).toBe(false);
     expect(await first).toEqual(settled(1000));
@@ -2083,8 +2108,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(refunds.stripe).toEqual([[pi, 1000, 'succeeded']]);
   });
 
-  async function refundMugTwice(order: ReadOrder, firstId: string, secondId: string, hold: 'card' | 'cash') {
-    const mug = itemOf(order, 1000);
+  async function refundTwice(startFirst: () => Promise<unknown>, startSecond: () => Promise<unknown>, hold: 'card' | 'cash') {
     let release!: () => void;
     let reached!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
@@ -2107,12 +2131,12 @@ describe('order.refund on Stripe Terminal tenders', () => {
       });
       restore = () => spy.mockRestore();
     }
-    const first = dashboardRefund(firstId, 1000, mug);
+    const first = startFirst();
     let second: Promise<unknown> | undefined;
     let answered = false;
     try {
       if (await Promise.race([started.then(() => true), first.then(() => false)])) {
-        second = dashboardRefund(secondId, 1000, mug);
+        second = startSecond();
         answered = await Promise.race([second.then(() => true), delay(5000, false)]);
       }
     } finally {
@@ -2120,24 +2144,116 @@ describe('order.refund on Stripe Terminal tenders', () => {
       await Promise.allSettled([first, second]);
       restore?.();
     }
-    return { answered, first };
+    return { answered, first, second };
   }
 
-  [
-    { name: 'as an amount without items', named: false },
-    { name: 'naming the item', named: true },
-  ].forEach(({ name, named }) => it(`(z13) the cash part of a dashboard refund fails while the till waits to refund the same mug, and is paid when it is sent again ${name} (#1392)`, async () => {
+  it('(z31) of two refunds of the same mug on the same card from two dashboards at once, the second waits and is not paid (#1412)', async () => {
+    const { order, pi, encoded } = await mugAndPrintSale(['cash', 'card']);
+    const card = () => dashboardRefund(encoded, 1000, itemOf(order, 1000));
+    const { answered, first, second } = await refundTwice(card, card, 'card');
+    expect(answered).toBe(false);
+    expect(await first).toEqual(settled(1000));
+    expect(await second).toEqual({ refundOrder: { total: 1000, state: 'Failed' } });
+    const refunds = await allRefunds(order);
+    expect(refunds.rows.filter(row => row[2] !== 'Failed')).toEqual([[encoded, 1000, 'Settled']]);
+    expect(refunds.stripe).toEqual([[pi, 1000, 'succeeded']]);
+  });
+
+  it('(z32) a cash refund refused while a card refund of the same mug was at Stripe is paid when it is sent again after Stripe failed the card (#1412)', async () => {
+    const sale = await mugAndPrintSale(['cash', 'card']);
+    const { order, pi, encoded } = sale, cash = cashOf(sale);
+    const mug = itemOf(order, 1000);
+    status = 'failed';
+    const { first, second } = await refundTwice(() => dashboardRefund(encoded, 1000, mug), () => dashboardRefund(cash, 1000, mug), 'card');
+    expect(await first).toEqual({ refundOrder: { total: 1000, state: 'Failed' } });
+    expect(await second).toEqual({ refundOrder: { total: 1000, state: 'Failed' } });
+    status = 'succeeded';
+    expect(await dashboardRefund(cash, 1000, mug)).toEqual(settled(1000));
+    const refunds = await allRefunds(order);
+    expect(refunds.rows.filter(row => row[2] !== 'Failed')).toEqual([[cash, 1000, 'Settled']]);
+    expect(refunds.stripe).toEqual([[pi, 1000, 'failed']]);
+  });
+
+  (['card', 'cash'] as const).forEach(hold => it(`(z33) two dashboards refund different items at once, ${hold} first: the second is refused, and paid when it is sent again (#1412)`, async () => {
+    const sale = await mugAndPrintSale(['cash', 'card']);
+    const { order, pi, encoded } = sale, cash = cashOf(sale);
+    const onCard = () => dashboardRefund(encoded, 1000, itemOf(order, 1000));
+    const inCash = () => dashboardRefund(cash, 3000, itemOf(order, 5625));
+    const cardFirst = hold === 'card';
+    const retry = cardFirst ? inCash : onCard;
+    const { answered, first, second } = await refundTwice(cardFirst ? onCard : inCash, retry, hold);
+    expect(answered).toBe(true);
+    expect(await first).toEqual(settled(cardFirst ? 1000 : 3000));
+    expect(await second).toEqual({ refundOrder: { total: cardFirst ? 3000 : 1000, state: 'Failed' } });
+    expect((await allRefunds(order)).stripe).toEqual(cardFirst ? [[pi, 1000, 'succeeded']] : []);
+    expect(await retry()).toEqual(settled(cardFirst ? 3000 : 1000));
+    const refunds = await allRefunds(order);
+    expect(refunds.rows.filter(row => row[2] !== 'Failed')).toEqual([[encoded, 1000, 'Settled'], [cash, 3000, 'Settled']].sort());
+    expect(refunds.stripe).toEqual([[pi, 1000, 'succeeded']]);
+  }));
+
+  (['card', 'cash'] as const).forEach(hold => it(`(z34) an amount without items on the card and an item in cash at once, ${hold} first: both are paid, and together never more than was paid (#1412)`, async () => {
+    const sale = await mugAndPrintSale(['cash', 'card']);
+    const { order, pi, encoded } = sale, cash = cashOf(sale);
+    const onCard = () => dashboardRefund(encoded, 3625);
+    const inCash = () => dashboardRefund(cash, 3000, itemOf(order, 5625));
+    const cardFirst = hold === 'card';
+    const { answered, first, second } = await refundTwice(cardFirst ? onCard : inCash, cardFirst ? inCash : onCard, hold);
+    expect(answered).toBe(true);
+    expect(await first).toEqual(settled(cardFirst ? 3625 : 3000));
+    expect(await second).toEqual(settled(cardFirst ? 3000 : 3625));
+    const refunds = await allRefunds(order);
+    expect(refunds.rows.filter(row => row[2] !== 'Failed').reduce((sum, row) => sum + Number(row[1]), 0)).toEqual(6625);
+    expect(refunds.stripe).toEqual([[pi, 3625, 'succeeded']]);
+    expect(await dashboardRefund(encoded, 1)).toMatchObject({ refundOrder: { errorCode: 'REFUND_AMOUNT_ERROR' } });
+    expect(await dashboardRefund(cash, 1)).toMatchObject({ refundOrder: { errorCode: 'REFUND_AMOUNT_ERROR' } });
+    expect(await allRefunds(order)).toEqual(refunds);
+  }));
+
+  it('(z35) a refund over card and cash without an amount pays nothing while a cash refund of the same mug is being saved (#1412)', async () => {
+    const sale = await cardFirstSale();
+    const { order, encoded } = sale, cash = cashOf(sale);
+    const mug = itemOf(order, 1000);
+    const { answered, first, second } = await refundTwice(() => dashboardRefund(cash, 500, mug),
+      () => adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) { refundOrder(input: $input) {
+        ... on Refund { total state } ... on ErrorResult { errorCode message } } }`),
+      { input: { paymentId: encoded, lines: mug, shipping: 0, adjustment: 0, reason: 'Dashboard' } }), 'cash');
+    expect(answered).toBe(true);
+    expect(await first).toEqual(settled(500));
+    expect(await second).toEqual({ refundOrder: { total: 500, state: 'Failed' } });
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 500, 'Failed'], [cash, 500, 'Failed'], [cash, 500, 'Settled']].sort(), stripe: [] });
+    expect(fake.createRefund).not.toHaveBeenCalled();
+  });
+
+  it('(z36) a cash refund at REPEATABLE READ that began before a card refund of the same mug was saved is stopped (#1412)', async () => {
+    const sale = await mugAndPrintSale(['cash', 'card']);
+    const { order, pi, encoded } = sale, mug = itemOf(order, 1000);
+    const admin = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    const original = tallyPaymentHandler.createRefund.bind(tallyPaymentHandler);
+    const spy = vi.spyOn(tallyPaymentHandler, 'createRefund').mockImplementationOnce(async (...args) => {
+      expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+      return original(...args);
+    });
+    try {
+      await expect(connection.withTransaction(admin, async tx => {
+        await connection.getRepository(tx, Payment).query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        return server.app.get(OrderService).refundOrder(tx, {
+          paymentId: decode(cashOf(sale)), amount: 1000, lines: [{ orderLineId: decode(mug[0].orderLineId), quantity: 1 }],
+          shipping: 0, adjustment: 0, reason: 'Dashboard',
+        });
+      })).rejects.toThrow(/could not serialize access/);
+    } finally { spy.mockRestore(); }
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
+  });
+
+  it('(z13) both parts of a dashboard refund over card and cash are paid while the till waits to refund the same mug, and the till then counts them (#1392, #1412)', async () => {
     const sale = await cardFirstSale();
     const { order, pi, encoded } = sale;
     const cash = cashOf(sale), mug = itemOf(order, 1000);
     expect(await whileInFlight(cardOf(sale), await itemRefund(order, 1000), { amount: 500, lines: mug, spread: true }))
       .toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds', data: { lines: [{ ...mug[0], refundableQuantity: 0 }] } } });
-    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 500, 'Settled'], [cash, 500, 'Failed']].sort(), stripe: [[pi, 500, 'succeeded']] });
-    expect((await readOrder(order.id)).payments.find(row => row.id === cash)!.refunds.map(refund => refund.metadata))
-      .toEqual([{ tallyRefundError: expect.stringMatching(/^refund_order_busy: /) }]);
-    expect(await dashboardRefund(cash, 500, named ? mug : [])).toEqual(settled(500));
-    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 500, 'Settled'], [cash, 500, 'Failed'], [cash, 500, 'Settled']].sort(), stripe: [[pi, 500, 'succeeded']] });
-  }));
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 500, 'Settled'], [cash, 500, 'Settled']].sort(), stripe: [[pi, 500, 'succeeded']] });
+  });
 
   /** The till refunds the mug of a mug and a print, 500 on each card. Stripe answers `pending` for the first parts and then fails them. */
   async function splitRefundFails(pending: number) {
@@ -2329,23 +2445,35 @@ describe('order.refund on Stripe Terminal tenders', () => {
     await mugRefused(await dashboardRefund(encoded, 1000, mug), order, encoded, { rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
   });
 
-  it('(z22) returning a mug to stock during a second dashboard refund does not pay it twice (#1395)', async () => {
+  it('(z22) returning a mug to stock during a second dashboard refund does not pay it twice and waits for it (#1395, #1412)', async () => {
     const { order, pi, encoded } = await mugAndPrintSale(['card']);
     const mug = itemOf(order, 1000);
     expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
     const find = Repository.prototype.find;
     let reads = 0;
+    let returning: Promise<unknown> | undefined;
+    let waiting = false;
     const spy = vi.spyOn(Repository.prototype, 'find').mockImplementation(async function (this: Repository<OrderLine>, options) {
       const rows = await find.call(this, options);
       const relations = options?.relations;
       // The first read is the price check before the refund (#1414), the second is the check under the lock.
       if (this.target === OrderLine && !Array.isArray(relations) && relations?.productVariant && ++reads === 2) {
-        expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+        returning = returnToStock(order, mug);
+        for (let attempt = 0; attempt < 100 && !waiting; attempt++) {
+          await delay(50);
+          const [{ n }] = await connection.rawConnection.query("SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.locktype = 'transactionid' AND NOT l.granted AND a.datname = current_database()");
+          waiting = n >= 1;
+        }
       }
       return rows;
     });
     let answer;
-    try { answer = await dashboardRefund(encoded, 1000, mug); } finally { spy.mockRestore(); }
+    try { answer = await dashboardRefund(encoded, 1000, mug); } finally {
+      spy.mockRestore();
+      await Promise.allSettled([returning]);
+    }
+    expect(waiting).toBe(true);
+    expect(await returning).toEqual({ cancelOrder: { state: 'Delivered' } });
     expect(reads).toBeGreaterThanOrEqual(2);
     await mugRefused(answer, order, encoded, { rows: [[encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'succeeded']] });
   });
