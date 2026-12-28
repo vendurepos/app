@@ -79,7 +79,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(response.status).toBe(200);
     return (await response.json()).results[0];
   }
-  async function tokenWith(permissions: Array<'TallyPosSell' | 'TallyPosRefund'>) {
+  async function tokenWith(permissions: Array<'TallyPosSell' | 'TallyPosRefund' | 'ReadOrder'>) {
     const { activeChannel } = await adminClient.query<{ activeChannel: { id: string } }>(parse('query { activeChannel { id } }'));
     const { createRole } = await adminClient.query<{ createRole: { id: string } }>(parse(`mutation Role($input: CreateRoleInput!) {
       createRole(input: $input) { id }
@@ -2463,12 +2463,13 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(fake.createRefund).not.toHaveBeenCalled();
   });
 
-  it('(aa19) 15.00 typed for one of two mugs counts as one mug (#1404)', async () => {
+  it('(aa19) 15.00 typed for one of two mugs is refused, and each mug is refunded on its own payment (#1404, #1414)', async () => {
     const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 2 });
     const { order, encoded, pi } = sale, cash = cashOf(sale), mug = itemOf(order, 2000);
-    expect(await dashboardRefund(encoded, 1500, mug)).toEqual(settled(1500));
+    await tooMuch(order, { paymentId: encoded, amount: 1500, lines: mug }, fullMug);
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
     expect(await dashboardRefund(cash, 1000, mug)).toEqual(settled(1000));
-    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1500, 'Settled'], [cash, 1000, 'Settled']].sort(), stripe: [[pi, 1500, 'succeeded']] });
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1000, 'Settled'], [cash, 1000, 'Settled']].sort(), stripe: [[pi, 1000, 'succeeded']] });
   });
 
   it('(aa20) the shipping is allowed once for the order, not once per item (#1404)', async () => {
@@ -2497,5 +2498,152 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await dashboardRefund(encoded, 1200, mugs)).toEqual(settled(1200));
     expect(await dashboardRefund(cash, 800, mugs)).toEqual(settled(800));
     expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1200, 'Settled'], [cash, 800, 'Settled']].sort(), stripe: [[pi, 1200, 'succeeded']] });
+  });
+
+  // #1414: a dashboard refund that names items and asks for more than the customer paid for them. The mug costs 1000 with tax, and 500 after a till discount of 400.
+  const halfMug = 'mug-800: 5.00 EUR each', fullMug = 'mug-800: 10.00 EUR each';
+  const abovePaid = (amount: number, paid: string) => `This refund was not made: ${eur(amount)} is more than the customer paid for the chosen items (${paid}). Nothing was refunded on this payment. If "Return to stock" was ticked, the items are already back in stock: clear that box before you try again. To pay back more as goodwill, refund an amount without choosing items.`;
+  const refundOf = (input: Record<string, unknown>) => adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
+    refundOrder(input: $input) { ... on Refund { total state } ... on ErrorResult { errorCode } } }`), { input: { shipping: 0, adjustment: 0, ...input } });
+  /** The refund is refused with the whole message, no payment of the order gets a refund row, and Stripe is not asked. */
+  async function tooMuch(order: ReadOrder, input: { paymentId: string; amount?: number; lines: unknown }, paid = halfMug, amount = input.amount!) {
+    const before = await allRefunds(order), asked = fake.createRefund.mock.calls.length;
+    expect(await refundOf(input).catch((error: Error) => error.message)).toBe(abovePaid(amount, paid));
+    expect(await allRefunds(order)).toEqual(before);
+    expect(fake.createRefund).toHaveBeenCalledTimes(asked);
+  }
+  /** Runs `act` with the Admin API in a second channel, which has none of the orders. */
+  async function inOtherChannel(act: () => Promise<void>) {
+    const { activeChannel, zones } = await adminClient.query<{ activeChannel: { token: string }; zones: { items: Array<{ id: string }> } }>(parse('query { activeChannel { token } zones { items { id } } }'));
+    const code = `second-${randomUUID()}`, zone = zones.items[0].id;
+    expect(await adminClient.query(parse(`mutation Channel($input: CreateChannelInput!) { createChannel(input: $input) { ... on Channel { code } ... on ErrorResult { message } } }`),
+      { input: { code, token: code, pricesIncludeTax: true, defaultLanguageCode: 'en', defaultCurrencyCode: 'EUR', availableCurrencyCodes: ['EUR'], defaultTaxZoneId: zone, defaultShippingZoneId: zone } })).toEqual({ createChannel: { code } });
+    adminClient.setChannelToken(code);
+    try { await act(); } finally { adminClient.setChannelToken(activeChannel.token); }
+  }
+  const asAdmin = async (headers: Record<string, string>, query: string, variables: unknown) => (await fetch(`${base}/admin-api`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ query, variables }) })).json();
+
+  [
+    { name: '(ab1) rows 1, 2: on the card', card: true },
+    { name: '(ab2) row 3: in cash', card: false },
+  ].forEach(({ name, card }) => it(`${name} the price before the till discount is refused, and what the customer paid is refunded (#1414)`, async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { discountMinor: 400 });
+    const { order, pi } = sale, paymentId = card ? sale.encoded : cashOf(sale), lines = itemOf(order, 1000);
+    await tooMuch(order, { paymentId, amount: 1000, lines });
+    expect(await dashboardRefund(paymentId, 500, lines)).toEqual(settled(500));
+    expect(await allRefunds(order)).toEqual({ rows: [[paymentId, 500, 'Settled']], stripe: card ? [[pi, 500, 'succeeded']] : [] });
+  }));
+
+  it('(ab3) row 4: an amount that names no item can be above the price paid (#1414)', async () => {
+    for (const lines of [[], undefined, 0]) {
+      const { order, encoded } = await mugAndPrintSale(['card'], { discountMinor: 400 });
+      expect(await refundOf({ paymentId: encoded, amount: 1000, ...(lines === undefined ? {} : { lines: lines === 0 ? itemOf(order, 1000, 0) : lines }) })).toEqual(settled(1000));
+      expect((await allRefunds(order)).rows).toEqual([[encoded, 1000, 'Settled']]);
+    }
+  });
+
+  [
+    { name: '(ab4) row 5: a mug without a discount', options: {}, passes: [1000, 1001], paid: fullMug },
+    { name: '(ab5) row 8: a discounted mug with the shipping', options: { discountMinor: 400, shipping: 500 }, passes: [1000], paid: `${halfMug}, plus 5.00 EUR shipping` },
+  ].forEach(({ name, options, passes, paid }) => it(`${name} is refunded up to the price paid, and 10.02 is refused (#1414)`, async () => {
+    for (const amount of passes) {
+      const { order, encoded } = await mugAndPrintSale(['card'], options);
+      expect(await dashboardRefund(encoded, amount, itemOf(order, 1000))).toEqual(settled(amount));
+    }
+    const { order, encoded } = await mugAndPrintSale(['card'], options);
+    await tooMuch(order, { paymentId: encoded, amount: 1002, lines: itemOf(order, 1000) }, paid);
+    expect((await allRefunds(order)).rows).toEqual([]);
+  }));
+
+  it('(ab6) row 9: a discount without a link to the mug is not taken off, a known limit (#1414)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { discountMinor: 400 });
+    const orders = connection.rawConnection.getRepository(Order), id = decode(order.id);
+    const { lineDiscounts, ...old } = JSON.parse((await orders.findOneByOrFail({ id })).customFields.tallySnapshot!);
+    expect(Object.keys(lineDiscounts)).toHaveLength(1);
+    await orders.update(id, { customFields: { tallySnapshot: JSON.stringify(old) } });
+    expect(await paidPricesOf(order)).toEqual([]);
+    expect(await dashboardRefund(encoded, 1000, itemOf(order, 1000))).toEqual(settled(1000));
+  });
+
+  it('(ab7) rows 10, 11: a discounted mug is split over both payments, and a part above its price is refused (#1414)', async () => {
+    const split = await mugAndPrintSale(['card', 'cash'], { discountMinor: 400 }), cash = cashOf(split), lines = itemOf(split.order, 1000);
+    expect(await dashboardRefund(split.encoded, 300, lines)).toEqual(settled(300));
+    expect(await dashboardRefund(cash, 200, lines)).toEqual(settled(200));
+    expect(await dashboardRefund(cash, 500, lines)).toEqual({ refundOrder: { total: 500, state: 'Failed' } });
+    expect(await allRefunds(split.order)).toEqual({ rows: [[split.encoded, 300, 'Settled'], [cash, 200, 'Settled'], [cash, 500, 'Failed']].sort(), stripe: [[split.pi, 300, 'succeeded']] });
+    const { order, encoded } = await mugAndPrintSale(['card', 'cash'], { discountMinor: 400 });
+    await tooMuch(order, { paymentId: encoded, amount: 600, lines: itemOf(order, 1000) });
+    expect(await dashboardRefund(encoded, 500, itemOf(order, 1000))).toEqual(settled(500));
+    expect((await allRefunds(order)).rows).toEqual([[encoded, 500, 'Settled']]);
+  });
+
+  it('(ab8) row 12: a discounted mug that is back in stock is refunded at the price paid (#1414)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { discountMinor: 400 }), lines = itemOf(order, 1000);
+    expect(await returnToStock(order, lines)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect((await connection.rawConnection.getRepository(OrderLine).findOneByOrFail({ id: decode(lines[0].orderLineId) })).quantity).toBe(0);
+    await tooMuch(order, { paymentId: encoded, amount: 1000, lines });
+    expect(await dashboardRefund(encoded, 500, lines)).toEqual(settled(500));
+    expect((await allRefunds(order)).rows).toEqual([[encoded, 500, 'Settled']]);
+  });
+
+  it('(ab9) rows 13, 14: without an amount the sum Vendure makes is checked (#1414)', async () => {
+    const sale = await mugAndPrintSale(['card'], { discountMinor: 400 });
+    await tooMuch(sale.order, { paymentId: sale.encoded, lines: itemOf(sale.order, 1000) }, halfMug, 1000);
+    const { order, encoded } = await mugAndPrintSale(['card']);
+    expect(await refundOf({ paymentId: encoded, lines: itemOf(order, 1000) })).toEqual(settled(1000));
+  });
+
+  it('(ab10) row 15: a mug with a promotion is refunded at its reduced price (#1414)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card']), lines = itemOf(order, 1000);
+    await connection.rawConnection.getRepository(OrderLine).update(decode(lines[0].orderLineId), { adjustments: [{ adjustmentSource: 'PROMOTION:1',
+      type: 'DISTRIBUTED_ORDER_PROMOTION' as OrderLine['adjustments'][number]['type'], description: 'Half price', amount: -400 }] });
+    await tooMuch(order, { paymentId: encoded, amount: 502, lines });
+    expect(await dashboardRefund(encoded, 500, lines)).toEqual(settled(500));
+  });
+
+  it('(ab11) row 16: an order that is not from a till is left to Vendure (#1414)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { discountMinor: 400 });
+    // Without these fields the plugin takes the order for one of the web shop. The link to the discount is gone with them, so 1200 is above any price.
+    await connection.rawConnection.getRepository(Order).update(decode(order.id), { customFields: { tallySnapshot: null, tallyClientOrderId: null } });
+    expect(await paidPricesOf(order)).toEqual([]);
+    expect(await dashboardRefund(encoded, 1200, itemOf(order, 1000))).toEqual(settled(1200));
+  });
+
+  it("(ab12) row 17: the till's own refund of a discounted mug is paid (#1414)", async () => {
+    const sale = await mugAndPrintSale(['card'], { discountMinor: 400 }), command = await itemRefund(sale.order, 1000);
+    expect(await post({ ...command, payload: { ...command.payload, totalMinor: 500 } })).toMatchObject(appliedOn(cardOf(sale), 500));
+    expect(await allRefunds(sale.order)).toEqual({ rows: [[sale.encoded, 500, 'Settled']], stripe: [[sale.pi, 500, 'succeeded']] });
+  });
+
+  it('(ab13) row 18: a dashboard refund needs UpdateOrder, and the prices paid need ReadOrder (#1414)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { discountMinor: 400 });
+    const reader = await tokenWith(['ReadOrder']), forbidden = { errors: [{ extensions: { code: 'FORBIDDEN' } }] };
+    expect(await asAdmin(reader, 'mutation($input: RefundOrderInput!) { refundOrder(input: $input) { __typename } }',
+      { input: { paymentId: encoded, amount: 500, lines: itemOf(order, 1000) } })).toMatchObject(forbidden);
+    expect(await allRefunds(order)).toEqual({ rows: [], stripe: [] });
+    const prices = 'query($id: ID!) { tallyPaidItemPrices(orderId: $id) { paidWithTax } }';
+    expect(await asAdmin(reader, prices, { id: order.id })).toEqual({ data: { tallyPaidItemPrices: [{ paidWithTax: 500 }] } });
+    expect(await asAdmin(refunder, prices, { id: order.id })).toMatchObject(forbidden);
+  });
+
+  it("(ab14) rows 19, 20: Vendure answers for another channel's payment and for another order's item, and no price is told (#1414)", async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { discountMinor: 400 }), other = await mugAndPrintSale(['card'], { discountMinor: 400 });
+    expect(await refundOf({ paymentId: encoded, amount: 1000, lines: itemOf(other.order, 1000) })).toEqual({ refundOrder: { errorCode: 'PAYMENT_ORDER_MISMATCH_ERROR' } });
+    await inOtherChannel(async () => {
+      expect(await refundOf({ paymentId: encoded, amount: 1000, lines: itemOf(order, 1000) }).catch((error: Error) => error.message)).toMatch(/^No OrderLine with the id "\d+" could be found$/);
+      expect(await paidPricesOf(order)).toEqual([]);
+    });
+    expect(await allRefunds(order)).toEqual({ rows: [], stripe: [] });
+    expect((await allRefunds(other.order)).rows).toEqual([]);
+  });
+
+  const paidPricesOf = async (order: { id: string }) => (await adminClient.query(parse(`query Prices($id: ID!) {
+    tallyPaidItemPrices(orderId: $id) { orderLineId quantity priceWithTax paidWithTax } }`), { id: order.id })).tallyPaidItemPrices;
+  it('(ab15) tallyPaidItemPrices gives the price paid for each item with its own till discount (#1414)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { discountMinor: 400 });
+    expect(await paidPricesOf(order)).toEqual([{ orderLineId: itemOf(order, 1000)[0].orderLineId, quantity: 1, priceWithTax: 1000, paidWithTax: 500 }]);
+    expect(await paidPricesOf((await mugAndPrintSale(['card'])).order)).toEqual([]);
+    expect(await paidPricesOf({ id: encode(999999) })).toEqual([]);
   });
 });

@@ -30,6 +30,14 @@ export default defineDashboardExtension({
     requiresPermission: 'ReadOrder',
     shouldRender: context => customLines(context.entity).length > 0,
     component: TillCustomItems,
+  }, {
+    id: 'vendurepos-paid-prices',
+    title: 'Till discounts',
+    location: { pageId: 'order-detail', column: 'main', position: { blockId: 'order-table', order: 'after' } },
+    requiresPermission: 'ReadOrder',
+    // The SKU of the plugin's till discount surcharge (TALLY_DISCOUNT_SKU).
+    shouldRender: context => (context.entity?.surcharges ?? []).some((row: { sku?: string | null }) => row.sku === 'TALLY-DISCOUNT'),
+    component: TillPaidPrices,
   }],
 });
 
@@ -65,6 +73,56 @@ function TillCustomItems({ context }: { context: PageContextValue }) {
         </TableRow>)}
       </TableBody>
     </Table>
+  </div>;
+}
+
+type PaidLine = CustomLine & { productVariant: { name: string; sku: string } };
+type PaidPrice = { orderLineId: string; quantity: number; priceWithTax: number; paidWithTax: number };
+
+// #1414: Vendure's refund dialog proposes the price before the till discount, so the page shows what was paid.
+function TillPaidPrices({ context }: { context: PageContextValue }) {
+  const { formatCurrency } = useLocalFormat();
+  const order = context.entity;
+  const [{ prices, loadError }, setLoaded] = useState<{ prices?: PaidPrice[]; loadError?: string }>({});
+  useEffect(() => {
+    let current = true;
+    setLoaded({});
+    api.query('query($orderId: ID!) { tallyPaidItemPrices(orderId: $orderId) { orderLineId quantity priceWithTax paidWithTax } }', { orderId: order.id }).then(
+      data => { if (current) setLoaded({ prices: (data as { tallyPaidItemPrices: PaidPrice[] }).tallyPaidItemPrices }); },
+      error => { if (current) setLoaded({ loadError: errorText(error) }); },
+    );
+    return () => { current = false; };
+  }, [order.id]);
+
+  return <div data-testid="vendurepos-paid-prices">
+    {loadError && <p role="alert">{loadError}</p>}
+    {prices && <p>{prices.length
+      ? 'When you refund one of these items, enter what the customer paid. Vendure proposes the price before the till discount.'
+      : 'This order has a till discount that is not linked to an item. Vendure does not take it off the amount it proposes for a refund.'}</p>}
+    {!!prices?.length && <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Item</TableHead>
+          <TableHead>SKU</TableHead>
+          <TableHead>Quantity sold</TableHead>
+          <TableHead className="text-right">Price before discount</TableHead>
+          <TableHead className="text-right">Customer paid (each)</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {prices.map(price => {
+          const line = (order.lines as PaidLine[]).find(row => row.id === price.orderLineId);
+          const custom = line?.customFields?.tallyCustomName;
+          return <TableRow key={price.orderLineId} data-testid="vendurepos-paid-price">
+            <TableCell>{custom || line?.productVariant.name}</TableCell>
+            <TableCell>{(custom ? line?.customFields?.tallyCustomSku : line?.productVariant.sku) || '—'}</TableCell>
+            <TableCell>{price.quantity}</TableCell>
+            <TableCell className="text-right">{formatCurrency(price.priceWithTax, order.currencyCode)}</TableCell>
+            <TableCell className="text-right">{formatCurrency(price.paidWithTax, order.currencyCode)}</TableCell>
+          </TableRow>;
+        })}
+      </TableBody>
+    </Table>}
   </div>;
 }
 
