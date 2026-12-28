@@ -664,6 +664,12 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     const answer = await read(order);
     const both = { [item.getSourceId()]: 'CPN-2b ITEMNAME', [whole.getSourceId()]: 'CPN-2b ORDERNAME' };
     expect(names(answer)).toEqual([both, both, both]);
+    const rows = await stored(order);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const adjustments: Array<{ adjustmentSource: string; description: string }> = JSON.parse(row.adjustments);
+      expect(Object.fromEntries(adjustments.map(d => [d.adjustmentSource, d.description]))).toEqual(both);
+    }
     // 10 % of 3000, then 200 off; 25 % tax on 2500.
     expect(Object.fromEntries(answer.discounts.map(d => [d.adjustmentSource, d.amount]))).toEqual({ [item.getSourceId()]: -300, [whole.getSourceId()]: -200 });
     expect(answer.totalWithTax).toBe(3125);
@@ -727,5 +733,15 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     await change(p, { translations: [{ languageCode: 'en', name: 'A new name', description: '' }] });
     expect((await connection.getRepository(ctx, Promotion).findOneByOrFail({ id: p.id })).translations).toMatchObject([{ name: 'A new name' }]);
     expect(names(await read(order))).toEqual(Array(2).fill({ [p.getSourceId()]: 'CPN-2b RENAMED' }));
+  });
+
+  it('D8: a stored empty name is answered as it is', async () => {
+    const p = await promotion('EMPTYNAME');
+    const { order } = await recorded((await sale(['EMPTYNAME'])).command);
+    for (const { id, adjustments } of await stored(order)) {
+      const empty = JSON.parse(adjustments).map((d: Record<string, unknown>) => ({ ...d, description: '' }));
+      await connection.rawConnection.query('UPDATE "order_line" SET "adjustments" = $1 WHERE "id" = $2', [JSON.stringify(empty), id]);
+    }
+    expect(names(await read(order))).toEqual(Array(2).fill({ [p.getSourceId()]: '' }));
   });
 });

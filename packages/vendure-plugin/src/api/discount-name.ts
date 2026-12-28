@@ -13,7 +13,7 @@ export class TallyDiscountNameResolver {
     @Ctx() ctx: RequestContext, @Parent() discount: { adjustmentSource: string; description?: string | null },
   ): string | Promise<string> {
     const { adjustmentSource, description } = discount;
-    if (description) return description;
+    if (description != null) return description;
     const [type, id] = adjustmentSource.split(':');
     if (type !== 'PROMOTION' || !id) return adjustmentSource;
     return this.cache.get(ctx, `tally-discount-name:${id}`, async () => await this.promotionName(ctx, id) || adjustmentSource);
@@ -23,8 +23,6 @@ export class TallyDiscountNameResolver {
     // A deleted promotion still names its old sales.
     const promotion = await this.connection.getRepository(ctx, Promotion).findOneBy({ id });
     if (!promotion) return undefined;
-    // Vendure can throw when an entity has no translations.
-    const name = promotion.translations.length ? this.translator.translate(promotion, ctx).name : '';
-    return name || promotion.couponCode;
+    return this.translator.translate(promotion, ctx).name || promotion.couponCode;
   }
 }
