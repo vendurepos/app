@@ -18,7 +18,7 @@ type Price = { couponId: string; code: string; lines: Array<{ lineId: string; am
 
 describe('CPN-2b: order.create with Vendure coupon promotions', () => {
   const environment = createPluginTestEnvironment();
-  const { server, adminClient, variantIds, decode, encode, run } = environment;
+  const { server, adminClient, shopClient, variantIds, decode, encode, run } = environment;
   const instances: Awaited<ReturnType<typeof bootstrapSecondInstance>>['app'][] = [];
   let connection: TransactionalConnection;
   let ctx: RequestContext;
@@ -624,5 +624,124 @@ describe('CPN-2b: order.create with Vendure coupon promotions', () => {
     expect(after.payments.flatMap(payment => payment.refunds.map(refund => refund.total))).toEqual([totalMinor]);
     expect(await uses(p)).toBe(1);
     expect(await server.app.get(PromotionService).validateCouponCode(ctx, 'RETURN')).toMatchObject({ errorCode: 'COUPON_CODE_LIMIT_ERROR' });
+  });
+
+  // #1419: a discount's name, on new sales and on those plugin 0.15.0 to 0.20.0 stored without it.
+  const discounts = 'discounts { adjustmentSource description amount amountWithTax }';
+  const orderFields = `id totalWithTax ${discounts} lines { id discountedLinePriceWithTax proratedLinePriceWithTax ${discounts} }`;
+  type Read = { id: string; totalWithTax: number; discounts: Array<{ adjustmentSource: string; description: string; amount: number }>; lines: Read[] };
+  const read = async (order: Order): Promise<Read> => (await adminClient.query(
+    parse(`query Read($id: ID!) { order(id: $id) { ${orderFields} } }`), { id: encode(order.id) })).order;
+  // Every discount's name, by promotion: the order's own, then each line's.
+  const names = ({ discounts: own, lines }: Pick<Read, 'discounts' | 'lines'>) =>
+    [own, ...lines.map(line => line.discounts)].map(list => Object.fromEntries(list.map(d => [d.adjustmentSource, d.description])));
+  const stored = (order: Order): Promise<Array<{ id: number; adjustments: string }>> => connection.rawConnection.query(
+    'SELECT "id", "adjustments" FROM "order_line" WHERE "orderId" = $1 ORDER BY "id"', [order.id]);
+  async function makeOld(order: Order) {
+    for (const { id, adjustments } of await stored(order)) {
+      const old = JSON.parse(adjustments).map(({ description: _, ...rest }: Record<string, unknown>) => rest);
+      await connection.rawConnection.query('UPDATE "order_line" SET "adjustments" = $1 WHERE "id" = $2', [JSON.stringify(old), id]);
+    }
+    const rows = (await stored(order)).map(row => JSON.parse(row.adjustments));
+    for (const row of rows) {
+      expect(row.length).toBeGreaterThan(0);
+      for (const adjustment of row) expect(Object.keys(adjustment).sort()).toEqual(['adjustmentSource', 'amount', 'data', 'type']);
+    }
+  }
+
+  it('D1: a new coupon sale stores the name of its promotion on every discounted line', async () => {
+    const p = await promotion('NEWNAME'), name = 'CPN-2b NEWNAME';
+    const { order } = await recorded((await sale(['NEWNAME'], [mug(), beans()])).command);
+    const rows = await stored(order);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(JSON.parse(row.adjustments)).toEqual([expect.objectContaining({ adjustmentSource: p.getSourceId(), description: name })]);
+    expect(names(await read(order))).toEqual(Array(3).fill({ [p.getSourceId()]: name }));
+  });
+
+  it('D2: two codes on one new sale each carry their own name, at the same amounts', async () => {
+    const item = await promotion('ITEMNAME'), whole = await promotion('ORDERNAME', { actions: fixed('200') });
+    const { order } = await recorded((await sale(['ITEMNAME', 'ORDERNAME'], [mug(), beans()])).command);
+    const answer = await read(order);
+    const both = { [item.getSourceId()]: 'CPN-2b ITEMNAME', [whole.getSourceId()]: 'CPN-2b ORDERNAME' };
+    expect(names(answer)).toEqual([both, both, both]);
+    const rows = await stored(order);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const adjustments: Array<{ adjustmentSource: string; description: string }> = JSON.parse(row.adjustments);
+      expect(Object.fromEntries(adjustments.map(d => [d.adjustmentSource, d.description]))).toEqual(both);
+    }
+    // 10 % of 3000, then 200 off; 25 % tax on 2500.
+    expect(Object.fromEntries(answer.discounts.map(d => [d.adjustmentSource, d.amount]))).toEqual({ [item.getSourceId()]: -300, [whole.getSourceId()]: -200 });
+    expect(answer.totalWithTax).toBe(3125);
+  });
+
+  it('D3: an old sale answers the name of its promotion at the same figures, alone and in a list, and stays as stored', async () => {
+    const p = await promotion('OLDNAME', { actions: fixed('101') });
+    const { order } = await recorded((await sale(['OLDNAME'], [mug(), beans()])).command);
+    const plain = [(await recorded(orderCommand([mug()]))).order, (await recorded(orderCommand([mug()]))).order];
+    const before = await read(order);
+    await makeOld(order);
+    const raw = await stored(order);
+
+    const after = await read(order);
+    expect(names(after)).toEqual(Array(3).fill({ [p.getSourceId()]: 'CPN-2b OLDNAME' }));
+    expect(after).toEqual(before);
+    const { orders } = await adminClient.query(parse(`query List($ids: [String!]) {
+      orders(options: { filter: { id: { in: $ids } }, sort: { id: ASC } }) { items { ${orderFields} } }
+    }`), { ids: [order, ...plain].map(({ id }) => encode(id)) });
+    // The list gives an order's lines in no fixed order.
+    const byLine = (o: Read) => ({ ...o, lines: [...o.lines].sort((a, b) => a.id.localeCompare(b.id)) });
+    expect(orders.items.map(byLine)).toEqual([before, ...await Promise.all(plain.map(read))].map(byLine));
+    expect(await stored(order)).toEqual(raw);
+  });
+
+  it('D4: an old sale whose promotion was deleted in Vendure still answers its name', async () => {
+    const p = await promotion('GONE');
+    const { order } = await recorded((await sale(['GONE'])).command);
+    await makeOld(order);
+    const { deletePromotion } = await adminClient.query(parse('mutation Delete($id: ID!) { deletePromotion(id: $id) { result } }'), { id: encode(p.id) });
+    expect(deletePromotion.result).toBe('DELETED');
+    expect((await connection.getRepository(ctx, Promotion).findOneByOrFail({ id: p.id })).deletedAt).toBeInstanceOf(Date);
+    expect(names(await read(order))).toEqual(Array(2).fill({ [p.getSourceId()]: 'CPN-2b GONE' }));
+  });
+
+  it('D5: an old sale whose promotion has no name answers the coupon code as the promotion has it', async () => {
+    const p = await promotion('NoName');
+    const { order } = await recorded((await sale(['noname'])).command);
+    await makeOld(order);
+    await connection.rawConnection.query('DELETE FROM "promotion_translation" WHERE "baseId" = $1', [p.id]);
+    expect((await connection.getRepository(ctx, Promotion).findOneByOrFail({ id: p.id })).translations).toEqual([]);
+    expect(names(await read(order))).toEqual(Array(2).fill({ [p.getSourceId()]: 'NoName' }));
+  });
+
+  it('D6: an anonymous shopper reads the name on a fresh old sale through the Shop API', async () => {
+    const p = await promotion('SHOPNAME');
+    const { command } = await sale(['SHOPNAME']);
+    command.createdAt = command.payload.createdAt = new Date().toISOString();
+    const { order } = await recorded(command);
+    await makeOld(order);
+    await shopClient.asAnonymousUser();
+    const { orderByCode } = await shopClient.query(parse(`query Order($code: String!) {
+      orderByCode(code: $code) { ${discounts} lines { ${discounts} } }
+    }`), { code: order.code });
+    expect(names(orderByCode)).toEqual(Array(2).fill({ [p.getSourceId()]: 'CPN-2b SHOPNAME' }));
+  });
+
+  it('D7: a stored name is answered as it is after the promotion was renamed', async () => {
+    const p = await promotion('RENAMED');
+    const { order } = await recorded((await sale(['RENAMED'])).command);
+    await change(p, { translations: [{ languageCode: 'en', name: 'A new name', description: '' }] });
+    expect((await connection.getRepository(ctx, Promotion).findOneByOrFail({ id: p.id })).translations).toMatchObject([{ name: 'A new name' }]);
+    expect(names(await read(order))).toEqual(Array(2).fill({ [p.getSourceId()]: 'CPN-2b RENAMED' }));
+  });
+
+  it('D8: a stored empty name is answered as it is', async () => {
+    const p = await promotion('EMPTYNAME');
+    const { order } = await recorded((await sale(['EMPTYNAME'])).command);
+    for (const { id, adjustments } of await stored(order)) {
+      const empty = JSON.parse(adjustments).map((d: Record<string, unknown>) => ({ ...d, description: '' }));
+      await connection.rawConnection.query('UPDATE "order_line" SET "adjustments" = $1 WHERE "id" = $2', [JSON.stringify(empty), id]);
+    }
+    expect(names(await read(order))).toEqual(Array(2).fill({ [p.getSourceId()]: '' }));
   });
 });

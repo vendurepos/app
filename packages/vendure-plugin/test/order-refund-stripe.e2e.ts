@@ -2490,7 +2490,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
     stripe.at(-1)!.status = 'failed';
     await adminClient.query(parse('mutation Free($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { state } }'), { orderId: order.id });
     expect(await dashboardRefund(cashOf(sale), 1000, mug)).toEqual(settled(1000));
-    await leftAtTill(order, 2000, 1, false);
+    await leftAtTill(order, 2000, 1, true);
     const paid = await allRefunds(order);
     expect(paid.rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0)).toBe(2000);
   });
@@ -2504,6 +2504,82 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await post(await tillMugs(order, 3000, 2, 1933 / 2))).toMatchObject({ status: 'applied', refund: { totalMinor: 1933 } });
     const paid = await allRefunds(order);
     expect(paid.rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0)).toBe(2900);
+  });
+
+  it('(z56) row 19: two mugs refunded a fraction below their price count as two mugs, even with shipping (#1425)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 3, discountMinor: 80, shipping: 1000 });
+    const { order, encoded } = sale, mug = itemOf(order, 3000);
+    expect(await dashboardRefund(encoded, 966, mug)).toEqual(settled(966));
+    expect(await dashboardRefund(cashOf(sale), 966, mug)).toEqual(settled(966));
+    await leftAtTill(order, 3000, 1, false, 967);
+    const paid = await allRefunds(order);
+    expect(paid.rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0)).toBe(2899);
+  });
+
+  it('(z57) row 20: a cheap item refunded beside a dearer one less a small fee is still counted (#1425)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { shipping: 1000, extra: [{ variantId: variantIds.beans[0], quantity: 3, unitPriceMinor: 80, taxInclusive: true }] });
+    const { order, encoded } = sale, beans = itemOf(order, 240), mug = itemOf(order, 1000);
+    expect(await dashboardRefund(encoded, 1060, [...mug, ...beans])).toEqual(settled(1060));
+    expect(await dashboardRefund(cashOf(sale), 80, beans)).toEqual(settled(80));
+    await leftAtTill(order, 240, 1, false, 80);
+    const paid = await allRefunds(order);
+    expect(paid.rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0)).toBe(1220);
+  });
+
+  ['dashboard', 'till'].forEach(by => it(`(z58) row 21: a mug whose refund failed and was paid back as an amount by the ${by} is marked when a second mug is refunded (#1425)`, async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 2 });
+    const { order, encoded } = sale, mug = itemOf(order, 2000);
+    status = 'pending';
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual({ refundOrder: { total: 1000, state: 'Pending' } });
+    status = 'succeeded';
+    stripe.at(-1)!.status = 'failed';
+    await adminClient.query(parse('mutation Free($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { state } }'), { orderId: order.id });
+    if (by === 'till') {
+      expect(await post(await moneyRefund(order, 1000))).toMatchObject({ status: 'applied' });
+    } else {
+      expect(await dashboardRefund(cashOf(sale), 1000)).toEqual(settled(1000));
+    }
+    expect(await dashboardRefund(cashOf(sale), 1000, mug)).toEqual(settled(1000));
+    // The stored refunds cannot tell this from z54, so the line is marked and the till can still refund one.
+    await leftAtTill(order, 2000, 1, true);
+    const paid = await allRefunds(order);
+    expect(paid.rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0)).toBe(3000);
+  }));
+
+  it('(z59) row 22: one dashboard refund that Vendure spreads over card and cash counts each item once (#1425)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card', 'cash'], { mugs: 2 });
+    const mug = itemOf(order, 2000), print = itemOf(order, 5625);
+    expect(await refundOf({ paymentId: encoded, lines: [...mug, ...print], reason: 'Dashboard' })).toEqual(settled(4625));
+    expect(await itemsLeftOf(order)).toContainEqual({ orderLineId: print[0].orderLineId, quantityLeft: 0, uncertain: true });
+    await leftAtTill(order, 2000, 1, true);
+    const paid = await allRefunds(order);
+    expect(paid.rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0)).toBe(7625);
+  });
+
+  it('(z60) row 23: shipping is allowed once for the order, not once for each item (#1425)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 2, shipping: 500, extra: [{ variantId: variantIds.beans[0], quantity: 2, unitPriceMinor: 428 }] });
+    const { order, encoded } = sale, mug = itemOf(order, 2000), beans = itemOf(order, 1070);
+    expect(await dashboardRefund(encoded, 700, mug)).toEqual(settled(700));
+    expect(await dashboardRefund(cashOf(sale), 700, mug)).toEqual(settled(700));
+    expect(await dashboardRefund(encoded, 402, beans)).toEqual(settled(402));
+    expect(await dashboardRefund(cashOf(sale), 402, beans)).toEqual(settled(402));
+    expect(await itemsLeftOf(order)).toContainEqual({ orderLineId: beans[0].orderLineId, quantityLeft: 0, uncertain: true });
+    await leftAtTill(order, 2000, 0, true);
+    const paid = await allRefunds(order);
+    expect(paid.rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0)).toBe(2204);
+  });
+
+  it('(z61) row 24: two free items named on two payments count as one and are marked (#1425)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { extra: [{ variantId: variantIds.beans[0], quantity: 2, unitPriceMinor: 0 }] });
+    const { order, encoded } = sale, free = itemOf(order, 0), mug = itemOf(order, 1000), print = itemOf(order, 5625);
+    expect(await dashboardRefund(encoded, 1000, [...mug, ...free])).toEqual(settled(1000));
+    expect(await dashboardRefund(cashOf(sale), 2000, [...print, ...free])).toEqual(settled(2000));
+    const left = await itemsLeftOf(order);
+    expect(left).toContainEqual({ orderLineId: free[0].orderLineId, quantityLeft: 1, uncertain: true });
+    expect(left).toContainEqual({ orderLineId: mug[0].orderLineId, quantityLeft: 0, uncertain: false });
+    expect(left).toContainEqual({ orderLineId: print[0].orderLineId, quantityLeft: 0, uncertain: false });
+    const paid = await allRefunds(order);
+    expect(paid.rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0)).toBe(3000);
   });
 
   it('(z16) row 21: a mug whose placed quantity Vendure did not record can be refunded, once (#1391)', async () => {

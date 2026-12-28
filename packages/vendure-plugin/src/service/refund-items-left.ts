@@ -104,8 +104,9 @@ async function paidPrices(connection: TransactionalConnection, ctx: RequestConte
 // #1425: the dashboard names the items on every part of a refund split over payments.
 // One payment's quantities count even at a partial price, but together the payments can cover more items.
 // Allow shipping once for the order because the dashboard adds it to the amount without naming it.
-// One split item and two items each refunded in part can look identical. Uncertain marks that ambiguity.
-async function refundedItems(connection: TransactionalConnection, ctx: RequestContext, orderId: ID, refunds: Refund[]) {
+// Set uncertain when dashboard refunds on several payments name more items than were counted or paid less than they name.
+async function refundedItems(connection: TransactionalConnection, ctx: RequestContext, orderId: ID, refunds: Refund[]):
+  Promise<Map<string, { refunded: number; dashboard: number; uncertain: boolean }>> {
   const counted = refunds.filter(refund => refund.state !== 'Failed' || isMarkedFailed(refund));
   const till = counted.filter(refund => refund.metadata?.tallyClientRefundId != null);
   const dashboard = counted.filter(refund => refund.metadata?.tallyClientRefundId == null && refund.lines.length);
@@ -136,17 +137,17 @@ async function refundedItems(connection: TransactionalConnection, ctx: RequestCo
     const named = (rows: Refund[]) => sum(rows.flatMap(refund => refund.lines));
     const perPayment = Math.max(...groups.map(named));
     const share = parts.reduce((total, { refund, part }) => total + sum(refund.lines) * part, 0);
-    const floor = Math.floor(share + 1e-9);
+    const floor = Math.floor(share + Math.min(0.5, paidOut.length / paid) + 1e-9);
     above += Math.max(0, share - Math.max(perPayment, floor)) * paid;
-    const namedOn = new Set(paidOut.filter(refund => sum(refund.lines) > 0).map(refund => String(refund.paymentId)));
-    const uncertain = namedOn.size > 1 && (named(paidOut) - share) * paid > paidOut.length;
-    return { id, fromTill: named(till), perPayment, share, floor, uncertain };
+    const namedOn = new Set(dashboard.filter(refund => sum(refund.lines) > 0).map(refund => String(refund.paymentId)));
+    return { id, fromTill: named(till), perPayment, share, floor, namedOn, named, paid };
   });
   const roundDown = above <= shipping + paidOut.length + 1e-6;
-  for (const { id, fromTill, perPayment, share, floor, uncertain } of shares) {
+  for (const { id, fromTill, perPayment, share, floor, namedOn, named, paid } of shares) {
     const rounded = roundDown ? floor : Math.ceil(share - 1e-9);
-    const dashboard = Math.max(perPayment, rounded);
-    result.set(id, { refunded: fromTill + dashboard, dashboard, uncertain });
+    const count = Math.max(perPayment, rounded);
+    const uncertain = namedOn.size > 1 && (count < named(dashboard) || (named(paidOut) - share) * paid > paidOut.length);
+    result.set(id, { refunded: fromTill + count, dashboard: count, uncertain });
   }
   return result;
 }
