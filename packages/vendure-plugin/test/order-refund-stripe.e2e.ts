@@ -2300,8 +2300,8 @@ describe('order.refund on Stripe Terminal tenders', () => {
   });
 
   /** `quantity` mugs and one print on a card whose capture is uncertain: Vendure lets an admin modify a till order only while it is not delivered. */
-  async function authorizedSale(quantity: number) {
-    const command = orderCommand([{ variantId: variantIds.mug[0], quantity, unitPriceMinor: 800 }, { variantId: variantIds.print[0], quantity: 1, unitPriceMinor: 4500 }]);
+  async function authorizedSale(quantity: number, discountMinor?: number) {
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity, unitPriceMinor: 800, discountMinor }, { variantId: variantIds.print[0], quantity: 1, unitPriceMinor: 4500 }]);
     const pi = 'pi_' + randomUUID().replaceAll('-', ''), clientPaymentId = randomUUID(), amount = command.payload.totalMinor;
     const intent = { object: 'payment_intent', id: pi, status: 'requires_capture', amount, amount_capturable: amount, amount_received: 0, currency: 'eur', metadata: { tally_client_payment_id: clientPaymentId } };
     let lost = false;
@@ -2855,5 +2855,148 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await paidPricesOf(order)).toEqual([{ orderLineId: itemOf(order, 1000)[0].orderLineId, quantity: 1, priceWithTax: 1000, paidWithTax: 500 }]);
     expect(await paidPricesOf((await mugAndPrintSale(['card'])).order)).toEqual([]);
     expect(await paidPricesOf({ id: encode(999999) })).toEqual([]);
+  });
+
+  // #1433 and #1430: the fault rows of the two proposals. A row prints the store's answer, then expects the right one.
+  const answered = async (name: string, command: Awaited<ReturnType<typeof refundFor>>) => {
+    const result = await post(command);
+    console.log(`ROW ${name} ${JSON.stringify({ asked: command.payload.totalMinor, status: result.status, paid: result.refund?.totalMinor, code: result.error?.code, message: result.error?.message, data: result.error?.data })}`);
+    return result;
+  };
+  async function mugsAtTill(order: ReadOrder, linePrice: number, quantity: number, totalMinor: number) {
+    const command = await refundFor(order);
+    return { ...command, payload: { ...command.payload, lines: [{ ...itemOf(order, linePrice, quantity)[0], restock: true }], shippingMinor: 0, totalMinor } };
+  }
+  const cancelOne = async (order: ReadOrder, linePrice: number, state = 'Delivered') =>
+    expect(await returnToStock(order, itemOf(order, linePrice))).toEqual({ cancelOrder: { state } });
+
+  it('(ba1) two mugs with 5.00 off, one cancelled without a refund: the other is refunded at 7.50 (#1433)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 2, discountMinor: 400 });
+    await cancelOne(order, 2000);
+    expect(await answered('ba1', await mugsAtTill(order, 2000, 1, 750))).toMatchObject({ status: 'applied', refund: { totalMinor: 750 } });
+  });
+
+  it('(ba2) three mugs with 6.00 off, one cancelled: the other two are refunded together at 16.00 (#1433)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 3, discountMinor: 480 });
+    await cancelOne(order, 3000);
+    expect(await answered('ba2', await mugsAtTill(order, 3000, 2, 1600))).toMatchObject({ status: 'applied', refund: { totalMinor: 1600 } });
+  });
+
+  it('(ba3) three mugs with 6.00 off, one cancelled: the other two are refunded one by one at 8.00 each (#1433)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 3, discountMinor: 480 });
+    await cancelOne(order, 3000);
+    const answers = [await answered('ba3 first', await mugsAtTill(order, 3000, 1, 800)), await answered('ba3 second', await mugsAtTill(order, 3000, 1, 800))];
+    expect(answers).toMatchObject([{ status: 'applied', refund: { totalMinor: 800 } }, { status: 'applied', refund: { totalMinor: 800 } }]);
+  });
+
+  it('(ba4) two mugs with 12.00 off, one cancelled: the other is refunded at 4.00 (#1433)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 2, discountMinor: 960 });
+    await cancelOne(order, 2000);
+    expect(await answered('ba4', await mugsAtTill(order, 2000, 1, 400))).toMatchObject({ status: 'applied', refund: { totalMinor: 400 } });
+  });
+
+  it('(ba5) an unlinked discount on a one-line order, one mug cancelled: the other is refunded at 7.50 (#1433)', async () => {
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 2, unitPriceMinor: 800, discountMinor: 400 }]);
+    command.payload.payments = [{ clientPaymentId: randomUUID(), method: 'cash', amountMinor: 1500 }];
+    const sold = await post(command);
+    expect(sold).toMatchObject({ status: 'applied' });
+    const order = await readOrder(sold.serverRefs!.orderId), orders = connection.rawConnection.getRepository(Order), id = decode(order.id);
+    const { lineDiscounts, ...old } = JSON.parse((await orders.findOneByOrFail({ id })).customFields.tallySnapshot!);
+    expect(Object.keys(lineDiscounts)).toHaveLength(1);
+    await orders.update(id, { customFields: { tallySnapshot: JSON.stringify(old) } });
+    await cancelOne(order, 2000);
+    expect(await answered('ba5', await mugsAtTill(order, 2000, 1, 750))).toMatchObject({ status: 'applied', refund: { totalMinor: 750 } });
+  });
+
+  it('(ba6) without a discount the other mug is refunded at 10.00 after a cancel (#1433)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await cancelOne(order, 2000);
+    expect(await answered('ba6', await mugsAtTill(order, 2000, 1, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+  });
+
+  it('(ba7) an order edit that takes one of three mugs with 6.00 off away pays 10.00 back, and the till refunds the other two at 14.00 (#1433)', async () => {
+    const { order, encoded, mug, to, modify, capture } = await authorizedSale(3, 480);
+    await capture();
+    await to('Modifying');
+    await modify({ adjustOrderLines: [{ orderLineId: mug.id, quantity: 2 }], refunds: [{ paymentId: encoded, amount: 1000, reason: 'One less' }] });
+    await to('PaymentSettled');
+    const money = (await connection.rawConnection.query('SELECT "subTotalWithTax" AS sub FROM "order" WHERE id = $1', [decode(order.id)]))[0];
+    const refunds = await connection.rawConnection.getRepository(Refund).find({ where: { paymentId: decode(encoded) }, relations: { lines: true } });
+    const lines = await connection.rawConnection.getRepository(OrderLine).findOneByOrFail({ id: decode(mug.id) });
+    console.log(`ROW ba7 edited ${JSON.stringify({ money, quantity: lines.quantity, placed: lines.orderPlacedQuantity, refunds: refunds.map(row => [row.total, row.state, row.lines.map(line => line.quantity)]) })}`);
+    expect(await answered('ba7', await mugsAtTill(order, 3000, 1, 700))).toMatchObject({ status: 'applied', refund: { totalMinor: 700 } });
+  });
+
+  it('(ba8) today: one of two mugs with 5.00 off is cancelled and paid back as an amount of 10.00, and the till refunds the rest of the order (#1433)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2, discountMinor: 400 });
+    await cancelOne(order, 2000);
+    expect(await dashboardRefund(encoded, 1000)).toEqual(settled(1000));
+    expect(await answered('ba8 mug', await mugsAtTill(order, 2000, 1, 500))).toMatchObject({ status: 'applied' });
+    expect(await answered('ba8 print', await mugsAtTill(order, 5625, 1, 5625))).toMatchObject({ status: 'applied' });
+  });
+
+  // A card refund that Stripe failed after it was counted (ADR 0010 decision 4: "Lines stay refunded").
+  const failedLater = async (order: ReadOrder) => {
+    stripe.at(-1)!.status = 'failed';
+    await adminClient.query(parse('mutation Free($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { state } }'), { orderId: order.id });
+  };
+  /** The till refunds `quantity` mugs, and the card part of it fails at Stripe later. */
+  async function tillRefundFails(order: ReadOrder, linePrice: number, quantity: number, totalMinor: number) {
+    status = 'pending';
+    expect(await post(await mugsAtTill(order, linePrice, quantity, totalMinor))).toMatchObject({ status: 'applied' });
+    status = 'succeeded';
+    await failedLater(order);
+  }
+  const amountAtTill = async (order: ReadOrder, amount: number) => {
+    const command = await refundFor(order);
+    return { ...command, payload: { ...command.payload, lines: [], shippingMinor: 0, adjustmentMinor: amount, totalMinor: amount } };
+  };
+
+  it('(ca1) a dashboard refund of one of two mugs fails on the card and is paid again there: the till refunds the second mug (#1430)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    status = 'pending';
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual({ refundOrder: { total: 1000, state: 'Pending' } });
+    status = 'succeeded';
+    await failedLater(order);
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await answered('ca1', await mugsAtTill(order, 2000, 1, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+  });
+
+  it('(ca2) a till refund of one of two mugs fails on the card and the dashboard pays it: the till refunds the second mug (#1430)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await tillRefundFails(order, 2000, 1, 1000);
+    expect(await dashboardRefund(encoded, 1000, itemOf(order, 2000))).toEqual(settled(1000));
+    expect(await answered('ca2', await mugsAtTill(order, 2000, 1, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+    expect(await answered('ca2 third', await mugsAtTill(order, 2000, 1, 1000))).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds' } });
+  });
+
+  it('(ca3) four of five mugs refunded in cash and on the card, the card part fails and the dashboard pays it for one mug: the till refunds the fifth (#1430)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['cash', 'card'], { mugs: 5 });
+    await tillRefundFails(order, 5000, 4, 4000);
+    expect(await dashboardRefund(encoded, 1000, itemOf(order, 5000))).toEqual(settled(1000));
+    expect(await answered('ca3', await mugsAtTill(order, 5000, 1, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+  });
+
+  it('(ca4) a till refund fails, the till pays the amount, and the second mug is refunded; not a third (#1430)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await tillRefundFails(order, 2000, 1, 1000);
+    expect(await answered('ca4 amount', await amountAtTill(order, 1000))).toMatchObject({ status: 'applied' });
+    expect(await answered('ca4 second', await mugsAtTill(order, 2000, 1, 1000))).toMatchObject({ status: 'applied' });
+    expect(await answered('ca4 third', await mugsAtTill(order, 2000, 1, 1000))).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds' } });
+  });
+
+  it('(ca5) a till refund fails, the till pays the amount, and the dashboard refunds the second mug: the till refunds no third (#1430)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await tillRefundFails(order, 2000, 1, 1000);
+    expect(await answered('ca5 amount', await amountAtTill(order, 1000))).toMatchObject({ status: 'applied' });
+    expect(await dashboardRefund(encoded, 1000, itemOf(order, 2000))).toEqual(settled(1000));
+    expect(await answered('ca5 third', await mugsAtTill(order, 2000, 1, 1000))).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds' } });
+  });
+
+  it('(ca6) a till refund fails and nobody has paid it yet: the till does not refund that mug again as an item (#1430)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await tillRefundFails(order, 2000, 1, 1000);
+    expect(await answered('ca6 both', await mugsAtTill(order, 2000, 2, 2000))).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds' } });
+    expect(await answered('ca6 second', await mugsAtTill(order, 2000, 1, 1000))).toMatchObject({ status: 'applied' });
   });
 });
