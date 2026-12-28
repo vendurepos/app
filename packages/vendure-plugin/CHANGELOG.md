@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- **An order change could pay one refund and then stop without saving it.** Trying again could pay it twice. The Admin API now checks the refunds together before paying and waits up to 5 seconds for another change to the order to finish. This covers till and web orders (#1399)
 - **A refused sale could be recorded later (#1370).** The till sends a sale again when no answer came back. If the store refused the first copy and a late copy arrived after the cause was put right, the late copy was recorded and a held card was charged, also when the cashier had settled the sale another way. The store now keeps the refusal, and the late copy gets the same answer. This works with every version of the POS app.
 - **Known limit:** `store_configuration`, `unsupported_currency` and `unsupported_tax_mode` are still not kept, because the till's Retry sends the same command after them. `unsupported_version` is not kept either. For these four a late copy can still be recorded.
 - **Changing a till order's quantities while another admin cancels items of it no longer loses one of the two changes (#1317).** Before, both answers said that it worked, but one change was lost, and in the worst case too much was refunded and too many items went back into stock. Now the second one waits for the first. A till refund of the order also waits. Before, a change that paid money back to a card could then end in a database deadlock, with the money paid and no refund in Vendure. This affects only orders that Vendure lets an admin modify: sales that were not handed over because the card payment was uncertain, also after an admin has settled that payment, or more if the store uses its own order process.
@@ -25,6 +26,7 @@
 
 ### Upgrading
 
+- **Changed behaviour for your own API clients:** `modifyOrder`, `refundOrder` and `cancelOrder` can refuse a change when the order is still busy after 5 seconds. A refund can also be refused if a card payment of the order is busy. In either case nothing was paid back. Reload the order and try again. If `modifyOrder` refuses a refund without an amount, enter the amount of each refund.
 - **Run the migration `TallyPosContract81792900000000` before you start the new version.** It adds two columns that may be empty to the closing reports.
 - **Rolling back to 0.20.0.** Let every till send its closing reports first; 0.20.0 does not take register version 8. The new columns can stay.
 - **Changed behaviour for your own API clients:** after any other refusal of `order.create` that comes from the store's data, send the corrected sale with a new command id. The refused id always gets the first answer, and `idempotency_mismatch` when the payload has changed. The POS app already does this.

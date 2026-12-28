@@ -1,6 +1,6 @@
 # 0010. Pending card refunds converge without the merchant's scheduler
 
-- Status: Accepted (front desk, 2026-12-02, on app#613). Amended by decision 7 (front desk, 2026-12-05, app#735) and by decision 8 (front desk, 2026-12-28, app#1412).
+- Status: Accepted (front desk, 2026-12-02, on app#613). Amended by decision 7 (front desk, 2026-12-05, app#735), by decision 8 (front desk, 2026-12-28, app#1412) and by decision 9 (front desk, 2026-12-28, app#1399).
 - Date: 2026-12-01
 - Issue: #598 part (b). Part (a) is app#611.
 
@@ -139,6 +139,13 @@ Vendure 3.7.3 behaves as follows:
    - A card refund of an amount without items does not take the row. Each payment has its own limit, so such a refund and another one at the same moment cannot pay back more than the payments together.
    - Costs accepted by the front desk: the Order row is held during one Stripe request, at most 15 s, and other writes to that order wait that long (the till stops waiting after 10 s and sends its command again); two correct refunds of different items at the same moment need a second try.
    - Found in the review: one refund that Vendure spreads over two cards holds the row over up to four requests, at most 60 s. The dashboard sends one request per payment, so this needs a direct API call without an amount.
+
+9. **Stop an admin change before it pays a refund** (app#1399, front desk, 2026-12-28).
+   - For till and web orders, `modifyOrder`, `refundOrder` and `cancelOrder` write the order row back unchanged first. A second change waits before Vendure reads the items or pays. After 5 seconds it stops so an admin need not wait through several calls to a payment provider. The limit applies only to taking the order row.
+   - Before a refund, try every Stripe Terminal card lock of the order. Never wait for one. The till takes the order first and a payment cancel takes the card first, so waiting could deadlock. A dry run or a change without refunds takes only the order lock.
+   - Read the refunds under those locks. Check the amounts and payments together, counting earlier refunds of the same change as Vendure will. If the fall in price is still unknown and the payments may not cover it, ask for the amounts.
+   - In an order change, refund cards first. Stripe's answer can still stop the change. The task finds a lost card refund at Stripe about an hour later. It cannot find one at the store's own gateway.
+   - The payment handlers and their checks stay. An error after payout can still lose the record, for example if a second gateway fails. Check the provider before trying again.
 
 ## Consequences
 

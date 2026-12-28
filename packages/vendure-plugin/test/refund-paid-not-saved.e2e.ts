@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { LanguageCode, PaymentMethodHandler, TransactionalConnection } from '@vendure/core';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { LanguageCode, Order, OrderService, PaymentMethodHandler, TransactionalConnection } from '@vendure/core';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import { STRIPE_INTENT_LOCK_NAMESPACE } from '../src/service/constants';
 import { OrderCreateService } from '../src/service/order-create.service';
 import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
 import { StripeRequestError, type StripePaymentIntent, type StripeRefund, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
@@ -40,6 +41,8 @@ describe('#1399: money that a stopped order change or refund paid back is record
     },
     listRefunds: async (pi: string) => ({ object: 'list' as const, has_more: false,
       data: stripe.filter(entry => entry.payment_intent === pi).reverse() }),
+    listRefundsSince: async (since: number) => ({ object: 'list' as const, has_more: false,
+      data: stripe.filter(entry => entry.created! >= since).reverse() }),
     listDisputes: async () => ({ object: 'list' as const, has_more: false, data: [] }),
     createRefund: async (pi: string, amount: number, key: string) => {
       if (intents.get(pi)!.status !== 'succeeded') {
@@ -139,6 +142,12 @@ describe('#1399: money that a stopped order change or refund paid back is record
   }
   type Sale = Awaited<ReturnType<typeof sell>>;
 
+  async function webOrder(sale: Sale) {
+    await sql(`UPDATE "order" SET "customFieldsTallyclientorderid" = NULL, "customFieldsTallysnapshot" = NULL,
+      "customFieldsTallyrejectedclientorderid" = NULL, "customFieldsTallyrejected" = NULL WHERE id = $1`, [decode(sale.id)]);
+    return sale;
+  }
+
   const modify = (sale: Sale, more: object, level?: string) => admin(`mutation($input: ModifyOrderInput!) { modifyOrder(input: $input) {
     ... on Order { state totalWithTax lines { quantity } } ... on ErrorResult { errorCode message } } }`,
     { input: { dryRun: false, orderId: sale.id, ...more } }, level);
@@ -150,10 +159,10 @@ describe('#1399: money that a stopped order change or refund paid back is record
   const cancel = (sale: Sale) => admin(`mutation($input: CancelOrderInput!) { cancelOrder(input: $input) {
     ... on Order { state lines { quantity } } ... on ErrorResult { errorCode message } } }`,
     { input: { orderId: sale.id, lines: [{ orderLineId: sale.line, quantity: 1 }] } });
-  const refundOrder = (sale: Sale, id: string, amount: number, level?: string) => admin(`
+  const refundOrder = (sale: Sale, id: string, amount: number | undefined, level?: string, more: object = {}) => admin(`
     mutation($input: RefundOrderInput!) { refundOrder(input: $input) {
     ... on Refund { state total } ... on ErrorResult { errorCode message } } }`,
-    { input: { paymentId: id, amount, reason: 'Dash', shipping: 0, adjustment: 0, lines: [] } }, level);
+    { input: { paymentId: id, amount, reason: 'Dash', shipping: 0, adjustment: 0, lines: [], ...more } }, level);
 
   async function stopping(table: string, event: string, code: string, deferred: boolean, work: () => Promise<unknown>) {
     await sql(deferred
@@ -210,9 +219,7 @@ describe('#1399: money that a stopped order change or refund paid back is record
   // A web order has no till lock, so another admin can cancel one mug while the gateway pays.
   // The provider answers after 2 seconds at the latest, so a request waiting for this change can proceed afterward.
   it.each(LEVELS.slice(1))('2: a change to a web order pays once when an item is cancelled, %s', async level => {
-    const sale = await sell('host-gateway', true);
-    await sql(`UPDATE "order" SET "customFieldsTallyclientorderid" = NULL, "customFieldsTallysnapshot" = NULL,
-      "customFieldsTallyrejectedclientorderid" = NULL, "customFieldsTallyrejected" = NULL WHERE id = $1`, [decode(sale.id)]);
+    const sale = await webOrder(await sell('host-gateway', true));
     let second!: Promise<any>;
     atHost = async () => {
       second = cancel(sale);
@@ -250,12 +257,190 @@ describe('#1399: money that a stopped order change or refund paid back is record
     expect(result).toMatchObject({ notRecorded: result.answers.map(() => 0), paid: 200 });
   }, 60_000);
 
-  it('6: a stopped card refund is recorded even when the next change refunds another amount', async () => {
+  it('6: named limit: the task records a card refund lost after payout even when the next change refunds another amount', async () => {
     const sale = await sell('cash', true);
     const result = await sentTwice(sale,
       () => stopping('order_modification', 'INSERT', '40P01', false, () => less(sale, [[sale.card, 100]])),
       () => less(sale, [[sale.card, 300]]));
     console.log('ROW 6 read committed: ' + JSON.stringify(result));
-    expect(result.notRecorded).toEqual(result.answers.map(() => 0));
+    expect(result.answers[0]).toEqual({ errors: ['Another change was running at the same moment, so this change was not saved. '
+      + 'If it paid money back, the refund may already be paid: check the payment provider first. '
+      + 'If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.'] });
+    expect(result.answers).toHaveLength(2);
+    expect(result.notRecorded).toEqual([100, 100]);
+    expect(stripe.map(r => r.amount)).toEqual([100]);
+    expect(paidByHost).toEqual([]);
+    expect(await sql(`SELECT metadata::jsonb ->> 'stripeRefundError' AS reason FROM refund WHERE "paymentId" = $1 AND state = 'Failed'`,
+      [decode(sale.card)])).toEqual([{ reason: `refund_mismatch: Stripe refund ${stripe[0].id} for 100 is not recorded in Vendure; reconcile in Stripe before refunding` }]);
+    stripe[0].created = Math.floor(Date.now() / 1000) - 2 * 3600;
+    await server.app.get(PendingRefundReconciler).reconcileDue(25);
+    expect(paid(sale)).toBe(100);
+    expect(await recorded(sale)).toBe(paid(sale));
+  }, 60_000);
+
+  it('7: two refunds together must fit on the payment they name', async () => {
+    const sale = await sell('host-gateway', true);
+    expect(await less(sale, [[sale.other, 600], [sale.other, 500]])).toEqual({ errors: [
+      'Nothing was paid back. A refund of 5.00 EUR is more than the 4.00 EUR its payment has left. Correct the amounts and try again.'] });
+    expect(paidByHost).toEqual([]);
+    expect(paid(sale)).toBe(0);
+    expect(await recorded(sale)).toBe(0);
+    expect(await less(sale, [[sale.other, 600], [sale.other, 400]])).toMatchObject({ totalWithTax: 2000 });
+    expect(paidByHost).toEqual([600, 400]);
+    expect(paid(sale)).toBe(1000);
+    expect(await recorded(sale)).toBe(1000);
+    expect(await sql('SELECT total::int FROM refund WHERE "paymentId" = $1 ORDER BY id', [decode(sale.other)])).toEqual([{ total: 600 }, { total: 400 }]);
+  }, 60_000);
+
+  it.each(['amount', 'shipping', 'adjustment'])('8: a fraction in %s stops the refund before payout', async field => {
+    const sale = await sell('host-gateway', true);
+    const refusal = { errors: ["Nothing was paid back. An amount of this refund is not a whole number of the currency's smallest unit. Correct it and try again."] };
+    expect(await refundOrder(sale, sale.other, 100, undefined, { [field]: 100.5 })).toEqual(refusal);
+    if (field === 'amount') expect(await less(sale, [[sale.other, 100], [sale.card, 100.5]])).toEqual(refusal);
+    expect(paidByHost).toEqual([]);
+    expect(paid(sale)).toBe(0);
+    expect(await recorded(sale)).toBe(0);
+  }, 60_000);
+
+  it.each(['whole order', 'part refunded', 'second refund'])('9: a change without a refund amount, %s', async which => {
+    const sale = await webOrder(await sell('host-gateway', true));
+    const earlier = which === 'part refunded';
+    if (earlier) expect(await refundOrder(sale, sale.other, 100)).toEqual({ state: 'Settled', total: 100 });
+    const answer = await modify(sale, {
+      adjustOrderLines: [{ orderLineId: sale.line, quantity: 2 }],
+      refunds: [{ paymentId: sale.other }, ...(which === 'second refund' ? [{ paymentId: sale.card, amount: 100 }] : [])],
+    });
+    if (which === 'whole order') {
+      expect(answer).toMatchObject({ totalWithTax: 2000, lines: [{ quantity: 2 }] });
+      expect(paidByHost).toEqual([3000 - answer.totalWithTax]);
+      expect(paid(sale)).toBe(1000);
+    } else {
+      expect(answer).toEqual({ errors: ['Nothing was paid back. Enter the amount of each refund and try again.'] });
+      expect(paidByHost).toEqual(earlier ? [100] : []);
+      expect(paid(sale)).toBe(earlier ? 100 : 0);
+    }
+    expect(await recorded(sale)).toBe(paid(sale));
+  }, 60_000);
+
+  it('10: a refund without an amount above what all payments have left pays nothing', async () => {
+    const sale = await webOrder(await sell('host-gateway', true));
+    expect(await refundOrder(sale, sale.other, undefined, undefined, {
+      lines: [{ orderLineId: sale.line, quantity: 3 }], adjustment: 1,
+    })).toEqual({ errors: ['Nothing was paid back. The payments of this order have too little left for this refund. Reload the order and enter a lower amount.'] });
+    expect(paidByHost).toEqual([]);
+    expect(paid(sale)).toBe(0);
+    expect(await recorded(sale)).toBe(0);
+  }, 60_000);
+
+  it('11: a missing line stops a refund even with an explicit amount', async () => {
+    const sale = await sell('host-gateway', true);
+    expect(await refundOrder(sale, sale.other, 100, undefined, { lines: [{ orderLineId: environment.encode(999999), quantity: 1 }] }))
+      .toEqual({ errors: ['Nothing was paid back. An item of this refund does not exist. Reload the order and try again.'] });
+    expect(paidByHost).toEqual([]);
+    expect(paid(sale)).toBe(0);
+    expect(await recorded(sale)).toBe(0);
+  }, 60_000);
+
+  it("12: a change naming another order's payment pays nothing on either order", async () => {
+    const sale = await sell('host-gateway', true);
+    const other = await sell('host-gateway', true);
+    expect(await less(sale, [[sale.other, 100], [other.card, 100]])).toEqual({ errors: [
+      'Nothing was paid back. A payment of this refund does not belong to this order. Reload the order and try again.'] });
+    expect(paidByHost).toEqual([]);
+    for (const order of [sale, other]) {
+      expect(paid(order)).toBe(0);
+      expect(await recorded(order)).toBe(0);
+    }
+  }, 60_000);
+
+  it('13: a dry run ignores a busy card and a refund above its payment', async () => {
+    const sale = await sell('host-gateway', true);
+    const change = { adjustOrderLines: [{ orderLineId: sale.line, quantity: 2 }], refunds: [{ paymentId: sale.other, amount: 1100 }] };
+    await connection.rawConnection.transaction(async holder => {
+      await holder.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, sale.pi]);
+      expect(await bounded(modify(sale, { ...change, dryRun: true }))).toMatchObject({ totalWithTax: 2000 });
+      expect(await bounded(modify(sale, change))).toEqual({ errors: [
+        'Another change to a card payment of this order is running. Nothing was paid back. Reload the order and try again.'] });
+    });
+    expect(paidByHost).toEqual([]);
+    expect(paid(sale)).toBe(0);
+    expect(await recorded(sale)).toBe(0);
+  }, 60_000);
+
+  it('14: a web refund restores the lock timeout and leaves the order unchanged', async () => {
+    const sale = await webOrder(await sell('host-gateway', true));
+    const order = () => sql('SELECT state, "updatedAt"::text FROM "order" WHERE id = $1', [decode(sale.id)]);
+    const before = await order();
+    const setting = "SELECT current_setting('lock_timeout') AS timeout";
+    const outside = await sql(setting);
+    const orders = server.app.get(OrderService);
+    const original = orders.refundOrder.bind(orders);
+    let inside;
+    const spy = vi.spyOn(orders, 'refundOrder').mockImplementation(async (ctx, input) => {
+      inside = await connection.getRepository(ctx, Order).query(setting);
+      return original(ctx, input);
+    });
+    try {
+      expect(await refundOrder(sale, sale.other, 100)).toEqual({ state: 'Settled', total: 100 });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(inside).toEqual(outside);
+    } finally { spy.mockRestore(); }
+    expect(await order()).toEqual(before);
+    expect(await sql('SELECT r.state, r.total::int FROM refund r JOIN payment p ON p.id = r."paymentId" WHERE p."orderId" = $1',
+      [decode(sale.id)])).toEqual([{ state: 'Settled', total: 100 }]);
+    expect(paidByHost).toEqual([100]);
+    expect(paid(sale)).toBe(100);
+    expect(await recorded(sale)).toBe(100);
+  }, 60_000);
+
+  it.each(['modifyOrder', 'refundOrder', 'cancelOrder'])('15: %s waits at most five seconds for a web order', async mutation => {
+    const sale = await webOrder(await sell('host-gateway', true));
+    const request = () => mutation === 'modifyOrder' ? less(sale, [[sale.other, 100]])
+      : mutation === 'refundOrder' ? refundOrder(sale, sale.other, 100) : cancel(sale);
+    await connection.rawConnection.transaction(async holder => {
+      await holder.query('SELECT id FROM "order" WHERE id = $1 FOR NO KEY UPDATE', [decode(sale.id)]);
+      const start = Date.now();
+      const answer = await bounded(request());
+      const elapsed = Date.now() - start;
+      expect(answer).toEqual({ errors: ['Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.'] });
+      expect(elapsed).toBeGreaterThanOrEqual(4000);
+      expect(elapsed).toBeLessThan(9000);
+      expect(paidByHost).toEqual([]);
+      expect(paid(sale)).toBe(0);
+      expect(await recorded(sale)).toBe(0);
+    });
+    const answer = await request();
+    if (mutation === 'modifyOrder') expect(answer).toMatchObject({ totalWithTax: 2900 });
+    else if (mutation === 'refundOrder') expect(answer).toEqual({ state: 'Settled', total: 100 });
+    else expect(answer).toMatchObject({ lines: [{ quantity: 2 }] });
+    expect(paidByHost).toEqual(mutation === 'cancelOrder' ? [] : [100]);
+    expect(paid(sale)).toBe(mutation === 'cancelOrder' ? 0 : 100);
+    expect(await recorded(sale)).toBe(paid(sale));
+  }, 60_000);
+
+  it('16: a failed Stripe read stops the host refund named first, then each pays once', async () => {
+    const sale = await sell('host-gateway', true);
+    const request = () => less(sale, [[sale.other, 100], [sale.card, 200]]);
+    const list = vi.spyOn(fake, 'listRefunds').mockRejectedValueOnce(uncertain());
+    try {
+      expect(await request()).toEqual({ errors: ['refund_uncertain: connection lost; the outcome at Stripe is unknown, so retry the same amount to resolve'] });
+    } finally { list.mockRestore(); }
+    expect(paidByHost).toEqual([]);
+    expect(paid(sale)).toBe(0);
+    expect(await recorded(sale)).toBe(0);
+    expect(await request()).toMatchObject({ totalWithTax: 2700 });
+    expect(paidByHost).toEqual([100]);
+    expect(stripe.map(r => r.amount)).toEqual([200]);
+    expect(paid(sale)).toBe(300);
+    expect(await recorded(sale)).toBe(300);
+  }, 60_000);
+
+  it('17: at repeatable read the card refusal stops the host refund named first', async () => {
+    const sale = await sell('host-gateway', true);
+    expect(await less(sale, [[sale.other, 100], [sale.card, 200]], 'repeatable read')).toEqual({ errors: [
+      `stripe_isolation_unsupported: PaymentIntent ${sale.pi} needs READ COMMITTED; this transaction is repeatable read`] });
+    expect(paidByHost).toEqual([]);
+    expect(paid(sale)).toBe(0);
+    expect(await recorded(sale)).toBe(0);
   }, 60_000);
 });

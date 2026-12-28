@@ -8,15 +8,17 @@ import { POS_TILL_PERMISSIONS, POS_TILL_ROLE_CODE } from '../config/pos-till-rol
 import { TallyCommand } from '../entities/tally-command.entity';
 import { TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
 import { DisplaySignallingService } from '../service/display-signalling.service';
-import { loggerCtx } from '../service/errors';
+import { loggerCtx, transientKind } from '../service/errors';
 import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
 import { PendingRefundReconciler } from '../service/pending-refund-reconciler';
 import { paidItemPrices, refundAbovePaid } from '../service/refund-items-left';
+import { refundStop } from '../service/refund-precheck';
 import { isTallyStripePayment } from '../service/stripe-marker';
 import { isPosOrder } from './shop-api';
 
 const { parse } = createRequire(require.resolve('@vendure/core'))('graphql') as typeof import('graphql');
+const ADMIN_ORDER_LOCK_TIMEOUT = '5s';
 
 export const adminApiSchema = parse(`
 enum TallyNeedsAdminResolution {
@@ -140,22 +142,27 @@ export class TallyAdminResolver {
     private reconciler: PendingRefundReconciler, private orders: OrderService,
   ) {}
 
-  // #1299, #1317: Vendure's cancelOrder and modifyOrder, with a till order locked first. Vendure reads the lines and later
-  // writes the quantities it read, with its own change, so a second request has to wait before Vendure reads anything. The
+  // #1299, #1317, #1399: lock till and web orders before Vendure reads quantities it later writes back or pays a refund.
+  // The UPDATE must be the first statement that can wait, after the first look at refund marks (ADR 0015). The
   // write takes the lock and, as #1251 in refund.service.ts, makes a waiter above READ COMMITTED fail (40001).
-  private async lockTillOrder(ctx: RequestContext, orderId: ID) {
+  private async lockOrder(ctx: RequestContext, orderId: ID) {
     const orders = this.connection.getRepository(ctx, Order);
-    const order = await orders.findOne({ where: { id: orderId } });
-    if (order && isPosOrder(order.customFields as Parameters<typeof isPosOrder>[0])) {
-      await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: order.id }).callListeners(false).execute();
+    const [{ timeout }] = await orders.query("SELECT current_setting('lock_timeout') AS timeout");
+    await orders.query(`SET LOCAL lock_timeout = '${ADMIN_ORDER_LOCK_TIMEOUT}'`);
+    try {
+      await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: orderId }).callListeners(false).execute();
+    } catch (error) {
+      if (transientKind(error) === 'lock') throw new UserInputError('Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.');
+      throw error;
     }
+    await orders.query("SELECT set_config('lock_timeout', $1, true)", [timeout]);
   }
 
   @Transaction()
   @Mutation()
   @Allow(Permission.UpdateOrder)
   async cancelOrder(@Ctx() ctx: RequestContext, @Args() { input }: { input: CancelOrderInput }) {
-    await this.lockTillOrder(ctx, input.orderId);
+    await this.lockOrder(ctx, input.orderId);
     return this.orders.cancelOrder(ctx, input);
   }
 
@@ -165,7 +172,15 @@ export class TallyAdminResolver {
   @Mutation()
   @Allow(Permission.UpdateOrder)
   async refundOrder(@Ctx() ctx: RequestContext, @Args() { input }: { input: RefundOrderInput }) {
-    const refusal = await refundAbovePaid(this.connection, ctx, input, (minor, currency) => this.reconciler.formatMoney(minor, this.reconciler.moneyPrecision(), currency));
+    const payment = await this.connection.getRepository(ctx, Payment).findOne({
+      where: { id: input.paymentId, order: { channels: { id: ctx.channelId } } }, relations: ['order'],
+    });
+    if (!payment) return this.orders.refundOrder(ctx, input);
+    await this.reconciler.lookBeforeLock(ctx, input.paymentId);
+    await this.lockOrder(ctx, payment.order.id);
+    const money = (minor: number, currency: string) => this.reconciler.formatMoney(minor, this.reconciler.moneyPrecision(), currency);
+    const refusal = await refundAbovePaid(this.connection, ctx, input, money)
+      ?? await refundStop(this.connection, ctx, payment.order.id, [input], 'refundOrder', undefined, card => this.reconciler.tryIntentLock(ctx, card), money);
     if (refusal) throw new UserInputError(refusal);
     return this.orders.refundOrder(ctx, input);
   }
@@ -175,7 +190,20 @@ export class TallyAdminResolver {
   @Allow(Permission.UpdateOrder)
   async modifyOrder(@Ctx() ctx: RequestContext, @Args() { input }: { input: ModifyOrderInput }) {
     await this.connection.startTransaction(ctx);
-    await this.lockTillOrder(ctx, input.orderId);
+    const refunds = Array.isArray(input.refunds) ? input.refunds : input.refund ? [input.refund] : [];
+    if (!input.dryRun && refunds.length) await this.reconciler.lookBeforeLock(ctx, refunds[0].paymentId);
+    await this.lockOrder(ctx, input.orderId);
+    if (!input.dryRun && refunds.length) {
+      const cards = new Set<string>();
+      const refusal = await refundStop(this.connection, ctx, input.orderId, refunds, 'modifyOrder', input.surcharges, card => {
+        cards.add(String(card.id));
+        return this.reconciler.tryIntentLock(ctx, card);
+      }, (minor, currency) => this.reconciler.formatMoney(minor, this.reconciler.moneyPrecision(), currency));
+      if (refusal) throw new UserInputError(refusal);
+      // Stripe's answer can still stop a card refund. A lost card refund is found again at Stripe, one at the store's own gateway is not.
+      if (Array.isArray(input.refunds)) input = { ...input, refunds: refunds.slice().sort((a, b) =>
+        Number(cards.has(String(b.paymentId))) - Number(cards.has(String(a.paymentId)))) };
+    }
     const result = await this.orders.modifyOrder(ctx, input);
     if (input.dryRun || isGraphQlErrorResult(result)) await this.connection.rollBackTransaction(ctx);
     else await this.connection.commitOpenTransaction(ctx);
