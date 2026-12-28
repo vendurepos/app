@@ -981,6 +981,7 @@ it('says every rejection code and outcome in words', () => {
   expect(say({ kind: 'refused', status: 503, reason: 'status_503' }))
     .toEqual(words('The store refused the request (503). Nothing was refunded. Send it again or try later.', { sendAgain: true }));
   expect(say({ kind: 'unauthorized' })).toEqual(words(REFUND_UNAUTHORIZED_TEXT, { sendAgain: true, signInAgain: true }));
+  expect(say({ kind: 'refunded_since', message: 'Another refund' })).toEqual(words("Can't send this refund. Check the quantities and amounts and try again."));
   expect(refundMessage({ kind: 'pending', record: { ...record, status: 'pending' } }, 'EUR', englishT))
     .toEqual(words(REFUND_PENDING_TEXT, { sendAgain: true }));
 });
