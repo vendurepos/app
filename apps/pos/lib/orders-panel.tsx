@@ -7,7 +7,7 @@ import {
 } from '@tallyui/components';
 import { searchVendureCustomers } from '@tallyui/connector-vendure';
 import { formatMoney, useOptionalConnector, type PaymentMethodDescriptor } from '@tallyui/core';
-import { needsAttention, type OrderFilterValue, type OutboxState, type PosOrder } from '@tallyui/pos';
+import { markTakenOverHandled, needsAttention, type OrderFilterValue, type OutboxState, type PosOrder } from '@tallyui/pos';
 import { isWalkIn } from './customer-list';
 import { useDateLocale } from './language-setting';
 import { RefreshIcon } from './nav-icons';
@@ -17,6 +17,7 @@ import {
 } from './order-list';
 import { fetchRegisters, registerFilterOptions, type ListedRegister } from './register-choice';
 import { sessionContext, type Session } from './session';
+import { useTakenOverSessions, type TakeOverCollections } from './taken-over';
 import { useAppT } from './use-app-t';
 
 export type OrdersScope = 'store' | 'till';
@@ -25,7 +26,8 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, pay
   paymentMethods?: readonly PaymentMethodDescriptor[];
   scope: OrdersScope; onScopeChange: (scope: OrdersScope) => void;
   till: { orders: PosOrder[]; onRetry: (orderIds: string[]) => Promise<number>; stuck: OutboxState['stuck'];
-    onReopen?: (orderId: string, options?: { withoutCoupons: true }) => Promise<void>; onResume?: (orderId: string) => void };
+    onReopen?: (orderId: string, options?: { withoutCoupons: true }) => Promise<void>; onResume?: (orderId: string) => void;
+    takeOver: TakeOverCollections };
   registerId: string; cashier: string;
   onOpen: (row: PosOrder | OrderHistoryRow) => void;
 }): JSX.Element {
@@ -50,7 +52,8 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, pay
   const rows = useMemo(() => orders.map(order => toOrderTableRow(order, timezone, t)), [orders, timezone, t]);
   const groups = groupOrdersByDay(rows, storeDayOf(new Date().toISOString(), timezone), t, locale);
   const discountsAreTaxedRows = useOptionalConnector()?.discountsAreTaxedRows === true;
-  const attention = needsAttention(till.orders, { stuckCommandIds: till.stuck?.commandIds, discountsAreTaxedRows }).length;
+  const takenOver = useTakenOverSessions({ ...till.takeOver, discountsAreTaxedRows });
+  const attention = needsAttention(till.orders, { stuckCommandIds: till.stuck?.commandIds, discountsAreTaxedRows }).length + takenOver.length;
   const [customers, setCustomers] = useState<OrderFilterOption[]>([]);
   const [pickedCustomer, setPickedCustomer] = useState<OrderFilterOption>();
   useEffect(() => {
@@ -106,6 +109,9 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, pay
         paymentMethods={paymentMethods}
         onReopen={till.onReopen ? (order, options) => till.onReopen!(order.id, options) : undefined}
         onResume={till.onResume ? (order) => till.onResume!(order.id) : undefined}
+        // No registerName: the store lists a register under its newest device's name, after a takeover the other till's.
+        takenOver={takenOver}
+        onTakenOverHandled={(entry) => markTakenOverHandled(till.takeOver.orders!, entry, { discountsAreTaxedRows })}
         formatDate={(iso) => new Date(iso).toLocaleString(locale)} onOpen={onOpen} /> : <>
         <View dataSet={{ print: 'hide' }} className="border-b border-border px-4 py-2">
           <OrderFilterBar fields={VENDURE_ORDER_FILTER_FIELDS} value={filters} onChange={setFilters} initial={{}}
