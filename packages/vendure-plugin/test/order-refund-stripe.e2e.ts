@@ -2152,6 +2152,22 @@ describe('order.refund on Stripe Terminal tenders', () => {
       stripe: [[pi, 500, 'succeeded'], [pi, 1000, 'succeeded']] });
   });
 
+  it('(z40) one of two mugs refunded from the dashboard with return to stock: the till refunds the second, and not a third (#1425)', async () => {
+    const { order, encoded, pi } = await mugAndPrintSale(['card'], { mugs: 2 });
+    const mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await post(await tillMugs(order, 2000, 1))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+    const paid = await allRefunds(order);
+    expect(paid).toEqual({ rows: [[encoded, 1000, 'Settled'], [encoded, 1000, 'Settled']],
+      stripe: [[pi, 1000, 'succeeded'], [pi, 1000, 'succeeded']] });
+    const third = await tillMugs(order, 2000, 1);
+    expect(await post(third)).toMatchObject({ status: 'rejected',
+      error: { code: 'quantity_exceeds', data: { lines: [{ ...mug[0], refundableQuantity: 0 }] } } });
+    expect(postedBy(third.payload.clientRefundId)).toEqual([]);
+    expect(await allRefunds(order)).toEqual(paid);
+  });
+
   it('(z16) row 21: a mug whose placed quantity Vendure did not record can be refunded, once (#1391)', async () => {
     const { order, pi, encoded } = await mugAndPrintSale(['card']);
     const mug = itemOf(order, 1000);
