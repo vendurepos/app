@@ -2495,6 +2495,17 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(paid.rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0)).toBe(2000);
   });
 
+  it('(z55) a mug at 966.67 refunded as 967 over two payments counts once (#1425)', async () => {
+    const sale = await mugAndPrintSale(['card', 'cash'], { mugs: 3, discountMinor: 80 });
+    const { order, encoded } = sale, mug = itemOf(order, 3000);
+    expect(await dashboardRefund(encoded, 484, mug)).toEqual(settled(484));
+    expect(await dashboardRefund(cashOf(sale), 483, mug)).toEqual(settled(483));
+    expect(await itemsLeftOf(order)).toContainEqual({ orderLineId: mug[0].orderLineId, quantityLeft: 2, uncertain: true });
+    expect(await post(await tillMugs(order, 3000, 2, 1933 / 2))).toMatchObject({ status: 'applied', refund: { totalMinor: 1933 } });
+    const paid = await allRefunds(order);
+    expect(paid.rows.filter(([, , state]) => state !== 'Failed').reduce((sum, [, total]) => sum + Number(total), 0)).toBe(2900);
+  });
+
   it('(z16) row 21: a mug whose placed quantity Vendure did not record can be refunded, once (#1391)', async () => {
     const { order, pi, encoded } = await mugAndPrintSale(['card']);
     const mug = itemOf(order, 1000);
