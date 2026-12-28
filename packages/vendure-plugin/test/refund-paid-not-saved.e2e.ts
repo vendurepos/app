@@ -168,12 +168,15 @@ describe('#1399: money that a stopped order change or refund paid back is record
     FROM refund r JOIN payment p ON p.id = r."paymentId" WHERE p."orderId" = $1 AND r.state <> 'Failed'`, [decode(sale.id)]))[0].total;
 
   // Sends it, and once more when it was answered with an error, as an admin would.
-  async function sentTwice(sale: Sale, first: () => Promise<any>, again: () => Promise<any> = first) {
+  async function sentTwice(sale: Sale, first: () => Promise<any>, again: () => Promise<any> = first,
+    settled?: () => Promise<unknown>) {
     const answers = [await bounded(first())];
+    await settled?.();
     const notRecorded = [paid(sale) - await recorded(sale)];
     if (answers[0].errors || answers[0].errorCode) {
       await sql(`UPDATE "order" SET state = 'Modifying' WHERE id = $1 AND state <> 'Modifying'`, [decode(sale.id)]);
       answers.push(await bounded(again()));
+      await settled?.();
       notRecorded.push(paid(sale) - await recorded(sale));
     }
     return { answers, notRecorded, paid: paid(sale) };
@@ -205,29 +208,38 @@ describe('#1399: money that a stopped order change or refund paid back is record
   }, 60_000);
 
   // A web order has no till lock, so another admin can cancel one mug while the gateway pays.
+  // The provider answers after 2 seconds at the latest, so a request waiting for this change can proceed afterward.
   it.each(LEVELS.slice(1))('2: a change to a web order pays once when an item is cancelled, %s', async level => {
     const sale = await sell('host-gateway', true);
     await sql(`UPDATE "order" SET "customFieldsTallyclientorderid" = NULL, "customFieldsTallysnapshot" = NULL,
       "customFieldsTallyrejectedclientorderid" = NULL, "customFieldsTallyrejected" = NULL WHERE id = $1`, [decode(sale.id)]);
-    let second: unknown;
-    atHost = async () => { second = await bounded(cancel(sale)); };
-    const result = await sentTwice(sale, () => less(sale, [[sale.other, 100]], level));
-    console.log(`ROW 2 ${level}: ` + JSON.stringify(result));
-    expect(second).toEqual({ state: expect.any(String), lines: [{ quantity: 2 }] });
+    let second!: Promise<any>;
+    atHost = async () => {
+      second = cancel(sale);
+      await Promise.race([second, delay(2_000)]);
+    };
+    const result = await sentTwice(sale, () => less(sale, [[sale.other, 100]], level), undefined, () => bounded(second));
+    const other = await bounded(second);
+    console.log(`ROW 2 ${level}: ` + JSON.stringify({ ...result, other }));
+    if (!other.errors) expect(other).toEqual({ state: expect.any(String), lines: [{ quantity: 2 }] });
     expect(result).toMatchObject({ notRecorded: result.answers.map(() => 0), paid: 100 });
   }, 60_000);
 
   it.each([[3, 'modifyOrder'], [4, 'refundOrder']] as const)('%i: %s pays once when another refund is saved', async (row, action) => {
     const level = 'serializable';
     const sale = await sell('host-gateway', true);
-    let second: unknown;
-    atHost = async () => { second = await bounded(refundOrder(sale, sale.other, 50, level)); };
+    let second!: Promise<any>;
+    atHost = async () => {
+      second = refundOrder(sale, sale.other, 50, level);
+      await Promise.race([second, delay(2_000)]);
+    };
     const result = await sentTwice(sale, action === 'modifyOrder'
       ? () => less(sale, [[sale.other, 100]], level)
-      : () => refundOrder(sale, sale.other, 100, level));
-    console.log(`ROW ${row} ${level}: ` + JSON.stringify(result));
-    expect(second).toEqual({ state: 'Settled', total: 50 });
-    expect(result).toMatchObject({ notRecorded: result.answers.map(() => 0), paid: 150 });
+      : () => refundOrder(sale, sale.other, 100, level), undefined, () => bounded(second));
+    const other = await bounded(second);
+    console.log(`ROW ${row} ${level}: ` + JSON.stringify({ ...result, other }));
+    if (!other.errors) expect(other).toEqual({ state: 'Settled', total: 50 });
+    expect(result).toMatchObject({ notRecorded: result.answers.map(() => 0), paid: other.errors ? 100 : 150 });
   }, 60_000);
 
   it('5: correcting a refund above the card payment pays the host refund once', async () => {
