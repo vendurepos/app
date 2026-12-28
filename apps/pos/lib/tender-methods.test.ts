@@ -3,7 +3,7 @@ import { payBackDescriptor } from '@tallyui/pos';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppT } from './app-strings';
 import { DEMO_INFO } from './demo/store';
-import { cardReaderMethodIds, MIN_ORDER_CREATE_METHOD_ID, parseTenderMethods, tenderMethodsLogger } from './tender-methods';
+import { cardReaderMethodIds, MIN_ORDER_CREATE_METHOD_ID, parseTenderMethods, settlesLater, tenderMethodsLogger } from './tender-methods';
 
 const t = ((key: string) => 't:' + key) as AppT;
 const UNITS_UNKNOWN = { message: 't:vendurepos.tender_methods.units_unknown' };
@@ -252,6 +252,11 @@ describe('parseTenderMethods', () => {
     const [card] = parseTenderMethods({ paymentMethods: [{ ...serverCard, rounding: { incrementMinor: 5, mode: 'up' } }] }, 10)!;
     expect(card.defaults.rounding).toEqual(paymentMethodOf('external').defaults.rounding);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('settlesLater: cash and a manual card are sent later, a card reader is not', () => {
+    const methods = parseTenderMethods({ paymentMethods: [...DEMO_INFO.paymentMethods, serverCard] }, 10)!;
+    expect(methods.map(settlesLater)).toEqual([true, true, true, false]);
   });
 
   describe('cardReaderMethodIds', () => {

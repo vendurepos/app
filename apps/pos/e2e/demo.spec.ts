@@ -4861,6 +4861,133 @@ test('With Complete sale when paid off, Back on a paid sale completes it once', 
   await expect(panel.getByTestId('register-panel-expected')).toContainText('€109.52');
 });
 
+/** One mug in the tender, €9.52, in a till with a €100 float. */
+async function tenderMug(page: Page) {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  await expect(page.getByTestId('tender-methods').getByRole('button')).toHaveCount(3);
+}
+
+async function goOffline(page: Page) {
+  await page.context().setOffline(true);
+  await expect(page.getByTestId('register-bar-pill')).toHaveText('Offline');
+}
+
+async function goOnline(page: Page) {
+  await page.context().setOffline(false);
+  await expect(page.getByTestId('register-bar-pill')).toHaveCount(0);
+}
+
+/** The pane says the till is offline, and each of the demo store's three tiles that its payment is sent later. */
+async function expectTilesSentLater(page: Page) {
+  await expect(page.getByTestId('tender-offline')).toHaveText('Offline');
+  for (const id of ['cash', 'card-terminal', 'voucher']) {
+    await expect(page.getByTestId(`tender-method-${id}-sent-later`)).toHaveText('Sent when back onlineStore may refuse');
+  }
+}
+
+/** From the receipt: the store has one order more than `before`, one cash payment of €9.52, and the drawer expects it. */
+async function expectOneCashSale(page: Page, before: number) {
+  await expectSaleStored(page);
+  expect(await newestOrderPaymentMethods(page)).toEqual(['cash']);
+  expect(await newestOrderPaymentAmounts(page)).toEqual([952]);
+  await page.getByTestId('new-sale').click();
+  await openRegisterPanel(page);
+  await expect(page.getByTestId('register-panel-session-sales')).toContainText('1 sale');
+  await expect(page.getByTestId('register-panel-expected')).toContainText('€109.52');
+  expect((await demoState(page))!.orders.length).toBe(before + 1);
+}
+
+test('Offline, the tender says so; Back on a paid sale asks before cancelling, and Complete sale sells it once', async ({ page }) => {
+  await tenderMug(page);
+  const before = (await demoState(page))!.orders.length;
+  await goOffline(page);
+  await expectTilesSentLater(page);
+  const toast = page.getByTestId('connectivity-toast');
+  await expect(toast).toContainText('Device went offline');
+  await expect(toast).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('05e-checkout-offline-vendurepos.png') });
+
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender.getByTestId('tender-complete')).toBeEnabled();
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByTestId('tender-cancel-view')).toBeVisible();
+  await expect(page.getByTestId('receipt')).toHaveCount(0);
+  await expect(page.getByTestId('cart').getByTestId('cart-paid')).toHaveText('€9.52');
+  await page.getByTestId('tender-cancel-keep').click();
+  await tender.getByTestId('tender-complete').click();
+  await expect(page.getByTestId('receipt').getByTestId('receipt-total')).toHaveText('€9.52');
+  await goOnline(page);
+  await expectOneCashSale(page, before);
+});
+
+test('Offline, with Complete sale when paid on, Take still completes the sale at once', { tag: '@one-step' }, async ({ page }) => {
+  await tenderMug(page);
+  const before = (await demoState(page))!.orders.length;
+  await goOffline(page);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await expect(page.getByTestId('receipt').getByTestId('receipt-total')).toHaveText('€9.52');
+  await expect(page.getByTestId('tender-pane')).toHaveCount(0);
+  await goOnline(page);
+  await expectOneCashSale(page, before);
+});
+
+test('Offline, Back leaves an unpaid tender, and on a part-paid one it asks before cancelling', async ({ page }) => {
+  await tenderMug(page);
+  const before = (await demoState(page))!.orders.length;
+  await goOffline(page);
+  await expectTilesSentLater(page);
+  const tender = page.getByTestId('tender-pane');
+  const cart = page.getByTestId('cart');
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(cart.getByTestId('checkout')).toBeVisible();
+  await expect(tender).toHaveCount(0);
+  await expect(cart.getByTestId('cart-paid')).toHaveCount(0);
+
+  await checkout(page);
+  await typeAmount(page, '5.00');
+  await takePayment(page);
+  await expectBalanceAsEntry(page, '€4.52');
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByTestId('tender-cancel-view')).toBeVisible();
+  await page.getByTestId('tender-cancel-keep').click();
+  await expect(page.getByTestId('tender-methods').getByRole('button')).toHaveCount(3);
+  await expect(cart.getByTestId('cart-paid')).toHaveText('€5.00');
+  await goOnline(page);
+  expect((await demoState(page))!.orders.length).toBe(before);
+});
+
+test('Back online with the tender open, the offline lines go and Back completes the paid sale once', async ({ page }) => {
+  await tenderMug(page);
+  const before = (await demoState(page))!.orders.length;
+  await goOffline(page);
+  await expectTilesSentLater(page);
+  await goOnline(page);
+  const tender = page.getByTestId('tender-pane');
+  await expect(tender.getByTestId('tender-methods').getByRole('button')).toHaveCount(3);
+  await expect(tender.locator('[data-testid$="-sent-later"]')).toHaveCount(0);
+  await expect(tender.getByTestId('tender-offline')).toHaveCount(0);
+
+  await goOffline(page);
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await expect(tender.getByTestId('tender-complete')).toBeEnabled();
+  await expect(tender.getByTestId('tender-offline')).toBeVisible();
+  await goOnline(page);
+  await expect(tender.getByTestId('tender-offline')).toHaveCount(0);
+  await tender.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByTestId('receipt').getByTestId('receipt-total')).toHaveText('€9.52');
+  await expect(page.getByTestId('tender-cancel-view')).toHaveCount(0);
+  await expectOneCashSale(page, before);
+});
+
 test('With Complete sale when paid off, a fully paid sale survives a reload, cannot be paid again and completes once', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
