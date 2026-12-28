@@ -135,8 +135,10 @@ Vendure 3.7.3 behaves as follows:
    - The card handler held only the PaymentIntent lock and the cash handler only the Order row, so a card refund and a cash refund of the same item, made at the same moment from two dashboards, did not see each other and were both paid.
    - Before it counts the items, the card handler now tries the Order row `FOR NO KEY UPDATE SKIP LOCKED`, in the order of decision 1: PaymentIntent first, then the order, never waiting for the order. If the row is held, the refund is stored `Failed`, nothing is sent to Stripe, and the reason says that the order is being changed. The holder need not be a refund: a return to stock, a delivery or the till holds the same row.
    - It writes the row back unchanged, so that a cash refund above READ COMMITTED that began before the card refund was saved fails instead of missing it.
+   - A refund that Stripe already has under this key is adopted without taking the row, because its money has already left Stripe. A cash refund of the same item at that moment is not stopped by it.
    - A card refund of an amount without items does not take the row. Each payment has its own limit, so such a refund and another one at the same moment cannot pay back more than the payments together.
    - Costs accepted by the front desk: the Order row is held during one Stripe request, at most 15 s, and other writes to that order wait that long (the till stops waiting after 10 s and sends its command again); two correct refunds of different items at the same moment need a second try.
+   - Found in the review: one refund that Vendure spreads over two cards holds the row over up to four requests, at most 60 s. The dashboard sends one request per payment, so this needs a direct API call without an amount.
 
 ## Consequences
 

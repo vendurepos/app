@@ -2084,7 +2084,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(fake.createRefund).not.toHaveBeenCalled();
     expect(await dashboardRefund(encoded, 1000, itemOf(order, 1000))).toEqual({ refundOrder: { total: 1000, state: 'Failed' } });
     const newest = await connection.rawConnection.getRepository(Refund).findOneOrFail({ where: { paymentId: decode(encoded) }, order: { id: 'DESC' } });
-    expect(newest.metadata.stripeRefundError).toEqual(noneLeft);
+    expect(newest.metadata.stripeRefundError).toEqual(paidTwice);
     const after = await allRefunds(order);
     expect(after.rows.filter(row => row[2] !== 'Failed')).toEqual([[cash, 1000, 'Settled']]);
     expect(after.stripe).toEqual([]);
@@ -2098,11 +2098,12 @@ describe('order.refund on Stripe Terminal tenders', () => {
     const payment = await payments().findOneByOrFail({ id: decode(a) });
     const metadata: Payment['metadata'] = { ...payment.metadata, tender: { ...payment.metadata.tender, method: 'external', reference: pi }, stripe: { paymentIntentId: pi, brand: 'visa', last4: '4242' } };
     await payments().update(payment.id, { method: 'stripe-terminal', transactionId: pi, metadata });
-    const { answered, first } = await refundTwice(
+    const { answered, first, second } = await refundTwice(
       () => dashboardRefund(a, 1000, itemOf(order, 1000)), () => dashboardRefund(encoded, 1000, itemOf(order, 1000)), 'card');
     // The second waits: the first refund holds card B's lock too, until it is saved.
     expect(answered).toBe(false);
     expect(await first).toEqual(settled(1000));
+    expect(await second).toEqual({ refundOrder: { total: 1000, state: 'Failed' } });
     const refunds = await allRefunds(order);
     expect(refunds.rows.filter(row => row[2] !== 'Failed')).toEqual([[a, 1000, 'Settled']]);
     expect(refunds.stripe).toEqual([[pi, 1000, 'succeeded']]);
@@ -2250,8 +2251,9 @@ describe('order.refund on Stripe Terminal tenders', () => {
     const sale = await cardFirstSale();
     const { order, pi, encoded } = sale;
     const cash = cashOf(sale), mug = itemOf(order, 1000);
+    // -1: Vendure names the mug on both parts, and the till counts each of them.
     expect(await whileInFlight(cardOf(sale), await itemRefund(order, 1000), { amount: 500, lines: mug, spread: true }))
-      .toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds', data: { lines: [{ ...mug[0], refundableQuantity: 0 }] } } });
+      .toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds', data: { lines: [{ ...mug[0], refundableQuantity: -1 }] } } });
     expect(await allRefunds(order)).toEqual({ rows: [[encoded, 500, 'Settled'], [cash, 500, 'Settled']].sort(), stripe: [[pi, 500, 'succeeded']] });
   });
 
