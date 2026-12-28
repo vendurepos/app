@@ -1407,6 +1407,22 @@ describe('order.refund v1', () => {
       });
       return await response.json() as Answer;
     }
+    async function direct(order: ReadOrder, level: Level, amount = paidOf(order), payment = order.payments[0], lines?: Array<{ orderLineId: string; quantity: number }>): Promise<Answer> {
+      try {
+        const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+        const result = await connection.withTransaction(ctx, async tx => {
+          await connection.getRepository(tx, Payment).query(`SET TRANSACTION ISOLATION LEVEL ${level}`);
+          return server.app.get(OrderService).refundOrder(tx, {
+            paymentId: environment.decode(payment.id), amount, shipping: 0, adjustment: 0, reason: 'Back office',
+            lines: lines?.map(({ orderLineId, quantity }) => ({ orderLineId: environment.decode(orderLineId), quantity })),
+          });
+        });
+        const refundOrder = result instanceof Refund ? { state: result.state, metadata: result.metadata } : { errorCode: result.errorCode };
+        return { data: { refundOrder } };
+      } catch (error) {
+        return { data: null, errors: [{ message: (error as Error).message }] };
+      }
+    }
     // Holds the first createRefund of the dashboard or the till, before or after the original handler ran.
     function hold(caller: 'dashboard' | 'till', point: 'before' | 'after') {
       const gate = () => { let open!: () => void; return { opened: new Promise<void>(resolve => { open = resolve; }), open: () => open() }; };
@@ -1439,7 +1455,7 @@ describe('order.refund v1', () => {
     const failed = (reason: string) => ({ data: { refundOrder: { state: 'Failed', metadata: { tallyRefundError: expect.stringMatching(new RegExp(`^${reason}: `)) } } } });
     const settled = { data: { refundOrder: { state: 'Settled', metadata: {} } } };
 
-    it.each<Level>(['read committed', 'repeatable read', 'serializable'])('(A) a dashboard refund at %s fails at once while a till refund holds the order', async level => {
+    it.each<Level>(['read committed', 'repeatable read', 'serializable'])("(A) a refund by Vendure's own service at %s fails at once while a till refund holds the order", async level => {
       const session = await openSession();
       const { order } = await sell(1);
       const till = hold('till', 'after');
@@ -1448,7 +1464,7 @@ describe('order.refund v1', () => {
       try {
         applied = started(post(refundFor(order, session)));
         await till.reached();
-        answer = await bounded(dashboard(order, level), 5000);
+        answer = await bounded(direct(order, level), 5000);
         till.release();
         expect(await bounded(applied, 15000)).toMatchObject({ status: 'applied' });
       } finally { till.end(); }
@@ -1456,13 +1472,35 @@ describe('order.refund v1', () => {
       expect(answer).toMatchObject(failed('refund_order_busy'));
     });
 
-    it.each<Level>(['read committed', 'repeatable read', 'serializable'])('(B) a dashboard refund at %s that read the refunds before a till refund committed pays nothing out', async level => {
+    it.each<Level>(['read committed', 'repeatable read', 'serializable'])('(A2) a dashboard refund at %s waits for the till refund and pays nothing', async level => {
+      const session = await openSession();
+      const { order } = await sell(1);
+      const till = hold('till', 'after');
+      let answer: Answer;
+      try {
+        const applied = started(post(refundFor(order, session)));
+        await till.reached();
+        const pending = started(dashboard(order, level));
+        expect(await waitFor(1)).toBe(true);
+        till.release();
+        expect(await bounded(applied, 15000)).toMatchObject({ status: 'applied' });
+        answer = await bounded(pending, 15000);
+      } finally { till.end(); }
+      expect(await expectRefunded(order, paidOf(order))).toHaveLength(1);
+      if (level === 'read committed') {
+        expect(answer).toMatchObject({ data: { refundOrder: { errorCode: 'REFUND_AMOUNT_ERROR' } } });
+      } else {
+        expect(answer.errors).toMatchObject([{ message: expect.stringContaining('Another change was running at the same moment, so this change was not saved.') }]);
+      }
+    });
+
+    it.each<Level>(['read committed', 'repeatable read', 'serializable'])("(B) a refund by Vendure's own service at %s that read the refunds before a till refund committed pays nothing out", async level => {
       const session = await openSession();
       const { order } = await sell(1);
       const admin = hold('dashboard', 'before');
       let answer: Answer;
       try {
-        const pending = started(dashboard(order, level));
+        const pending = started(direct(order, level));
         await admin.reached();
         expect(await bounded(post(refundFor(order, session)), 15000)).toMatchObject({ status: 'applied' });
         admin.release();
@@ -1474,8 +1512,7 @@ describe('order.refund v1', () => {
         expect(answer).toMatchObject({ data: { refundOrder: { state: 'Failed', metadata: { tallyRefundError:
           `refund_exceeds_payment: refund ${paid} would take this payment's refunds to ${2 * paid}, above its ${paid}; nothing was refunded on this payment. Reload the order and check the refunds of all its payments` } } } });
       } else {
-        expect(answer.errors).toMatchObject([{ message: expect.stringContaining(
-          'Another change was running at the same moment, so this change was not saved. If it paid money back') }]);
+        expect(answer.errors).toMatchObject([{ message: expect.stringContaining('could not serialize access') }]);
         expect(refunds).toMatchObject([{ state: 'Settled', metadata: { tallySessionId: session.sessionId } }]);
       }
     });
@@ -1510,13 +1547,13 @@ describe('order.refund v1', () => {
       expect(resent).toEqual(Array(resends).fill(command.id));
     });
 
-    it('(D) a dashboard refund that still fits after the till refund settles', async () => {
+    it("(D) a refund by Vendure's own service that still fits after the till refund settles", async () => {
       const session = await openSession();
       const { order } = await sell(2);
       const command = refundFor(order, session, { lines: [{ orderLineId: order.lines[0].id, quantity: 1, restock: true }] });
       const admin = hold('dashboard', 'before');
       try {
-        const pending = started(dashboard(order, 'read committed', 100));
+        const pending = started(direct(order, 'read committed', 100));
         await admin.reached();
         expect(await bounded(post(command), 15000)).toMatchObject({ status: 'applied' });
         admin.release();
@@ -1525,7 +1562,7 @@ describe('order.refund v1', () => {
       await expectRefunded(order, command.payload.totalMinor + 100);
     });
 
-    it('(E) of two dashboard refunds at once, the second fails while the first is in progress', async () => {
+    it("(E) a refund by Vendure's own service fails while a dashboard refund is in progress", async () => {
       const { order } = await sell(1);
       const admin = hold('dashboard', 'after');
       let first: Answer;
@@ -1533,7 +1570,7 @@ describe('order.refund v1', () => {
       try {
         const pending = started(dashboard(order, 'read committed'));
         await admin.reached();
-        second = await bounded(dashboard(order, 'read committed'), 5000);
+        second = await bounded(direct(order, 'read committed'), 5000);
         admin.release();
         first = await bounded(pending, 15000);
       } finally { admin.end(); }
@@ -1545,14 +1582,14 @@ describe('order.refund v1', () => {
       expect(first).toMatchObject(settled);
     });
 
-    it('(N) a dashboard refund that failed as busy is paid when it is sent again (#1279)', async () => {
+    it("(N) a refund that Vendure's own service failed as busy is paid when the dashboard sends it again (#1279)", async () => {
       const { order } = await sell(1);
       const rest = paidOf(order) - 400;
       const admin = hold('dashboard', 'after');
       try {
         const pending = started(dashboard(order, 'read committed', 400));
         await admin.reached();
-        expect(await bounded(dashboard(order, 'read committed', rest), 5000)).toMatchObject(failed('refund_order_busy'));
+        expect(await bounded(direct(order, 'read committed', rest), 5000)).toMatchObject(failed('refund_order_busy'));
         admin.release();
         expect(await bounded(pending, 15000)).toMatchObject(settled);
       } finally { admin.end(); }
@@ -1632,13 +1669,13 @@ describe('order.refund v1', () => {
       expect(await rowsOf(order)).toEqual([[1000, 'Settled']]);
     });
 
-    it.each<Level>(['read committed', 'repeatable read', 'serializable'])('(K) row 8: a dashboard refund of a mug at %s that began before the till refunded it pays nothing (#1391)', async level => {
+    it.each<Level>(['read committed', 'repeatable read', 'serializable'])("(K) row 8: a refund of a mug by Vendure's own service at %s that began before the till refunded it pays nothing (#1391)", async level => {
       const { order, mugs, till } = await sellMugs(1);
       const command = await till();
       const admin = hold('dashboard', 'before');
       let answer: Answer;
       try {
-        const pending = started(dashboard(order, level, 1000, order.payments[0], mugs(1)));
+        const pending = started(direct(order, level, 1000, order.payments[0], mugs(1)));
         await admin.reached();
         expect(await bounded(post(command), 15000)).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
         admin.release();
@@ -1649,8 +1686,7 @@ describe('order.refund v1', () => {
         expect(answer).toMatchObject(tooMany(1, 0));
       } else {
         expect(await rowsOf(order)).toEqual([[1000, 'Settled']]);
-        expect(answer.errors).toMatchObject([{ message: expect.stringContaining(
-          'Another change was running at the same moment, so this change was not saved. If it paid money back') }]);
+        expect(answer.errors).toMatchObject([{ message: expect.stringContaining('could not serialize access') }]);
       }
     });
 

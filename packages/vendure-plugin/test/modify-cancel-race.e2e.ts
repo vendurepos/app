@@ -237,9 +237,9 @@ describe('#1317: a modify and a cancel, or two modifies, of one till order at on
     }
   }
 
-  it('12: an order that is not a till order is modified without the lock, a till order with it', async () => {
+  it('12: modifying a web order or a till order waits for the order lock before reaching Vendure', async () => {
     const sale = await modifying([MUG], makeStorefront);
-    expect(await reachesVendure(sale)).toBe(true);
+    expect(await reachesVendure(sale)).toBe(false);
     expect(await modify(sale, 0, 5)).toEqual(shows(5, 5000));
     expect(await facts(sale)).toEqual({ total: 5000, lines: [{ quantity: 5, stock: -3, allocated: 2 }], refunds: [] });
     vi.restoreAllMocks();

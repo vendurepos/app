@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { EventBus, Payment, Refund, RefundEvent, RequestContext, TransactionalConnection } from '@vendure/core';
+import { EventBus, OrderService, Payment, Refund, RefundEvent, RequestContext, RequestContextService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
@@ -85,6 +85,21 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     refundOrder(input: $input) { ... on Refund { id } ... on ErrorResult { errorCode } } }`), { input: { reason: 'Back office', shipping: 0, adjustment: 0, ...input } })).refundOrder;
   const refund = (payment: Paid, amount = 300) => admin({ paymentId: payment.encoded, amount });
   const refundItems = (sale: Sale, payment: Paid, quantity: number) => admin({ paymentId: payment.encoded, lines: [{ orderLineId: sale.lineId, quantity }] });
+  async function direct(payment: Paid, amount = 300) {
+    const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    return connection.withTransaction(ctx, async tx => {
+      await connection.getRepository(tx, Payment).query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      return server.app.get(OrderService).refundOrder(tx, { paymentId: payment.id, amount, shipping: 0, adjustment: 0, reason: 'Back office' });
+    });
+  }
+  async function directItems(sale: Sale, payment: Paid, quantity: number) {
+    const ctx = await server.app.get(RequestContextService).create({ apiType: 'admin' });
+    return connection.withTransaction(ctx, async tx => {
+      await connection.getRepository(tx, Payment).query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      return server.app.get(OrderService).refundOrder(tx, { paymentId: payment.id, lines: [{ orderLineId: decode(sale.lineId), quantity }],
+        shipping: 0, adjustment: 0, reason: 'Back office' });
+    });
+  }
   const run = (sale: Sale) => adminClient.query(parse('mutation Run($id: ID!) { tallyReconcilePendingRefunds(orderId: $id) { id } }'), { id: sale.id });
   const rows = (sale: Sale) => connection.rawConnection.getRepository(Refund).find({ where: { payment: { order: { id: decode(sale.id) } } }, order: { id: 'ASC' } });
   const brief = async (sale: Sale) => (await rows(sale)).map(row => [String(row.paymentId), row.total, row.state]);
@@ -171,9 +186,9 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
       [200, 'Settled'], [300, 'Failed'], [300, 'Settled']]);
   });
 
-  /** Resolves once a request waits for a PaymentIntent lock. */
-  const waiting = () => vi.waitFor(async () => expect(await connection.rawConnection.query(`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-    AND classid = ${STRIPE_INTENT_LOCK_NAMESPACE} AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`)).toHaveLength(1), { timeout: 10_000 });
+  /** Resolves once a request waits for the order. */
+  const waiting = () => vi.waitFor(async () => expect(await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+    AND wait_event_type = 'Lock' AND query LIKE 'UPDATE "order"%'`)).toHaveLength(1), { timeout: 10_000 });
   /** Runs `work` while another connection's transaction holds what `sql` locks. */
   async function whileHeld(sql: string, value: unknown, work: () => Promise<void>) {
     const other = connection.rawConnection.createQueryRunner();
@@ -214,14 +229,28 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     } finally { vi.useRealTimers(); }
   });
 
-  it('(9) while another transaction holds the Order row nothing is recorded and nothing waits', async () => {
+  it('(9) while another transaction holds the Order row both dashboard refunds time out without recording anything', async () => {
+    const { sale, a, b } = await twoCards();
+    atStripe(a.pi, 500);
+    const ORDER_BUSY = 'Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.';
+    await whileHeld('SELECT id FROM "order" WHERE id = $1 FOR NO KEY UPDATE', decode(sale.id), async () => {
+      await Promise.all([expect(refund(a)).rejects.toThrow(ORDER_BUSY), expect(refund(b)).rejects.toThrow(ORDER_BUSY)]);
+    });
+    expect(await brief(sale)).toEqual([]);
+    expect(posts()).toEqual([]);
+    await refund(a);
+    expect(await reasons(sale)).toEqual([stopped('5.00')]);
+    expect(await brief(sale)).toEqual([[a.id, 500, 'Settled'], [a.id, 300, 'Failed']]);
+  });
+
+  it('(9b) while another transaction holds the Order row nothing is recorded and nothing waits', async () => {
     const { sale, a, b } = await twoCards();
     const dashboard = atStripe(a.pi, 500);
     await whileHeld('SELECT id FROM "order" WHERE id = $1 FOR NO KEY UPDATE', decode(sale.id), async () => {
-      await refund(a);
+      await direct(a);
       expect(await brief(sale)).toEqual([[a.id, 300, 'Failed']]);
       expect(await reasons(sale)).toEqual([expect.stringContaining(`refund_mismatch: Stripe refund ${dashboard.id} for 500`)]);
-      await refund(b);
+      await direct(b);
       expect(await reasons(sale)).toEqual([expect.any(String), REFUND_RUNNING]);
     });
     expect(posts()).toEqual([]);
@@ -232,9 +261,22 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
 
   it("(10) while another transaction holds card B's lock a refund of card A, or of both, is stopped at once", async () => {
     const { sale, a, b } = await twoCards();
+    const CARD_BUSY = 'Another change to a card payment of this order is running. Nothing was paid back. Reload the order and try again.';
     await whileHeld(holdIntent, b.pi, async () => {
-      await refund(a);
-      await refundItems(sale, a, 2);
+      const start = performance.now();
+      await expect(refund(a)).rejects.toThrow(CARD_BUSY);
+      await expect(refundItems(sale, a, 2)).rejects.toThrow(CARD_BUSY);
+      expect(performance.now() - start).toBeLessThan(4000);
+    });
+    expect(await brief(sale)).toEqual([]);
+    expect(posts()).toEqual([]);
+  });
+
+  it("(10b) while another transaction holds card B's lock a refund of card A, or of both, is stopped at once", async () => {
+    const { sale, a, b } = await twoCards();
+    await whileHeld(holdIntent, b.pi, async () => {
+      await direct(a);
+      await directItems(sale, a, 2);
     });
     expect(await brief(sale)).toEqual([[a.id, 300, 'Failed'], [a.id, 1000, 'Failed'], [b.id, 1000, 'Failed']]);
     expect(await reasons(sale)).toEqual([REFUND_RUNNING, REFUND_RUNNING, REFUND_RUNNING]);
@@ -282,7 +324,7 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     expect(await brief(sale)).toEqual([[b.id, 300, 'Settled'], [a.id, 300, 'Settled']]);
   });
 
-  it.each(['card A', 'both cards'])("(12) a till refund that holds card B's lock and waits for card A's cannot deadlock with a refund of %s", async which => {
+  it.each(['card A', 'both cards'])('(12) the till waits for the order while the office holds both cards and refunds %s', async which => {
     const [{ sale, a: b, b: a }, reached, held] = [await twoCards(), gate(), gate()];
     const command = await tillRefund(sale, 300);
     fake.listRefunds.mockImplementationOnce(async pi => { reached.open(); await held.opened; return list(pi); });
@@ -291,9 +333,15 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     const till = post(command);
     try { await waiting(); } finally { held.open(); }
     await office;
-    expect(await till).toMatchObject({ status: 'applied' });
-    expect(new Set(await reasons(sale))).toEqual(new Set([REFUND_RUNNING]));
-    expect(posts()).toEqual([[b.pi, 300]]);
+    if (which === 'card A') {
+      expect(await till).toMatchObject({ status: 'applied' });
+      expect(posts()).toEqual([[a.pi, 300], [b.pi, 300]]);
+      expect(await brief(sale)).toEqual([[a.id, 300, 'Settled'], [b.id, 300, 'Settled']]);
+    } else {
+      expect(await till).toMatchObject({ status: 'rejected' });
+      expect(posts()).toEqual([[a.pi, 2000], [b.pi, 1000]]);
+      expect(await brief(sale)).toEqual([[a.id, 2000, 'Settled'], [b.id, 1000, 'Settled']]);
+    }
   });
 
   it('(13, 14) after the stop only the found refund counts in the reports, and the till still has to confirm it', async () => {
@@ -393,8 +441,8 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     const first = refund(card);
     await marked.opened;
     const reconciler = server.app.get(PendingRefundReconciler);
-    const real = reconciler.beforeAdminRefund.bind(reconciler);
-    const spy = vi.spyOn(reconciler, 'beforeAdminRefund').mockImplementationOnce(async (...args) => { began.open(); await look.opened; return real(...args); });
+    const real = reconciler.lookBeforeLock.bind(reconciler);
+    const spy = vi.spyOn(reconciler, 'lookBeforeLock').mockImplementationOnce(async (...args) => { began.open(); await look.opened; return real(...args); });
     try {
       const second = refund(card);
       await began.opened;
@@ -427,17 +475,21 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     atStripe(card.pi, 500);
     await refund(card);
     const found = String((await rows(sale))[0].id);
-    const look = vi.spyOn(server.app.get(PendingRefundReconciler), 'beforeAdminRefund');
+    const look = vi.spyOn(server.app.get(PendingRefundReconciler) as unknown as { seenInAdmin(): Promise<Set<string>> }, 'seenInAdmin');
     try {
       fake.listRefunds.mockImplementationOnce(async pi => { await ageMarks(sale, 31); return list(pi); });
       onFailed = async () => { onFailed = async () => undefined; marked.open(); await commit.opened; };
       const second = refund(card);
       await Promise.race([marked.opened, second]);
+      const beforeThird = look.mock.results.length;
       const third = refund(card);
       try {
         await waiting();
-        // The third has looked, and saw the old mark, before the second commits.
-        expect(await Promise.all(look.mock.results.map(({ value }) => value))).toEqual([{ seen: new Set(), busy: false }, { seen: new Set([found]), busy: false }]);
+        // This fails if the third request looks after waiting for the order (app#1399, ADR 0015 decision 7).
+        const results = await Promise.all(look.mock.results.map(({ value }) => value));
+        expect(results[0]).toEqual(new Set());
+        expect(results.length).toBeGreaterThan(beforeThird);
+        expect(results.at(-1)).toEqual(new Set([found]));
       } finally { commit.open(); }
       await Promise.all([second, third]);
     } finally { look.mockRestore(); }
@@ -455,12 +507,12 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     onFailed = async ctx => { onFailed = async () => undefined; await ageMarks(sale, 31, ctx); marked.open(); await commit.opened; };
     const first = refund(card);
     await Promise.race([marked.opened, first]);
-    const look = vi.spyOn(server.app.get(PendingRefundReconciler), 'beforeAdminRefund');
+    const look = vi.spyOn(server.app.get(PendingRefundReconciler) as unknown as { seenInAdmin(): Promise<Set<string>> }, 'seenInAdmin');
     try {
       const second = refund(card);
       try {
         await waiting();
-        expect(await look.mock.results[0].value).toEqual({ seen: new Set(), busy: false });
+        expect(await look.mock.results[0].value).toEqual(new Set());
       } finally { commit.open(); }
       await Promise.all([first, second]);
     } finally { look.mockRestore(); }
