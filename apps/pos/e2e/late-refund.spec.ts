@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmount } from './checkout';
 import { chooseTillOrders, expectClosureCash, openRegister, openRegisterPanel } from './register';
 
-// #595: register 7 counts a refund whose answer was lost in the session that confirms it, while older plugins count it
+// #595: register 7 and later count a refund whose answer was lost in the session that confirms it, while older plugins count it
 // in the first session and approve the next count by variance or counted figures. #1344: a part-paid sale spans two
 // closes, each counting its own payment. Run locally with a manager required for any variance.
 // VENDURE_REGISTER_APPROVAL_MINOR=0 E2E_SPECS=e2e/late-refund.spec.ts pnpm e2e --workers=1
@@ -147,7 +147,7 @@ async function lateRefund(page: Page, till: Till, approval: 'none' | 'here' | 'p
   if (approval === 'none') {
     const closed = await till.answer('register.closure.submit', 'applied');
     expect(closed.register!.closure).toMatchObject({ expected: { cash: 11904 }, variance: { cash: 0 } });
-    expect(till.sent('register.closure.submit')[0]).toMatchObject({ version: 7, payload: { refundIds: [], heldPayments: [] } });
+    expect(till.sent('register.closure.submit')[0]).toMatchObject({ version: 8, payload: { refundIds: [], heldPayments: [] } });
   } else {
     expect(await till.answer('register.closure.submit', 'rejected')).toMatchObject({ error: { code: 'register_approval_required' } });
   }
@@ -232,7 +232,7 @@ test('b1: a refund sent again in the next session comes out of that drawer, its 
 
   const refundIds = [till.sent('order.refund')[0].payload.clientRefundId];
   await closeB(page, till, { expected: 9048, variance: -100 }, { counted: { cash: 8948 }, refundIds, heldPayments: [] });
-  expect(till.sent('register.closure.submit').at(-1)).toMatchObject({ version: 7, payload: { refundIds } });
+  expect(till.sent('register.closure.submit').at(-1)).toMatchObject({ version: 8, payload: { refundIds } });
   await page.getByTestId('closure-sheet').getByTestId('closure-print').click();
   const printed = page.frameLocator('#vendurepos-print').locator('p');
   await expect(printed.first()).toHaveText(/^Z report · Closure #\d+$/);
@@ -247,9 +247,9 @@ async function olderPlugin(page: Page, { counted }: { counted: boolean }) {
     const response = await route.fetch();
     const info = await response.json();
     const { contracts } = info;
-    if (contracts.register.includes(7) || contracts['order.create'].includes(17) || (!counted && info.registerApprovalCounted)) removed++;
-    contracts.register = contracts.register.filter((version: number) => version !== 7);
-    contracts['order.create'] = contracts['order.create'].filter((version: number) => version !== 17);
+    if (contracts.register.some((version: number) => version >= 7) || contracts['order.create'].some((version: number) => version >= 17) || (!counted && info.registerApprovalCounted)) removed++;
+    contracts.register = contracts.register.filter((version: number) => version < 7);
+    contracts['order.create'] = contracts['order.create'].filter((version: number) => version < 17);
     if (!counted) delete info.registerApprovalCounted;
     await route.fulfill({ response, json: info });
   });
@@ -306,7 +306,7 @@ test('c1: a part-paid sale parked over a close counts its first payment in that 
   expect(till.approvals).toEqual([{ counted: { cash: 10804 }, refundIds: [],
     heldPayments: [{ clientPaymentId: expect.any(String), method: 'cash', amountMinor: 904 }] }]);
   const closure = till.sent('register.closure.submit')[0];
-  expect(closure).toMatchObject({ version: 7, payload: { heldPayments: till.approvals[0].heldPayments } });
+  expect(closure).toMatchObject({ version: 8, payload: { heldPayments: till.approvals[0].heldPayments } });
   await page.getByTestId('closure-sheet').getByTestId('closure-done').click();
 
   // The till parks the closed session's sale when it starts again.
@@ -387,7 +387,7 @@ for (const [title, answer] of [
     if (answer === 'not-yet') {
       const refundIds = [till.sent('order.refund')[0].payload.clientRefundId];
       await closeB(page, till, { expected: 9048, variance: -100 }, { counted: { cash: 8948 }, refundIds, heldPayments: [] });
-      expect(till.sent('register.closure.submit').at(-1)).toMatchObject({ version: 7, payload: { refundIds } });
+      expect(till.sent('register.closure.submit').at(-1)).toMatchObject({ version: 8, payload: { refundIds } });
     } else {
       await count(page, '100.00');
       await expectClosureCash(page, 'Expected', '€100.00');
