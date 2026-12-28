@@ -28,20 +28,20 @@ export async function wedgeScan(page: Page, code: string, end: string[] = ['Ente
 }
 
 /**
- * Keys with set times between them, however loaded the machine: gapsMs[i] separates key i from key i + 1.
- * For keypads only, this types into no input field.
+ * Real key events for digits, . and Enter only. gapsMs[i] separates key i from key i + 1 regardless of machine load.
+ * The page must be older than the sum of the gaps. Enter applies the keypad's last rendered number.
+ * React renders between real events but cannot render inside one synchronous loop.
  */
 export async function timedKeys(page: Page, keys: string[], gapsMs: number[]) {
-  await page.evaluate(({ keys, gapsMs }) => {
-    let value = performance.now() - gapsMs.reduce((sum, gap) => sum + gap, 0);
-    for (const [i, key] of keys.entries()) {
-      const target = document.activeElement ?? document.body;
-      const init = { key, bubbles: true, cancelable: true };
-      const event = new KeyboardEvent('keydown', init);
-      Object.defineProperty(event, 'timeStamp', { value });
-      target.dispatchEvent(event);
-      target.dispatchEvent(new KeyboardEvent('keyup', init));
-      if (i < gapsMs.length) value += gapsMs[i];
-    }
-  }, { keys, gapsMs });
+  const cdp = await page.context().newCDPSession(page);
+  let time = Date.now() - gapsMs.reduce((sum, gap) => sum + gap, 0);
+  for (const [i, key] of keys.entries()) {
+    const code = key === 'Enter' ? 'Enter' : key === '.' ? 'Period' : `Digit${key}`;
+    const windowsVirtualKeyCode = key === 'Enter' ? 13 : key === '.' ? 190 : key.charCodeAt(0);
+    const press = { key, code, windowsVirtualKeyCode, timestamp: time / 1000 };
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: key === 'Enter' ? '\r' : key, ...press });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...press });
+    if (i < gapsMs.length) time += gapsMs[i];
+  }
+  await cdp.detach();
 }
