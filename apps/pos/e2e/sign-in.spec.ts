@@ -4530,7 +4530,8 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
       const takenOver = a.getByTestId(`taken-over-${liveId}`);
       await expect(a.getByTestId('orders-scope-till-count')).toHaveText('1');
       await expect(takenOver).toContainText('A register was taken over by another till');
-      await expect(takenOver).toContainText('Taken over by');
+      // Only the time: a till signed in with a password sends no name (taken-over.test.tsx T4 has the name).
+      await expect(takenOver).toContainText('Taken over ');
       await expect(takenOver).toContainText('1 sale,');
       await a.screenshot({ path: 'test-results/taken-over.png' });
       await a.getByTestId(`taken-over-${liveId}-handled`).click();
