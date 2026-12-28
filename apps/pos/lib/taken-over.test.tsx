@@ -19,12 +19,13 @@ let root: ReturnType<typeof createRoot>;
 /** What the hook gave on each render, newest last. */
 let given: TakenOverSession[][];
 
-function Host(props: TakeOverCollections) {
-  given.push(useTakenOverSessions({ ...props, discountsAreTaxedRows: false }));
+type HostProps = TakeOverCollections & { discountsAreTaxedRows?: boolean };
+function Host({ discountsAreTaxedRows = false, ...collections }: HostProps) {
+  given.push(useTakenOverSessions({ ...collections, discountsAreTaxedRows }));
   return null;
 }
 const all = (): TakeOverCollections => ({ orders: store.orders, sessions: register.sessions, commands: register.commands });
-const render = (props = all()) => root.render(createElement(Host, props));
+const render = (props: HostProps = all()) => root.render(createElement(Host, props));
 const latest = () => given.at(-1)!;
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 100); });
 
@@ -119,4 +120,28 @@ it('T5 a session taken over while Orders is open appears', async () => {
   await takeOver();
   await vi.waitFor(() => expect(latest()).toHaveLength(1));
   expect(latest()[0]).toMatchObject({ sessionId, count: 1 });
+});
+
+it('T6 judges a rounding difference by how the store keeps discounts', async () => {
+  const builder = createOrderBuilder({ currency: 'EUR', taxContext: { getTaxRatePpm: () => 190000, pricesIncludeTax: false } });
+  for (const variantId of ['11', '12']) {
+    const lineId = builder.addLine({ productId: 'mug', variantId, name: 'Mug', sku: 'MUG', unitPrice: { amount: 800, currency: 'EUR' } });
+    builder.applyLineDiscount(lineId, { type: 'fixed', value: 100 });
+  }
+  const { totalMinor } = builder.getSnapshot();
+  builder.addPayment({ method: 'cash', amountMinor: totalMinor });
+  // 2 minor units off: two lines allow 1, and 2 once each line's discount is a row of its own.
+  const order: PosOrder = {
+    ...finalizeOrder(builder.getSnapshot(), { registerId: 'till-1', cashierRef: 'cashier', capabilities: { orderCreate: 2 } }),
+    sessionId, syncStatus: 'applied',
+    warnings: [{ code: 'total_mismatch', expectedMinor: totalMinor, serverMinor: totalMinor - 2, bridgeMinor: 2 }],
+  };
+  await store.orders.insert(order);
+  await takeOver();
+  render({ ...all(), discountsAreTaxedRows: true });
+  await vi.waitFor(() => expect(latest()).toHaveLength(1));
+  expect(latest()[0]).toMatchObject({ count: 1, markable: [{ orderId: order.id, commandId: order.commandId }] });
+  // The sale has a row of its own in Needs attention, so the card counts it and does not mark it.
+  render({ ...all(), discountsAreTaxedRows: false });
+  await vi.waitFor(() => expect(latest()).toMatchObject([{ count: 1, markable: [] }]));
 });
