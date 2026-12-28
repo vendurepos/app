@@ -417,5 +417,8 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT,
       return message(t('vendurepos.till_refund.refused_status', { status: outcome.status }), { sendAgain: true });
     case 'unauthorized':
       return message(t('vendurepos.till_refund.unauthorized'), { sendAgain: true, signInAgain: true });
+    case 'refunded_since':
+      // Our transport has no readRefundedSince, so TallyUI never gives this outcome here. Nothing was sent.
+      return message(t('vendurepos.refund_sheet.failed'));
   }
 }
