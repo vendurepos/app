@@ -841,13 +841,13 @@ it('leaves a scanner-fast burst into a text field such as the search to the fiel
 });
 
 /**
- * Delivers `keys` to `target` stamped `from` on, 2 ms apart, without moving the clock: keys a wedge sent while the main
- * thread was stalled, queued, and handled only now with the timeStamps they were pressed at.
+ * Delivers `keys` to `target` stamped `from` on, `gapMs` apart, without moving the clock: keys a wedge (or, slower, a
+ * cashier) sent while the main thread was stalled, queued, and handled only now with the timeStamps they were pressed at.
  */
-function queued(keys: string[], from: number, target: Element) {
+function queued(keys: string[], from: number, target: Element, gapMs = 2) {
   keys.forEach((key, i) => {
     const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-    Object.defineProperty(event, 'timeStamp', { value: from + i * 2 });
+    Object.defineProperty(event, 'timeStamp', { value: from + i * gapMs });
     target.dispatchEvent(event);
   });
 }
@@ -1036,6 +1036,78 @@ it('a scan with a price popover open types nothing into it', () => {
   expect(value()).toBe('');
   expect(onScan.mock.calls).toEqual([[CODE]]);
   expect(enters).not.toHaveBeenCalled();
+});
+
+const SHEET_PANELS = ['product-edit-basePrice-panel', 'product-edit-salePrice-panel', 'product-edit-stockOnHand-panel'];
+
+it.each(SHEET_PANELS)('a scan with %s open types nothing into it', (testId) => {
+  const { value } = keypad(testId, false);
+  type(CODE, WEDGE_GAP_MS, document.body);
+  vi.advanceTimersByTime(100);
+  expect(value()).toBe('');
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(enters).not.toHaveBeenCalled();
+});
+
+it.each(SHEET_PANELS)('two digits rolled together both reach %s, in order', (testId) => {
+  const { value } = keypad(testId, false);
+  type('12', WEDGE_GAP_MS, document.body, false);
+  vi.advanceTimersByTime(100);
+  expect(value()).toBe('12');
+  expect(onScan).not.toHaveBeenCalled();
+});
+
+/** The keys that reach a capture listener added to `window` after the hook's, as an open TallyUI keypad's is. */
+function laterWindowKeys(on: 'keydown' | 'keyup' = 'keydown') {
+  const keys: string[] = [];
+  const listen = (event: KeyboardEvent) => { keys.push(event.key); };
+  window.addEventListener(on, listen, true);
+  cleanups.push(() => window.removeEventListener(on, listen, true));
+  return keys;
+}
+
+it('a scan with a quantity popover open shows none of its keys to a later window listener', () => {
+  keypad('quantity-popover-panel', false);
+  const keys = laterWindowKeys();
+  type(CODE, WEDGE_GAP_MS);
+  vi.advanceTimersByTime(100);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(keys).toEqual([]);
+});
+
+it('a scan with no keypad open shows a later window listener only its first key', () => {
+  const keys = laterWindowKeys();
+  type(CODE, WEDGE_GAP_MS);
+  expect(onScan.mock.calls).toEqual([[CODE]]);
+  expect(keys).toEqual([CODE[0]]);
+});
+
+it('the keyup of a stopped key does not reach a later window listener', () => {
+  const keys = laterWindowKeys('keyup');
+  keyPresses([...CODE], WEDGE_GAP_MS, document.body);
+  expect(keys).toEqual([CODE[0]]);
+});
+
+it('digits typed at human speed into an open keypad reach a later window listener once each', () => {
+  const { value } = keypad('quantity-popover-panel', false);
+  const keys = laterWindowKeys();
+  type('120', 150, document.body, false);
+  vi.advanceTimersByTime(100);
+  expect(keys).toEqual(['1', '2', '0']);
+  expect(value()).toBe('120');
+});
+
+it('digits typed into an open keypad while the page was busy keep the times they were pressed at', () => {
+  keypad('price-popover-panel', false);
+  const seen: [string, number][] = [];
+  const listen = (event: KeyboardEvent) => { seen.push([event.key, event.timeStamp]); };
+  window.addEventListener('keydown', listen, true);
+  cleanups.push(() => window.removeEventListener('keydown', listen, true));
+  const from = performance.now();
+  vi.advanceTimersByTime(500);
+  queued(['1', '2', '.', '5', 'Enter'], from, document.body, 100);
+  expect(seen).toEqual([['1', from], ['2', from + 100], ['.', from + 200], ['5', from + 300], ['Enter', from + 400]]);
+  expect(onScan).not.toHaveBeenCalled();
 });
 
 it('a digit typed just before the quantity keypad remounts its buttons still goes in', () => {

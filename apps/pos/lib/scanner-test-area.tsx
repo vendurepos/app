@@ -35,8 +35,9 @@ export function ScannerTestArea(): JSX.Element | null {
       setLastKey({ key: event.key, gapMs: event.timeStamp - lastAt });
       lastAt = event.timeStamp;
     }
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
+    // On window and before the detector's listener there, which stops a scan's keys for every later one.
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, []);
   useWedgeScanner((detected) => {
     setCode(detected);
