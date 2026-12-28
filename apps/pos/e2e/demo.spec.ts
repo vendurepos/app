@@ -602,7 +602,9 @@ test('a short scan into an open keypad changes neither the price nor the quantit
   await (await productTile(page, 'Tally Fixture Mug')).click();
   await saveBarcodeSettings(page, { minLength: '4' });
   const line = page.getByTestId('cart').getByTestId('cart-line-TALLY-MUG');
-  const before = await line.innerText();
+  const unchanged = 'Remove1Tally Fixture Mug€8.00€8.00';
+  // Waits for the total: the cart shows it once it has measured its width.
+  await expect(line).toHaveText(unchanged);
   await line.getByTestId('price-popover-trigger').click();
   const price = page.getByTestId('price-popover-value');
   await expect(price).toBeVisible();
@@ -610,7 +612,7 @@ test('a short scan into an open keypad changes neither the price nor the quantit
   await expect(page.getByTestId('scan-not-found')).toContainText('40063');
   if (await price.isVisible()) await page.keyboard.press('Escape');
   await expect(price).toHaveCount(0);
-  await expect(line).toHaveText(before, { useInnerText: true });
+  await expect(line).toHaveText(unchanged);
 
   await openQuantityPopover(page, line);
   await wedgeScan(page, '40064');
@@ -619,7 +621,7 @@ test('a short scan into an open keypad changes neither the price nor the quantit
   if (await quantity.isVisible()) await page.keyboard.press('Escape');
   await expect(quantity).toHaveCount(0);
   await expect(line.getByTestId('quantity-popover-trigger')).toHaveText('1');
-  await expect(line).toHaveText(before, { useInnerText: true });
+  await expect(line).toHaveText(unchanged);
 });
 
 test("an unmatched scan's notice is a line above the catalogue and the cart, however long the code", async ({ page }) => {
