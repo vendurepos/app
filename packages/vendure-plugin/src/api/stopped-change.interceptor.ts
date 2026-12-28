@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
-import { parseContext, UserInputError } from '@vendure/core';
-import { transientKind } from '../service/errors';
+import { Logger, parseContext, UserInputError } from '@vendure/core';
+import { loggerCtx, transientKind } from '../service/errors';
 
 const { defer, lastValueFrom } = createRequire(require.resolve('@vendure/core'))('rxjs') as typeof import('rxjs');
 
@@ -11,6 +11,7 @@ const CANCEL_PAYMENT_STOPPED = 'Another change was running at the same moment, s
 const SETTLE_PAYMENT_STOPPED = 'Another change was running at the same moment, so the settled payment was not saved. The customer may already be charged. Reload the order, and settle the payment again if it is still authorized.';
 const CHANGE_STOPPED = 'Another change was running at the same moment, so this change was not saved. Reload the order and try again.';
 const REFUND_STOPPED = 'Another change was running at the same moment, so this change was not saved. If it paid money back, the refund may already be paid: check the payment provider first. If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.';
+const REFUND_LOST = 'The database stopped this change, so it was not saved. If it paid money back, the refund may already be paid: check the payment provider first. If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.';
 
 const messages = new Map([
   ['cancelPayment', CANCEL_PAYMENT_STOPPED],
@@ -55,7 +56,14 @@ export class StoppedChangeInterceptor implements NestInterceptor {
         const err = error as { driverError?: { code?: unknown }; code?: unknown };
         const failedSavepoint = (field === 'addFulfillmentToOrder' || field === 'transitionFulfillmentToState')
           && (err?.driverError?.code ?? err?.code) === '25P02';
-        throw transientKind(error) === 'deadlock' || failedSavepoint ? new UserInputError(message) : error;
+        const kind = transientKind(error);
+        if (kind === 'deadlock' || failedSavepoint) throw new UserInputError(message);
+        if ((field === 'modifyOrder' || field === 'refundOrder') && (err?.driverError || kind === 'connection')
+          && !context.getArgByIndex<{ input: { dryRun?: boolean } }>(1).input.dryRun) {
+          Logger.error(error instanceof Error ? error.message : String(error), loggerCtx, error instanceof Error ? error.stack : undefined);
+          throw new UserInputError(REFUND_LOST);
+        }
+        throw error;
       }
     });
   }

@@ -680,7 +680,11 @@ plus the shipping of the order, is refused with a message that names the price p
   refund it without choosing items. When an admin adds more of a discounted item to an order that is not yet delivered, the price
   paid is the average of all of them.
 
+**Known limit: a coupon-only change of an order.** When an admin changes only the coupons of an order and its refund
+is `Failed`, Vendure still saves the change and marks it settled. Make that refund by hand from the order.
+
 **Known limit: a refund paid before an error.** A payment provider can pay the refund and Vendure can still lose the record.
+When a database error stops an order change or refund, the message tells the admin to check the payment provider first.
 The database connection can drop, the server can stop or another plugin's event handler can fail. A second gateway of the
 store can fail after the first one paid. **Check the payment provider before you try again.** The task records a lost
 Stripe Terminal card refund from Stripe about an hour later.

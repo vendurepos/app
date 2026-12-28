@@ -257,13 +257,14 @@ describe('#1399: money that a stopped order change or refund paid back is record
     expect(result).toMatchObject({ notRecorded: result.answers.map(() => 0), paid: 200 });
   }, 60_000);
 
-  it('6: named limit: the task records a card refund lost after payout even when the next change refunds another amount', async () => {
+  it.each(['40P01', '23514'])('6: %s: the task records a card refund lost after payout even when the next change refunds another amount', async code => {
     const sale = await sell('cash', true);
     const result = await sentTwice(sale,
-      () => stopping('order_modification', 'INSERT', '40P01', false, () => less(sale, [[sale.card, 100]])),
+      () => stopping('order_modification', 'INSERT', code, false, () => less(sale, [[sale.card, 100]])),
       () => less(sale, [[sale.card, 300]]));
     console.log('ROW 6 read committed: ' + JSON.stringify(result));
-    expect(result.answers[0]).toEqual({ errors: ['Another change was running at the same moment, so this change was not saved. '
+    expect(result.answers[0]).toEqual({ errors: [(code === '40P01' ? 'Another change was running at the same moment, so this change was not saved. '
+      : 'The database stopped this change, so it was not saved. ')
       + 'If it paid money back, the refund may already be paid: check the payment provider first. '
       + 'If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.'] });
     expect(result.answers).toHaveLength(2);
@@ -277,6 +278,36 @@ describe('#1399: money that a stopped order change or refund paid back is record
     expect(paid(sale)).toBe(100);
     expect(await recorded(sale)).toBe(paid(sale));
   }, 60_000);
+
+  it('a payment handler keeps its own error', async () => {
+    const sale = await sell('host-gateway', true);
+    atHost = async () => { throw new Error('Host refund failed'); };
+    expect(await refundOrder(sale, sale.other, 100)).toEqual({ errors: ['Host refund failed'] });
+  });
+
+  it('a negative refund frees nothing for the next refund', async () => {
+    const sale = await sell('host-gateway', true);
+    expect(await less(sale, [[sale.other, -100], [sale.other, 1100]])).toEqual({ errors: [
+      'Nothing was paid back. A refund of 11.00 EUR is more than the 10.00 EUR its payment has left. Correct the amounts and try again.'] });
+    expect(paidByHost).toEqual([]);
+    expect(paid(sale)).toBe(0);
+  });
+
+  it('Vendure answers an empty refund on a fully refunded order', async () => {
+    const sale = await sell('host-gateway', true);
+    expect(await refundOrder(sale, sale.other, 1000)).toEqual({ state: 'Settled', total: 1000 });
+    expect(await refundOrder(sale, sale.card, 2000)).toEqual({ state: 'Settled', total: 2000 });
+    expect(await refundOrder(sale, sale.other, undefined)).toMatchObject({ errorCode: 'NOTHING_TO_REFUND_ERROR' });
+    expect(paid(sale)).toBe(3000);
+  });
+
+  it('Vendure answers a change outside the channel without disclosing the payment amount or paying', async () => {
+    const sale = await sell('host-gateway', true);
+    await sql('DELETE FROM order_channels_channel WHERE "orderId" = $1', [decode(sale.id)]);
+    expect(await less(sale, [[sale.other, 1100]])).toEqual({ errors: [`No Order with the id "${decode(sale.id)}" could be found`] });
+    expect(paidByHost).toEqual([]);
+    expect(paid(sale)).toBe(0);
+  });
 
   it('7: two refunds together must fit on the payment they name', async () => {
     const sale = await sell('host-gateway', true);

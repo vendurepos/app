@@ -13,7 +13,8 @@ export async function refundStop(
   change: 'modifyOrder' | 'refundOrder', surcharges: Array<{ price: number }> | null | undefined,
   tryCardLock: (payment: Payment) => Promise<boolean>, money: (minor: number, currency: string) => string,
 ): Promise<string | undefined> {
-  const order = await connection.getRepository(ctx, Order).findOne({ where: { id: orderId }, relations: ['payments'] });
+  // Never name an amount from an order outside the request's channel.
+  const order = await connection.getRepository(ctx, Order).findOne({ where: { id: orderId, channels: { id: ctx.channelId } }, relations: ['payments'] });
   if (!order || (change === 'modifyOrder' && order.state !== 'Modifying')) return undefined;
 
   const cards = order.payments.filter(isTallyStripePayment).sort((a, b) => a.transactionId < b.transactionId ? -1 : 1);
@@ -75,9 +76,12 @@ export function simulateRefunds(
     do {
       const payment = (refundedPaymentIds.length === 0 && refundablePayments.find(p => idsAreEqual(p.id, input.paymentId)))
         || refundablePayments.find(p => !refundedPaymentIds.includes(p.id));
+      // Vendure can give its own answer when this refund has paid nothing yet.
+      if (!payment && change === 'refundOrder' && created === 0) return undefined;
       if (!payment) return 'Nothing was paid back. The payments of this order have too little left for this refund. Reload the order and enter a lower amount.';
       const constrainedTotal = Math.min(payment.amount - payment.refunded, outstanding);
-      payment.refunded += constrainedTotal;
+      // A handler may refuse a negative refund, so it frees nothing for the next one.
+      payment.refunded += Math.max(0, constrainedTotal);
       created += constrainedTotal;
       refundedPaymentIds.push(payment.id);
       outstanding = total - created;
