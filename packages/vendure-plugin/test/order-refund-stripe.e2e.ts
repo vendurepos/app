@@ -3318,6 +3318,19 @@ describe('order.refund on Stripe Terminal tenders', () => {
     await soldRow(order, 1000, { quantityLeft: 1, quantity: 2, lineTotalWithTax: 2000 });
   });
 
+  it('(ad23) row 16: a return to stock on an order an admin lowered adds nothing back (#1428)', async () => {
+    const { order, encoded, mug, to, modify, capture, mugLine } = await authorizedSale(3);
+    await capture();
+    await to('Modifying');
+    await modify({ adjustOrderLines: [{ orderLineId: mug.id, quantity: 2 }], refunds: [{ paymentId: encoded, amount: 1000, reason: 'One less' }] });
+    await to('PaymentSettled');
+    const one = itemOf(order, 3000);
+    expect(await returnToStock(order, one)).toEqual({ cancelOrder: { state: 'PaymentSettled' } });
+    expect(await dashboardRefund(encoded, 1000, one)).toEqual(settled(1000));
+    expect(await mugLine()).toEqual({ quantity: 1, placed: 3 });
+    await soldRow(order, 3000, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled: 1 });
+  });
+
   [
     { name: 'another reason', mugs: 2, cancelled: 1 },
     { name: 'another quantity', mugs: 3, cancelled: 2 },
