@@ -535,9 +535,7 @@ test('a price typed on the keypad while the page is busy is not taken for a scan
   const cdp = await page.context().newCDPSession(page);
   const typed = [...'1234.56', 'Enter'];
   // Long enough for every key at 100 ms apart: none is handled until all are pressed.
-  await page.evaluate(() => {
-    setTimeout(() => { const start = performance.now(); while (performance.now() - start < 1_200); }, 0);
-  });
+  const busy = page.evaluate(() => { const start = performance.now(); while (performance.now() - start < 1_200); });
   await page.waitForTimeout(60);
   // Not awaited one by one: the busy page answers none of them until it is free.
   const sent: Promise<unknown>[] = [];
@@ -550,6 +548,7 @@ test('a price typed on the keypad while the page is busy is not taken for a scan
     await page.waitForTimeout(100);
   }
   await Promise.all(sent);
+  await busy;
 
   const times = await page.evaluate(() => window.keyTimes);
   expect(times.map(({ key }) => key)).toEqual(typed);
