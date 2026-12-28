@@ -313,4 +313,29 @@ describe.skipIf(!/^sk_test_[A-Za-z0-9]+$/.test(key))('live Stripe Terminal', { t
     expect(data).toHaveLength(1);
     expect(data[0].id).toBe(paid.id);
   });
+
+  it('(L10) a card refund of the item from the dashboard is paid at Stripe, and a second one is not', async () => {
+    const leg = await collect(300);
+    await present(leg);
+    const result = await post(sale(leg));
+    expect(result.status).toBe('applied');
+    const order = await readOrder(result.serverRefs!.orderId);
+    const mutation = parse(`mutation Refund($input: RefundOrderInput!) {
+      refundOrder(input: $input) { ... on Refund { total state } ... on ErrorResult { errorCode message } } }`);
+    const input = { paymentId: environment.encode(order.payments[0].id), amount: 300,
+      lines: [{ orderLineId: environment.encode(order.lines[0].id), quantity: 1 }], shipping: 0, adjustment: 0, reason: 'Dashboard' };
+    type Answer = { refundOrder: { total?: number; state?: string } };
+    const { refundOrder } = await environment.adminClient.query<Answer>(mutation, { input });
+    expect(refundOrder.total).toBe(300);
+    expect(['Settled', 'Pending']).toContain(refundOrder.state);
+    const refundsPath = `/refunds?payment_intent=${leg.paymentIntentId}`;
+    const { data } = await stripe<{ data: StripeRefund[] }>('GET', refundsPath);
+    expect(data).toHaveLength(1);
+    expect(data[0].amount).toBe(300);
+    expect(['succeeded', 'pending']).toContain(data[0].status);
+
+    const second = await environment.adminClient.query<Answer>(mutation, { input });
+    expect(['Settled', 'Pending']).not.toContain(second.refundOrder.state);
+    expect((await stripe<{ data: StripeRefund[] }>('GET', refundsPath)).data.map(refund => refund.id)).toEqual([data[0].id]);
+  });
 });
