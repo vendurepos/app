@@ -203,13 +203,13 @@ v2 paths below are under `monorepo/`; "core" means `packages/core/src`.
 - **Here: Present for Stripe Terminal smart readers** (9.7).
   - **plugin:** a Stripe Terminal `PaymentMethodHandler` (`src/config/stripe-terminal-handler.ts`), added by the merchant as a Vendure payment method, and the `/tally/v1/terminal` routes: `readers`, `collect`, `find`, `status` and `cancel`.
   - **app:** the method is a card tile at checkout, driven by TallyUI's `createServerTerminalDriver`: send to the reader, cancel, approve or decline, then capture. Settings › Card readers lists the store's readers with their status, and keeps the choice on this device: one reader per till, as in v2, also with two Stripe methods (desk ruling 2026-12-05).
+  - **app:** while the till is offline, "Offline" shows beside Split and each tile says what its payment does: "Needs a connection" on the reader's tile, "Sent when back online" and "Store may refuse" on the others. No tile is disabled. Back on a paid sale then opens the cancel view instead of completing it, as in v2. Tests: `lib/tender-offline.test.tsx` C1–C3; `demo.spec.ts` "Offline, the tender says so; …", "Offline, with Complete sale when paid on, …", "Offline, Back leaves an unpaid tender, …" and "Back online with the tender open, …".
   - A store without such a method records card as an external payment, as before.
   - Proof: `apps/pos/e2e/terminal.spec.ts` against a Stripe test-mode simulated reader. It runs on the Mac mini, not in CI.
 - **Gap:**
   - **plugin + shared:** other providers (v2 has SumUp), with v2's provider badge.
   - **shared:** Tap to Pay and Bluetooth readers, with their firmware and battery.
   - **shared:** `reader_busy` and `reader_offline` show as those codes, not as a sentence (from #731).
-  - **app:** offline, the card tile does not say so: TallyUI's `offline` prop is not passed (from #731).
   - **shared:** after an `unauthorized` answer to a collect, the payment stays held and can only be voided (from #731).
 
 ### 10. Sync and store health

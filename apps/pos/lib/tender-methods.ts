@@ -91,6 +91,9 @@ export function parseTenderMethods(body: unknown, orderCreate: number, units?: V
   return methods.length ? methods : undefined;
 }
 
+/** Whether the till can record this method offline and send it later; the plugin's Stripe Terminal cannot. */
+export const settlesLater = (method: PaymentMethodDescriptor): boolean => method.capabilities.offline !== 'none';
+
 /** IDs of the store's server-capture methods, in listed order. */
 export function cardReaderMethodIds(methods: readonly PaymentMethodDescriptor[] | undefined): string[] {
   return methods?.filter((method) => method.capture.mode === 'server').map((method) => method.id) ?? [];
