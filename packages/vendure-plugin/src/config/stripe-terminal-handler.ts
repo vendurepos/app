@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { ConfigService, LanguageCode, Logger, Payment, PaymentMethodHandler, Refund, TransactionalConnection } from '@vendure/core';
-import type { ID, Order, PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
+import { ConfigService, LanguageCode, Logger, Order, Payment, PaymentMethodHandler, Refund, TransactionalConnection } from '@vendure/core';
+import type { ID, PaymentMethodConfigOptions, RequestContext } from '@vendure/core';
 import { In, Not } from 'typeorm';
 import { isMarkedFailed } from '../service/channel-refunds';
 import { STRIPE_INTENT_LOCK_NAMESPACE, TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
@@ -14,6 +14,8 @@ import { isTallyRoute, tallyRefundMetadata, tallyRefundOf } from './strategies';
 export { TALLY_STRIPE_TERMINAL_HANDLER_CODE } from '../service/constants';
 // At money precision 2 (checked before every Stripe amount), Vendure amounts are hundredths; decline Stripe's zero- and three-decimal currencies rather than guess, and ISK and UGX out of caution.
 export const STRIPE_NON_TWO_DECIMAL_CURRENCIES = new Set('BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV XAF XOF XPF ISK BHD JOD KWD OMR TND'.split(' '));
+/** #1412: whatever holds the order row, a cash refund among others, may change what is left to refund. */
+const ORDER_CHANGING = 'This order is being changed right now, so this payment was not refunded. Nothing was sent to the card. Try again in a moment.';
 const stripeTerminalArgs = {
   secretKey: { type: 'string' as const, required: true, ui: { component: 'password-form-input' },
     label: [{ languageCode: LanguageCode.en, value: 'Stripe secret key' }] },
@@ -284,6 +286,15 @@ export function stripeTerminalHandlerOptions(deps?: Partial<StripeTerminalDeps>)
         const unrecorded = live.find(refund => !recorded.has(refund.id));
         if (unrecorded) return { state: 'Failed', metadata: { ...metadata,
           stripeRefundError: `refund_mismatch: Stripe refund ${unrecorded.id} for ${unrecorded.amount} is not recorded in Vendure; reconcile in Stripe before refunding` } };
+        if (!till && input.lines?.some(line => line.quantity > 0)) {
+          // Never wait for the order row while holding the PaymentIntent lock (ADR 0010 decision 1).
+          const orders = connection.getRepository(ctx, Order);
+          const locked = await orders.createQueryBuilder('order').select('order.id').setLock('for_no_key_update').setOnLocked('skip_locked')
+            .where('order.id = :id', { id: order.id }).getOne();
+          if (!locked) return { state: 'Failed', metadata: { ...metadata, stripeRefundError: ORDER_CHANGING } };
+          // #1251: change the row so a refund above READ COMMITTED that began earlier fails instead of missing this one.
+          await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: locked.id }).callListeners(false).execute();
+        }
         const exceeded = till ? undefined : await itemsExceeded(ctx, payment, order.id, input.lines, amount);
         if (exceeded) return { state: 'Failed', metadata: { ...metadata, stripeRefundError: exceeded } };
         let refund: StripeRefund;
