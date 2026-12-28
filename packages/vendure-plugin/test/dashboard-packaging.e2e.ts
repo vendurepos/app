@@ -56,4 +56,13 @@ describe('the Dashboard extension is packaged where the Dashboard looks for it',
     expect(source).toContain('tallyCustomName');
     expect(source).toContain('data-testid="vendurepos-custom-items"');
   });
+
+  it('adds the till discounts block with the prices the customer paid', () => {
+    const source = readFileSync(sourceFile, 'utf8');
+    expect(source).toMatch(/id:\s*(['"])vendurepos-paid-prices\1/);
+    expect(source).toMatch(/row\.sku === (['"])TALLY-DISCOUNT\1/);
+    expect(source).toContain('tallyPaidItemPrices(orderId: $orderId)');
+    expect(source).toContain('data-testid="vendurepos-paid-prices"');
+    expect(source).toContain('data-testid="vendurepos-paid-price"');
+  });
 });
