@@ -719,7 +719,8 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             <ConnectorProvider connector={connector}>
               <OrdersPanel session={session} timezone={TIMEZONE} scope={ordersScope} onScopeChange={setOrdersScope}
                 paymentMethods={tenderMethods}
-                till={{ orders: outbox.recent, onRetry: retry, stuck: outbox.state.stuck, onReopen: reopenSale, onResume: saleSettings.status === 'ready' ? resumeSale : undefined }}
+                till={{ orders: outbox.recent, onRetry: retry, stuck: outbox.state.stuck, onReopen: reopenSale, onResume: saleSettings.status === 'ready' ? resumeSale : undefined,
+                  takeOver: { orders: outbox.orders, sessions: registerStore?.sessions ?? null, commands: registerStore?.commands ?? null } }}
                 registerId={boundRegisterId} cashier={identity} onOpen={setOpenOrder} />
             </ConnectorProvider>
           </View>

@@ -4479,6 +4479,13 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
       await expect.poll(() => aCapture.results.get(aCapture.commands.find(({ type }) => type === 'register.session.open')?.id ?? '')?.status, { timeout: 30_000 }).toBe('applied');
       const liveId = aCapture.commands.find(({ type }) => type === 'register.session.open')!.payload.sessionId;
       const boundId = await a.evaluate((key) => localStorage.getItem(key)!, BOUND_REGISTER_ID_KEY);
+      // One cash sale in A's session, on the store before B takes the register over.
+      await checkout(a);
+      await takePayment(a);
+      await a.getByTestId('tender-pane').getByTestId('tender-complete').click();
+      await expect(a.getByTestId('receipt')).toBeVisible();
+      await a.getByTestId('new-sale').click();
+      await expect.poll(() => aCapture.results.get(aCapture.commands.find(({ type }) => type === 'order.create')?.id ?? '')?.status, { timeout: 30_000 }).toBe('applied');
       await contextB.addInitScript(({ key, value }) => {
         if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
       }, { key: BOUND_REGISTER_ID_KEY, value: boundId });
@@ -4517,6 +4524,19 @@ test.describe('register v2 (docs/adr/0006-register-v2.md)', () => {
       });
       await expect(a.getByTestId('open-register-card')).toBeVisible();
       await expect(a.getByTestId('register-open-panel')).toHaveCount(0);
+      // TAKEN1: that sale is on no closing report, and Orders says so.
+      await a.getByTestId('orders-open').click();
+      await chooseTillOrders(a);
+      const takenOver = a.getByTestId(`taken-over-${liveId}`);
+      await expect(a.getByTestId('orders-scope-till-count')).toHaveText('1');
+      await expect(takenOver).toContainText('A register was taken over by another till');
+      await expect(takenOver).toContainText('Taken over by');
+      await expect(takenOver).toContainText('1 sale,');
+      await a.screenshot({ path: 'test-results/taken-over.png' });
+      await a.getByTestId(`taken-over-${liveId}-handled`).click();
+      await expect(takenOver).toHaveCount(0);
+      await expect(a.getByTestId('orders-scope-till-count')).toHaveCount(0);
+      await a.getByTestId('orders-open').click();
       const contextD = await browser.newContext();
       await twoStepCheckout(contextD);
       try {
