@@ -587,7 +587,7 @@ The Admin query `tallyPaidItemPrices(orderId: ID!)` (`ReadOrder`) answers, for e
 
 The Admin query `tallyRefundItemsLeft(orderId: ID!)` (`ReadOrder`) answers, for each item of a till order, `orderLineId`, `quantityLeft` (how many `order.refund` still accepts) and `uncertain`. `/tally/v1/info` lists it as `refundItemsLeft: { v: 1 }`.
 
-Vendure's dashboard names an item on every payment that a refund is split over. The plugin counts such an item once: the larger of what one payment's dashboard refunds name and what the refunds together paid for. The same stored refunds can also mean two items, each refunded for a part of its price. `uncertain` is then `true`, and someone should check the order before refunding more.
+Vendure's dashboard names an item on every payment that a refund is split over. The plugin counts such an item once: the larger of what one payment's dashboard refunds name and what the refunds together paid for. The same stored refunds can also mean two items: each refunded for a part of its price, or the first one paid back as an amount after its refund failed. `uncertain` is then `true`, and someone should check the order before refunding more.
 
 ### Refunds that stay Pending
 

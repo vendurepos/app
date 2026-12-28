@@ -76,7 +76,7 @@ type TallyRefundItemsLeft {
   orderLineId: ID!
   "How many of the item order.refund still accepts. Never below 0."
   quantityLeft: Int!
-  "True when dashboard refunds of the item on several payments paid less than they name, so the count can be wrong. Check the order before refunding more."
+  "True when dashboard refunds on several payments name the item and the count can be wrong: they paid less than they name, or one of them failed. Check the order before refunding more."
   uncertain: Boolean!
 }
 
