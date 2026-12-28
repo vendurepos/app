@@ -232,9 +232,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
       let waiting = false;
       for (let attempt = 0; attempt < 100 && !waiting; attempt++) {
         await delay(50);
-        const [{ n }] = lines.length
-          ? await connection.rawConnection.query("SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.locktype = 'transactionid' AND NOT l.granted AND a.datname = current_database()")
-          : await connection.rawConnection.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = CAST($1 AS oid)", [STRIPE_INTENT_LOCK_NAMESPACE]);
+        const [{ n }] = await connection.rawConnection.query("SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.locktype = 'transactionid' AND NOT l.granted AND a.datname = current_database()");
         waiting = n >= 1;
       }
       expect(waiting).toBe(true);

@@ -13,7 +13,7 @@ import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
 import { PendingRefundReconciler } from '../service/pending-refund-reconciler';
 import { paidItemPrices, refundAbovePaid } from '../service/refund-items-left';
-import { refundStop } from '../service/refund-precheck';
+import { ENTER_REFUND_AMOUNT, refundStop } from '../service/refund-precheck';
 import { isTallyStripePayment } from '../service/stripe-marker';
 import { isPosOrder } from './shop-api';
 
@@ -193,18 +193,23 @@ export class TallyAdminResolver {
     const refunds = Array.isArray(input.refunds) ? input.refunds : input.refund ? [input.refund] : [];
     if (!input.dryRun && refunds.length) await this.reconciler.lookBeforeLock(ctx, refunds[0].paymentId);
     await this.lockOrder(ctx, input.orderId);
+    let amountMissing = false;
     if (!input.dryRun && refunds.length) {
       const cards = new Set<string>();
       const refusal = await refundStop(this.connection, ctx, input.orderId, refunds, 'modifyOrder', input.surcharges, card => {
         cards.add(String(card.id));
         return this.reconciler.tryIntentLock(ctx, card);
       }, (minor, currency) => this.reconciler.formatMoney(minor, this.reconciler.moneyPrecision(), currency));
-      if (refusal) throw new UserInputError(refusal);
+      amountMissing = refusal === ENTER_REFUND_AMOUNT;
+      if (refusal && !amountMissing) throw new UserInputError(refusal);
+      // Without its refunds, Vendure makes a change that does not lower the price, and refuses one that does before it pays anything.
+      if (amountMissing) input = { ...input, refund: undefined, refunds: undefined };
       // Stripe's answer can still stop a card refund. A lost card refund is found again at Stripe, one at the store's own gateway is not.
-      if (Array.isArray(input.refunds)) input = { ...input, refunds: refunds.slice().sort((a, b) =>
+      else if (Array.isArray(input.refunds)) input = { ...input, refunds: refunds.slice().sort((a, b) =>
         Number(cards.has(String(b.paymentId))) - Number(cards.has(String(a.paymentId)))) };
     }
     const result = await this.orders.modifyOrder(ctx, input);
+    if (amountMissing && isGraphQlErrorResult(result) && result.errorCode === 'REFUND_PAYMENT_ID_MISSING_ERROR') throw new UserInputError(ENTER_REFUND_AMOUNT);
     if (input.dryRun || isGraphQlErrorResult(result)) await this.connection.rollBackTransaction(ctx);
     else await this.connection.commitOpenTransaction(ctx);
     return result;

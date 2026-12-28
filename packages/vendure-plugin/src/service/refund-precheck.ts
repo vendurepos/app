@@ -7,6 +7,8 @@ export type RefundRequest = {
   shipping?: number | null; adjustment?: number | null;
 };
 
+export const ENTER_REFUND_AMOUNT = 'Nothing was paid back. Enter the amount of each refund and try again.';
+
 /** #1399: why these refunds would stop after one of them is paid, or undefined. Called with the order locked. */
 export async function refundStop(
   connection: TransactionalConnection, ctx: RequestContext, orderId: ID, refunds: RefundRequest[],
@@ -40,9 +42,9 @@ export async function refundStop(
     id, amount, refunded: recorded.filter(r => idsAreEqual(r.paymentId, id) && r.state !== 'Failed').reduce((sum, r) => sum + r.total, 0),
   }));
   if (change === 'modifyOrder' && refunds.some(r => !r.amount)) {
-    // Vendure pays the fall in price, which is not known until it makes the change.
+    // Vendure pays the fall in price, if there is one. On ENTER_REFUND_AMOUNT the caller finds out whether the price falls.
     if (refunds.length !== 1 || surcharges?.some(s => s.price < 0) || payments.reduce((sum, p) => sum + (p.amount - p.refunded), 0) < order.totalWithTax) {
-      return 'Nothing was paid back. Enter the amount of each refund and try again.';
+      return ENTER_REFUND_AMOUNT;
     }
     return undefined;
   }

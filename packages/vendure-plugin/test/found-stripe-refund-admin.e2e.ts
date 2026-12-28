@@ -188,7 +188,7 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
 
   /** Resolves once a request waits for the order. */
   const waiting = () => vi.waitFor(async () => expect(await connection.rawConnection.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-    AND wait_event_type = 'Lock' AND query LIKE 'UPDATE "order"%'`)).toHaveLength(1), { timeout: 10_000 });
+    AND wait_event_type = 'Lock' AND (query LIKE 'UPDATE "order"%' OR query LIKE '%FOR NO KEY UPDATE%')`)).toHaveLength(1), { timeout: 10_000 });
   /** Runs `work` while another connection's transaction holds what `sql` locks. */
   async function whileHeld(sql: string, value: unknown, work: () => Promise<void>) {
     const other = connection.rawConnection.createQueryRunner();

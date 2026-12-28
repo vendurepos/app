@@ -639,8 +639,8 @@ Known limits:
 When you change, cancel or refund an order, a second change to the same order waits up to 5 seconds. This applies to web
 orders too, even when two admins refund different items. If the order is still busy, the second change is refused.
 If a card payment of the order is busy, a refund is refused without waiting for the card. In both cases the message says
-that nothing was paid back. Reload the order and try again. When you change an order without giving the amount of a
-refund, you may be asked to enter the amount of each refund (#1399).
+that nothing was paid back. Reload the order and try again. When a change lowers the price of an order and you
+give no refund amount, you may be asked to enter the amount of each refund (#1399).
 
 A dashboard refund of a till payment is recorded as `Failed`, with the reason in its metadata, when it would pay out more than
 was paid, when it names more of an item than is left to refund (#1391), or when the payment was cancelled (#1278).

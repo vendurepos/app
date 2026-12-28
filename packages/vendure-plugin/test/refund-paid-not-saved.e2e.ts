@@ -349,6 +349,8 @@ describe('#1399: money that a stopped order change or refund paid back is record
       expect(answer).toEqual({ errors: ['Nothing was paid back. Enter the amount of each refund and try again.'] });
       expect(paidByHost).toEqual(earlier ? [100] : []);
       expect(paid(sale)).toBe(earlier ? 100 : 0);
+      expect(await sql(`SELECT o."subTotalWithTax"::int AS total, l.quantity::int FROM "order" o JOIN order_line l ON l."orderId" = o.id
+        WHERE o.id = $1`, [decode(sale.id)])).toEqual([{ total: 3000, quantity: 3 }]);
     }
     expect(await recorded(sale)).toBe(paid(sale));
   }, 60_000);
@@ -471,6 +473,34 @@ describe('#1399: money that a stopped order change or refund paid back is record
     expect(await less(sale, [[sale.other, 100], [sale.card, 200]], 'repeatable read')).toEqual({ errors: [
       `stripe_isolation_unsupported: PaymentIntent ${sale.pi} needs READ COMMITTED; this transaction is repeatable read`] });
     expect(paidByHost).toEqual([]);
+    expect(paid(sale)).toBe(0);
+    expect(await recorded(sale)).toBe(0);
+  }, 60_000);
+
+  it.each(['part refunded', 'second refund', 'part paid'])('18: a raise with a refund without an amount goes through and pays nothing, %s', async which => {
+    const sale = await webOrder(await sell('host-gateway', true));
+    const earlier = which === 'part refunded', quantity = which === 'part paid' ? 5 : 4;
+    if (earlier) expect(await refundOrder(sale, sale.other, 100)).toEqual({ state: 'Settled', total: 100 });
+    if (which === 'part paid') expect(await modify(sale, { adjustOrderLines: [{ orderLineId: sale.line, quantity: 4 }] })).toMatchObject({ totalWithTax: 4000 });
+    expect(await modify(sale, {
+      adjustOrderLines: [{ orderLineId: sale.line, quantity }],
+      refunds: [{ paymentId: sale.other }, ...(which === 'second refund' ? [{ paymentId: sale.card, amount: 100 }] : [])],
+    })).toMatchObject({ totalWithTax: quantity * 1000, lines: [{ quantity }] });
+    expect(paidByHost).toEqual(earlier ? [100] : []);
+    expect(paid(sale)).toBe(earlier ? 100 : 0);
+    expect(await recorded(sale)).toBe(paid(sale));
+  }, 60_000);
+
+  it('19: a negative surcharge with a refund without an amount is refused alone and goes through with a raise', async () => {
+    const sale = await webOrder(await sell('host-gateway', true));
+    const change = { surcharges: [{ description: 'Less', price: -100, priceIncludesTax: true }], refunds: [{ paymentId: sale.other }] };
+    expect(await modify(sale, change)).toEqual({ errors: ['Nothing was paid back. Enter the amount of each refund and try again.'] });
+    expect(await sql(`SELECT o."subTotalWithTax"::int AS total, l.quantity::int FROM "order" o JOIN order_line l ON l."orderId" = o.id
+      WHERE o.id = $1`, [decode(sale.id)])).toEqual([{ total: 3000, quantity: 3 }]);
+    expect(await sql('SELECT id FROM surcharge WHERE "orderId" = $1', [decode(sale.id)])).toEqual([]);
+    expect(paid(sale)).toBe(0);
+    expect(await modify(sale, { ...change, adjustOrderLines: [{ orderLineId: sale.line, quantity: 4 }] }))
+      .toMatchObject({ totalWithTax: 3900, lines: [{ quantity: 4 }] });
     expect(paid(sale)).toBe(0);
     expect(await recorded(sale)).toBe(0);
   }, 60_000);
