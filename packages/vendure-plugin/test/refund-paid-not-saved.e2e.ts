@@ -257,7 +257,7 @@ describe('#1399: money that a stopped order change or refund paid back is record
     expect(result).toMatchObject({ notRecorded: result.answers.map(() => 0), paid: 200 });
   }, 60_000);
 
-  it.each(['40P01', '23514'])('6: %s: the task records a card refund lost after payout even when the next change refunds another amount', async code => {
+  it.each(['40P01', '23514'])('6: named limit, %s: the task records a card refund lost after payout even when the next change refunds another amount', async code => {
     const sale = await sell('cash', true);
     const result = await sentTwice(sale,
       () => stopping('order_modification', 'INSERT', code, false, () => less(sale, [[sale.card, 100]])),

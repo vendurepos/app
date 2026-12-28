@@ -56,9 +56,9 @@ export class StoppedChangeInterceptor implements NestInterceptor {
         const err = error as { driverError?: { code?: unknown }; code?: unknown };
         const failedSavepoint = (field === 'addFulfillmentToOrder' || field === 'transitionFulfillmentToState')
           && (err?.driverError?.code ?? err?.code) === '25P02';
-        const kind = transientKind(error);
-        if (kind === 'deadlock' || failedSavepoint) throw new UserInputError(message);
-        if ((field === 'modifyOrder' || field === 'refundOrder') && (err?.driverError || kind === 'connection')
+        if (transientKind(error) === 'deadlock' || failedSavepoint) throw new UserInputError(message);
+        // A gateway's own network error has no driverError and keeps its text.
+        if ((field === 'modifyOrder' || field === 'refundOrder') && err?.driverError
           && !context.getArgByIndex<{ input: { dryRun?: boolean } }>(1).input.dryRun) {
           Logger.error(error instanceof Error ? error.message : String(error), loggerCtx, error instanceof Error ? error.stack : undefined);
           throw new UserInputError(REFUND_LOST);
