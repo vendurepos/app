@@ -583,6 +583,12 @@ A till or back office reads one register of the active channel, to show or repri
 
 The Admin query `tallyPaidItemPrices(orderId: ID!)` (`ReadOrder`) answers, for each item of a till order with its own till discount, `orderLineId`, `quantity` sold, `priceWithTax` before that discount and `paidWithTax`, both for one item.
 
+### Items left to refund
+
+The Admin query `tallyRefundItemsLeft(orderId: ID!)` (`ReadOrder`) answers, for each item of a till order, `orderLineId`, `quantityLeft` (how many `order.refund` still accepts) and `uncertain`. `/tally/v1/info` lists it as `refundItemsLeft: { v: 1 }`.
+
+Vendure's dashboard names an item on every payment that a refund is split over. The plugin counts such an item once: the larger of what one payment's dashboard refunds name and what the refunds together paid for. The same stored refunds can also mean two items, each refunded for a part of its price. `uncertain` is then `true`, and someone should check the order before refunding more.
+
 ### Refunds that stay Pending
 
 A card processor can accept a refund and pay it out later (ADR 0010). The plugin adds a refund process to `paymentOptions.refundProcess` that allows Pending → Pending, so such a refund stays `Pending` until it is known. If you set your own list, keep `defaultRefundProcess` in it. The process also re-reads each refund row under a lock on every transition, under any payment handler. A transition whose stored state has moved on, such as a second admin settling a refund already settled, is refused: `Refund <id> is Settled now, not Pending; reload the order before changing it`.
