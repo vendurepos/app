@@ -2075,7 +2075,8 @@ describe('order.refund on Stripe Terminal tenders', () => {
     const metadata: Payment['metadata'] = { ...payment.metadata, tender: { ...payment.metadata.tender, method: 'external', reference: pi }, stripe: { paymentIntentId: pi, brand: 'visa', last4: '4242' } };
     await payments().update(payment.id, { method: 'stripe-terminal', transactionId: pi, metadata });
     const { answered, first } = await refundMugTwice(order, a, encoded, 'card');
-    expect(answered).toBe(true);
+    // The second waits: the first refund holds card B's lock too, until it is saved.
+    expect(answered).toBe(false);
     expect(await first).toEqual(settled(1000));
     const refunds = await allRefunds(order);
     expect(refunds.rows.filter(row => row[2] !== 'Failed')).toEqual([[a, 1000, 'Settled']]);
