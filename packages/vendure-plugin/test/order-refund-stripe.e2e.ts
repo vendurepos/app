@@ -2290,6 +2290,41 @@ describe('order.refund on Stripe Terminal tenders', () => {
       stripe: [[a.pi, 500, 'failed'], [b.pi, 500, 'failed'], [b.pi, 1000, 'succeeded']] });
   });
 
+  // A card refund that Stripe failed after it was counted (ADR 0010 decision 4: "Lines stay refunded"), paid again by an admin.
+  async function secondMug(order: ReadOrder) {
+    const command = await refundFor(order);
+    return { ...command, payload: { ...command.payload, lines: [{ ...itemOf(order, 2000)[0], restock: true }], totalMinor: 1000 } };
+  }
+  const failedAtStripe = async (order: ReadOrder) => {
+    stripe.at(-1)!.status = 'failed';
+    await adminClient.query(parse('mutation Free($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { state } }'), { orderId: order.id });
+  };
+
+  it('(z41) a dashboard refund of one of two mugs fails on the card and is paid again on the same card: the till refunds the second mug', async () => {
+    const { order, encoded, pi } = await mugAndPrintSale(['card'], { mugs: 2 });
+    const mug = itemOf(order, 2000);
+    status = 'pending';
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual({ refundOrder: { total: 1000, state: 'Pending' } });
+    status = 'succeeded';
+    await failedAtStripe(order);
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1000, 'Failed'], [encoded, 1000, 'Settled']],
+      stripe: [[pi, 1000, 'failed'], [pi, 1000, 'succeeded']] });
+    expect(await post(await secondMug(order))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+  });
+
+  it('(z42) a till refund of one of two mugs fails on the card and the dashboard pays it: the till refunds the second mug', async () => {
+    const { order, encoded, pi } = await mugAndPrintSale(['card'], { mugs: 2 });
+    status = 'pending';
+    expect(await post(await secondMug(order))).toMatchObject({ status: 'applied', refund: { refunds: [{ state: 'Pending' }] } });
+    status = 'succeeded';
+    await failedAtStripe(order);
+    expect(await dashboardRefund(encoded, 1000, itemOf(order, 2000))).toEqual(settled(1000));
+    expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1000, 'Failed'], [encoded, 1000, 'Settled']],
+      stripe: [[pi, 1000, 'failed'], [pi, 1000, 'succeeded']] });
+    expect(await post(await secondMug(order))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+  });
+
   it('(z16) row 21: a mug whose placed quantity Vendure did not record can be refunded, once (#1391)', async () => {
     const { order, pi, encoded } = await mugAndPrintSale(['card']);
     const mug = itemOf(order, 1000);
