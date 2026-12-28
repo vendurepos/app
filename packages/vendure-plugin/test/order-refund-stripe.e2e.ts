@@ -6,6 +6,7 @@ import { RefundAmountError } from '@vendure/core/dist/common/error/generated-gra
 import { parse } from 'graphql';
 import { In, Repository } from 'typeorm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tallyPaymentHandler } from '../src/config/strategies';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { TallyRegisterClosure } from '../src/entities/register.entities';
 import { TallyCommand } from '../src/entities/tally-command.entity';
@@ -2042,6 +2043,84 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await dashboardRefund(encoded, 1000, itemOf(order, 1000))).toEqual(settled(1000));
     expect(await allRefunds(order)).toEqual({ rows: [[encoded, 1000, 'Failed'], [encoded, 1000, 'Settled']], stripe: [[pi, 1000, 'failed'], [pi, 1000, 'succeeded']] });
   });
+
+  it('(z28) of a card refund and a cash refund of the same mug from two dashboards at once, card first, only one is paid (#1412)', async () => {
+    const sale = await mugAndPrintSale(['cash', 'card']);
+    const { order, pi, encoded } = sale;
+    const { answered, first } = await refundMugTwice(order, encoded, cashOf(sale), 'card');
+    expect(answered).toBe(true);
+    expect(await first).toEqual(settled(1000));
+    const refunds = await allRefunds(order);
+    expect(refunds.rows.filter(row => row[2] !== 'Failed')).toEqual([[encoded, 1000, 'Settled']]);
+    expect(refunds.stripe).toEqual([[pi, 1000, 'succeeded']]);
+  });
+
+  it('(z29) of a cash refund and a card refund of the same mug from two dashboards at once, cash first, only one is paid (#1412)', async () => {
+    const sale = await mugAndPrintSale(['cash', 'card']);
+    const { order, encoded } = sale, cash = cashOf(sale);
+    const { answered, first } = await refundMugTwice(order, cash, encoded, 'cash');
+    expect(answered).toBe(true);
+    expect(await first).toEqual(settled(1000));
+    const refunds = await allRefunds(order);
+    expect(refunds.rows.filter(row => row[2] !== 'Failed')).toEqual([[cash, 1000, 'Settled']]);
+    expect(refunds.stripe).toEqual([]);
+  });
+
+  it('(z30) of two refunds of the same mug from two dashboards at once, on two cards, only one is paid (#1412)', async () => {
+    const sale = await mugAndPrintSale(['cash', 'card']);
+    const { order, encoded } = sale;
+    // The cash payment becomes card A.
+    const a = cashOf(sale), pi = 'pi_' + randomUUID().replaceAll('-', '');
+    const payment = await payments().findOneByOrFail({ id: decode(a) });
+    const metadata: Payment['metadata'] = { ...payment.metadata, tender: { ...payment.metadata.tender, method: 'external', reference: pi }, stripe: { paymentIntentId: pi, brand: 'visa', last4: '4242' } };
+    await payments().update(payment.id, { method: 'stripe-terminal', transactionId: pi, metadata });
+    const { answered, first } = await refundMugTwice(order, a, encoded, 'card');
+    expect(answered).toBe(true);
+    expect(await first).toEqual(settled(1000));
+    const refunds = await allRefunds(order);
+    expect(refunds.rows.filter(row => row[2] !== 'Failed')).toEqual([[a, 1000, 'Settled']]);
+    expect(refunds.stripe).toEqual([[pi, 1000, 'succeeded']]);
+  });
+
+  async function refundMugTwice(order: ReadOrder, firstId: string, secondId: string, hold: 'card' | 'cash') {
+    const mug = itemOf(order, 1000);
+    let release!: () => void;
+    let reached!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const started = new Promise<void>(resolve => { reached = resolve; });
+    let restore: (() => void) | undefined;
+    if (hold === 'card') {
+      const land = fake.createRefund.getMockImplementation()!;
+      fake.createRefund.mockImplementationOnce(async (...args) => {
+        reached();
+        await held;
+        return land(...args);
+      });
+    } else {
+      const original = tallyPaymentHandler.createRefund.bind(tallyPaymentHandler);
+      const spy = vi.spyOn(tallyPaymentHandler, 'createRefund').mockImplementationOnce(async (...args) => {
+        const result = await original(...args);
+        reached();
+        await held;
+        return result;
+      });
+      restore = () => spy.mockRestore();
+    }
+    const first = dashboardRefund(firstId, 1000, mug);
+    let second: Promise<unknown> | undefined;
+    let answered = false;
+    try {
+      if (await Promise.race([started.then(() => true), first.then(() => false)])) {
+        second = dashboardRefund(secondId, 1000, mug);
+        answered = await Promise.race([second.then(() => true), delay(5000, false)]);
+      }
+    } finally {
+      release();
+      await Promise.allSettled([first, second]);
+      restore?.();
+    }
+    return { answered, first };
+  }
 
   [
     { name: 'as an amount without items', named: false },
