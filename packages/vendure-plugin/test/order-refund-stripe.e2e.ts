@@ -3349,6 +3349,19 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await paidBack(order)).toBe(2000);
   });
 
+  it('(ad25) known limit: a cancel and a separate refund of the same item within a minute read as one return to stock (#1437)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
+    await failedRefund(encoded, mug);
+    expect(await dashboardRefund(encoded, 1000)).toEqual(settled(1000));
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    await soldLeft(order, 2000, { quantityLeft: 1, quantity: 2, lineTotalWithTax: 2000, cancelled: 0, refundAsAmount: false });
+    expect(await post(await tillMugs(order, 2000, 1))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+    // More than the 2000 the mugs cost: the amount without items may have paid the cancelled mug back already.
+    expect(await paidBack(order)).toBe(3000);
+    await soldLeft(order, 2000, { quantityLeft: 0, quantity: 2, lineTotalWithTax: 2000, cancelled: 0, refundAsAmount: false });
+  });
+
   it('(ad10) row 10: the next return to stock after a failed refund matches only its own cancel (#1428)', async () => {
     const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
     expect(await returnToStock(order, mug)).toEqual({ cancelOrder: { state: 'Delivered' } });
@@ -3726,6 +3739,17 @@ describe('order.refund on Stripe Terminal tenders', () => {
     const { order } = await raisedSale();
     expect(await post(await tillMugs(order, 1000, 1))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
     await soldRow(order, 1000, { quantityLeft: 2, quantity: 3, lineTotalWithTax: 3000 });
+  });
+
+  it('(da4) known limit: a mug cancelled without a refund on an order raised by an edit is one too few, without a mark (#1437)', async () => {
+    const { order } = await raisedSale(), one = itemOf(order, 1000);
+    expect(await returnToStock(order, one)).toEqual({ cancelOrder: { state: 'PaymentSettled' } });
+    await soldLeft(order, 1000, { quantityLeft: 2, quantity: 2, lineTotalWithTax: 2000, cancelled: 0, refundAsAmount: false });
+    expect(await post(await tillMugs(order, 1000, 2))).toMatchObject({ status: 'applied', refund: { totalMinor: 2000 } });
+    await soldLeft(order, 1000, { quantityLeft: 0, quantity: 2, lineTotalWithTax: 2000, cancelled: 0, refundAsAmount: false });
+    // The third mug was paid too, but the till can only pay it back as an amount.
+    expect(await post(await amountAtTill(order, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+    expect(await paidBack(order)).toBe(3000);
   });
 
   // #1433: a cancelled item keeps its own part of the till discount.
