@@ -60,6 +60,10 @@ describe('Vercel Content-Security-Policy', () => {
     )).toEqual([
       { src: '/_expo/static/(.*)', headers: { 'Cache-Control': IMMUTABLE }, continue: true, important: true },
     ]);
+    // The hit phase runs only after a file was found, so a missing file can never get this header.
+    expect(config.routes.slice(-2)).toEqual([
+      { handle: 'hit' }, config.routes.find(({ src }) => src === '/_expo/static/(.*)'),
+    ]);
     const root = html.match(/<div id="root">([\s\S]*?)<\/div>\s*<\/body>/i);
     expect(root).not.toBeNull();
     expect(root?.[1]).toContain('class="boot-splash"');
