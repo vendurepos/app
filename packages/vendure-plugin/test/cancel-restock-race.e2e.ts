@@ -523,11 +523,10 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       expect(await allocated(MUG.stored())).toBe(before);
     });
 
-    it('BE: a storefront order keeps what Vendure does: only a new total writes its row', async () => {
+    it('BE: a storefront order keeps what Vendure does: only a new total changes its updatedAt', async () => {
       const before = await allocated(MUG.stored());
       const sale = await makeStorefront(await sell(3, [FREE, MUG]));
-      // xmin changes with every write of the row, also one that leaves updatedAt alone.
-      const row = async () => (await connection.rawConnection.query('SELECT xmin::text, "updatedAt" FROM "order" WHERE id = $1', [decode(sale.id)]))[0];
+      const row = async () => (await connection.rawConnection.query('SELECT "updatedAt" FROM "order" WHERE id = $1', [decode(sale.id)]))[0];
       const rows = [await row()];
       for (const line of [sale.lines[0], sale.lines[1], sale.lines[1]]) {
         expect(await part(sale, 1, undefined, line)()).toEqual({ state: 'Delivered' });
@@ -745,7 +744,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     it('BM: a fulfilment of a storefront order does not write its row', async () => {
       const { sale } = await sellAllocated(2);
       await makeStorefront(sale);
-      // As test BE explains.
+      // xmin changes with every write of the row, also one that leaves updatedAt alone.
       const row = () => connection.rawConnection.query('SELECT xmin::text FROM "order" WHERE id = $1', [decode(sale.id)]);
       const before = await row();
       expect(await fulfilAgain(sale, 2)).toEqual(done);

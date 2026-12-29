@@ -561,4 +561,34 @@ describe('admin refunds on an order with refunds found at Stripe (#1294)', () =>
     expect(await brief(sale)).toEqual([[card.id, 500, 'Settled'], [card.id, 300, 'Settled']]);
     expect(posts()).toEqual([[card.pi, 300]]);
   });
+
+  it('(34) a change of the order that looked at an old mark, and waited while a stop wrote it again, pays nothing', async () => {
+    const [{ sale, a: card }, marked, commit] = [await cardSale(), gate(), gate()];
+    atStripe(card.pi, 500);
+    await refund(card);
+    const found = String((await rows(sale))[0].id);
+    await connection.rawConnection.query(`UPDATE "order" SET state = 'Modifying' WHERE id = $1`, [decode(sale.id)]);
+    const look = vi.spyOn(server.app.get(PendingRefundReconciler) as unknown as { seenInAdmin(): Promise<Set<string>> }, 'seenInAdmin');
+    try {
+      fake.listRefunds.mockImplementationOnce(async pi => { await ageMarks(sale, 31); return list(pi); });
+      onFailed = async () => { onFailed = async () => undefined; marked.open(); await commit.opened; };
+      const second = refund(card);
+      await Promise.race([marked.opened, second]);
+      const beforeThird = look.mock.results.length;
+      const third = adminClient.query(parse(`mutation Modify($input: ModifyOrderInput!) { modifyOrder(input: $input) {
+        ... on Order { state totalWithTax } ... on ErrorResult { errorCode message } } }`), { input: { dryRun: false, orderId: sale.id,
+        surcharges: [{ description: 'Less', price: -300, priceIncludesTax: true }], refunds: [{ paymentId: card.encoded, amount: 300, reason: 'Less' }] } });
+      try {
+        await waiting();
+        // This fails if modifyOrder looks after waiting for the order (app#1399, ADR 0015 decision 7).
+        const results = await Promise.all(look.mock.results.map(({ value }) => value));
+        expect(results.length).toBeGreaterThan(beforeThird);
+        expect(results.at(-1)).toEqual(new Set([found]));
+      } finally { commit.open(); }
+      expect((await Promise.all([second, third]))[1].modifyOrder).toEqual({ state: 'Modifying', totalWithTax: 1700 });
+    } finally { look.mockRestore(); }
+    expect(await brief(sale)).toEqual([[card.id, 500, 'Settled'], [card.id, 300, 'Failed'], [card.id, 300, 'Failed'], [card.id, 300, 'Failed']]);
+    expect(await reasons(sale)).toEqual([stopped('5.00'), stopped('5.00'), stopped('5.00')]);
+    expect(posts()).toEqual([]);
+  });
 });

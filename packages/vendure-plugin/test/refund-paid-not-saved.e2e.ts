@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { LanguageCode, Order, OrderService, PaymentMethodHandler, TransactionalConnection } from '@vendure/core';
+import { LanguageCode, Order, OrderService, PaymentMethodHandler, Refund, TransactionalConnection } from '@vendure/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
 import { STRIPE_INTENT_LOCK_NAMESPACE } from '../src/service/constants';
@@ -503,5 +503,25 @@ describe('#1399: money that a stopped order change or refund paid back is record
       .toMatchObject({ totalWithTax: 3900, lines: [{ quantity: 4 }] });
     expect(paid(sale)).toBe(0);
     expect(await recorded(sale)).toBe(0);
+  }, 60_000);
+
+  it('20: a card refund that fails just before the change locks the card leaves its money for the change', async () => {
+    const sale = await sell('host-gateway', true);
+    const { id } = await connection.rawConnection.getRepository(Refund).save(new Refund({ paymentId: decode(sale.card), items: 0, shipping: 0, adjustment: 1500,
+      total: 1500, method: 'stripe-terminal', reason: 'Earlier', state: 'Pending', transactionId: `re_${randomUUID().replaceAll('-', '')}`, metadata: {} }));
+    const reconciler = server.app.get(PendingRefundReconciler);
+    const real = reconciler.tryIntentLock.bind(reconciler);
+    const lock = vi.spyOn(reconciler, 'tryIntentLock').mockImplementationOnce(async (...args) => {
+      await sql(`UPDATE refund SET state = 'Failed' WHERE id = $1`, [id]);
+      return real(...args);
+    });
+    try {
+      // This is refused if the pre-check reads the refunds before it locks the card: it still counts the 15.00 (#1399).
+      expect(await less(sale, [[sale.card, 600]])).toEqual({ state: 'Modifying', totalWithTax: 2400, lines: [{ quantity: 3 }] });
+    } finally { lock.mockRestore(); }
+    expect(stripe.map(r => r.amount)).toEqual([600]);
+    expect(paidByHost).toEqual([]);
+    expect(await sql('SELECT state, total::int FROM refund WHERE "paymentId" = $1 ORDER BY id', [decode(sale.card)]))
+      .toEqual([{ state: 'Failed', total: 1500 }, { state: 'Settled', total: 600 }]);
   }, 60_000);
 });
