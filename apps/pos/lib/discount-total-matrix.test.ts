@@ -178,7 +178,7 @@ describe('the till discount totals and frozen 3.19.0 orders', () => {
   });
 
   it('applies coupons only through coupon-pricing.ts, whose cells are in coupon-matrix.test.ts', async () => {
-    for (const directory of ['../app', '.']) {
+    for (const directory of ['../app', '../components', '.']) {
       const root = fileURLToPath(new URL(directory, import.meta.url).href);
       for (const file of await readdir(root, { recursive: true })) {
         if (!/\.tsx?$/.test(file) || /\.(test|spec)\.tsx?$/.test(file) || file.split('/').includes('__tests__')) continue;

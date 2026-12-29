@@ -12,7 +12,7 @@ const PASSWORD = process.env.E2E_HOSTED_PASSWORD;
 if (!USERNAME || !PASSWORD) throw new Error('E2E_HOSTED_USERNAME and E2E_HOSTED_PASSWORD must be set');
 // POS_CHANNEL_TOKEN in dev/vendure-store/src/constants.ts.
 const CHANNEL_TOKEN = 'vendurepos-dev-pos';
-// The till's WIDE_MIN_WIDTH (app/index.tsx): below it the catalogue and the cart are tabs.
+// The till's WIDE_MIN_WIDTH (components/till-screen.tsx): below it the catalogue and the cart are tabs.
 const WIDE_MIN_WIDTH = 768;
 
 type Sent = { type: string; payload: { clientOrderId: string } };

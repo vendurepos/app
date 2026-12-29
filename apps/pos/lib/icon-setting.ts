@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { ICON_SETTINGS } from '@tallyui/components';
+import { ICON_SETTINGS } from './first-screen';
 import { defaultStore, type KeyValueStore } from './session';
 import type { AppT } from './app-strings';
 

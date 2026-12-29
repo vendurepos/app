@@ -59,7 +59,7 @@ export function boundRegisterLabel(ownId: string, listed: readonly ListedRegiste
 
 let tillHoldsSession = false;
 
-/** Set by app/index.tsx, which stays mounted under the Settings panel: the till holds a live session on its bound register. */
+/** Set by components/till-screen.tsx, which stays mounted under the Settings panel: the till holds a live session on its bound register. */
 export function setTillHoldsSession(held: boolean): void {
   tillHoldsSession = held;
 }

@@ -5,9 +5,9 @@
 # Usage: bash scripts/check-web-bundle.sh <dist>
 set -euo pipefail
 # Bytes (uncompressed) of every script the built index.html loads, added up.
-# Measured on 2026-12-29: 5,893,379 B (demo build). A PR which raises this says
+# Measured on 2026-12-29: 4,245,722 B (demo and plain build). A PR which raises this says
 # why; first try to load the new code after the first screen.
-MAX_UPFRONT_JS_BYTES=6000000
+MAX_UPFRONT_JS_BYTES=4340000
 dist=${1:-}
 if [[ ! -d "$dist" ]]; then
   echo "check-web-bundle: no export at $dist" >&2

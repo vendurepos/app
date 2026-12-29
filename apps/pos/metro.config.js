@@ -20,6 +20,12 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     const packageDir = fs.realpathSync(path.join(projectRoot, 'node_modules', moduleName));
     return { type: 'sourceFile', filePath: path.join(packageDir, 'src/index.ts') };
   }
+  // A file inside such a package (lib/first-screen.web.ts): the same real path as through src/index.ts, so no module exists twice.
+  const [, name, file] = /^(@tallyui\/[^/]+)\/(src\/.+)$/.exec(moduleName) ?? [];
+  if (name) {
+    const packageDir = fs.realpathSync(path.join(projectRoot, 'node_modules', name));
+    return context.resolveRequest(context, path.join(packageDir, file), platform);
+  }
   return context.resolveRequest(context, moduleName, platform);
 };
 
