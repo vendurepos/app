@@ -648,8 +648,9 @@ Known limits:
 
 ### Refunds made in the Vendure dashboard
 
-When you change, cancel or refund an order, a second change to the same order waits up to 5 seconds. This applies to web
-orders too, even when two admins refund different items. If the order is still busy, the second change is refused.
+When you change, cancel or refund an order, a second change to the same order waits: usually up to 5 seconds, and at most
+about 10 when several changes wait. This applies to web orders too, even when two admins refund different items.
+If the order is still busy, the second change is refused.
 If a card payment of the order is busy, a refund is refused without waiting for the card. In both cases the message says
 that nothing was paid back. Reload the order and try again. When a change lowers the price of an order and you
 give no refund amount, you may be asked to enter the amount of each refund (#1399).
@@ -696,10 +697,11 @@ plus the shipping of the order, is refused with a message that names the price p
 is `Failed`, Vendure still saves the change and marks it settled. Make that refund by hand from the order.
 
 **Known limit: a refund paid before an error.** A payment provider can pay the refund and Vendure can still lose the record.
-When a database error stops an order change or refund, the message tells the admin to check the payment provider first.
 The database connection can drop, the server can stop or another plugin's event handler can fail. A second gateway of the
-store can fail after the first one paid. **Check the payment provider before you try again.** The task records a lost
-Stripe Terminal card refund from Stripe about an hour later.
+store can fail after the first one paid. The store's own refund process can refuse a state change. A till sale can hold the same
+coupon that the change newly adds. The message warns the admin when the database stops the change, or when a refund of it was
+already recorded. A provider that pays and then answers with an error keeps its own text. **Check the payment provider before you
+try again.** The task records a lost Stripe Terminal card refund from Stripe about an hour later.
 
 ### Sales report: GET /tally/v1/reports/sales
 

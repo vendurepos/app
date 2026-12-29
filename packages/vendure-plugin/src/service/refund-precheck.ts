@@ -8,6 +8,8 @@ export type RefundRequest = {
 };
 
 export const ENTER_REFUND_AMOUNT = 'Nothing was paid back. Enter the amount of each refund and try again.';
+/** Vendure's own states of a payment that took no money. Vendure refunds such a payment all the same. */
+const TOOK_NOTHING = ['Created', 'Authorized', 'Declined', 'Error', 'Cancelled'];
 
 /** #1399: why these refunds would stop after one of them is paid, or undefined. Called with the order locked. */
 export async function refundStop(
@@ -16,7 +18,7 @@ export async function refundStop(
   tryCardLock: (payment: Payment) => Promise<boolean>, money: (minor: number, currency: string) => string,
 ): Promise<string | undefined> {
   // Never name an amount from an order outside the request's channel.
-  const order = await connection.getRepository(ctx, Order).findOne({ where: { id: orderId, channels: { id: ctx.channelId } }, relations: ['payments'] });
+  const order = await connection.getRepository(ctx, Order).findOne({ where: { id: orderId, channels: { id: ctx.channelId } }, relations: ['payments', 'surcharges'] });
   if (!order || (change === 'modifyOrder' && order.state !== 'Modifying')) return undefined;
 
   const cards = order.payments.filter(isTallyStripePayment).sort((a, b) => a.transactionId < b.transactionId ? -1 : 1);
@@ -28,6 +30,9 @@ export async function refundStop(
   if (refunds.some(r => [r.amount, r.shipping, r.adjustment].some(value => value != null && !Number.isInteger(value)))) {
     return "Nothing was paid back. An amount of this refund is not a whole number of the currency's smallest unit. Correct it and try again.";
   }
+  if (refunds.length > 1 && refunds.some(r => r.amount != null && r.amount < 0)) {
+    return 'Nothing was paid back. An amount of this refund is below zero. Correct it and try again.';
+  }
   if (refunds.some(r => !order.payments.some(p => idsAreEqual(p.id, r.paymentId)))) {
     return 'Nothing was paid back. A payment of this refund does not belong to this order. Reload the order and try again.';
   }
@@ -38,12 +43,15 @@ export async function refundStop(
   }
   if (lines.some(line => !idsAreEqual(line.order.id, orderId))) return undefined;
 
-  const payments = order.payments.map(({ id, amount }) => ({
-    id, amount, refunded: recorded.filter(r => idsAreEqual(r.paymentId, id) && r.state !== 'Failed').reduce((sum, r) => sum + r.total, 0),
+  const payments = order.payments.map(p => ({
+    id: p.id, amount: p.amount, refunded: recorded.filter(r => idsAreEqual(r.paymentId, p.id) && r.state !== 'Failed').reduce((sum, r) => sum + r.total, 0),
+    // The till's own card handler answers Failed for such a payment, which stops nothing.
+    tookNothing: TOOK_NOTHING.includes(p.state) && !isTallyStripePayment(p),
   }));
   if (change === 'modifyOrder' && refunds.some(r => !r.amount)) {
     // Vendure pays the fall in price, if there is one. On ENTER_REFUND_AMOUNT the caller finds out whether the price falls.
-    if (refunds.length !== 1 || surcharges?.some(s => s.price < 0) || payments.reduce((sum, p) => sum + (p.amount - p.refunded), 0) < order.totalWithTax) {
+    if (refunds.length !== 1 || surcharges?.some(s => s.price < 0) || order.surcharges.some(s => s.listPrice < 0)
+      || payments.some(p => p.tookNothing && p.refunded < p.amount) || payments.reduce((sum, p) => sum + (p.amount - p.refunded), 0) < order.totalWithTax) {
       return ENTER_REFUND_AMOUNT;
     }
     return undefined;
@@ -53,7 +61,7 @@ export async function refundStop(
 
 /** Vendure PaymentService.createRefund and getRefundAmount, carrying each payout into the next refund. */
 export function simulateRefunds(
-  payments: Array<{ id: ID; amount: number; refunded: number }>, refunds: RefundRequest[], lines: OrderLine[],
+  payments: Array<{ id: ID; amount: number; refunded: number; tookNothing: boolean }>, refunds: RefundRequest[], lines: OrderLine[],
   change: 'modifyOrder' | 'refundOrder', money: (minor: number) => string,
 ): string | undefined {
   const running = payments.map(p => ({ ...p }));
@@ -81,9 +89,11 @@ export function simulateRefunds(
       // Vendure can give its own answer when this refund has paid nothing yet.
       if (!payment && change === 'refundOrder' && created === 0) return undefined;
       if (!payment) return 'Nothing was paid back. The payments of this order have too little left for this refund. Reload the order and enter a lower amount.';
+      if (payment.tookNothing && (refunds.length > 1 || refundedPaymentIds.length > 0)) {
+        return 'Nothing was paid back. A part of this refund would go to a payment that took no money. Reload the order and enter an amount for each payment.';
+      }
       const constrainedTotal = Math.min(payment.amount - payment.refunded, outstanding);
-      // A handler may refuse a negative refund, so it frees nothing for the next one.
-      payment.refunded += Math.max(0, constrainedTotal);
+      payment.refunded += constrainedTotal;
       created += constrainedTotal;
       refundedPaymentIds.push(payment.id);
       outstanding = total - created;

@@ -1490,7 +1490,7 @@ describe('order.refund v1', () => {
       if (level === 'read committed') {
         expect(answer).toMatchObject({ data: { refundOrder: { errorCode: 'REFUND_AMOUNT_ERROR' } } });
       } else {
-        expect(answer.errors).toMatchObject([{ message: expect.stringContaining('Another change was running at the same moment, so this change was not saved.') }]);
+        expect(answer.errors).toMatchObject([{ message: 'Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.' }]);
       }
     });
 

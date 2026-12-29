@@ -1,4 +1,5 @@
 import { CustomerService, OrderService, TransactionalConnection, UserInputError, dummyPaymentHandler } from '@vendure/core';
+import { QueryRunnerAlreadyReleasedError } from 'typeorm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -138,8 +139,10 @@ describe('#1398: a dashboard order change stopped by another action', () => {
     ['refundOrder(input: { paymentId: "T_1", amount: 100 })', 'refundOrder'],
   ] as const)('3: %s warns on a lost connection and keeps a user input error', async (field, method) => {
     vi.spyOn(orders, method).mockRejectedValueOnce(Object.assign(new Error('socket closed'), { driverError: { code: 'ECONNRESET' } }))
+      .mockRejectedValueOnce(new QueryRunnerAlreadyReleasedError())
       .mockRejectedValueOnce(new UserInputError('Invalid refund'))
       .mockRejectedValueOnce(Object.assign(new Error('socket closed'), { code: 'ECONNRESET' }));
+    expect(await mutation(field)).toEqual({ errors: [REFUND_LOST] });
     expect(await mutation(field)).toEqual({ errors: [REFUND_LOST] });
     expect(await mutation(field)).toEqual({ errors: ['Invalid refund'] });
     expect(await mutation(field)).toEqual({ errors: ['socket closed'] });

@@ -142,11 +142,13 @@ Vendure 3.7.3 behaves as follows:
    - Found in the review: one refund that Vendure spreads over two cards holds the row over up to four requests, at most 60 s. The dashboard sends one request per payment, so this needs a direct API call without an amount.
 
 9. **Stop an admin change before it pays a refund** (app#1399, front desk, 2026-12-28).
-   - For till and web orders, `modifyOrder`, `refundOrder` and `cancelOrder` write the order row back unchanged first. A second change waits before Vendure reads the items or pays. After 5 seconds it stops so an admin need not wait through several calls to a payment provider. The limit applies only to taking the order row.
+   - For till and web orders, `modifyOrder`, `refundOrder` and `cancelOrder` write the order row back unchanged first. A second change waits before Vendure reads the items or pays. It waits usually up to 5 seconds, and at most about 10 when several changes wait: Postgres counts the 5 seconds again when a waiter moves up. Then it stops, so an admin need not wait through several calls to a payment provider. The limit applies only to taking the order row.
    - Before a refund, try every Stripe Terminal card lock of the order. Never wait for one. The till takes the order first and a payment cancel takes the card first, so waiting could deadlock. A dry run or a change without refunds takes only the order lock.
-   - Read the refunds under those locks. Check the amounts and payments together, counting earlier refunds of the same change as Vendure will. If the fall in price is still unknown and the payments may not cover it, ask for the amounts.
+   - Read the refunds under those locks. Check the amounts and payments together, counting earlier refunds of the same change as Vendure will. If the fall in price is still unknown and the payments may not cover it, ask for the amounts. Ask too when the order already has a negative surcharge.
+   - Several refunds in one change: refuse an amount below zero. Refuse a part that would go to a payment that took no money, once something can have been paid. One refund that names such a payment is left to its handler.
    - In an order change, refund cards first. Stripe's answer can still stop the change. The task finds a lost card refund at Stripe about an hour later. It cannot find one at the store's own gateway.
-   - The payment handlers and their checks stay. An error after payout can still lose the record, for example if a second gateway fails. Check the provider before trying again.
+   - The payment handlers and their checks stay. An error after payout can still lose the record: a second gateway fails, the store's own refund process refuses a state change, or a till sale holds a coupon that the change newly adds. Check the provider before trying again.
+   - The message warns when the database stops the change, or when a refund of it was already recorded. A provider that pays and then answers with an error keeps its own text.
 
 ## Consequences
 

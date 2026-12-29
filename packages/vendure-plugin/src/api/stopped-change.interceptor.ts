@@ -53,12 +53,13 @@ export class StoppedChangeInterceptor implements NestInterceptor {
         return await lastValueFrom(next.handle());
       } catch (error) {
         // Vendure swallows the error at the plugin's order lock. Only the failed savepoint release gets here.
-        const err = error as { driverError?: { code?: unknown }; code?: unknown };
+        const err = error as { name?: unknown; driverError?: { code?: unknown }; code?: unknown };
         const failedSavepoint = (field === 'addFulfillmentToOrder' || field === 'transitionFulfillmentToState')
           && (err?.driverError?.code ?? err?.code) === '25P02';
         if (transientKind(error) === 'deadlock' || failedSavepoint) throw new UserInputError(message);
-        // A gateway's own network error has no driverError and keeps its text.
-        if ((field === 'modifyOrder' || field === 'refundOrder') && err?.driverError
+        // TypeORM's error for the first query after the connection has gone has no driverError.
+        // Neither has a gateway's own network error, which keeps its text.
+        if ((field === 'modifyOrder' || field === 'refundOrder') && (err?.driverError || err?.name === 'QueryRunnerAlreadyReleasedError')
           && !context.getArgByIndex<{ input: { dryRun?: boolean } }>(1).input.dryRun) {
           Logger.error(error instanceof Error ? error.message : String(error), loggerCtx, error instanceof Error ? error.stack : undefined);
           throw new UserInputError(REFUND_LOST);

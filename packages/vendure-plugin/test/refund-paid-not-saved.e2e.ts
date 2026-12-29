@@ -12,6 +12,18 @@ import { orderCommand } from './payloads';
 
 const LEVELS = ['read committed', 'repeatable read', 'serializable'];
 
+const refused = (message: string) => ({ errors: [message] });
+const ENTER_AMOUNT = refused('Nothing was paid back. Enter the amount of each refund and try again.');
+const BELOW_ZERO = refused('Nothing was paid back. An amount of this refund is below zero. Correct it and try again.');
+const TOOK_NO_MONEY = refused('Nothing was paid back. A part of this refund would go to a payment that took no money. '
+  + 'Reload the order and enter an amount for each payment.');
+const ORDER_BUSY = refused('Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.');
+const REFUND_LOST = refused('The database stopped this change, so it was not saved. If it paid money back, the refund may already be paid: '
+  + 'check the payment provider first. If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. '
+  + 'If it is not paid, reload the order and try again.');
+const maybePaid = (stoppedOn: string) => refused('This change was not saved, but a refund of it may already be paid. Check the payment provider first. '
+  + `If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. The change stopped on: ${stoppedOn}`);
+
 const bounded = <T>(work: Promise<T>) => Promise.race([work, new Promise<never>((_, reject) => {
   setTimeout(() => reject(new Error('Timed out after 15 s')), 15_000).unref();
 })]);
@@ -23,6 +35,7 @@ describe('#1399: money that a stopped order change or refund paid back is record
   let atCancel: (() => Promise<void>) | undefined;
   const intents = new Map<string, StripePaymentIntent>();
   let captureFails = false, readFails = false;
+  let hostRefuses: number | undefined;
   const uncertain = () => new StripeRequestError('connection lost', undefined, undefined, true);
   const fake = {
     retrievePaymentIntent: async (pi: string) => {
@@ -58,12 +71,15 @@ describe('#1399: money that a stopped order change or refund paid back is record
   };
   const clientFor = () => fake as unknown as StripeTerminalClient;
 
-  // A gateway of the host's own, which sends no idempotency key.
+  // A gateway of the host's own, which sends no idempotency key. It throws on a payment that took no money and on an amount below zero.
   const hostGateway = new PaymentMethodHandler({
     code: 'host-gateway', description: [{ languageCode: LanguageCode.en, value: 'Host' }], args: {},
     createPayment: async (_ctx, _order, amount) => ({ amount, state: 'Settled' as const, transactionId: randomUUID(), metadata: {} }),
     settlePayment: async () => ({ success: true as const }),
-    createRefund: async (_ctx, _input, amount) => {
+    createRefund: async (_ctx, _input, amount, _order, payment) => {
+      if (payment.state !== 'Settled') throw new Error('Host gateway: this payment has no charge');
+      if (amount < 0) throw new Error('Host gateway: amount must be positive');
+      if (amount === hostRefuses) throw new Error('Host refund failed');
       paidByHost.push(amount);
       const run = atHost;
       atHost = undefined;
@@ -115,18 +131,18 @@ describe('#1399: money that a stopped order change or refund paid back is record
     for (const level of LEVELS.slice(1)) await instances[level]?.app.close();
     await server.destroy();
   });
-  beforeEach(() => { stripe = []; paidByHost = []; atHost = atCancel = undefined; captureFails = readFails = false; });
+  beforeEach(() => { stripe = []; paidByHost = []; atHost = atCancel = hostRefuses = undefined; captureFails = readFails = false; });
 
   // Three mugs at 10.00 each leave 20.00 on the card. Shrinking to one lets the other payment cover the order when the card is cancelled.
-  async function sell(first: 'cash' | 'host-gateway', captured: boolean, shrink = false) {
+  async function sell(first: 'cash' | 'host-gateway', captured: boolean, shrink = false, discountMinor = 0) {
     const clientPaymentId = randomUUID(), pi = `pi_${randomUUID().replaceAll('-', '')}`;
     intents.set(pi, { object: 'payment_intent', id: pi, status: 'requires_capture', amount: 2000, amount_capturable: 2000, amount_received: 0,
       currency: 'eur', capture_method: 'manual', metadata: { tally_client_payment_id: clientPaymentId } });
     captureFails = !captured;
     const { results: [result] } = await send('tally/v1/commands', { commands: [{ id: randomUUID(), type: 'order.create', version: 10,
       createdAt: new Date().toISOString(), deviceId: 'refund-till', attempt: 1,
-      payload: { ...orderCommand([{ variantId: variantIds.mug[0], quantity: 3, unitPriceMinor: 800 }]).payload, createdAt: new Date().toISOString(),
-        payments: [{ clientPaymentId: randomUUID(), method: 'cash', amountMinor: 1000 },
+      payload: { ...orderCommand([{ variantId: variantIds.mug[0], quantity: 3, unitPriceMinor: 800, ...(discountMinor && { discountMinor }) }]).payload, createdAt: new Date().toISOString(),
+        payments: [{ clientPaymentId: randomUUID(), method: 'cash', amountMinor: 1000 - discountMinor * 1.25 },
           { clientPaymentId, method: 'external', methodId: 'stripe-terminal', amountMinor: 2000, reference: pi }] } }] });
     expect(result, JSON.stringify(result)).toMatchObject({ status: 'applied' });
     const order = await admin('query($id: ID!) { order(id: $id) { id lines { id } payments { id transactionId } } }',
@@ -175,6 +191,11 @@ describe('#1399: money that a stopped order change or refund paid back is record
     + stripe.filter(entry => entry.payment_intent === sale.pi).reduce((sum, entry) => sum + entry.amount, 0);
   const recorded = async (sale: Sale) => (await sql(`SELECT COALESCE(SUM(r.total), 0)::int AS total
     FROM refund r JOIN payment p ON p.id = r."paymentId" WHERE p."orderId" = $1 AND r.state <> 'Failed'`, [decode(sale.id)]))[0].total;
+
+  const quantityOf = async (sale: Sale) => (await sql('SELECT quantity::int FROM order_line WHERE id = $1', [decode(sale.line)]))[0].quantity;
+  // A payment of 30.00 at the host's gateway that took no money.
+  const declined = async (sale: Sale) => environment.encode((await sql(`INSERT INTO payment (method, amount, state, "transactionId", metadata, "orderId")
+    VALUES ('host-gateway', 3000, 'Declined', 'none', '{}', $1) RETURNING id`, [decode(sale.id)]))[0].id);
 
   // Sends it, and once more when it was answered with an error, as an admin would.
   async function sentTwice(sale: Sale, first: () => Promise<any>, again: () => Promise<any> = first,
@@ -287,8 +308,7 @@ describe('#1399: money that a stopped order change or refund paid back is record
 
   it('a negative refund frees nothing for the next refund', async () => {
     const sale = await sell('host-gateway', true);
-    expect(await less(sale, [[sale.other, -100], [sale.other, 1100]])).toEqual({ errors: [
-      'Nothing was paid back. A refund of 11.00 EUR is more than the 10.00 EUR its payment has left. Correct the amounts and try again.'] });
+    expect(await less(sale, [[sale.other, -100], [sale.other, 1100]])).toEqual(BELOW_ZERO);
     expect(paidByHost).toEqual([]);
     expect(paid(sale)).toBe(0);
   });
@@ -523,5 +543,126 @@ describe('#1399: money that a stopped order change or refund paid back is record
     expect(paidByHost).toEqual([]);
     expect(await sql('SELECT state, total::int FROM refund WHERE "paymentId" = $1 ORDER BY id', [decode(sale.card)]))
       .toEqual([{ state: 'Failed', total: 1500 }, { state: 'Settled', total: 600 }]);
+  }, 60_000);
+
+  // The 10.00 of goodwill was refunded on the card. The till discount is 2.40 without tax, 3.00 with it.
+  const discounted = async (kind: string) => {
+    if (kind === 'a line discount from the till') return { sale: await sell('host-gateway', true, false, 240), before: 0, raised: 3700 };
+    const sale = await webOrder(await sell('host-gateway', true));
+    expect(await less(sale, [[sale.card, 1000]])).toMatchObject({ totalWithTax: 2000 });
+    return { sale, before: 1000, raised: 3000 };
+  };
+  const DISCOUNTS = [['21', '23a', 'an earlier goodwill'], ['22', '23b', 'a line discount from the till']] as const;
+  const toQuantity = (sale: Sale, quantity: number) => modify(sale, {
+    adjustOrderLines: [{ orderLineId: sale.line, quantity }], refunds: [{ paymentId: sale.other }] });
+
+  it.each(DISCOUNTS)('%s (%s): all items off an order with %s, with a refund without an amount, asks for the amounts', async (_row, _raise, kind) => {
+    const { sale, before } = await discounted(kind);
+    expect(await toQuantity(sale, 0)).toEqual(ENTER_AMOUNT);
+    expect(await quantityOf(sale)).toBe(3);
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: before, recorded: before });
+  }, 60_000);
+
+  it.each(DISCOUNTS)('(%s) %s: an item more on an order with %s, with a refund without an amount, goes through', async (_row, _raise, kind) => {
+    const { sale, before, raised } = await discounted(kind);
+    expect(await toQuantity(sale, 4)).toMatchObject({ totalWithTax: raised, lines: [{ quantity: 4 }] });
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: before, recorded: before });
+  }, 60_000);
+
+  it.each(['modifyOrder', 'refundOrder'])('24: %s warns when the database connection is closed while the gateway pays', async action => {
+    const sale = await sell('host-gateway', true);
+    let closed = 0;
+    atHost = async () => {
+      [{ closed }] = await sql(`SELECT count(pg_terminate_backend(pid))::int AS closed FROM pg_stat_activity
+        WHERE datname = current_database() AND state = 'idle in transaction' AND pid <> pg_backend_pid()`);
+      await delay(300);
+    };
+    expect(await bounded(action === 'modifyOrder' ? less(sale, [[sale.other, 100]]) : refundOrder(sale, sale.other, 100))).toEqual(REFUND_LOST);
+    expect(closed).toBe(1);
+    expect(paidByHost).toEqual([100]);
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 100, recorded: 0 });
+  }, 60_000);
+
+  it.each([[25, 'modifyOrder', 900], [26, 'refundOrder', 100]] as const)('%i: %s without an amount never goes on to a payment that took no money', async (_row, action, earlier) => {
+    const sale = await webOrder(await sell('host-gateway', true));
+    expect(await refundOrder(sale, sale.card, 2000)).toEqual({ state: 'Settled', total: 2000 });
+    expect(await refundOrder(sale, sale.other, earlier)).toEqual({ state: 'Settled', total: earlier });
+    await declined(sale);
+    if (action === 'modifyOrder') expect(await toQuantity(sale, 2)).toEqual(ENTER_AMOUNT);
+    else expect(await refundOrder(sale, sale.other, undefined, undefined, { lines: [{ orderLineId: sale.line, quantity: 1 }] })).toEqual(TOOK_NO_MONEY);
+    expect(await quantityOf(sale)).toBe(3);
+    expect(paidByHost).toEqual([earlier]);
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 2000 + earlier, recorded: 2000 + earlier });
+  }, 60_000);
+
+  it('27: a payment that took no money, named second, stops the change before the first is paid', async () => {
+    const sale = await webOrder(await sell('host-gateway', true));
+    expect(await less(sale, [[sale.other, 100], [await declined(sale), 50]])).toEqual(TOOK_NO_MONEY);
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 0, recorded: 0 });
+  }, 60_000);
+
+  it('28: one refund that names a payment that took no money gets the answer of the gateway', async () => {
+    const sale = await webOrder(await sell('host-gateway', true));
+    expect(await refundOrder(sale, await declined(sale), 50)).toEqual(refused('Host gateway: this payment has no charge'));
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 0, recorded: 0 });
+  }, 60_000);
+
+  it('29: an amount below zero next to another refund is refused before paying, and alone gets the answer of the gateway', async () => {
+    const sale = await sell('host-gateway', true);
+    expect(await less(sale, [[sale.other, 100], [sale.other, -50]])).toEqual(BELOW_ZERO);
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 0, recorded: 0 });
+    expect(await refundOrder(sale, sale.other, -50)).toEqual(refused('Host gateway: amount must be positive'));
+    expect(await less(sale, [[sale.other, 100]])).toMatchObject({ totalWithTax: 2900 });
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 100, recorded: 100 });
+  }, 60_000);
+
+  it('30: a gateway that throws on the second refund of a change warns that the first may be paid', async () => {
+    const sale = await sell('host-gateway', true);
+    hostRefuses = 200;
+    expect(await less(sale, [[sale.other, 100], [sale.other, 200]])).toEqual(maybePaid('Host refund failed'));
+    expect(paidByHost).toEqual([100]);
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 100, recorded: 0 });
+  }, 60_000);
+
+  it('30b: refundOrder warns when it paid at the gateway and then cannot read the card at Stripe', async () => {
+    const sale = await webOrder(await sell('host-gateway', true));
+    const list = vi.spyOn(fake, 'listRefunds').mockRejectedValueOnce(uncertain());
+    try {
+      expect(await refundOrder(sale, sale.other, undefined, undefined, { lines: [{ orderLineId: sale.line, quantity: 3 }] }))
+        .toEqual(maybePaid('refund_uncertain: connection lost; the outcome at Stripe is unknown, so retry the same amount to resolve'));
+    } finally { list.mockRestore(); }
+    expect(paidByHost).toEqual([1000]);
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 1000, recorded: 0 });
+  }, 60_000);
+
+  it('31: a late till refund found in the middle of a change warns, and the task records what was paid', async () => {
+    const sale = await sell('host-gateway', true);
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    await sql(`INSERT INTO refund (method, reason, state, "transactionId", metadata, "paymentId", items, shipping, adjustment, total)
+      VALUES ('stripe-terminal', 'Till', 'Failed', '', $1, $2, 0, 0, 1500, 1500)`, [JSON.stringify({ tallyRefundKey: 'late-key',
+      tallyUncertainAt: ago(120).toISOString(), tallyFailedObservedAt: ago(50).toISOString(), stripeRefundStatus: 'uncertain',
+      stripeRefundError: 'never_reached: Stripe lists no refund with key late-key' }), decode(sale.card)]);
+    stripe.push({ object: 'refund', id: 're_late', amount: 1500, status: 'succeeded', currency: 'eur', created: Math.floor(ago(120).getTime() / 1000),
+      payment_intent: sale.pi, metadata: { tally_refund_key: 'late-key' } });
+    expect(await less(sale, [[sale.card, 400], [sale.card, 300]])).toEqual(maybePaid('REFUND_AMOUNT_ERROR'));
+    expect(stripe.map(r => r.amount)).toEqual([1500, 400]);
+    expect(await recorded(sale)).toBe(0);
+    stripe[1].created = Math.floor(ago(120).getTime() / 1000);
+    await server.app.get(PendingRefundReconciler).reconcileDue(25);
+    expect(await sql('SELECT state, total::int FROM refund WHERE "paymentId" = $1 ORDER BY total', [decode(sale.card)]))
+      .toEqual([{ state: 'Settled', total: 400 }, { state: 'Settled', total: 1500 }]);
+  }, 60_000);
+
+  it.each(LEVELS.slice(1))('32: a refund that only waited for the order says that nothing was paid back, %s', async level => {
+    const sale = await sell('host-gateway', true);
+    let second!: Promise<unknown>;
+    atHost = async () => {
+      second = refundOrder(sale, sale.other, 50, level);
+      await delay(1_500);
+    };
+    expect(await less(sale, [[sale.other, 100]], level)).toMatchObject({ totalWithTax: 2900 });
+    expect(await bounded(second)).toEqual(ORDER_BUSY);
+    expect(paidByHost).toEqual([100]);
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 100, recorded: 100 });
   }, 60_000);
 });

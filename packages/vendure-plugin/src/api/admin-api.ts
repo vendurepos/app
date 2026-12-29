@@ -173,10 +173,25 @@ export class TallyAdminResolver {
     try {
       await orders.createQueryBuilder().update().set({ updatedAt: () => '"updatedAt"' }).where({ id: orderId }).callListeners(false).execute();
     } catch (error) {
-      if (transientKind(error) === 'lock') throw new UserInputError('Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.');
+      if (['lock', 'deadlock'].includes(transientKind(error) ?? '')) throw new UserInputError('Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.');
       throw error;
     }
     await orders.query("SELECT set_config('lock_timeout', $1, true)", [timeout]);
+  }
+
+  // #1399: a refund this change recorded is rolled back with it, but the payment provider may have paid it.
+  private async warnOfPaidRefund<T>(ctx: RequestContext, orderId: ID, change: () => Promise<T>): Promise<T> {
+    const recorded = () => this.connection.getRepository(ctx, Refund).countBy({ payment: { order: { id: orderId } }, state: Not('Failed') });
+    const before = await recorded();
+    try {
+      return await change();
+    } catch (error) {
+      // StoppedChangeInterceptor answers a database error.
+      if ((error as { driverError?: unknown } | undefined)?.driverError || await recorded().catch(() => before) <= before) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      Logger.error(message, loggerCtx, error instanceof Error ? error.stack : undefined);
+      throw new UserInputError(`This change was not saved, but a refund of it may already be paid. Check the payment provider first. If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. The change stopped on: ${message}`);
+    }
   }
 
   @Transaction()
@@ -203,7 +218,7 @@ export class TallyAdminResolver {
     const refusal = await refundAbovePaid(this.connection, ctx, input, money)
       ?? await refundStop(this.connection, ctx, payment.order.id, [input], 'refundOrder', undefined, card => this.reconciler.tryIntentLock(ctx, card), money);
     if (refusal) throw new UserInputError(refusal);
-    return this.orders.refundOrder(ctx, input);
+    return this.warnOfPaidRefund(ctx, payment.order.id, () => this.orders.refundOrder(ctx, input));
   }
 
   @Transaction('manual')
@@ -229,7 +244,8 @@ export class TallyAdminResolver {
       else if (Array.isArray(input.refunds)) input = { ...input, refunds: refunds.slice().sort((a, b) =>
         Number(cards.has(String(b.paymentId))) - Number(cards.has(String(a.paymentId)))) };
     }
-    const result = await this.orders.modifyOrder(ctx, input);
+    const change = () => this.orders.modifyOrder(ctx, input);
+    const result = await (!input.dryRun && refunds.length ? this.warnOfPaidRefund(ctx, input.orderId, change) : change());
     if (amountMissing && isGraphQlErrorResult(result) && result.errorCode === 'REFUND_PAYMENT_ID_MISSING_ERROR') throw new UserInputError(ENTER_REFUND_AMOUNT);
     if (input.dryRun || isGraphQlErrorResult(result)) await this.connection.rollBackTransaction(ctx);
     else await this.connection.commitOpenTransaction(ctx);
