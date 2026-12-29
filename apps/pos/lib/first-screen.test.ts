@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
 
-const FIRST_SCREEN_FILES = ['app/_layout.tsx', 'app/demo.tsx', 'app/sign-in.tsx', 'lib/use-app-t.ts', 'lib/icon-setting.ts'];
+const FIRST_SCREEN_FILES = ['app/_layout.tsx', 'app/demo.tsx', 'app/sign-in.tsx', 'components/later-screen.tsx', 'lib/use-app-t.ts', 'lib/icon-setting.ts'];
 const app = resolve(__dirname, '..');
 const packageDir = realpathSync(join(app, 'node_modules/@tallyui/components'));
 

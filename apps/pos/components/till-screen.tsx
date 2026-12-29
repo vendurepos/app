@@ -49,7 +49,6 @@ import { useDroppableCommands } from '../lib/dropped-commands';
 import { useReportHeldPayment } from '../lib/held-payment';
 import { withDemoSaleEvent } from '../lib/demo/analytics';
 import { DEMO_STORE_ORIGIN } from '../lib/demo/fetch';
-import { DEMO_MODE } from '../lib/demo/mode';
 import { HandOverConfirm } from '../lib/hand-over';
 import { checkCashier, type CashierCheckFailure } from '../lib/cashier-check';
 import { CashierCheckSheet } from '../lib/cashier-check-sheet';
