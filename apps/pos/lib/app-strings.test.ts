@@ -64,6 +64,7 @@ const SOURCES = {
   'vendurepos.search_fields.': './search-fields.ts',
   'vendurepos.card_readers.': './card-readers.ts',
   'vendurepos.reader_unknown.': './reader-unknown-notice.tsx',
+  'vendurepos.waiting_card.': './waiting-card-notice.tsx',
   'vendurepos.receipt_hold.': './receipt-hold.ts',
   'vendurepos.receipt_templates.': './receipt-templates.ts',
   'vendurepos.receipt_print.': './receipt-print-sheet.tsx',

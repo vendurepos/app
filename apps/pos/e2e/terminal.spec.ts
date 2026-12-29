@@ -873,4 +873,40 @@ describe('live Stripe Terminal at the till', () => {
     expect(refunds.map(refund => refund.amount).sort((a, b) => a - b)).toEqual([100, 300, whole - 400].sort((a, b) => a - b));
     expect(refunds.map(refund => refund.status)).not.toContain('failed');
   });
+
+  test('c24 the payment step says a card sale with the same items still waits for the store, until it answers (#1406)', async ({ page }) => {
+    const order = await holdOrder(page);
+    const total = await sale(page);
+    await collect(page);
+    await present();
+    await completeToReceipt(page);
+    const notice = page.getByTestId('waiting-card-notice'), tender = page.getByTestId('tender-pane'), cart = page.getByTestId('cart');
+    try {
+      await order.held;
+      await page.getByTestId('receipt').getByTestId('new-sale').click();
+      await page.getByTestId('product-tile-Tote Bag').click();
+      await expect(cart.getByTestId('cart-line-TOTE')).toBeVisible();
+      await expect(cart.locator(CART_LINES)).toHaveCount(1);
+      await checkout(page);
+      await expect(tender).toBeVisible();
+      await expect(page.getByTestId('tender-take')).toBeEnabled();
+      // The notice reads the stored orders after the pane shows: give that read time before saying there is none.
+      await page.waitForTimeout(1000);
+      await expect(notice).toHaveCount(0);
+
+      await tender.getByRole('button', { name: 'Back', exact: true }).click();
+      await expect(tender).toHaveCount(0);
+      await page.getByTestId('product-tile-Tally Fixture Mug').click();
+      await expect(cart.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
+      await checkout(page);
+      await expect(notice).toBeVisible({ timeout });
+      const said = (await notice.innerText()).match(/^A card payment of (.+) at \d{2}:\d{2} is approved and still waiting for the store\. This sale has some of the same items\. If it is the same customer, don't take payment again\.$/);
+      expect(said && minor(said[1])).toBe(minor(total));
+      await page.getByTestId('tender-method-stripe-terminal').click();
+      await expect(page.getByTestId('tender-take')).toBeEnabled();
+      await page.screenshot({ path: test.info().outputPath('waiting-card-notice.png') });
+    } finally { order.release(); }
+    await expect(notice).toHaveCount(0, { timeout });
+    await expect(tender).toBeVisible();
+  });
 });
