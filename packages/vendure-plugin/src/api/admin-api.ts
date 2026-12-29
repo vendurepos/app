@@ -84,6 +84,8 @@ type TallyRefundItemsLeft {
   lineTotalWithTax: Money!
   "How many were cancelled in Vendure without a refund the store can match, and were not refunded since. The till cannot refund these; the dashboard can."
   cancelled: Int!
+  "How many items the line's till discount was given on. Each item left carries discount / discountQuantity of it."
+  discountQuantity: Int!
 }
 
 extend type Query {

@@ -4,8 +4,8 @@ import { REFUND_ROUNDING_RETURNED_MESSAGE, cashRoundingForRefund, cashRoundingRe
 
 // #460: a pure unit test (no Postgres), kept under test/ like classification.e2e.ts so vitest's include finds it.
 describe('lineTotalsForRefund (#460)', () => {
-  const a = { id: 1, quantity: 2, proratedLinePriceWithTax: 2000 };
-  const b = { id: 2, quantity: 1, proratedLinePriceWithTax: 500 };
+  const a = { id: 1, quantity: 2, proratedLinePriceWithTax: 2000, discountQuantity: 2 };
+  const b = { id: 2, quantity: 1, proratedLinePriceWithTax: 500, discountQuantity: 1 };
   const discount = { id: 7, sku: TALLY_DISCOUNT_SKU, priceWithTax: -250 };
   const fee = { id: 8, sku: TALLY_FEE_SKU, priceWithTax: 100 };
   const legacy = JSON.stringify({ display: {}, taxByRate: [] });
@@ -61,6 +61,31 @@ describe('lineTotalsForRefund (#460)', () => {
 
   it('an unlinked refund of everything remaining carries the discount sum on the highest line id', () => {
     expect(run([a, b], [discount], legacy, [[b, 1], [a, 2]])).toEqual({ 1: 2000, 2: 250 });
+  });
+
+  it('a cancelled item keeps its own part of the discount, linked or on an unlinked one-line order (#1433)', () => {
+    const left = { ...a, quantity: 1, proratedLinePriceWithTax: 1000, discountQuantity: 2 };
+    expect(run([left, b], [discount], linked({ 1: '7' }), [[left, 1]])).toEqual({ 1: 875, 2: 500 });
+    expect(run([left], [discount], legacy, [[left, 1]])).toEqual({ 1: 875 });
+  });
+
+  it('the part of the discount is not rounded (#1433)', () => {
+    const left = { ...a, discountQuantity: 3 };
+    const totals = run([left], [{ ...discount, priceWithTax: -100 }], linked({ 1: '7' }), [[left, 1]]) as Record<string, number>;
+    expect(totals[1]).toBeCloseTo(2000 - 200 / 3, 6);
+  });
+
+  it('a line without items carries no discount (#1433)', () => {
+    for (const discountQuantity of [0, 2]) {
+      const empty = { ...a, quantity: 0, proratedLinePriceWithTax: 0, discountQuantity };
+      const totals = run([empty, b], [discount], linked({ 1: '7' }), [[b, 1]]) as Record<string, number>;
+      expect(totals[1]).toBeCloseTo(0);
+    }
+  });
+
+  it('an unlinked refund of everything remaining carries the whole discount sum after a cancel too (#1433)', () => {
+    const left = { ...a, quantity: 1, proratedLinePriceWithTax: 1000, discountQuantity: 2 };
+    expect(run([left, b], [discount], legacy, [[b, 1], [left, 1]])).toEqual({ 1: 1000, 2: 250 });
   });
 
   it('refuses an unlinked whole-remaining refund after an earlier line refund', () => {

@@ -155,6 +155,8 @@ async function refundedItems(connection: TransactionalConnection, ctx: RequestCo
 /** What the till counts with for a line of the order: `quantity` and the line's price for it, after dashboard returns to stock are added back. */
 export type RefundableLine = {
   id: ID; quantity: number; proratedLinePriceWithTax: number; refunded: number; uncertain: boolean; cancelled: number;
+  /** On how many items the line's till discount was given: those placed, or on an edited order those it has now. */
+  discountQuantity: number;
 };
 
 // Allow one minute between the dashboard's cancel and the start of its refund.
@@ -191,7 +193,7 @@ export async function refundableLines(connection: TransactionalConnection, ctx: 
     const priced = quantity === line.quantity ? line : new OrderLine(line);
     if (priced !== line) priced.quantity = quantity;
     return { id: line.id, quantity, proratedLinePriceWithTax: priced.proratedLinePriceWithTax, refunded, uncertain,
-      cancelled: Math.max(0, placed - Math.max(quantity, refunded)) };
+      cancelled: Math.max(0, placed - Math.max(quantity, refunded)), discountQuantity: edited ? quantity : placed };
   });
 }
 
@@ -199,8 +201,8 @@ export async function refundItemsLeft(connection: TransactionalConnection, ctx: 
   const payments = await connection.getRepository(ctx, Payment).find({ where: { order: { id: orderId } }, relations: ['refunds', 'refunds.lines'] });
   const lines = await connection.getRepository(ctx, OrderLine).find({ where: { order: { id: orderId } } });
   const items = await refundableLines(connection, ctx, orderId, lines, payments.flatMap(payment => payment.refunds));
-  return items.map(({ id, quantity, refunded, uncertain, proratedLinePriceWithTax, cancelled }) => ({
-    orderLineId: id, quantityLeft: Math.max(0, quantity - refunded), uncertain, quantity, lineTotalWithTax: proratedLinePriceWithTax, cancelled,
+  return items.map(({ id, quantity, refunded, uncertain, proratedLinePriceWithTax, cancelled, discountQuantity }) => ({
+    orderLineId: id, quantityLeft: Math.max(0, quantity - refunded), uncertain, quantity, lineTotalWithTax: proratedLinePriceWithTax, cancelled, discountQuantity,
   }));
 }
 
