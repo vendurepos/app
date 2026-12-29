@@ -1,6 +1,6 @@
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
 import type { RxCollection } from 'rxdb';
-import { stampDiscarded } from '@tallyui/pos';
+import { PARKED_SALE_SAVING, stampDiscarded } from '@tallyui/pos';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { discardParkedSale, draftHoldsMoney, type DiscardGate } from './discard-parked';
 import { englishT } from './__fixtures__/app-t-en';
@@ -19,8 +19,11 @@ vi.mock('./storage', () => ({ createStorage: () => getRxStorageMemory() }));
 let store: Awaited<ReturnType<typeof openOrderStore>>;
 let drafts: RxCollection;
 let n = 0;
+// Stands in for TallyUI's useParkedSales discard: removes the draft.
+const discard = vi.fn(async (id: string) => { await (await drafts.findOne(id).exec())?.remove(); });
 
 beforeEach(async () => {
+  discard.mockClear();
   store = await openOrderStore(`discard_parked_${n++}`, 'web');
   drafts = orderDrafts(store.orders)!;
 });
@@ -38,12 +41,15 @@ const taken = { takenAt: '2026-11-25T10:00:00.000Z', sessionId: 'session-1' };
 
 async function expectRefused(data: string, message: string, gate: DiscardGate = GATE) {
   const id = await park(data);
-  await expect(discardParkedSale(drafts, id, englishT, gate)).rejects.toThrow(message);
+  await expect(discardParkedSale(drafts, id, englishT, gate, discard)).rejects.toThrow(message);
+  expect(discard).not.toHaveBeenCalled();
   expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
 }
 async function expectDiscarded(data: string) {
   const id = await park(data);
-  await expect(discardParkedSale(drafts, id, englishT, GATE)).resolves.toEqual({ kind: 'done' });
+  await expect(discardParkedSale(drafts, id, englishT, GATE, discard)).resolves.toEqual({ kind: 'done' });
+  expect(discard).toHaveBeenCalledTimes(1);
+  expect(discard).toHaveBeenCalledWith(id);
   expect(await drafts.findOne(id).exec()).toBeNull();
 }
 
@@ -56,7 +62,7 @@ it('refuses a captured leg, status absent counting as captured', async () => {
 });
 
 it('refuses a captured leg an older build wrote with no takenAt and no sessionId', async () => {
-  await expectRefused(snapshot([leg({ status: 'captured' })]), PARKED_HOLDS_PAYMENT);
+  await expectRefused(snapshot([leg({ status: 'captured' })]), NO_CASHIER);
 });
 
 it.each(['pending', 'authorized'])('refuses a leg that is %s', async (status) => {
@@ -99,7 +105,7 @@ it('discards a draft with no payments field', async () => {
 
 it('resolves and removes nothing when the draft is no longer there', async () => {
   await park(snapshot([]));
-  await expect(discardParkedSale(drafts, 'gone', englishT, GATE)).resolves.toEqual({ kind: 'done' });
+  await expect(discardParkedSale(drafts, 'gone', englishT, GATE, discard)).resolves.toEqual({ kind: 'done' });
   expect(await drafts.count().exec()).toBe(1);
 });
 
@@ -120,7 +126,8 @@ it.each([
 ] as const)('%s with an entered payment needs approval', async (_, payments) => {
   const data = withSessionLeg({ payments, enteredPayment });
   const id = await park(data);
-  expect((await discardParkedSale(drafts, id, englishT, GATE)).kind).toBe('approve');
+  expect((await discardParkedSale(drafts, id, englishT, GATE, discard)).kind).toBe('approve');
+  expect(discard).not.toHaveBeenCalled();
   expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
 });
 
@@ -141,9 +148,10 @@ it('e5: keeps a draft with an entered payment at store reset', () => {
 it('A1: returns the parked triple for approval and leaves the draft as it was', async () => {
   const data = withSessionLeg();
   const id = await park(data);
-  await expect(discardParkedSale(drafts, id, englishT, GATE)).resolves.toEqual({
+  await expect(discardParkedSale(drafts, id, englishT, GATE, discard)).resolves.toEqual({
     kind: 'approve', triple: { draftId: 'draft-1', parkedBy: 'cashier-1', parkedAt: '2026-11-25T10:00:00.000Z' },
   });
+  expect(discard).not.toHaveBeenCalled();
   const doc = await drafts.findOne(id).exec();
   expect(doc?.get('data')).toBe(data);
   expect(doc?.get('parkedAt')).toBe('2026-11-25T10:00:00.000Z');
@@ -153,7 +161,8 @@ it('A1: returns the parked triple for approval and leaves the draft as it was', 
 it('A1: the existing captured-with-session fixture plus parkedBy returns approve', async () => {
   const data = JSON.stringify({ ...JSON.parse(snapshot([leg({ ...taken })])), parkedBy: 'cashier-1' });
   const id = await park(data);
-  expect((await discardParkedSale(drafts, id, englishT, GATE)).kind).toBe('approve');
+  expect((await discardParkedSale(drafts, id, englishT, GATE, discard)).kind).toBe('approve');
+  expect(discard).not.toHaveBeenCalled();
   expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
 });
 
@@ -176,6 +185,30 @@ it('A5: refuses with no open register session', async () => {
 it('A6: resolves and changes nothing for a draft already stamped discarded', async () => {
   const data = stampDiscarded(withSessionLeg(), { at: '2026-11-25T11:00:00.000Z', sessionId: 's-open', approvedBy: 'manager-1' });
   const id = await park(data);
-  await expect(discardParkedSale(drafts, id, englishT, GATE)).resolves.toEqual({ kind: 'done' });
+  await expect(discardParkedSale(drafts, id, englishT, GATE, discard)).resolves.toEqual({ kind: 'done' });
   expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
+});
+
+it('d1: passes on that the sale is still being saved, and leaves the draft', async () => {
+  const data = snapshot([]);
+  const id = await park(data);
+  discard.mockRejectedValueOnce(new Error(PARKED_SALE_SAVING));
+  await expect(discardParkedSale(drafts, id, englishT, GATE, discard)).rejects.toThrow(new Error(PARKED_SALE_SAVING));
+  expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
+});
+
+const noSessionLeg = () => withSessionLeg({ payments: [leg({ status: 'captured' })] });
+
+it('d3: a captured payment with no session needs approval', async () => {
+  const data = noSessionLeg();
+  const id = await park(data);
+  await expect(discardParkedSale(drafts, id, englishT, GATE, discard)).resolves.toEqual({
+    kind: 'approve', triple: { draftId: 'draft-1', parkedBy: 'cashier-1', parkedAt: '2026-11-25T10:00:00.000Z' },
+  });
+  expect(discard).not.toHaveBeenCalled();
+  expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
+});
+
+it('d4: refuses a captured payment with no session while no register session is open', async () => {
+  await expectRefused(noSessionLeg(), englishT('vendurepos.parked_discard.no_session'), { sessionId: null, storeApproval: true });
 });

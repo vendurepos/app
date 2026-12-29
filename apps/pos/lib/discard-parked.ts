@@ -26,13 +26,16 @@ export type DiscardGate = { sessionId: string | null; storeApproval: boolean };
 export type DiscardStep = { kind: 'done' } | { kind: 'approve'; triple: ParkedTriple };
 
 /**
- * Removes a parked sale that holds no payment. One with a register session leg (U11) or an entered payment is never removed
+ * Removes a parked sale that holds no payment, through `discard` (TallyUI's own, which refuses a sale still being saved).
+ * One with a payment taken at the till, with or without a register session, or an entered payment (U11) is never removed
  * here: it needs a manager's approval recorded at the store, so this returns the park instance for the sheet to ask
- * about, and the sheet stamps the draft discarded only from the store's matching answer. The Z keeps counting its legs.
- * Money with no session leg (an older build's) and no entered payment stays refused, as before U11.
+ * about, and the sheet stamps the draft discarded only from the store's matching answer. The Z keeps counting its session legs.
+ * A captured payment marked reopened stays refused.
  * The refusal is worded with t (9.3bq): ParkedSales shows the error's message as it is.
  */
-export async function discardParkedSale(drafts: RxCollection, id: string, t: AppT, gate: DiscardGate): Promise<DiscardStep> {
+export async function discardParkedSale(
+  drafts: RxCollection, id: string, t: AppT, gate: DiscardGate, discard: (id: string) => Promise<void>,
+): Promise<DiscardStep> {
   const doc = await drafts.findOne(id).exec();
   if (!doc) return { kind: 'done' };
   const data: unknown = doc.get('data');
@@ -41,7 +44,7 @@ export async function discardParkedSale(drafts: RxCollection, id: string, t: App
   if (!payments) throw new Error(t('vendurepos.parked_discard.unreadable'));
   const needsApproval = draftNeedsDiscardApproval(data);
   if (!needsApproval && !holdsPayment(payments)) {
-    await doc.remove();
+    await discard(id);
     return { kind: 'done' };
   }
   if (draftHoldsPaymentInMotion(data)) throw new Error(t('vendurepos.parked_discard.in_motion'));

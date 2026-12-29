@@ -987,7 +987,7 @@ function Sale({
   // A device-key till without the cashier layer shows all parked sales, as before M7.
   const { mine, others } = useMemo(() => parkedLists(parked, identity, parkedByCashier, canTakeOver), [parked, identity, parkedByCashier, canTakeOver]);
   const [othersOpen, setOthersOpen] = useState(false);
-  const { discardWithApproval, discardCash } = useParkedSales(drafts ?? undefined, outbox.orders ? {
+  const { discard, discardWithApproval, discardCash } = useParkedSales(drafts ?? undefined, outbox.orders ? {
     cash: { earlierCash: register.actions, orders: outbox.orders, currency: session.settings.currency },
   } : undefined);
   const [discardTarget, setDiscardTarget] = useState<{ triple: ParkedTriple; sessionId: string; cash?: ParkedCashAnswer } | null>(null);
@@ -1320,13 +1320,14 @@ function Sale({
       )}
       {approvalSheet.dialog}
       <ParkedSales sale={sale} parked={mine} discardCash={outbox.orders ? discardCash : undefined}
-        // U11: a draft holding a session payment or an entered payment needs a manager's approval recorded at the store (the sheet below); its
-        // legs stay in the tenders of the sessions that took them. Any other payment, or no open session, is refused.
+        // U11: a draft holding a payment taken at the till, with or without a session, or an entered payment needs a manager's approval recorded
+        // at the store (the sheet below); its legs stay in the tenders of the sessions that took them. A captured payment marked reopened, or
+        // no open session, is refused.
         onDiscard={async (id, cash) => {
           const step = await discardParkedSale(drafts!, id, t, {
             sessionId: register.session?.status === 'open' || register.session?.status === 'counting' ? register.session.id : null,
             storeApproval: usesStoreApproval(capabilities, register.liveAtStore),
-          });
+          }, discard);
           if (step.kind === 'approve') { setDiscardTarget({ triple: step.triple, sessionId: register.session!.id, cash }); setParkedOpen(false); }
         }}
         currency={session.settings.currency} open={parkedOpen} onOpenChange={setParkedOpen} />

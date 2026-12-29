@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
-import { discardedRecord, useParkedSales } from '@tallyui/pos';
+import { discardedRecord, PARKED_DISCARD_NEEDS_APPROVAL, useParkedSales } from '@tallyui/pos';
 import { act, createElement } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
@@ -56,6 +56,44 @@ it('g2: discarding cash from a closed session records the return and stamps the 
     }));
     const draft = await drafts.findOne(id).exec();
     expect(discardedRecord(draft?.get('data'))).toMatchObject({ ...approval, cash: { givenBackMinor: 500, keptMinor: 0 } });
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+    await store.close();
+  }
+});
+
+it('g3: cash taken with no session needs approval, asks no cash question and records no cash', async () => {
+  const store = await openOrderStore('tallyui_6620_host', 'web');
+  const drafts = orderDrafts(store.orders)!;
+  const earlierCash = {
+    returnEarlierCash: vi.fn(async () => 'recorded' as const),
+    earlierCashReturned: async () => false, sessionsOff: () => false,
+    holdClose: <T,>(run: () => Promise<T>) => run(),
+  };
+  let parked!: ReturnType<typeof useParkedSales>;
+  function Host() {
+    parked = useParkedSales(drafts, { cash: { earlierCash, orders: store.orders, currency: 'EUR' } });
+    return null;
+  }
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  try {
+    const id = 'draft-1';
+    const payment = { id: 'cash-1', method: 'cash', amountMinor: 500, tenderedMinor: 500, status: 'captured',
+      noSessionRegisterId: 'register-1', takenAt: '2026-12-17T10:00:00.000Z' };
+    const data = JSON.stringify({ id, currency: 'EUR', parkedBy: 'cashier', totalMinor: 952, payments: [payment] });
+    await drafts.insert({ id, data, customerName: '', itemCount: 1, total: 952, parkedAt: '2026-12-17T10:01:00.000Z' });
+    await act(async () => root.render(createElement(Host)));
+    await expect(parked.discard(id)).rejects.toThrow(new Error(PARKED_DISCARD_NEEDS_APPROVAL));
+    expect((await drafts.findOne(id).exec())?.get('data')).toBe(data);
+    expect(await parked.discardCash(id)).toBeNull();
+    const approval = { sessionId: 'open', approvedBy: 'manager' };
+    await act(async () => parked.discardWithApproval(id, approval));
+    expect(earlierCash.returnEarlierCash).not.toHaveBeenCalled();
+    const record = discardedRecord((await drafts.findOne(id).exec())?.get('data'));
+    expect(record).toMatchObject(approval);
+    expect(record).not.toHaveProperty('cash');
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

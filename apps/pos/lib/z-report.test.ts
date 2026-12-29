@@ -85,6 +85,9 @@ it('reads the closure words TallyUI prints from the catalogue', () => {
     late_refund_paid_before: 'Late refund, paid out before this session', late_refund_no_cash: 'Late refund, no cash',
     cards_to_check: 'Card payments to check', late_card_payments: 'Card payments decided after their session closed',
     late_card_confirmed: 'Confirmed', late_card_not_taken: 'Not taken', late_card_hold_open: 'Not taken, hold still open',
+    outside_session_cash: 'Cash taken outside a session', outside_session_payment: 'Payment taken outside a session',
+    outside_session_counted: 'Counted in this session', outside_session_not_counted: 'Not counted in this session',
+    outside_session_discarded: 'The sale was discarded',
   });
   const keyT = ((key: string) => key) as AppT;
   expect(closureWords(keyT)).toEqual({
@@ -98,6 +101,10 @@ it('reads the closure words TallyUI prints from the catalogue', () => {
     cards_to_check: 'vendurepos.closure_words.cards_to_check', late_card_payments: 'vendurepos.closure_words.late_card_payments',
     late_card_confirmed: 'vendurepos.closure_words.late_card_confirmed', late_card_not_taken: 'vendurepos.closure_words.late_card_not_taken',
     late_card_hold_open: 'vendurepos.closure_words.late_card_hold_open',
+    outside_session_cash: 'vendurepos.closure_words.outside_session_cash', outside_session_payment: 'vendurepos.closure_words.outside_session_payment',
+    outside_session_counted: 'vendurepos.closure_words.outside_session_counted',
+    outside_session_not_counted: 'vendurepos.closure_words.outside_session_not_counted',
+    outside_session_discarded: 'vendurepos.closure_words.outside_session_discarded',
   });
   const words = { ...closure, breakdowns: { ...closure.breakdowns, movements: [
     { ...(closure.breakdowns.movements as Record<string, unknown>[])[0], type: 'paid_in', reason: 'Change' },
@@ -307,4 +314,32 @@ it('prints a typed approver when the closure carries one', () => {
   const approved = { ...closure, breakdowns: { ...closure.breakdowns, approved_by_name: 'Sam (typed)' } };
   expect(zReportLines(approved, context, englishT)).toContain('Approved by Sam (typed)');
   expect(zReportLines(closure, context, englishT).some((line) => line.startsWith('Approved by '))).toBe(false);
+});
+
+// TallyUI 6.62.0: payments taken with no register session known. The base has a discarded parked sale and orders still syncing.
+const cashOutside = { payment_id: 'payment-9', sale_id: 'sale-9', method: 'cash', taken_at: '2026-09-30T08:00:00.000Z', amount_minor: 952, counted: true, discarded: false };
+const cardOutside = { payment_id: 'payment-8', sale_id: 'sale-8', method: 'external', taken_at: '2026-09-30T09:30:00.000Z', amount_minor: 300, counted: false, discarded: true };
+const withDiscard = { ...closure, unsynced_count: 2, breakdowns: { ...closure.breakdowns, discarded_parked_sales: [
+  { draft_id: 'draft-1', by_method: {}, total_minor: 500, unreadable: true, approved_by: 'manager-1', approved_by_name: 'Mia', discarded_at: '2026-09-30T10:00:00.000Z' },
+] } };
+const discardedNote = '  Recorded at park, payments unreadable';
+
+it('outside session z1: prints each payment and its note between the discarded parked sales and the unsynced note', () => {
+  const lines = zReportLines({ ...withDiscard, breakdowns: { ...withDiscard.breakdowns, taken_outside_session: [cashOutside, cardOutside] } }, context, englishT);
+  expect(lines.slice(lines.indexOf('Perpetual refunds €0.00') + 1)).toEqual([
+    'Discarded parked sale draft-1: €5.00, approved by Mia, Sep 30, 2026, 10:00', discardedNote,
+    'Cash taken outside a session sale-9: Cash €9.52, Sep 30, 2026, 08:00', '  Counted in this session',
+    'Payment taken outside a session sale-8: Card €3.00, Sep 30, 2026, 09:30', '  Not counted in this session; The sale was discarded',
+    '2 orders still syncing',
+  ]);
+});
+
+it('outside session z2: prints an amount in its own currency as the document gives it', () => {
+  expect(addedLines({ taken_outside_session: [{ ...cashOutside, currency: 'USD' }] }, discardedNote, withDiscard)).toEqual([
+    'Cash taken outside a session sale-9: Cash 9.52 USD, Sep 30, 2026, 08:00', '  Counted in this session',
+  ]);
+});
+
+it('outside session z3: prints nothing more when there is no such payment', () => {
+  expect(addedLines({ taken_outside_session: [] }, discardedNote, withDiscard)).toEqual([]);
 });
