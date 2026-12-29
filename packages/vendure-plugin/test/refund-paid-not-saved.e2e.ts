@@ -725,4 +725,13 @@ describe('#1399: money that a stopped order change or refund paid back is record
     } finally { gateway.mockRestore(); }
     expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 0, recorded: 0 });
   }, 60_000);
+
+  it('37: does not warn about a refund that an earlier change paid and recorded', async () => {
+    const sale = await sell('host-gateway', true);
+    expect(await less(sale, [[sale.other, 100]])).toMatchObject({ totalWithTax: 2900 });
+    hostRefuses = 200;
+    expect(await less(sale, [[sale.other, 200]])).toEqual(refused('Host refund failed'));
+    expect(paidByHost).toEqual([100]);
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 100, recorded: 100 });
+  }, 60_000);
 });
