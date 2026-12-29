@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import type { OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
+import type { ServerCapabilities } from '@tallyui/core';
 import { act, createElement, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
@@ -95,4 +96,27 @@ it('Sync reloads the order, notes and fields, disables while loading and keeps t
   expect(container.querySelector('[data-testid="order-sheet-notice"]')?.textContent).toBe('vendurepos.order_detail.failed');
   expect(container.querySelector('[data-testid="order-sheet-field-poNumber"]')?.textContent).toBe('poNumber: PO-2041');
   expect(container.querySelector('[data-testid="order-sheet-order-note-h1"]')?.textContent).toContain('Keep me');
+});
+
+it('asks for what is left to refund only on a store that counts it, and not again for the same answer', async () => {
+  const actual = await vi.importActual<typeof import('./order-detail')>('./order-detail');
+  vi.mocked(useOrderDetail).mockImplementation(actual.useOrderDetail);
+  vi.mocked(readableIsoOrder).mockReturnValue(order);
+  const asked: boolean[] = [];
+  vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+    const { query } = JSON.parse(init.body);
+    if (!query.startsWith('query Order($id')) throw new Error('Offline');
+    asked.push(query.includes('tallyRefundItemsLeft'));
+    return Response.json({ data: { order, tallyRefundItemsLeft: [] } });
+  });
+  const show = (capabilities?: ServerCapabilities) => act(async () => root.render(createElement(OrderSheet, { ...props, capabilities })));
+  await show();
+  expect(asked).toEqual([false]);
+  await show({ orderCreate: 1 });
+  expect(asked).toEqual([false]);
+  await show({ orderCreate: 1, refundItemsLeft: true });
+  expect(asked).toEqual([false, true]);
+  await show({ orderCreate: 1, refundItemsLeft: true });
+  expect(asked).toEqual([false, true]);
+  expect(container.textContent).toContain(order.code);
 });

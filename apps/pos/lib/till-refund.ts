@@ -1,4 +1,4 @@
-import { toIsoMinor, toVendureStoreOrder, vendureLineRefundWithTax, vendureRefundable, vendureRefundToStore, type VendureOrder } from '@tallyui/connector-vendure';
+import { toIsoMinor, toVendureStoreOrder, vendureDiscountedLineTotal, vendureLineRefundWithTax, vendureOrderToIso, vendureRefundable, vendureRefundToStore, type VendureOrder } from '@tallyui/connector-vendure';
 import { ConnectorUnauthorizedError, formatMoney, minorUnitDigits, type OrderRefundEnvelope, type OrderRefundPayload, type OrderRefundResult, type OrderRefundWire, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import {
   mintUuid, RefundAnswerPendingError, refundNeedsAdminLine, submitOrderRefund,
@@ -51,7 +51,10 @@ export function refundOrderMatches(order: TillOrder): boolean {
 export function refundMoney(order: TillOrder, precision: number): RefundMoney {
   // pricesIncludeTax only labels the result.
   const store = toVendureStoreOrder(order, false, precision);
-  const lines = Object.fromEntries(store.lines.map(line => [line.id, line.totalMinor + line.taxMinor]));
+  // #1433: the store's count has the line totals that go with its quantities.
+  const counted = order.refundItemsLeft && vendureOrderToIso(order, precision).refundItemsLeft;
+  const lines = Object.fromEntries(counted?.map(row => [row.orderLineId, row.lineTotalWithTax])
+    ?? store.lines.map(line => [line.id, line.totalMinor + line.taxMinor]));
   const surcharges = store.fees.map(fee => fee.totalMinor + fee.taxMinor);
   const discounts = (order.tallyDiscounts ?? []).map(discount => {
     const index = discountSurchargeIndex(order, discount);
@@ -68,19 +71,26 @@ export function refundLineTotals(order: TillOrder, quantities: RefundDraft['quan
   const totals = Object.fromEntries(lines.map(line => [line.orderLineId, money.lines[line.orderLineId]]));
   const discounts = order.tallyDiscounts ?? [];
   if (!discounts.length) return totals;
+  // The discount's share for the items the line still has; one given on 0 items leaves the line as it is.
+  const discounted = (line: (typeof lines)[number], discount: number) => line.discountQuantity === 0 ? totals[line.orderLineId]
+    : vendureDiscountedLineTotal({ ...line, lineTotalWithTax: totals[line.orderLineId] }, discount);
   let links: unknown;
   try { links = JSON.parse(order.customFields?.tallySnapshot ?? '').lineDiscounts; } catch { /* unparsable: unlinked */ }
   if (typeof links === 'object' && links !== null && !Array.isArray(links)) {
     const linked = Object.entries(links).map(([lineId, id]) => [lineId, discounts.find(item => item.id === String(id))] as const);
     // A missing or unlinked discount: the plugin refuses (discount_unlinked), so undiscounted, and the till shows that answer.
     if (linked.some(([, discount]) => !discount) || discounts.some(discount => !linked.some(([, item]) => item === discount))) return totals;
-    for (const [lineId, discount] of linked) if (Object.hasOwn(totals, lineId)) totals[lineId] += money.discounts[discounts.indexOf(discount!)];
+    for (const [lineId, discount] of linked) {
+      const line = lines.find(line => line.orderLineId === lineId);
+      if (line) totals[lineId] = discounted(line, money.discounts[discounts.indexOf(discount!)]);
+    }
     return totals;
   }
   const sum = money.discounts.reduce((total, discount) => total + discount, 0);
   // Unlinked: the one line, or everything left with no earlier refund by line on the highest refunded line id; else undiscounted.
+  if (lines.length === 1) return { [lines[0].orderLineId]: discounted(lines[0], sum) };
   const whole = lines.every(line => line.refundedQuantity === 0 && (quantities[line.orderLineId] ?? 0) === line.refundableQuantity);
-  const last = lines.length === 1 ? lines[0].orderLineId : !whole ? undefined : lines.map(line => line.orderLineId)
+  const last = !whole ? undefined : lines.map(line => line.orderLineId)
     .filter(id => (quantities[id] ?? 0) > 0).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1);
   return last === undefined ? totals : { ...totals, [last]: totals[last] + sum };
 }
@@ -150,9 +160,8 @@ export function refundDraftProblem(order: TillOrder, draft: RefundAmounts, preci
   if (!count && !shippingMinor && !adjustmentMinor) return 'empty';
   const limits = refundLimits(order, precision);
   if (shippingMinor < 0 || shippingMinor > limits.shippingMinor) return 'shipping';
-  if (!shippingMinor && !adjustmentMinor) return null;
   const total = draftTotalMinor(order, draft, precision);
-  if (total <= 0) return 'too_little';
+  if (total <= 0) return shippingMinor || adjustmentMinor ? 'too_little' : null;
   // At another precision each line's ISO share can be one unit off, and the wire carries the store's recomputed total.
   const slack = precision === minorUnitDigits(order.currencyCode) ? 0 : count + 1;
   return total > limits.moneyMinor + slack ? 'too_much' : null;
@@ -395,7 +404,12 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT,
           }), { done: true });
         }
         case 'nothing_to_refund': return message(t('vendurepos.till_refund.nothing'));
-        case 'quantity_exceeds': return message(t('vendurepos.till_refund.quantity_exceeds'));
+        case 'quantity_exceeds': {
+          const rows: { refundableQuantity: number; refundAsAmount?: true }[] = Array.isArray(error.data?.lines) ? error.data.lines : [];
+          const marked = rows.filter(row => row.refundAsAmount === true);
+          if (!marked.length) return message(t('vendurepos.till_refund.quantity_exceeds'));
+          return message(marked.some(row => row.refundableQuantity === 0) ? t('vendurepos.till_refund.as_amount') : t('vendurepos.till_refund.check_refunds'));
+        }
         case 'amount_mismatch': return message(t('vendurepos.till_refund.amount_mismatch'));
         case 'order_state': return message(t('vendurepos.till_refund.order_state', { state: orderStateLabel(String(error.data?.state ?? ''), t) }));
         case 'not_till_order': return message(t('vendurepos.till_refund.not_till_order'));

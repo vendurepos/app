@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { OrderHistoryRow, OrderStatus } from '@tallyui/components';
 import { getVendureOrder, vendureOrderToIso, VendureRegisterPrecisionError, type VendureOrder, type VendureOrderSummary } from '@tallyui/connector-vendure';
-import { formatMoney } from '@tallyui/core';
+import { formatMoney, type ServerCapabilities } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import type { AppT } from './app-strings';
 import { isWalkIn } from './customer-list';
@@ -148,7 +148,7 @@ export function orderDetailNotice(error: unknown, t: AppT): OrderHistoryNotice {
   return notice.retry ? { text: t('vendurepos.order_detail.failed'), retry: true } : notice;
 }
 
-export function useOrderDetail(session: Session, orderId: string | null, t: AppT): {
+export function useOrderDetail(session: Session, orderId: string | null, t: AppT, capabilities?: ServerCapabilities): {
   order: TillOrder | null; notice: OrderHistoryNotice | null; loading: boolean; revision: number; reload(): void;
 } {
   const stableT = useStableT(t);
@@ -156,6 +156,8 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
   const [notice, setNotice] = useState<OrderHistoryNotice | null>(null);
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // The answer, not the object: a new read of the same capabilities must not read the order again.
+  const refundItemsLeft = capabilities?.refundItemsLeft;
   // Another order (or store) never shows the previous one's figures; a reload keeps them.
   useEffect(() => {
     setOrder(null);
@@ -168,7 +170,7 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
     setLoading(true);
     const context = sessionContext(session);
     // BUG 3: only an order with a till discount reads its surcharge ids, which a refund needs; the demo posts none.
-    void getVendureOrder(context, orderId).then(async (found): Promise<TillOrder | null> =>
+    void getVendureOrder({ ...context, capabilities }, orderId, { refundItemsLeft: true }).then(async (found): Promise<TillOrder | null> =>
       found?.surcharges.some(item => item.sku === TALLY_DISCOUNT_SKU)
         ? { ...found, tallyDiscounts: await fetchTillDiscounts(context, found.id) } : found).then(found => {
       if (cancelled) return;
@@ -181,6 +183,6 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [session, orderId, attempt, stableT]);
+  }, [session, orderId, attempt, stableT, refundItemsLeft]);
   return { order, notice, loading, revision: attempt, reload: () => setAttempt(value => value + 1) };
 }

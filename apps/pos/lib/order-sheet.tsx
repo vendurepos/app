@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type JSX, type ReactNod
 import { Platform } from 'react-native';
 import { Button, HStack, OrderDetail, RecordTabs, Text, VStack } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
+import type { ServerCapabilities } from '@tallyui/core';
 import type { PosRefund } from '@tallyui/pos';
 import { useDateLocale } from './language-setting';
 import { readableIsoOrder, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail, type OpenOrderRow } from './order-detail';
@@ -19,7 +20,7 @@ const ORDER_JSON_COPY = Platform.OS === 'web' && typeof navigator !== 'undefined
   ? (text: string) => { void navigator.clipboard.writeText(text).catch(() => {}); } : undefined;
 
 /** One order's read-only detail from the store, opened from the Orders panel. */
-export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHandled, refunds, onReopen, footer, receipt }: {
+export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHandled, refunds, onReopen, footer, receipt, capabilities }: {
   session: Session; row: OpenOrderRow; timezone: string; onClose(): void;
   /** The till's retry (retryOrders): a refused sale Retry can fix gets a primary Retry (tax_zone_mismatch: Send without the address), and the sheet closes once it is sent. */
   onRetry?: (orderIds: string[]) => Promise<number>;
@@ -30,12 +31,14 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
   footer?: (order: VendureOrder, reload: () => void) => ReactNode;
   /** The loaded order's receipt, shown in place of the detail after Receipt; back returns to the detail. */
   receipt?: (order: VendureOrder, back: () => void) => ReactNode;
+  /** What the store can do: whether it counts what is left to refund. */
+  capabilities?: ServerCapabilities;
 }): JSX.Element {
   const t = useAppT();
   const locale = useDateLocale();
   const target = orderDetailTarget(row, t);
   const orderId = 'orderId' in target ? target.orderId : null;
-  const { order, notice, loading, revision, reload } = useOrderDetail(session, orderId, t);
+  const { order, notice, loading, revision, reload } = useOrderDetail(session, orderId, t, capabilities);
   const notes = useOrderNotes(session, orderId, revision);
   const fields = useOrderFields(session, orderId, locale, revision);
   const [showReceipt, setShowReceipt] = useState(false);

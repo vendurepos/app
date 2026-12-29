@@ -104,8 +104,8 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
   const units = { precision: sessionMoneyPrecision(session), currency: order.currencyCode };
   const money = (amount: number) => formatMoney({ amount, currency: order.currencyCode }) ?? '';
   const names = new Map(order.lines.map((line) => [line.id, line.customFields?.tallyCustomName || line.productVariant.name]));
-  const lines = vendureRefundable(order).lines.filter((line) => line.refundableQuantity > 0)
-    .map((line) => ({ ...line, name: names.get(line.orderLineId) ?? '' }));
+  const allLines = vendureRefundable(order).lines.map((line) => ({ ...line, name: names.get(line.orderLineId) ?? '' }));
+  const lines = allLines.filter((line) => line.refundableQuantity > 0);
   const parsed = lines.map((line) => parseQuantity(quantityText[line.orderLineId] ?? '', line.refundableQuantity));
   const quantities: Record<string, number> = Object.fromEntries(lines.map((line, index) => [line.orderLineId, parsed[index] ?? 0]));
   const limits = refundLimits(order, units.precision);
@@ -131,7 +131,7 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
     setSending(true);
     try {
       const envelope = build();
-      const wire = fresh ? await refundWire(sessionContext(session), envelope, units) : undefined;
+      const wire = fresh ? await refundWire({ ...sessionContext(session), capabilities }, envelope, units) : undefined;
       const attempt = await sendTillRefund(refunds!, storeRefundTransport(session, units), envelope, wire, {
         readVersion: async () => (await readCapabilities(session, vendureConnector))?.orderRefund,
         readRefund: async (payload) => {
@@ -245,11 +245,26 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
             <VStack key={line.orderLineId} className="gap-1">
               <Text>{line.name}</Text>
               <Text className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.left', { count: line.refundableQuantity })}</Text>
+              {line.refundAsAmount || line.uncertain ? (
+                <VStack testID={`refund-note-${line.orderLineId}`} className="gap-1">
+                  {line.refundAsAmount ? <Text className="text-sm text-muted-foreground">{t('vendurepos.till_refund.check_refunds')}</Text> : null}
+                  {line.uncertain ? <Text className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.uncertain')}</Text> : null}
+                </VStack>
+              ) : null}
               <Input><InputField testID={`refund-qty-${line.orderLineId}`} accessibilityLabel={t('vendurepos.refund_sheet.quantity_label', { name: line.name })}
                 keyboardType="number-pad" value={quantityText[line.orderLineId] ?? ''}
                 onChangeText={(text) => setQuantityText((current) => ({ ...current, [line.orderLineId]: text }))} /></Input>
             </VStack>
           ))}
+          {limits.moneyMinor > 0 ? allLines.filter((line) => line.refundableQuantity === 0 && line.refundAsAmount).map((line) => (
+            <VStack key={line.orderLineId} className="gap-1">
+              <Text>{line.name}</Text>
+              <VStack testID={`refund-note-${line.orderLineId}`} className="gap-1">
+                <Text className="text-sm text-muted-foreground">{t('vendurepos.till_refund.as_amount')}</Text>
+                <Text className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.stock_by_hand')}</Text>
+              </VStack>
+            </VStack>
+          )) : null}
           {limits.shippingMinor > 0 ? (
             <VStack className="gap-1">
               <Label nativeID="refund-shipping-label">{t('vendurepos.refund_sheet.shipping')}</Label>
