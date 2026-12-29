@@ -137,7 +137,7 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
                     <Button testID={`store-health-attention-open-${order.id}`} variant="ghost" size="sm" onPress={() => onOpen(order)}><Text>{t('vendurepos.store_health.fix')}</Text></Button>
                     {retry ? <Button testID={`store-health-attention-retry-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>{t('vendurepos.store_health.retry')}</Text></Button> : null}
                     {handle && onMarkHandled ? <Button testID={`store-health-attention-handled-${order.id}`} size="sm" onPress={() => void onMarkHandled(order.id)}><Text>{t('vendurepos.store_health.mark_handled')}</Text></Button> : null}
-                    {/* onRetry is app/index.tsx's retryOrders: it sends this one without its address. */}
+                    {/* onRetry is components/till-screen.tsx's retryOrders: it sends this one without its address. */}
                     {rescue ? <Button testID={`store-health-attention-send-without-address-${order.id}`} size="sm" onPress={() => void onRetry([order.id])}><Text>{t('vendurepos.store_health.send_without_address')}</Text></Button> : null}
                     {onReopen && canReopen(order) ? <Button testID={`store-health-attention-reopen-${order.id}`} size="sm" disabled={reopens[order.id]?.busy} onPress={async () => {
                       if (reopening.current.has(order.id)) return;

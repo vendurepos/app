@@ -5,7 +5,7 @@ import { vendureAuth, type VendureCredentialKind } from '@tallyui/connector-vend
 import type { AuthField } from '@tallyui/core';
 import {
   Button, Card, CardContent, CardHeader, CardTitle, HStack, Input, InputField, Label, Text, VStack,
-} from '@tallyui/components';
+} from '../lib/first-screen';
 import { useAppT } from '../lib/use-app-t';
 import { DEMO_MODE } from '../lib/demo/mode';
 import { loadHandOverPrefill } from '../lib/saved-cashiers';

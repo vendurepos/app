@@ -1,4 +1,4 @@
-import { useT } from '@tallyui/components';
+import { useT } from './first-screen';
 import { useCallback } from 'react';
 import type { AppPluralKey, AppStringKey, AppT } from './app-strings';
 

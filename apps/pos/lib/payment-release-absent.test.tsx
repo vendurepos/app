@@ -101,7 +101,7 @@ it('p1 tells the cashier only a manager can release an authorization and leaves 
 
 // The store has no approval for a payment release yet. Remove this test when it does.
 it('p2 renders TenderPane without approveRelease at the till', () => {
-  const index = readFileSync(resolve(__dirname, '../app/index.tsx'), 'utf8');
+  const index = readFileSync(resolve(__dirname, '../components/till-screen.tsx'), 'utf8');
   const panes = index.match(/<TenderPane\b[\s\S]*?\/>/g);
   expect(panes).toBeTruthy();
   for (const pane of panes!) expect(pane).not.toContain('approveRelease');

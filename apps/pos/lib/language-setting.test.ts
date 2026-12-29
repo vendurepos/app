@@ -19,7 +19,7 @@ it("'en' by default", () => {
 });
 
 it('report and closure dates never hard-code the en locale', () => {
-  const components = ['./closure-history-sheet.tsx', './hand-over.tsx', '../app/index.tsx'];
+  const components = ['./closure-history-sheet.tsx', './hand-over.tsx', '../components/till-screen.tsx'];
   for (const file of ['./closure-history.ts', './x-report.ts', './z-report.ts', './handover-slip.ts', './print-x-report.ts', './remote-x-report.ts', ...components]) {
     expect(readFileSync(resolve(__dirname, file), 'utf8')).not.toMatch(/locale:\s*['"]en['"]/);
   }
