@@ -267,7 +267,7 @@ signed-in till as `receiptStore`. They are not on the Shop API. They print only 
 
 - One address per channel: two shops on one channel print the same one.
 - A reprint shows today's address, not the one on the day of the sale.
-- A change reaches a till when it next reads `/tally/v1/info`, not at once.
+- A change reaches a till when it next reads `/tally/v1/info`, not at once. With several server processes, that can take up to 30 seconds longer.
 - They do not show on the Z report, the customer display or the emailed receipt.
 
 ### Cash rounding
