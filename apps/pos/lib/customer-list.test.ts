@@ -6,8 +6,9 @@ import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { DEFAULT_CUSTOMER_SORT, nextCustomerSort, customerListNotice, customerListOptions,
   customerGroupsText, customersReadable, isWalkIn, listVendureCustomerPage, toCustomerRow, WALK_IN_EMAIL, type VendureCustomerListItem } from './customer-list';
+import { READ_TIMEOUT_MS } from './use-sale-settings';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("the till's walk-in email is the plugin's", () => {
   const constants = readFileSync(fileURLToPath(new URL('../../../packages/vendure-plugin/src/service/constants.ts', import.meta.url).href), 'utf8');
@@ -124,6 +125,51 @@ it('an ended session or a failure keeps the door', async () => {
   }
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
   await expect(customersReadable({ baseUrl: 'https://store.test', headers: {} } as SyncContext)).resolves.toBe(true);
+});
+
+/** Starts the check under fake timers; `result` stays undefined for as long as it is pending. */
+function startCheck(fetchStub: unknown) {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', fetchStub);
+  const check: { result?: boolean; done: Promise<void> } = {
+    done: customersReadable({ baseUrl: 'https://store.test', headers: {} } as SyncContext).then(result => { check.result = result; }),
+  };
+  return check;
+}
+
+it('a check the store never answers keeps the door at the limit and aborts its request', async () => {
+  const fetchStub = vi.fn<typeof fetch>(() => new Promise(() => {}));
+  const check = startCheck(fetchStub);
+  await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1);
+  const signal = fetchStub.mock.calls[0][1]!.signal!;
+  expect(check.result).toBeUndefined();
+  expect(signal.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(check.result).toBe(true);
+  expect(signal.aborted).toBe(true);
+});
+
+it('an answer whose body never arrives keeps the door at the limit', async () => {
+  const check = startCheck(async () => ({ status: 200, ok: true, json: () => new Promise(() => {}) }) as Response);
+  await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1);
+  expect(check.result).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(check.result).toBe(true);
+});
+
+it('a refusal just before the limit still hides the door', async () => {
+  const refusal = { status: 200, ok: true, json: async () => ({ errors: [{ message: 'no', extensions: { code: 'FORBIDDEN' } }] }) } as Response;
+  const check = startCheck(() => new Promise(resolve => setTimeout(() => resolve(refusal), READ_TIMEOUT_MS - 1)));
+  await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1);
+  expect(check.result).toBe(false);
+});
+
+it('an answer in time leaves no timer behind', async () => {
+  const check = startCheck(async () => ({ status: 200, ok: true, json: async () => ({ data: { customers: { totalItems: 0, items: [] } } }) }) as Response);
+  expect(vi.getTimerCount()).toBe(1);
+  await check.done;
+  expect(check.result).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('distinguishes a missing permission, an ended session and a retryable failure', () => {
