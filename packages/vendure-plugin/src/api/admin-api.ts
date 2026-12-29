@@ -181,13 +181,15 @@ export class TallyAdminResolver {
 
   // #1399: a refund this change recorded is rolled back with it, but the payment provider may have paid it.
   private async warnOfPaidRefund<T>(ctx: RequestContext, orderId: ID, change: () => Promise<T>): Promise<T> {
-    const recorded = () => this.connection.getRepository(ctx, Refund).countBy({ payment: { order: { id: orderId } }, state: Not('Failed') });
-    const before = await recorded();
+    const refunds = async () => this.connection.getRepository(ctx, Refund).findBy({ payment: { order: { id: orderId } } });
+    const before = (await refunds()).map(r => String(r.id));
     try {
       return await change();
     } catch (error) {
-      // StoppedChangeInterceptor answers a database error.
-      if ((error as { driverError?: unknown } | undefined)?.driverError || await recorded().catch(() => before) <= before) throw error;
+      // StoppedChangeInterceptor answers a database error. A failed read warns too: the plugin then does not know.
+      const { driverError, name } = (error ?? {}) as { driverError?: unknown; name?: unknown };
+      if (driverError || name === 'QueryRunnerAlreadyReleasedError') throw error;
+      if (!await refunds().then(now => now.some(r => r.state !== 'Failed' && !before.includes(String(r.id))), () => true)) throw error;
       const message = error instanceof Error ? error.message : String(error);
       Logger.error(message, loggerCtx, error instanceof Error ? error.stack : undefined);
       throw new UserInputError(`This change was not saved, but a refund of it may already be paid. Check the payment provider first. If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. The change stopped on: ${message}`);

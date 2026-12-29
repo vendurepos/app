@@ -665,4 +665,64 @@ describe('#1399: money that a stopped order change or refund paid back is record
     expect(paidByHost).toEqual([100]);
     expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 100, recorded: 100 });
   }, 60_000);
+
+  // Its answer was lost and it never reached Stripe, so the next card refund sets it to Failed.
+  const oldPending = (sale: Sale) => sql(`INSERT INTO refund ("createdAt", method, reason, state, "transactionId", metadata, "paymentId", items, shipping, adjustment, total)
+    VALUES (now() - interval '2 hours', 'stripe-terminal', 'Till', 'Pending', '', $1, $2, 0, 0, 500, 500)`, [JSON.stringify({ tallyRefundKey: 'lost-key',
+    tallyUncertainAt: new Date(Date.now() - 120 * 60_000).toISOString(), stripeRefundStatus: 'uncertain', stripeRefundError: 'refund_uncertain: connection lost' }), decode(sale.card)]);
+  const refundsOf = (sale: Sale) => sql('SELECT r.state, r.total::int FROM refund r JOIN payment p ON p.id = r."paymentId" WHERE p."orderId" = $1', [decode(sale.id)]);
+
+  it('33: warns when an old refund turns Failed in the change that paid at the gateway', async () => {
+    const sale = await sell('host-gateway', true);
+    await oldPending(sale);
+    hostRefuses = 200;
+    const card = vi.spyOn(fake, 'createRefund').mockRejectedValue(new StripeRequestError('Card refund refused', 400, 'charge_disputed', false));
+    try {
+      expect(await less(sale, [[sale.card, 300], [sale.other, 100], [sale.other, 200]])).toEqual(maybePaid('Host refund failed'));
+      expect(card).toHaveBeenCalled();
+    } finally { card.mockRestore(); }
+    expect(paidByHost).toEqual([100]);
+    expect(paid(sale)).toBe(100);
+    expect(await refundsOf(sale)).toEqual([{ state: 'Pending', total: 500 }]);
+  }, 60_000);
+
+  it('34: warns when an old refund turns Failed in the change that paid on the card', async () => {
+    const sale = await sell('host-gateway', true);
+    await oldPending(sale);
+    hostRefuses = 100;
+    expect(await less(sale, [[sale.card, 300], [sale.other, 100]])).toEqual(maybePaid('Host refund failed'));
+    expect(stripe.map(r => r.amount)).toEqual([300]);
+    expect(paid(sale)).toBe(300);
+    expect(await refundsOf(sale)).toEqual([{ state: 'Pending', total: 500 }]);
+  }, 60_000);
+
+  it('35: warns when the gateway aborted the transaction with a query of its own after the first refund was paid', async () => {
+    const sale = await sell('host-gateway', true);
+    hostRefuses = 200;
+    const original = hostGateway.createRefund.bind(hostGateway);
+    let aborted: unknown;
+    const gateway = vi.spyOn(hostGateway, 'createRefund').mockImplementation(async (...args) => {
+      if (args[2] === 200) await connection.getRepository(args[0], Order).query('SELECT 1/0').catch(error => { aborted = error; });
+      return original(...args);
+    });
+    try {
+      expect(await less(sale, [[sale.other, 100], [sale.other, 200]])).toEqual(maybePaid('Host refund failed'));
+    } finally { gateway.mockRestore(); }
+    expect(aborted).toMatchObject({ message: 'division by zero' });
+    expect(paidByHost).toEqual([100]);
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 100, recorded: 0 });
+  }, 60_000);
+
+  it('36: does not warn when the refund before the error ended Failed, so nothing was paid', async () => {
+    const sale = await sell('host-gateway', true);
+    hostRefuses = 200;
+    const original = hostGateway.createRefund.bind(hostGateway);
+    const gateway = vi.spyOn(hostGateway, 'createRefund').mockImplementation(async (...args) =>
+      args[2] === 100 ? { state: 'Failed' as const, metadata: {} } : original(...args));
+    try {
+      expect(await less(sale, [[sale.other, 100], [sale.other, 200]])).toEqual(refused('Host refund failed'));
+      expect(gateway.mock.calls.map(call => call[2])).toEqual([100, 200]);
+    } finally { gateway.mockRestore(); }
+    expect({ paid: paid(sale), recorded: await recorded(sale) }).toEqual({ paid: 0, recorded: 0 });
+  }, 60_000);
 });
