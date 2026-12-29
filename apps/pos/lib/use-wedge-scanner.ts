@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
+import { useWedgeRule } from '@tallyui/pos';
 import { loadScannerAffixes, loadScannerKeyGapMs, loadScannerMinLength, loadScanSounds, stripScanAffixes } from './scanner-settings';
 import { playScanSound } from './scan-sound';
 
@@ -74,6 +75,13 @@ function letGo(holder: object) {
  * An `onScan` that returns null dropped the scan as a duplicate of a direct one (lib/device-scanner.ts): no sound.
  */
 export function useWedgeScanner(onScan: (code: string) => boolean | void | null, active = true) {
+  // TallyUI's cart keypads tell a scan from typing by this rule. The getters make a change saved in Settings
+  // count from the next key.
+  useWedgeRule({
+    enabled: active, gapRule: 'every',
+    get threshold() { return loadScannerKeyGapMs(); },
+    get minChars() { return loadScannerMinLength(); },
+  });
   const latest = useRef(onScan);
   useEffect(() => { latest.current = onScan; });
   const activeRef = useRef(active);

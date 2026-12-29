@@ -17,10 +17,13 @@ export function roundingReturned(refunds: Array<{ state: string; metadata?: Reco
     .some(minor => typeof minor === 'number' && minor !== 0));
 }
 
-type RefundLine = { id: ID; quantity: number; proratedLinePriceWithTax: number };
+type RefundLine = { id: ID; quantity: number; proratedLinePriceWithTax: number; discountQuantity: number };
 type RefundOrder<L> = {
   lines: L[]; surcharges: Array<{ id: ID; sku: string; priceWithTax: number }>; customFields: { tallySnapshot?: string | null };
 };
+
+/** #1433: the part of the discount on the line's items; a cancelled item keeps its own. Not rounded, for the caller rounds once. */
+const discountOn = (line: RefundLine, discount: number) => line.discountQuantity === 0 ? 0 : discount * line.quantity / line.discountQuantity;
 
 /** #460: each line's total with tax after its till discount (a TALLY_DISCOUNT_SKU surcharge), for the refund to prorate. */
 export function lineTotalsForRefund<L extends RefundLine>(order: RefundOrder<L>, payloadLines: Array<{ line: L; quantity: number }>,
@@ -39,12 +42,12 @@ export function lineTotalsForRefund<L extends RefundLine>(order: RefundOrder<L>,
       const surcharge = discounts.find(item => String(item.id) === String(surchargeId));
       if (!surcharge) return { refuse: true };
       const line = order.lines.find(item => String(item.id) === lineId);
-      if (line) totals.set(line.id, line.proratedLinePriceWithTax + surcharge.priceWithTax);
+      if (line) totals.set(line.id, line.proratedLinePriceWithTax + discountOn(line, surcharge.priceWithTax));
     }
     return { totals };
   }
   const discountSum = discounts.reduce((sum, surcharge) => sum + surcharge.priceWithTax, 0);
-  if (order.lines.length === 1) return { totals: totals.set(order.lines[0].id, order.lines[0].proratedLinePriceWithTax + discountSum) };
+  if (order.lines.length === 1) return { totals: totals.set(order.lines[0].id, order.lines[0].proratedLinePriceWithTax + discountOn(order.lines[0], discountSum)) };
   const whole = !previousHadLines && order.lines.every(line => line.quantity - refundedOf(line)
     === payloadLines.filter(item => String(item.line.id) === String(line.id)).reduce((sum, item) => sum + item.quantity, 0));
   if (!whole || !payloadLines.length) return { refuse: true };

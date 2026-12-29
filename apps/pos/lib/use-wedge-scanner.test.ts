@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { useEffect } from 'react';
+import { useWedgeRule } from '@tallyui/pos';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   saveScannerKeyGapMs, SCANNER_KEY_GAP_KEY,
@@ -16,6 +17,7 @@ vi.mock('react', async (importActual) => ({
   useEffect: vi.fn(), useRef: (current: unknown) => ({ current }),
 }));
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
+vi.mock('@tallyui/pos', () => ({ useWedgeRule: vi.fn() }));
 vi.mock('./scan-sound', () => ({ playScanSound: vi.fn() }));
 
 // The dev store's mug barcode (dev/vendure-store/README.md).
@@ -34,6 +36,7 @@ function unmount() {
 beforeEach(() => {
   vi.useFakeTimers();
   onScan.mockClear();
+  vi.mocked(useWedgeRule).mockClear();
   vi.mocked(playScanSound).mockClear();
   enters.mockClear();
   cleanups = [];
@@ -45,6 +48,7 @@ beforeEach(() => {
 afterEach(() => {
   unmount();
   defaultStore().removeItem(SCANNER_KEY_GAP_KEY);
+  defaultStore().removeItem(SCANNER_MIN_LENGTH_KEY);
   document.body.replaceWith(document.createElement('body'));
   vi.useRealTimers();
 });
@@ -74,6 +78,24 @@ function moneyInput(value: string) {
   input.value = value;
   return input;
 }
+
+it("gives TallyUI an every-gap rule that reads the till's current gap and shortest scan", () => {
+  const rule = vi.mocked(useWedgeRule).mock.calls[0][0];
+  expect(rule.gapRule).toBe('every');
+  expect(rule.threshold).toBe(WEDGE_KEY_GAP_MS);
+  expect(rule.minChars).toBe(WEDGE_MIN_LENGTH);
+  saveScannerKeyGapMs(12);
+  saveScannerMinLength(5);
+  expect(rule.threshold).toBe(12);
+  expect(rule.minChars).toBe(5);
+});
+
+it("enables TallyUI's rule only while the listener is active", () => {
+  expect(vi.mocked(useWedgeRule).mock.calls[0][0].enabled).toBe(true);
+  unmount();
+  useWedgeScanner(onScan, false);
+  expect(vi.mocked(useWedgeRule).mock.calls[1][0].enabled).toBe(false);
+});
 
 it('takes a scanner-fast burst ended by Enter as a scan, and its Enter goes no further', () => {
   type(CODE, WEDGE_GAP_MS);
