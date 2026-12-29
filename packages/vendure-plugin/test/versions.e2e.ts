@@ -33,6 +33,7 @@ describe('the order.create versions are the plugin\'s own, not the vendored list
       registerApprovalCounted: { v: 1 },
       droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536, maxRowBytes: 1048576 },
       refundRelease: { v: 2 },
+      refundItemsLeft: { v: 1 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false, coupons: true,
       permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']),
       cashierCheck: { v: 2 }, moneyUnits: 'store',

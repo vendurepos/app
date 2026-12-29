@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The till can ask how many of each item are left to refund (#1425).** The new Admin query `tallyRefundItemsLeft` answers it, and says when dashboard refunds on several payments cannot be counted with certainty. `/tally/v1/info` lists `refundItemsLeft: { v: 1 }`.
+
+### Fixed
+
+- **An item refunded in the dashboard over two payments counted as two items at the till (#1425).** With two mugs sold and one refunded that way, the till refused to refund the second. Now it counts once. The till offers the second mug when its app reads the new count; an older app still does not. **Known limit:** two items that were each refunded for a part of their price, on different payments, are stored in the same way and also count as one.
+
 ## 0.21.0 (2026-12-28)
 
 **An item can no longer be refunded twice by the till and the dashboard, or by two admins, in the ways listed below. Sales with a coupon code can be opened and refunded again. A slow answer from Stripe no longer makes another sale of the same product fail. When two actions on one order stop each other, the admin gets a plain message that says what to check.**

@@ -22,6 +22,7 @@ import { OrderCreateService } from './order-create.service';
 import { PaymentMethodsService, handlerLabel } from './payment-methods.service';
 import { PendingRefundReconciler, STRIPE_AMOUNT_DECIMALS } from './pending-refund-reconciler';
 import { refundDoubts } from './refund-doubt';
+import { refundedItems } from './refund-items-left';
 import { RefundRefusals } from './refund-refusals';
 import { RegisterService } from './register.service';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, roundingReturned, saleCashRoundingMinor } from './refund-line-totals';
@@ -274,8 +275,8 @@ export class RefundService {
             `lines[${index}].orderLineId: no line ${input.orderLineId} on order ${payload.orderId}`));
           return { input, line };
         });
-        const refundedOf = (line: OrderLine) => previous.flatMap(refund => refund.lines)
-          .filter(refundLine => idsAreEqual(refundLine.orderLineId, line.id)).reduce((sum, refundLine) => sum + refundLine.quantity, 0);
+        const items = await refundedItems(this.connection, tx, order.id, payments.flatMap(payment => payment.refunds));
+        const refundedOf = (line: OrderLine) => items.get(String(line.id))?.refunded ?? 0;
         // #460: the line totals after their till discounts; refused (lines only) when the discounts cannot be placed.
         const lineTotals = lineTotalsForRefund(order, lines.map(({ input, line }) => ({ line, quantity: input.quantity })), refundedOf,
           previous.some(refund => refund.lines.length > 0));

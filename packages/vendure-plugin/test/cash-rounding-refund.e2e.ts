@@ -315,6 +315,22 @@ describe('cash rounding: order.refund (ADR-094 P1c)', () => {
       expect(await refundedOf(order.id)).toBe(paid);
     });
 
+    it('V15 (#1425): the last of two units returns the rounding after the dashboard refunded the first over card and cash', async () => {
+      const session = await openSession();
+      const { order, paid, a } = await sellRounded([{ unitPriceMinor: 501, quantity: 2 }], -2, 0, 300);
+      async function dashboardRefund(method: string, amount: number) {
+        const paymentId = order.payments.find(payment => payment.method === method)!.id;
+        const input = { paymentId, amount, lines: [{ orderLineId: a.id, quantity: 1 }], shipping: 0, adjustment: 0, reason: 'Dashboard' };
+        expect(await adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
+          refundOrder(input: $input) { ... on Refund { total state } ... on ErrorResult { errorCode message } } }`), { input }))
+          .toEqual({ refundOrder: { total: amount, state: 'Settled' } });
+      }
+      await dashboardRefund('card', 300);
+      await dashboardRefund('cash-5', 201);
+      await applied(refundFor(order, session, [{ line: a, quantity: 1 }], 499, 2, -2), 499);
+      expect(await refundedOf(order.id)).toBe(paid);
+    });
+
     it('V4: a full refund includes the bridge in its total but not its cash rounding', async () => {
       const session = await openSession();
       const { order, paid, a, b } = await sellRounded([{ unitPriceMinor: 1000 }, { unitPriceMinor: 503 }], -2, -1);

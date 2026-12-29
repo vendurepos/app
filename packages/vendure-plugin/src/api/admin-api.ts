@@ -12,7 +12,7 @@ import { loggerCtx } from '../service/errors';
 import { OrderCreateService } from '../service/order-create.service';
 import type { OrderCreateResult } from '../service/order-create.service';
 import { PendingRefundReconciler } from '../service/pending-refund-reconciler';
-import { paidItemPrices, refundAbovePaid } from '../service/refund-items-left';
+import { paidItemPrices, refundAbovePaid, refundItemsLeft } from '../service/refund-items-left';
 import { isTallyStripePayment } from '../service/stripe-marker';
 import { isPosOrder } from './shop-api';
 
@@ -71,12 +71,23 @@ type TallyPaidItemPrice {
   paidWithTax: Money!
 }
 
+"How many of an item of a till order can still be refunded at the till."
+type TallyRefundItemsLeft {
+  orderLineId: ID!
+  "How many of the item order.refund still accepts. Never below 0."
+  quantityLeft: Int!
+  "True when dashboard refunds on several payments name the item and the count can be wrong: they paid less than they name, or one of them failed. Check the order before refunding more."
+  uncertain: Boolean!
+}
+
 extend type Query {
   tallyNeedsAdminCommands: [TallyNeedsAdminCommand!]!
   "The active channel's customer-display devices, most recent till call first. Needs TallyPosResetDisplayDevice."
   tallyDisplayDevices: [TallyDisplayDevice!]!
   "The items of a till order in the active channel that have their own till discount. Empty for any other order. Needs ReadOrder."
   tallyPaidItemPrices(orderId: ID!): [TallyPaidItemPrice!]!
+  "The items of a till order in the active channel with what is left to refund. Empty for any other order. Needs ReadOrder."
+  tallyRefundItemsLeft(orderId: ID!): [TallyRefundItemsLeft!]!
 }
 
 "A refund tallyReconcilePendingRefunds checked, or found at Stripe and recorded."
@@ -193,6 +204,13 @@ export class TallyAdminResolver {
   async tallyPaidItemPrices(@Ctx() ctx: RequestContext, @Args() { orderId }: { orderId: ID }) {
     const order = await this.connection.getRepository(ctx, Order).findOne({ where: { id: orderId, channels: { id: ctx.channelId } } });
     return order && isPosOrder(order.customFields as Parameters<typeof isPosOrder>[0]) ? paidItemPrices(this.connection, ctx, order.id) : [];
+  }
+
+  @Query()
+  @Allow(Permission.ReadOrder)
+  async tallyRefundItemsLeft(@Ctx() ctx: RequestContext, @Args() { orderId }: { orderId: ID }) {
+    const order = await this.connection.getRepository(ctx, Order).findOne({ where: { id: orderId, channels: { id: ctx.channelId } } });
+    return order && isPosOrder(order.customFields as Parameters<typeof isPosOrder>[0]) ? refundItemsLeft(this.connection, ctx, order.id) : [];
   }
 
   @Mutation()
