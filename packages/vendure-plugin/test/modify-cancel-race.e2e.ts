@@ -151,9 +151,7 @@ describe('#1317: a modify and a cancel, or two modifies, of one till order at on
   }
   const kept = { state: 'Modifying' };
   const shows = (quantity: number, totalWithTax: number) => ({ ...kept, totalWithTax, lines: [{ quantity }] });
-  const failed = { errors: ['Another change was running at the same moment, so this change was not saved. '
-    + 'If it paid money back, the refund may already be paid: check the payment provider first. '
-    + 'If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.'] };
+  const failed = { errors: ['Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.'] };
   const surcharge = { adjustOrderLines: undefined, surcharges: [{ description: 'Gift wrap', price: 100, priceIncludesTax: true }] };
   it.each<[string, number, Record<string, unknown>, Level, Awaited<ReturnType<typeof facts>>, Answer]>([
     ['1: a modify to 5', 5, {}, 'read committed', { total: 5000, lines: [{ quantity: 5, stock: -2, allocated: 3 }], refunds: [] }, shows(5, 5000)],
@@ -237,9 +235,9 @@ describe('#1317: a modify and a cancel, or two modifies, of one till order at on
     }
   }
 
-  it('12: an order that is not a till order is modified without the lock, a till order with it', async () => {
+  it('12: modifying a web order or a till order waits for the order lock before reaching Vendure', async () => {
     const sale = await modifying([MUG], makeStorefront);
-    expect(await reachesVendure(sale)).toBe(true);
+    expect(await reachesVendure(sale)).toBe(false);
     expect(await modify(sale, 0, 5)).toEqual(shows(5, 5000));
     expect(await facts(sale)).toEqual({ total: 5000, lines: [{ quantity: 5, stock: -3, allocated: 2 }], refunds: [] });
     vi.restoreAllMocks();
