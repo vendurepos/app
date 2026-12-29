@@ -155,6 +155,8 @@ async function refundedItems(connection: TransactionalConnection, ctx: RequestCo
 /** What the till counts with for a line of the order: `quantity` and the line's price for it, after dashboard returns to stock are added back. */
 export type RefundableLine = {
   id: ID; quantity: number; proratedLinePriceWithTax: number; refunded: number; uncertain: boolean; cancelled: number; refundAsAmount: boolean;
+  /** On how many items the line's till discount was given: those placed, or on an edited order those it has now. */
+  discountQuantity: number;
 };
 
 // Allow one minute between the dashboard's cancel and the start of its refund.
@@ -196,7 +198,8 @@ export async function refundableLines(connection: TransactionalConnection, ctx: 
     const cancelled = Math.max(0, placed - Math.max(quantity, refunded));
     // #1430: the till shows this item also with 0 left, and says to refund it as an amount if it was not paid back.
     const refundAsAmount = failedLines.some(row => row.quantity > 0 && String(row.orderLineId) === id) || (edited && dashboard > 0 && cancelled === 0);
-    return { id: line.id, quantity, proratedLinePriceWithTax: priced.proratedLinePriceWithTax, refunded, uncertain, cancelled, refundAsAmount };
+    return { id: line.id, quantity, proratedLinePriceWithTax: priced.proratedLinePriceWithTax, refunded, uncertain, cancelled, refundAsAmount,
+      discountQuantity: edited ? quantity : placed };
   });
 }
 
@@ -204,8 +207,8 @@ export async function refundItemsLeft(connection: TransactionalConnection, ctx: 
   const payments = await connection.getRepository(ctx, Payment).find({ where: { order: { id: orderId } }, relations: ['refunds', 'refunds.lines'] });
   const lines = await connection.getRepository(ctx, OrderLine).find({ where: { order: { id: orderId } } });
   const items = await refundableLines(connection, ctx, orderId, lines, payments.flatMap(payment => payment.refunds));
-  return items.map(({ id, quantity, refunded, uncertain, proratedLinePriceWithTax, cancelled, refundAsAmount }) => ({
-    orderLineId: id, quantityLeft: Math.max(0, quantity - refunded), uncertain, quantity, lineTotalWithTax: proratedLinePriceWithTax, cancelled, refundAsAmount,
+  return items.map(({ id, quantity, refunded, uncertain, proratedLinePriceWithTax, cancelled, refundAsAmount, discountQuantity }) => ({
+    orderLineId: id, quantityLeft: Math.max(0, quantity - refunded), uncertain, quantity, lineTotalWithTax: proratedLinePriceWithTax, cancelled, refundAsAmount, discountQuantity,
   }));
 }
 

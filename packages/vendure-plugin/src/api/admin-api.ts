@@ -84,6 +84,8 @@ type TallyRefundItemsLeft {
   lineTotalWithTax: Money!
   "How many were cancelled in Vendure without a refund the store can match, and were not refunded since. The till cannot refund these; the dashboard can. On an order that was edited after the sale it can be too low."
   cancelled: Int!
+  "How many items the line's till discount was given on. Each item left carries discount / discountQuantity of it."
+  discountQuantity: Int!
   "True when the count can be one too few and the store cannot tell: a refund of the item failed after it was counted, or the order was edited after the sale. If the item was not paid back, refund it as an amount."
   refundAsAmount: Boolean!
 }
