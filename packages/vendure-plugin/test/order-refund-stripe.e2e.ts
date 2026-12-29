@@ -3479,7 +3479,7 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await returnToStock(order, one)).toEqual({ cancelOrder: { state: 'PaymentSettled' } });
     expect(await dashboardRefund(encoded, 1000, one)).toEqual(settled(1000));
     expect(await mugLine()).toEqual({ quantity: 1, placed: 3 });
-    await soldRow(order, 3000, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled: 1, discountQuantity: 1 });
+    await soldRow(order, 3000, { quantityLeft: 0, quantity: 1, lineTotalWithTax: 1000, cancelled: 1, refundAsAmount: true, discountQuantity: 1 });
   });
 
   [
@@ -3726,13 +3726,17 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await paidBack(order)).toBe(3000);
   });
 
-  it('(da2) an admin lowers three mugs to two and the edit pays the third back: it is cancelled and has no mark (#1428)', async () => {
+  it('(da2) known limit: an admin lowers three mugs to two and the edit pays the third back: the till is offered one mug too few, with the mark, and pays the last as an amount (#1440)', async () => {
     const { order, encoded, mug, to, modify, capture } = await authorizedSale(3);
     await capture();
     await to('Modifying');
     await modify({ adjustOrderLines: [{ orderLineId: mug.id, quantity: 2 }], refunds: [{ paymentId: encoded, amount: 1000, reason: 'One less' }] });
     await to('PaymentSettled');
-    await soldRow(order, 3000, { quantityLeft: 1, quantity: 2, lineTotalWithTax: 2000, cancelled: 1, discountQuantity: 2 });
+    await soldRow(order, 3000, { quantityLeft: 1, quantity: 2, lineTotalWithTax: 2000, cancelled: 1, refundAsAmount: true, discountQuantity: 2 });
+    expect(await post(await tillMugs(order, 3000, 1))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+    await soldLeft(order, 3000, { quantityLeft: 0, quantity: 2, lineTotalWithTax: 2000, cancelled: 1, refundAsAmount: true, discountQuantity: 2 });
+    expect(await post(await amountAtTill(order, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+    expect(await paidBack(order)).toBe(3000);
   });
 
   it('(da3) an edited order with only a till refund has no mark (#1428)', async () => {
@@ -3750,6 +3754,13 @@ describe('order.refund on Stripe Terminal tenders', () => {
     // The third mug was paid too, but the till can only pay it back as an amount.
     expect(await post(await amountAtTill(order, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
     expect(await paidBack(order)).toBe(3000);
+  });
+
+  it('(da5) an order that was never edited and has no failed refund has no mark, also with an item cancelled and another refunded in the dashboard (#1440)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 3 });
+    expect(await returnToStock(order, itemOf(order, 3000))).toEqual({ cancelOrder: { state: 'Delivered' } });
+    expect(await refundOf({ paymentId: encoded, amount: 1000, lines: itemOf(order, 3000), reason: 'Other' })).toEqual(settled(1000));
+    await soldLeft(order, 3000, { quantityLeft: 1, quantity: 2, lineTotalWithTax: 2000, cancelled: 1, refundAsAmount: false });
   });
 
   // #1433: a cancelled item keeps its own part of the till discount.
@@ -3804,13 +3815,13 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await post(await tillMugs(order, 2000, 1))).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds' } });
   });
 
-  it('(ba7) an order edit that takes one of three mugs with 6.00 off away pays 10.00 back, and the till refunds a mug at 7.00 (#1433)', async () => {
+  it('(ba7) known limit, marked: an order edit that takes one of three mugs with 6.00 off away pays 10.00 back, and the till refunds a mug at 7.00 (#1433, #1440)', async () => {
     const { order, encoded, mug, to, modify, capture } = await authorizedSale(3, 480);
     await capture();
     await to('Modifying');
     await modify({ adjustOrderLines: [{ orderLineId: mug.id, quantity: 2 }], refunds: [{ paymentId: encoded, amount: 1000, reason: 'One less' }] });
     await to('PaymentSettled');
-    await soldRow(order, 3000, { quantityLeft: 1, quantity: 2, lineTotalWithTax: 2000, cancelled: 1, discountQuantity: 2 });
+    await soldRow(order, 3000, { quantityLeft: 1, quantity: 2, lineTotalWithTax: 2000, cancelled: 1, refundAsAmount: true, discountQuantity: 2 });
     expect(await post(await tillMugs(order, 3000, 1, 700))).toMatchObject({ status: 'applied', refund: { totalMinor: 700 } });
     expect(await post(await tillMugs(order, 3000, 1))).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds' } });
   });

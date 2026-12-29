@@ -197,7 +197,8 @@ export async function refundableLines(connection: TransactionalConnection, ctx: 
     if (priced !== line) priced.quantity = quantity;
     const cancelled = Math.max(0, placed - Math.max(quantity, refunded));
     // #1430: the till shows this item also with 0 left, and says to refund it as an amount if it was not paid back.
-    const refundAsAmount = failedLines.some(row => row.quantity > 0 && String(row.orderLineId) === id) || (edited && dashboard > 0 && cancelled === 0);
+    // #1440: also when the edit took items off, where the count can be one too few.
+    const refundAsAmount = failedLines.some(row => row.quantity > 0 && String(row.orderLineId) === id) || (edited && dashboard > 0);
     return { id: line.id, quantity, proratedLinePriceWithTax: priced.proratedLinePriceWithTax, refunded, uncertain, cancelled, refundAsAmount,
       discountQuantity: edited ? quantity : placed };
   });
