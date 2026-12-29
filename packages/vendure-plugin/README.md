@@ -585,9 +585,13 @@ The Admin query `tallyPaidItemPrices(orderId: ID!)` (`ReadOrder`) answers, for e
 
 ### Items left to refund
 
-The Admin query `tallyRefundItemsLeft(orderId: ID!)` (`ReadOrder`) answers, for each item of a till order, `orderLineId`, `quantityLeft` (how many `order.refund` still accepts) and `uncertain`. `/tally/v1/info` lists it as `refundItemsLeft: { v: 1 }`.
+The Admin query `tallyRefundItemsLeft(orderId: ID!)` (`ReadOrder`) answers, for each item of a till order, `orderLineId`, `quantityLeft` (how many `order.refund` still accepts), `uncertain`, `quantity`, `lineTotalWithTax`, `cancelled` and `refundAsAmount`. `/tally/v1/info` lists it as `refundItemsLeft: { v: 1 }`.
 
 Vendure's dashboard names an item on every payment that a refund is split over. The plugin counts such an item once: the larger of what one payment's dashboard refunds name and what the refunds together paid for. The same stored refunds can also mean two items: each refunded for a part of its price, or the first one paid back as an amount after its refund failed. `uncertain` is then `true`, and someone should check the order before refunding more.
+
+"Return to stock" in the dashboard's refund window cancels the items before it refunds them, which lowers the line's quantity. The plugin adds them back when the refund names the same item, quantity and reason and starts within a minute of the cancel. `quantity` and `lineTotalWithTax` are the line's quantity and price with those items; use them in place of the order line's own. An item that was cancelled without such a refund is in `cancelled`. The till cannot refund it, because the customer may have been paid back as an amount; if not, refund it in the dashboard. Clear "Return to stock" there when the whole line is cancelled already, or Vendure stops the refund. An amount that is refunded without choosing items is never counted as an item, so the till can still offer that item.
+
+`refundAsAmount` is `true` in two cases where the count can be one too few. A card refund that fails after it was accepted keeps its items: they still count as refunded, and only the money is owed (ADR 0010). When it is paid again together with its item, that item counts twice. And on an order that an admin edited after the sale, items that the dashboard returned to stock are not added back. If the item was not paid back yet, refund it as an amount without choosing the item. An amount does not put the item back into stock, so an admin does that by hand. A line in the data of the `quantity_exceeds` refusal has `refundAsAmount: true` in the same cases. One case has no mark (#1437): an admin raised the quantity of an item after the sale, and one was cancelled later without a refund that counts. The till then offers one too few and `cancelled` does not show it. Refund that one as an amount.
 
 ### Refunds that stay Pending
 

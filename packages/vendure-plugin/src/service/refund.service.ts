@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
-  Cancellation, FulfillmentLine, Logger, Order, OrderLine, OrderService, Payment, Refund, RequestContext, StockMovementService, TransactionalConnection, idsAreEqual, isGraphQlErrorResult,
+  Cancellation, FulfillmentLine, Logger, Order, OrderService, Payment, Refund, RequestContext, StockMovementService, TransactionalConnection, idsAreEqual, isGraphQlErrorResult,
 } from '@vendure/core';
 import type { ID } from '@vendure/core';
 import { IsNull, MoreThan, Not } from 'typeorm';
@@ -22,7 +22,7 @@ import { OrderCreateService } from './order-create.service';
 import { PaymentMethodsService, handlerLabel } from './payment-methods.service';
 import { PendingRefundReconciler, STRIPE_AMOUNT_DECIMALS } from './pending-refund-reconciler';
 import { refundDoubts } from './refund-doubt';
-import { refundedItems } from './refund-items-left';
+import { refundableLines, type RefundableLine } from './refund-items-left';
 import { RefundRefusals } from './refund-refusals';
 import { RegisterService } from './register.service';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, roundingReturned, saleCashRoundingMinor } from './refund-line-totals';
@@ -268,32 +268,37 @@ export class RefundService {
         // ADR 0010 d4: a marked-failed refund's lines stay refunded.
         const previous = payments.flatMap(payment => payment.refunds).filter(refund => refund.state !== 'Failed' || isMarkedFailed(refund));
         const returned = roundingReturned(payments.flatMap(payment => payment.refunds));
+        const items = await refundableLines(this.connection, tx, order.id, order.lines, payments.flatMap(payment => payment.refunds));
+        const counted = { lines: items, surcharges: order.surcharges, customFields: order.customFields };
         const lines = payload.lines.map((input, index) => {
           const decoded = this.orders.decodeId(input.orderLineId);
           const line = decoded === undefined ? undefined : order.lines.find(line => idsAreEqual(line.id, decoded));
           if (!line) throw new Unstored(refuse(id, 'invalid_payload',
             `lines[${index}].orderLineId: no line ${input.orderLineId} on order ${payload.orderId}`));
-          return { input, line };
+          return { input, line, item: items.find(item => idsAreEqual(item.id, line.id))! };
         });
-        const items = await refundedItems(this.connection, tx, order.id, payments.flatMap(payment => payment.refunds));
-        const refundedOf = (line: OrderLine) => items.get(String(line.id))?.refunded ?? 0;
+        const refundedOf = (line: RefundableLine) => line.refunded;
         // #460: the line totals after their till discounts; refused (lines only) when the discounts cannot be placed.
-        const lineTotals = lineTotalsForRefund(order, lines.map(({ input, line }) => ({ line, quantity: input.quantity })), refundedOf,
+        const lineTotals = lineTotalsForRefund(counted, lines.map(({ input, item }) => ({ line: item, quantity: input.quantity })), refundedOf,
           previous.some(refund => refund.lines.length > 0));
         const totals = 'totals' in lineTotals ? lineTotals.totals : new Map<ID, number>();
         // ADR 0007: a line's share of its total, so a whole line is the line total and partial refunds add up to it.
-        const shareOf = (line: OrderLine, quantity: number) => {
+        const shareOf = (line: RefundableLine, quantity: number) => {
           if (line.quantity === 0) return 0;
           const before = refundedOf(line);
           const total = totals.get(line.id)!;
           return Math.round((before + quantity) * total / line.quantity) - Math.round(before * total / line.quantity);
         };
-        const over = lines.map(({ input, line }) => ({
+        const over = lines.map(({ input, item }) => ({
           orderLineId: input.orderLineId, quantity: input.quantity,
-          refundableQuantity: line.quantity - refundedOf(line),
+          refundableQuantity: item.quantity - item.refunded,
+          ...(item.cancelled ? { cancelled: item.cancelled } : {}),
+          ...(item.refundAsAmount ? { refundAsAmount: true } : {}),
         })).filter(line => line.quantity > line.refundableQuantity);
         if (over.length) throw await unlessHeld(new Unstored(refuse(id, 'quantity_exceeds',
-          'A refunded quantity is more than the line has left to refund', { lines: over })));
+          'A refunded quantity is more than the line has left to refund'
+          + (over.some(row => row.cancelled) ? '. Items that were cancelled in Vendure can only be refunded in its dashboard' : ''),
+          { lines: over })));
         if (!lines.length && shippingMinor === 0 && adjustmentMinor === 0) throw await unlessHeld(new Unstored(refuse(id, 'nothing_to_refund', 'Nothing to refund')));
         if ('refuse' in lineTotals && lines.length) throw await unlessHeld(new Unstored(refuse(id, 'discount_unlinked', REFUND_DISCOUNT_UNLINKED_MESSAGE)));
         // A marked-failed refund's shipping never reached the customer.
@@ -304,11 +309,11 @@ export class RefundService {
         const methods = await this.tenderMethods.tallyMethods(tx);
         const moneyRemainder = tenders.reduce((sum, payment) => sum + remainderOf(payment), 0);
         // Money P2 #2: the refund taking everything left on the lines also takes the order's rounding bridge.
-        const roundingMinor = roundingForRefund(order, lines.map(({ input, line }) => ({ line, quantity: input.quantity })), refundedOf, returned);
-        const raw = lines.reduce((sum, { input, line }) => sum + shareOf(line, input.quantity), 0) + shippingMinor + adjustmentMinor
+        const roundingMinor = roundingForRefund(counted, lines.map(({ input, item }) => ({ line: item, quantity: input.quantity })), refundedOf, returned);
+        const raw = lines.reduce((sum, { input, item }) => sum + shareOf(item, input.quantity), 0) + shippingMinor + adjustmentMinor
           + roundingMinor;
         // TallyUI ADR-094: the cash rounding part of that, recorded on the command's first Refund for the v4 sales report.
-        const cashRoundingMinor = cashRoundingForRefund(order, lines.map(({ input, line }) => ({ line, quantity: input.quantity })), refundedOf, returned);
+        const cashRoundingMinor = cashRoundingForRefund(counted, lines.map(({ input, item }) => ({ line: item, quantity: input.quantity })), refundedOf, returned);
         // ADR 0009 item 6: on v2 the till names the cash rounding this refund returns; it must be the server's figure.
         const roundingRefusal = version >= 2
           ? cashRoundingRefusal(payload.cashRoundingMinor ?? 0, saleCashRoundingMinor(order), cashRoundingMinor, returned) : undefined;

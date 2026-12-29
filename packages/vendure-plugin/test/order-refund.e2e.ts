@@ -1210,7 +1210,7 @@ describe('order.refund v1', () => {
           const { metadata } = await refunds.findOneByOrFail({ id });
           await refunds.update(id, { state: 'Failed', metadata: { ...metadata, tallyFailedObservedAt: new Date().toISOString() } as Refund['metadata'] });
           await refused(refundFor(order, session), order.id, 'quantity_exceeds', 'A refunded quantity is more than the line has left to refund',
-            { lines: [{ orderLineId: line.id, quantity: 2, refundableQuantity: 1 }] });
+            { lines: [{ orderLineId: line.id, quantity: 2, refundableQuantity: 1, refundAsAmount: true }] });
           expect(await post(refundFor(order, session, { lines }, { [line.id]: 1 })))
             .toMatchObject({ status: 'applied', refund: { totalMinor: secondShare } });
         } else {

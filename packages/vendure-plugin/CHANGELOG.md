@@ -4,11 +4,13 @@
 
 ### Added
 
-- **The till can ask how many of each item are left to refund (#1425).** The new Admin query `tallyRefundItemsLeft` answers it, and says when dashboard refunds on several payments cannot be counted with certainty. `/tally/v1/info` lists `refundItemsLeft: { v: 1 }`.
+- **The till can ask how many of each item are left to refund (#1425).** The new Admin query `tallyRefundItemsLeft` answers it, and says when dashboard refunds on several payments cannot be counted with certainty. It also gives the quantity and the price to count with, and how many items were cancelled in the dashboard and can only be refunded there (#1428). `/tally/v1/info` lists `refundItemsLeft: { v: 1 }`.
 
 ### Fixed
 
 - **An item refunded in the dashboard over two payments counted as two items at the till (#1425).** With two mugs sold and one refunded that way, the till refused to refund the second. Now it counts once. The till offers the second mug when its app reads the new count; an older app still does not. **Known limit:** two items that were each refunded for a part of their price, on different payments, are stored in the same way and also count as one.
+- **An item refunded in the dashboard with "Return to stock" was taken off twice at the till (#1428).** The dashboard ticks that box by itself. With two mugs sold and one refunded that way, the till refused to refund the second. Now it counts once, also for orders refunded before this version. The till offers the second mug when its app reads the new count; an older app still does not. **Known limits:** the till offers too few when the refund failed after the items went back to stock and was made again more than a minute later or with the box still ticked, and when it names another quantity than the cancel; refund the rest in the dashboard. On an order that was edited after the sale it can also offer one too few; refund that one as an amount. When an item with a till discount was cancelled without a refund, the till still spreads the discount over the items that are left, so it pays back too little for them; refund those in the dashboard too.
+- **The till can say why an item is not offered after a failed refund (#1430).** A card refund that fails after it was accepted keeps its items, and only the money is paid again. When it was paid again together with its item, the till no longer offered the next item and gave no way forward. `tallyRefundItemsLeft` and the refusal now have `refundAsAmount: true` for such an item, and for an item that was refunded in the dashboard on an order edited after the sale. A till that reads it says to refund the item as an amount. An older app does not show it. What is counted does not change. **Known limit:** an amount does not put the item back into stock; an admin does that by hand.
 
 ## 0.21.0 (2026-12-28)
 
