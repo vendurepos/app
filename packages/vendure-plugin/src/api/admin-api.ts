@@ -82,7 +82,7 @@ type TallyRefundItemsLeft {
   quantity: Int!
   "The line's price with tax for that quantity, before the till's discount. Use it in place of proratedLinePriceWithTax."
   lineTotalWithTax: Money!
-  "How many were cancelled in Vendure without a refund the store can match, and were not refunded since. The till cannot refund these; the dashboard can. On an order that was edited after the sale it can be too low; refundAsAmount is then true."
+  "How many were cancelled in Vendure without a refund the store can match, and were not refunded since. The till cannot refund these; the dashboard can. On an order that was edited after the sale it can be too low."
   cancelled: Int!
   "How many items the line's till discount was given on. Each item left carries discount / discountQuantity of it."
   discountQuantity: Int!
