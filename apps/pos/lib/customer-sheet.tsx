@@ -115,7 +115,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
       {/* The body scrolls so the Save and Close footer stays on screen when the address editor makes the sheet taller than the window. */}
       <ScrollView testID="customer-sheet-body" className="flex-1" contentContainerClassName="gap-4">
       <CustomerForm values={values} onChangeField={(field, value) => { setValues(current => ({ ...current, [field]: value })); setError(null); }} showAddress={false}
-        addresses={source.stored ? addressValue : undefined} onChangeAddresses={changeAddresses} countries={source.countries} />
+        addresses={source.stored ? addressValue : undefined} onChangeAddresses={changeAddresses} countries={source.countries} billingEmail={false} />
       {source.inVendure && <Text testID="customer-sheet-address-vendure" className="px-4 text-sm text-muted-foreground">{t('vendurepos.customer_sheet.address_vendure')}</Text>}
       {row !== null && canRemoveAddress && removable.length > 0 && <VStack testID="customer-sheet-saved-addresses" className="gap-1 px-4">
         {removable.map(a => <VStack key={a.id} className="gap-1">

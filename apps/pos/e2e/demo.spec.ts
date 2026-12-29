@@ -959,6 +959,9 @@ test('the customer sheet body scrolls on a short screen; Save and Close stay on 
   await expect(sheet.getByTestId('customer-sheet-close')).toBeInViewport();
   // An empty address line 1 is refused before any request; the refusal shows on screen, not below the order history.
   await sheet.getByTestId('customer-form-addresses-billing-edit').click();
+  await expect(sheet.getByTestId('customer-form-addresses-billing-address1')).toBeVisible();
+  // A Vendure address has no email (#461).
+  await expect(sheet.getByTestId('customer-form-addresses-billing-email')).toHaveCount(0);
   await sheet.getByTestId('customer-form-addresses-billing-address1').fill('');
   await expect(sheet.getByTestId('customer-sheet-address-unsaved')).toHaveText('Save or undo the address changes before removing an address.');
   await sheet.getByTestId('customer-sheet-save').click();
@@ -3397,6 +3400,13 @@ test("Reports › the store's Refunds card opens the Refunds panel with the stor
   await page.screenshot({ path: test.info().outputPath('10s-reports-refunds-store-vendurepos.png') });
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
   expect(download.suggestedFilename()).toMatch(/^sales-refunds-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
+
+  // The row opens its order (#1387); the order sheet shows the reference without the #.
+  const reference = (await row.textContent())!.match(/#(DEMO-\d{6})/)![1];
+  await page.getByTestId('detail-panel-row-0-open').click();
+  await expect(page.getByTestId('detail-panel')).toHaveCount(0);
+  await expect(page.getByTestId('reports-panel')).toHaveCount(0);
+  await expect(page.getByTestId('order-sheet-detail')).toContainText(reference);
 });
 
 test("Reports › a refund the card processor reversed is listed as reversed in the store's Refunds panel", async ({ page }) => {

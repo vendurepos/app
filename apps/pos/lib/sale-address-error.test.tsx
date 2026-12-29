@@ -31,6 +31,19 @@ const GERMAN = { ...APP_CATALOGUES, de: {
   'pos_sale.address_change_refused': 'Die Adresse kann jetzt nicht geändert werden.',
 } };
 
+it('the billing address has no email field (#461)', async () => {
+  const { SaleAddress } = await import('./sale-customer');
+  const pin = { editable: true, editing: { value: { billing: { address1: 'Hauptstraße 1', country: 'DE' } } } } as unknown as Parameters<typeof SaleAddress>[0]['pin'];
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const byId = (id: string) => host.querySelector<HTMLElement>(`[data-testid="sale-address-editor-billing-${id}"]`);
+  await act(async () => root.render(<SaleAddress pin={pin} />));
+  await act(async () => byId('edit')!.click());
+  expect(byId('address1')).not.toBeNull();
+  expect(byId('email')).toBeNull();
+  await act(async () => root.unmount());
+});
+
 async function refusedSave(locale: 'de' | 'en') {
   const { ADDRESS_CHANGE_REFUSED } = await import('@tallyui/pos');
   const { I18nProvider, saleErrorText, useT } = await import('@tallyui/components');

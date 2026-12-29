@@ -37,11 +37,12 @@ export function paymentCancelledLines(view: Pick<ReportsView, 'paymentCancelled'
   return lines;
 }
 
-export function ReportsPanel({ session, units, orders, refunds, products, traits, collections, currency, timezone, drawer, closures, onOpenOrders }: {
+export function ReportsPanel({ session, units, orders, refunds, products, traits, collections, currency, timezone, drawer, closures, onOpenOrders, onOpenOrder }: {
   collections: readonly CollectionImage[] | null;
   products: readonly unknown[]; traits: ProductTraits<any>;
   session: Session | null; units: VendureMoneyUnits | null; orders: RxCollection<PosOrder> | null; refunds: PosRefundCollection | null; currency: string; timezone: string; drawer?: ReactNode; closures?: ReactNode;
   onOpenOrders: () => void;
+  onOpenOrder(orderId: string): void;
 }) {
   const t = useAppT();
   const locale = useDateLocale();
@@ -161,6 +162,7 @@ export function ReportsPanel({ session, units, orders, refunds, products, traits
         figures={view.figures} currency={currency} scope={panelScope(view.figures, view.tillOnly)} cashierName={shownCashierName}
         refunds={panelRefunds} refundTime={(refund) => refundTimeOfDay(refund.at, timezone, locale)}
         onClose={() => setOpenCard(null)}
+        onOpenOrder={(orderId) => { setOpenCard(null); onOpenOrder(orderId); }}
         onExportCsv={Platform.OS === 'web' ? (csv, filename) => {
           setExportFailed(false);
           downloadCsv(csv, panelCsvFileName(openCard!, filename, view.tillOnly));
