@@ -10257,3 +10257,84 @@ test.describe('on an en-GB device', () => {
     await expect(row).not.toContainText(/\b[AP]M/);
   });
 });
+
+/** The later chunk (components/later-screens.ts): the till, Settings and the display page, fetched after the first screen. */
+const LATER_CHUNK = /\/_expo\/static\/js\/web\/later-screens-[^/]*\.js$/;
+
+test("the first screen does not wait for the till's code", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(LATER_CHUNK, async (route) => { await gate; await route.continue(); });
+  const asked = page.waitForRequest(LATER_CHUNK);
+  await page.goto('/demo');
+  await expect(page.getByTestId('demo-enter')).toBeVisible();
+  await asked;
+  await page.getByTestId('demo-enter').click();
+  await expect(page.getByTestId('later-screen-loading')).toHaveText(APP_EN['vendurepos.later_screen.loading']);
+  await expect(page.getByTestId('register-bar-cashier')).toHaveCount(0);
+  release();
+  await expectSignedIn(page);
+  await expect(page.getByTestId('later-screen-loading')).toHaveCount(0);
+});
+
+test('once the first screen has loaded, the till sells, prints, refunds, reports and opens Settings with every script request cut', async ({ page }) => {
+  const loaded = page.waitForResponse(LATER_CHUNK);
+  await page.goto('/demo');
+  expect(await (await loaded).finished()).toBeNull();
+  const cut: string[] = [];
+  await page.route('**/_expo/static/js/**', (route) => { cut.push(route.request().url()); return route.abort(); });
+
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  // One mug, €8.00 + 19 % = €9.52, paid in cash.
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  await checkout(page);
+  const tender = page.getByTestId('tender-pane');
+  await expectBalanceAsEntry(page, '€9.52');
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await tender.getByTestId('tender-complete').click();
+  const receipt = page.getByTestId('receipt');
+  await expect(receipt.getByTestId('receipt-total')).toHaveText('€9.52');
+  await recordPrints(page);
+  await receipt.getByTestId('receipt-print').click();
+  await page.getByTestId('receipt-print-button').click();
+  await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
+  expect(await page.evaluate(() => window.printedHtml.at(-1))).toContain('Tally Fixture Mug');
+  await receipt.getByTestId('new-sale').click();
+
+  await page.getByTestId('orders-open').click();
+  await chooseTillOrders(page);
+  const panel = page.getByTestId('orders-panel');
+  await expect(panel.getByText(/· Synced$/)).toHaveCount(1);
+  await panel.getByTestId(/^order-open-/).first().click();
+  const sheet = page.getByTestId('refund-sheet');
+  await sheet.getByTestId('refund-start').click();
+  await sheet.getByTestId(/^refund-qty-/).first().fill('1');
+  await sheet.getByTestId('refund-reason').fill('Damaged');
+  await expect(sheet.getByTestId('refund-total')).toHaveText('Refund €9.52');
+  await sheet.getByTestId('refund-submit').click();
+  await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €9.52 to the original payment.');
+
+  await page.getByTestId('reports-open').click();
+  await expect(page.getByTestId('reports-panel')).toBeVisible();
+  await expect(page.getByTestId('hero-total')).toContainText('€');
+  await openSettings(page, 'printing');
+  await expect(page.getByTestId('settings-section-printing')).toHaveAttribute('aria-selected', 'true');
+  expect(cut).toEqual([]);
+});
+
+test('a till whose code could not load says so and loads it when the connection is back', async ({ page }) => {
+  await page.route(LATER_CHUNK, (route) => route.abort());
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expect(page.getByTestId('later-screen-failed')).toHaveText(APP_EN['vendurepos.later_screen.failed']);
+  await expect(page.getByTestId('later-screen-reload')).toBeVisible();
+  // Lost if the page reloads: the till must open in this same page.
+  await page.evaluate(() => { document.documentElement.dataset.samePage = 'yes'; });
+  await page.unroute(LATER_CHUNK);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expectSignedIn(page);
+  await expect(page.locator('html')).toHaveAttribute('data-same-page', 'yes');
+});

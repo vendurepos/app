@@ -7,7 +7,7 @@ import type { Session } from './session';
 import { shownStore, storeAnswer, type StoreSales } from './store-sales';
 import { isOneDay } from './till-reports';
 
-// The browser's online signal, as app/index.tsx reads it; a platform without navigator counts as online.
+// The browser's online signal, as components/till-screen.tsx reads it; a platform without navigator counts as online.
 const isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;
 
 /**

@@ -51,7 +51,7 @@ function envelope({ tiles = defaultPaymentMethods(), direct = false }: { tiles?:
     const method = wireMethodOf(tile);
     builder.addPayment({ method, ...(tile.id !== method ? { methodId: tile.id } : {}), amountMinor });
   }
-  // useSale's finalize options, as app/index.tsx sets them: no taxContextFor, so no taxLocation.
+  // useSale's finalize options, as components/till-screen.tsx sets them: no taxContextFor, so no taxLocation.
   const order = finalizeOrder(builder.getSnapshot(), { registerId: 'register-1', cashierRef: 'cashier', capabilities: { orderCreate: 10, register: 3 } });
   return toOrderCreateEnvelope(order, 'device-1', 1, { maxVersion: 10 });
 }
@@ -78,10 +78,10 @@ it.each([['the stored default customer', false], ['builder.setCustomer directly'
   });
 
 it('no app or lib source sets a tax-by-address hook, and only the 5.2a pin sets sale addresses', () => {
-  // A source check: useSale's options are inline in app/index.tsx, and a spread-in from any other file is caught too.
+  // A source check: useSale's options are inline in components/till-screen.tsx, and a spread-in from any other file is caught too.
   const root = fileURLToPath(new URL('..', import.meta.url).href);
-  const files = ['../app', '.'].flatMap((dir) => sources(fileURLToPath(new URL(dir, import.meta.url).href)));
-  expect(files.some((file) => file.endsWith(join('app', 'index.tsx')))).toBe(true);
+  const files = ['../app', '../components', '.'].flatMap((dir) => sources(fileURLToPath(new URL(dir, import.meta.url).href)));
+  expect(files.some((file) => file.endsWith(join('components', 'till-screen.tsx')))).toBe(true);
   expect(files.filter((file) => /taxContextFor/.test(readFileSync(file, 'utf8')))).toEqual([]);
   // The 5.2a address pin, gated on order.create >= 11, is the only caller of setAddresses.
   expect(files.filter((file) => /setAddresses/.test(readFileSync(file, 'utf8'))).map((file) => relative(root, file)).sort())

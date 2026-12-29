@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-// The till's WIDE_MIN_WIDTH (app/index.tsx): below it the catalogue and the cart are tabs.
+// The till's WIDE_MIN_WIDTH (components/till-screen.tsx): below it the catalogue and the cart are tabs.
 const WIDE_MIN_WIDTH = 768;
 
 // Space grid reads apart so tiles inserted while the catalogue fills can be detected.

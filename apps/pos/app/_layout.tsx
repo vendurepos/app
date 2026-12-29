@@ -2,7 +2,7 @@
 import '../lib/demo/install';
 import { installLogSinks } from '../lib/logging';
 import '../global.css';
-import { FontProvider, I18nProvider, ICON_SETS, IconSetProvider, resolveIconSet, ScaleProvider } from '@tallyui/components';
+import { FontProvider, I18nProvider, ICON_SETS, IconSetProvider, resolveIconSet, ScaleProvider } from '../lib/first-screen';
 import { PortalHost } from '@tallyui/primitives';
 import { ScanHubProvider } from '@tallyui/pos';
 import { Stack } from 'expo-router';
@@ -15,6 +15,7 @@ import { APP_CATALOGUES } from '../lib/app-strings';
 import { useStoredFont } from '../lib/font-setting';
 import { useStoredIcons } from '../lib/icon-setting';
 import { dateLocale, useStoredLanguage } from '../lib/language-setting';
+import { startLaterScreens } from '../lib/later-screens';
 import { printInLightScheme } from '../lib/print-light';
 import { useStoredScale } from '../lib/scale-setting';
 import { SessionProvider } from '../lib/session-context';
@@ -41,6 +42,9 @@ export default function RootLayout() {
   const stackColors = useStackColors();
   const { theme } = useUniwind();
   useEffect(printInLightScheme, []);
+  // Runs after the first screen shows, so the till, printing, payments and refunds are in memory before anyone needs
+  // them, also when the network goes.
+  useEffect(startLaterScreens, []);
 
   return (
     // The web uses TallyUI's root mirror.

@@ -151,13 +151,13 @@ it('builds wires only for fresh refunds and displays the total in ISO units', ()
 });
 
 it('keeps the open register session in the screen, not in the refund sheet (#595)', () => {
-  const till = readFileSync(resolve(__dirname, '../app/index.tsx'), 'utf8');
+  const till = readFileSync(resolve(__dirname, '../components/till-screen.tsx'), 'utf8');
   expect(till).toContain('useOpenSessionId(register.session)');
   expect(till).toContain('openSessionId={openSessionId}');
 });
 
 it('holds catalogue sync and the money panels only for a store-money refusal', () => {
-  const till = readFileSync(resolve(__dirname, '../app/index.tsx'), 'utf8');
+  const till = readFileSync(resolve(__dirname, '../components/till-screen.tsx'), 'utf8');
   expect(till).toContain('useCatalogue(session, moneyHeld)');
   expect(till).toContain("useEffect(() => setMoneyHeld(saleSettings.status === 'store_money'), [saleSettings.status])");
   expect(till).toContain('testID="panel-store-money"');
@@ -167,7 +167,7 @@ it('holds catalogue sync and the money panels only for a store-money refusal', (
 });
 
 it('uses the store converters in both outboxes, the capabilities refresh and the sale settings read', () => {
-  const till = readFileSync(resolve(__dirname, '../app/index.tsx'), 'utf8');
+  const till = readFileSync(resolve(__dirname, '../components/till-screen.tsx'), 'utf8');
   expect(till).toContain('storeOrderTransport(');
   expect(till).toContain('storeRegisterTransport(');
   expect(till).toContain('storeOrderTransport(() => sessionRef.current, () => storeMoney.current)');
