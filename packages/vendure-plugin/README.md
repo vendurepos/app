@@ -591,6 +591,8 @@ Vendure's dashboard names an item on every payment that a refund is split over. 
 
 "Return to stock" in the dashboard's refund window cancels the items before it refunds them, which lowers the line's quantity. The plugin adds them back when the refund names the same item, quantity and reason and starts within a minute of the cancel. `quantity` and `lineTotalWithTax` are the line's quantity and price with those items; use them in place of the order line's own. An item that was cancelled without such a refund is in `cancelled`. The till cannot refund it, because the customer may have been paid back as an amount; if not, refund it in the dashboard.
 
+A card refund that fails after it was accepted keeps its items: they still count as refunded, and only the money is owed (ADR 0010). When it is paid again together with its item, that item counts twice, and `order.refund` refuses one item too many with `quantity_exceeds`. Its data then has `failedRefund: true`. If the item was not paid back yet, refund it as an amount without choosing the item. An amount does not put the item back into stock, so an admin does that by hand.
+
 ### Refunds that stay Pending
 
 A card processor can accept a refund and pay it out later (ADR 0010). The plugin adds a refund process to `paymentOptions.refundProcess` that allows Pending → Pending, so such a refund stays `Pending` until it is known. If you set your own list, keep `defaultRefundProcess` in it. The process also re-reads each refund row under a lock on every transition, under any payment handler. A transition whose stored state has moved on, such as a second admin settling a refund already settled, is refused: `Refund <id> is Settled now, not Pending; reload the order before changing it`.

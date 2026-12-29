@@ -3510,4 +3510,102 @@ describe('order.refund on Stripe Terminal tenders', () => {
     await soldRow(order, 2000, { quantityLeft: 2, quantity: 2, lineTotalWithTax: 2000 });
     await soldRow(order, 5625, { quantityLeft: 1, quantity: 1, lineTotalWithTax: 5625 });
   });
+
+  // #1430: a card refund that Stripe failed after it was counted (ADR 0010 decision 4: "Lines stay refunded").
+  const failedLater = async (order: ReadOrder) => {
+    stripe.at(-1)!.status = 'failed';
+    await adminClient.query(parse('mutation Free($orderId: ID!) { tallyReconcilePendingRefunds(orderId: $orderId) { state } }'), { orderId: order.id });
+  };
+  /** The till refunds `quantity` mugs, and the card part of it fails at Stripe later. */
+  async function tillRefundFails(order: ReadOrder, linePrice: number, quantity: number) {
+    status = 'pending';
+    expect(await post(await tillMugs(order, linePrice, quantity))).toMatchObject({ status: 'applied' });
+    status = 'succeeded';
+    await failedLater(order);
+  }
+  const amountAtTill = async (order: ReadOrder, amount: number) => {
+    const command = await refundFor(order);
+    return { ...command, payload: { ...command.payload, lines: [], shippingMinor: 0, adjustmentMinor: amount, totalMinor: amount } };
+  };
+
+  it('(ca1) a dashboard refund of one of two mugs fails on the card and is paid again there: the till says so and pays the second mug as an amount (#1430)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 }), mug = itemOf(order, 2000);
+    status = 'pending';
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual({ refundOrder: { total: 1000, state: 'Pending' } });
+    status = 'succeeded';
+    await failedLater(order);
+    expect(await dashboardRefund(encoded, 1000, mug)).toEqual(settled(1000));
+    expect(await post(await tillMugs(order, 2000, 1))).toMatchObject({ status: 'rejected',
+      error: { code: 'quantity_exceeds', data: { failedRefund: true, lines: [{ quantity: 1, refundableQuantity: 0 }] } } });
+    expect(await post(await amountAtTill(order, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+  });
+
+  it('(ca2) a till refund of one of two mugs fails on the card and the dashboard pays it: the till says so and pays the second mug as an amount (#1430)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await tillRefundFails(order, 2000, 1);
+    expect(await dashboardRefund(encoded, 1000, itemOf(order, 2000))).toEqual(settled(1000));
+    expect(await post(await tillMugs(order, 2000, 1))).toMatchObject({ status: 'rejected',
+      error: { code: 'quantity_exceeds', data: { failedRefund: true, lines: [{ quantity: 1, refundableQuantity: 0 }] } } });
+    expect(await post(await amountAtTill(order, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+  });
+
+  it('(ca3) four of five mugs refunded in cash and on the card, the card part fails and the dashboard pays it for one mug: the till says so and pays the fifth as an amount (#1430)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['cash', 'card'], { mugs: 5 });
+    // The cash part names the four mugs; the card part that fails names none.
+    await tillRefundFails(order, 5000, 4);
+    expect(await dashboardRefund(encoded, 1000, itemOf(order, 5000))).toEqual(settled(1000));
+    expect(await post(await tillMugs(order, 5000, 1))).toMatchObject({ status: 'rejected',
+      error: { code: 'quantity_exceeds', data: { failedRefund: true, lines: [{ quantity: 1, refundableQuantity: 0 }] } } });
+    expect(await post(await amountAtTill(order, 1000))).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+  });
+
+  it('(ca4) a till refund fails, the till pays the amount, and the second mug is refunded; not a third (#1430)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await tillRefundFails(order, 2000, 1);
+    expect(await post(await amountAtTill(order, 1000))).toMatchObject({ status: 'applied' });
+    expect(await post(await tillMugs(order, 2000, 1))).toMatchObject({ status: 'applied' });
+    expect(await post(await tillMugs(order, 2000, 1))).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds', data: { failedRefund: true } } });
+  });
+
+  it('(ca5) a till refund fails, the till pays the amount, and the dashboard refunds the second mug: the till refunds no third (#1430)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await tillRefundFails(order, 2000, 1);
+    expect(await post(await amountAtTill(order, 1000))).toMatchObject({ status: 'applied' });
+    expect(await dashboardRefund(encoded, 1000, itemOf(order, 2000))).toEqual(settled(1000));
+    expect(await post(await tillMugs(order, 2000, 1))).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds', data: { failedRefund: true } } });
+  });
+
+  it('(ca6) a till refund fails and nobody has paid it yet: the till does not refund that mug again as an item (#1430)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await tillRefundFails(order, 2000, 1);
+    expect(await post(await tillMugs(order, 2000, 2))).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds', data: { failedRefund: true } } });
+    expect(await post(await tillMugs(order, 2000, 1))).toMatchObject({ status: 'applied' });
+  });
+
+  it('(ca7) a till refund of a mug fails and the till refunds the print in its own refund: another print is refused without the mark (#1430)', async () => {
+    const { order } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await tillRefundFails(order, 2000, 1);
+    expect(await post(await tillMugs(order, 5625, 1, 5625))).toMatchObject({ status: 'applied' });
+    const refused = await post(await tillMugs(order, 5625, 1, 5625));
+    expect(refused).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds' } });
+    expect(refused.error!.data).toEqual({ lines: [{ ...itemOf(order, 5625)[0], refundableQuantity: 0 }] });
+  });
+
+  it('(ca8) a dashboard refund that Stripe refused at once was never counted, so a refusal has no mark (#1430)', async () => {
+    const { order, encoded } = await mugAndPrintSale(['card'], { mugs: 2 });
+    await failedRefund(encoded, itemOf(order, 2000));
+    const [stored, ...others] = (await readOrder(order.id)).payments.flatMap(row => row.refunds);
+    expect(others).toEqual([]);
+    expect(stored.state).toBe('Failed');
+    expect(stored.metadata).not.toHaveProperty('tallyFailedObservedAt');
+    const refused = await post(await tillMugs(order, 2000, 3));
+    expect(refused).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds' } });
+    expect(refused.error!.data).toEqual({ lines: [{ ...itemOf(order, 2000, 3)[0], refundableQuantity: 2 }] });
+  });
+
+  it('(ca9) a mug refunded at the till over two cards, the first part fails and the second is paid: the till says so when the mug is asked again (#1430)', async () => {
+    const { order } = await splitRefundFails(1);
+    expect(await post(await tillMugs(order, 1000, 1))).toMatchObject({ status: 'rejected',
+      error: { code: 'quantity_exceeds', data: { failedRefund: true, lines: [{ quantity: 1, refundableQuantity: 0 }] } } });
+  });
 });
