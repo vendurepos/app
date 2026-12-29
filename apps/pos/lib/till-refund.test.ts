@@ -1424,14 +1424,14 @@ describe("the till prices a refund with the store's own count of what is left (a
     refunds: [{ ...refundOf('L1', 0), lines: [], adjustment: refundedMinor, total: refundedMinor }] }] });
   afterEach(() => vi.unstubAllGlobals());
 
-  it.each<{ name: string; discount?: number; snapshot?: string; inVendure?: number; refunds: [Count, number, number][] }>([
+  it.each<{ name: string; discount?: number; snapshot?: string; inVendure?: number; placed?: number; refunds: [Count, number, number][] }>([
     { name: 'ba1: 2 mugs, 5.00 off, 1 cancelled', discount: -500, refunds: [[[1, 1000, 1, 1, 2], 1, 750]] },
     { name: 'ba2: 3 mugs, 6.00 off, 1 cancelled', discount: -600, refunds: [[[2, 2000, 2, 1, 3], 2, 1600]] },
     { name: 'ba3: as ba2, one by one', discount: -600, refunds: [[[2, 2000, 2, 1, 3], 1, 800], [[2, 2000, 1, 1, 3], 1, 800]] },
     { name: 'ba4: 2 mugs, 12.00 off, 1 cancelled', discount: -1200, refunds: [[[1, 1000, 1, 1, 2], 1, 400]] },
     { name: 'ba5: ba1 sold before the links', discount: -500, snapshot: LEGACY, refunds: [[[1, 1000, 1, 1, 2], 1, 750]] },
     { name: 'ba6: 2 mugs, no discount, 1 cancelled', refunds: [[[1, 1000, 1, 1, 2], 1, 1000]] },
-    { name: 'ba7: 3 mugs, 6.00 off, an order edit took 1 away', discount: -600, refunds: [[[2, 2000, 1, 0, 2], 1, 700]] },
+    { name: 'ba7: 3 mugs, 6.00 off, an order edit took 1 away', discount: -600, placed: 3, refunds: [[[2, 2000, 1, 0, 2], 1, 700]] },
     { name: 'bb1: 3 mugs, 6.00 off, 1 refunded, then 1 cancelled', discount: -600, refunds: [[[2, 2000, 1, 1, 3], 1, 800]] },
     { name: 'bb2: 3 mugs, 1.00 off, 1 cancelled, one by one', discount: -100, refunds: [[[2, 2000, 2, 1, 3], 1, 967], [[2, 2000, 1, 1, 3], 1, 966]] },
     { name: 'bb3: 6 mugs, 2.00 off, refunds and cancels in turn', discount: -200,
@@ -1439,10 +1439,10 @@ describe("the till prices a refund with the store's own count of what is left (a
     { name: 'bc1: a discount given on 0 items leaves the line at its total', discount: -500, refunds: [[[1, 1000, 1, 0, 0], 1, 1000]] },
     // Not in the table: only here does the count's line total differ from the order's own (2 mugs, 20.00).
     { name: 'a mug the dashboard refunded and put back in stock counts in the total', discount: -600, inVendure: 2, refunds: [[[3, 3000, 2, 0, 3], 2, 1600]] },
-  ])('$name', ({ discount, snapshot = LINKED, inVendure, refunds: steps }) => {
+  ])('$name', ({ discount, snapshot = LINKED, inVendure, placed, refunds: steps }) => {
     for (const [count, quantity, expected] of steps) {
       const items = inVendure ?? count[0];
-      const mug = { ...line('L1', items, items * 1000), orderPlacedQuantity: count[4] };
+      const mug = { ...line('L1', items, items * 1000), orderPlacedQuantity: placed ?? count[4] };
       const sale = discounted([mug], discount === undefined ? [] : [{ id: 'S1', priceWithTax: discount }], snapshot);
       expect(total(counted(sale, { L1: count }), quantity)).toBe(expected);
     }
@@ -1512,6 +1512,7 @@ describe("the till prices a refund with the store's own count of what is left (a
     ['a marked line with some left', { lines: [over(1, true)] }, CHECK_REFUNDS],
     ['a marked line with some left beside one with 0 left', { lines: [over(1, true), over(0)] }, CHECK_REFUNDS],
     ['a marked line with 0 left', { lines: [over(0, true)] }, AS_AMOUNT],
+    ['a marked line with more refunded than it has now', { lines: [over(-1, true)] }, AS_AMOUNT],
     ['two marked lines, one with 0 left', { lines: [over(1, true), over(0, true)] }, AS_AMOUNT],
     ['lines that are not a list', { lines: over(0, true) }, REFUND_QUANTITY_EXCEEDS_TEXT],
   ])('quantity_exceeds, %s', (_, data, text) => {

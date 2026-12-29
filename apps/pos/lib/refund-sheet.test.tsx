@@ -561,7 +561,7 @@ it.each([undefined, 0, -1, 0.5, '500', Number.MAX_SAFE_INTEGER + 1])('b17 refuse
 const AS_AMOUNT = 'This item cannot be refunded by quantity: a refund failed or the order was changed after the sale. If it was not paid back, refund it under Other amount.';
 const CHECK_REFUNDS = 'An item may be missing here. This order was edited in the dashboard, or a refund failed. Check its refunds, then use Other amount.';
 const UNCERTAIN = "Part of this item was refunded in the store's dashboard. Check the order there before refunding more.";
-const STOCK_BY_HAND = 'An amount does not put the item back in stock. Do that by hand.';
+const STOCK_BY_HAND = 'An amount does not put the item back in stock. Check its stock, and correct it by hand if needed.';
 type Count = NonNullable<TillOrder['refundItemsLeft']>[number];
 const countOf = (row: Partial<Count>): Count => ({ orderLineId: 'L1', quantityLeft: 2, uncertain: false, quantity: 2, lineTotalWithTax: 1904,
   cancelled: 0, refundAsAmount: false, discountQuantity: 2, ...row });
@@ -596,8 +596,8 @@ it('a line with no count has no note', async () => {
   expect(all('refund-note-L1')).toEqual([]);
 });
 
-it('a marked line with 0 left says to refund it as an amount, without a quantity or the restock switch', async () => {
-  await openForm({ refundItemsLeft: [countOf({ quantityLeft: 0, refundAsAmount: true, uncertain: true })] });
+it.each([false, true])('a marked line with 0 left says to refund it as an amount, without a quantity or the restock switch (uncertain: %s)', async uncertain => {
+  await openForm({ refundItemsLeft: [countOf({ quantityLeft: 0, refundAsAmount: true, uncertain })] });
   expect(texts('refund-form')[0]).toContain(`Mug${AS_AMOUNT}${STOCK_BY_HAND}`);
   expect(texts('refund-note-L1')).toEqual([AS_AMOUNT + STOCK_BY_HAND]);
   for (const id of ['refund-qty-L1', 'refund-restock']) expect(all(id)).toEqual([]);

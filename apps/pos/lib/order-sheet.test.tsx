@@ -120,3 +120,34 @@ it('asks for what is left to refund only on a store that counts it, and not agai
   expect(asked).toEqual([false, true]);
   expect(container.textContent).toContain(order.code);
 });
+
+it.each(['lands', 'fails'])('drops the order read without the count when the store turns out to count, and the new read %s', async outcome => {
+  const actual = await vi.importActual<typeof import('./order-detail')>('./order-detail');
+  const lines = [{ id: 'L1' }] as VendureOrder['lines'];
+  const count = { orderLineId: 'L1', quantityLeft: 1, uncertain: false, quantity: 1, lineTotalWithTax: 1000, cancelled: 0, refundAsAmount: false, discountQuantity: 1 };
+  const answers: ((counts?: object[]) => void)[] = [];
+  vi.stubGlobal('fetch', () => new Promise<Response>((resolve, reject) => {
+    answers.push(counts => counts ? resolve(Response.json({ data: { order: { ...order, lines }, tallyRefundItemsLeft: counts } })) : reject(new Error('Offline')));
+  }));
+  const t = ((key: string) => key) as Parameters<typeof useOrderDetail>[2];
+  let detail!: ReturnType<typeof useOrderDetail>;
+  const Probe = ({ capabilities }: { capabilities?: ServerCapabilities }) => { detail = actual.useOrderDetail(props.session, '1', t, capabilities); return null; };
+  const show = (capabilities?: ServerCapabilities) => act(async () => root.render(createElement(Probe, { capabilities })));
+  await show();
+  await act(async () => answers[0]([]));
+  expect(detail.order).toEqual({ ...order, lines });
+  await show({ orderCreate: 1, refundItemsLeft: true });
+  expect(answers).toHaveLength(2);
+  expect(detail).toMatchObject({ order: null, notice: null, loading: true });
+  await act(async () => answers[1](outcome === 'lands' ? [count] : undefined));
+  if (outcome === 'fails') {
+    expect(detail).toMatchObject({ order: null, notice: { text: 'vendurepos.order_detail.failed', retry: true }, loading: false });
+    return;
+  }
+  const counted = { ...order, lines, refundItemsLeft: [count] };
+  expect(detail).toMatchObject({ order: counted, notice: null, loading: false });
+  await act(async () => detail.reload());
+  await show({ orderCreate: 1, refundItemsLeft: true });
+  expect(answers).toHaveLength(3);
+  expect(detail).toMatchObject({ order: counted, loading: true });
+});

@@ -753,7 +753,7 @@ export const APP_EN = {
   'vendurepos.refund_sheet.left_one': '{count} left to refund',
   'vendurepos.refund_sheet.left_other': '{count} left to refund',
   'vendurepos.refund_sheet.uncertain': "Part of this item was refunded in the store's dashboard. Check the order there before refunding more.",
-  'vendurepos.refund_sheet.stock_by_hand': 'An amount does not put the item back in stock. Do that by hand.',
+  'vendurepos.refund_sheet.stock_by_hand': 'An amount does not put the item back in stock. Check its stock, and correct it by hand if needed.',
   'vendurepos.refund_sheet.quantity_label': 'Refund quantity for {name}',
   'vendurepos.refund_sheet.restock': 'Put the items back in stock',
   'vendurepos.refund_sheet.reason': 'Reason',

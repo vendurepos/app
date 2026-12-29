@@ -408,7 +408,7 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT,
           const rows: { refundableQuantity: number; refundAsAmount?: true }[] = Array.isArray(error.data?.lines) ? error.data.lines : [];
           const marked = rows.filter(row => row.refundAsAmount === true);
           if (!marked.length) return message(t('vendurepos.till_refund.quantity_exceeds'));
-          return message(marked.some(row => row.refundableQuantity === 0) ? t('vendurepos.till_refund.as_amount') : t('vendurepos.till_refund.check_refunds'));
+          return message(marked.some(row => row.refundableQuantity <= 0) ? t('vendurepos.till_refund.as_amount') : t('vendurepos.till_refund.check_refunds'));
         }
         case 'amount_mismatch': return message(t('vendurepos.till_refund.amount_mismatch'));
         case 'order_state': return message(t('vendurepos.till_refund.order_state', { state: orderStateLabel(String(error.data?.state ?? ''), t) }));

@@ -158,11 +158,11 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
   const [attempt, setAttempt] = useState(0);
   // The answer, not the object: a new read of the same capabilities must not read the order again.
   const refundItemsLeft = capabilities?.refundItemsLeft;
-  // Another order (or store) never shows the previous one's figures; a reload keeps them.
+  // Another order, store or answer never shows the previous figures; a reload keeps them.
   useEffect(() => {
     setOrder(null);
     setNotice(null);
-  }, [session, orderId]);
+  }, [session, orderId, refundItemsLeft]);
   useEffect(() => {
     if (orderId === null) return;
     const t = stableT;
