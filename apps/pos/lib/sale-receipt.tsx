@@ -16,6 +16,7 @@ import { useDateLocale } from './language-setting';
 import { liveReceiptCashierKind, liveReceiptOrderNumber, printDialogReceipt, printStandardBill, printStandardReceipt } from './standard-receipt';
 import { StandardReceiptPreview } from './standard-receipt-preview';
 import { useAppT } from './use-app-t';
+import type { ReceiptStore } from './use-receipt-store';
 
 /**
  * The completed sale's receipt, with paid-back money from the stored order; New sale starts the next one.
@@ -25,7 +26,7 @@ import { useAppT } from './use-app-t';
  * onConfirmed hears when the showing receipt's hold is 'print', after its auto-print.
  */
 export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMethods, changeHeadline, onPrintFailedAfterClose, onConfirmed, orders, capabilities, context }: {
-  sale: ReturnType<typeof useSale>; store: string; cashier: string; registerId: string; till?: boolean;
+  sale: ReturnType<typeof useSale>; store: ReceiptStore; cashier: string; registerId: string; till?: boolean;
   paymentMethods?: readonly PaymentMethodDescriptor[];
   changeHeadline?: boolean;
   onPrintFailedAfterClose?(text: string): void;
@@ -49,7 +50,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
   const actions = receiptActions(hold, t);
   const email = useReceiptEmailToggle();
   const receipt = useMemo(() => stage.kind === 'receipt'
-    ? buildReceiptData(stage.order, { storeName: store, cashier, cashierKind: liveReceiptCashierKind(till), register: registerId, paymentMethods, orderNumber: liveReceiptOrderNumber(code, stage.posOrder) }, stage.posOrder)
+    ? buildReceiptData(stage.order, { ...store, cashier, cashierKind: liveReceiptCashierKind(till), register: registerId, paymentMethods, orderNumber: liveReceiptOrderNumber(code, stage.posOrder) }, stage.posOrder)
     : null, [stage, store, cashier, till, registerId, paymentMethods, code]);
   const { printer, busy, status, print: printDirect } = useReceiptPrinter(t);
   // Only a direct print fails; the till's notice offers Orders, not the dialog button that went with the receipt.
@@ -141,12 +142,12 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
 }
 
 /** The open sale as an unpaid bill (v2's Order details › Print, CHECKLIST 2.11b): read only, it changes nothing in the sale. */
-export function useSaleBillPrint(order: ReturnType<typeof useSale>['order'], store: string | undefined): (() => void) | undefined {
+export function useSaleBillPrint(order: ReturnType<typeof useSale>['order'], store: ReceiptStore | undefined): (() => void) | undefined {
   const t = useAppT();
   const locale = useDateLocale();
   if (!store) return undefined;
   return () => {
-    const receipt = buildReceiptData(order, { storeName: store });
+    const receipt = buildReceiptData(order, { ...store });
     void printStandardBill(receipt, locale, {
       title: t('vendurepos.receipt.bill_title'),
       lineDiscountLabel: lineDiscountLabel(order, receipt, t),

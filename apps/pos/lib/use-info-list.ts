@@ -7,8 +7,9 @@ function stored(key: string): string | null {
 }
 
 /** Reads /tally/v1/info on mount and whenever `capabilities` (the sale settings' read) changes.
- * Only an array replaces the last good list unless clearWhenMissing treats a missing or null field as an empty array. */
-export function useInfoList(session: Session, storagePrefix: string, field: string, capabilities?: ServerCapabilities, clearWhenMissing = false): string | null {
+ * Only a value `isValue` accepts (an array by default) replaces the last good one; clearWhenMissing treats a missing or null field
+ * as an empty array. Pass an `isValue` defined at module level: the read runs again when it changes. */
+export function useInfoList(session: Session, storagePrefix: string, field: string, capabilities?: ServerCapabilities, clearWhenMissing = false, isValue: (value: unknown) => boolean = Array.isArray): string | null {
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const storageKey = `${storagePrefix}:${sessionKey(session)}`;
@@ -23,7 +24,7 @@ export function useInfoList(session: Session, storagePrefix: string, field: stri
         const body = await response.json() as Record<string, unknown> | null;
         if (!body || typeof body !== 'object' || Array.isArray(body)) return;
         const listed = body[field] ?? (clearWhenMissing ? [] : undefined);
-        if (!Array.isArray(listed) || unmount.signal.aborted) return;
+        if (!isValue(listed) || unmount.signal.aborted) return;
         const next = JSON.stringify(listed);
         setEntry((last) => last.key === storageKey && last.json === next ? last : { key: storageKey, json: next });
         defaultStore().setItem(storageKey, next);
@@ -32,6 +33,6 @@ export function useInfoList(session: Session, storagePrefix: string, field: stri
       }
     })();
     return () => unmount.abort();
-  }, [storageKey, field, capabilities, clearWhenMissing]);
+  }, [storageKey, field, capabilities, clearWhenMissing, isValue]);
   return entry.key === storageKey ? entry.json : stored(storageKey);
 }

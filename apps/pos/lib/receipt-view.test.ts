@@ -55,6 +55,19 @@ const receipt: ReceiptData = {
   payments: [], changeDueMinor: 0,
 };
 
+it('R0 shows the address lines under the store name, in order', async () => {
+  await renderReceipt({ ...receipt, header: { ...receipt.header, storeAddress: '1 High Street\nLondon\n020 7946 0000' } });
+  const address = host.querySelector('[data-testid="receipt-store-address"]')!;
+  expect(Array.from(address.children, (line) => line.textContent)).toEqual(['1 High Street', 'London', '020 7946 0000']);
+  expect(address.previousElementSibling?.textContent).toBe('Shop');
+});
+
+it('R0 has no address element on a receipt without an address', async () => {
+  await renderReceipt(receipt);
+  expect(host.textContent).toContain('Shop');
+  expect(host.querySelector('[data-testid="receipt-store-address"]')).toBeNull();
+});
+
 it('R1 labels discounts, exclusive tax and split cash and card payments beside their amounts', async () => {
   await renderReceipt({ ...receipt, orderDiscountMinor: 100,
     totals: { ...receipt.totals, subtotalMinor: 1100, discountMinor: 300 },
