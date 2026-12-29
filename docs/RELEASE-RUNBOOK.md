@@ -138,11 +138,9 @@ served as `application/wasm`. Then check the caching on both hosts:
 # A name that does not exist: 404 and no-store
 curl -sI https://app.vendurepos.com/_expo/static/js/web/no-such-file.js
 curl -sI https://demo.vendurepos.com/_expo/static/js/web/no-such-file.js
-# Print the entry file each page names, then ask for it in place of entry-NAME.js: 200 and immutable
-curl -s https://app.vendurepos.com/ | grep -o '/_expo/static/js/web/entry-[^"]*\.js'
-curl -sI https://app.vendurepos.com/_expo/static/js/web/entry-NAME.js
-curl -s https://demo.vendurepos.com/ | grep -o '/_expo/static/js/web/entry-[^"]*\.js'
-curl -sI https://demo.vendurepos.com/_expo/static/js/web/entry-NAME.js
+# The entry file each page names: 200 and immutable
+curl -sI "https://app.vendurepos.com$(curl -s https://app.vendurepos.com/ | grep -o '/_expo/static/js/web/entry-[^"]*\.js')"
+curl -sI "https://demo.vendurepos.com$(curl -s https://demo.vendurepos.com/ | grep -o '/_expo/static/js/web/entry-[^"]*\.js')"
 ```
 
 Then follow the [quick-start](QUICKSTART.md) against a tester's store to a sale.

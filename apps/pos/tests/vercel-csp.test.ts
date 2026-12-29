@@ -87,7 +87,7 @@ describe('Vercel Content-Security-Policy', () => {
     },
   );
 
-  it.each(['/', '/display', '/demo', '/settings/printing'])('serves the app for the screen %s', (path) => {
+  it.each(['/', '/demo', '/display', '/settings', '/sign-in', '/settings/printing'])('serves the app for the screen %s', (path) => {
     expect(answer(path, false)).toStrictEqual({ status: 200, dest: '/index.html', headers: siteHeaders });
   });
 
