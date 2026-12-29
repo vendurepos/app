@@ -10,7 +10,7 @@ The rule (Front desk, 2026-09-30): **a scan is intent to sell and is never silen
   (`useFocusEffect` in `Sale`), so a scan never adds to a sale nobody can see.
 
 A keyboard-wedge scan is caught by `useWedgeScanner` (`apps/pos/lib/use-wedge-scanner.ts`) wherever the focus is,
-except in a non-money text field, and handled by the `useWedgeScanner` callback in `Sale` (`apps/pos/app/index.tsx`). That
+except in a non-money text field, and handled by the `useWedgeScanner` callback in `Sale` (`apps/pos/components/till-screen.tsx`). That
 callback checks, in this order: close any open panel; an unknown code; the register counting or closing; a payment
 taken; the receipt or a tender; then add. "Adds, line lit up" means the cart line for the item is highlighted
 briefly (`cart-line-highlight-<SKU>`); "Cart tab lights up" means the narrow Cart tab's count and total tick up and

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Platform, Text as NativeText, View } from 'react-native';
 import { Link, Redirect, Stack } from 'expo-router';
 import Head from 'expo-router/head';
-import { Button, Card, CardContent, CardHeader, CardTitle, HStack, Text, VStack } from '@tallyui/components';
+import { Button, Card, CardContent, CardHeader, CardTitle, HStack, Text, VStack } from '../lib/first-screen';
 import { trackDemoEvent } from '../lib/demo/analytics';
 import { DEMO_CHANNEL_TOKEN, DEMO_CREDENTIALS, DEMO_STORE_NAME, DEMO_STORE_ORIGIN } from '../lib/demo/fetch';
 import { DEMO_MODE } from '../lib/demo/mode';

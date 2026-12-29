@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 
 const ALLOWED: { file: string; text: string; reason: string }[] = [
   { file: 'app/demo.tsx', text: 'VendurePOS', reason: 'Brand name: the link to vendurepos.com, the same in every language.' },
-  { file: 'app/index.tsx', text: 'v{}', reason: 'Version label prefix before the build number (v0.1.0): a convention, not a word.' },
+  { file: 'components/till-screen.tsx', text: 'v{}', reason: 'Version label prefix before the build number (v0.1.0): a convention, not a word.' },
 ];
 
 const attributes = new Set(['title', 'placeholder', 'aria-label', 'accessibilityLabel', 'alt', 'accessibilityHint']);

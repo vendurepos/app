@@ -168,7 +168,7 @@ tested version). Run store commands from that project's root.
    9. To try offline sales, sync first, disconnect while the POS stays open,
       sell, then reconnect and let orders drain.
    <!-- Sources: docs/PLAN.md §1; apps/pos/app/sign-in.tsx; apps/pos/lib/sign-in.ts; apps/pos/lib/store-url.ts; dev/vendure-store/src/vendure-config.ts. -->
-   <!-- Sources: apps/pos/app/index.tsx; apps/pos/e2e/offline.spec.ts; docs/PLAN.md §1; docs/adr/0002-order-path-vendure-plugin.md §3. -->
+   <!-- Sources: apps/pos/components/till-screen.tsx; apps/pos/e2e/offline.spec.ts; docs/PLAN.md §1; docs/adr/0002-order-path-vendure-plugin.md §3. -->
 
 9. **Troubleshoot.**
 
@@ -183,7 +183,7 @@ tested version). Run store commands from that project's root.
      Sign in again to keep selling.” or “The store refused this sign-in. Sign in
      again below; orders are kept.”, sign in again. Check the credentials and
      channel token if sign-in or settings reads still fail.
-     <!-- Sources: apps/pos/lib/catalogue-status.ts; apps/pos/lib/use-catalogue.ts; apps/pos/app/index.tsx (outboxNotice); apps/pos/lib/sign-in.ts; dev/vendure-store/src/vendure-config.ts. -->
+     <!-- Sources: apps/pos/lib/catalogue-status.ts; apps/pos/lib/use-catalogue.ts; apps/pos/components/till-screen.tsx (outboxNotice); apps/pos/lib/sign-in.ts; dev/vendure-store/src/vendure-config.ts. -->
    - **Missing / old plugin:** “This store's VendurePOS plugin is missing or out
      of date. Install or update it, then this till continues.” means the store
      must advertise `order.create` v4 and register v1. Install/update the plugin,
@@ -191,7 +191,7 @@ tested version). Run store commands from that project's root.
      aren't reaching the online store. Keep selling: they're saved on this till and will send by themselves.”,
      check that `/tally/v1/info` and `/tally/v1/commands` reach the plugin through
      the store's proxy. Keep queued orders while fixing the store.
-     <!-- Sources: apps/pos/app/index.tsx; apps/pos/lib/use-sale-settings.ts; packages/vendure-plugin/src/api/info.controller.ts; packages/vendure-plugin/src/plugin.ts. -->
+     <!-- Sources: apps/pos/components/till-screen.tsx; apps/pos/lib/use-sale-settings.ts; packages/vendure-plugin/src/api/info.controller.ts; packages/vendure-plugin/src/plugin.ts. -->
 
 ## Optional: a device key for each till
 

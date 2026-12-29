@@ -26,10 +26,10 @@
  * GET /tally/v1/registers — apps/pos/lib/register-choice.ts.
  * GET /tally/v1/registers/:id — apps/pos/lib/closure-history.ts.
  * POST /tally/v1/commands (order.create) — apps/pos/lib/order-transport.ts.
- * POST /tally/v1/commands (register.session.open) — apps/pos/app/index.tsx via order-transport.ts.
- * POST /tally/v1/commands (register.session.transition) — apps/pos/app/index.tsx via order-transport.ts.
- * POST /tally/v1/commands (register.movement.record) — apps/pos/app/index.tsx via order-transport.ts.
- * POST /tally/v1/commands (register.movement.void) — apps/pos/app/index.tsx via order-transport.ts.
+ * POST /tally/v1/commands (register.session.open) — apps/pos/components/till-screen.tsx via order-transport.ts.
+ * POST /tally/v1/commands (register.session.transition) — apps/pos/components/till-screen.tsx via order-transport.ts.
+ * POST /tally/v1/commands (register.movement.record) — apps/pos/components/till-screen.tsx via order-transport.ts.
+ * POST /tally/v1/commands (register.movement.void) — apps/pos/components/till-screen.tsx via order-transport.ts.
  * POST /tally/v1/commands (register.closure.submit) — apps/pos/lib/closure-hold.ts via order-transport.ts.
  * POST /tally/v1/commands (order.refund) — apps/pos/lib/refund-sheet.tsx via till-refund.ts and order-transport.ts.
  * POST /tally/v1/coupons/price — apps/pos/lib/coupon-pricing.ts.

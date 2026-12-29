@@ -40,7 +40,7 @@ Quoted test names are Playwright tests in `apps/pos/e2e/demo.spec.ts` unless a r
 | Fees, shipping, custom lines | Free (FS) | Has | `order.create` v5 (`docs/adr/0005-order-create-v5.md`); one shipping line per order (`shipping_single`) | — |
 | Park and resume a sale | Free (RS) | Has | TallyUI `ParkedSales`; e2e "parks a sale" | — |
 | Several open orders as tabs; order note | Free (RS) | Missing | Parking only; no tabs and no note | TallyUI |
-| Wide (two columns) and phone (tabs) layouts | Free (RS) | Has | `apps/pos/app/index.tsx` `WIDE_MIN_WIDTH` | — |
+| Wide (two columns) and phone (tabs) layouts | Free (RS) | Has | `apps/pos/components/till-screen.tsx` `WIDE_MIN_WIDTH` | — |
 | Prevent overselling | Free (FS) | Partial | The till never refuses a sale. The store tops stock up and applies it with an `insufficient_stock` warning (`order-create.service.ts`, `test/stock.e2e.ts`); nothing warns the cashier before checkout | TallyUI, then app |
 
 ## Products and search
@@ -65,7 +65,7 @@ Quoted test names are Playwright tests in `apps/pos/e2e/demo.spec.ts` unless a r
 
 | Feature | WCPOS tier (source) | Status | Evidence / what is left | Owner of the rest |
 |---|---|---|---|---|
-| Cash with quick amounts and change | Free (FS, PC) | Has | TallyUI `TenderPane` in `apps/pos/app/index.tsx` | — |
+| Cash with quick amounts and change | Free (FS, PC) | Has | TallyUI `TenderPane` in `apps/pos/components/till-screen.tsx` | — |
 | Card recorded as an external payment | Free (PC) | Has | "Card payment approved" | — |
 | Split payment | 2.0 (CMP) | Has | TallyUI `SplitTender`; e2e "splits a sale" | — |
 | Offline checkout | 2.0 (CMP) | Has | VA5/VA7; `apps/pos/e2e/offline.spec.ts` | — |

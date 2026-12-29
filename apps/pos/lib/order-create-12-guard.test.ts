@@ -23,7 +23,7 @@ it('G1: no till source reaches an editor for a refused v12 field', () => {
   const dirs = ['app', 'lib'];
   if (existsSync(join(root, 'components'))) dirs.push('components');
   const files = dirs.flatMap((dir) => sources(join(root, dir))).map((file) => ({ path: relative(root, file), text: readFileSync(file, 'utf8') }));
-  expect(files.map((file) => file.path)).toEqual(expect.arrayContaining([join('app', 'index.tsx'), join('lib', 'sale-cart.tsx')]));
+  expect(files.map((file) => file.path)).toEqual(expect.arrayContaining([join('components', 'till-screen.tsx'), join('lib', 'sale-cart.tsx')]));
   for (const pattern of [
     /\bsetTaxIds\b/, /\bsetMeta\b/, /\btaxIds\b/, /\bLineRecordEditor\b/,
     /\bimport\s*(?:[\w$]+\s*,\s*)?\{(?:[^}]*,)?\s*Cart\b[^}]*\}\s*from\s*['"]@tallyui\/components['"]/,

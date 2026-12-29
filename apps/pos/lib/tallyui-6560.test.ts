@@ -15,7 +15,7 @@ import { APP_CATALOGUES } from './app-strings';
 import { DEMO_INFO } from './demo/store';
 import { parseTenderMethods } from './tender-methods';
 
-const index = readFileSync(resolve(__dirname, '../app/index.tsx'), 'utf8');
+const index = readFileSync(resolve(__dirname, '../components/till-screen.tsx'), 'utf8');
 it('w1 passes the till methods to reopenRefusedOrder for cash rounding', () => {
   const deps = index.match(/reopenRefusedOrder\(orderId,\s*\{([^}]*)\}, options\)/)?.[1];
   expect(deps).toMatch(/\bpaymentMethods:\s*tenderMethods\b/);

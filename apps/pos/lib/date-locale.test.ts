@@ -131,7 +131,7 @@ it('the #897 sites format dates only in the locale they are given', () => {
     ['./reports-drawer-card.tsx', /openSince\([^\n]*, locale\)/, 1],
     ['./till-frame.tsx', /openSince\([^\n]*, locale\)/, 1],
     ['./register-choice-settings.tsx', /registerChoices\([^\n]*, locale\)/, 1],
-    ['../app/index.tsx', /countDescription\([^\n]*, locale\)/, 2],
+    ['../components/till-screen.tsx', /countDescription\([^\n]*, locale\)/, 2],
     ['./till-sales-hero.tsx', /compareLabel\([^\n]*, locale\)/, 1],
     ['./till-sales-hero.tsx', /dayAxisLabel\([^\n]*, locale\)/, 1],
     ['./customer-sheet.tsx', /useCustomerFields\([^\n]*, locale\)/, 1],
