@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { saleErrorText } from '@tallyui/components';
-import { CurrencyProvider, EARLIER_CASH_SALE_FINISHED, PARKED_CASH_CHANGED, PARKED_SALE_SAVING, PARKED_SALE_SAVING_CASH, type ParkedDiscardApproval } from '@tallyui/pos';
+import { CurrencyProvider, EARLIER_CASH_SALE_FINISHED, PARKED_CASH_CHANGED, PARKED_SALE_SAVING, PARKED_SALE_SAVING_CASH, REGISTER_CLOSING, type ParkedDiscardApproval } from '@tallyui/pos';
 import { act, createElement, Fragment, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
@@ -129,7 +129,7 @@ it('f5: a sentence from a different step gets the existing finish failure text',
   expect(saleErrorText).not.toHaveBeenCalled();
 });
 
-it.each([PARKED_SALE_SAVING, PARKED_SALE_SAVING_CASH])('f6: shows that the sale is still being saved and offers Finish (%s)', async (sentence) => {
+it.each([PARKED_SALE_SAVING, PARKED_SALE_SAVING_CASH, REGISTER_CLOSING])('f6: shows why the sale can’t be discarded yet and offers Finish (%s)', async (sentence) => {
   discardWithApproval.mockRejectedValueOnce(new Error(sentence));
   await submit();
   expect(saleErrorText).toHaveBeenCalledWith(englishT, sentence);

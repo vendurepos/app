@@ -51,7 +51,8 @@ export async function discardParkedSale(
   if (!needsApproval) throw new Error(t('vendurepos.parked_discard.holds_payment'));
   const { parkedBy } = JSON.parse(String(data)) as { parkedBy?: unknown };
   if (typeof parkedBy !== 'string' || parkedBy === '') throw new Error(t('vendurepos.parked_discard.no_cashier'));
-  if (!gate.storeApproval) throw new Error(t('vendurepos.parked_discard.store_approval_off'));
+  // Session first: with none open the till never has store approval, and opening the register is what helps.
   if (!gate.sessionId) throw new Error(t('vendurepos.parked_discard.no_session'));
+  if (!gate.storeApproval) throw new Error(t('vendurepos.parked_discard.store_approval_off'));
   return { kind: 'approve', triple: { draftId: id, parkedBy, parkedAt: doc.get('parkedAt') } };
 }

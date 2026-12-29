@@ -147,7 +147,7 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
     // Each payment taken with no register session known, named for information only; no figure is recomputed from it.
     ...(z.taken_outside_session ?? []).flatMap((entry) => [
       t('vendurepos.z_report.outside_session', {
-        name: entry.name, tender: tenderLabel(String(entry.method_name), t), amount: entry.amount_display, datetime: entry.taken_at.datetime,
+        name: entry.name, tender: tenderLabel(String(entry.method), t), amount: entry.amount_display, datetime: entry.taken_at.datetime,
       }),
       `  ${t('vendurepos.z_report.outside_session_note', { note: entry.note })}`,
     ]),

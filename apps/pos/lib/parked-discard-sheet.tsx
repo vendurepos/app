@@ -2,7 +2,7 @@ import { Button, Dialog, DialogContent, DialogTitle, Input, InputField, Label, s
 import {
   EARLIER_CASH_NO_SESSION, EARLIER_CASH_STILL_OPEN, EARLIER_CASH_UNPROVEN, PARKED_PAYMENT_IN_MOTION, PARKED_SALE_GONE,
   PARKED_CASH_ANSWER_NEEDED, PARKED_CASH_CHANGED, PARKED_CASH_CLOSING, PARKED_CASH_NOT_RECORDED, PARKED_CASH_PARTLY,
-  PARKED_CASH_UNKNOWN_SESSION, PARKED_SALE_SAVING, PARKED_SALE_SAVING_CASH, useCurrencyFormatter, type ParkedCashAnswer, type ParkedDiscardApproval,
+  PARKED_CASH_UNKNOWN_SESSION, PARKED_SALE_SAVING, PARKED_SALE_SAVING_CASH, REGISTER_CLOSING, useCurrencyFormatter, type ParkedCashAnswer, type ParkedDiscardApproval,
 } from '@tallyui/pos';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { RxCollection } from 'rxdb';
@@ -16,7 +16,7 @@ type DiscardTarget = { triple: ParkedTriple; sessionId: string; cash?: ParkedCas
 const finishRefusals = new Set<string>([
   EARLIER_CASH_NO_SESSION, EARLIER_CASH_STILL_OPEN, EARLIER_CASH_UNPROVEN, PARKED_PAYMENT_IN_MOTION, PARKED_SALE_GONE,
   PARKED_CASH_ANSWER_NEEDED, PARKED_CASH_CHANGED, PARKED_CASH_CLOSING, PARKED_CASH_NOT_RECORDED, PARKED_CASH_PARTLY, PARKED_CASH_UNKNOWN_SESSION,
-  PARKED_SALE_SAVING, PARKED_SALE_SAVING_CASH,
+  PARKED_SALE_SAVING, PARKED_SALE_SAVING_CASH, REGISTER_CLOSING,
 ]);
 
 /**

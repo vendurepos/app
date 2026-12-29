@@ -74,12 +74,12 @@ it.each(['voided', 'failed', 'cancelled'])('discards a sale whose only leg is %s
 });
 
 it("discards a reopened sale whose only legs are its locked store payments", async () => {
-  await expectDiscarded(snapshot([leg({ locked: true, reopened: true }), leg({ status: 'captured', locked: true, method: 'card' })]));
+  await expectDiscarded(snapshot([leg({ locked: true, reopened: true, storePaymentId: 'payment-1' }), leg({ status: 'captured', locked: true, method: 'card', storePaymentId: 'payment-2' })]));
 });
 
 it.each([
   ['a voided and a captured leg', [leg({ status: 'voided', ...taken }), leg({ status: 'captured', ...taken, method: 'card' })]],
-  ['a locked and a captured leg', [leg({ locked: true }), leg({ status: 'captured', ...taken, method: 'card' })]],
+  ['a locked and a captured leg', [leg({ locked: true, storePaymentId: 'payment-1' }), leg({ status: 'captured', ...taken, method: 'card' })]],
 ])('refuses %s', async (_, payments) => {
   await expectRefused(snapshot(payments), NO_CASHIER);
 });
@@ -210,5 +210,5 @@ it('d3: a captured payment with no session needs approval', async () => {
 });
 
 it('d4: refuses a captured payment with no session while no register session is open', async () => {
-  await expectRefused(noSessionLeg(), englishT('vendurepos.parked_discard.no_session'), { sessionId: null, storeApproval: true });
+  await expectRefused(noSessionLeg(), englishT('vendurepos.parked_discard.no_session'), { sessionId: null, storeApproval: false });
 });
