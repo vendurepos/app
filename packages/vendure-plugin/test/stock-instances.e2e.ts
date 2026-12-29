@@ -42,8 +42,10 @@ describe('#62: stock with two Vendure instances on one database', () => {
   });
 
   let sales = 0;
+  // A new customer's sale holds one of 256 lock rows picked by its email (#1262). Two sales on one row wait there and
+  // never reach the stock rows, so the emails are fixed and the held pair uses different rows: i62-9 and -10 are 15 and 238.
   const sale = (variantId: string, unitPriceMinor: number) => orderCommand([{ variantId, quantity: 1, unitPriceMinor }], undefined,
-    { email: `i62-${++sales}-${Date.now()}@example.com` });
+    { email: `i62-${++sales}@example.com` });
   // One command through the route of the given instance; answers its result, or the HTTP failure as its status.
   type Posted = { status: string; warnings?: OrderCreateResult['warnings'] };
   async function post(instance: number, command: CommandEnvelope<OrderCreatePayload>): Promise<Posted> {
