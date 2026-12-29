@@ -66,6 +66,12 @@ See the [plugin reference](packages/vendure-plugin/README.md).
   during it, the cashier presses Back after a part was paid on a card reader, or a refused sale is reopened with money
   still to collect. If a sale is partly paid, finish it before you close the register. The till warns "A sale is partly
   paid" when you close.
+- **Goods rung up again while a card sale waits for the store can be paid twice (#1406).** While a card payment is
+  approved and the store does not answer, the till keeps the sale and sends it again by itself. If the same goods are
+  rung up and paid again in the meantime, the customer pays twice and the stock goes out twice. The payment step says
+  so when the new sale has some of the same items. It can't know whether it is the same customer, so it stops nothing.
+  There is no such line when the goods are rung up on another till, as a custom item or as another variant. A cashier
+  can also carry on anyway. Pay the extra payment back by hand.
 - An open till picks up a price change made in Vendure within about a minute, and a stock change within about five minutes (the stock reconcile interval), or at once when the till comes back to the foreground or back online.
 - Sales take stock where the store's stock location strategy allocates it, and
   any remainder from the channel's default stock location. The till cannot

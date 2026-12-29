@@ -617,6 +617,7 @@ export const APP_EN = {
   'vendurepos.card_readers.offline': 'Offline',
   'vendurepos.card_readers.not_listed': 'Not listed by the store',
   'vendurepos.reader_unknown.notice': "We can't tell which reader took this payment. Void it here, or check it in Stripe.",
+  'vendurepos.waiting_card.notice': "A card payment of {amount} at {time} is approved and still waiting for the store. This sale has some of the same items. If it is the same customer, don't take payment again.",
   'vendurepos.settings_scanner_test.key_enter': 'Enter',
   'vendurepos.settings_scanner_test.key_space': 'Space',
   'vendurepos.settings_scanner_test.key_char': '"{char}"',

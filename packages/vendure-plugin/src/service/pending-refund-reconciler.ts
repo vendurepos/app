@@ -58,6 +58,8 @@ const secretKeyOf = (method: PaymentMethod) => method.handler.args.find(arg => a
 export const REFUND_RUNNING = 'Another refund of this order is running, so this payment was not refunded. Try again in a moment.';
 // Vendure's dashboard sends one refundOrder request per ticked payment, one after the other, so nobody can have read the reason behind a mark this young.
 const ADMIN_SEEN_AFTER_SECONDS = 30;
+const SEEN_BEFORE_LOCK = Symbol('vendurepos.seenBeforeLock');
+type AdminContext = RequestContext & { [SEEN_BEFORE_LOCK]?: Set<string> };
 /** What Postgres's to_json writes for a timestamptz; a mark in any other form does not count. */
 const DATABASE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-](0\d|1[0-5]):[0-5]\d)$/;
 export type ReconciledRefund = { id: ID; state: string; needsAttention: boolean; checked: boolean };
@@ -434,7 +436,7 @@ export class PendingRefundReconciler {
     return rows;
   }
 
-  private async tryIntentLock(ctx: RequestContext, payment: Payment): Promise<boolean> {
+  async tryIntentLock(ctx: RequestContext, payment: Payment): Promise<boolean> {
     const [{ locked }] = await this.connection.getRepository(ctx, Payment).query('SELECT pg_try_advisory_xact_lock($1, hashtext($2)) AS locked', [STRIPE_INTENT_LOCK_NAMESPACE, payment.transactionId]);
     return locked === true;
   }
@@ -456,11 +458,15 @@ export class PendingRefundReconciler {
       && Date.parse(mark) < Date.parse(began) - ADMIN_SEEN_AFTER_SECONDS * 1000).map(({ id }) => String(id)));
   }
 
-  /** ADR 0015 decision 7. The handler calls this for a refund ordered in the admin, before it waits for the PaymentIntent lock.
-   * `seen`: the first of two looks at the marks. It is needed because a mark that is committed while this request waits was not read by anyone when it began.
-   * `busy`: this transaction already holds a card's lock (Vendure goes on to the next payment after a Failed refund) and this card's is taken; the till holds one while it waits for the next, so waiting here could deadlock. */
+  /** ADR 0015 decision 7: look before the resolver waits for the order. Nobody had read a mark committed during that wait when the request began. */
+  async lookBeforeLock(ctx: RequestContext, paymentId: ID): Promise<void> {
+    (ctx as AdminContext)[SEEN_BEFORE_LOCK] = await this.seenInAdmin(ctx, paymentId);
+  }
+
+  /** The resolver already holds the card locks. For direct OrderService calls the handler takes the first look here.
+   * If it holds one card lock and another is busy, waiting could deadlock with the till. */
   async beforeAdminRefund(ctx: RequestContext, payment: Payment): Promise<{ seen: Set<string>; busy: boolean }> {
-    const seen = await this.seenInAdmin(ctx, payment.id);
+    const seen = (ctx as AdminContext)[SEEN_BEFORE_LOCK] ?? await this.seenInAdmin(ctx, payment.id);
     const [{ holding }] = await this.connection.getRepository(ctx, Refund).query(`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
       AND classid = CAST($1 AS oid) AND objsubid = 2) AS holding`, [STRIPE_INTENT_LOCK_NAMESPACE]);
     return { seen, busy: holding === true && !await this.tryIntentLock(ctx, payment) };

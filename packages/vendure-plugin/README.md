@@ -593,7 +593,7 @@ Vendure's dashboard names an item on every payment that a refund is split over. 
 
 A till discount belongs to all items it was given on, also to one that was cancelled later. `discountQuantity` is that number of items. What an item cost is `lineTotalWithTax ÷ quantity` less `discount ÷ discountQuantity`; round only the total. On an order that was edited in Vendure, also when only its address was, it is the quantity now, because an edit pays an item back at its price before the discount. **Known limits:** after an item of a line was cancelled, the refunds of that line can be a cent or two off, up or down, on stores that keep prices without tax and on lines with a coupon. If the store then refuses the last refund, it says what is left. For an order that was edited and also had an item cancelled, the till pays too little, and for a sale from before the link between discount and item (#460) with several items on it, too; refund the rest there as an amount.
 
-`refundAsAmount` is `true` in two cases where the count can be one too few. A card refund that fails after it was accepted keeps its items: they still count as refunded, and only the money is owed (ADR 0010). When it is paid again together with its item, that item counts twice. And on an order that an admin edited after the sale, items that the dashboard returned to stock are not added back. If the item was not paid back yet, refund it as an amount without choosing the item. An amount does not put the item back into stock, so an admin does that by hand. A line in the data of the `quantity_exceeds` refusal has `refundAsAmount: true` in the same cases. One case has no mark (#1437): an admin raised the quantity of an item after the sale, and one was cancelled later without a refund that counts. The till then offers one too few and `cancelled` does not show it. Refund that one as an amount.
+`refundAsAmount` is `true` in two cases where the count can be one too few. A card refund that fails after it was accepted keeps its items: they still count as refunded, and only the money is owed (ADR 0010). When it is paid again together with its item, that item counts twice. And on an order that an admin edited after the sale, items that the dashboard returned to stock are not added back. When the edit itself took items off and paid them back, they are counted twice (#1440). The mark is on every item of an edited order that a counted dashboard refund names, also when its count is right, so check the order's refunds first. If the item was not paid back yet, refund it as an amount without choosing the item. An amount does not put the item back into stock, so an admin does that by hand. A line in the data of the `quantity_exceeds` refusal has `refundAsAmount: true` in the same cases. One case has no mark (#1437): an admin raised the quantity of an item after the sale, and one was cancelled later without a refund that counts. The till then offers one too few and `cancelled` does not show it. Refund that one as an amount.
 
 ### Refunds that stay Pending
 
@@ -648,16 +648,22 @@ Known limits:
 
 ### Refunds made in the Vendure dashboard
 
+When you change, cancel or refund an order, a second change to the same order waits: usually up to 5 seconds, and at most
+about 10 when several changes wait. This applies to web orders too, even when two admins refund different items.
+If the order is still busy, the second change is refused.
+If a card payment of the order is busy, a refund is refused without waiting for the card. In both cases the message says
+that nothing was paid back. Reload the order and try again. When a change lowers the price of an order and you
+give no refund amount, you may be asked to enter the amount of each refund (#1399).
+
 A dashboard refund of a till payment is recorded as `Failed`, with the reason in its metadata, when it would pay out more than
-was paid, when it names more of an item than is left to refund (#1391), when the payment was cancelled (#1278), or when
-something else is changing the order at that moment. Nothing is
-refunded on that payment. A refund that met another change of the order can be made again (#1263). A cancelled payment can no
+was paid, when it names more of an item than is left to refund (#1391), or when the payment was cancelled (#1278).
+Nothing is refunded on that payment. A cancelled payment can no
 longer be refunded. Cancel a payment only when its money was not taken: the sales report then leaves the sale and the refunds on
 that payment out, and lists the sale under `notPaid` (#1298). **Known limit:** when a payment on a delivered sale is cancelled by
 mistake, Vendure's default order process has no way back; the sale cannot be paid again from the dashboard.
 
 The dashboard can say that a refund was processed when it failed (#1392). The refund's state and the reason are in the payment's
-details on the order page. When one part of a refund over several payments failed because the order was busy, check the
+details on the order page. When one part of a refund over several payments failed, check the
 refunds of all payments of the order first. Only if the customer is still owed money, refund what is owed, and no more
 than that part, from that part's own payment or, if it has too little left, from another one (#1279).
 
@@ -670,10 +676,6 @@ choosing items. **Known limits:**
 
 - The dashboard adds shipping to the amounts without naming it, so the shipping of the order is allowed once on top of the items.
   A second refund of an item that costs no more than the shipping is therefore not refused.
-- Two admins who refund the same item at the same moment, one on a payment of this plugin and one on a payment of another plugin,
-  can both be paid.
-- When two admins refund different items of one order at the same moment, one on the card and one on another payment, the second
-  refund can be refused. It can be made again.
 - One item of which several were sold can, over two payments, get up to its price on each of them.
 - When an amount that names items is split over two payments, the second part can be refused.
 
@@ -691,9 +693,15 @@ plus the shipping of the order, is refused with a message that names the price p
   refund it without choosing items. When an admin adds more of a discounted item to an order that is not yet delivered, the price
   paid is the average of all of them.
 
-**Known limit: a coupon-only change of an order.** When an admin modifies an order by changing only its coupons, and something
-else is changing the order at that moment, Vendure saves the change and marks it settled although its refund is `Failed`. Make that
-refund by hand from the order. The order must be in the `Modifying` state, which a till sale does not reach in Vendure's default process.
+**Known limit: a coupon-only change of an order.** When an admin changes only the coupons of an order and its refund
+is `Failed`, Vendure still saves the change and marks it settled. Make that refund by hand from the order.
+
+**Known limit: a refund paid before an error.** A payment provider can pay the refund and Vendure can still lose the record.
+The database connection can drop, the server can stop or another plugin's event handler can fail. A second gateway of the
+store can fail after the first one paid. The store's own refund process can refuse a state change. A till sale can hold the same
+coupon that the change newly adds. The message warns the admin when the database stops the change, or when a refund of it was
+already recorded. A provider that pays and then answers with an error keeps its own text. **Check the payment provider before you
+try again.** The task records a lost Stripe Terminal card refund from Stripe about an hour later.
 
 ### Sales report: GET /tally/v1/reports/sales
 

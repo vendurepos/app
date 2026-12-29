@@ -499,7 +499,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       const { sale, before } = await lines.fulfilled();
       const [first, second] = await race(part(sale, 1), part(sale, 1, level));
       expect(first).toEqual({ state: 'Delivered' });
-      expect(second).toEqual({ errors: ['Another change was running at the same moment, so this change was not saved. Reload the order and try again.'] });
+      expect(second).toEqual({ errors: ['Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.'] });
       expect(await figures(sale)).toEqual({ state: 'Delivered', lines: [{ stock: -2, cancelled: 1 }], total: total(sale, [2]), left: [2] });
       expect(await allocated(MUG.stored())).toBe(before);
     });
@@ -523,11 +523,10 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       expect(await allocated(MUG.stored())).toBe(before);
     });
 
-    it('BE: a storefront order keeps what Vendure does: only a new total writes its row', async () => {
+    it('BE: a storefront order keeps what Vendure does: only a new total changes its updatedAt', async () => {
       const before = await allocated(MUG.stored());
       const sale = await makeStorefront(await sell(3, [FREE, MUG]));
-      // xmin changes with every write of the row, also one that leaves updatedAt alone.
-      const row = async () => (await connection.rawConnection.query('SELECT xmin::text, "updatedAt" FROM "order" WHERE id = $1', [decode(sale.id)]))[0];
+      const row = async () => (await connection.rawConnection.query('SELECT "updatedAt" FROM "order" WHERE id = $1', [decode(sale.id)]))[0];
       const rows = [await row()];
       for (const line of [sale.lines[0], sale.lines[1], sale.lines[1]]) {
         expect(await part(sale, 1, undefined, line)()).toEqual({ state: 'Delivered' });
@@ -566,7 +565,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       const [till, answer] = await race(() => post(refund(sale, 1)), () => cancel(sale, level));
       expect(till).toMatchObject({ status: 'applied' });
       if (level !== 'read committed') {
-        expect(answer).toEqual({ errors: ['Another change was running at the same moment, so this change was not saved. Reload the order and try again.'] });
+        expect(answer).toEqual({ errors: ['Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.'] });
         expect(await figures(sale)).toEqual({ state: 'Delivered', lines: [{ stock: -2, cancelled: 1 }], total: total(sale, [3]), left: [3] });
       }
       expect(level === 'read committed' ? answer : await cancel(sale, level)).toEqual({ state: 'Cancelled' });
@@ -714,7 +713,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
       expect(again).toEqual(done);
       // Above read committed the order row refuses it; at read committed only a caller without the resolver's lock is refused, as in test T.
       const refused = level !== 'read committed' ? { errors: [caller === 'service' ? expect.stringContaining('could not serialize access')
-        : 'Another change was running at the same moment, so this change was not saved. Reload the order and try again.'] }
+        : 'Another change to this order is running. Nothing was saved and nothing was paid back. Reload the order and try again.'] }
         : caller === 'service' ? releaseRefusal(sale, 2, 0) : undefined;
       if (refused) {
         expect({ answer, ...await facts() }).toEqual({ answer: refused, cancelled: quantity, fulfilled: [quantity], releases: [], left: quantity });
@@ -745,7 +744,7 @@ describe('#1261: an admin cancel and a till refund never put the same items back
     it('BM: a fulfilment of a storefront order does not write its row', async () => {
       const { sale } = await sellAllocated(2);
       await makeStorefront(sale);
-      // As test BE explains.
+      // xmin changes with every write of the row, also one that leaves updatedAt alone.
       const row = () => connection.rawConnection.query('SELECT xmin::text FROM "order" WHERE id = $1', [decode(sale.id)]);
       const before = await row();
       expect(await fulfilAgain(sale, 2)).toEqual(done);

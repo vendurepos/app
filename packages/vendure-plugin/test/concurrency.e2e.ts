@@ -27,9 +27,11 @@ describe('VP3-2: concurrent sales of one variant', () => {
   afterAll(() => server.destroy());
 
   let sales = 0;
-  // One unit of the tracked Mug, each sale with its own new customer.
+  // One unit of the tracked Mug, each sale with its own new customer, whose sale holds one of 256 lock rows picked by its
+  // email (#1262). Two sales on one row wait there and never reach the stock rows, so the emails are fixed and the held
+  // pairs use different rows: vp3-2-1 and -2 are 50 and 206, vp3-2-11 and -12 are 243 and 170.
   const sale = () => orderCommand([{ variantId: mug, quantity: 1, unitPriceMinor: 800 }], undefined,
-    { email: `vp3-2-${++sales}-${Date.now()}@example.com` });
+    { email: `vp3-2-${++sales}@example.com` });
   async function setOnHand(stockOnHand: number) {
     await adminClient.query(parse(`mutation SetStock($input: [UpdateProductVariantInput!]!) {
       updateProductVariants(input: $input) { id }

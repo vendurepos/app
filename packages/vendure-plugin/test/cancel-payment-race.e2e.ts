@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { TransactionalConnection } from '@vendure/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createStripeTerminalHandler } from '../src/config/stripe-terminal-handler';
+import { STRIPE_INTENT_LOCK_NAMESPACE } from '../src/service/constants';
 import { OrderCreateService } from '../src/service/order-create.service';
 import { PendingRefundReconciler } from '../src/service/pending-refund-reconciler';
 import { StripeRequestError, type StripePaymentIntent, type StripeTerminalClient } from '../src/service/stripe-terminal-client';
@@ -11,16 +12,14 @@ import { orderCommand } from './payloads';
 
 const CANCEL_STOPPED = 'Another change was running at the same moment, so the cancelled payment was not saved. '
   + 'The card may already be released. Reload the order, and cancel the payment again if it is still authorized.';
-const MODIFY_STOPPED = 'Another change was running at the same moment, so this change was not saved. '
-  + 'If it paid money back, the refund may already be paid: check the payment provider first. '
-  + 'If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.';
+const CARD_BUSY = 'Another change to a card payment of this order is running. Nothing was paid back. Reload the order and try again.';
 
 const bounded = <T>(work: Promise<T>) => Promise.race([work, new Promise<never>((_, reject) => {
   setTimeout(() => reject(new Error('Timed out after 15 s')), 15_000).unref();
 })]);
 
-// A payment cancel holds the card's lock and then wants the order; a modify that refunds the same card holds the order and
-// then wants the card. Postgres stops one of the two (40P01).
+// A payment cancel holds the card's lock and then wants the order; a till refund of the same card holds the order and then
+// waits for the card. Postgres stops one of the two (40P01). An admin change only tries the card's lock, so it is refused (#1399).
 describe('#1396: a payment cancel and a change of one order that stop each other say so in plain words', () => {
   const intents = new Map<string, StripePaymentIntent>();
   const uncertain = () => new StripeRequestError('connection lost', undefined, undefined, true);
@@ -103,7 +102,7 @@ describe('#1396: a payment cancel and a change of one order that stop each other
 
   const modify = (sale: Sale, input: object) => admin(`mutation($input: ModifyOrderInput!) { modifyOrder(input: $input) {
     ... on Order { state totalWithTax lines { quantity } } ... on ErrorResult { errorCode message } } }`, { input: { dryRun: false, orderId: sale.id, ...input } });
-  // A change that refunds the card, so it waits for the card's lock while it holds the order.
+  // A change that refunds the card, so it tries the card's lock while it holds the order.
   const discount = (sale: Sale) => modify(sale, { surcharges: [{ description: 'Discount', price: -100, priceIncludesTax: true }],
     refunds: [{ paymentId: sale.card, amount: 100, reason: 'Discount' }] });
   const cancelPayment = (sale: Sale) => admin(`mutation($id: ID!) { cancelPayment(id: $id) {
@@ -127,31 +126,24 @@ describe('#1396: a payment cancel and a change of one order that stop each other
   });
   const cardState = async (sale: Sale) => (await sql('SELECT state FROM payment WHERE id = $1', [decode(sale.card)]))[0].state;
 
-  async function changeWaits() {
+  async function tillWaits() {
     for (const start = performance.now(); performance.now() - start < 5_000; await delay(25)) {
       const waiting = await sql(`SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
         WHERE a.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted`);
       if (waiting.length === 1) return;
     }
-    throw new Error('The change never waited for the card');
-  }
-  // Holds the cancel at Stripe for `ms` after the change was sent, and until the change has waited for the card for
-  // `ms` - 700. So at 700 the change is the first to look for a deadlock, and at 1800 it has already looked in vain.
-  async function race(sale: Sale, ms: number) {
-    let change: Promise<unknown> | undefined;
-    cancelAtStripe = async () => {
-      change = discount(sale);
-      await Promise.all([delay(ms), changeWaits().then(() => delay(ms - 700))]);
-    };
-    const cancelled = await bounded(cancelPayment(sale));
-    return { cancelled, changed: await bounded(change!) };
+    throw new Error('The till never waited for the card');
   }
 
-  it('1: a change that is stopped says so and changes nothing, and the cancel is saved', async () => {
+  it('1: a change during a payment cancel is refused at once and changes nothing, and the cancel is saved', async () => {
     const sale = await covered();
     const before = await facts(sale);
     expect(before).toEqual({ state: 'Modifying', total: 1000, quantity: 1, refunds: ['2000 Failed'], modifications: 1 });
-    expect(await race(sale, 700)).toEqual({ cancelled: { state: 'Cancelled' }, changed: { errors: [MODIFY_STOPPED] } });
+    let changed: unknown;
+    // The cancel holds the card until the change is answered, so a change that waits for the card times out.
+    cancelAtStripe = async () => { changed = await bounded(discount(sale)); };
+    expect(await cancelPayment(sale)).toEqual({ state: 'Cancelled' });
+    expect(changed).toEqual({ errors: [CARD_BUSY] });
     // The saved cancel leaves only the cash, which covers the order, so Vendure settles the order.
     expect(await facts(sale)).toEqual({ ...before, state: 'PaymentSettled' });
     expect([await cardState(sale), intents.get(sale.intent)!.status]).toEqual(['Cancelled', 'canceled']);
@@ -159,14 +151,29 @@ describe('#1396: a payment cancel and a change of one order that stop each other
 
   it('2: a cancel that is stopped after Stripe released the card says so, and works when sent again', async () => {
     const sale = await covered();
-    expect(await race(sale, 1800)).toEqual({
-      cancelled: { errors: [CANCEL_STOPPED] }, changed: { state: 'Modifying', totalWithTax: 900, lines: [{ quantity: 1 }] } });
-    const changed = { state: 'Modifying', total: 900, quantity: 1, refunds: ['2000 Failed', '100 Failed'], modifications: 2 };
-    expect(await facts(sale)).toEqual(changed);
+    const before = await facts(sale);
+    const till = connection.rawConnection.createQueryRunner();
+    let card: Promise<unknown> | undefined;
+    await till.startTransaction();
+    try {
+      // The till waits for the card for more than 1 s, so it has looked for a deadlock in vain. The cancel is the next to look.
+      cancelAtStripe = async () => {
+        await till.query('SELECT id FROM "order" WHERE id = $1 FOR NO KEY UPDATE', [decode(sale.id)]);
+        card = till.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [STRIPE_INTENT_LOCK_NAMESPACE, sale.intent]);
+        await tillWaits();
+        await delay(1_100);
+      };
+      expect(await bounded(cancelPayment(sale))).toEqual({ errors: [CANCEL_STOPPED] });
+      await bounded(card!);
+    } finally {
+      await till.rollbackTransaction();
+      await till.release();
+    }
+    expect(await facts(sale)).toEqual(before);
     expect([await cardState(sale), intents.get(sale.intent)!.status]).toEqual(['Authorized', 'canceled']);
     expect(await cancelPayment(sale)).toEqual({ state: 'Cancelled' });
     expect(await cardState(sale)).toBe('Cancelled');
-    expect(await facts(sale)).toEqual({ ...changed, state: 'PaymentSettled' });
+    expect(await facts(sale)).toEqual({ ...before, state: 'PaymentSettled' });
   });
 
   it('3: a cancel alone answers as Vendure does, also when Stripe refuses it', async () => {

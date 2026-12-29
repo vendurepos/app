@@ -3,6 +3,7 @@ import { ConnectorUnauthorizedError, type SyncContext } from '@tallyui/core';
 import type { AppT } from './app-strings';
 import type { OrderHistoryNotice } from './order-history';
 import { sessionContext, type Session } from './session';
+import { readWithTimeout } from './use-sale-settings';
 import { useStableT } from './use-stable-t';
 
 // v2's table shows 20–25 rows before "load more"; the same page as the Orders table.
@@ -95,10 +96,12 @@ export async function listVendureCustomerPage(context: SyncContext, options: Ret
  * Whether this till's role may read the store's customers (Front desk ruling on #245: a role without Read customer
  * sees no Customers door). Asks for an empty page through the panel's own query: only Vendure's FORBIDDEN hides the
  * door. A 401 is an ended session the catalogue sync signs out, and a failure is the panel's notice to show.
+ * No answer within READ_TIMEOUT_MS is a failure too, so the door shows.
  */
 export async function customersReadable(context: SyncContext): Promise<boolean> {
   try {
-    await listVendureCustomerPage(context, { ...customerListOptions('', 0), take: 0 });
+    await readWithTimeout((signal) => listVendureCustomerPage({ ...context, signal }, { ...customerListOptions('', 0), take: 0 }),
+      context.signal ?? new AbortController().signal);
     return true;
   } catch (error) {
     return !(error instanceof ConnectorUnauthorizedError && error.status === 403);

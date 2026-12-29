@@ -3581,9 +3581,7 @@ test('a device-key till asks the store again for cashier checks when the cashier
   await page.unroute('**/tally/v1/info');
   await cashier.click();
   await expect(page.getByTestId('hand-to')).toBeVisible();
-  try {
-    await expect(page.getByTestId('customers-open')).toBeVisible();
-  } catch (error) {
+  const printEntryEvidence = async () => {
     const lines = requests.map(request => {
       const status = statuses.get(request) ?? (request.failure() ? 'failed' : 'no answer');
       return `${new URL(request.url()).pathname} ${status}`;
@@ -3596,7 +3594,17 @@ test('a device-key till asks the store again for cashier checks when the cashier
     const menu = ids.filter((_, index) => counts[index] > 0);
     lines.push(`menu: ${menu.join(' ') || 'none'}`);
     console.log(`[customers-entry]\n${lines.join('\n')}`);
+  };
+  try {
+    await expect(page.getByTestId('customers-open')).toBeVisible();
+  } catch (error) {
+    await printEntryEvidence();
     throw error;
+  }
+  // A check that hits its time limit shows the entry too, so say when that is why it appeared.
+  if (requests.some(request => request.postData()?.includes('query CustomerList') && !statuses.has(request) && request.failure())) {
+    await printEntryEvidence();
+    console.log("::warning title=customers-entry::The Customers entry's own check got no answer (#1313)");
   }
   await page.getByTestId('hand-over').press('Escape');
   await expect(page.getByTestId('hand-to')).toHaveCount(0);

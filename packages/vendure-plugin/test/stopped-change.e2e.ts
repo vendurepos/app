@@ -1,4 +1,5 @@
-import { CustomerService, OrderService, TransactionalConnection, dummyPaymentHandler } from '@vendure/core';
+import { CustomerService, OrderService, TransactionalConnection, UserInputError, dummyPaymentHandler } from '@vendure/core';
+import { QueryRunnerAlreadyReleasedError } from 'typeorm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
@@ -10,6 +11,9 @@ const SETTLE_PAYMENT_STOPPED = 'Another change was running at the same moment, s
   + 'The customer may already be charged. Reload the order, and settle the payment again if it is still authorized.';
 const CHANGE_STOPPED = 'Another change was running at the same moment, so this change was not saved. Reload the order and try again.';
 const REFUND_STOPPED = 'Another change was running at the same moment, so this change was not saved. '
+  + 'If it paid money back, the refund may already be paid: check the payment provider first. '
+  + 'If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.';
+const REFUND_LOST = 'The database stopped this change, so it was not saved. '
   + 'If it paid money back, the refund may already be paid: check the payment provider first. '
   + 'If it is paid, trying again can pay it a second time, except on a Stripe Terminal card from the till. If it is not paid, reload the order and try again.';
 
@@ -89,10 +93,10 @@ describe('#1398: a dashboard order change stopped by another action', () => {
   }
 
   // The insert succeeds. Postgres only refuses the transaction when Vendure commits it.
-  async function stoppedAtCommit(field: string, table: 'history_entry' | 'refund', id: string) {
+  async function stoppedAtCommit(field: string, table: 'history_entry' | 'refund', id: string, code = '40001') {
     const history = table === 'history_entry';
     await sql(`CREATE FUNCTION stop_change() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN RAISE EXCEPTION 'change stopped at commit' USING ERRCODE = '${history ? '40001' : '40P01'}'; END $$;
+      BEGIN RAISE EXCEPTION 'change stopped at commit' USING ERRCODE = '${code}'; END $$;
       CREATE CONSTRAINT TRIGGER stop_change AFTER INSERT ON ${table} DEFERRABLE INITIALLY DEFERRED
       FOR EACH ROW WHEN (NEW."${history ? 'orderId' : 'paymentId'}" = ${decode(id)}) EXECUTE FUNCTION stop_change()`);
     try {
@@ -119,18 +123,41 @@ describe('#1398: a dashboard order change stopped by another action', () => {
     expect(answer).toEqual({ errors: [CHANGE_STOPPED] });
   });
 
-  it('3: refundOrder stopped at commit saves no refund', async () => {
+  it.each([['40P01', REFUND_STOPPED], ['23514', REFUND_LOST]])('3: refundOrder stopped at commit (%s) saves no refund', async (code, message) => {
     const { payment } = await sell();
     const field = `refundOrder(input: { paymentId: "${payment}", amount: 100, shipping: 0, adjustment: 0, reason: "Return" })`;
     const refunds = () => sql('SELECT id FROM refund WHERE "paymentId" = $1', [decode(payment)]);
-    const answer = await stoppedAtCommit(field, 'refund', payment);
+    const answer = await stoppedAtCommit(field, 'refund', payment, code);
     expect(await refunds()).toEqual([]);
     expect(await mutation(field)).toEqual({ __typename: 'Refund' });
     expect(await refunds()).toHaveLength(1);
-    expect(answer).toEqual({ errors: [REFUND_STOPPED] });
+    expect(answer).toEqual({ errors: [message] });
   });
 
-  it.each([undefined, '55P03', '25P02'])('4: addNoteToOrder keeps its own message with code %s', async code => {
+  it.each([
+    ['modifyOrder(input: { orderId: "T_1", dryRun: false })', 'modifyOrder'],
+    ['refundOrder(input: { paymentId: "T_1", amount: 100 })', 'refundOrder'],
+  ] as const)('3: %s warns on a lost connection and keeps a user input error', async (field, method) => {
+    vi.spyOn(orders, method).mockRejectedValueOnce(Object.assign(new Error('socket closed'), { driverError: { code: 'ECONNRESET' } }))
+      .mockRejectedValueOnce(new QueryRunnerAlreadyReleasedError())
+      .mockRejectedValueOnce(new UserInputError('Invalid refund'))
+      .mockRejectedValueOnce(Object.assign(new Error('socket closed'), { code: 'ECONNRESET' }));
+    expect(await mutation(field)).toEqual({ errors: [REFUND_LOST] });
+    expect(await mutation(field)).toEqual({ errors: [REFUND_LOST] });
+    expect(await mutation(field)).toEqual({ errors: ['Invalid refund'] });
+    expect(await mutation(field)).toEqual({ errors: ['socket closed'] });
+  });
+
+  it.each([
+    ['modifyOrder(input: { orderId: "T_1", dryRun: true })', 'modifyOrder'],
+    ['cancelOrder(input: { orderId: "T_1" })', 'cancelOrder'],
+  ] as const)('4: %s keeps the database message', async (field, method) => {
+    const error = Object.assign(new Error('constraint failed'), { driverError: { code: '23514' } });
+    vi.spyOn(orders, method).mockRejectedValueOnce(error);
+    expect(await mutation(field)).toEqual({ errors: [error.message] });
+  });
+
+  it.each([undefined, '55P03', '25P02', '23514'])('4: addNoteToOrder keeps its own message with code %s', async code => {
     const error = Object.assign(new Error('something else broke'), code && { driverError: { code } });
     vi.spyOn(orders, 'addNoteToOrder').mockRejectedValueOnce(error);
     expect(await mutation(note)).toEqual({ errors: [error.message] });

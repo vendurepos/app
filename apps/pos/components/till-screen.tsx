@@ -136,6 +136,7 @@ import { useShippingMethods } from '../lib/use-shipping-methods';
 import { usePaymentDrivers } from '../lib/payment-drivers';
 import { useTerminalFind } from '../lib/terminal-find';
 import { ReaderUnknownNotice } from '../lib/reader-unknown-notice';
+import { WaitingCardNotice } from '../lib/waiting-card-notice';
 import { useCardReaderConnection } from '../lib/card-readers';
 import { useWedgeScanner } from '../lib/use-wedge-scanner';
 import { createScanDedupe } from '../lib/device-scanner';
@@ -1104,6 +1105,7 @@ function Sale({
   // v2's Split (CHECKLIST 3.1) offers even splits or a percent of the rest in TenderPane and pay-by-item steppers in the locked cart.
   const tenderPane = (
     <ScrollView>
+      <WaitingCardNotice orders={outbox.orders} sale={sale.order} />
       <ReaderUnknownNotice order={sale.order} drivers={drivers} t={t} />
       <TenderPane sale={sale} state={tender.state} dispatch={tender.dispatch} methods={tenderMethods} drivers={drivers} percentSplit completeOnPaid={completeWhenPaid} offline={offline} settlesLater={settlesLater} onOpenReaderSettings={onCardReaderSettings} />
     </ScrollView>
