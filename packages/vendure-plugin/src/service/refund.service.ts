@@ -293,16 +293,12 @@ export class RefundService {
           orderLineId: input.orderLineId, quantity: input.quantity,
           refundableQuantity: item.quantity - item.refunded,
           ...(item.cancelled ? { cancelled: item.cancelled } : {}),
+          ...(item.refundAsAmount ? { refundAsAmount: true } : {}),
         })).filter(line => line.quantity > line.refundableQuantity);
-        const failedParts = new Set(previous.filter(isMarkedFailed).map(refund => refund.metadata.tallyClientRefundId).filter(clientId => clientId != null));
-        const failedLines = previous.filter(refund => isMarkedFailed(refund) || failedParts.has(refund.metadata?.tallyClientRefundId)).flatMap(refund => refund.lines);
-        // #1430: the till then says to refund the item as an amount if it was not paid back.
-        const failedRefund = lines.some(({ input, line }) => over.some(row => row.orderLineId === input.orderLineId)
-          && failedLines.some(row => row.quantity > 0 && idsAreEqual(row.orderLineId, line.id)));
         if (over.length) throw await unlessHeld(new Unstored(refuse(id, 'quantity_exceeds',
           'A refunded quantity is more than the line has left to refund'
           + (over.some(row => row.cancelled) ? '. Items that were cancelled in Vendure can only be refunded in its dashboard' : ''),
-          { lines: over, ...(failedRefund ? { failedRefund } : {}) })));
+          { lines: over })));
         if (!lines.length && shippingMinor === 0 && adjustmentMinor === 0) throw await unlessHeld(new Unstored(refuse(id, 'nothing_to_refund', 'Nothing to refund')));
         if ('refuse' in lineTotals && lines.length) throw await unlessHeld(new Unstored(refuse(id, 'discount_unlinked', REFUND_DISCOUNT_UNLINKED_MESSAGE)));
         // A marked-failed refund's shipping never reached the customer.
