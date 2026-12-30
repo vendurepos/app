@@ -250,7 +250,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
             quantitySlot={picker ? (pickable(line) ? <PickStepper picker={picker} id={line.id} name={line.name} unpaid={unpaid(line)}
               currency={order.currency} /> : undefined) : locked ? undefined : <LinePopover kind="quantity" lineName={line.name} currency={order.currency} value={line.quantity}
               commit="close" onRemove={() => removeLine(line.id)}
-              onApply={(quantity) => { sale.setQuantity(line.id, quantity); return null; }}
+              onCloseRefused={setRemoveError} onApply={(quantity) => { setRemoveError(null); sale.setQuantity(line.id, quantity); return null; }}
               actions={lineActionIds({ canEditPrice, priceShown: showPrice }).map((id) => {
                 switch (id) {
                   case 'discount': return { id, label: t('vendurepos.cart.discount'), onPress: () => setForm({ lineId: line.id }) };
@@ -260,7 +260,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
               })} />}
             priceSlot={!locked && canEditPrice ? <LinePopover kind="price" lineName={line.name} currency={order.currency} value={line.unitPriceMinor}
               regularValue={line.regularUnitPriceMinor} quickDiscounts={quickDiscounts} textClassName="text-right text-muted-foreground"
-              onApply={(minor) => sale.setUnitPrice(line.id, minor)} /> : undefined} />
+              onCloseRefused={setRemoveError} onApply={(minor) => { setRemoveError(null); return sale.setUnitPrice(line.id, minor); }} /> : undefined} />
         );
         return <VStack testID={`cart-line-${line.sku || line.id}`} space="none" className="border-b border-border">
           {locked ? renderLine() : <CartLineStrip name={line.name} onRemove={() => stripRemove('line', line.id)}>

@@ -8046,6 +8046,32 @@ test('The quantity keypad steps the line up and down, writes on close, discards 
   await expect(line).toHaveCount(0);
 });
 
+test('A number the quantity keypad refuses on a press outside changes nothing and the cart says so until the next quantity', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const cart = page.getByTestId('cart');
+  const line = cart.getByTestId('cart-line-TALLY-MUG');
+  const inCart = page.getByTestId(`in-cart-${MUG_PRODUCT_ID}`);
+  const refusal = cart.getByText('That number is too large. Nothing was changed.', { exact: true });
+  await openQuantityPopover(page, line);
+  // One digit over TallyUI's MAX_QUANTITY (999,999), on the keypad's own keys so that no scan rule is involved.
+  for (let digit = 0; digit < 7; digit += 1) await page.getByTestId('quantity-popover-keypad-key-9').click();
+  await expect(page.getByTestId('quantity-popover-qty-value')).toHaveText('9999999');
+  await page.getByTestId('quantity-popover-overlay').click();
+  await expect(page.getByTestId('quantity-popover')).toHaveCount(0);
+  await expect(refusal).toHaveCount(1);
+  await expect(refusal).toBeVisible();
+  await expectInCart(inCart, 1);
+  await openQuantityPopover(page, line);
+  await page.getByTestId('quantity-popover-keypad-key-2').click();
+  await page.getByTestId('quantity-popover-overlay').click();
+  await expectInCart(inCart, 2);
+  await expect(refusal).toHaveCount(0);
+});
+
 test('Settings › General sets the quick discounts the price keypad offers', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
