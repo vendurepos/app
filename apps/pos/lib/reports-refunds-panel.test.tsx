@@ -40,7 +40,7 @@ function render(answer: StoreSales) {
   store = answer;
   return act(async () => root.render(
     <ReportsPanel session={null} units={null} orders={null} refunds={refunds} products={[]} traits={{} as ProductTraits<unknown>}
-      collections={null} currency="EUR" timezone="Europe/Madrid" onOpenOrders={onOpenOrders} />
+      collections={null} currency="EUR" timezone="Europe/Madrid" onOpenOrders={onOpenOrders} onOpenOrder={vi.fn()} />
   ));
 }
 // The store's answer as the app makes it from a v7 report.

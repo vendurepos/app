@@ -47,3 +47,4 @@ export { TallyPosDroppedCommands1792600000000 } from './migrations/1792600000000
 export { TallyPosTerminalLeg1792700000000 } from './migrations/1792700000000-TallyPosTerminalLeg';
 export { TallyPosContract71792800000000 } from './migrations/1792800000000-TallyPosContract7';
 export { TallyPosContract81792900000000 } from './migrations/1792900000000-TallyPosContract8';
+export { TallyPosReceiptStore1793000000000 } from './migrations/1793000000000-TallyPosReceiptStore';

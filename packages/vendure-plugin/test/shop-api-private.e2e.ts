@@ -5,7 +5,7 @@ import { parse } from 'graphql';
 import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
 import { TallyCommand } from '../src';
 import { SHOP_CANCEL_REASON, SHOP_REFUND_REASON } from '../src/api/shop-api';
-import { orderCustomFields, orderLineCustomFields } from '../src/config/custom-fields';
+import { channelCustomFields, orderCustomFields, orderLineCustomFields } from '../src/config/custom-fields';
 import { markTallyRoute } from '../src/config/strategies';
 import { OrderCreateService } from '../src/service/order-create.service';
 import { createPluginTestEnvironment } from './env';
@@ -28,10 +28,11 @@ describe('POS order custom field visibility', () => {
   });
   afterAll(() => server.destroy());
 
-  it('P1: every tally order and order-line field is private', () => {
+  it('P1: every tally channel, order and order-line field is private', () => {
+    expect(channelCustomFields).toHaveLength(3);
     expect(orderCustomFields).toHaveLength(14);
     expect(orderLineCustomFields).toHaveLength(5);
-    for (const field of [...orderCustomFields, ...orderLineCustomFields]) {
+    for (const field of [...channelCustomFields, ...orderCustomFields, ...orderLineCustomFields]) {
       expect(field.name).toMatch(/^tally/);
       expect(field.public).toBe(false);
     }
@@ -42,7 +43,7 @@ describe('POS order custom field visibility', () => {
         counts[entity] = (counts[entity] ?? 0) + 1;
       }
     }
-    expect(counts).toEqual({ Order: 14, OrderLine: 5 });
+    expect(counts).toEqual({ Channel: 3, Order: 14, OrderLine: 5 });
   });
 
   it('P2: an anonymous shopper can read a fresh POS order but not its custom fields', async () => {
@@ -71,6 +72,19 @@ describe('POS order custom field visibility', () => {
     await expect(shopClient.query(parse(`query Order($code: String!) {
       orderByCode(code: $code) { customFields { tallySnapshot } }
     }`), { code })).rejects.toThrow(/tallySnapshot|must not have a selection/);
+  });
+
+  it('P20: an anonymous shopper cannot read the receipt name, address and phone of the channel', async () => {
+    const customFields = { tallyReceiptName: 'Corner Shop', tallyReceiptAddress: '12 Market Street', tallyReceiptPhone: '020 915 0100' };
+    const { activeChannel: { id } } = await adminClient.query(parse('query { activeChannel { id } }'));
+    const { updateChannel } = await adminClient.query(parse(`mutation Receipt($input: UpdateChannelInput!) { updateChannel(input: $input) {
+      ... on Channel { customFields { tallyReceiptName tallyReceiptAddress tallyReceiptPhone } } } }`), { input: { id, customFields } });
+    expect(updateChannel.customFields).toEqual(customFields);
+    await shopClient.asAnonymousUser();
+    const { activeChannel } = await shopClient.query(parse('query { activeChannel { code customFields } }'));
+    expect(activeChannel).toEqual({ code: expect.any(String), customFields: null });
+    await expect(shopClient.query(parse('query { activeChannel { customFields { tallyReceiptAddress } } }')))
+      .rejects.toThrow(/tallyReceiptAddress|must not have a selection/);
   });
 
   it('P4: the Admin API can still select all tally fields', async () => {
