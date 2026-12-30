@@ -959,6 +959,9 @@ test('the customer sheet body scrolls on a short screen; Save and Close stay on 
   await expect(sheet.getByTestId('customer-sheet-close')).toBeInViewport();
   // An empty address line 1 is refused before any request; the refusal shows on screen, not below the order history.
   await sheet.getByTestId('customer-form-addresses-billing-edit').click();
+  await expect(sheet.getByTestId('customer-form-addresses-billing-address1')).toBeVisible();
+  // A Vendure address has no email (#461).
+  await expect(sheet.getByTestId('customer-form-addresses-billing-email')).toHaveCount(0);
   await sheet.getByTestId('customer-form-addresses-billing-address1').fill('');
   await expect(sheet.getByTestId('customer-sheet-address-unsaved')).toHaveText('Save or undo the address changes before removing an address.');
   await sheet.getByTestId('customer-sheet-save').click();
@@ -2722,9 +2725,11 @@ test("the order sheet names the customer, and the sale's day, time and cashier, 
   await expect(meta).toContainText('· cashier@demo.vendurepos.com');
   await expect(meta).toHaveText(/^[^·]+ · [^·]+ · cashier@demo\.vendurepos\.com$/);
   await page.screenshot({ path: test.info().outputPath('07e-order-sheet-header-vendurepos.png') });
+  await expect(page.getByTestId('order-customer-email')).toHaveText('ada@demo.vendurepos.com');
   await page.getByTestId('order-sheet-close').click();
   await (await storeRows(page)).filter({ hasText: 'DEMO-000002' }).click();
   await expect(customer).toHaveText('Guest');
+  await expect(page.getByTestId('order-customer')).toHaveCount(0);
   await page.getByTestId('order-sheet-close').click();
   await page.getByTestId('orders-open').click();
 
@@ -2784,6 +2789,9 @@ test("a demo cashier reprints a finished sale's receipt from the order sheet and
   const live = page.getByTestId('receipt');
   await expect(live.getByTestId('receipt-total')).toHaveText('€9.52');
   await expect(live.getByTestId('receipt-change')).toHaveText('€0.48');
+  // lib/demo/store.ts's DEMO_INFO.receiptStore.
+  const address = ['12 Market Street', 'Dublin 2', '020 915 0100'];
+  for (const line of address) await expect(live.getByTestId('receipt-store-address')).toContainText(line);
   const tendered = await live.getByTestId('receipt-payment-cash').textContent();
   await live.getByTestId('new-sale').click();
 
@@ -2797,6 +2805,7 @@ test("a demo cashier reprints a finished sale's receipt from the order sheet and
   await expect(reprint.getByTestId('order-receipt-payment-cash')).toHaveText(tendered!);
   await expect(reprint.getByTestId('order-receipt-change')).toHaveText('€0.48');
   await expect(reprint.getByTestId('order-receipt-order')).toContainText('DEMO-');
+  for (const line of address) await expect(reprint.getByTestId('order-receipt-store-address')).toContainText(line);
 
   await recordPrints(page);
   await reprint.getByTestId('order-receipt-print').click();
@@ -2808,7 +2817,7 @@ test("a demo cashier reprints a finished sale's receipt from the order sheet and
   expect(await page.evaluate(() => window.pagePrints)).toBe(0);
   // What the dialog printed: TallyUI's Standard body with the receipt's line and money, and none of the till around it.
   const printed = await page.evaluate(() => window.printedHtml.at(-1) ?? '');
-  for (const text of ['Tally Fixture Mug', '€9.52', tendered!, '€0.48']) expect(printed).toContain(text);
+  for (const text of ['Tally Fixture Mug', '€9.52', tendered!, '€0.48', ...address]) expect(printed).toContain(text);
   for (const chrome of ['New sale', 'Print receipt', 'Sign out', 'Back to order']) expect(printed).not.toContain(chrome);
 
   await reprint.getByTestId('order-receipt-back').click();
@@ -2849,6 +2858,7 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   await expect(preview.locator('body')).toContainText('Tally Fixture Mug');
   // lib/demo/fetch.ts's DEMO_STORE_NAME (see DEMO_STORE_ORIGIN above for why it is not imported).
   await expect(preview.locator('h1')).toHaveText('VendurePOS demo store');
+  for (const line of ['12 Market Street', 'Dublin 2', '020 915 0100']) await expect(preview.locator('body')).toContainText(line);
   await expect(row('Total')).toContainText('€9.52');
   // Cash is what the sale took (TallyUI 6.53.0); the note handed over is on its own row.
   await expect(row('Cash')).toContainText('€9.52');
@@ -3397,6 +3407,13 @@ test("Reports › the store's Refunds card opens the Refunds panel with the stor
   await page.screenshot({ path: test.info().outputPath('10s-reports-refunds-store-vendurepos.png') });
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('detail-panel-export').click()]);
   expect(download.suggestedFilename()).toMatch(/^sales-refunds-(\d{4}-\d{2}-\d{2})-\1\.csv$/);
+
+  // The row opens its order (#1387); the order sheet shows the reference without the #.
+  const reference = (await row.textContent())!.match(/#(DEMO-\d{6})/)![1];
+  await page.getByTestId('detail-panel-row-0-open').click();
+  await expect(page.getByTestId('detail-panel')).toHaveCount(0);
+  await expect(page.getByTestId('reports-panel')).toHaveCount(0);
+  await expect(page.getByTestId('order-sheet-detail')).toContainText(reference);
 });
 
 test("Reports › a refund the card processor reversed is listed as reversed in the store's Refunds panel", async ({ page }) => {
@@ -6698,6 +6715,7 @@ test("Order details › Print prints the open sale as a bill, not paid: no payme
   expect(html).toContain('Bill — not paid');
   expect(html).toContain('Tally Fixture Mug');
   expect(html).toContain(total!);
+  for (const line of ['12 Market Street', 'Dublin 2', '020 915 0100']) expect(html).toContain(line);
   expect(html).not.toMatch(/>Order<|>Cash<|>Change<|>Receipt</);
   await page.getByTestId('order-details-close').click();
   await expect(page.getByTestId('cart-line-TALLY-MUG')).toBeVisible();

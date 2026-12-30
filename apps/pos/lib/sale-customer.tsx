@@ -115,7 +115,7 @@ export function SaleAddress({ pin: { shown, editable, countries, editing, setEdi
       </HStack> : null}
       {editing && editable ? (
         <View className="gap-2 rounded-md border border-border p-3">
-          <AddressEditor testID="sale-address-editor" value={editing.value} onChange={(value) => setEditing({ value })} countries={countries} />
+          <AddressEditor testID="sale-address-editor" value={editing.value} onChange={(value) => setEditing({ value })} countries={countries} billingEmail={false} />
           {editing.error ? <Text testID="sale-address-error" accessibilityRole="alert" className="text-sm text-destructive">{editing.error}</Text> : null}
           <HStack space="sm">
             <Button testID="sale-address-save" size="sm" onPress={() => save(editing.value)}><Text>{t('vendurepos.sale_customer.save')}</Text></Button>

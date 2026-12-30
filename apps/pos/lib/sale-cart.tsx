@@ -21,6 +21,7 @@ import { goneLineText } from './reopen-refused';
 import { useSaleBillPrint } from './sale-receipt';
 import { SaleRestoreNotices } from './sale-restore-notices';
 import { useAppT } from './use-app-t';
+import type { ReceiptStore } from './use-receipt-store';
 import { MIN_ORDER_CREATE_CHARGES, MIN_ORDER_CREATE_NOTE } from './use-sale-settings';
 import { loadQuickDiscounts } from './quick-discounts-setting';
 import { loadCartColumns } from './cart-columns-setting';
@@ -73,7 +74,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   sale: ReturnType<typeof useSale>; onCheckout(): void; payGate?: ReactNode; payError?: string; locked?: boolean;
   onOpenParked?: () => void;
   shortcuts?: boolean;
-  highlightSku?: string; canEditPrice: boolean; store?: string;
+  highlightSku?: string; canEditPrice: boolean; store?: ReceiptStore;
   taxClasses: { id: string; label: string }[];
   shippingMethods?: ReadonlyArray<{ id: string; label: string }>;
   /** useTender's per-unit picker: a locked cart draws TallyUI's PickStepper in each pickable line, as TallyUI's Cart does. */

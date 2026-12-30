@@ -1,8 +1,13 @@
-import { CustomOrderFields } from '@vendure/core';
+import { CustomOrderFields, LanguageCode } from '@vendure/core';
 import type { CustomFieldConfig } from '@vendure/core';
 import { Index, getMetadataArgsStorage } from 'typeorm';
 
 declare module '@vendure/core/dist/entity/custom-entity-fields' {
+  interface CustomChannelFields {
+    tallyReceiptName?: string | null;
+    tallyReceiptAddress?: string | null;
+    tallyReceiptPhone?: string | null;
+  }
   interface CustomOrderFields {
     tallyClientOrderId?: string | null;
     tallySaleAt?: Date | null;
@@ -57,6 +62,13 @@ export const orderLineCustomFields: CustomFieldConfig[] = [
   // A v5 custom line's name and SKU (ADR 0005 ruling (a); used from job 4).
   { name: 'tallyCustomName', type: 'string', length: 255, readonly: true, public: false, nullable: true },
   { name: 'tallyCustomSku', type: 'string', length: 64, readonly: true, public: false, nullable: true },
+];
+
+// 9.5: an admin fills these in on the dashboard's channel page; /tally/v1/info gives them to the till. Never on the Shop API (public: false).
+export const channelCustomFields: CustomFieldConfig[] = [
+  { name: 'tallyReceiptName', type: 'string', public: false, nullable: true, label: [{ languageCode: LanguageCode.en, value: 'Receipt name' }] },
+  { name: 'tallyReceiptAddress', type: 'text', public: false, nullable: true, label: [{ languageCode: LanguageCode.en, value: 'Receipt address' }] },
+  { name: 'tallyReceiptPhone', type: 'string', public: false, nullable: true, label: [{ languageCode: LanguageCode.en, value: 'Receipt phone' }] },
 ];
 
 // Custom fields have no index option, so the plain indexes go on the CustomOrderFields embeddable

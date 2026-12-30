@@ -1,6 +1,6 @@
 import { RequestContextService, TransactionalConnection, runMigrations } from '@vendure/core';
 import { TestServer } from '@vendure/testing';
-import { TallyPosCashierAttribution1791900000000, TallyPosCashierCheck1791800000000, TallyPosClosureCountNote1792000000000, TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000, TallyPosHashedAttemptIdentifiers1792400000000, TallyPosParkedIndexBothKinds1792500000000, TallyPosDroppedCommands1792600000000, TallyPosTerminalLeg1792700000000, TallyPosContract71792800000000, TallyPosContract81792900000000 } from '../src';
+import { TallyPosCashierAttribution1791900000000, TallyPosCashierCheck1791800000000, TallyPosClosureCountNote1792000000000, TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000, TallyPosHashedAttemptIdentifiers1792400000000, TallyPosParkedIndexBothKinds1792500000000, TallyPosDroppedCommands1792600000000, TallyPosTerminalLeg1792700000000, TallyPosContract71792800000000, TallyPosContract81792900000000, TallyPosReceiptStore1793000000000 } from '../src';
 import { describe, expect, it, vi } from 'vitest';
 import { OrderCreateService, RegisterService, TallyPos1790648006022, TallyPosRegister1790800000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000, TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosV51790900000000, TallyPosVp2a1790720000000 } from '../src';
 import { markTallyRoute } from '../src/config/strategies';
@@ -10,7 +10,7 @@ import { orderCommand } from './payloads';
 
 type Query = (sql: string) => Promise<Array<Record<string, string>>>;
 const tallyColumns = async (query: Query) => (await query(
-  `SELECT column_name FROM information_schema.columns WHERE table_name IN ('order', 'order_line')
+  `SELECT column_name FROM information_schema.columns WHERE table_name IN ('channel', 'order', 'order_line')
    AND column_name LIKE 'customFieldsTally%' ORDER BY column_name`)).map(row => row.column_name);
 const tallyIndexes = async (query: Query) => (await query(
   `SELECT indexdef FROM pg_indexes WHERE (tablename = 'order' AND indexdef LIKE '%Tally%')
@@ -73,6 +73,14 @@ describe('the TallyPos migration', () => {
       expect(await runner.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'IDX_tally_register_approval_dropped'`)).toEqual([]);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([...droppedColumns, droppedIndex]);
       await new TallyPosDroppedCommands1792600000000().up(runner);
+      expect((await raw.driver.createSchemaBuilder().log()).upQueries).toEqual([]);
+      await new TallyPosReceiptStore1793000000000().down(runner);
+      expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query).sort()).toEqual([
+        'ALTER TABLE "channel" ADD "customFieldsTallyreceiptaddress" text',
+        'ALTER TABLE "channel" ADD "customFieldsTallyreceiptname" character varying(255)',
+        'ALTER TABLE "channel" ADD "customFieldsTallyreceiptphone" character varying(255)',
+      ]);
+      await new TallyPosReceiptStore1793000000000().up(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries).toEqual([]);
       await new TallyPosContract81792900000000().down(runner);
       expect((await raw.driver.createSchemaBuilder().log()).upQueries.map(item => item.query)).toEqual([
@@ -265,6 +273,7 @@ describe('the TallyPos migration', () => {
       'tally_display_claim_window', 'tally_register_session_alias', 'tally_command', 'tally_register_closure', 'tally_register_movement', 'tally_register_session_status',
       'tally_register_session', 'tally_register']) await raw.query(`DROP TABLE "${table}"`);
     for (const [table, columns] of [
+      ['channel', ['Tallyreceiptname', 'Tallyreceiptaddress', 'Tallyreceiptphone']],
       ['order', ['Tallyclientorderid', 'Tallysaleat', 'Tallyregisterid', 'Tallysessionid', 'Tallycashierref', 'Tallycashieradministratorid', 'Tallycashiercheckid', 'Tallypayments', 'Tallysnapshot',
         'Tallyrejectedclientorderid', 'Tallyrejected', 'Tallyshipping', 'Tallytaxexemptreason', 'Tallytaxexemptcertificateid']],
       ['order_line', ['Tallyunitprice', 'Tallyclientlineid', 'Tallypriceincludestax', 'Tallycustomname', 'Tallycustomsku']],
@@ -280,15 +289,15 @@ describe('the TallyPos migration', () => {
     const config = pluginTestConfig({ dbConnectionOptions: {
       ...dbConnectionOptions, database, synchronize: false,
       migrations: [TallyPos1790648006022, TallyPosVp2a1790720000000, TallyPosRegister1790800000000, TallyPosV51790900000000, TallyPosRegisterV21791000000000, TallyPosRegisterOpenVersion1791100000000,
-        TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000, TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000, TallyPosHashedAttemptIdentifiers1792400000000, TallyPosParkedIndexBothKinds1792500000000, TallyPosDroppedCommands1792600000000, TallyPosTerminalLeg1792700000000, TallyPosContract71792800000000, TallyPosContract81792900000000],
+        TallyPosDisplay1791200000000, TallyPosRegisterApproval1791300000000, TallyPosReceiptEmail1791400000000, TallyPosDisplayDevice1791500000000, TallyPosTaxExemptReason1791600000000, TallyPosClosureOpeningFloat1791700000000, TallyPosCashierCheck1791800000000, TallyPosCashierAttribution1791900000000, TallyPosClosureCountNote1792000000000, TallyPosParkedTakeover1792100000000, TallyPosApprovalCreatedAtTz1792200000000, TallyPosAttemptIndexes1792300000000, TallyPosHashedAttemptIdentifiers1792400000000, TallyPosParkedIndexBothKinds1792500000000, TallyPosDroppedCommands1792600000000, TallyPosTerminalLeg1792700000000, TallyPosContract71792800000000, TallyPosContract81792900000000, TallyPosReceiptStore1793000000000],
     } });
     // runMigrations prints "Your database schema does not match…" when the schema diff is not empty.
     const printed = vi.spyOn(console, 'log');
     try {
       expect(await runMigrations(config)).toEqual(['TallyPos1790648006022', 'TallyPosVp2a1790720000000', 'TallyPosRegister1790800000000', 'TallyPosV51790900000000', 'TallyPosRegisterV21791000000000', 'TallyPosRegisterOpenVersion1791100000000',
-        'TallyPosDisplay1791200000000', 'TallyPosRegisterApproval1791300000000', 'TallyPosReceiptEmail1791400000000', 'TallyPosDisplayDevice1791500000000', 'TallyPosTaxExemptReason1791600000000', 'TallyPosClosureOpeningFloat1791700000000', 'TallyPosCashierCheck1791800000000', 'TallyPosCashierAttribution1791900000000', 'TallyPosClosureCountNote1792000000000', 'TallyPosParkedTakeover1792100000000', 'TallyPosApprovalCreatedAtTz1792200000000', 'TallyPosAttemptIndexes1792300000000', 'TallyPosHashedAttemptIdentifiers1792400000000', 'TallyPosParkedIndexBothKinds1792500000000', 'TallyPosDroppedCommands1792600000000', 'TallyPosTerminalLeg1792700000000', 'TallyPosContract71792800000000', 'TallyPosContract81792900000000']);
+        'TallyPosDisplay1791200000000', 'TallyPosRegisterApproval1791300000000', 'TallyPosReceiptEmail1791400000000', 'TallyPosDisplayDevice1791500000000', 'TallyPosTaxExemptReason1791600000000', 'TallyPosClosureOpeningFloat1791700000000', 'TallyPosCashierCheck1791800000000', 'TallyPosCashierAttribution1791900000000', 'TallyPosClosureCountNote1792000000000', 'TallyPosParkedTakeover1792100000000', 'TallyPosApprovalCreatedAtTz1792200000000', 'TallyPosAttemptIndexes1792300000000', 'TallyPosHashedAttemptIdentifiers1792400000000', 'TallyPosParkedIndexBothKinds1792500000000', 'TallyPosDroppedCommands1792600000000', 'TallyPosTerminalLeg1792700000000', 'TallyPosContract71792800000000', 'TallyPosContract81792900000000', 'TallyPosReceiptStore1793000000000']);
       const output = printed.mock.calls.flat().join('\n');
-      expect(output).toMatch(/Successfully ran migration: TallyPos1790648006022[\s\S]*Successfully ran migration: TallyPosVp2a1790720000000[\s\S]*Successfully ran migration: TallyPosRegister1790800000000[\s\S]*Successfully ran migration: TallyPosV51790900000000[\s\S]*Successfully ran migration: TallyPosRegisterV21791000000000[\s\S]*Successfully ran migration: TallyPosRegisterOpenVersion1791100000000[\s\S]*Successfully ran migration: TallyPosDisplay1791200000000[\s\S]*Successfully ran migration: TallyPosRegisterApproval1791300000000[\s\S]*Successfully ran migration: TallyPosReceiptEmail1791400000000[\s\S]*Successfully ran migration: TallyPosDisplayDevice1791500000000[\s\S]*Successfully ran migration: TallyPosTaxExemptReason1791600000000[\s\S]*Successfully ran migration: TallyPosClosureOpeningFloat1791700000000[\s\S]*Successfully ran migration: TallyPosCashierCheck1791800000000[\s\S]*Successfully ran migration: TallyPosCashierAttribution1791900000000[\s\S]*Successfully ran migration: TallyPosClosureCountNote1792000000000[\s\S]*Successfully ran migration: TallyPosParkedTakeover1792100000000[\s\S]*Successfully ran migration: TallyPosApprovalCreatedAtTz1792200000000[\s\S]*Successfully ran migration: TallyPosAttemptIndexes1792300000000[\s\S]*Successfully ran migration: TallyPosHashedAttemptIdentifiers1792400000000[\s\S]*Successfully ran migration: TallyPosParkedIndexBothKinds1792500000000[\s\S]*Successfully ran migration: TallyPosDroppedCommands1792600000000[\s\S]*Successfully ran migration: TallyPosTerminalLeg1792700000000[\s\S]*Successfully ran migration: TallyPosContract71792800000000[\s\S]*Successfully ran migration: TallyPosContract81792900000000/);
+      expect(output).toMatch(/Successfully ran migration: TallyPos1790648006022[\s\S]*Successfully ran migration: TallyPosVp2a1790720000000[\s\S]*Successfully ran migration: TallyPosRegister1790800000000[\s\S]*Successfully ran migration: TallyPosV51790900000000[\s\S]*Successfully ran migration: TallyPosRegisterV21791000000000[\s\S]*Successfully ran migration: TallyPosRegisterOpenVersion1791100000000[\s\S]*Successfully ran migration: TallyPosDisplay1791200000000[\s\S]*Successfully ran migration: TallyPosRegisterApproval1791300000000[\s\S]*Successfully ran migration: TallyPosReceiptEmail1791400000000[\s\S]*Successfully ran migration: TallyPosDisplayDevice1791500000000[\s\S]*Successfully ran migration: TallyPosTaxExemptReason1791600000000[\s\S]*Successfully ran migration: TallyPosClosureOpeningFloat1791700000000[\s\S]*Successfully ran migration: TallyPosCashierCheck1791800000000[\s\S]*Successfully ran migration: TallyPosCashierAttribution1791900000000[\s\S]*Successfully ran migration: TallyPosClosureCountNote1792000000000[\s\S]*Successfully ran migration: TallyPosParkedTakeover1792100000000[\s\S]*Successfully ran migration: TallyPosApprovalCreatedAtTz1792200000000[\s\S]*Successfully ran migration: TallyPosAttemptIndexes1792300000000[\s\S]*Successfully ran migration: TallyPosHashedAttemptIdentifiers1792400000000[\s\S]*Successfully ran migration: TallyPosParkedIndexBothKinds1792500000000[\s\S]*Successfully ran migration: TallyPosDroppedCommands1792600000000[\s\S]*Successfully ran migration: TallyPosTerminalLeg1792700000000[\s\S]*Successfully ran migration: TallyPosContract71792800000000[\s\S]*Successfully ran migration: TallyPosContract81792900000000[\s\S]*Successfully ran migration: TallyPosReceiptStore1793000000000/);
       expect(output).not.toMatch(/does not match/);
     } finally {
       printed.mockRestore();
@@ -304,7 +313,7 @@ describe('the TallyPos migration', () => {
         'customFieldsTallycashieradministratorid', 'customFieldsTallycashiercheckid',
         'customFieldsTallycashierref', 'customFieldsTallyclientlineid', 'customFieldsTallyclientorderid',
         'customFieldsTallycustomname', 'customFieldsTallycustomsku', 'customFieldsTallypayments',
-        'customFieldsTallypriceincludestax', 'customFieldsTallyregisterid', 'customFieldsTallyrejected', 'customFieldsTallyrejectedclientorderid',
+        'customFieldsTallypriceincludestax', 'customFieldsTallyreceiptaddress', 'customFieldsTallyreceiptname', 'customFieldsTallyreceiptphone', 'customFieldsTallyregisterid', 'customFieldsTallyrejected', 'customFieldsTallyrejectedclientorderid',
         'customFieldsTallysaleat', 'customFieldsTallysessionid', 'customFieldsTallyshipping', 'customFieldsTallysnapshot',
         'customFieldsTallytaxexemptcertificateid', 'customFieldsTallytaxexemptreason', 'customFieldsTallyunitprice',
       ]);
