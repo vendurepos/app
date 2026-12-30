@@ -631,7 +631,7 @@ it('ba8: items alone above the money left are refused in the form, and nothing i
     props['refund-qty-L2'].onChangeText('1');
     props['refund-reason'].onChangeText('Damaged');
   });
-  expect(texts('refund-total')).toEqual(['Only €53.75 is left to refund on this order.']);
+  expect(texts('refund-total')).toEqual(['Only €53.75 is left to refund at the till.']);
   expect(props['refund-submit'].disabled).toBe(true);
   expect(sendTillRefund).not.toHaveBeenCalled();
   await act(async () => { props['refund-qty-L1'].onChangeText('0'); });
@@ -742,7 +742,7 @@ it('c1: a sale paid at the till alone says nothing of the dashboard', async () =
 it("c2: the form names what was not paid at the till, and stops at the till's own payment", async () => {
   await openForm({ ...partElsewhere, payments: [{ ...euroOrder.payments![0], amount: 2277 }, byHand(599)] });
   await refundTheMug();
-  expect(texts('refund-total')).toEqual(['Only €22.77 is left to refund on this order.']);
+  expect(texts('refund-total')).toEqual(['Only €22.77 is left to refund at the till.']);
   expect(props['refund-submit'].disabled).toBe(true);
   expect(texts('refund-elsewhere')).toEqual(["€5.99 of what is left to refund was not paid at the till. Refund that part in the store's dashboard."]);
   expect(all('refund-form')[0].firstElementChild).toBe(all('refund-elsewhere')[0]);
@@ -754,4 +754,45 @@ it('c6: with nothing paid at the till the form says so, and nothing can be sent'
   expect(props['refund-submit'].disabled).toBe(true);
   expect(texts('refund-elsewhere')).toEqual(["€28.76 of what is left to refund was not paid at the till. Refund that part in the store's dashboard."]);
   expect(sendTillRefund).not.toHaveBeenCalled();
+});
+
+const ELSEWHERE = "€5.99 of what is left to refund was not paid at the till. Refund that part in the store's dashboard.";
+/** The till's payment with this much paid back, for the mug or as an amount alone. */
+const tillPaid = (amount: number, refundedMinor: number, mug = true) => ({ ...euroOrder.payments![0], amount,
+  refunds: [{ ...paid(amount, refundedMinor)[0].refunds[0], lines: mug ? [{ orderLineId: 'L1', quantity: 1 }] : [] }] });
+/** w1: the mug and all of the till's money refunded, €5.99 left elsewhere. */
+const leftElsewhere: Partial<TillOrder> = { ...partElsewhere, payments: [tillPaid(2277, 2277), byHand(599)] };
+
+it.each<[string, Partial<TillOrder>, RegisterSession | null, 'the button' | 'the sentence' | 'nothing']>([
+  ['w1: only money paid elsewhere is left', leftElsewhere, register('A', 'open'), 'the sentence'],
+  ['w2: that money refunded too', { ...partElsewhere, payments: [tillPaid(2277, 2277), { ...tillPaid(599, 599, false), id: 'p2', metadata: {} }] },
+    register('A', 'open'), 'nothing'],
+  ['w3: paid at the till only, all refunded', { ...partElsewhere, payments: [tillPaid(2876, 2876)] }, register('A', 'open'), 'nothing'],
+  ['w4: an item left', { ...partElsewhere, payments: [tillPaid(2277, 2277, false), byHand(599)] }, register('A', 'open'), 'the button'],
+  ['w4: money of the till left', { ...partElsewhere, payments: [tillPaid(2277, 2276), byHand(599)] }, register('A', 'open'), 'the button'],
+  ['w5: w1 with the register closed', leftElsewhere, register('A', 'closed'), 'the sentence'],
+  ['w5: w1 with no register session', leftElsewhere, null, 'the sentence'],
+])('%s', async (_, changes, registerSession, shown) => {
+  order = { ...euroOrder, ...changes };
+  await (await refunds.findOne(pending.id).exec())!.remove();
+  await show(registerSession);
+  expect(all('refund-sheet')).toHaveLength(1);
+  expect(texts('refund-elsewhere')).toEqual(shown === 'the sentence' ? [ELSEWHERE] : []);
+  expect(all('refund-start')).toHaveLength(shown === 'the button' ? 1 : 0);
+  expect(all('refund-needs-register')).toEqual([]);
+});
+
+it('w6: a refund waiting to be sent again keeps its own words', async () => {
+  order = { ...euroOrder, ...leftElsewhere };
+  await open(register('A', 'open'));
+  expect(all('refund-send-again')).toHaveLength(1);
+  for (const id of ['refund-elsewhere', 'refund-start']) expect(all(id)).toEqual([]);
+});
+
+it('w6: an open correction question keeps its own words', async () => {
+  await ask();
+  order = { ...euroOrder, ...leftElsewhere };
+  await show(register('A', 'open'));
+  expect(all('refund-correction-confirm')).toHaveLength(1);
+  for (const id of ['refund-elsewhere', 'refund-start']) expect(all(id)).toEqual([]);
 });

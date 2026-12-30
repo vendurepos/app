@@ -179,6 +179,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
 
   const needsRegister = registerSession?.status !== 'open'
     ? <Text testID="refund-needs-register" className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.needs_register')}</Text> : null;
+  const elsewhere = elsewhereMinor > 0 ? <Text testID="refund-elsewhere" className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.elsewhere', { amount: money(elsewhereMinor) })}</Text> : null;
 
   const held = record && heldRefund(record);
   const stripe = held?.reason === 'held_at_stripe';
@@ -238,15 +239,14 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
           <Button testID="refund-correction-cancel" variant="secondary" disabled={sending} onPress={() => { setCorrection(null); setMessage(null); }}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
         </HStack>
       ) : null}
-      {!resend && !correction && !formOpen && (lines.length > 0 || limits.moneyMinor > 0) ? (
-        needsRegister ?? (
+      {!resend && !correction && !formOpen ? (
+        lines.length > 0 || limits.moneyMinor > 0 ? needsRegister ?? (
           <Button testID="refund-start" disabled={sending || stale} onPress={() => { setMessage(null); mintIds(); setFormOpen(true); }}><Text>{t('vendurepos.refund_sheet.start')}</Text></Button>
-        )
+        ) : elsewhere
       ) : null}
       {!resend && !correction && formOpen ? (
         <VStack testID="refund-form" className="gap-2">
-          {elsewhereMinor > 0 ? <Text testID="refund-elsewhere" className="text-sm text-muted-foreground">
-            {t('vendurepos.refund_sheet.elsewhere', { amount: money(elsewhereMinor) })}</Text> : null}
+          {elsewhere}
           {lines.map((line) => (
             <VStack key={line.orderLineId} className="gap-1">
               <Text>{line.name}</Text>
