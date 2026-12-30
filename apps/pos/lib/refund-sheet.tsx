@@ -11,7 +11,7 @@ import { sessionMoneyPrecision } from './store-money';
 import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage, refundOrderMatches,
-  draftTotalMinor, refundDraftProblem, refundLimits, refundVersion, refundWire, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
+  draftTotalMinor, moneyElsewhereMinor, refundDraftProblem, refundLimits, refundVersion, refundWire, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
 import { useAppT } from './use-app-t';
 import { readCapabilities, readWithTimeout } from './use-sale-settings';
@@ -112,6 +112,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
   const parsed = lines.map((line) => parseQuantity(quantityText[line.orderLineId] ?? '', line.refundableQuantity));
   const quantities: Record<string, number> = Object.fromEntries(lines.map((line, index) => [line.orderLineId, parsed[index] ?? 0]));
   const limits = refundLimits(order, units.precision);
+  const elsewhereMinor = moneyElsewhereMinor(order, units.precision);
   const shippingMinor = limits.shippingMinor > 0 ? parseAmount(shippingText, units.currency, false, format) : 0;
   const adjustmentMinor = parseAmount(adjustmentText, units.currency, true, format);
   const draft = { quantities, shippingMinor: shippingMinor ?? 0, adjustmentMinor: adjustmentMinor ?? 0 };
@@ -244,6 +245,8 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
       ) : null}
       {!resend && !correction && formOpen ? (
         <VStack testID="refund-form" className="gap-2">
+          {elsewhereMinor > 0 ? <Text testID="refund-elsewhere" className="text-sm text-muted-foreground">
+            {t('vendurepos.refund_sheet.elsewhere', { amount: money(elsewhereMinor) })}</Text> : null}
           {lines.map((line) => (
             <VStack key={line.orderLineId} className="gap-1">
               <Text>{line.name}</Text>

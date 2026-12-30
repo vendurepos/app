@@ -58,7 +58,7 @@ const euroOrder = {
     proratedLinePriceWithTax: 1904, taxRate: 19, productVariant: { id: 'v1', name: 'Mug', sku: 'MUG' }, unitPrice: 800, unitPriceWithTax: 952,
     linePrice: 1600, linePriceWithTax: 1904, discountedLinePrice: 1600, discountedLinePriceWithTax: 1904, discounts: [] }],
   shippingLines: [], surcharges: [], subTotal: 1600, subTotalWithTax: 1904, shipping: 0, shippingWithTax: 0, taxSummary: [], discounts: [], couponCodes: [],
-  payments: [{ id: 'p1', method: 'cash', amount: 1904, state: 'Settled', transactionId: '', createdAt: NOW, metadata: {}, refunds: [] }],
+  payments: [{ id: 'p1', method: 'cash', amount: 1904, state: 'Settled', transactionId: '', createdAt: NOW, metadata: { tender: { method: 'cash' } }, refunds: [] }],
   customFields: { tallyClientOrderId: 'client-1' },
 } as unknown as TillOrder;
 let session: Session;
@@ -720,4 +720,38 @@ it('a refund on its way when the order goes stale is not sent twice, and its ans
   expect(texts('refund-message')).toEqual([question]);
   expect(all('refund-correction-confirm')).toHaveLength(1);
   expect(sendTillRefund).toHaveBeenCalledOnce();
+});
+
+const byHand = (amount: number) => ({ ...euroOrder.payments![0], id: 'p2', amount, metadata: {} });
+/** One mug at €22.78 and €5.98 of shipping: €28.76. */
+const partElsewhere: Partial<TillOrder> = { totalWithTax: 2876, shippingWithTax: 598,
+  lines: [{ ...euroOrder.lines[0], quantity: 1, orderPlacedQuantity: 1, proratedUnitPriceWithTax: 2278, proratedLinePriceWithTax: 2278 }] };
+async function refundTheMug() {
+  await act(async () => {
+    props['refund-qty-L1'].onChangeText('1');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+}
+
+it('c1: a sale paid at the till alone says nothing of the dashboard', async () => {
+  await openForm({});
+  expect(all('refund-form')).toHaveLength(1);
+  expect(all('refund-elsewhere')).toEqual([]);
+});
+
+it("c2: the form names what was not paid at the till, and stops at the till's own payment", async () => {
+  await openForm({ ...partElsewhere, payments: [{ ...euroOrder.payments![0], amount: 2277 }, byHand(599)] });
+  await refundTheMug();
+  expect(texts('refund-total')).toEqual(['Only €22.77 is left to refund on this order.']);
+  expect(props['refund-submit'].disabled).toBe(true);
+  expect(texts('refund-elsewhere')).toEqual(["€5.99 of what is left to refund was not paid at the till. Refund that part in the store's dashboard."]);
+  expect(all('refund-form')[0].firstElementChild).toBe(all('refund-elsewhere')[0]);
+});
+
+it('c6: with nothing paid at the till the form says so, and nothing can be sent', async () => {
+  await openForm({ ...partElsewhere, payments: [byHand(2876)] });
+  await refundTheMug();
+  expect(props['refund-submit'].disabled).toBe(true);
+  expect(texts('refund-elsewhere')).toEqual(["€28.76 of what is left to refund was not paid at the till. Refund that part in the store's dashboard."]);
+  expect(sendTillRefund).not.toHaveBeenCalled();
 });
