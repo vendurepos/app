@@ -1,4 +1,4 @@
-import { vendureRefundable, type VendureOrder } from '@tallyui/connector-vendure';
+import { vendureLineRefundWithTax, vendureRefundable, type VendureOrder } from '@tallyui/connector-vendure';
 import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundResult, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import { refundPayloadErrors } from '@tallyui/core/server';
 import {
@@ -698,7 +698,9 @@ describe('refund shipping and a custom amount', () => {
     { name: 'A15: two yen above the balance', source: yen, quantities: draft.quantities, lines: one,
       shippingMinor: 0, adjustmentMinor: 2454, totalMinor: 3406, problem: null },
     { name: 'A15: three yen above the balance', source: yen, quantities: draft.quantities, lines: one,
-      shippingMinor: 0, adjustmentMinor: 2455, totalMinor: 3407, problem: 'too_much' },
+      shippingMinor: 0, adjustmentMinor: 2455, totalMinor: 3407, problem: null },
+    { name: 'A15: four yen above the balance', source: yen, quantities: draft.quantities, lines: one,
+      shippingMinor: 0, adjustmentMinor: 2456, totalMinor: 3408, problem: 'too_much' },
   ])('$name', ({ source, quantities, lines, shippingMinor, adjustmentMinor, totalMinor, cashRoundingMinor, problem, errors }) => {
     const selection = { ...draft, quantities, shippingMinor, adjustmentMinor };
     if (source === partial) expect(refundLimits(source, 2).shippingMinor).toBe(300);
@@ -1518,5 +1520,38 @@ describe("the till prices a refund with the store's own count of what is left (a
   ])('quantity_exceeds, %s', (_, data, text) => {
     const attempt = refusal(buildRefundEnvelope(order(), draft, till, 2, ids), 'quantity_exceeds', data);
     expect(refundMessage(attempt, 'EUR', englishT)).toEqual({ text, sendAgain: false, signInAgain: false, done: false });
+  });
+});
+
+describe('an items-only refund the store pays is not refused (app#1464)', () => {
+  const sale = (currencyCode: string, lines: Line[], amount: number, back: ReturnType<typeof refundOf>[] = []): TillOrder =>
+    ({ ...order(), currencyCode, lines, payments: [{ ...order().payments![0], amount, refunds: back }] });
+  const asAmount = (total: number) => ({ ...refundOf('L1', 0), id: 'rf-amount', lines: [], adjustment: total, total });
+  const dinar = (back: ReturnType<typeof refundOf>) => sale('KWD', [line('L1', 3, 100)], 100, [back]);
+  const six = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'];
+  const oneOfEach = { ...refundOf('L1', 0), lines: six.map(orderLineId => ({ orderLineId, quantity: 1 })), items: 6234, total: 6234 };
+  // 56106 paid; 1 of each went back, and 6234 more as an amount: 43638 left.
+  const yen = sale('JPY', six.map(id => line(id, 9, 9351)), 56106, [oneOfEach, asAmount(6234)]);
+  const seven = Object.fromEntries(six.map(id => [id, 7]));
+
+  it.each<{ name: string; source: TillOrder; quantities?: Record<string, number>; adjustmentMinor?: number; total: number; left: number; storeUnits?: number; problem: 'too_much' | null }>([
+    { name: 'g1: the last of 3 items in dinar', source: dinar({ ...refundOf('L1', 2), items: 67, total: 67 }), quantities: { L1: 1 }, total: 333, left: 330, storeUnits: 33, problem: null },
+    { name: 'g2: 1 item in dinar after an amount took its money', source: dinar(asAmount(69)), quantities: { L1: 1 }, total: 333, left: 310, problem: 'too_much' },
+    { name: 'g3: 7 of each of six lines in yen', source: yen, quantities: seven, total: 444, left: 436, storeUnits: 43638, problem: null },
+    { name: 'g4: g3 and 5 yen more', source: yen, quantities: seven, adjustmentMinor: 5, total: 449, left: 436, problem: null },
+    { name: 'g4: g3 and 6 yen more', source: yen, quantities: seven, adjustmentMinor: 6, total: 450, left: 436, problem: 'too_much' },
+    { name: 'g5: only an amount in dinar, all of the money', source: sale('KWD', [line('L1', 1, 33)], 33), adjustmentMinor: 330, total: 330, left: 330, problem: null },
+    { name: 'g5: only an amount in dinar, 1 fils over', source: sale('KWD', [line('L1', 1, 33)], 33), adjustmentMinor: 331, total: 331, left: 330, problem: 'too_much' },
+    { name: 'g6: only an amount in yen, all of the money', source: sale('JPY', [line('L1', 1, 227700)], 227700), adjustmentMinor: 2277, total: 2277, left: 2277, problem: null },
+    { name: 'g6: only an amount in yen, 1 yen over', source: sale('JPY', [line('L1', 1, 227700)], 227700), adjustmentMinor: 2278, total: 2278, left: 2277, problem: 'too_much' },
+  ])('$name', ({ source, quantities = {}, adjustmentMinor, total, left, storeUnits, problem }) => {
+    expect(draftTotalMinor(source, { quantities, adjustmentMinor }, 2)).toBe(total);
+    expect(refundLimits(source, 2).moneyMinor).toBe(left);
+    if (storeUnits !== undefined) {
+      const { lines, moneyWithTax } = vendureRefundable(source);
+      expect(lines.reduce((sum, item) => sum + vendureLineRefundWithTax(item, quantities[item.orderLineId]), 0)).toBe(storeUnits);
+      expect(moneyWithTax).toBe(storeUnits);
+    }
+    expect(refundDraftProblem(source, { quantities, adjustmentMinor }, 2)).toBe(problem);
   });
 });
