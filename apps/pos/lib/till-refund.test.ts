@@ -1544,6 +1544,8 @@ describe('an items-only refund the store pays is not refused (app#1464)', () => 
     { name: 'g5: only an amount in dinar, 1 fils over', source: sale('KWD', [line('L1', 1, 33)], 33), adjustmentMinor: 331, total: 331, left: 330, problem: 'too_much' },
     { name: 'g6: only an amount in yen, all of the money', source: sale('JPY', [line('L1', 1, 227700)], 227700), adjustmentMinor: 2277, total: 2277, left: 2277, problem: null },
     { name: 'g6: only an amount in yen, 1 yen over', source: sale('JPY', [line('L1', 1, 227700)], 227700), adjustmentMinor: 2278, total: 2278, left: 2277, problem: 'too_much' },
+    { name: 'g7: 1 of 2 items in euro and all the money left', source: sale('EUR', [line('L1', 2, 1000)], 1000), quantities: { L1: 1 }, adjustmentMinor: 500, total: 1000, left: 1000, problem: null },
+    { name: 'g7: 1 of 2 items in euro, 1 cent over', source: sale('EUR', [line('L1', 2, 1000)], 1000), quantities: { L1: 1 }, adjustmentMinor: 501, total: 1001, left: 1000, problem: 'too_much' },
   ])('$name', ({ source, quantities = {}, adjustmentMinor, total, left, storeUnits, problem }) => {
     expect(draftTotalMinor(source, { quantities, adjustmentMinor }, 2)).toBe(total);
     expect(refundLimits(source, 2).moneyMinor).toBe(left);
