@@ -22,7 +22,7 @@ import { TallyProductEditController } from './api/product-edit.controller';
 import { TallyStockEditController } from './api/stock-edit.controller';
 import { StoppedChangeInterceptor } from './api/stopped-change.interceptor';
 import { TallyTerminalController } from './api/terminal.controller';
-import { orderCustomFields, orderLineCustomFields, registerOrderIndexes } from './config/custom-fields';
+import { channelCustomFields, orderCustomFields, orderLineCustomFields, registerOrderIndexes } from './config/custom-fields';
 import { tallyReconcilePendingRefundsTask } from './config/pending-refund-task';
 import { tallyPruneAttemptsTask } from './config/attempt-prune-task';
 import { tallyPosSell, tallyPosApproveVariance, tallyPosPairDisplay, tallyPosRefund, tallyPosResetDisplayDevice, tallyPosTaxExempt } from './config/permissions';
@@ -175,6 +175,7 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
       [STORE_EPOCH_NAMESPACE]: withMissing(config.settingsStoreFields?.[STORE_EPOCH_NAMESPACE] ?? [],
         [{ name: STORE_EPOCH_FIELD, scope: SettingsStoreScopes.global, readonly: true }], byName),
     };
+    config.customFields.Channel = withMissing(config.customFields.Channel, channelCustomFields, byName);
     config.customFields.Order = withMissing(config.customFields.Order, orderCustomFields, byName);
     config.customFields.OrderLine = withMissing(config.customFields.OrderLine, orderLineCustomFields, byName);
     config.schedulerOptions.tasks = withMissing(config.schedulerOptions.tasks ?? [], [tallyReconcilePendingRefundsTask, tallyPruneAttemptsTask], (a, b) => a.id === b.id);

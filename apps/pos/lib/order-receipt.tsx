@@ -16,6 +16,7 @@ import { printDialogReceipt, printStandardReceipt } from './standard-receipt';
 import { StandardReceiptPreview } from './standard-receipt-preview';
 import { storedReceiptData } from './stored-receipt';
 import { useAppT } from './use-app-t';
+import type { ReceiptStore } from './use-receipt-store';
 
 /**
  * A stored order's receipt, reprinted from the order sheet: the live receipt's layout, built from the order the store holds.
@@ -23,12 +24,12 @@ import { useAppT } from './use-app-t';
  * Orders still awaiting payment show a notice instead of offering print or email.
  */
 export function OrderReceipt({ order, store, pricesIncludeTax, moneyPrecision, onBack, capabilities, context, paymentMethods }: {
-  order: VendureOrder; store: string; pricesIncludeTax: boolean; moneyPrecision: number; onBack(): void;
+  order: VendureOrder; store: ReceiptStore; pricesIncludeTax: boolean; moneyPrecision: number; onBack(): void;
   capabilities?: ServerCapabilities; context?: SyncContext; paymentMethods?: readonly PaymentMethodDescriptor[];
 }): JSX.Element {
   const t = useAppT();
   const locale = useDateLocale();
-  const receipt = storedReceiptData(order, { storeName: store, pricesIncludeTax, moneyPrecision, paymentMethods });
+  const receipt = storedReceiptData(order, { ...store, pricesIncludeTax, moneyPrecision, paymentMethods });
   const direct = useReceiptPrinter(t);
   const email = useReceiptEmailToggle();
   const notPaid = storedOrderNotPaid(order);
