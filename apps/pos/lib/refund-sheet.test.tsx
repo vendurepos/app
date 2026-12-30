@@ -701,6 +701,7 @@ it('a stale order leaves Send again on: it is the same refund', async () => {
 });
 
 it('a refund on its way when the order goes stale is not sent twice, and its answer lands in the same sheet', async () => {
+  capabilities = { orderCreate: 1, orderRefund: 4 };
   await newRefund();
   const first = props['refund-submit'].onPress;
   const again = async () => {

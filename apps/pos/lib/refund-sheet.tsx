@@ -44,7 +44,7 @@ export function useOpenSessionId(registerSession: RegisterSession | null): () =>
 }
 
 /** The till's refund of an order's items to their original payment, in OrderSheet's footer. */
-export function RefundSheet({ order, stale, session, cashierRef, cashierCheckId, refunds, registerSession, openSessionId, deviceId, capabilities, onRefunded, onReload }: {
+export function RefundSheet({ order, stale = false, session, cashierRef, cashierCheckId, refunds, registerSession, openSessionId, deviceId, capabilities, onRefunded, onReload }: {
   order: TillOrder;
   /** The order was read before the store's current answer on counting refunds: no new refund starts from it. */
   stale?: boolean;
