@@ -1568,7 +1568,7 @@ describe('money that was not paid at the till (#1457)', () => {
   it.each<{ name: string; source: TillOrder; chosen: Parameters<typeof refundDraftProblem>[1]; problem: 'too_much' | null; before?: number; sums?: [till: number, store: number] }>([
     { name: 'f1: KWD, 1 of 3 items', source: dinar([till(90, { refunds: back(57) }), other(10)]), chosen: item, problem: null, before: 0 },
     { name: 'f2: KWD, the last item', source: dinar([till(100, { refunds: twoBack })]), chosen: item, problem: null, before: 2 },
-    { name: 'f3: KWD, 1 of 3 items, 0.300 left', source: dinar([till(100, { refunds: back(70) })]), chosen: item, problem: 'too_much' },
+    { name: 'f3: KWD, 1 of 3 items, 0.310 left', source: dinar([till(100, { refunds: back(69) })]), chosen: item, problem: 'too_much' },
     { name: 'f4: KWD, 0.330 of 0.330', source: dinar([till(33)]), chosen: amount(330), problem: null },
     { name: 'f4: KWD, 0.331 of 0.330', source: dinar([till(33)]), chosen: amount(331), problem: 'too_much' },
     { name: 'f5: JPY, 2277 of 2277', source: yen(till(227700), other(59900)), chosen: amount(2277), problem: null },
