@@ -64,6 +64,7 @@ const euroOrder = {
 let session: Session;
 let capabilities: ServerCapabilities;
 let order: TillOrder;
+let stale: boolean | undefined;
 const register = (id: string, status: string) => ({ id, status, register_id: 'r1' }) as unknown as RegisterSession;
 // The refund made in session A, whose answer was lost.
 const envelope = buildRefundEnvelope(euroOrder, { quantities: { L1: 1 }, reason: 'Damaged', restock: true },
@@ -86,6 +87,7 @@ beforeEach(async () => {
   session = euroSession;
   capabilities = { orderRefund: 1 } as ServerCapabilities;
   order = euroOrder;
+  stale = undefined;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   database = await createRxDatabase({ name: `refund-sheet-${mintUuid()}`, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }), multiInstance: false });
   refunds = await addPosRefundCollection(database);
@@ -105,7 +107,7 @@ const all = (testID: string) => Array.from(container.querySelectorAll(`[data-tes
 /** The screen around the sheet: it stays mounted when the sheet is left. */
 function Host({ registerSession, sheet }: { registerSession: RegisterSession | null; sheet: boolean }) {
   const openSessionId = useOpenSessionId(registerSession);
-  return sheet ? createElement(RefundSheet, { order, session, cashierRef: 'sam', refunds, registerSession, openSessionId, deviceId: 'd1', capabilities,
+  return sheet ? createElement(RefundSheet, { order, stale, session, cashierRef: 'sam', refunds, registerSession, openSessionId, deviceId: 'd1', capabilities,
     onRefunded, onReload }) : null;
 }
 async function show(registerSession: RegisterSession | null, sheet = true) {
@@ -556,4 +558,166 @@ it.each([undefined, 0, -1, 0.5, '500', Number.MAX_SAFE_INTEGER + 1])('b17 refuse
   await requireApproval(raw);
   expect(texts('refund-message')).toEqual([englishT('vendurepos.till_refund.refused_code', { code: 'refund_approval_required' })]);
   expect(all('refund-ask-manager')).toEqual([]);
+});
+
+const AS_AMOUNT = 'This item cannot be refunded by quantity: a refund failed or the order was changed after the sale. If it was not paid back, refund it under Other amount.';
+const CHECK_REFUNDS = 'An item may be missing here. This order was edited in the dashboard, or a refund failed. Check its refunds, then use Other amount.';
+const UNCERTAIN = "Part of this item was refunded in the store's dashboard. Check the order there before refunding more.";
+const STOCK_BY_HAND = 'An amount does not put the item back in stock. Check its stock, and correct it by hand if needed.';
+type Count = NonNullable<TillOrder['refundItemsLeft']>[number];
+const countOf = (row: Partial<Count>): Count => ({ orderLineId: 'L1', quantityLeft: 2, uncertain: false, quantity: 2, lineTotalWithTax: 1904,
+  cancelled: 0, refundAsAmount: false, discountQuantity: 2, ...row });
+const print = { ...euroOrder.lines[0], id: 'L2', quantity: 1, orderPlacedQuantity: 1, proratedLinePrice: 4097, proratedLinePriceWithTax: 4875,
+  productVariant: { id: 'v2', name: 'Print', sku: 'PRINT' } };
+const paid = (amount: number, refundedMinor: number) => [{ ...euroOrder.payments![0], amount, refunds: [{ id: 'rf-1', total: refundedMinor, items: 0,
+  shipping: 0, adjustment: refundedMinor, state: 'Settled', reason: 'Paid back', metadata: {}, lines: [] }] }];
+/** The form, opened on the mug order with the store's count and these changes. */
+async function openForm(changes: Partial<TillOrder>) {
+  order = { ...euroOrder, ...changes };
+  await (await refunds.findOne(pending.id).exec())!.remove();
+  await show(register('A', 'open'));
+  await act(async () => { props['refund-start'].onPress(); });
+  expect(all('refund-form')).toHaveLength(1);
+}
+
+it.each<[string, Partial<Count>, string[]]>([
+  ['some left with the mark: to check the refunds', { quantityLeft: 1, refundAsAmount: true }, [CHECK_REFUNDS]],
+  ['some left and uncertain: to check the dashboard', { quantityLeft: 1, uncertain: true }, [UNCERTAIN]],
+  ['some left with the mark and uncertain: both', { quantityLeft: 1, refundAsAmount: true, uncertain: true }, [CHECK_REFUNDS + UNCERTAIN]],
+  ['one cancelled and no mark: nothing', { quantityLeft: 1, quantity: 1, lineTotalWithTax: 952, cancelled: 1 }, []],
+])('the note of a line, %s', async (_, row, notes) => {
+  await openForm({ refundItemsLeft: [countOf(row)] });
+  expect(texts('refund-form')[0]).toContain('Mug1 left to refund');
+  expect(texts('refund-note-L1')).toEqual(notes);
+  expect(all('refund-qty-L1')).toHaveLength(1);
+});
+
+it('a line with no count has no note', async () => {
+  await openForm({});
+  expect(texts('refund-form')[0]).toContain('Mug2 left to refund');
+  expect(all('refund-note-L1')).toEqual([]);
+});
+
+it.each([false, true])('a marked line with 0 left says to refund it as an amount, without a quantity or the restock switch (uncertain: %s)', async uncertain => {
+  await openForm({ refundItemsLeft: [countOf({ quantityLeft: 0, refundAsAmount: true, uncertain })] });
+  expect(texts('refund-form')[0]).toContain(`Mug${AS_AMOUNT}${STOCK_BY_HAND}`);
+  expect(texts('refund-note-L1')).toEqual([AS_AMOUNT + STOCK_BY_HAND]);
+  for (const id of ['refund-qty-L1', 'refund-restock']) expect(all(id)).toEqual([]);
+});
+
+it.each<[string, Partial<Count>, Partial<TillOrder>]>([
+  ['with the mark and no money left', { quantityLeft: 0, refundAsAmount: true }, { payments: paid(6779, 6779) }],
+  ['only uncertain', { quantityLeft: 0, uncertain: true }, { payments: paid(6779, 0) }],
+  ['only cancelled', { quantityLeft: 0, quantity: 0, lineTotalWithTax: 0, cancelled: 2 }, { payments: paid(6779, 0) }],
+])('a line with 0 left stays hidden: %s', async (_, row, changes) => {
+  await openForm({ ...changes, lines: [...euroOrder.lines, print],
+    refundItemsLeft: [countOf(row), countOf({ orderLineId: 'L2', quantityLeft: 1, quantity: 1, lineTotalWithTax: 4875, discountQuantity: 1 })] });
+  expect(texts('refund-form')[0]).toContain('Print');
+  expect(texts('refund-form')[0]).not.toContain('Mug');
+  for (const id of ['refund-note-L1', 'refund-qty-L1']) expect(all(id)).toEqual([]);
+});
+
+it('ba8: items alone above the money left are refused in the form, and nothing is sent', async () => {
+  await openForm({
+    lines: [{ ...euroOrder.lines[0], quantity: 1, proratedLinePrice: 840, proratedLinePriceWithTax: 1000 }, print], payments: paid(6375, 1000),
+    refundItemsLeft: [countOf({ quantityLeft: 1, quantity: 1, lineTotalWithTax: 1000, cancelled: 1 }),
+      countOf({ orderLineId: 'L2', quantityLeft: 1, quantity: 1, lineTotalWithTax: 4875, discountQuantity: 1 })],
+    surcharges: [{ id: 'S1', description: 'POS discount', sku: 'TALLY-DISCOUNT', price: -420, priceWithTax: -500 }],
+    tallyDiscounts: [{ id: 'S1', priceWithTax: -500 }],
+    customFields: { ...euroOrder.customFields!, tallySnapshot: JSON.stringify({ lineDiscounts: { L1: 'S1' } }) },
+  });
+  await act(async () => {
+    props['refund-qty-L1'].onChangeText('1');
+    props['refund-qty-L2'].onChangeText('1');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  expect(texts('refund-total')).toEqual(['Only €53.75 is left to refund on this order.']);
+  expect(props['refund-submit'].disabled).toBe(true);
+  expect(sendTillRefund).not.toHaveBeenCalled();
+  await act(async () => { props['refund-qty-L1'].onChangeText('0'); });
+  expect(texts('refund-total')).toEqual(['Refund €48.75']);
+  expect(props['refund-submit'].disabled).toBe(false);
+});
+
+it.each([[true, 71400], [undefined, 95200]] as const)('in yen at precision 2 the wire is priced with the count only when the store has it (%s)', async (refundItemsLeft, totalMinor) => {
+  session = { ...session, settings: { ...session.settings, currency: 'JPY' }, moneyPrecision: 2 };
+  capabilities = { orderCreate: 1, orderRefund: 4, ...(refundItemsLeft && { refundItemsLeft }) };
+  const yen = { ...euroOrder, currencyCode: 'JPY', lines: euroOrder.lines.map(line => ({ ...line, proratedLinePrice: 160000, proratedLinePriceWithTax: 190400 })),
+    payments: euroOrder.payments!.map(payment => ({ ...payment, amount: 190400 })) };
+  const rows = [countOf({ quantityLeft: 2, lineTotalWithTax: 142800 })];
+  const fetch = vi.fn(async (_url: string, _init: { body: string }) => Response.json({ data: { order: yen, tallyRefundItemsLeft: rows } }));
+  vi.stubGlobal('fetch', fetch);
+  await openForm({ ...yen, ...(refundItemsLeft && { refundItemsLeft: rows }) });
+  await act(async () => {
+    props['refund-qty-L1'].onChangeText('1');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  await act(async () => { props['refund-submit'].onPress(); });
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body).query.includes('tallyRefundItemsLeft'))).toEqual([refundItemsLeft === true]);
+  expect(vi.mocked(sendTillRefund).mock.calls[0][3]).toMatchObject({ totalMinor });
+});
+
+async function setStale(value: boolean) {
+  stale = value;
+  await show(register('A', 'open'));
+}
+
+it('a stale order disables the start and submit buttons until it is read again', async () => {
+  await (await refunds.findOne(pending.id).exec())!.remove();
+  await setStale(true);
+  expect(props['refund-start'].disabled).toBe(true);
+  await setStale(false);
+  expect(props['refund-start'].disabled).toBe(false);
+  await act(async () => { props['refund-start'].onPress(); });
+  await act(async () => {
+    props['refund-qty-L1'].onChangeText('1');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  await setStale(true);
+  expect([props['refund-submit'].disabled, props['refund-cancel'].disabled]).toEqual([true, false]);
+  await setStale(false);
+  expect(props['refund-submit'].disabled).toBe(false);
+  expect([props['refund-qty-L1'].value, props['refund-reason'].value]).toEqual(['1', 'Damaged']);
+  await act(async () => { props['refund-submit'].onPress(); });
+  expect(sendTillRefund).toHaveBeenCalledOnce();
+});
+
+it('a stale order disables the yes to a correction, and not its cancel, until it is read again', async () => {
+  await ask();
+  await setStale(true);
+  expect([props['refund-correction-confirm'].disabled, props['refund-correction-cancel'].disabled]).toEqual([true, false]);
+  await setStale(false);
+  expect(props['refund-correction-confirm'].disabled).toBe(false);
+  await confirm();
+  expect(sendTillRefund).toHaveBeenCalledTimes(2);
+});
+
+it('a stale order leaves Send again on: it is the same refund', async () => {
+  stale = true;
+  await open(register('A', 'open'));
+  expect(props['refund-send-again'].disabled).toBe(false);
+  await press();
+  expect(sent()).toEqual([envelope]);
+});
+
+it('a refund on its way when the order goes stale is not sent twice, and its answer lands in the same sheet', async () => {
+  capabilities = { orderCreate: 1, orderRefund: 4 };
+  await newRefund();
+  const first = props['refund-submit'].onPress;
+  const again = async () => {
+    expect(props['refund-submit'].disabled).toBe(true);
+    expect(all('refund-start')).toEqual([]);
+    await act(async () => { first(); props['refund-submit'].onPress(); });
+    expect(sendTillRefund).toHaveBeenCalledOnce();
+  };
+  await again();
+  await setStale(true);
+  await again();
+  order = { ...euroOrder };
+  await setStale(false);
+  await again();
+  await refuse(1000);
+  expect(texts('refund-message')).toEqual([question]);
+  expect(all('refund-correction-confirm')).toHaveLength(1);
+  expect(sendTillRefund).toHaveBeenCalledOnce();
 });
