@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { OrderHistoryRow, OrderStatus } from '@tallyui/components';
-import { getVendureOrder, vendureOrderToIso, VendureRegisterPrecisionError, type VendureOrder, type VendureOrderSummary } from '@tallyui/connector-vendure';
+import type { OrderCustomerProps, OrderHistoryRow, OrderStatus } from '@tallyui/components';
+import { getVendureOrder, toVendureStoreOrder, vendureOrderToIso, VendureRegisterPrecisionError, type VendureOrder, type VendureOrderSummary } from '@tallyui/connector-vendure';
 import { formatMoney } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import type { AppT } from './app-strings';
@@ -35,6 +35,16 @@ export function readableIsoOrder<T extends VendureOrderSummary | VendureOrder>(o
 export function orderCustomerName(order: Pick<VendureOrder, 'customer'>, t: AppT): string {
   if (!order.customer || isWalkIn(order.customer)) return t('vendurepos.order_detail.guest');
   return `${order.customer.firstName} ${order.customer.lastName}`.trim() || order.customer.emailAddress;
+}
+
+/** The order sheet's Customer section, or null for a guest or the plugin's walk-in without an address; the walk-in's internal email never shows. */
+export function orderCustomer(order: VendureOrder): OrderCustomerProps['order'] | null {
+  // Only who and where is read: the mapper throws without a placed date and converts every money row, so it gets a date and empty lists.
+  const { customer, billingAddress, shippingAddress } = toVendureStoreOrder({
+    ...order, customer: isWalkIn(order.customer) ? null : order.customer, orderPlacedAt: order.orderPlacedAt ?? order.updatedAt,
+    lines: [], surcharges: [], shippingLines: [], discounts: [], taxSummary: [], payments: [],
+  }, false);
+  return customer || billingAddress || shippingAddress ? { customer, billingAddress, shippingAddress } : null;
 }
 
 /** The order sheet's second header line, v2's "Today · 14:31 · …": day · time · cashier, then the register only when the store lists more than one. */

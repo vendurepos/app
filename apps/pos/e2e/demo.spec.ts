@@ -2722,9 +2722,11 @@ test("the order sheet names the customer, and the sale's day, time and cashier, 
   await expect(meta).toContainText('· cashier@demo.vendurepos.com');
   await expect(meta).toHaveText(/^[^·]+ · [^·]+ · cashier@demo\.vendurepos\.com$/);
   await page.screenshot({ path: test.info().outputPath('07e-order-sheet-header-vendurepos.png') });
+  await expect(page.getByTestId('order-customer-email')).toHaveText('ada@demo.vendurepos.com');
   await page.getByTestId('order-sheet-close').click();
   await (await storeRows(page)).filter({ hasText: 'DEMO-000002' }).click();
   await expect(customer).toHaveText('Guest');
+  await expect(page.getByTestId('order-customer')).toHaveCount(0);
   await page.getByTestId('order-sheet-close').click();
   await page.getByTestId('orders-open').click();
 

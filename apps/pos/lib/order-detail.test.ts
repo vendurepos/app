@@ -5,7 +5,7 @@ import { ConnectorUnauthorizedError, formatMoney } from '@tallyui/core';
 import type { PosOrder } from '@tallyui/pos';
 import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import {
-  isoOrder, readableIsoOrder, orderCustomerName, orderHeaderMeta, orderDetailNotice, orderDetailTarget, orderDetailView, toOrderStatus,
+  isoOrder, readableIsoOrder, orderCustomer, orderCustomerName, orderHeaderMeta, orderDetailNotice, orderDetailTarget, orderDetailView, toOrderStatus,
 } from './order-detail';
 
 const historyRow: OrderHistoryRow = {
@@ -187,6 +187,30 @@ const bareOrder = (fields: Partial<VendureOrder>) => ({
   id: 'store-9', code: 'GHI789', state: 'PaymentSettled', currencyCode: 'EUR', total: 0, totalWithTax: 0, subTotalWithTax: 0,
   lines: [], surcharges: [], shippingLines: [], ...fields,
 }) as unknown as VendureOrder;
+
+it('orderCustomer gives who and where, never the walk-in email, and null for a guest without an address', () => {
+  const ada = { id: 'c1', firstName: 'Ada', lastName: 'Lovelace', emailAddress: 'ada@x' };
+  const walkIn = { id: 'c0', firstName: 'Walk-in', lastName: 'Customer', emailAddress: 'walk-in@vendurepos.invalid' };
+  const address = { fullName: 'Dana Zone', streetLine1: '1 Havnegade', city: 'Copenhagen', postalCode: '1058', countryCode: 'DK', phoneNumber: null };
+  // Vendure sends an order without an address as one whose parts are all null.
+  const blank = { fullName: null, streetLine1: null, city: null, postalCode: null, countryCode: null };
+  const mapped = { firstName: 'Dana Zone', address1: '1 Havnegade', city: 'Copenhagen', postcode: '1058', country: 'DK' };
+  const placed = '2026-01-10T08:00:00Z';
+  const named = { customer: { id: 'c1', name: 'Ada Lovelace', email: 'ada@x' } };
+  const cases: [string, Partial<VendureOrder>, ReturnType<typeof orderCustomer>][] = [
+    ['a named customer without an address', { customer: ada, billingAddress: blank, shippingAddress: blank }, named],
+    ['a guest with a billing address', { customer: null, billingAddress: address }, { customer: null, billingAddress: mapped }],
+    ['the walk-in with a shipping address', { customer: walkIn, shippingAddress: address }, { customer: null, shippingAddress: mapped }],
+    ['a guest with neither', { customer: null, billingAddress: blank, shippingAddress: blank }, null],
+    ['the walk-in with neither', { customer: walkIn, billingAddress: blank, shippingAddress: blank }, null],
+    ['an order without orderPlacedAt', { customer: ada, orderPlacedAt: null, updatedAt: placed }, named],
+  ];
+  for (const [name, fields, expected] of cases) {
+    const result = orderCustomer(bareOrder({ orderPlacedAt: placed, ...fields }));
+    expect(result, name).toEqual(expected);
+    expect(JSON.stringify(result), name).not.toContain('walk-in@');
+  }
+});
 
 it('Payment totals count only settled and authorized payments, and Remaining never goes below zero', () => {
   const payment = (id: string, amount: number, state: string, refunds: { id: string; total: number; state: string }[] = []) =>

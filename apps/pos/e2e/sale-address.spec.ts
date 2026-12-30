@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { checkout, takePayment, twoStepCheckout } from './checkout';
-import { openRegister } from './register';
+import { chooseTillOrders, openRegister } from './register';
 
 test.beforeEach(async ({ context }, testInfo) => {
   if (!testInfo.tags.includes('@one-step')) await twoStepCheckout(context);
@@ -102,7 +102,7 @@ async function sellToDkCustomer(page: Page, options?: { shipping?: typeof DK_ADD
     await picker.getByText(email, { exact: true }).click();
     await expect(page.getByTestId('sale-customer')).toHaveText('Dana Zone');
   };
-  return { ...sale, customerId: id as string, pickCustomer };
+  return { ...sale, email, customerId: id as string, pickCustomer };
 }
 
 /** Types an address into the cart pin's editor (AddressEditor testID sale-address-editor): billing, then shipping as its own copy, so both go out. */
@@ -120,15 +120,44 @@ async function addAddress(page: Page, address: typeof DK_ADDRESS) {
   await expect(page.getByTestId('sale-address')).toHaveText(`${address.streetLine1}, ${address.city}, ${address.countryCode}`);
 }
 
+/** Starts a new sale and opens the order just made from the Orders panel, once the till has the store's answer. */
+async function openMadeOrder(page: Page, orderId: string) {
+  await page.getByTestId('new-sale').click();
+  await page.getByTestId('orders-open').click();
+  await chooseTillOrders(page);
+  const panel = page.getByTestId('orders-panel');
+  await expect(panel.getByTestId(`order-row-${orderId}`)).toHaveText(/· Synced$/, { timeout: 30_000 });
+  await panel.getByTestId(`order-open-${orderId}`).click();
+  const sheet = page.getByTestId('order-sheet');
+  await expect(sheet.getByTestId('order-customer')).toBeVisible();
+  return sheet;
+}
+
 test('e1: a store that does not tax by address takes the DK customer\'s default address onto the order', async ({ page }) => {
   test.setTimeout(3 * 60_000);
-  const { pickCustomer, pay, storeOrder } = await sellToDkCustomer(page);
+  const { email, pickCustomer, pay, storeOrder } = await sellToDkCustomer(page);
   await pickCustomer();
   await expect(page.getByTestId('sale-address')).toHaveText(PIN_TEXT);
   await expect(page.getByTestId('sale-address-edit')).toBeVisible();
   await expect(page.getByTestId('address-block')).toHaveCount(0);
-  const order = await storeOrder(await pay());
+  const orderId = await pay();
+  const order = await storeOrder(orderId);
   expect(order.shippingAddress).toEqual({ streetLine1: '1 Havnegade', countryCode: 'DK' });
+
+  // #1451: the opened order says who bought and where. The store holds the one address as billing and shipping, so it shows once, as billing.
+  const sheet = await openMadeOrder(page, orderId);
+  await expect(sheet.getByTestId('order-customer-name')).toHaveText('Dana Zone');
+  await expect(sheet.getByTestId('order-customer-email')).toHaveText(email);
+  await expect(sheet.getByTestId('order-customer-billing')).toContainText('1 Havnegade');
+  await expect(sheet.getByTestId('order-customer-shipping')).toHaveCount(0);
+  const size = page.viewportSize()!;
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 780 });
+    await sheet.getByTestId('order-customer').scrollIntoViewIfNeeded();
+    await expect(sheet.getByTestId('order-customer-billing')).toBeInViewport();
+    await page.screenshot({ path: test.info().outputPath(`order-customer-${width}.png`) });
+  }
+  await page.setViewportSize(size);
 });
 
 test('e2: a store that taxes by address blocks checkout for an address outside the zone until it is removed', async ({ page }) => {
@@ -352,6 +381,10 @@ test('e10: a guest sale goes without an address, then takes one inside the zone 
   expect(customer).not.toHaveProperty('customerId');
   expect(customer).not.toHaveProperty('email');
   expect((await storeOrder(orderId)).shippingAddress).toEqual({ streetLine1: '5 Hafenstrasse', countryCode: 'DE' });
+  // #1451: the opened order shows the guest's address, and never the store's own walk-in customer.
+  const sheet = await openMadeOrder(page, orderId);
+  await expect(sheet.getByTestId('order-customer-billing')).toContainText('5 Hafenstrasse');
+  await expect(sheet).not.toContainText('walk-in@');
 });
 
 test('e11: a guest address outside the zone blocks checkout, and Remove sends the sale without one', async ({ page }) => {
