@@ -44,11 +44,12 @@ afterEach(() => {
 function render(lines: CloseWarningLine[], currency = 'EUR', closing = false, approving = false) {
   const backToSelling = vi.fn().mockResolvedValue(undefined);
   const onOpenOrder = vi.fn();
+  const onLeaving = vi.fn();
   const register = { closing, actions: { backToSelling } } as unknown as ReturnType<typeof useRegisterSession>;
-  act(() => root.render(createElement(CloseWarningsCard, { lines, currency, register, approving, onOpenOrder })));
+  act(() => root.render(createElement(CloseWarningsCard, { lines, currency, register, approving, onOpenOrder, onLeaving })));
   const button = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="close-warning-open-${id}"]`)!;
   const error = () => container.querySelector('[data-testid="close-warnings-error"]');
-  return { button, error, backToSelling, onOpenOrder };
+  return { button, error, backToSelling, onOpenOrder, onLeaving };
 }
 
 it('c1: shows parked and partly paid sales without buttons and renders nothing without warnings', () => {
@@ -61,15 +62,17 @@ it('c1: shows parked and partly paid sales without buttons and renders nothing w
 });
 
 it('c2: waits for the register to return to selling before opening the order', async () => {
-  const { button, backToSelling, onOpenOrder } = render([first]);
+  const { button, backToSelling, onOpenOrder, onLeaving } = render([first]);
   let finish!: () => void;
   backToSelling.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
   expect(button('rf-1').textContent).toBe('Go back and open its order');
   act(() => button('rf-1').click());
   expect(backToSelling).toHaveBeenCalledOnce();
   expect(onOpenOrder).not.toHaveBeenCalled();
+  expect(onLeaving.mock.calls).toEqual([[true]]);
   await act(async () => finish());
   expect(onOpenOrder).toHaveBeenCalledExactlyOnceWith('order-1');
+  expect(onLeaving.mock.calls).toEqual([[true], [false]]);
 });
 
 it('c3: opens the second refund’s order from its own button', async () => {
@@ -79,10 +82,11 @@ it('c3: opens the second refund’s order from its own button', async () => {
 });
 
 it('c4: shows a failure without opening the order and clears it on the next press', async () => {
-  const { button, error, backToSelling, onOpenOrder } = render([first]);
+  const { button, error, backToSelling, onOpenOrder, onLeaving } = render([first]);
   backToSelling.mockRejectedValueOnce(new Error('Failed'));
   await act(async () => button('rf-1').click());
   expect(onOpenOrder).not.toHaveBeenCalled();
+  expect(onLeaving).toHaveBeenLastCalledWith(false);
   expect(error()?.textContent).toBe("The register couldn't go back to selling. Try again.");
   let finish!: () => void;
   backToSelling.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));

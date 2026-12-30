@@ -4,7 +4,7 @@ import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import Constants from 'expo-constants';
 import {
-  AppShell, Button, Catalogue, ClosureSheet, ConnectivityToast, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterCount, RegisterPanel,
+  AppShell, Button, Catalogue, ClosureSheet, ConnectivityToast, HStack, OpenRegisterCard, OpenSaleTabs, PaidBackToast, ParkedSales, RegisterBar, RegisterColumn, RegisterPanel,
   SyncStatus, TenderPane, Text, VStack, type ProductFilterChip,
   IconButton, ShortcutHelpSheet, ShortcutProvider, posProductColumns, useScale, useTender,
 } from '@tallyui/components';
@@ -35,7 +35,7 @@ import { PhoneTabBar } from '../lib/phone-tab-bar';
 import { refreshCatalogue, removeCatalogueDatabaseWithin } from '../lib/catalogue';
 import { closeWarningLines, paidOnOpenSales } from '../lib/close-warnings';
 import { useCollectionCategories, useCollections, usePublicCollectionTraits, type CollectionImage } from '../lib/collection-categories';
-import { CloseWarningsCard } from '../lib/close-warnings-card';
+import { CountSlot } from '../lib/count-slot';
 import { ClosureHistory, ClosureList } from '../lib/closure-history-sheet';
 import { holdClosuresForOrders, pendingSessionOrders, useClosureWaiting, useFlushOnDrain } from '../lib/closure-hold';
 import { countDescription } from '../lib/count-heading';
@@ -728,6 +728,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         collections={collections}
         products={catalogue.products} traits={catalogue.connector.traits.product}
         onOpenOrders={() => { setReportsOpen(false); setOrdersOpen(true); }}
+        onOpenOrder={(id) => { setReportsOpen(false); setOrdersOpen(true); setOpenOrder({ id }); }}
         closures={registerStore && boundRegisterId ? <ClosureList units={storeUnits} view="table" closures={registerStore.closures} session={session} registerId={boundRegisterId}
           storeKey={ordersDatabaseName(session)} store={store} currency={currency} timezone={TIMEZONE} blind={register.blind} active actor={actor} ownSession={register.session} /> : undefined}
         timezone={TIMEZONE} drawer={<ReportsDrawerCard register={register} currency={currency} cashier={identity}
@@ -1292,14 +1293,13 @@ function Sale({
           // Counting (or finishing a close) swaps the cart for the count; one drawer per till, so no picker.
           <RegisterColumn register={register} registerId={boundRegisterId} registers={[]} onPick={() => undefined} currency={currency}
             configuredFloatMinor={configuredFloatMinor ?? null}
-            countSlot={<>
-              {register.session?.status === 'counting' ? <CloseWarningsCard lines={closeWarningLines(parked.length, paidOnOpenSales(paidMinor, parked), refunds, register.session.id)}
-                currency={currency} register={register} approving={approvalSheet.approving} onOpenOrder={onOpenOrder} /> : null}
-              <RegisterCount register={register} currency={currency} approve={approvalSheet.approve}
+            countSlot={
+              <CountSlot register={register} currency={currency} approve={approvalSheet.approve} approving={approvalSheet.approving} onOpenOrder={onOpenOrder}
+                lines={register.session?.status === 'counting' ? closeWarningLines(parked.length, paidOnOpenSales(paidMinor, parked), refunds, register.session.id) : null}
                 onPrint={onCloseAndPrint && countSession ? () => onCloseAndPrint(countSession.id) : undefined}
                 registerName={countRegisterName}
                 description={countDescription(storeLabel(session), register.session?.opened_at_gmt, identity, new Date(), t, locale)} />
-            </>} cartEmpty={!sale.order.lineItems.length}>
+            } cartEmpty={!sale.order.lineItems.length}>
             {cart()}
           </RegisterColumn>
         // #585: while the session loads after sign-in, register.session is still null; the card would flash for a till whose drawer is open.

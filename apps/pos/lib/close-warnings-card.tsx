@@ -6,10 +6,12 @@ import { useDateLocale } from './language-setting';
 import { useAppT } from './use-app-t';
 
 /** The count's warning card (AUDIT §4): what the close leaves behind, above RegisterCount. Nothing when nothing is left. */
-export function CloseWarningsCard({ lines, currency, register, approving, onOpenOrder }: {
+export function CloseWarningsCard({ lines, currency, register, approving, onOpenOrder, onLeaving }: {
   lines: readonly CloseWarningLine[]; currency: string;
   approving: boolean;
   register: ReturnType<typeof useRegisterSession>; onOpenOrder(orderId: string): void;
+  /** True while the order button goes back to selling: the count cannot close then. */
+  onLeaving(leaving: boolean): void;
 }): JSX.Element | null {
   const t = useAppT();
   const locale = useDateLocale();
@@ -19,6 +21,7 @@ export function CloseWarningsCard({ lines, currency, register, approving, onOpen
 
   const openOrder = async (orderId: string) => {
     setPending(true);
+    onLeaving(true);
     setFailed(false);
     try {
       await register.actions.backToSelling();
@@ -27,6 +30,7 @@ export function CloseWarningsCard({ lines, currency, register, approving, onOpen
       return;
     } finally {
       setPending(false);
+      onLeaving(false);
     }
     onOpenOrder(orderId);
   };
