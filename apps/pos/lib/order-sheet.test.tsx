@@ -5,7 +5,7 @@ import type { ServerCapabilities } from '@tallyui/core';
 import { act, createElement, useEffect, useState, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readableIsoOrder, useOrderDetail } from './order-detail';
 import { OrderSheet } from './order-sheet';
 import type { Session } from './session';
@@ -162,7 +162,7 @@ it.each(['lands', 'fails'])('keeps the order read without the count as stale whe
   expect(detail).toMatchObject({ stale: false, notice: null, loading: false });
   expect(detail.order).toEqual({ ...old, refundItemsLeft: [count] });
   await act(async () => detail.reload());
-  expect(detail).toMatchObject({ order: { refundItemsLeft: [count] }, stale: false, loading: true });
+  expect(detail).toMatchObject({ order: { refundItemsLeft: [count] }, stale: true, loading: true });
   await act(async () => answers.at(-1)!([{ ...count, quantityLeft: 0 }]));
   expect(detail).toMatchObject({ order: { refundItemsLeft: [{ ...count, quantityLeft: 0 }] }, stale: false, notice: null, loading: false });
   expect(asked).toEqual(outcome === 'fails' ? [false, true, true, true] : [false, true, true]);
@@ -196,4 +196,107 @@ it('keeps the footer mounted, with its state, when the answer changes, and tells
   expect(text()).toBe('mount 1, stale false');
   expect(mounts).toHaveBeenCalledOnce();
   expect(unmounts).not.toHaveBeenCalled();
+});
+
+describe('a refund starts only from an order read after the last one (#1456)', () => {
+  const COUNTS: ServerCapabilities = { orderCreate: 1, refundItemsLeft: true };
+  const refunded = (total: number) => ({ ...order, payments: [{ id: 'p1', amount: 1000, refunds: [{ id: 'r1', total }] }] });
+  /** The real hook on an order read with nothing refunded; the test settles every read itself. */
+  const openOrder = async () => {
+    const actual = await vi.importActual<typeof import('./order-detail')>('./order-detail');
+    const reads: { lands(total: number): Promise<void>; fails(): Promise<void> }[] = [];
+    vi.stubGlobal('fetch', () => new Promise<Response>((resolve, reject) => {
+      reads.push({
+        lands: total => act(async () => resolve(Response.json({ data: { order: refunded(total), tallyRefundItemsLeft: [] } }))),
+        fails: () => act(async () => reject(new Error('Offline'))),
+      });
+    }));
+    const t = ((key: string) => key) as Parameters<typeof useOrderDetail>[2];
+    let detail!: ReturnType<typeof useOrderDetail>;
+    const renders = new Set<string>();
+    const total = () => detail.order?.payments?.[0].refunds[0].total;
+    const Probe = ({ capabilities }: { capabilities?: ServerCapabilities }) => {
+      detail = actual.useOrderDetail(props.session, '1', t, capabilities);
+      if (detail.order) renders.add(`${total()} refunded, stale ${detail.stale}`);
+      return null;
+    };
+    const show = (capabilities?: ServerCapabilities) => act(async () => root.render(createElement(Probe, { capabilities })));
+    await show();
+    await reads[0].lands(0);
+    return {
+      reads, renders, show, reload: () => act(async () => detail.reload()),
+      now: () => ({ refunded: total(), stale: detail.stale, loading: detail.loading, notice: detail.notice }),
+    };
+  };
+  const failed = { text: 'vendurepos.order_detail.failed', retry: true };
+
+  it('d1 to d4: stale from the refund until a read lands, also while it fails', async () => {
+    const { reads, renders, reload, now } = await openOrder();
+    expect(now()).toEqual({ refunded: 0, stale: false, loading: false, notice: null });
+    renders.clear();
+    await reload();
+    expect(now()).toEqual({ refunded: 0, stale: true, loading: true, notice: null });
+    await reads[1].fails();
+    expect(now()).toEqual({ refunded: 0, stale: true, loading: false, notice: failed });
+    await reload();
+    expect(now()).toMatchObject({ refunded: 0, stale: true, loading: true });
+    await reads[2].lands(400);
+    expect(now()).toEqual({ refunded: 400, stale: false, loading: false, notice: null });
+    expect([...renders]).toEqual(['0 refunded, stale true', '400 refunded, stale false']); // Not one render took the old balance for the current one.
+  });
+
+  it('d5: after a refused refund the form keeps what was typed, and is stale until the read lands', async () => {
+    const actual = await vi.importActual<typeof import('./order-detail')>('./order-detail');
+    vi.mocked(useOrderDetail).mockImplementation(actual.useOrderDetail);
+    vi.mocked(readableIsoOrder).mockReturnValue(order);
+    const reads: (() => void)[] = [];
+    vi.stubGlobal('fetch', (_url: string, init: { body: string }) => new Promise<Response>((resolve, reject) => {
+      if (!JSON.parse(init.body).query.startsWith('query Order($id')) reject(new Error('Offline'));
+      else reads.push(() => resolve(Response.json({ data: { order } })));
+    }));
+    const Form = ({ stale, reload }: { stale: boolean; reload: () => void }) => {
+      const [typed, setTyped] = useState('nothing');
+      return createElement('button', { 'data-testid': 'form', onClick: () => { setTyped('2 mugs'); reload(); } }, `${typed}, stale ${stale}`);
+    };
+    const footer = (_order: VendureOrder, reload: () => void, stale: boolean) => createElement(Form, { stale, reload });
+    const form = () => container.querySelector<HTMLButtonElement>('[data-testid="form"]')!;
+    await act(async () => root.render(createElement(OrderSheet, { ...props, footer })));
+    await act(async () => reads[0]());
+    expect(form().textContent).toBe('nothing, stale false');
+    await act(async () => form().click());
+    expect(form().textContent).toBe('2 mugs, stale true');
+    await act(async () => reads[1]());
+    expect(form().textContent).toBe('2 mugs, stale false');
+  });
+
+  it('d6: of two reads the second counts, whichever lands first', async () => {
+    const { reads, renders, reload, now } = await openOrder();
+    renders.clear();
+    await reload();
+    await reload();
+    await reads[1].lands(400);
+    expect(now()).toMatchObject({ refunded: 0, stale: true, loading: true });
+    await reads[2].lands(700);
+    expect(now()).toMatchObject({ refunded: 700, stale: false, loading: false });
+    await reload();
+    await reload();
+    await reads[4].lands(900);
+    expect(now()).toMatchObject({ refunded: 900, stale: false, loading: false });
+    await reads[3].lands(800);
+    expect(now()).toMatchObject({ refunded: 900, stale: false, loading: false });
+    expect([...renders]).toEqual(['0 refunded, stale true', '700 refunded, stale false', '700 refunded, stale true', '900 refunded, stale false']);
+  });
+
+  it('d7: another answer on counting refunds is stale until read again, also with a refund in between', async () => {
+    const { reads, renders, show, reload, now } = await openOrder();
+    renders.clear();
+    await show(COUNTS);
+    expect(now()).toMatchObject({ refunded: 0, stale: true, loading: true });
+    await reload();
+    await reads[1].lands(400);
+    expect(now()).toMatchObject({ refunded: 0, stale: true, loading: true });
+    await reads[2].lands(700);
+    expect(now()).toMatchObject({ refunded: 700, stale: false, loading: false });
+    expect([...renders]).toEqual(['0 refunded, stale true', '700 refunded, stale false']);
+  });
 });

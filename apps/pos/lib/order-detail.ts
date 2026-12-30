@@ -158,8 +158,9 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
   const [attempt, setAttempt] = useState(0);
   // The answer, not the object: a new read of the same capabilities must not read the order again.
   const refundItemsLeft = capabilities?.refundItemsLeft;
-  const [readWith, setReadWith] = useState(refundItemsLeft);
-  // Another order or store never shows the previous figures; a reload keeps them, and so does another answer (stale), or a refund on its way would lose its sheet.
+  // What the order on screen was read with; a read that fails leaves it.
+  const [readWith, setReadWith] = useState({ refundItemsLeft, attempt });
+  // Another order or store never shows the previous figures; a reload and another answer keep them (stale), or a refund on its way would lose its sheet.
   useEffect(() => {
     setOrder(null);
     setNotice(null);
@@ -176,7 +177,7 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
         ? { ...found, tallyDiscounts: await fetchTillDiscounts(context, found.id) } : found).then(found => {
       if (cancelled) return;
       setOrder(found);
-      setReadWith(refundItemsLeft);
+      setReadWith({ refundItemsLeft, attempt });
       setNotice(found ? null : { text: t('vendurepos.order_detail.gone'), retry: false });
       setLoading(false);
     }, (error: unknown) => {
@@ -186,5 +187,6 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
     });
     return () => { cancelled = true; };
   }, [session, orderId, attempt, stableT, refundItemsLeft]);
-  return { order, stale: order !== null && readWith !== refundItemsLeft, notice, loading, revision: attempt, reload: () => setAttempt(value => value + 1) };
+  const stale = order !== null && (readWith.refundItemsLeft !== refundItemsLeft || readWith.attempt !== attempt);
+  return { order, stale, notice, loading, revision: attempt, reload: () => setAttempt(value => value + 1) };
 }

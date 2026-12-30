@@ -27,7 +27,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
   refunds?: readonly PosRefund[];
   onMarkHandled?: (orderId: string) => Promise<unknown>;
   onReopen?: (orderId: string) => Promise<void>;
-  /** Rendered in OrderDetail's footerSlot once the order is loaded; reload re-reads it from the store; stale: it was read before the store's current answer on counting refunds. */
+  /** Rendered in OrderDetail's footerSlot once the order is loaded; reload re-reads it from the store; stale: it was read before the latest reload, or before the store's current answer on counting refunds. */
   footer?: (order: VendureOrder, reload: () => void, stale: boolean) => ReactNode;
   /** The loaded order's receipt, shown in place of the detail after Receipt; back returns to the detail. */
   receipt?: (order: VendureOrder, back: () => void) => ReactNode;
