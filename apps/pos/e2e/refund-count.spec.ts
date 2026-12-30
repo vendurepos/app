@@ -178,7 +178,7 @@ test('(g3) a mug added and paid in Vendure: the till refunds its own payment, an
   await panel.getByTestId(/^order-open-/).first().click();
   const sheet = page.getByTestId('refund-sheet');
   await sheet.getByTestId('refund-start').click();
-  await expect(sheet.getByTestId('refund-elsewhere')).toHaveText("€9.52 of this order was not paid at the till. Refund that part in the store's dashboard.");
+  await expect(sheet.getByTestId('refund-elsewhere')).toHaveText("€9.52 of what is left to refund was not paid at the till. Refund that part in the store's dashboard.");
   const quantities = sheet.getByTestId(/^refund-qty-/);
   await expect(quantities).toHaveCount(2);
   await quantities.first().fill('1');

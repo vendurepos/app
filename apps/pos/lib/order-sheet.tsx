@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { Platform } from 'react-native';
-import { Button, HStack, OrderDetail, RecordTabs, Text, VStack } from '@tallyui/components';
+import { Button, HStack, OrderCustomer, OrderDetail, RecordTabs, Text, VStack } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { ServerCapabilities } from '@tallyui/core';
 import type { PosRefund } from '@tallyui/pos';
 import { useDateLocale } from './language-setting';
-import { readableIsoOrder, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail, type OpenOrderRow } from './order-detail';
+import { readableIsoOrder, orderCustomer, orderCustomerName, orderHeaderMeta, orderDetailTarget, orderDetailView, useOrderDetail, type OpenOrderRow } from './order-detail';
 import { useOrderFields } from './order-fields';
 import { noteLabel, useOrderNotes } from './order-notes';
 import { fetchRegisters, type ListedRegister } from './register-choice';
@@ -44,6 +44,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
   const [showReceipt, setShowReceipt] = useState(false);
   const iso = useMemo(() => order ? readableIsoOrder(order, sessionMoneyPrecision(session)) : null, [order, session]);
   const view = iso ? orderDetailView(iso, t) : null;
+  const customer = order && view ? orderCustomer(order) : null;
   const refused = 'syncStatus' in row && row.syncStatus === 'rejected' ? row : null;
   const resend = refused && onRetry ? canSendAgain(refused) ? 'send-again' : canSendWithoutAddress(refused) ? 'send-without-address' : null : null;
   const [sending, setSending] = useState(false);
@@ -172,7 +173,7 @@ export function OrderSheet({ session, row, timezone, onClose, onRetry, onMarkHan
                 ))}
             </VStack>
           )}
-          footerSlot={footer?.(order, reload, stale)} />
+          footerSlot={<>{customer ? <OrderCustomer order={customer} className="mb-2" /> : null}{footer?.(order, reload, stale)}</>} />
           ) }]} />
       ) : null}
     </VStack>

@@ -1550,6 +1550,9 @@ describe('money that was not paid at the till (#1457)', () => {
     ['c6: nothing at the till, tender null', sale([other(2876, { metadata: { tender: null } })]), { moneyMinor: 0, shippingMinor: 500 }, 2876],
     ['c7: yen at precision 2', sale([till(227700), other(59900)], { currencyCode: 'JPY', shippingWithTax: 50000 }), { moneyMinor: 2277, shippingMinor: 500 }, 599],
     ["c8: shipping on the other payment's refund", sale([till(2277), other(599, { refunds: back(200, 200) })]), { moneyMinor: 2277, shippingMinor: 300 }, 399],
+    ["an external card tender is the till's", sale([till(2277, { method: 'card', metadata: { tender: { method: 'card' } } }), other(599)]), { moneyMinor: 2277, shippingMinor: 500 }, 599],
+    ['a failed refund of the other part does not count', sale([till(2277), other(599, { refunds: [{ ...back(599)[0], state: 'Failed' }] })]), { moneyMinor: 2277, shippingMinor: 500 }, 599],
+    ['a pending refund of the other part counts', sale([till(2277), other(599, { refunds: [{ ...back(599)[0], state: 'Pending' }] })]), { moneyMinor: 2277, shippingMinor: 500 }, 0],
   ])('%s', (_, source, limits, elsewhere) => {
     expect(refundLimits(source, 2)).toEqual(limits);
     expect(moneyElsewhereMinor(source, 2)).toBe(elsewhere);
@@ -1557,5 +1560,28 @@ describe('money that was not paid at the till (#1457)', () => {
 
   it.each([[2277, null], [2278, 'too_much']] as const)('c2: an amount of %s is %s', (adjustmentMinor, problem) => {
     expect(refundDraftProblem(sale([till(2277), other(599)]), { quantities: {}, adjustmentMinor }, 2)).toBe(problem);
+  });
+
+  // A line of 3 items for KWD 1.000, kept by the store as 100.
+  const dinar = (payments: Payment[]) => sale(payments, { currencyCode: 'KWD', shippingWithTax: 0, lines: [line('L1', 3, 100)] });
+  const yen = (...payments: Payment[]) => sale(payments, { currencyCode: 'JPY', shippingWithTax: 50000 });
+  const item = { quantities: { L1: 1 } };
+  const amount = (adjustmentMinor: number) => ({ quantities: {}, adjustmentMinor });
+  const twoBack = [{ ...refundOf('L1', 2), total: 67 }];
+  it.each<{ name: string; source: TillOrder; chosen: Parameters<typeof refundDraftProblem>[1]; problem: 'too_much' | null; before?: number }>([
+    { name: 'f1: KWD, 1 of 3 items', source: dinar([till(90, { refunds: back(57) }), other(10)]), chosen: item, problem: null, before: 0 },
+    { name: 'f2: KWD, the last item', source: dinar([till(100, { refunds: twoBack })]), chosen: item, problem: null, before: 2 },
+    { name: 'f3: KWD, 1 of 3 items, 0.300 left', source: dinar([till(100, { refunds: back(70) })]), chosen: item, problem: 'too_much' },
+    { name: 'f4: KWD, 0.330 of 0.330', source: dinar([till(33)]), chosen: amount(330), problem: null },
+    { name: 'f4: KWD, 0.331 of 0.330', source: dinar([till(33)]), chosen: amount(331), problem: 'too_much' },
+    { name: 'f5: JPY, 2277 of 2277', source: yen(till(227700), other(59900)), chosen: amount(2277), problem: null },
+    { name: 'f5: JPY, 2278 of 2277', source: yen(till(227700), other(59900)), chosen: amount(2278), problem: 'too_much' },
+    { name: 'f6: JPY, 1 of 0', source: yen(till(227700, { refunds: back(227700) }), other(59900)), chosen: amount(1), problem: 'too_much' },
+    { name: 'f7: EUR, 22.77 of 22.77', source: sale([till(2277), other(599)]), chosen: amount(2277), problem: null },
+    { name: 'f7: EUR, 22.78 of 22.77', source: sale([till(2277), other(599)]), chosen: amount(2278), problem: 'too_much' },
+  ])('$name', ({ source, chosen, problem, before }) => {
+    expect(refundDraftProblem(source, chosen, 2)).toBe(problem);
+    // The plugin's own share of the line, in store units, fits the 33 left at the till.
+    if (before !== undefined) expect(Math.round((before + 1) * 100 / 3) - Math.round(before * 100 / 3)).toBeLessThanOrEqual(33);
   });
 });

@@ -175,8 +175,10 @@ export function refundDraftProblem(order: TillOrder, draft: RefundAmounts, preci
   if (shippingMinor < 0 || shippingMinor > limits.shippingMinor) return 'shipping';
   const total = draftTotalMinor(order, draft, precision);
   if (total <= 0) return shippingMinor || adjustmentMinor ? 'too_little' : null;
-  // At another precision each line's ISO share can be one unit off, and the wire carries the store's recomputed total.
-  const slack = precision === minorUnitDigits(order.currencyCode) ? 0 : count + 1;
+  // At another precision each line's ISO share can be one store unit off (10 fils for a dinar kept at 2 digits), and the wire
+  // carries the store's recomputed total. Without items nothing was rounded per line, so the limit is exact.
+  const digits = minorUnitDigits(order.currencyCode);
+  const slack = precision === digits || !count ? 0 : (count + 1) * 10 ** Math.max(digits - precision, 0);
   return total > limits.moneyMinor + slack ? 'too_much' : null;
 }
 

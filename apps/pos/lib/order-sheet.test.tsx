@@ -1,14 +1,22 @@
 // @vitest-environment happy-dom
-import type { OrderHistoryRow } from '@tallyui/components';
+import type { OrderCustomerProps, OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { ServerCapabilities } from '@tallyui/core';
-import { act, createElement, useEffect, useState, type ReactNode } from 'react';
+import { act, createElement, Fragment, isValidElement, useEffect, useState, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readableIsoOrder, useOrderDetail } from './order-detail';
 import { OrderSheet } from './order-sheet';
 import type { Session } from './session';
+
+// TallyUI's rule (its lib/draws.ts, not exported): OrderDetail draws the footer and its line only when some child draws.
+function draws(node: ReactNode): boolean {
+  if (node == null || typeof node === 'boolean' || node === '' || node === 0) return false;
+  if (Array.isArray(node)) return node.some(draws);
+  if (isValidElement(node) && node.type === Fragment) return draws((node.props as { children?: ReactNode }).children);
+  return true;
+}
 
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('@tallyui/components', () => ({
@@ -17,7 +25,9 @@ vi.mock('@tallyui/components', () => ({
   VStack: ({ children }: { children: ReactNode }) => children,
   Text: ({ testID, children }: { testID?: string; children: ReactNode }) => createElement('span', { 'data-testid': testID }, children),
   OrderDetail: ({ orderNumber, customerSlot, footerSlot, onSync, syncDisabled }: import('@tallyui/components').OrderDetailProps) =>
-    createElement('div', null, orderNumber, customerSlot, createElement('button', { 'data-testid': 'order-detail-sync', onClick: onSync, disabled: syncDisabled }), footerSlot),
+    createElement('div', null, orderNumber, customerSlot, createElement('button', { 'data-testid': 'order-detail-sync', onClick: onSync, disabled: syncDisabled }),
+      draws(footerSlot) ? createElement('div', { 'data-testid': 'order-detail-footer' }, footerSlot) : null),
+  OrderCustomer: ({ order }: OrderCustomerProps) => createElement('div', { 'data-testid': 'order-customer' }, JSON.stringify(order)),
   RecordTabs: ({ tabs }: { tabs: { content: ReactNode }[] }) => tabs[0].content,
   useT: () => (key: string) => key,
 }));
@@ -299,4 +309,26 @@ describe('a refund starts only from an order read after the last one (#1456)', (
     expect(now()).toMatchObject({ refunded: 700, stale: false, loading: false });
     expect([...renders]).toEqual(['0 refunded, stale true', '700 refunded, stale false']);
   });
+});
+
+it('ends with the customer section before the footer, and leaves out whichever has nothing to draw', async () => {
+  const shown = async (fields: Partial<VendureOrder>, footer?: () => ReactNode) => {
+    const found = { ...order, ...fields };
+    vi.mocked(useOrderDetail).mockReturnValue({ order: found, stale: false, notice: null, loading: false, revision: 0, reload: vi.fn() });
+    vi.mocked(readableIsoOrder).mockReturnValue(found);
+    await act(async () => root.render(createElement(OrderSheet, { ...props, footer })));
+    return container.querySelector('[data-testid="order-detail-footer"]');
+  };
+  const refund = () => createElement('div', { 'data-testid': 'refund' }, 'Refund');
+  const ids = (slot: Element | null) => Array.from(slot?.children ?? []).map(child => child.getAttribute('data-testid'));
+  const customer = { id: 'c1', firstName: 'Ada', lastName: 'Lovelace', emailAddress: 'ada@x' };
+
+  const both = await shown({ customer }, refund);
+  expect(ids(both)).toEqual(['order-customer', 'refund']);
+  expect(both?.textContent).toContain('"name":"Ada Lovelace","email":"ada@x"');
+  // A guest without an address: the footer alone.
+  expect(ids(await shown({ customer: null }, refund))).toEqual(['refund']);
+  // Neither: nothing that draws, so OrderDetail draws no line above an empty footer.
+  expect(await shown({ customer: null })).toBeNull();
+  expect(await shown({ customer: null }, () => null)).toBeNull();
 });
