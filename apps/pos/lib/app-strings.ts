@@ -750,6 +750,7 @@ export const APP_EN = {
   'vendurepos.refund_sheet.send_again': 'Send again',
   'vendurepos.refund_sheet.cancel': 'Cancel',
   'vendurepos.refund_sheet.start': 'Refund',
+  'vendurepos.refund_sheet.elsewhere': "{amount} of this order was not paid at the till. Refund that part in the store's dashboard.",
   'vendurepos.refund_sheet.left_one': '{count} left to refund',
   'vendurepos.refund_sheet.left_other': '{count} left to refund',
   'vendurepos.refund_sheet.uncertain': "Part of this item was refunded in the store's dashboard. Check the order there before refunding more.",

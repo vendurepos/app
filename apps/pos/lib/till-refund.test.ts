@@ -14,7 +14,7 @@ import type { AppT } from './app-strings';
 import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, confirmedRefund, correctedRefund, fetchTillDiscounts, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
-  draftTotalMinor, refundDoubt, refundDraftProblem, refundLimits,
+  draftTotalMinor, moneyElsewhereMinor, refundDoubt, refundDraftProblem, refundLimits,
   refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, roundingReturned, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
   type TillOrder,
@@ -62,7 +62,7 @@ function order(refunds: NonNullable<VendureOrder['payments']>[number]['refunds']
     shippingLines: [], surcharges: [], subTotal: 2440, subTotalWithTax: 2904, shipping: 0, shippingWithTax: 0,
     taxSummary: [], discounts: [], couponCodes: [],
     payments: [{
-      id: 'p1', method: 'cash', amount: 2904, state: 'Settled', transactionId: '', createdAt: NOW, metadata: {}, refunds,
+      id: 'p1', method: 'cash', amount: 2904, state: 'Settled', transactionId: '', createdAt: NOW, metadata: { tender: { method: 'cash' } }, refunds,
     }],
     customFields: {
       tallyClientOrderId: null, tallySaleAt: null, tallyRegisterId: null, tallySessionId: null, tallyCashierRef: null,
@@ -1518,5 +1518,34 @@ describe("the till prices a refund with the store's own count of what is left (a
   ])('quantity_exceeds, %s', (_, data, text) => {
     const attempt = refusal(buildRefundEnvelope(order(), draft, till, 2, ids), 'quantity_exceeds', data);
     expect(refundMessage(attempt, 'EUR', englishT)).toEqual({ text, sendAgain: false, signInAgain: false, done: false });
+  });
+});
+
+describe('money that was not paid at the till (#1457)', () => {
+  type Payment = NonNullable<TillOrder['payments']>[number];
+  const [payment] = order().payments!;
+  const till = (amount: number, more: Partial<Payment> = {}): Payment => ({ ...payment, amount, ...more });
+  const other = (amount: number, more: Partial<Payment> = {}): Payment => till(amount, { id: 'p2', metadata: {}, ...more });
+  const back = (total: number, shipping = 0) => [{ ...refundOf('L1', 0), lines: [], total, shipping }];
+  const sale = (payments: Payment[], more: Partial<TillOrder> = {}): TillOrder => ({ ...order(), shippingWithTax: 500, payments, ...more });
+
+  it.each<[string, TillOrder, { moneyMinor: number; shippingMinor: number }, number]>([
+    ['c1: all at the till', sale([till(3404)]), { moneyMinor: 3404, shippingMinor: 500 }, 0],
+    ['c2: part of it elsewhere', sale([till(2277), other(599)]), { moneyMinor: 2277, shippingMinor: 500 }, 599],
+    ["c3: the till's part refunded", sale([till(2277, { refunds: back(2277) }), other(599)]), { moneyMinor: 0, shippingMinor: 500 }, 599],
+    ['c4: the other part refunded', sale([till(2277), other(599, { refunds: back(599) })]), { moneyMinor: 2277, shippingMinor: 500 }, 0],
+    ['c5: the other part not settled', sale([till(2277), other(599, { state: 'Authorized' })]), { moneyMinor: 2277, shippingMinor: 500 }, 0],
+    ['c6: nothing at the till, metadata null', sale([other(2876, { metadata: null })]), { moneyMinor: 0, shippingMinor: 500 }, 2876],
+    ['c6: nothing at the till, metadata {}', sale([other(2876)]), { moneyMinor: 0, shippingMinor: 500 }, 2876],
+    ['c6: nothing at the till, tender null', sale([other(2876, { metadata: { tender: null } })]), { moneyMinor: 0, shippingMinor: 500 }, 2876],
+    ['c7: yen at precision 2', sale([till(227700), other(59900)], { currencyCode: 'JPY', shippingWithTax: 50000 }), { moneyMinor: 2277, shippingMinor: 500 }, 599],
+    ["c8: shipping on the other payment's refund", sale([till(2277), other(599, { refunds: back(200, 200) })]), { moneyMinor: 2277, shippingMinor: 300 }, 399],
+  ])('%s', (_, source, limits, elsewhere) => {
+    expect(refundLimits(source, 2)).toEqual(limits);
+    expect(moneyElsewhereMinor(source, 2)).toBe(elsewhere);
+  });
+
+  it.each([[2277, null], [2278, 'too_much']] as const)('c2: an amount of %s is %s', (adjustmentMinor, problem) => {
+    expect(refundDraftProblem(sale([till(2277), other(599)]), { quantities: {}, adjustmentMinor }, 2)).toBe(problem);
   });
 });

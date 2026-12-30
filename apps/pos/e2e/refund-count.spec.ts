@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { lineAction } from './cart-line';
 import { checkout, expectBalanceAsEntry, takePayment, twoStepCheckout, typeAmount } from './checkout';
@@ -64,6 +66,17 @@ async function storeOrder(page: Page, clientOrderId: unknown): Promise<StoreOrde
   return orders.items[0];
 }
 
+/** Vendure never reopens a delivered order, so this stands for a sale it has not delivered yet, as after a card capture without an answer. */
+function storeUndelivered(clientOrderId: unknown) {
+  const answer = execFileSync('docker', ['compose', 'exec', '-T', 'postgres', 'psql', '-X', '-U', 'vendure', '-d', process.env.VENDURE_DB_NAME ?? 'vendure',
+    '-v', 'ON_ERROR_STOP=1', '-v', `sale=${clientOrderId}`], {
+    cwd: resolve(__dirname, '../../../dev/vendure-store'),
+    encoding: 'utf8',
+    input: `UPDATE "order" SET state = 'PaymentSettled' WHERE "customFieldsTallyclientorderid" = :'sale' AND state = 'Delivered';`,
+  });
+  expect(answer.trim()).toBe('UPDATE 1');
+}
+
 test('(g1) one of two discounted mugs cancelled in Vendure: the till refunds the other at its own share, and no more', async ({ page }) => {
   const till = capture(page);
   await signIn(page);
@@ -119,4 +132,65 @@ test('(g1) one of two discounted mugs cancelled in Vendure: the till refunds the
   await expect(sheet.getByTestId('refund-submit')).toBeDisabled();
   await sheet.getByTestId('refund-adjustment').fill('8.33');
   await expect(sheet.getByTestId('refund-submit')).toBeEnabled();
+});
+
+test('(g3) a mug added and paid in Vendure: the till refunds its own payment, and names the rest (#1457)', async ({ page }) => {
+  const till = capture(page);
+  await signIn(page);
+  await openRegister(page, '100.00');
+  await page.getByTestId('product-tile-Tally Fixture Mug').click();
+  await checkout(page);
+  await expectBalanceAsEntry(page, '€9.52');
+  await typeAmount(page, '9.52');
+  await takePayment(page);
+  await page.getByTestId('tender-pane').getByTestId('tender-complete').click();
+  await page.getByTestId('receipt').getByTestId('new-sale').click();
+  await till.applied('order.create');
+
+  const { clientOrderId } = till.sent('order.create')[0].payload;
+  const { id } = await storeOrder(page, clientOrderId);
+  const read = async () => (await admin(page, `query ($id: ID!) { order(id: $id) { state totalWithTax lines { quantity productVariant { id } }
+    payments { amount state metadata refunds { total state } } } }`, { id })).order;
+  const to = async (state: string) => expect((await admin(page, `mutation ($id: ID!, $state: String!) { transitionOrderToState(id: $id, state: $state) {
+    ... on Order { state } ... on OrderStateTransitionError { transitionError } } }`, { id, state })).transitionOrderToState).toEqual({ state });
+  storeUndelivered(clientOrderId);
+  const sold = await read();
+  await to('Modifying');
+  const { modifyOrder } = await admin(page, `mutation ($input: ModifyOrderInput!) { modifyOrder(input: $input) {
+    ... on Order { totalWithTax } ... on ErrorResult { errorCode message } } }`,
+  { input: { dryRun: false, orderId: id, addItems: [{ productVariantId: sold.lines[0].productVariant.id, quantity: 1 }] } });
+  expect(modifyOrder).toEqual({ totalWithTax: 1904 });
+  await to('ArrangingAdditionalPayment');
+  const { addManualPaymentToOrder } = await admin(page, `mutation ($input: ManualPaymentInput!) { addManualPaymentToOrder(input: $input) {
+    ... on Order { id } ... on ErrorResult { errorCode message } } }`,
+  { input: { orderId: id, method: 'bank-transfer', transactionId: 'added', metadata: {} } });
+  expect(addManualPaymentToOrder).toEqual({ id });
+  await to(sold.state);
+  const tenders = async () => (await read()).payments.map(({ metadata, ...payment }: { metadata: { tender?: unknown } | null }) =>
+    ({ ...payment, tender: Boolean(metadata?.tender) }));
+  expect(await tenders()).toEqual(expect.arrayContaining([
+    { amount: 952, state: 'Settled', tender: true, refunds: [] }, { amount: 952, state: 'Settled', tender: false, refunds: [] }]));
+
+  await page.getByTestId('orders-open').click();
+  await chooseTillOrders(page);
+  const panel = page.getByTestId('orders-panel');
+  await expect(panel.getByText(/· Synced$/)).toHaveCount(1, { timeout: 30_000 });
+  await panel.getByTestId(/^order-open-/).first().click();
+  const sheet = page.getByTestId('refund-sheet');
+  await sheet.getByTestId('refund-start').click();
+  await expect(sheet.getByTestId('refund-elsewhere')).toHaveText("€9.52 of this order was not paid at the till. Refund that part in the store's dashboard.");
+  const quantities = sheet.getByTestId(/^refund-qty-/);
+  await expect(quantities).toHaveCount(2);
+  await quantities.first().fill('1');
+  await quantities.last().fill('1');
+  await sheet.getByTestId('refund-reason').fill('Damaged');
+  await expect(sheet.getByTestId('refund-total')).toHaveText('Only €9.52 is left to refund on this order.');
+  await expect(sheet.getByTestId('refund-submit')).toBeDisabled();
+  await quantities.last().fill('');
+  await expect(sheet.getByTestId('refund-total')).toHaveText('Refund €9.52');
+  await sheet.getByTestId('refund-submit').click();
+  await expect(sheet.getByTestId('refund-message')).toHaveText('Refunded €9.52 to the original payment.');
+  await till.applied('order.refund');
+  expect(await tenders()).toEqual(expect.arrayContaining([
+    { amount: 952, state: 'Settled', tender: true, refunds: [{ total: 952, state: 'Settled' }] }, { amount: 952, state: 'Settled', tender: false, refunds: [] }]));
 });

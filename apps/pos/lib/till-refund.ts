@@ -144,10 +144,23 @@ export function refundTotalMinor(order: TillOrder, quantities: RefundDraft['quan
   return total;
 }
 
+/** The plugin's isTender (packages/vendure-plugin/src/service/refund.service.ts): a payment made at the till, whatever its method is now. */
+const isTillPayment = (payment: NonNullable<TillOrder['payments']>[number]) => Boolean((payment.metadata as { tender?: unknown } | null | undefined)?.tender);
+
+function moneyLeftMinor(order: TillOrder, precision: number, atTill: boolean): number {
+  const payments = (order.payments ?? []).filter(payment => isTillPayment(payment) === atTill);
+  return toIsoMinor(vendureRefundable({ ...order, payments }).moneyWithTax, precision, minorUnitDigits(order.currencyCode));
+}
+
+/** As the store: shipping counts the refunds of every payment, money only the till's own payments. */
 export function refundLimits(order: TillOrder, precision: number): { shippingMinor: number; moneyMinor: number } {
-  const { shippingWithTax, moneyWithTax } = vendureRefundable(order);
-  const digits = minorUnitDigits(order.currencyCode);
-  return { shippingMinor: toIsoMinor(shippingWithTax, precision, digits), moneyMinor: toIsoMinor(moneyWithTax, precision, digits) };
+  const { shippingWithTax } = vendureRefundable(order);
+  return { shippingMinor: toIsoMinor(shippingWithTax, precision, minorUnitDigits(order.currencyCode)), moneyMinor: moneyLeftMinor(order, precision, true) };
+}
+
+/** What is left on the settled payments that were not made at the till: only the store's dashboard refunds it. */
+export function moneyElsewhereMinor(order: TillOrder, precision: number): number {
+  return moneyLeftMinor(order, precision, false);
 }
 
 export function draftTotalMinor(order: TillOrder, draft: RefundAmounts, precision: number): number {
