@@ -744,7 +744,7 @@ it("c2: the form names what was not paid at the till, and stops at the till's ow
   await refundTheMug();
   expect(texts('refund-total')).toEqual(['Only €22.77 is left to refund on this order.']);
   expect(props['refund-submit'].disabled).toBe(true);
-  expect(texts('refund-elsewhere')).toEqual(["€5.99 of this order was not paid at the till. Refund that part in the store's dashboard."]);
+  expect(texts('refund-elsewhere')).toEqual(["€5.99 of what is left to refund was not paid at the till. Refund that part in the store's dashboard."]);
   expect(all('refund-form')[0].firstElementChild).toBe(all('refund-elsewhere')[0]);
 });
 
@@ -752,6 +752,6 @@ it('c6: with nothing paid at the till the form says so, and nothing can be sent'
   await openForm({ ...partElsewhere, payments: [byHand(2876)] });
   await refundTheMug();
   expect(props['refund-submit'].disabled).toBe(true);
-  expect(texts('refund-elsewhere')).toEqual(["€28.76 of this order was not paid at the till. Refund that part in the store's dashboard."]);
+  expect(texts('refund-elsewhere')).toEqual(["€28.76 of what is left to refund was not paid at the till. Refund that part in the store's dashboard."]);
   expect(sendTillRefund).not.toHaveBeenCalled();
 });
