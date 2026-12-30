@@ -22,6 +22,11 @@ export const closureWords = (t: AppT) => ({
   late_card_confirmed: t('vendurepos.closure_words.late_card_confirmed'),
   late_card_not_taken: t('vendurepos.closure_words.late_card_not_taken'),
   late_card_hold_open: t('vendurepos.closure_words.late_card_hold_open'),
+  outside_session_cash: t('vendurepos.closure_words.outside_session_cash'),
+  outside_session_payment: t('vendurepos.closure_words.outside_session_payment'),
+  outside_session_counted: t('vendurepos.closure_words.outside_session_counted'),
+  outside_session_not_counted: t('vendurepos.closure_words.outside_session_not_counted'),
+  outside_session_discarded: t('vendurepos.closure_words.outside_session_discarded'),
 });
 
 // The document carries decimal strings; an absent figure stays blank.
@@ -138,6 +143,13 @@ export function zReportLines(closure: Closure, { store, currency, timezone, loca
         ? t('vendurepos.z_report.discarded_parked_sale_no_amount', { name: sale.name, approver: sale.approved_by_name, datetime: sale.discarded_at.datetime })
         : t('vendurepos.z_report.discarded_parked_sale', { name: sale.name, amount: sale.amount_display, approver: sale.approved_by_name, datetime: sale.discarded_at.datetime }),
       ...(sale.note ? [`  ${t('vendurepos.z_report.discarded_note', { note: sale.note })}`] : []),
+    ]),
+    // Each payment taken with no register session known, named for information only; no figure is recomputed from it.
+    ...(z.taken_outside_session ?? []).flatMap((entry) => [
+      t('vendurepos.z_report.outside_session', {
+        name: entry.name, tender: tenderLabel(String(entry.method), t), amount: entry.amount_display, datetime: entry.taken_at.datetime,
+      }),
+      `  ${t('vendurepos.z_report.outside_session_note', { note: entry.note })}`,
     ]),
     ...(closure.unsynced_count > 0 ? [unsyncedNote(closure.unsynced_count, t)] : []),
     ...(z.tax_rounding_note ? [z.tax_rounding_note] : []),

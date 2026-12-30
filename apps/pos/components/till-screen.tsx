@@ -132,6 +132,7 @@ import { useCatalogueFilters } from '../lib/use-catalogue-filters';
 import { MIN_REGISTER, readCapabilities, refreshSaleCapabilities, useSaleSettings, type MoneyHold, type MoneyRecheck } from '../lib/use-sale-settings';
 import { cardReaderMethodIds, settlesLater } from '../lib/tender-methods';
 import { useTenderMethods } from '../lib/use-tender-methods';
+import { useReceiptStore, type ReceiptStore } from '../lib/use-receipt-store';
 import { useShippingMethods } from '../lib/use-shipping-methods';
 import { usePaymentDrivers } from '../lib/payment-drivers';
 import { useTerminalFind } from '../lib/terminal-find';
@@ -207,6 +208,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
   const customerDisplay = useTillCustomerDisplay(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const tenderMethods = useTenderMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined, storeUnits);
   const shippingMethods = useShippingMethods(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
+  const receiptStore = useReceiptStore(session, saleSettings.status === 'ready' ? saleSettings.capabilities : undefined);
   const readerMethodIds = useMemo(() => cardReaderMethodIds(tenderMethods), [tenderMethods]);
   const notices = tillNotices({ capabilities: saleSettings.capabilities }, t);
   const unreadErrors = useSyncExternalStore(subscribeLogEntries, unreadErrorCount, unreadErrorCount);
@@ -708,7 +710,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
             onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
             session={session} cashierRef={identity} cashierCheckId={chosenCashier?.checkId} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             openSessionId={openSessionId} capabilities={readSettingsCapabilities} onRefunded={reload} onReload={reload} />}
-            receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} moneyPrecision={sessionMoneyPrecision(session)} onBack={back}
+            receipt={(order, back) => <OrderReceipt order={order} store={receiptStore} pricesIncludeTax={session.settings.pricesIncludeTax} moneyPrecision={sessionMoneyPrecision(session)} onBack={back}
               capabilities={readSettingsCapabilities} context={sessionContext(session)} paymentMethods={tenderMethods} />} /> : null}
           <View className="flex-1" style={openOrder ? { display: 'none' } : undefined}>
             {/* OrdersList and the panel's count read the connector's discountsAreTaxedRows from this provider. */}
@@ -770,6 +772,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
                   tenderMethods={tenderMethods}
                   offline={offline}
                   shippingMethods={shippingMethods}
+                  receiptStore={receiptStore}
                   collections={collections} shownTraits={shownTraits}
                   openSaleId={openSaleId} onOpenSale={() => setOpenSaleId(null)}
                   taxClasses={chargeTaxClasses(saleSettings.settings.taxRateCodes)}
@@ -870,7 +873,7 @@ function Sale({
   countRegisterName, onCloseAndPrint, identity, cashierCheckId, parkedByCashier, canTakeOver,
   session, units, capabilities, catalogue, outbox, onSaving, onHeldPayment, register, boundRegisterId, registerReady, onTender, onReceipt, panelOpen, onClosePanels,
   registerClosing, overSheet, drafts, taxClasses, onRebindRegister, onHolds, settingsOpen, customerDisplay,
-  onSettingsCard, onCardReaderSettings, tenderMethods, shippingMethods, liveSale, openSaleId, onOpenSale, collections, shownTraits, refunds, onOpenOrder,
+  onSettingsCard, onCardReaderSettings, tenderMethods, shippingMethods, receiptStore, liveSale, openSaleId, onOpenSale, collections, shownTraits, refunds, onOpenOrder,
 }: {
   /** The register bar above the cart while selling on a wide till. */
   cartHead: ReactNode;
@@ -885,6 +888,7 @@ function Sale({
   /** The register bar reads Offline. */
   offline: boolean;
   shippingMethods: ReturnType<typeof useShippingMethods>;
+  receiptStore: ReceiptStore;
   /** Opens Settings at Card readers from the tender's reader line. */
   onCardReaderSettings(): void;
   /** The one collections read lives in SignedInCatalogue so the Products panel shares it. */
@@ -982,7 +986,7 @@ function Sale({
   // A device-key till without the cashier layer shows all parked sales, as before M7.
   const { mine, others } = useMemo(() => parkedLists(parked, identity, parkedByCashier, canTakeOver), [parked, identity, parkedByCashier, canTakeOver]);
   const [othersOpen, setOthersOpen] = useState(false);
-  const { discardWithApproval, discardCash } = useParkedSales(drafts ?? undefined, outbox.orders ? {
+  const { discard, discardWithApproval, discardCash } = useParkedSales(drafts ?? undefined, outbox.orders ? {
     cash: { earlierCash: register.actions, orders: outbox.orders, currency: session.settings.currency },
   } : undefined);
   const [discardTarget, setDiscardTarget] = useState<{ triple: ParkedTriple; sessionId: string; cash?: ParkedCashAnswer } | null>(null);
@@ -1142,7 +1146,7 @@ function Sale({
         shippingMethods={shippingMethods}
         shortcuts={!onProducts}
         onOpenParked={drafts ? () => setParkedOpen(true) : undefined}
-        highlightSku={highlightSku} store={storeLabel(session)} />
+        highlightSku={highlightSku} store={receiptStore} />
       {openOrdersPosition === 'bottom' ? openSaleTabs : null}
     </>
   );
@@ -1278,7 +1282,7 @@ function Sale({
           </View>
         )) : stage.kind === 'receipt' ? (
           <ScrollView>
-            <SaleReceipt sale={sale} paymentMethods={tenderMethods} store={storeLabel(session)} cashier={identity} till={session.kind === 'api-key' && identity === tillIdentity(session)} registerId={saleRegisterId}
+            <SaleReceipt sale={sale} paymentMethods={tenderMethods} store={receiptStore} cashier={identity} till={session.kind === 'api-key' && identity === tillIdentity(session)} registerId={saleRegisterId}
               changeHeadline={completeWhenPaid}
               onConfirmed={setConfirmedReceipt} onPrintFailedAfterClose={onPrintFailedAfterClose} orders={outbox.orders} capabilities={capabilities} context={receiptContext} />
           </ScrollView>
@@ -1315,13 +1319,14 @@ function Sale({
       )}
       {approvalSheet.dialog}
       <ParkedSales sale={sale} parked={mine} discardCash={outbox.orders ? discardCash : undefined}
-        // U11: a draft holding a session payment or an entered payment needs a manager's approval recorded at the store (the sheet below); its
-        // legs stay in the tenders of the sessions that took them. Any other payment, or no open session, is refused.
+        // U11: a draft holding a payment taken at the till, with or without a session, or an entered payment needs a manager's approval recorded
+        // at the store (the sheet below); its legs stay in the tenders of the sessions that took them. A captured payment marked reopened, or
+        // no open session, is refused.
         onDiscard={async (id, cash) => {
           const step = await discardParkedSale(drafts!, id, t, {
             sessionId: register.session?.status === 'open' || register.session?.status === 'counting' ? register.session.id : null,
             storeApproval: usesStoreApproval(capabilities, register.liveAtStore),
-          });
+          }, discard);
           if (step.kind === 'approve') { setDiscardTarget({ triple: step.triple, sessionId: register.session!.id, cash }); setParkedOpen(false); }
         }}
         currency={session.settings.currency} open={parkedOpen} onOpenChange={setParkedOpen} />

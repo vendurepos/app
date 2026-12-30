@@ -2784,6 +2784,9 @@ test("a demo cashier reprints a finished sale's receipt from the order sheet and
   const live = page.getByTestId('receipt');
   await expect(live.getByTestId('receipt-total')).toHaveText('€9.52');
   await expect(live.getByTestId('receipt-change')).toHaveText('€0.48');
+  // lib/demo/store.ts's DEMO_INFO.receiptStore.
+  const address = ['12 Market Street', 'Dublin 2', '020 915 0100'];
+  for (const line of address) await expect(live.getByTestId('receipt-store-address')).toContainText(line);
   const tendered = await live.getByTestId('receipt-payment-cash').textContent();
   await live.getByTestId('new-sale').click();
 
@@ -2797,6 +2800,7 @@ test("a demo cashier reprints a finished sale's receipt from the order sheet and
   await expect(reprint.getByTestId('order-receipt-payment-cash')).toHaveText(tendered!);
   await expect(reprint.getByTestId('order-receipt-change')).toHaveText('€0.48');
   await expect(reprint.getByTestId('order-receipt-order')).toContainText('DEMO-');
+  for (const line of address) await expect(reprint.getByTestId('order-receipt-store-address')).toContainText(line);
 
   await recordPrints(page);
   await reprint.getByTestId('order-receipt-print').click();
@@ -2808,7 +2812,7 @@ test("a demo cashier reprints a finished sale's receipt from the order sheet and
   expect(await page.evaluate(() => window.pagePrints)).toBe(0);
   // What the dialog printed: TallyUI's Standard body with the receipt's line and money, and none of the till around it.
   const printed = await page.evaluate(() => window.printedHtml.at(-1) ?? '');
-  for (const text of ['Tally Fixture Mug', '€9.52', tendered!, '€0.48']) expect(printed).toContain(text);
+  for (const text of ['Tally Fixture Mug', '€9.52', tendered!, '€0.48', ...address]) expect(printed).toContain(text);
   for (const chrome of ['New sale', 'Print receipt', 'Sign out', 'Back to order']) expect(printed).not.toContain(chrome);
 
   await reprint.getByTestId('order-receipt-back').click();
@@ -2849,6 +2853,7 @@ test("Print receipt on a Standard template shows the sale's items and totals in 
   await expect(preview.locator('body')).toContainText('Tally Fixture Mug');
   // lib/demo/fetch.ts's DEMO_STORE_NAME (see DEMO_STORE_ORIGIN above for why it is not imported).
   await expect(preview.locator('h1')).toHaveText('VendurePOS demo store');
+  for (const line of ['12 Market Street', 'Dublin 2', '020 915 0100']) await expect(preview.locator('body')).toContainText(line);
   await expect(row('Total')).toContainText('€9.52');
   // Cash is what the sale took (TallyUI 6.53.0); the note handed over is on its own row.
   await expect(row('Cash')).toContainText('€9.52');
@@ -6698,6 +6703,7 @@ test("Order details › Print prints the open sale as a bill, not paid: no payme
   expect(html).toContain('Bill — not paid');
   expect(html).toContain('Tally Fixture Mug');
   expect(html).toContain(total!);
+  for (const line of ['12 Market Street', 'Dublin 2', '020 915 0100']) expect(html).toContain(line);
   expect(html).not.toMatch(/>Order<|>Cash<|>Change<|>Receipt</);
   await page.getByTestId('order-details-close').click();
   await expect(page.getByTestId('cart-line-TALLY-MUG')).toBeVisible();
@@ -8044,6 +8050,32 @@ test('The quantity keypad steps the line up and down, writes on close, discards 
   await expect(page.getByTestId('quantity-popover-remove')).toBeVisible();
   await page.getByTestId('quantity-popover-remove').click();
   await expect(line).toHaveCount(0);
+});
+
+test('A number the quantity keypad refuses on a press outside changes nothing and the cart says so until the next quantity', async ({ page }) => {
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  await (await productTile(page, 'Tally Fixture Mug')).click();
+  const cart = page.getByTestId('cart');
+  const line = cart.getByTestId('cart-line-TALLY-MUG');
+  const inCart = page.getByTestId(`in-cart-${MUG_PRODUCT_ID}`);
+  const refusal = cart.getByText('That number is too large. Nothing was changed.', { exact: true });
+  await openQuantityPopover(page, line);
+  // One digit over TallyUI's MAX_QUANTITY (999,999), on the keypad's own keys so that no scan rule is involved.
+  for (let digit = 0; digit < 7; digit += 1) await page.getByTestId('quantity-popover-keypad-key-9').click();
+  await expect(page.getByTestId('quantity-popover-qty-value')).toHaveText('9999999');
+  await page.getByTestId('quantity-popover-overlay').click();
+  await expect(page.getByTestId('quantity-popover')).toHaveCount(0);
+  await expect(refusal).toHaveCount(1);
+  await expect(refusal).toBeVisible();
+  await expectInCart(inCart, 1);
+  await openQuantityPopover(page, line);
+  await page.getByTestId('quantity-popover-keypad-key-2').click();
+  await page.getByTestId('quantity-popover-overlay').click();
+  await expectInCart(inCart, 2);
+  await expect(refusal).toHaveCount(0);
 });
 
 test('Settings › General sets the quick discounts the price keypad offers', async ({ page }) => {

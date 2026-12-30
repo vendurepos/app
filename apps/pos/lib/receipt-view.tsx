@@ -23,6 +23,11 @@ export function ReceiptView({ receipt, testID, orderLine, customer, coupons, lin
   return (
     <VStack testID={testID} space="none" className="gap-1.5 p-3">
       <Text className="font-semibold">{receipt.header.storeName}</Text>
+      {receipt.header.storeAddress ? (
+        <VStack testID={`${testID}-store-address`} space="none">
+          {receipt.header.storeAddress.split('\n').map((line, index) => <Text key={index} className="text-xs text-muted-foreground">{line}</Text>)}
+        </VStack>
+      ) : null}
       <Text testID={`${testID}-order`} className="text-xs text-muted-foreground">{orderLine}</Text>
       {customer ? <Text testID={`${testID}-customer`} className="text-xs text-muted-foreground">{t('vendurepos.receipt.customer', { name: customer })}</Text> : null}
       {receipt.lineItems.map((line, index) => (

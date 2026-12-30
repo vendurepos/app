@@ -423,7 +423,7 @@ it('clears parked sales that hold no payment', async () => {
   const store = await open();
   const drafts = store.orders.database.collections.order_drafts;
   await drafts.insert({ id: 'empty', data: JSON.stringify({ payments: [] }) });
-  await drafts.insert({ id: 'locked', data: JSON.stringify({ payments: [{ method: 'card', amountMinor: 500, status: 'captured', locked: true }] }) });
+  await drafts.insert({ id: 'locked', data: JSON.stringify({ payments: [{ method: 'card', amountMinor: 500, status: 'captured', locked: true, storePaymentId: 'payment-1' }] }) });
   await store.close();
   expect(await settle('new')).toEqual({ kind: 'cleared' });
   expect(kv.getItem(storeEpochKey(session))).toBe('new');

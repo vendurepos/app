@@ -11,7 +11,8 @@ import { liveSaleView, usePublishLiveSale, type LiveSale, type LiveSaleRef, type
 const leg = { id: 'leg-1', method: 'cash', amountMinor: 500 } as unknown as Payment;
 const rounding = { legId: 'leg-1', amountMinor: -2 } as unknown as CashRounding;
 const saleOf = (view: ReturnType<LiveSale['registerView']>): LiveSale => ({ registerView: () => view, park: async () => null, order: {} as LiveSale['order'], switching: false });
-const empty = { takenLegs: [], saving: false, cashRoundings: [] } satisfies LiveSaleView;
+const outside = { id: 'leg-2', method: 'cash', amountMinor: 300, noSessionRegisterId: 'register-1' } as unknown as Payment;
+const empty = { takenLegs: [], outsideSessionLegs: [], saving: false, cashRoundings: [] } satisfies LiveSaleView;
 
 function Published({ live, sale }: { live: LiveSaleRef; sale: LiveSale }) {
   usePublishLiveSale(live, sale);
@@ -32,7 +33,7 @@ it('counts nothing while no sale is mounted', () => {
 });
 
 it('passes the mounted sale’s view through whole, its id, saving flag and cash roundings included', () => {
-  const view = { takenLegs: [leg], saving: true, cashRoundings: [rounding], saleId: 'sale-1' };
+  const view = { takenLegs: [leg], outsideSessionLegs: [outside], saving: true, cashRoundings: [rounding], saleId: 'sale-1' };
   act(() => root.render(createElement(Published, { live, sale: saleOf(view) })));
   expect(liveSaleView(live)).toBe(view);
   expect(liveSaleView(live).saleId).toBe('sale-1');
@@ -41,7 +42,7 @@ it('passes the mounted sale’s view through whole, its id, saving flag and cash
 it('reads the view when the register asks, not when the sale was published', () => {
   let view: ReturnType<LiveSale['registerView']> = { ...empty, saleId: 'sale-1' };
   act(() => root.render(createElement(Published, { live, sale: { ...saleOf(view), registerView: () => view } })));
-  view = { takenLegs: [leg], saving: false, cashRoundings: [], saleId: 'sale-1' };
+  view = { takenLegs: [leg], outsideSessionLegs: [], saving: false, cashRoundings: [], saleId: 'sale-1' };
   expect(liveSaleView(live).takenLegs).toEqual([leg]);
 });
 
