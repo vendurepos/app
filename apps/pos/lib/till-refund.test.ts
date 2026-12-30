@@ -1,4 +1,4 @@
-import { vendureRefundable, type VendureOrder } from '@tallyui/connector-vendure';
+import { vendureLineRefundWithTax, vendureRefundable, type VendureOrder } from '@tallyui/connector-vendure';
 import { ConnectorUnauthorizedError, formatMoney, type OrderRefundEnvelope, type OrderRefundResult, type ServerCapabilities, type SyncContext } from '@tallyui/core';
 import { refundPayloadErrors } from '@tallyui/core/server';
 import {
@@ -698,7 +698,9 @@ describe('refund shipping and a custom amount', () => {
     { name: 'A15: two yen above the balance', source: yen, quantities: draft.quantities, lines: one,
       shippingMinor: 0, adjustmentMinor: 2454, totalMinor: 3406, problem: null },
     { name: 'A15: three yen above the balance', source: yen, quantities: draft.quantities, lines: one,
-      shippingMinor: 0, adjustmentMinor: 2455, totalMinor: 3407, problem: 'too_much' },
+      shippingMinor: 0, adjustmentMinor: 2455, totalMinor: 3407, problem: null },
+    { name: 'A15: four yen above the balance', source: yen, quantities: draft.quantities, lines: one,
+      shippingMinor: 0, adjustmentMinor: 2456, totalMinor: 3408, problem: 'too_much' },
   ])('$name', ({ source, quantities, lines, shippingMinor, adjustmentMinor, totalMinor, cashRoundingMinor, problem, errors }) => {
     const selection = { ...draft, quantities, shippingMinor, adjustmentMinor };
     if (source === partial) expect(refundLimits(source, 2).shippingMinor).toBe(300);
@@ -1568,7 +1570,12 @@ describe('money that was not paid at the till (#1457)', () => {
   const item = { quantities: { L1: 1 } };
   const amount = (adjustmentMinor: number) => ({ quantities: {}, adjustmentMinor });
   const twoBack = [{ ...refundOf('L1', 2), total: 67 }];
-  it.each<{ name: string; source: TillOrder; chosen: Parameters<typeof refundDraftProblem>[1]; problem: 'too_much' | null; before?: number }>([
+  // Six lines of 9 items for 93.51 yen, one of each refunded before; 437 yen left at the till.
+  const six = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'];
+  const oneBack = [{ ...refundOf('L1', 1), lines: six.map(orderLineId => ({ orderLineId, quantity: 1 })), total: 6234 }];
+  const sixLines: TillOrder = { ...yen(till(49934, { refunds: oneBack }), other(6234)), shippingWithTax: 62, lines: six.map(id => line(id, 9, 9351)) };
+  const seven = { quantities: Object.fromEntries(six.map(id => [id, 7])), shippingMinor: 1 };
+  it.each<{ name: string; source: TillOrder; chosen: Parameters<typeof refundDraftProblem>[1]; problem: 'too_much' | null; before?: number; sums?: [till: number, store: number] }>([
     { name: 'f1: KWD, 1 of 3 items', source: dinar([till(90, { refunds: back(57) }), other(10)]), chosen: item, problem: null, before: 0 },
     { name: 'f2: KWD, the last item', source: dinar([till(100, { refunds: twoBack })]), chosen: item, problem: null, before: 2 },
     { name: 'f3: KWD, 1 of 3 items, 0.300 left', source: dinar([till(100, { refunds: back(70) })]), chosen: item, problem: 'too_much' },
@@ -1579,9 +1586,18 @@ describe('money that was not paid at the till (#1457)', () => {
     { name: 'f6: JPY, 1 of 0', source: yen(till(227700, { refunds: back(227700) }), other(59900)), chosen: amount(1), problem: 'too_much' },
     { name: 'f7: EUR, 22.77 of 22.77', source: sale([till(2277), other(599)]), chosen: amount(2277), problem: null },
     { name: 'f7: EUR, 22.78 of 22.77', source: sale([till(2277), other(599)]), chosen: amount(2278), problem: 'too_much' },
-  ])('$name', ({ source, chosen, problem, before }) => {
+    { name: 'h1: JPY, six lines, 445 of 437', source: sixLines, chosen: seven, problem: null, sums: [445, 43700] },
+    { name: 'h2: JPY, six lines, 450 of 437', source: sixLines, chosen: { ...seven, adjustmentMinor: 5 }, problem: null },
+    { name: 'h2: JPY, six lines, 451 of 437', source: sixLines, chosen: { ...seven, adjustmentMinor: 6 }, problem: 'too_much' },
+  ])('$name', ({ source, chosen, problem, before, sums }) => {
     expect(refundDraftProblem(source, chosen, 2)).toBe(problem);
     // The plugin's own share of the line, in store units, fits the 33 left at the till.
     if (before !== undefined) expect(Math.round((before + 1) * 100 / 3) - Math.round(before * 100 / 3)).toBeLessThanOrEqual(33);
+    // The till's sum in yen, and the store's own in store units: all that is left at the till.
+    if (sums) {
+      expect(refundLimits(source, 2).moneyMinor).toBe(437);
+      expect([draftTotalMinor(source, chosen, 2), vendureRefundable(source).lines.reduce((sum, row) =>
+        sum + vendureLineRefundWithTax(row, chosen.quantities[row.orderLineId]), source.shippingWithTax)]).toEqual(sums);
+    }
   });
 });
