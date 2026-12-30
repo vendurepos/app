@@ -97,6 +97,7 @@ second copy on the other.
      TallyPosDroppedCommands1792600000000,
      TallyPosTerminalLeg1792700000000,
      TallyPosContract71792800000000, TallyPosContract81792900000000,
+     TallyPosReceiptStore1793000000000,
    } from '@vendurepos/plugin';
 
    export const config: VendureConfig = {
@@ -115,6 +116,7 @@ second copy on the other.
          TallyPosDroppedCommands1792600000000,
          TallyPosTerminalLeg1792700000000,
          TallyPosContract71792800000000, TallyPosContract81792900000000,
+         TallyPosReceiptStore1793000000000,
          /* your own migrations */
        ],
        // …
@@ -143,6 +145,7 @@ second copy on the other.
    Upgrading to `TallyPosTerminalLeg1792700000000`: run the migration before starting the new version, with no card payment in progress at any till. A leg collected by the old version has no ledger row: `find` answers `unknown_payment`, its uncaptured hold lapses at Stripe, and the till asks for payment again. A rollback can leave the table in place; the old version ignores it. Run `down` only with no card payment in progress: it deletes every leg record, including the closes that prevent a released leg from being charged later.
    Upgrading to `TallyPosContract71792800000000`: run the migration before starting the new version. It adds two nullable columns to `tally_register_closure`, the table `tally_register_closure_refund` (which refund each closure counted) and a partial index on the order table. Building the index reads the order table once, and no order can be written while it runs, so on a store with many orders run it outside opening hours. A rollback can leave all of it in place; the old version ignores it. Before you roll back, let every till send its sales and closures: the old version does not take `order.create` 17 or register version 7. Running its `down` deletes the record of which refund each closure counted, so after a later upgrade a refund could be taken off a second closure.
    Upgrading to `TallyPosContract81792900000000`: run the migration before starting the new version. It adds two nullable text columns, `leftOut` and `latePayments`, to `tally_register_closure`. A rollback can leave them in place; the old version ignores them. Before you roll back, let every till send its closures: the old version does not take register version 8. Running its `down` drops both columns and what register version 8 closures recorded in them.
+   Upgrading to `TallyPosReceiptStore1793000000000`: run the migration before starting the new version. It adds three nullable columns to Vendure's `channel` table, for the receipt name, address and phone. A rollback can leave them in place; the old version ignores them. Running its `down` drops them and deletes the texts typed there.
    A replay is matched on the channel and the set of command ids alone: the same ids with different payloads return the record first stored, so a till never re-sends changed payloads under command ids it has already sent.
 
 2. POS orders send no order-confirmation email. If you use `@vendure/email-plugin` (an
@@ -253,6 +256,19 @@ A store whose Stripe is often slow may raise `stripeReadLimitMs`, up to 4,999.
 methods with no name or with a code or name too long for the order. The till sends the
 chosen id as `shipping[].methodId`, and the plugin records it in the order's `tallyShipping` custom field.
 The cashier's typed amount sets the price. The chosen method's calculator and checker do not run.
+
+### Receipt name, address and phone
+
+An admin fills in **Receipt name**, **Receipt address** and **Receipt phone** in the Vendure dashboard, under Settings,
+Channels. The receipt then starts with the name, in place of the store's web address, then the address lines, then the
+phone. An empty field prints nothing, and an empty name keeps the web address. `GET /tally/v1/info` sends the three to a
+signed-in till as `receiptStore`. They are not on the Shop API. They print only from a VendurePOS app version that reads
+`receiptStore`; an older app ignores them.
+
+- One address per channel: two shops on one channel print the same one.
+- A reprint shows today's address, not the one on the day of the sale.
+- A change reaches a till when it next reads `/tally/v1/info`, not at once. With several server processes, that can take up to 30 seconds longer.
+- They do not show on the Z report, the customer display or the emailed receipt.
 
 ### Cash rounding
 

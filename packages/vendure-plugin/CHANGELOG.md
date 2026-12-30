@@ -5,6 +5,7 @@
 ### Added
 
 - **The till can ask how many of each item are left to refund (#1425).** The new Admin query `tallyRefundItemsLeft` answers it, and says when dashboard refunds on several payments cannot be counted with certainty. It also gives the quantity and the price to count with, on how many items a till discount was given (#1433), and how many items were cancelled in the dashboard and can only be refunded there (#1428). `/tally/v1/info` lists `refundItemsLeft: { v: 1 }`.
+- **Receipts can show the store's name, address and phone (CHECKLIST 9.5).** An admin fills them in for each channel in the dashboard, under Settings, Channels. `/tally/v1/info` sends them to the till as `receiptStore: { v: 1, name, address, phone }`. An older app ignores them.
 
 ### Fixed
 
@@ -16,6 +17,7 @@
 
 ### Upgrading
 
+- **Run the migration `TallyPosReceiptStore1793000000000` before you start the new version.** It adds three columns that may be empty to Vendure's `channel` table.
 - **Changed behaviour for your own API clients:** `modifyOrder`, `refundOrder` and `cancelOrder` can refuse a change when the order is still busy after the wait described under #1399 above. A refund can also be refused if a card payment of the order is busy. In either case nothing was paid back. Reload the order and try again. If `modifyOrder` refuses a refund without an amount, enter the amount of each refund.
 
 ## 0.21.0 (2026-12-28)

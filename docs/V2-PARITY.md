@@ -125,7 +125,7 @@ The settings a Vendure merchant expects on a till, checked against `apps/pos/app
 | Setting | WCPOS group (source) | Status | Evidence / what is left | Owner of the rest |
 |---|---|---|---|---|
 | Store name | General (store-settings) | Has | Read from the Vendure channel at sign-in and shown in the header (`apps/pos/lib/store-label.ts`). Vendure owns it, so there is no local override | — |
-| Store address, outlet | General (store-settings) | N/A | A Vendure channel has no address; several stores is the "Multi-store" row | — |
+| Store address, outlet | General (store-settings) | Partial | A Vendure channel has no address of its own. The till prints the receipt name, address and phone a store sends in `/tally/v1/info` (`apps/pos/lib/use-receipt-store.ts`); the channel fields to fill them in come with the plugin's next version. Several stores is the "Multi-store" row | This repo |
 | Register | General (RG) | Has | Bound at the first open; "Choose another register" rebinds it (ADR 0006) | — |
 | Language, locale | General (INT) | Missing | The "Translations, RTL, store locale" row | TallyUI |
 | Currency | General (store-settings) | Has | The channel's currency, read at sign-in; Vendure owns it | — |

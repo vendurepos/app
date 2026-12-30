@@ -30,6 +30,8 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   /** The channel's shipping methods by id, excluding the plugin's own, or `[]` when the channel has none.
    * `id` is the method's code. The till sends it back as `shipping[].methodId`, which is recorded on the order and does not price it. */
   shippingMethods: ListedShippingMethod[];
+  /** 9.5: the channel's receipt name, address and phone as the admin typed them, '' when empty. The till trims them and splits the lines. */
+  receiptStore: { v: 1; name: string; address: string; phone: string };
   lineTax: { none: boolean; classes: boolean }; device?: { name: string };
   /** TallyUI ADR-085 d7, d8: the signalling routes exist; `iceServers` only when the plugin's init option sets it. */
   customerDisplay: { v: 1; snapshot: 1; iceServers?: IceServer[] };
@@ -95,6 +97,7 @@ export class TallyInfoController {
     const zones = await this.zones.getAllWithMembers(ctx);
     const taxExempt = TAX_EXEMPT_SUPPORT.taxExempt && !ctx.channel.pricesIncludeTax && ctx.userHasPermissions([tallyPosTaxExempt.Permission]);
     const advertises = await this.moneyUnits.advertises(ctx);
+    const { tallyReceiptName, tallyReceiptAddress, tallyReceiptPhone } = ctx.channel.customFields;
     const info: TallyInfo = { contracts: { 'order.create': [...ADVERTISED_ORDER_CREATE_VERSIONS], register: REGISTER_VERSIONS.filter(v => v !== 6 || advertises),
       'order.refund': [...ORDER_REFUND_VERSIONS] }, taxRounding: this.taxRounding,
       storeEpoch: await this.storeEpoch.current(ctx),
@@ -102,6 +105,7 @@ export class TallyInfoController {
         ...(this.strategyKind === 'address' ? { shippingOutside: await shippingOutside(ctx, this.strategy, zones, ctx.channel) } : {}) },
       maxShippingLines: MAX_SHIPPING_LINES, // ADR 0005 ruling (b): one shipping charge per order.
       shippingMethods: await this.shippingMethods.listed(ctx),
+      receiptStore: { v: 1, name: tallyReceiptName ?? '', address: tallyReceiptAddress ?? '', phone: tallyReceiptPhone ?? '' },
       lineTax: { none: true, classes: true }, // v5 contract §1b: Vendure honours taxStatus none and taxClass.
       customerDisplay: this.displays.advertisement(),
       paymentMethods: [...await this.paymentMethods.listed(ctx), ...await this.paymentMethods.listedStripeTerminal(ctx)],
