@@ -81,7 +81,7 @@ export function SaleReceipt({ sale, store, cashier, registerId, till, paymentMet
     orderLine: till
       ? t('vendurepos.sale_receipt.order_line_till', { number: orderReference(posOrder), cashier: String(receipt.header.cashier) })
       : t('vendurepos.sale_receipt.order_line', { number: orderReference(posOrder), cashier: String(receipt.header.cashier) }),
-    customer: order.customer?.name,
+    customer: receipt.header.customer,
     lineDiscountLabel: lineDiscountLabel(order, receipt, t),
   };
   return (
