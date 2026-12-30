@@ -64,6 +64,7 @@ const euroOrder = {
 let session: Session;
 let capabilities: ServerCapabilities;
 let order: TillOrder;
+let stale: boolean | undefined;
 const register = (id: string, status: string) => ({ id, status, register_id: 'r1' }) as unknown as RegisterSession;
 // The refund made in session A, whose answer was lost.
 const envelope = buildRefundEnvelope(euroOrder, { quantities: { L1: 1 }, reason: 'Damaged', restock: true },
@@ -86,6 +87,7 @@ beforeEach(async () => {
   session = euroSession;
   capabilities = { orderRefund: 1 } as ServerCapabilities;
   order = euroOrder;
+  stale = undefined;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   database = await createRxDatabase({ name: `refund-sheet-${mintUuid()}`, storage: wrappedValidateAjvStorage({ storage: getRxStorageMemory() }), multiInstance: false });
   refunds = await addPosRefundCollection(database);
@@ -105,7 +107,7 @@ const all = (testID: string) => Array.from(container.querySelectorAll(`[data-tes
 /** The screen around the sheet: it stays mounted when the sheet is left. */
 function Host({ registerSession, sheet }: { registerSession: RegisterSession | null; sheet: boolean }) {
   const openSessionId = useOpenSessionId(registerSession);
-  return sheet ? createElement(RefundSheet, { order, session, cashierRef: 'sam', refunds, registerSession, openSessionId, deviceId: 'd1', capabilities,
+  return sheet ? createElement(RefundSheet, { order, stale, session, cashierRef: 'sam', refunds, registerSession, openSessionId, deviceId: 'd1', capabilities,
     onRefunded, onReload }) : null;
 }
 async function show(registerSession: RegisterSession | null, sheet = true) {
@@ -653,4 +655,68 @@ it.each([[true, 71400], [undefined, 95200]] as const)('in yen at precision 2 the
   await act(async () => { props['refund-submit'].onPress(); });
   expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body).query.includes('tallyRefundItemsLeft'))).toEqual([refundItemsLeft === true]);
   expect(vi.mocked(sendTillRefund).mock.calls[0][3]).toMatchObject({ totalMinor });
+});
+
+async function setStale(value: boolean) {
+  stale = value;
+  await show(register('A', 'open'));
+}
+
+it('a stale order disables the start and submit buttons until it is read again', async () => {
+  await (await refunds.findOne(pending.id).exec())!.remove();
+  await setStale(true);
+  expect(props['refund-start'].disabled).toBe(true);
+  await setStale(false);
+  expect(props['refund-start'].disabled).toBe(false);
+  await act(async () => { props['refund-start'].onPress(); });
+  await act(async () => {
+    props['refund-qty-L1'].onChangeText('1');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  await setStale(true);
+  expect([props['refund-submit'].disabled, props['refund-cancel'].disabled]).toEqual([true, false]);
+  await setStale(false);
+  expect(props['refund-submit'].disabled).toBe(false);
+  expect([props['refund-qty-L1'].value, props['refund-reason'].value]).toEqual(['1', 'Damaged']);
+  await act(async () => { props['refund-submit'].onPress(); });
+  expect(sendTillRefund).toHaveBeenCalledOnce();
+});
+
+it('a stale order disables the yes to a correction, and not its cancel, until it is read again', async () => {
+  await ask();
+  await setStale(true);
+  expect([props['refund-correction-confirm'].disabled, props['refund-correction-cancel'].disabled]).toEqual([true, false]);
+  await setStale(false);
+  expect(props['refund-correction-confirm'].disabled).toBe(false);
+  await confirm();
+  expect(sendTillRefund).toHaveBeenCalledTimes(2);
+});
+
+it('a stale order leaves Send again on: it is the same refund', async () => {
+  stale = true;
+  await open(register('A', 'open'));
+  expect(props['refund-send-again'].disabled).toBe(false);
+  await press();
+  expect(sent()).toEqual([envelope]);
+});
+
+it('a refund on its way when the order goes stale is not sent twice, and its answer lands in the same sheet', async () => {
+  await newRefund();
+  const first = props['refund-submit'].onPress;
+  const again = async () => {
+    expect(props['refund-submit'].disabled).toBe(true);
+    expect(all('refund-start')).toEqual([]);
+    await act(async () => { first(); props['refund-submit'].onPress(); });
+    expect(sendTillRefund).toHaveBeenCalledOnce();
+  };
+  await again();
+  await setStale(true);
+  await again();
+  order = { ...euroOrder };
+  await setStale(false);
+  await again();
+  await refuse(1000);
+  expect(texts('refund-message')).toEqual([question]);
+  expect(all('refund-correction-confirm')).toHaveLength(1);
+  expect(sendTillRefund).toHaveBeenCalledOnce();
 });

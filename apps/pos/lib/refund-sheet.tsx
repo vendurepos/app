@@ -44,8 +44,11 @@ export function useOpenSessionId(registerSession: RegisterSession | null): () =>
 }
 
 /** The till's refund of an order's items to their original payment, in OrderSheet's footer. */
-export function RefundSheet({ order, session, cashierRef, cashierCheckId, refunds, registerSession, openSessionId, deviceId, capabilities, onRefunded, onReload }: {
-  order: TillOrder; session: Session; cashierRef: string; cashierCheckId?: string; refunds: PosRefundCollection | null;
+export function RefundSheet({ order, stale, session, cashierRef, cashierCheckId, refunds, registerSession, openSessionId, deviceId, capabilities, onRefunded, onReload }: {
+  order: TillOrder;
+  /** The order was read before the store's current answer on counting refunds: no new refund starts from it. */
+  stale?: boolean;
+  session: Session; cashierRef: string; cashierCheckId?: string; refunds: PosRefundCollection | null;
   registerSession: RegisterSession | null; openSessionId: () => string | undefined; deviceId: string; capabilities: ServerCapabilities | undefined;
   onRefunded(): void;
   /** Re-reads the order from the store (OrderSheet's reload); the sheet stays mounted and keeps its form. */
@@ -228,7 +231,7 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
       )) : null}
       {correction ? (
         <HStack className="gap-2">
-          <Button testID="refund-correction-confirm" disabled={sending} onPress={() => void send(() => correction.envelope, true)}>
+          <Button testID="refund-correction-confirm" disabled={sending || stale} onPress={() => void send(() => correction.envelope, true)}>
             <Text>{refundCorrectionButtonText(correction.toMinor, order.currencyCode, t)}</Text>
           </Button>
           <Button testID="refund-correction-cancel" variant="secondary" disabled={sending} onPress={() => { setCorrection(null); setMessage(null); }}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
@@ -236,7 +239,7 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
       ) : null}
       {!resend && !correction && !formOpen && (lines.length > 0 || limits.moneyMinor > 0) ? (
         needsRegister ?? (
-          <Button testID="refund-start" disabled={sending} onPress={() => { setMessage(null); mintIds(); setFormOpen(true); }}><Text>{t('vendurepos.refund_sheet.start')}</Text></Button>
+          <Button testID="refund-start" disabled={sending || stale} onPress={() => { setMessage(null); mintIds(); setFormOpen(true); }}><Text>{t('vendurepos.refund_sheet.start')}</Text></Button>
         )
       ) : null}
       {!resend && !correction && formOpen ? (
@@ -291,7 +294,7 @@ export function RefundSheet({ order, session, cashierRef, cashierCheckId, refund
             : problem === 'too_much' ? t('vendurepos.refund_sheet.too_much', { amount: money(limits.moneyMinor) })
             : t('vendurepos.refund_sheet.pick_items')}</Text>
           <HStack className="gap-2">
-            <Button testID="refund-submit" disabled={!valid || !reason.trim() || sending} onPress={submit}><Text>{t('vendurepos.refund_sheet.submit')}</Text></Button>
+            <Button testID="refund-submit" disabled={!valid || !reason.trim() || sending || stale} onPress={submit}><Text>{t('vendurepos.refund_sheet.submit')}</Text></Button>
             <Button testID="refund-cancel" variant="secondary" disabled={sending} onPress={() => { setFormOpen(false); clearForm(); }}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
           </HStack>
         </VStack>

@@ -705,7 +705,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
         <VStack testID="orders-panel" className="flex-1">
           {openOrder ? <OrderSheet session={session} row={openOrder} timezone={TIMEZONE} onClose={() => setOpenOrder(null)} onRetry={retry}
             capabilities={readSettingsCapabilities} refunds={refunds} onMarkHandled={(id) => outbox.markAttentionHandled(id)}
-            onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload) => <RefundSheet key={order.id} order={order}
+            onReopen={reopenSale ? (orderId) => reopenSale(orderId) : undefined} footer={(order, reload, stale) => <RefundSheet key={order.id} order={order} stale={stale}
             session={session} cashierRef={identity} cashierCheckId={chosenCashier?.checkId} refunds={registerStore?.refunds ?? null} registerSession={register.session} deviceId={registerId}
             openSessionId={openSessionId} capabilities={readSettingsCapabilities} onRefunded={reload} onReload={reload} />}
             receipt={(order, back) => <OrderReceipt order={order} store={storeLabel(session)} pricesIncludeTax={session.settings.pricesIncludeTax} moneyPrecision={sessionMoneyPrecision(session)} onBack={back}

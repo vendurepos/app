@@ -2,7 +2,7 @@
 import type { OrderHistoryRow } from '@tallyui/components';
 import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { ServerCapabilities } from '@tallyui/core';
-import { act, createElement, type ReactNode } from 'react';
+import { act, createElement, useEffect, useState, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -16,8 +16,8 @@ vi.mock('@tallyui/components', () => ({
   HStack: ({ children }: { children: ReactNode }) => children,
   VStack: ({ children }: { children: ReactNode }) => children,
   Text: ({ testID, children }: { testID?: string; children: ReactNode }) => createElement('span', { 'data-testid': testID }, children),
-  OrderDetail: ({ orderNumber, customerSlot, onSync, syncDisabled }: import('@tallyui/components').OrderDetailProps) =>
-    createElement('div', null, orderNumber, customerSlot, createElement('button', { 'data-testid': 'order-detail-sync', onClick: onSync, disabled: syncDisabled })),
+  OrderDetail: ({ orderNumber, customerSlot, footerSlot, onSync, syncDisabled }: import('@tallyui/components').OrderDetailProps) =>
+    createElement('div', null, orderNumber, customerSlot, createElement('button', { 'data-testid': 'order-detail-sync', onClick: onSync, disabled: syncDisabled }), footerSlot),
   RecordTabs: ({ tabs }: { tabs: { content: ReactNode }[] }) => tabs[0].content,
   useT: () => (key: string) => key,
 }));
@@ -39,7 +39,7 @@ let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Offline')));
-  vi.mocked(useOrderDetail).mockReturnValue({ order, notice: null, loading: false, revision: 0, reload: vi.fn() });
+  vi.mocked(useOrderDetail).mockReturnValue({ order, stale: false, notice: null, loading: false, revision: 0, reload: vi.fn() });
   container = document.createElement('div');
   root = createRoot(container);
 });
@@ -121,33 +121,79 @@ it('asks for what is left to refund only on a store that counts it, and not agai
   expect(container.textContent).toContain(order.code);
 });
 
-it.each(['lands', 'fails'])('drops the order read without the count when the store turns out to count, and the new read %s', async outcome => {
+it.each(['lands', 'fails'])('keeps the order read without the count as stale when the store turns out to count, and the new read %s', async outcome => {
   const actual = await vi.importActual<typeof import('./order-detail')>('./order-detail');
   const lines = [{ id: 'L1' }] as VendureOrder['lines'];
   const count = { orderLineId: 'L1', quantityLeft: 1, uncertain: false, quantity: 1, lineTotalWithTax: 1000, cancelled: 0, refundAsAmount: false, discountQuantity: 1 };
+  const asked: boolean[] = [];
   const answers: ((counts?: object[]) => void)[] = [];
-  vi.stubGlobal('fetch', () => new Promise<Response>((resolve, reject) => {
+  vi.stubGlobal('fetch', (_url: string, init: { body: string }) => new Promise<Response>((resolve, reject) => {
+    asked.push(JSON.parse(init.body).query.includes('tallyRefundItemsLeft'));
     answers.push(counts => counts ? resolve(Response.json({ data: { order: { ...order, lines }, tallyRefundItemsLeft: counts } })) : reject(new Error('Offline')));
   }));
   const t = ((key: string) => key) as Parameters<typeof useOrderDetail>[2];
   let detail!: ReturnType<typeof useOrderDetail>;
-  const Probe = ({ capabilities }: { capabilities?: ServerCapabilities }) => { detail = actual.useOrderDetail(props.session, '1', t, capabilities); return null; };
+  const renders: (boolean | null)[] = [];
+  const Probe = ({ capabilities }: { capabilities?: ServerCapabilities }) => {
+    detail = actual.useOrderDetail(props.session, '1', t, capabilities);
+    renders.push(detail.order && detail.stale);
+    return null;
+  };
   const show = (capabilities?: ServerCapabilities) => act(async () => root.render(createElement(Probe, { capabilities })));
+  const old = { ...order, lines };
   await show();
+  expect(detail).toMatchObject({ order: null, stale: false });
   await act(async () => answers[0]([]));
-  expect(detail.order).toEqual({ ...order, lines });
+  expect(detail).toMatchObject({ stale: false, loading: false });
+  expect(detail.order).toEqual(old);
+  renders.length = 0;
   await show({ orderCreate: 1, refundItemsLeft: true });
-  expect(answers).toHaveLength(2);
-  expect(detail).toMatchObject({ order: null, notice: null, loading: true });
-  await act(async () => answers[1](outcome === 'lands' ? [count] : undefined));
+  expect(detail).toMatchObject({ stale: true, notice: null, loading: true });
+  expect(detail.order).toEqual(old);
   if (outcome === 'fails') {
-    expect(detail).toMatchObject({ order: null, notice: { text: 'vendurepos.order_detail.failed', retry: true }, loading: false });
-    return;
+    await act(async () => answers[1]());
+    expect(detail).toMatchObject({ stale: true, notice: { text: 'vendurepos.order_detail.failed', retry: true }, loading: false });
+    expect(detail.order).toEqual(old);
+    await act(async () => detail.reload());
+    expect(detail).toMatchObject({ stale: true, loading: true });
   }
-  const counted = { ...order, lines, refundItemsLeft: [count] };
-  expect(detail).toMatchObject({ order: counted, notice: null, loading: false });
+  expect(new Set(renders)).toEqual(new Set([true])); // Not one render took the old order for the current one.
+  await act(async () => answers.at(-1)!([count]));
+  expect(detail).toMatchObject({ stale: false, notice: null, loading: false });
+  expect(detail.order).toEqual({ ...old, refundItemsLeft: [count] });
   await act(async () => detail.reload());
+  expect(detail).toMatchObject({ order: { refundItemsLeft: [count] }, stale: false, loading: true });
+  await act(async () => answers.at(-1)!([{ ...count, quantityLeft: 0 }]));
+  expect(detail).toMatchObject({ order: { refundItemsLeft: [{ ...count, quantityLeft: 0 }] }, stale: false, notice: null, loading: false });
+  expect(asked).toEqual(outcome === 'fails' ? [false, true, true, true] : [false, true, true]);
+});
+
+it('keeps the footer mounted, with its state, when the answer changes, and tells it the order is stale until the new read lands', async () => {
+  const actual = await vi.importActual<typeof import('./order-detail')>('./order-detail');
+  vi.mocked(useOrderDetail).mockImplementation(actual.useOrderDetail);
+  vi.mocked(readableIsoOrder).mockReturnValue(order);
+  const reads: (() => void)[] = [];
+  vi.stubGlobal('fetch', (_url: string, init: { body: string }) => new Promise<Response>((resolve, reject) => {
+    if (!JSON.parse(init.body).query.startsWith('query Order($id')) reject(new Error('Offline'));
+    else reads.push(() => resolve(Response.json({ data: { order, tallyRefundItemsLeft: [] } })));
+  }));
+  const mounts = vi.fn();
+  const unmounts = vi.fn();
+  const Footer = ({ stale }: { stale: boolean }) => {
+    const [mount] = useState(() => mounts.mock.calls.length + 1);
+    useEffect(() => { mounts(); return unmounts; }, []);
+    return createElement('i', { 'data-testid': 'footer' }, `mount ${mount}, stale ${stale}`);
+  };
+  const footer = (_order: VendureOrder, _reload: () => void, stale: boolean) => createElement(Footer, { stale });
+  const show = (capabilities?: ServerCapabilities) => act(async () => root.render(createElement(OrderSheet, { ...props, footer, capabilities })));
+  const text = () => container.querySelector('[data-testid="footer"]')?.textContent;
+  await show();
+  await act(async () => reads[0]());
+  expect(text()).toBe('mount 1, stale false');
   await show({ orderCreate: 1, refundItemsLeft: true });
-  expect(answers).toHaveLength(3);
-  expect(detail).toMatchObject({ order: counted, loading: true });
+  expect(text()).toBe('mount 1, stale true');
+  await act(async () => reads[1]());
+  expect(text()).toBe('mount 1, stale false');
+  expect(mounts).toHaveBeenCalledOnce();
+  expect(unmounts).not.toHaveBeenCalled();
 });
