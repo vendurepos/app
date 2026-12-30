@@ -128,7 +128,7 @@ test('(g1) one of two discounted mugs cancelled in Vendure: the till refunds the
   await sheet.getByTestId('refund-start').click();
   await sheet.getByTestId('refund-adjustment').fill('8.34');
   await sheet.getByTestId('refund-reason').fill('Goodwill');
-  await expect(sheet.getByTestId('refund-total')).toHaveText('Only €8.33 is left to refund on this order.');
+  await expect(sheet.getByTestId('refund-total')).toHaveText('Only €8.33 is left to refund at the till.');
   await expect(sheet.getByTestId('refund-submit')).toBeDisabled();
   await sheet.getByTestId('refund-adjustment').fill('8.33');
   await expect(sheet.getByTestId('refund-submit')).toBeEnabled();
@@ -184,7 +184,7 @@ test('(g3) a mug added and paid in Vendure: the till refunds its own payment, an
   await quantities.first().fill('1');
   await quantities.last().fill('1');
   await sheet.getByTestId('refund-reason').fill('Damaged');
-  await expect(sheet.getByTestId('refund-total')).toHaveText('Only €9.52 is left to refund on this order.');
+  await expect(sheet.getByTestId('refund-total')).toHaveText('Only €9.52 is left to refund at the till.');
   await expect(sheet.getByTestId('refund-submit')).toBeDisabled();
   await quantities.last().fill('');
   await expect(sheet.getByTestId('refund-total')).toHaveText('Refund €9.52');

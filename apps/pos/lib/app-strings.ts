@@ -767,7 +767,7 @@ export const APP_EN = {
   'vendurepos.refund_sheet.amount_invalid': 'Enter the amount as a number.',
   'vendurepos.refund_sheet.shipping_exceeds': 'Only {amount} of shipping is left to refund.',
   'vendurepos.refund_sheet.too_little': 'The refund must come to more than zero.',
-  'vendurepos.refund_sheet.too_much': 'Only {amount} is left to refund on this order.',
+  'vendurepos.refund_sheet.too_much': 'Only {amount} is left to refund at the till.',
   'vendurepos.refund_sheet.submit': 'Refund',
   'vendurepos.refund_end.title': 'Manager approval',
   'vendurepos.refund_end.manager_intro': 'A manager signs in here to end this refund. The store checks first that nothing was paid back.',
