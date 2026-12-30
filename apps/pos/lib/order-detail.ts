@@ -39,10 +39,10 @@ export function orderCustomerName(order: Pick<VendureOrder, 'customer'>, t: AppT
 
 /** The order sheet's Customer section, or null for a guest or the plugin's walk-in without an address; the walk-in's internal email never shows. */
 export function orderCustomer(order: VendureOrder): OrderCustomerProps['order'] | null {
-  // Only who and where is read: the mapper throws without a placed date and converts every money row, so it gets a date and empty lists.
+  // Only who and where is read: the mapper throws without a placed date and converts all money, so it gets a date, zero totals and empty lists.
   const { customer, billingAddress, shippingAddress } = toVendureStoreOrder({
     ...order, customer: isWalkIn(order.customer) ? null : order.customer, orderPlacedAt: order.orderPlacedAt ?? order.updatedAt,
-    lines: [], surcharges: [], shippingLines: [], discounts: [], taxSummary: [], payments: [],
+    total: 0, totalWithTax: 0, lines: [], surcharges: [], shippingLines: [], discounts: [], taxSummary: [], payments: [],
   }, false);
   return customer || billingAddress || shippingAddress ? { customer, billingAddress, shippingAddress } : null;
 }

@@ -204,6 +204,7 @@ it('orderCustomer gives who and where, never the walk-in email, and null for a g
     ['a guest with neither', { customer: null, billingAddress: blank, shippingAddress: blank }, null],
     ['the walk-in with neither', { customer: walkIn, billingAddress: blank, shippingAddress: blank }, null],
     ['an order without orderPlacedAt', { customer: ada, orderPlacedAt: null, updatedAt: placed }, named],
+    ['a total too large to convert at two decimals', { customer: ada, currencyCode: 'KWD', total: 1_000_000_000_000_000, totalWithTax: 1_000_000_000_000_000 }, named],
   ];
   for (const [name, fields, expected] of cases) {
     const result = orderCustomer(bareOrder({ orderPlacedAt: placed, ...fields }));
