@@ -847,3 +847,31 @@ it('d5: with 0.67 yen left an item is not sent to Other amount, which has nothin
   expect(all('refund-form')).toHaveLength(1);
   expect(all('refund-note-L1')).toEqual([]);
 });
+
+it.each([
+  ['¥667.00 left, all of the ¥667.10 shipping', 66700, 66710, ['667', ''], '¥666', ['666', '']],
+  ['¥666.10 left, all of the ¥333.49 shipping and an amount', 66610, 33349, ['333', '333'], '¥665', ['333', '332']],
+] as const)('d6: %s: the refusal names a figure the form then accepts (#1484)', async (_, left, shippingWithTax, typed, named, fits) => {
+  const type = ([shipping, amount]: readonly [string, string]) => act(async () => {
+    props['refund-shipping'].onChangeText(shipping);
+    props['refund-adjustment'].onChangeText(amount);
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  await openForm(yenLeft(left, { shippingWithTax }));
+  await type(typed);
+  expect(texts('refund-total')).toEqual([`Only ${named} is left to refund at the till.`]);
+  expect(props['refund-submit'].disabled).toBe(true);
+  await type(fits);
+  expect(props['refund-submit'].disabled).toBe(false);
+});
+
+it('d7: a draft well over the ¥666.10 left still names ¥666', async () => {
+  await openForm(yenLeft(66610, { shippingWithTax: 33349 }));
+  await act(async () => {
+    props['refund-shipping'].onChangeText('333');
+    props['refund-adjustment'].onChangeText('500');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  expect(texts('refund-total')).toEqual(['Only ¥666 is left to refund at the till.']);
+  expect(props['refund-submit'].disabled).toBe(true);
+});
