@@ -210,14 +210,15 @@ it('keeps the footer mounted, with its state, when the answer changes, and tells
 
 describe('a refund starts only from an order read after the last one (#1456)', () => {
   const COUNTS: ServerCapabilities = { orderCreate: 1, refundItemsLeft: true };
-  const refunded = (total: number) => ({ ...order, payments: [{ id: 'p1', amount: 1000, refunds: [{ id: 'r1', total }] }] });
+  const refunded = (total: number, surcharges: object[] = []) => ({ ...order, surcharges, payments: [{ id: 'p1', amount: 1000, refunds: [{ id: 'r1', total }] }] });
   /** The real hook on an order read with nothing refunded; the test settles every read itself. */
-  const openOrder = async () => {
+  const openOrder = async (firstLands = true) => {
     const actual = await vi.importActual<typeof import('./order-detail')>('./order-detail');
-    const reads: { lands(total: number): Promise<void>; fails(): Promise<void> }[] = [];
-    vi.stubGlobal('fetch', () => new Promise<Response>((resolve, reject) => {
+    const reads: { signal?: AbortSignal; lands(total: number, surcharges?: object[]): Promise<void>; fails(): Promise<void> }[] = [];
+    vi.stubGlobal('fetch', (_url: string, { signal }: RequestInit) => new Promise<Response>((resolve, reject) => {
       reads.push({
-        lands: total => act(async () => resolve(Response.json({ data: { order: refunded(total), tallyRefundItemsLeft: [] } }))),
+        signal: signal ?? undefined,
+        lands: (total, surcharges) => act(async () => resolve(Response.json({ data: { order: refunded(total, surcharges), tallyRefundItemsLeft: [] } }))),
         fails: () => act(async () => reject(new Error('Offline'))),
       });
     }));
@@ -225,14 +226,14 @@ describe('a refund starts only from an order read after the last one (#1456)', (
     let detail!: ReturnType<typeof useOrderDetail>;
     const renders = new Set<string>();
     const total = () => detail.order?.payments?.[0].refunds[0].total;
-    const Probe = ({ capabilities }: { capabilities?: ServerCapabilities }) => {
-      detail = actual.useOrderDetail(props.session, '1', t, capabilities);
+    const Probe = ({ capabilities, id }: { capabilities?: ServerCapabilities; id: string | null }) => {
+      detail = actual.useOrderDetail(props.session, id, t, capabilities);
       if (detail.order) renders.add(`${total()} refunded, stale ${detail.stale}`);
       return null;
     };
-    const show = (capabilities?: ServerCapabilities) => act(async () => root.render(createElement(Probe, { capabilities })));
+    const show = (capabilities?: ServerCapabilities, id: string | null = '1') => act(async () => root.render(createElement(Probe, { capabilities, id })));
     await show();
-    await reads[0].lands(0);
+    if (firstLands) await reads[0].lands(0);
     return {
       reads, renders, show, reload: () => act(async () => detail.reload()),
       now: () => ({ refunded: total(), stale: detail.stale, loading: detail.loading, notice: detail.notice }),
@@ -308,6 +309,72 @@ describe('a refund starts only from an order read after the last one (#1456)', (
     await reads[2].lands(700);
     expect(now()).toMatchObject({ refunded: 700, stale: false, loading: false });
     expect([...renders]).toEqual(['0 refunded, stale true', '700 refunded, stale false']);
+  });
+
+  const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  /** An order open with nothing refunded, and the read after a reload that had no answer in 10 seconds. */
+  const timedOut = async () => {
+    fakeTimers();
+    const opened = await openOrder();
+    await opened.reload();
+    await pass(9_999);
+    expect(opened.now()).toEqual({ refunded: 0, stale: true, loading: true, notice: null });
+    await pass(1);
+    expect(opened.now()).toEqual({ refunded: 0, stale: true, loading: false, notice: failed });
+    return opened;
+  };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('e1: a read with no answer in 10 seconds is a failed read, and its request is aborted', async () => {
+    const { reads } = await timedOut();
+    expect(reads[1].signal?.aborted).toBe(true);
+  });
+
+  it('e2: Try again after the time limit reads the new order', async () => {
+    const { reads, reload, now } = await timedOut();
+    await reload();
+    await reads[2].lands(400);
+    expect(now()).toEqual({ refunded: 400, stale: false, loading: false, notice: null });
+  });
+
+  it('e3: the late answer of a timed-out read changes nothing', async () => {
+    const { reads, now } = await timedOut();
+    await reads[1].lands(400);
+    expect(now()).toEqual({ refunded: 0, stale: true, loading: false, notice: failed });
+  });
+
+  it('e4: one limit covers the order and the till discounts read after it', async () => {
+    fakeTimers();
+    const { reads, reload, now } = await openOrder();
+    await reload();
+    await pass(6_000);
+    await reads[1].lands(400, [{ sku: 'TALLY-DISCOUNT' }]);
+    expect(reads).toHaveLength(3);
+    await pass(3_999);
+    expect(now()).toEqual({ refunded: 0, stale: true, loading: true, notice: null });
+    await pass(1);
+    expect(now()).toEqual({ refunded: 0, stale: true, loading: false, notice: failed });
+    expect(reads[2].signal?.aborted).toBe(true);
+  });
+
+  it('e5: the first read of an order has the same limit', async () => {
+    fakeTimers();
+    const { now } = await openOrder(false);
+    await pass(10_000);
+    expect(now()).toEqual({ refunded: undefined, stale: false, loading: false, notice: failed });
+  });
+
+  it.each([['another order', '2'], ['no order, the sheet closed', null]])('e6: a read still out is aborted without a notice on %s', async (_to, id) => {
+    fakeTimers();
+    const { reads, show, reload, now } = await openOrder();
+    await reload();
+    await show(undefined, id);
+    expect(now()).toMatchObject({ refunded: undefined, notice: null });
+    await reads[1].fails(); // As fetch does once its signal aborts; vitest fails the run on an unhandled rejection.
+    await pass(9_999);
+    expect(now()).toMatchObject({ refunded: undefined, notice: null });
+    expect(reads.map(read => read.signal?.aborted)).toEqual(id ? [false, true, false] : [false, true]);
   });
 });
 

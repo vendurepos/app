@@ -10,6 +10,7 @@ import { paymentTenderName, storeDayOf } from './order-list';
 import { registerLabel, type ListedRegister } from './register-choice';
 import { sessionContext, type Session } from './session';
 import { fetchTillDiscounts, TALLY_DISCOUNT_SKU, type TillOrder } from './till-refund';
+import { readWithTimeout } from './use-sale-settings';
 import { useStableT } from './use-stable-t';
 
 /** The order with its money in ISO minor units for display, or null when the store's precision or a figure cannot be converted (never raw figures). */
@@ -178,24 +179,24 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
   useEffect(() => {
     if (orderId === null) return;
     const t = stableT;
-    let cancelled = false;
+    const unmount = new AbortController();
     setLoading(true);
     const context = sessionContext(session);
     // BUG 3: only an order with a till discount reads its surcharge ids, which a refund needs; the demo posts none.
-    void getVendureOrder({ ...context, capabilities }, orderId, { refundItemsLeft: true }).then(async (found): Promise<TillOrder | null> =>
+    void readWithTimeout(signal => getVendureOrder({ ...context, signal, capabilities }, orderId, { refundItemsLeft: true }).then(async (found): Promise<TillOrder | null> =>
       found?.surcharges.some(item => item.sku === TALLY_DISCOUNT_SKU)
-        ? { ...found, tallyDiscounts: await fetchTillDiscounts(context, found.id) } : found).then(found => {
-      if (cancelled) return;
+        ? { ...found, tallyDiscounts: await fetchTillDiscounts({ ...context, signal }, found.id) } : found), unmount.signal).then(found => {
+      if (unmount.signal.aborted) return;
       setOrder(found);
       setReadWith({ refundItemsLeft, attempt });
       setNotice(found ? null : { text: t('vendurepos.order_detail.gone'), retry: false });
       setLoading(false);
     }, (error: unknown) => {
-      if (cancelled) return;
+      if (unmount.signal.aborted) return;
       setNotice(orderDetailNotice(error, t));
       setLoading(false);
     });
-    return () => { cancelled = true; };
+    return () => unmount.abort();
   }, [session, orderId, attempt, stableT, refundItemsLeft]);
   const stale = order !== null && (readWith.refundItemsLeft !== refundItemsLeft || readWith.attempt !== attempt);
   return { order, stale, notice, loading, revision: attempt, reload: () => setAttempt(value => value + 1) };
