@@ -7,6 +7,7 @@ import type { AppT } from './app-strings';
 import { isWalkIn } from './customer-list';
 import { orderHistoryNotice, orderStateLabel, type OrderHistoryNotice } from './order-history';
 import { paymentTenderName, storeDayOf } from './order-list';
+import { useRefundSends } from './refund-sends';
 import { registerLabel, type ListedRegister } from './register-choice';
 import { sessionContext, type Session } from './session';
 import { fetchTillDiscounts, TALLY_DISCOUNT_SKU, type TillOrder } from './till-refund';
@@ -169,8 +170,10 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
   const [attempt, setAttempt] = useState(0);
   // The answer, not the object: a new read of the same capabilities must not read the order again.
   const refundItemsLeft = capabilities?.refundItemsLeft;
+  // Kept outside this sheet: a refund goes on when its sheet closes, so a sheet opened again must know of it (#1471).
+  const { open, changed } = useRefundSends(session.url, orderId);
   // What the order on screen was read with; a read that fails leaves it.
-  const [readWith, setReadWith] = useState({ refundItemsLeft, attempt });
+  const [readWith, setReadWith] = useState({ refundItemsLeft, attempt, changed });
   // Another order or store never shows the previous figures; a reload and another answer keep them (stale), or a refund on its way would lose its sheet.
   useEffect(() => {
     setOrder(null);
@@ -188,7 +191,7 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
         ? { ...found, tallyDiscounts: await fetchTillDiscounts({ ...context, signal }, found.id) } : found), unmount.signal).then(found => {
       if (unmount.signal.aborted) return;
       setOrder(found);
-      setReadWith({ refundItemsLeft, attempt });
+      setReadWith({ refundItemsLeft, attempt, changed });
       setNotice(found ? null : { text: t('vendurepos.order_detail.gone'), retry: false });
       setLoading(false);
     }, (error: unknown) => {
@@ -197,7 +200,7 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
       setLoading(false);
     });
     return () => unmount.abort();
-  }, [session, orderId, attempt, stableT, refundItemsLeft]);
-  const stale = order !== null && (readWith.refundItemsLeft !== refundItemsLeft || readWith.attempt !== attempt);
+  }, [session, orderId, attempt, stableT, refundItemsLeft, changed]);
+  const stale = order !== null && (open > 0 || readWith.refundItemsLeft !== refundItemsLeft || readWith.attempt !== attempt || readWith.changed !== changed);
   return { order, stale, notice, loading, revision: attempt, reload: () => setAttempt(value => value + 1) };
 }

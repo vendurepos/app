@@ -11,8 +11,10 @@ import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { afterEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { OrderSheet } from './order-sheet';
+import { beginRefundSend } from './refund-sends';
 import { RefundSheet, useOpenSessionId } from './refund-sheet';
 import type { Session } from './session';
+import { READ_TIMEOUT_MS } from './use-sale-settings';
 // app#1471: an order closed and opened again while its refund is on the way. Only the UI components and fetch are fake.
 const fields: Record<string, (text: string) => void> = {};
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
@@ -144,6 +146,26 @@ async function refundOne() {
   return { stoppedAt: await press('refund-submit') ? null : 'refund-submit', form };
 }
 const first = { stoppedAt: null, form: expect.stringContaining('2 left to refund') };
+/** After everything has settled the item that is left can be refunded, as a refund of its own. */
+async function refundTheItemLeft() {
+  expect(await refundOne()).toEqual({ stoppedAt: null, form: expect.stringContaining('1 left to refund') });
+  await settle();
+  expect([store.itemsRefunded(), store.commands.length, new Set(sent().map(row => row.clientRefundId)).size]).toEqual([2, 2, 2]);
+}
+/** Holds the timers of the ten-second reads only (RxDB and settle use timers too); returns those not cleared, to be run by hand. */
+function holdReadTimeouts() {
+  const held = new Map<unknown, () => void>();
+  const { setTimeout: set, clearTimeout: clear } = globalThis;
+  vi.stubGlobal('setTimeout', (run: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== READ_TIMEOUT_MS) return set(run, ms, ...rest);
+    const id = set(() => {}, 0);
+    held.set(id, run);
+    return id;
+  });
+  vi.stubGlobal('clearTimeout', (id: ReturnType<typeof setTimeout>) => { held.delete(id); clear(id); });
+  return held;
+}
+const startButton = () => find<HTMLButtonElement>('refund-start');
 /** r1 and c2, the order of events chosen: the refund's saving is held in the store. The plugin saves it in one transaction, so while that waits
  * (for a lock or the card processor) the new sheet's read gets the order from before; then the refund is saved, and both answers are on their way. */
 async function reopenBeforeTheRefundIsSaved() {
@@ -169,6 +191,7 @@ it('r1: an order read from before the refund, landing after its answer, does not
   await settle();
   expect(sent()).toEqual(one);
   expect(store.itemsRefunded()).toBe(1);
+  await refundTheItemLeft();
 });
 
 it('r2: a refund still reading the order when the sheet closes does not go out next to a second one', async () => {
@@ -181,12 +204,61 @@ it('r2: a refund still reading the order when the sheet closes does not go out n
   await reopen();
   await asked('order', 'order', 'order');
   await deliver(store.asks[2]);
+  expect(startButton()?.disabled).toBe(true);
   await refundOne();
   await settle(held);
   await deliver(held);
   await settle();
   expect(sent()).toEqual([{ clientRefundId: expect.any(String), quantity: 1 }]);
   expect(store.itemsRefunded()).toBe(1);
+  await refundTheItemLeft();
+});
+
+it.each([['stays open', false], ['is opened again', true]])('r3: the read before the send never answers and the order %s: nothing is sent, and Refund is offered again', async (_, again) => {
+  await start('JPY');
+  await deliver(store.asks[0]);
+  const held = holdReadTimeouts();
+  expect(await refundOne()).toEqual(first);
+  await asked('order', 'order');
+  if (again) {
+    await reopen();
+    await asked('order', 'order', 'order');
+    await deliver(store.asks[2]);
+    expect(startButton()?.disabled).toBe(true);
+  }
+  expect(held.size).toBe(1);
+  await act(async () => held.forEach(run => run()));
+  const offered = () => expect(find<HTMLButtonElement>(again ? 'refund-start' : 'refund-submit')?.disabled).toBe(false);
+  await until(offered);
+  if (!again) expect(find('refund-message')?.textContent).toBe(englishT('vendurepos.refund_sheet.failed'));
+  await deliver(store.asks[1]);
+  await settle();
+  offered();
+  expect([store.commands, await records(), store.kinds()]).toEqual([[], [], Array(again ? 3 : 2).fill('order')]);
+});
+
+it('r4: opened again while the refund is sent, its answer then lost: no extra order read, and no second refund', async () => {
+  const { refund, read, one } = await reopenBeforeTheRefundIsSaved();
+  await deliver(read);
+  await deliver(refund, 504);
+  await settle();
+  expect([store.kinds(), await records()]).toEqual([['order', 'refund', 'order'], ['pending']]);
+  expect([(await refundOne()).stoppedAt, startButton()]).toEqual(['refund-start', null]);
+  expect(await press('refund-send-again')).toBe(true);
+  await settle();
+  expect([sent(), store.itemsRefunded(), await records()]).toEqual([[...one, ...one], 1, ['applied']]);
+});
+
+it('r5: a send of the same order id at another address, or of another order, leaves Refund on', async () => {
+  await start('EUR');
+  await settle();
+  for (const [url, orderId, off] of [['https://other.example.com', 'order-1', false], [session.url, 'order-2', false], [session.url, 'order-1', true]] as const) {
+    let end!: (changed: boolean) => void;
+    await act(async () => { end = beginRefundSend(url, orderId); });
+    expect([url, orderId, startButton()?.disabled]).toEqual([url, orderId, off]);
+    await act(async () => end(!off));
+    expect([startButton()?.disabled, store.kinds()]).toEqual([false, ['order']]);
+  }
 });
 
 it('c1: an order opened again after its refund was saved can refund the item that is left', async () => {
