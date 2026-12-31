@@ -147,15 +147,32 @@ export function refundTotalMinor(order: TillOrder, quantities: RefundDraft['quan
 /** The plugin's isTender (packages/vendure-plugin/src/service/refund.service.ts): a payment made at the till, whatever its method is now. */
 const isTillPayment = (payment: NonNullable<TillOrder['payments']>[number]) => Boolean((payment.metadata as { tender?: unknown } | null | undefined)?.tender);
 
-function moneyLeftMinor(order: TillOrder, precision: number, atTill: boolean): number {
+/** In store units. */
+function moneyLeft(order: TillOrder, atTill: boolean): number {
   const payments = (order.payments ?? []).filter(payment => isTillPayment(payment) === atTill);
-  return toIsoMinor(vendureRefundable({ ...order, payments }).moneyWithTax, precision, minorUnitDigits(order.currencyCode));
+  return vendureRefundable({ ...order, payments }).moneyWithTax;
+}
+
+function moneyLeftMinor(order: TillOrder, precision: number, atTill: boolean): number {
+  return toIsoMinor(moneyLeft(order, atTill), precision, minorUnitDigits(order.currencyCode));
 }
 
 /** As the store: shipping counts the refunds of every payment, money only the till's own payments. */
 export function refundLimits(order: TillOrder, precision: number): { shippingMinor: number; moneyMinor: number } {
   const { shippingWithTax } = vendureRefundable(order);
   return { shippingMinor: toIsoMinor(shippingWithTax, precision, minorUnitDigits(order.currencyCode)), moneyMinor: moneyLeftMinor(order, precision, true) };
+}
+
+/** The most the store pays without items. Money is rounded down: rounded to the nearest it can be a yen the store does not have (#1468). */
+export function refundPayable(order: TillOrder, precision: number): { amountMinor: number; shippingMinor: number } {
+  const limits = refundLimits(order, precision);
+  const money = moneyLeft(order, true);
+  const digits = minorUnitDigits(order.currencyCode);
+  const amountMinor = precision > digits ? Math.floor(money / 10 ** (precision - digits)) : limits.moneyMinor;
+  // The rounded figure is sent as all of the shipping, so when that does not fit the most is one less.
+  const shippingMinor = vendureRefundable(order).shippingWithTax <= money ? limits.shippingMinor
+    : Math.max(0, Math.min(amountMinor, limits.shippingMinor - 1));
+  return { amountMinor, shippingMinor };
 }
 
 /** What is left on the settled payments that were not made at the till: only the store's dashboard refunds it. */
@@ -175,9 +192,15 @@ export function refundDraftProblem(order: TillOrder, draft: RefundAmounts, preci
   if (shippingMinor < 0 || shippingMinor > limits.shippingMinor) return 'shipping';
   const total = draftTotalMinor(order, draft, precision);
   if (total <= 0) return shippingMinor || adjustmentMinor ? 'too_little' : null;
-  // The wire carries the store's recomputed total, and per line the till's share can be up to 2 yen off it (a store finer than the
-  // currency) or one store unit of 10 fils (a dinar kept at 2 digits). Without items nothing was rounded per line: the limit is exact.
   const digits = minorUnitDigits(order.currencyCode);
+  if (!count && precision > digits) {
+    // Without items the store's own total is known (vendureRefundToStore): all of the shipping goes unrounded, the rest times the factor.
+    const factor = 10 ** (precision - digits);
+    const shipping = shippingMinor > 0 && shippingMinor === limits.shippingMinor ? vendureRefundable(order).shippingWithTax : shippingMinor * factor;
+    return shipping + adjustmentMinor * factor > moneyLeft(order, true) ? 'too_much' : null;
+  }
+  // The wire carries the store's recomputed total, and per line the till's share can be up to 2 yen off it (a store finer than the
+  // currency) or one store unit of 10 fils (a dinar kept at 2 digits). Without items there is no slack: these stores' money is exact in the currency.
   const slack = precision === digits || !count ? 0 : precision > digits ? 2 * count + 1 : (count + 1) * 10 ** (digits - precision);
   return total > limits.moneyMinor + slack ? 'too_much' : null;
 }

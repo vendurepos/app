@@ -30,7 +30,8 @@ vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('@tallyui/components', () => {
   const Box = ({ testID, children }: { testID?: string; children?: ReactNode }) => createElement('div', { 'data-testid': testID }, children);
   return {
-    HStack: Box, VStack: Box, Input: Box, Label: Box, Text: Box, Switch: Box, parsePrice: () => 0,
+    HStack: Box, VStack: Box, Input: Box, Label: Box, Text: Box, Switch: Box,
+    parsePrice: (text: string, currency: string) => Math.round(Number(text) * (currency === 'JPY' ? 1 : 100)),
     RefundNeedsAdminNotice: (input: RefundNeedsAdminNoticeProps) => {
       props.notice = input;
       return createElement(Box, { testID: 'notice' });
@@ -795,4 +796,54 @@ it('w6: an open correction question keeps its own words', async () => {
   await show(register('A', 'open'));
   expect(all('refund-correction-confirm')).toHaveLength(1);
   for (const id of ['refund-elsewhere', 'refund-start']) expect(all(id)).toEqual([]);
+});
+
+/** app#1468: a yen order at a store that keeps 2 decimals, with this much left at the till. */
+function yenLeft(amount: number, more: Partial<TillOrder> = {}): Partial<TillOrder> {
+  session = { ...session, settings: { ...session.settings, currency: 'JPY' }, moneyPrecision: 2 };
+  return { currencyCode: 'JPY', payments: [{ ...euroOrder.payments![0], amount }], ...more };
+}
+
+it('d1: with ¥666.67 left the form names ¥666, refuses ¥667 and sends ¥666', async () => {
+  const changes = yenLeft(66667);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { order: { ...euroOrder, ...changes } } })));
+  await openForm(changes);
+  await act(async () => {
+    props['refund-adjustment'].onChangeText('667');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  expect(texts('refund-total')).toEqual(['Only ¥666 is left to refund at the till.']);
+  expect(props['refund-submit'].disabled).toBe(true);
+  await act(async () => { props['refund-adjustment'].onChangeText('666'); });
+  expect(props['refund-submit'].disabled).toBe(false);
+  await act(async () => { props['refund-submit'].onPress(); });
+  expect(sent().map(({ payload }) => payload.totalMinor)).toEqual([666]);
+});
+
+it('d2: the shipping hint stops at the money left, and all of the shipping less an amount can still be sent', async () => {
+  await openForm({ shippingWithTax: 500, payments: [{ ...euroOrder.payments![0], amount: 300 }] });
+  expect(texts('refund-form')[0]).toContain('Up to €3.00');
+  await act(async () => {
+    props['refund-shipping'].onChangeText('5.00');
+    props['refund-adjustment'].onChangeText('-2.00');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  expect(props['refund-submit'].disabled).toBe(false);
+  await act(async () => { props['refund-submit'].onPress(); });
+  expect(sent().map(({ payload }) => payload)).toMatchObject([{ shippingMinor: 500, adjustmentMinor: -200, totalMinor: 300 }]);
+});
+
+it.each([['d3: no button', 0, 0], ['d4: the button, for 0.67 of shipping', 67, 1]] as const)(
+  '0.67 yen left, no item, %s', async (_, shippingWithTax, buttons) => {
+  order = { ...euroOrder, ...yenLeft(67, { shippingWithTax, refundItemsLeft: [countOf({ quantityLeft: 0 })] }) };
+  await (await refunds.findOne(pending.id).exec())!.remove();
+  await show(register('A', 'open'));
+  expect(all('refund-sheet')).toHaveLength(1);
+  expect(all('refund-start')).toHaveLength(buttons);
+});
+
+it('d5: with 0.67 yen left an item is not sent to Other amount, which has nothing to give', async () => {
+  await openForm(yenLeft(67, { shippingWithTax: 67, refundItemsLeft: [countOf({ quantityLeft: 0, refundAsAmount: true })] }));
+  expect(all('refund-form')).toHaveLength(1);
+  expect(all('refund-note-L1')).toEqual([]);
 });
