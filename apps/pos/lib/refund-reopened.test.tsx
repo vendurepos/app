@@ -49,8 +49,8 @@ vi.mock('./language-setting', () => ({ useDateLocale: () => 'en-GB' }));
 const NOW = '2026-12-24T09:00:00.000Z';
 const capabilities = { orderCreate: 5, orderRefund: 4, refundItemsLeft: true, moneyUnits: 'store' } as ServerCapabilities;
 const registerSession = { id: 'A', status: 'open', register_id: 'r1' } as unknown as RegisterSession;
-/** A request the store has: `work` reads or changes the store once and fixes the answer; `deliver` lets the till have it. */
-type Ask = { kind: 'order' | 'refund'; answer: string | null; work(): void; deliver(status?: number): void };
+/** A request the store has: `work` reads or changes the store once and fixes the answer; `deliver` lets the till have it; `lose` answers without the work. */
+type Ask = { kind: 'order' | 'refund'; answer: string | null; work(): void; deliver(status?: number): void; lose(status: number): void };
 /** One order, one line of two items paid in cash. Money is in store units (two decimals): 9.52 euro or 952 yen an item. */
 function openStore(currency: 'EUR' | 'JPY', savesLater: boolean) {
   const item = currency === 'JPY' ? 95200 : 952, total = 2 * item;
@@ -84,7 +84,8 @@ function openStore(currency: 'EUR' | 'JPY', savesLater: boolean) {
       const body = JSON.parse(init.body ?? '{}');
       const ask = (kind: Ask['kind'], answer: () => object, now = true) => new Promise<Response>((resolve) => {
         const entry: Ask = { kind, answer: null, work() { entry.answer ??= JSON.stringify(answer()); },
-          deliver(status = 200) { entry.work(); resolve(new Response(status === 200 ? entry.answer : '', { status })); } };
+          deliver(status = 200) { entry.work(); resolve(new Response(status === 200 ? entry.answer : '', { status })); },
+          lose(status) { resolve(new Response('', { status })); } };
         if (now) entry.work();
         asks.push(entry);
       });
@@ -532,4 +533,60 @@ it('k1: the write of the answer never settles: signed out and in, Refund is off 
   await settle();
   expect([startButton()?.disabled, store.kinds()]).toEqual([false, ['order', 'refund', 'order', 'order']]);
   await refundTheItemLeft();
+});
+
+// l1 and l2 (app#1482): the store saves the refund only after the till has lost its answer and the new sheet has read the order.
+it('l1: the answer is lost, then signed out and in, then the store saves the refund: no second refund', async () => {
+  await start('EUR', true);
+  await deliver(store.asks[0]);
+  expect(await refundOne()).toEqual(first);
+  await asked('order', 'refund');
+  const refund = store.asks[1];
+  await act(async () => refund.lose(504));
+  await settle(refund);
+  expect([await records(), store.itemsRefunded()]).toEqual([['pending'], 0]);
+  holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  await signOutAndIn();
+  await settle(refund);
+  expect(store.kinds()).toEqual(['order', 'refund', 'order']);
+  expect(JSON.parse(store.asks[2].answer!).data.tallyRefundItemsLeft[0].quantityLeft).toBe(2);
+  refund.work();
+  expect(store.itemsRefunded()).toBe(1);
+  const { stoppedAt } = await refundOne();
+  await settle();
+  expect([stoppedAt, store.itemsRefunded(), store.commands.length]).toEqual(['refund-start', 1, 1]);
+});
+
+it('l2: the answer is lost while the database waits to close, then the store saves the refund: no second refund', async () => {
+  await start('EUR', true);
+  await deliver(store.asks[0]);
+  expect(await refundOne()).toEqual(first);
+  await asked('order', 'refund');
+  const refund = store.asks[1], closing = database, held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  let free!: () => void;
+  const busy = new Promise<void>((resolve) => { free = resolve; });
+  void closing.lockedRun(() => busy);
+  try {
+    await show(false);
+    void closing.close();
+    await act(async () => refund.lose(504));
+    await settle(refund);
+    expect([await records(), store.itemsRefunded()]).toEqual([['pending'], 0]);
+    await openDatabase();
+    expect(await records()).toEqual([]);
+    await show(true);
+    await settle(refund);
+    expect(store.kinds()).toEqual(['order', 'refund', 'order']);
+    expect(JSON.parse(store.asks[2].answer!).data.tallyRefundItemsLeft[0].quantityLeft).toBe(2);
+    // The first database still waits, so it has not told the send that it closed: no timer.
+    expect([closing.closed, held.size]).toEqual([false, 0]);
+    refund.work();
+    expect(store.itemsRefunded()).toBe(1);
+    const { stoppedAt } = await refundOne();
+    await settle();
+    expect([stoppedAt, store.itemsRefunded(), store.commands.length]).toEqual(['refund-start', 1, 1]);
+  } finally {
+    free();
+    await closing.close(); // The same promise as the first call.
+  }
 });
