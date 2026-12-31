@@ -6,7 +6,7 @@ import {
   SettingsStoreScopes,
   Channel, Customer, Logger, PluginCommonModule, ProcessContext, RequestContextService, TransactionalConnection, VendurePlugin,
 } from '@vendure/core';
-import type { Middleware } from '@vendure/core';
+import type { CustomFieldConfig, Middleware } from '@vendure/core';
 import { adminApiSchema, TallyAdminRefundResolver, TallyAdminResolver } from './api/admin-api';
 import { TallyCommandsController } from './api/commands.controller';
 import { TallyCouponsController } from './api/coupons.controller';
@@ -67,6 +67,15 @@ import { TallyTerminalService } from './service/terminal.service';
 /** A new array: `list` plus each item it does not already hold. */
 function withMissing<T>(list: T[], items: T[], same: (a: T, b: T) => boolean): T[] {
   return [...list, ...items.filter(item => !list.some(existing => same(existing, item)))];
+}
+
+/** `withMissing` for our custom fields. A store's own field of the same name, unless it has our type and is private, stops the start: the plugin would write it as its own, and a shopper could read it (#1452). */
+function withOwnFields(entity: 'Channel' | 'Order' | 'OrderLine', list: CustomFieldConfig[], own: CustomFieldConfig[]): CustomFieldConfig[] {
+  for (const { name, type } of own) for (const theirs of list.filter(field => field.name === name)) {
+    const what = [theirs.type !== type && `type '${theirs.type}' instead of '${type}'`, theirs.public !== false && 'public not set to false'].filter(Boolean).join(' and ');
+    if (what) throw new Error(`TallyPosPlugin cannot start: customFields.${entity}.${name} is a field of this plugin, but your Vendure config also declares it, with ${what}. Remove your field or give it another name.`);
+  }
+  return withMissing(list, own, (a, b) => a.name === b.name);
 }
 
 export { COMMANDS_BODY_MAX_BYTES } from './service/constants';
@@ -175,9 +184,9 @@ export type TallyPosPluginOptions = { customerDisplay?: CustomerDisplayOptions;
       [STORE_EPOCH_NAMESPACE]: withMissing(config.settingsStoreFields?.[STORE_EPOCH_NAMESPACE] ?? [],
         [{ name: STORE_EPOCH_FIELD, scope: SettingsStoreScopes.global, readonly: true }], byName),
     };
-    config.customFields.Channel = withMissing(config.customFields.Channel, channelCustomFields, byName);
-    config.customFields.Order = withMissing(config.customFields.Order, orderCustomFields, byName);
-    config.customFields.OrderLine = withMissing(config.customFields.OrderLine, orderLineCustomFields, byName);
+    config.customFields.Channel = withOwnFields('Channel', config.customFields.Channel, channelCustomFields);
+    config.customFields.Order = withOwnFields('Order', config.customFields.Order, orderCustomFields);
+    config.customFields.OrderLine = withOwnFields('OrderLine', config.customFields.OrderLine, orderLineCustomFields);
     config.schedulerOptions.tasks = withMissing(config.schedulerOptions.tasks ?? [], [tallyReconcilePendingRefundsTask, tallyPruneAttemptsTask], (a, b) => a.id === b.id);
     config.authOptions.customPermissions = withMissing(config.authOptions.customPermissions, [tallyPosSell, tallyPosApproveVariance, tallyPosRefund, tallyPosPairDisplay, tallyPosResetDisplayDevice, tallyPosTaxExempt], (a, b) => a.Permission === b.Permission);
     registerOrderIndexes();

@@ -6,7 +6,7 @@
 
 - **The till can ask how many of each item are left to refund (#1425).** The new Admin query `tallyRefundItemsLeft` answers it, and says when dashboard refunds on several payments cannot be counted with certainty. It also gives the quantity and the price to count with, on how many items a till discount was given (#1433), and how many items were cancelled in the dashboard and can only be refunded there (#1428). `/tally/v1/info` lists `refundItemsLeft: { v: 1 }`.
 - **Receipts can show the store's name, address and phone (CHECKLIST 9.5).** An admin fills them in for each channel in the dashboard, under Settings, Channels. `/tally/v1/info` sends them to the till as `receiptStore: { v: 1, name, address, phone }`. An older app ignores them.
-- **The store tells the till its time (#1465).** `/tally/v1/info` has a new field `storeTime`, the server's time when it answers, so that a till can check its own clock before it opens a register. The answer is sent with `Cache-Control: no-store`. An older app ignores the field.
+- **The store tells the till its time (#1465).** `/tally/v1/info` has a new field `storeTime`, the server's time when it answers, so that a till can check its own clock before it opens a register. An answer with status 200 is sent with `Cache-Control: no-store`. An older app ignores the field.
 
 ### Fixed
 
@@ -20,6 +20,7 @@
 
 - **Run the migration `TallyPosReceiptStore1793000000000` before you start the new version.** It adds three columns that may be empty to Vendure's `channel` table.
 - **Changed behaviour for your own API clients:** `modifyOrder`, `refundOrder` and `cancelOrder` can refuse a change when the order is still busy after the wait described under #1399 above. A refund can also be refused if a card payment of the order is busy. In either case nothing was paid back. Reload the order and try again. If `modifyOrder` refuses a refund without an amount, enter the amount of each refund.
+- **A store that declares one of the plugin's custom fields itself, with another type or without `public: false`, will not start after the upgrade (#1452).** This is only about a field on `Channel`, `Order` or `OrderLine` in your own Vendure config that has one of this plugin's `tally…` names. With an earlier version your definition was used, and the till's data could be readable on the Shop API. The error names the field and what is wrong with it. Remove your field or give it another name before you upgrade. The old column stays in the database: keep a copy of its data, and rename or drop a `tallyReceipt…` column on `channel` before you run the migration above, which adds its own. For any other field, make a migration that brings the column in line with the plugin's field.
 
 ## 0.21.0 (2026-12-28)
 

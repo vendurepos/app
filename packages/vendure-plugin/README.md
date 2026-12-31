@@ -176,6 +176,8 @@ and session ids and the rest, all named `tally…`) are readonly and exist only 
 shopper reading a POS order through the Shop API, by its code or from their account, gets `customFields: null`.
 A till refund's metadata (its cashier ref, register and session ids, client refund id and lines) is Admin API only
 too: on the Shop API, every `Refund.metadata` keeps only its `public` key, as Vendure does for `Payment.metadata`.
+The plugin does not start when your Vendure config declares a field with one of its names on `Channel`, `Order` or
+`OrderLine` with another type or without `public: false`; the error names the field.
 
 Text staff type never reaches a shopper, and neither do the customer names in an order's history. On the Shop API, for a
 POS order or a till refund:
@@ -583,7 +585,7 @@ Rolling back below this plugin version or removing the plugin for more than 7 da
 ### Store time: GET /tally/v1/info storeTime
 
 `storeTime` is the server's time when it answers, in UTC, as ISO 8601 with milliseconds (`2026-12-31T09:15:02.417Z`). A till can compare its own clock with it before it opens a register.
-The answer carries `Cache-Control: no-store`. A proxy or CDN in front of the store must not cache this route: an old time makes a right clock look wrong.
+An answer with status 200 carries `Cache-Control: no-store`. A proxy or CDN in front of the store must not cache this route: an old time makes a right clock look wrong.
 
 ### Register read: GET /tally/v1/registers/:id
 
