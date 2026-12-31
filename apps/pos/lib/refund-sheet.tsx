@@ -327,7 +327,8 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
             : problem === 'amount_invalid' ? t('vendurepos.refund_sheet.amount_invalid')
             : problem === 'shipping' ? t('vendurepos.refund_sheet.shipping_exceeds', { amount: money(limits.shippingMinor) })
             : problem === 'too_little' ? t('vendurepos.refund_sheet.too_little')
-            : problem === 'too_much' ? t('vendurepos.refund_sheet.too_much', { amount: money(payable.amountMinor) })
+            // All of the shipping is sent unrounded, so a total equal to the money left can still be too much: then one less fits (#1484).
+            : problem === 'too_much' ? t('vendurepos.refund_sheet.too_much', { amount: money(Math.min(payable.amountMinor, draftTotalMinor(order, draft, units.precision) - 1)) })
             : t('vendurepos.refund_sheet.pick_items')}</Text>
           <HStack className="gap-2">
             <Button testID="refund-submit" disabled={!valid || !reason.trim() || sending || stale} onPress={submit}><Text>{t('vendurepos.refund_sheet.submit')}</Text></Button>
