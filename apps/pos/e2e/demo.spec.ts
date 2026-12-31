@@ -9258,6 +9258,55 @@ test('a Split refused while another line slides away keeps its message', async (
   await expect(mug.getByTestId('quantity-popover-trigger')).toHaveText('2');
 });
 
+test('a refused Split leaves the cart with the next product, another sale and Checkout', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/demo');
+  await page.getByTestId('demo-enter').click();
+  await expectSignedIn(page);
+  await openRegister(page);
+  const mugTile = await productTile(page, 'Tally Fixture Mug');
+  await mugTile.click();
+  await mugTile.click();
+  await openSettings(page, 'general');
+  await page.getByTestId('cart-column-quantity-split').click();
+  await expect(page.getByTestId('cart-column-quantity-split')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('settings-back').click();
+
+  const cart = page.getByTestId('cart').filter({ visible: true });
+  const mug = cart.getByTestId('cart-line-TALLY-MUG');
+  await lineAction(page, 'TALLY-MUG', 'discount');
+  const group = cart.getByRole('group', { name: 'Discount on Tally Fixture Mug' });
+  await group.getByRole('button', { name: 'Amount' }).click();
+  await group.getByLabel('Discount value').fill('1');
+  await group.getByRole('button', { name: 'Apply' }).click();
+  await expect(group).toHaveCount(0);
+
+  const message = cart.getByRole('alert').and(cart.getByText('Remove the line’s fixed discount before splitting it', { exact: true }));
+  await mug.getByTestId('cart-line-split').click();
+  await expect(message).toBeVisible();
+  await (await productTile(page, 'Canvas Apron')).click();
+  await expect(cart.getByTestId('cart-line-APP-APRON')).toBeVisible();
+  await expect(message).toHaveCount(0);
+
+  await mug.getByTestId('cart-line-split').click();
+  await expect(message).toBeVisible();
+  const firstTab = (await page.getByTestId('open-sale-tabs').getByRole('tab', { selected: true }).getAttribute('data-testid'))!;
+  await page.getByTestId('new-sale-tab').click();
+  await expect(cart).toBeVisible();
+  await expect(mug).toHaveCount(0);
+  await expect(message).toHaveCount(0);
+  await page.getByTestId(firstTab).click();
+  await expect(mug).toBeVisible();
+  await expect(message).toHaveCount(0);
+
+  await mug.getByTestId('cart-line-split').click();
+  await expect(message).toBeVisible();
+  await checkout(page);
+  await page.getByTestId('tender-pane').getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(cart.getByTestId('checkout')).toBeVisible();
+  await expect(message).toHaveCount(0);
+});
+
 test('a demo cashier adds a fee, removes one and sells with a Reduced-class fee', async ({ page }) => {
   await page.goto('/demo');
   await page.getByTestId('demo-enter').click();
