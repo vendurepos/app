@@ -6,6 +6,7 @@
 
 - **The till can ask how many of each item are left to refund (#1425).** The new Admin query `tallyRefundItemsLeft` answers it, and says when dashboard refunds on several payments cannot be counted with certainty. It also gives the quantity and the price to count with, on how many items a till discount was given (#1433), and how many items were cancelled in the dashboard and can only be refunded there (#1428). `/tally/v1/info` lists `refundItemsLeft: { v: 1 }`.
 - **Receipts can show the store's name, address and phone (CHECKLIST 9.5).** An admin fills them in for each channel in the dashboard, under Settings, Channels. `/tally/v1/info` sends them to the till as `receiptStore: { v: 1, name, address, phone }`. An older app ignores them.
+- **The store tells the till its time (#1465).** `/tally/v1/info` has a new field `storeTime`, the server's time when it answers, so that a till can check its own clock before it opens a register. The answer is sent with `Cache-Control: no-store`. An older app ignores the field.
 
 ### Fixed
 
