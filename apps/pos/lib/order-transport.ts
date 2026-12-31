@@ -1,6 +1,22 @@
+import type { AnyCommandEnvelope, OrderCreatePayload } from '@tallyui/core';
 import { createHttpCommandTransport } from '@tallyui/pos';
 import { sessionContext, type Session } from './session';
 import { MIN_ORDER_CREATE } from './use-sale-settings';
+
+const FIRST_TIME_META_KEY = 'Till clock at sale';
+
+/**
+ * TallyUI 6.63.0 adds this order meta entry when a sale refused only for its time is sent with Retry: `createdAt` is
+ * then the Retry's time, and the entry holds the first one. Our plugin refuses `payload.meta`, so with the entry every
+ * Retry would be refused. The first time stays on the till's own order (its `createdAt`).
+ */
+function withoutFirstTime<T extends AnyCommandEnvelope>(command: T): T {
+  if (command.type !== 'order.create') return command;
+  const { meta, ...payload } = (command.payload ?? {}) as OrderCreatePayload;
+  const kept = meta?.filter(({ key }) => key !== FIRST_TIME_META_KEY);
+  if (kept?.length === meta?.length) return command;
+  return { ...command, payload: kept?.length ? { ...payload, meta: kept } : payload };
+}
 
 /** Pass a getter so a re-authenticated till sends with its new token: the outboxes build their transport once per open. */
 export const orderTransport = (session: Session | (() => Session)) => {
@@ -8,7 +24,7 @@ export const orderTransport = (session: Session | (() => Session)) => {
   const transport = createHttpCommandTransport({ baseUrl: current().url, getHeaders: () => sessionContext(current()).headers });
   return {
     async send(batch: Parameters<typeof transport.send>[0]) {
-      const outcome = await transport.send(batch);
+      const outcome = await transport.send(batch.map(withoutFirstTime));
       if (outcome.kind !== 'results') return outcome;
       return { ...outcome, results: outcome.results.map((result) => {
         const error = result.error;

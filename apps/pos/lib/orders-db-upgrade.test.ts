@@ -144,7 +144,7 @@ it('keeps 6.4.0 till refunds, with tax, error and duplicate, through the pos_ref
 it('keeps every 5.3.0 sale exactly as stored, queued and synced', async () => {
   const { fixture, store } = await reopenFixture('upgrade-5.3.0');
   try {
-    expect(store.orders.schema.version).toBe(37); // 33 and 34: TallyUI 6.57.0's identity migrations (sentVersion and downgradedFrom up to 17 for payment sessions, then optional releasedPayments); 35 is TallyUI 6.58.0's identity migration (optional paymentOutcomes and optional indexed captureChangedAt); 36 is TallyUI 6.59.0's identity migration (the customer's optional taxIdSource); 37 is TallyUI 6.62.0's identity migration (optional noSessionRegisterId on a payment and optional indexed noSessionTakenAt)
+    expect(store.orders.schema.version).toBe(39); // 33 and 34: TallyUI 6.57.0's identity migrations (sentVersion and downgradedFrom up to 17 for payment sessions, then optional releasedPayments); 35 is TallyUI 6.58.0's identity migration (optional paymentOutcomes and optional indexed captureChangedAt); 36 is TallyUI 6.59.0's identity migration (the customer's optional taxIdSource); 37 is TallyUI 6.62.0's identity migration (optional noSessionRegisterId on a payment and optional indexed noSessionTakenAt); 38 and 39 are TallyUI 6.63.0's identity migrations (a payment's optional sentWithoutSession and soldInSessionIds, then the order's optional sendAt)
     expect(await store.orders.count().exec()).toBe(3);
     const neverSent = fixture.posOrders.find((row) => row.note === 'Queued on 5.3.0, never sent')!;
     const sentOnce = fixture.posOrders.find((row) => row.note === 'Queued on 5.3.0, sent once')!;
@@ -241,7 +241,7 @@ it('keeps the part-paid 5.3.0 parked cart and its cash leg', async () => {
   }
 });
 
-// Every register_sessions field up to version 2, each with a value on at least one of the three rows.
+// Every register_sessions field up to version 3, each with a value on at least one of the three rows.
 const registerSessionRows: Partial<RegisterSession>[] = [{
   id: 'session-open', register_id: 'drawer-1', store_key: 'store-1', status: 'open', business_day: '2026-12-01',
   opened_at_gmt: '2026-12-01T08:00:00.000Z', opened_by: 'cashier@example.com',
@@ -260,18 +260,22 @@ const registerSessionRows: Partial<RegisterSession>[] = [{
   counting_started_at_gmt: '2026-11-30T17:00:00.000Z', closed_at_gmt: '2026-11-30T17:10:00.000Z', closed_by: 'closer@example.com',
   approval_required: true, approved_by: 'manager@example.com', approver_token: 'approval-proof-1',
   counted: { cash: 48735, card: 12340, voucher: 0 }, count_note: 'Two euros short, recounted', closure_id: 'session-closed',
+  opening_counted_minor: 17500, opening_held_minor: 2500, opening_held_order_ids: ['order-held-1'],
+  closed_without: [{ sale_id: 'sale-1', store_order_id: null, amount_minor: 1190, cash_minor: 1190, currency: 'EUR' }],
   pending_status: 'closed', server_status: 'closed', status_at: '2026-11-30T17:10:00.000Z',
 }];
 const addedInVersion3 = { opening_counted_minor: null, opening_held_minor: null, opening_held_order_ids: null, closed_without: null };
+const addedInVersion4 = { opening_clock: null };
 
 async function storedSessions(sessions: RxCollection<RegisterSession>) {
   return (await sessions.find({ sort: [{ id: 'asc' }] }).exec()).map((doc) => doc.toJSON());
 }
 
 it.each([
-  [0, { server_session_id: null, count_note: null, ...addedInVersion3 }],
-  [1, { count_note: null, ...addedInVersion3 }],
-  [2, addedInVersion3],
+  [0, { server_session_id: null, count_note: null, ...addedInVersion3, ...addedInVersion4 }],
+  [1, { count_note: null, ...addedInVersion3, ...addedInVersion4 }],
+  [2, { ...addedInVersion3, ...addedInVersion4 }],
+  [3, addedInVersion4],
 ] as const)('keeps every field of the register sessions stored at schema version %i, and the register document', async (version, added) => {
   // The seed runs before openOrderStore, which adds these itself. addRxPlugin ignores a plugin it already has.
   addRxPlugin(RxDBLocalDocumentsPlugin);
@@ -307,7 +311,7 @@ it.each([
     const store = await openOrderStore(name, 'web');
     try {
       const { sessions } = registerCollections(store.orders)!;
-      expect(sessions.schema.version, open).toBe(3);
+      expect(sessions.schema.version, open).toBe(4);
       const after = await storedSessions(sessions);
       expect(after.map(({ id }) => id), open).toEqual(['session-closed', 'session-counting', 'session-open']);
       expect(after, open).toEqual(before.map((row) => ({ ...row, ...added })));

@@ -1,3 +1,6 @@
+import { createVendureConnector } from '@tallyui/connector-vendure';
+import type { CommandEnvelope } from '@tallyui/core';
+import { addEntryToCart, catalogueEntries, createOrderBuilder, finalizeOrder, toOrderCreateEnvelope } from '@tallyui/pos';
 import { afterEach, expect, it, vi } from 'vitest';
 import { orderTransport } from './order-transport';
 import type { Session } from './session';
@@ -12,10 +15,10 @@ const command = { id: 'command-1', type: 'order.create', version: 4 } as never;
 afterEach(() => { vi.unstubAllGlobals(); });
 
 /** Sends one command through the session's transport and returns the request the fake fetch saw. */
-async function sentRequest(signedIn: Session) {
+async function sentRequest(signedIn: Session, sent: CommandEnvelope = command) {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ results: [] }), { status: 200 }));
   vi.stubGlobal('fetch', fetch);
-  await orderTransport(signedIn).send([command]);
+  await orderTransport(signedIn).send([sent]);
   expect(fetch).toHaveBeenCalledTimes(1);
   const [url, init] = fetch.mock.calls[0];
   return { url, method: init.method, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) };
@@ -76,4 +79,45 @@ it('keeps applied results and other rejection codes unchanged', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ results }), { status: 200 })));
 
   expect(await orderTransport(session).send([command])).toEqual({ kind: 'results', results });
+});
+
+/** What TallyUI sends on Retry of a finished cash sale that the store refused only for its time. */
+function retriedSale() {
+  const products = [{ id: 'mug', name: 'Mug', variants: [{ id: '11', name: 'Mug', sku: 'MUG', price: 800, currencyCode: 'EUR', enabled: true, trackInventory: 'FALSE', taxCategory: { id: '1' } }] }];
+  const traits = createVendureConnector({ pricesIncludeTax: false }).traits.product;
+  const builder = createOrderBuilder({ currency: 'EUR', taxContext: { getTaxRatePpm: () => 190_000, pricesIncludeTax: false } });
+  addEntryToCart(builder, catalogueEntries(products, traits)[0], traits, 'EUR');
+  builder.addPayment({ method: 'cash', amountMinor: builder.getSnapshot().totalMinor });
+  const order = finalizeOrder(builder.getSnapshot(), { registerId: 'register-1', cashierRef: 'cashier', capabilities: { orderCreate: 17, register: 3 } });
+  const sendAt = new Date(Date.parse(order.createdAt) + 3_600_000).toISOString();
+  return { createdAt: order.createdAt, sendAt, envelope: toOrderCreateEnvelope({ ...order, sendAt }, 'device-1', 1, { maxVersion: 17 }) };
+}
+
+it('m1: a sale sent with Retry after a time refusal goes without the first-time meta entry', async () => {
+  const { createdAt, sendAt, envelope } = retriedSale();
+  const firstTime = [{ key: 'Till clock at sale', value: createdAt }];
+  expect(envelope.version).toBe(12);
+  expect(envelope.payload.meta).toEqual(firstTime);
+
+  const [sent] = (await sentRequest(session, envelope)).body.commands;
+  const { meta: _meta, ...payload } = envelope.payload;
+  expect(sent.payload).not.toHaveProperty('meta');
+  expect(sent).toEqual({ ...envelope, payload });
+  expect(sent).toMatchObject({ version: 12, createdAt: sendAt, payload: { createdAt: sendAt } });
+  expect(envelope.payload.meta).toEqual(firstTime);
+});
+
+it('m2: another meta entry beside the first time stays in the request', async () => {
+  const { envelope } = retriedSale();
+  const other = { key: 'reference', value: 'ABC' };
+  const [sent] = (await sentRequest(session, { ...envelope, payload: { ...envelope.payload, meta: [other, ...envelope.payload.meta!] } })).body.commands;
+  expect(sent.payload.meta).toEqual([other]);
+});
+
+it.each([
+  ['an order.create with only other meta entries', 'order.create', 'reference'],
+  ['a command of another type with the entry', 'order.update', 'Till clock at sale'],
+] as const)('m3: %s goes out unchanged', async (_name, type, key) => {
+  const sent = { ...retriedSale().envelope, type, payload: { note: 'Gift', meta: [{ key, value: 'ABC' }] } } as CommandEnvelope;
+  expect((await sentRequest(session, sent)).body.commands).toEqual([sent]);
 });
