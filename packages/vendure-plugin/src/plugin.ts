@@ -69,10 +69,13 @@ function withMissing<T>(list: T[], items: T[], same: (a: T, b: T) => boolean): T
   return [...list, ...items.filter(item => !list.some(existing => same(existing, item)))];
 }
 
-/** `withMissing` for our custom fields. A store's own field of the same name, unless it has our type and is private, stops the start: the plugin would write it as its own, and a shopper could read it (#1452). */
+/** `withMissing` for our custom fields. A store's own field of the same name stops the start unless it is private and has our type, `list`, `unique` and `readonly`:
+ * the plugin would write it as its own, and a shopper could read it, an admin edit it, or a client order id be there twice (#1452, #1486). */
 function withOwnFields(entity: 'Channel' | 'Order' | 'OrderLine', list: CustomFieldConfig[], own: CustomFieldConfig[]): CustomFieldConfig[] {
-  for (const { name, type } of own) for (const theirs of list.filter(field => field.name === name)) {
-    const what = [theirs.type !== type && `type '${theirs.type}' instead of '${type}'`, theirs.public !== false && 'public not set to false'].filter(Boolean).join(' and ');
+  for (const ours of own) for (const theirs of list.filter(field => field.name === ours.name)) {
+    const { name, type } = ours;
+    const flags = (['list', 'unique', 'readonly'] as const).map(key => Boolean(theirs[key]) !== Boolean(ours[key]) && `${key} ${Boolean(theirs[key])} instead of ${Boolean(ours[key])}`);
+    const what = [theirs.type !== type && `type '${theirs.type}' instead of '${type}'`, theirs.public !== false && 'public not set to false', ...flags].filter(Boolean).join(' and ');
     if (what) throw new Error(`TallyPosPlugin cannot start: customFields.${entity}.${name} is a field of this plugin, but your Vendure config also declares it, with ${what}. Remove your field or give it another name.`);
   }
   return withMissing(list, own, (a, b) => a.name === b.name);
