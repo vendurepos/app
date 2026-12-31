@@ -9241,7 +9241,7 @@ test('a Split refused while another line slides away keeps its message', async (
   await expect(apron).toHaveCount(0);
   await expect(message).toHaveCount(0);
 
-  // The second slide starts with the same refusal already showing.
+  // Twice: adding the line back clears the refusal, and the next slide must show it again.
   for (let i = 0; i < 2; i++) {
     await apronTile.click();
     await apronTotal.click();
