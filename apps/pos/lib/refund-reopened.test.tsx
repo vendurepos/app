@@ -446,7 +446,8 @@ it('k3: a refund with the sheet open takes its close listener away again, and cl
   expect(held.size).toBe(0);
 });
 
-it('k2: signed out and in while the refund is sent: Refund is off until its answer has come and the order is read once more', async () => {
+/** k2 and k4: signed out and in while the refund is sent. The new sheet has read the order from before the refund; returns the one timer held. */
+async function signOutAndInBeforeTheAnswer() {
   await start('EUR', true);
   await deliver(store.asks[0]);
   expect(await refundOne()).toEqual(first);
@@ -457,9 +458,28 @@ it('k2: signed out and in while the refund is sent: Refund is off until its answ
   expect(JSON.parse(store.asks[2].answer!).data.tallyRefundItemsLeft[0].quantityLeft).toBe(2);
   await deliver(store.asks[2]);
   expect([startButton()?.disabled, held.size]).toEqual([true, 1]);
+  return held;
+}
+
+it('k2: signed out and in while the refund is sent: Refund is off until its answer has come and the order is read once more', async () => {
+  const held = await signOutAndInBeforeTheAnswer();
   await deliver(store.asks[1]);
   await asked('order', 'refund', 'order', 'order');
   expect([startButton()?.disabled, held.size, store.itemsRefunded()]).toEqual([true, 0, 1]);
+  await deliver(store.asks[3]);
+  await settle();
+  expect([startButton()?.disabled, store.kinds()]).toEqual([false, ['order', 'refund', 'order', 'order']]);
+  await refundTheItemLeft();
+});
+
+it('k4: signed out and in while the refund is sent, and its answer is lost: Refund is off until the limit has run out and the order is read once more', async () => {
+  const held = await signOutAndInBeforeTheAnswer();
+  await deliver(store.asks[1], 504);
+  await settle();
+  expect([startButton()?.disabled, store.kinds(), held.size, store.itemsRefunded()]).toEqual([true, ['order', 'refund', 'order'], 1, 1]);
+  await act(async () => held.forEach(run => run()));
+  await asked('order', 'refund', 'order', 'order');
+  expect([startButton()?.disabled, held.size]).toEqual([true, 0]);
   await deliver(store.asks[3]);
   await settle();
   expect([startButton()?.disabled, store.kinds()]).toEqual([false, ['order', 'refund', 'order', 'order']]);
