@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { SyncContext } from '@tallyui/core';
 import type { AppT } from './app-strings';
 import { sessionContext, type Session } from './session';
+import { readWithTimeout } from './use-sale-settings';
 
 export const ORDER_NOTES_QUERY = `query OrderNotes($id: ID!, $options: HistoryEntryListOptions) {
   order(id: $id) { id history(options: $options) { items { id isPublic data } } }
@@ -41,11 +42,11 @@ export function useOrderNotes(session: Session, orderId: string | null, revision
   useEffect(() => { setNotes([]); }, [session, orderId]);
   useEffect(() => {
     if (orderId === null) return;
-    let cancelled = false;
-    void listOrderNotes(sessionContext(session), orderId).then(found => {
-      if (!cancelled) setNotes(found);
+    const unmount = new AbortController();
+    void readWithTimeout(signal => listOrderNotes({ ...sessionContext(session), signal }, orderId), unmount.signal).then(found => {
+      if (!unmount.signal.aborted) setNotes(found);
     }, () => {});
-    return () => { cancelled = true; };
+    return () => unmount.abort();
   }, [session, orderId, revision]);
   return notes;
 }

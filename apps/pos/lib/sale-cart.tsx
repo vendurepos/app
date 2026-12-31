@@ -106,15 +106,24 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
   const chargesOffered = (sale.capabilities?.orderCreate ?? 0) >= MIN_ORDER_CREATE_CHARGES;
   const couponsOffered = sale.capabilities?.coupons === true && (sale.capabilities.orderCreate ?? 0) >= MIN_ORDER_CREATE_COUPONS;
   const noteOffered = (sale.capabilities?.orderCreate ?? 0) >= MIN_ORDER_CREATE_NOTE;
-  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ text: string } | null>(null);
+  const setRemoveError = (text: string | null) => setRefused(text === null ? null : { text });
+  const committed = useRef({ order, refused });
+  useEffect(() => {
+    const last = committed.current;
+    committed.current = { order, refused };
+    // Compare the object, not its words: a refusal made in the same commit as the change is the newer of the two and stays.
+    if (last.order !== order) setRefused((now) => now === last.refused ? null : now);
+  });
   const finishedElsewhere = sale.stage.kind === 'cart' ? sale.finishedElsewhere : null;
   const settleOnly = sale.settleOnly && !sale.finishedElsewhere && sale.stage.kind === 'cart' ? settleOnlySentence(order) : null;
   const sentence = sale.enteredPayment?.sentence;
   // Strip local refusals before storing them so answering the question cannot bring it back.
   // sale.error can still hold the settle-only sentence from before the payment was cancelled, so both are dropped.
-  const cartError = [removeError, withoutEnteredSentence(sale.error, sentence)]
+  const cartError = [refused?.text, withoutEnteredSentence(sale.error, sentence)]
     .find(message => message && message !== finishedElsewhere
       && !(settleOnly && (message === SALE_SETTLE_ONLY || message === SALE_SETTLE_ONLY_PARK)));
+  const cartErrorText = cartError ? saleErrorText(tc, cartError) : null;
   const stripRemove = (kind: StripKind, id: string) => {
     const refusal = removeFromStrip(sale, kind, id);
     setRemoveError(kind === 'line' ? null : withoutEnteredSentence(refusal, sentence));
@@ -143,7 +152,7 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
     setDetailsOpen(open);
   };
   // v2's cart chords (AUDIT §21). TallyUI's own Cart registers these; this app's cart is its own, so it does too.
-  const checkoutNow = () => { if (sale.taxExemptReasonMissing) setReasonAlert(true); else onCheckout(); };
+  const checkoutNow = () => { setRemoveError(null); if (sale.taxExemptReasonMissing) setReasonAlert(true); else onCheckout(); };
   useShortcut('sale.checkout', checkoutNow, { enabled: shortcuts !== false && !locked && !empty && !payGate });
   useShortcut('cart.discount', () => setForm({ lineId: null, autoFocus: true }), { enabled: shortcuts !== false && !locked && !empty });
   useShortcut('cart.void', () => setRemoveError(withoutEnteredSentence(sale.closeSale(), sentence)), { enabled: shortcuts !== false && !locked && !empty });
@@ -297,7 +306,8 @@ export function SaleCart({ sale, onCheckout, onOpenParked, payGate, payError, hi
           {finishedElsewhere ? <Text accessibilityRole="alert" testID="cart-finished-elsewhere" className="text-sm text-destructive">{saleErrorText(tc, finishedElsewhere)}</Text> : null}
           {settleOnly ? <Text accessibilityRole="alert" testID="cart-settle-only" className="text-sm text-destructive">{saleErrorText(tc, settleOnly)}</Text> : null}
           <EnteredPaymentAlert sale={sale} />
-          {cartError || payError ? <Text accessibilityRole="alert" className="text-sm text-destructive">{cartError ? saleErrorText(tc, cartError) : payError}</Text> : null}
+          {cartErrorText ? <Text accessibilityRole="alert" className="text-sm text-destructive">{cartErrorText}</Text> : null}
+          {payError && payError !== cartErrorText ? <Text accessibilityRole="alert" className="text-sm text-destructive">{payError}</Text> : null}
           {!locked && order.couponPricesStale && !sale.couponsRepricing && sale.error && !order.coupons?.some((coupon) => coupon.carried) ? (
             <Button testID="coupons-retry" variant="outline" size="sm" className="self-start" onPress={() => {
               setRemoveError(null);
