@@ -3,6 +3,7 @@ import type { SyncContext } from '@tallyui/core';
 import { useCashierPermissions } from './cashier-permissions';
 import { adminRead, CUSTOMER_FIELD_EMPTY, customerFieldValue, readFieldDefs, type CustomerFieldDef, type CustomerFieldRow } from './customer-fields';
 import { sessionContext, type Session } from './session';
+import { readWithTimeout } from './use-sale-settings';
 
 export function orderFieldsQuery(defs: CustomerFieldDef[]): string {
   return `query OrderCustomFields($id: ID!) { order(id: $id) { id customFields { ${defs.map(d => d.name).join(' ')} } } }`;
@@ -23,11 +24,11 @@ export function useOrderFields(session: Session, orderId: string | null, locale:
   useEffect(() => { setFields([]); }, [session, orderId, locale, cashier]);
   useEffect(() => {
     if (orderId === null) return;
-    let cancelled = false;
-    void readOrderFields(sessionContext(session), orderId, locale, cashier).then(found => {
-      if (!cancelled) setFields(found);
+    const unmount = new AbortController();
+    void readWithTimeout(signal => readOrderFields({ ...sessionContext(session), signal }, orderId, locale, cashier), unmount.signal).then(found => {
+      if (!unmount.signal.aborted) setFields(found);
     }, () => {});
-    return () => { cancelled = true; };
+    return () => unmount.abort();
   }, [session, orderId, locale, cashier, revision]);
   return fields;
 }
