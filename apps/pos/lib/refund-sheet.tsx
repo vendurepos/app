@@ -4,7 +4,7 @@ import { getVendureOrder, vendureConnector, vendureRefundable, vendureRefundResu
 import { formatMoney, useMoneyFormat, type MoneyFormat, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
 import { mintUuid, releaseRefund, type PosRefund, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
 import { useRefundEndSheet } from './refund-end-sheet';
-import { beginRefundSend } from './refund-sends';
+import { beginRefundSend, useRefundSends } from './refund-sends';
 import { refundFromOrder } from './refund-versions';
 import { sessionContext, type Session } from './session';
 import { SignInAgain } from './sign-in-again';
@@ -12,7 +12,7 @@ import { sessionMoneyPrecision } from './store-money';
 import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage, refundOrderMatches, refundPayable,
-  draftTotalMinor, moneyElsewhereMinor, refundDraftProblem, refundLimits, refundVersion, refundWire, sendTillRefund, type RefundCorrection, type RefundMessage, type TillOrder,
+  draftTotalMinor, moneyElsewhereMinor, refundDraftProblem, refundLimits, refundVersion, refundWire, sendTillRefund, type RefundAttempt, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
 import { useAppT } from './use-app-t';
 import { readCapabilities, readWithTimeout } from './use-sale-settings';
@@ -97,6 +97,23 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     // t is left out: a language change must not reset an open refund.
   }, [refunds, order.id, order.currencyCode]);
 
+  const units = { precision: sessionMoneyPrecision(session), currency: order.currencyCode };
+  const { changed: sendsChanged } = useRefundSends(session.url, order.id);
+  // Send again can be for a refund another sheet of this order sent: once that send has ended, its stored answer is shown here (#1474).
+  // Nothing is sent, and useOrderDetail reads the order again.
+  useEffect(() => {
+    if (!resend || !refunds || inFlight.current) return;
+    let cancelled = false;
+    void (async () => {
+      const record = (await refunds.findOne(resend.payload.clientRefundId).exec())?.toMutableJSON();
+      if (cancelled || inFlight.current || record?.commandId !== resend.id) return;
+      if (record.status === 'applied') showAttempt(resend, { kind: 'answered', outcome: { kind: 'applied', refund: record.result!, duplicate: true }, record });
+      if (record.status === 'rejected') showAttempt(resend, { kind: 'answered', outcome: { kind: 'rejected', error: record.error! }, record });
+    })().catch(() => {});
+    return () => { cancelled = true; };
+    // refunds is left out: another collection resets resend above. The rest is left out as t is above.
+  }, [sendsChanged, resend]);
+
   if ((capabilities?.orderRefund ?? 0) < 1 || !refunds || !order.customFields?.tallyClientOrderId) return null;
   if (!refundOrderMatches(order)) return (
     <VStack testID="refund-sheet" className="gap-2 border-t border-border p-4">
@@ -105,7 +122,6 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     </VStack>
   );
 
-  const units = { precision: sessionMoneyPrecision(session), currency: order.currencyCode };
   const money = (amount: number) => formatMoney({ amount, currency: order.currencyCode }) ?? '';
   const names = new Map(order.lines.map((line) => [line.id, line.customFields?.tallyCustomName || line.productVariant.name]));
   const allLines = vendureRefundable(order).lines.map((line) => ({ ...line, name: names.get(line.orderLineId) ?? '' }));
@@ -130,6 +146,23 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     setRestock(true);
   }
 
+  /** Shows what became of a refund; true when it is done. */
+  function showAttempt(envelope: OrderRefundEnvelope, attempt: RefundAttempt): boolean {
+    const answer = refundAnswer(envelope, attempt, order.currencyCode, t, units.precision);
+    setRecord(attempt.kind === 'not_sent' ? null : attempt.record);
+    setCorrection(answer.correction);
+    setMessage(answer.message);
+    // The store refused that id, so the cashier's next try is a new refund, built from the store's current order (#581).
+    if (attempt.kind === 'answered' && attempt.outcome.kind === 'rejected') mintIds();
+    // Send again is always the same envelope: the pending record's own, or the one just sent. Never a new id.
+    setResend(answer.message.sendAgain ? (attempt.kind === 'pending' ? attempt.record.envelope : envelope) : null);
+    if (answer.message.done) {
+      setFormOpen(false);
+      clearForm();
+    }
+    return answer.message.done;
+  }
+
   // The plugin re-checks quantities, amount, session and permission: a wrong envelope is refused, never paid out.
   async function send(build: () => OrderRefundEnvelope, fresh: boolean) {
     if (inFlight.current) return;
@@ -139,8 +172,10 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     let changed = false;
     try {
       const envelope = build();
-      endSend = beginRefundSend(session.url, envelope.payload.orderId);
+      endSend = beginRefundSend(session.url, envelope.payload.orderId, refunds!);
       const wire = fresh ? await readWithTimeout((signal) => refundWire({ ...sessionContext(session), signal, capabilities }, envelope, units), new AbortController().signal) : undefined;
+      // From here an error can come after the request went out, so the order may have changed (#1474).
+      changed = true;
       const attempt = await sendTillRefund(refunds!, storeRefundTransport(session, units), envelope, wire, {
         readVersion: async () => (await readCapabilities(session, vendureConnector))?.orderRefund,
         readRefund: async (payload) => {
@@ -150,20 +185,11 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
           return refund && vendureRefundResultToIso({ id: payload.clientRefundId, status: 'duplicate', refund }, units).refund!;
         },
       }, openSessionId);
-      const answer = refundAnswer(envelope, attempt, order.currencyCode, t, units.precision);
-      setRecord(attempt.kind === 'not_sent' ? null : attempt.record);
-      setCorrection(answer.correction);
-      setMessage(answer.message);
-      // The store refused that id, so the cashier's next try is a new refund, built from the store's current order (#581).
-      if (attempt.kind === 'answered' && attempt.outcome.kind === 'rejected') { mintIds(); changed = true; onReload(); }
-      // Send again is always the same envelope: the pending record's own, or the one just sent. Never a new id.
-      setResend(answer.message.sendAgain ? (attempt.kind === 'pending' ? attempt.record.envelope : envelope) : null);
-      if (answer.message.done) {
-        setFormOpen(false);
-        clearForm();
-        changed = true;
-        onRefunded();
-      }
+      const rejected = attempt.kind === 'answered' && attempt.outcome.kind === 'rejected';
+      changed = rejected || (attempt.kind === 'answered' && attempt.outcome.kind === 'applied');
+      const done = showAttempt(envelope, attempt);
+      if (rejected) onReload();
+      if (done) onRefunded();
     } catch {
       setRecord(null);
       setCorrection(null);
