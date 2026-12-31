@@ -354,6 +354,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
     varianceThreshold: loadVarianceLimitMinor(),
     expectedCloseTime: loadCloseBy(boundRegisterId), blind: closer.blind,
     currency, drafts, liveSale: () => liveSaleView(liveSale),
+    readStoreClock: async () => connector.storeClock?.(sessionContext(session)),
   });
   // #1102: remember which store epoch served each session this till opens.
   const register = useMemo(() => withCloserBlind(withSessionEpoch(registerHook, session), closer), [registerHook, session, closer]);
@@ -818,7 +819,7 @@ function SignedInCatalogue({ session, signOut }: { session: Session; signOut(): 
       {approvalSheet.dialog}
       {closureShown && register.lastClosure ? (
         <>
-          <ClosureSheet register={register} currency={currency} onPrint={zOnClose.printAgain} onDone={() => { closer.done(); setClosingSessionId(null); }} />
+          <ClosureSheet register={register} currency={currency} paymentMethods={tenderMethods} onPrint={zOnClose.printAgain} onDone={() => { closer.done(); setClosingSessionId(null); }} />
           {/* Drawn after the sheet, so above it: the store's figures may lag this Z until these orders are sent. */}
           {register.lastClosure.unsynced_count > 0 || register.blind || zOnClose.failed ? (
             <Portal name="closure-unsynced">
@@ -1308,7 +1309,7 @@ function Sale({
           ? <>
             {storeApprovesCloses(capabilities) ? <RefusedCloseCard register={register} reapprove={approvalSheet.reapprove}
               className="mt-2 border border-border rounded-md bg-card p-3" /> : null}
-            <OpenRegisterCard register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
+            <OpenRegisterCard key={boundRegisterId} register={register} currency={currency} configuredFloatMinor={configuredFloatMinor ?? null} className="mt-2 border border-border" />
           </>
           : <Text className="mt-2 text-sm text-muted-foreground">{t('vendurepos.till_screen.opening_register')}</Text>)}
       </View>
