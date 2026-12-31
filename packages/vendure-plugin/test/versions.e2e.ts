@@ -36,7 +36,7 @@ describe('the order.create versions are the plugin\'s own, not the vendored list
       refundItemsLeft: { v: 1 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false, coupons: true,
       permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']),
-      cashierCheck: { v: 2 }, moneyUnits: 'store',
+      cashierCheck: { v: 2 }, moneyUnits: 'store', storeTime: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
     });
   });
 

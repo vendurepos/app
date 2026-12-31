@@ -1,4 +1,4 @@
-import { Controller, Get, Inject } from '@nestjs/common';
+import { Controller, Get, Header, Inject } from '@nestjs/common';
 import { Allow, ConfigService, Ctx, Permission, RequestContext, TransactionalConnection, ZoneService, idsAreEqual } from '@vendure/core';
 import type { TaxZoneStrategy, Zone } from '@vendure/core';
 import { tallyPosSell, tallyPosTaxExempt } from '../config/permissions';
@@ -23,6 +23,7 @@ import { configuredNativeStrategy } from '../service/cashier-check.service';
 export type TallyInfo = { contracts: { 'order.create': number[]; register: number[]; 'order.refund': number[] }; taxRounding: TaxRounding;
   /** #836: changes when the store's database is replaced, e.g. the demo reset; a till that saw another epoch for this store clears its local data. */
   storeEpoch: string;
+  /** #1465: the server's time when it answers, UTC, ISO 8601 with milliseconds. */ storeTime: string;
   /** 5.2a: whether the tax zone can follow the order's address, and the channel's default tax zone's country codes.
    * `strategy` names the configured strategy, and `shippingOutside` (stock address strategy only) lists the zone member codes (countries, and any province codes) that, as a shipping country code, move a sale out of the till's zone; a shipping country not listed stays in it. */
   taxZone: { byAddress: boolean; countries: string[]; strategy: TaxZoneStrategyKind; shippingOutside?: string[] };
@@ -92,13 +93,14 @@ export class TallyInfoController {
   }
 
   @Get('info')
+  @Header('Cache-Control', 'no-store')
   @Allow(tallyPosSell.Permission, Permission.CreateOrder)
   async info(@Ctx() ctx: RequestContext): Promise<TallyInfo> {
     const zones = await this.zones.getAllWithMembers(ctx);
     const taxExempt = TAX_EXEMPT_SUPPORT.taxExempt && !ctx.channel.pricesIncludeTax && ctx.userHasPermissions([tallyPosTaxExempt.Permission]);
     const advertises = await this.moneyUnits.advertises(ctx);
     const { tallyReceiptName, tallyReceiptAddress, tallyReceiptPhone } = ctx.channel.customFields;
-    const info: TallyInfo = { contracts: { 'order.create': [...ADVERTISED_ORDER_CREATE_VERSIONS], register: REGISTER_VERSIONS.filter(v => v !== 6 || advertises),
+    const info: Omit<TallyInfo, 'storeTime'> = { contracts: { 'order.create': [...ADVERTISED_ORDER_CREATE_VERSIONS], register: REGISTER_VERSIONS.filter(v => v !== 6 || advertises),
       'order.refund': [...ORDER_REFUND_VERSIONS] }, taxRounding: this.taxRounding,
       storeEpoch: await this.storeEpoch.current(ctx),
       taxZone: { byAddress: this.taxByAddress, countries: this.zoneCountries(ctx, zones), strategy: this.strategyKind,
@@ -129,7 +131,7 @@ export class TallyInfoController {
     if (approval) info.registerApproval = { thresholdMinor: approval.thresholdMinor };
     if (configuredNativeStrategy(this.configService.authOptions.adminAuthenticationStrategy)) info.cashierCheck = { v: 2 };
     if (advertises) info.moneyUnits = 'store';
-    return info;
+    return { ...info, storeTime: new Date().toISOString() }; // Taken last: a time read before the awaits would be old.
   }
 
   // The till prices in the channel's default tax zone (connector-vendure): its country members, sorted and unique.
