@@ -11,7 +11,7 @@ import { wrappedValidateAjvStorage } from 'rxdb/plugins/validate-ajv';
 import { afterEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
 import { OrderSheet } from './order-sheet';
-import { beginRefundSend, SEND_END_AFTER_CLOSE_MS } from './refund-sends';
+import { beginRefundSend, SEND_END_AFTER_CLOSE_MS, useRefundSends } from './refund-sends';
 import { RefundSheet, useOpenSessionId } from './refund-sheet';
 import type { Session } from './session';
 import { READ_TIMEOUT_MS } from './use-sale-settings';
@@ -109,8 +109,8 @@ afterEach(async () => {
   act(() => root.unmount());
   vi.unstubAllGlobals();
   Object.assign(next, { answerThrows: false, notSent: false });
-  await database.close();
-  expect(store.unexpected).toEqual([]);
+  await database?.close(); // k5 on its own has no database and no store.
+  expect(store?.unexpected ?? []).toEqual([]);
 });
 /** The till screen around the sheet, wired as till-screen.tsx: it stays when the order is closed. */
 function Till({ open }: { open: boolean }) {
@@ -484,6 +484,30 @@ it('k4: signed out and in while the refund is sent, and its answer is lost: Refu
   await settle();
   expect([startButton()?.disabled, store.kinds()]).toEqual([false, ['order', 'refund', 'order', 'order']]);
   await refundTheItemLeft();
+});
+
+/** k5: the sends of an order of its own, without a sheet. */
+const Sends = () => {
+  const { open, changed } = useRefundSends('https://shop.example.com', 'order-k5');
+  return createElement('div', { 'data-testid': 'sends' }, `open ${open}, changed ${changed}`);
+};
+
+it('k5: a send the limit has ended, which then ends by itself too, does not end another send of the order that is still open', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  root = createRoot(container);
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS), sends = () => find('sends')?.textContent;
+  const closing: Parameters<typeof beginRefundSend>[2] = { onClose: [] };
+  const ends = [closing, { onClose: [] }].map(collection => beginRefundSend('https://shop.example.com', 'order-k5', collection));
+  await act(async () => root.render(createElement(Sends)));
+  expect(sends()).toBe('open 2, changed 0');
+  await act(async () => closing.onClose.forEach(listener => listener()));
+  expect([sends(), held.size]).toEqual(['open 2, changed 0', 1]);
+  await act(async () => held.forEach(run => run()));
+  expect(sends()).toBe('open 1, changed 0');
+  await act(async () => ends[0](true));
+  expect(sends()).toBe('open 1, changed 0');
+  await act(async () => ends[1](false));
+  expect(sends()).toBe('open 0, changed 1');
 });
 
 it('k1: the write of the answer never settles: signed out and in, Refund is off until the limit has run out and the order is read once more', async () => {
