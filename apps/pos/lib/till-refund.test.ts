@@ -14,7 +14,7 @@ import type { AppT } from './app-strings';
 import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, confirmedRefund, correctedRefund, fetchTillDiscounts, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
-  draftTotalMinor, moneyElsewhereMinor, refundDoubt, refundDraftProblem, refundLimits,
+  draftTotalMinor, moneyElsewhereMinor, refundDoubt, refundDraftProblem, refundLimits, refundPayable,
   refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, roundingReturned, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
   type TillOrder,
@@ -1634,5 +1634,71 @@ describe('an items-only refund the store pays is not refused (app#1464)', () => 
       expect(moneyWithTax).toBe(storeUnits);
     }
     expect(refundDraftProblem(source, { quantities, adjustmentMinor }, 2)).toBe(problem);
+  });
+});
+
+describe('without items the till takes what the store pays (app#1468)', () => {
+  type Row = { name: string; source: TillOrder; problem: 'too_much' | null } & Partial<Parameters<typeof refundDraftProblem>[1]>;
+  const [payment] = order().payments!;
+  const sale = (currencyCode: string, amounts: number[], shippingWithTax = 0, more: Partial<TillOrder> = {}): TillOrder => ({ ...order(), currencyCode,
+    shippingWithTax, payments: amounts.map((amount, index) => ({ ...payment, id: `p${index + 1}`, amount })), ...more });
+  const yen = (money: number, shipping = 0) => sale('JPY', [money], shipping);
+  const split = sale('JPY', [33350, 33350]);
+  // 3 items for 1000 yen, one refunded for 333.33: 666.67 left.
+  const twoLeft = sale('JPY', [], 0, { lines: [line('L1', 3, 100000)],
+    payments: [{ ...payment, amount: 100000, refunds: [{ ...refundOf('L1', 1), items: 33333, total: 33333 }] }] });
+  const elsewhere = { ...yen(49950), payments: [{ ...payment, amount: 49950 }, { ...payment, id: 'p2', amount: 50050, metadata: {} }] };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each<Row>([
+    { name: 'a1: 667 of 666.67', source: yen(66667), adjustmentMinor: 667, problem: 'too_much' },
+    { name: 'a2: 666 of 666.67', source: yen(66667), adjustmentMinor: 666, problem: null },
+    { name: 'a3: 666 of 666.33', source: yen(66633), adjustmentMinor: 666, problem: null },
+    { name: 'a3: 667 of 666.33', source: yen(66633), adjustmentMinor: 667, problem: 'too_much' },
+    { name: 'a4: all of the shipping, 666.67, is all of the money', source: yen(66667, 66667), shippingMinor: 667, problem: null },
+    { name: 'a5: a4 and 1 yen', source: yen(66667, 66667), shippingMinor: 667, adjustmentMinor: 1, problem: 'too_much' },
+    { name: 'a6: all of the shipping, 333.67, and 333', source: yen(66667, 33367), shippingMinor: 334, adjustmentMinor: 333, problem: null },
+    { name: 'a7: a6 with 334', source: yen(66667, 33367), shippingMinor: 334, adjustmentMinor: 334, problem: 'too_much' },
+    { name: 'a8: all of the shipping, 333.33, and 333', source: yen(66667, 33333), shippingMinor: 333, adjustmentMinor: 333, problem: null },
+    { name: 'a8: all of the shipping, 333.33, and 334', source: yen(66667, 33333), shippingMinor: 333, adjustmentMinor: 334, problem: 'too_much' },
+    { name: 'a9: 667 of 700 shipping', source: yen(66667, 70000), shippingMinor: 667, problem: 'too_much' },
+    { name: 'a9: 666 of 700 shipping', source: yen(66667, 70000), shippingMinor: 666, problem: null },
+    { name: 'a9: 667 of 700 shipping, less 1 yen', source: yen(66667, 70000), shippingMinor: 667, adjustmentMinor: -1, problem: null },
+    { name: 'a10: all of the shipping, 667.10, of 667', source: yen(66700, 66710), shippingMinor: 667, problem: 'too_much' },
+    { name: 'a10: 666 of the shipping, 667.10', source: yen(66700, 66710), shippingMinor: 666, problem: null },
+    { name: 'a11: half a yen of shipping is all of the money', source: yen(50, 50), shippingMinor: 1, problem: null },
+    { name: 'a12: 667 of 333.50 and 333.50', source: split, adjustmentMinor: 667, problem: null },
+    { name: 'a12: 668 of 333.50 and 333.50', source: split, adjustmentMinor: 668, problem: 'too_much' },
+    { name: 'a13: shipping that rounds to 0 is not counted when it is not refunded', source: yen(66700, 33), adjustmentMinor: 667, problem: null },
+    { name: 'b1: 2 items that are 667 at the till and 666.67 at the store', source: twoLeft, quantities: { L1: 2 }, problem: null },
+  ])('$name', async ({ source, quantities = {}, shippingMinor = 0, adjustmentMinor = 0, problem }) => {
+    const chosen = { quantities, shippingMinor, adjustmentMinor };
+    expect(refundDraftProblem(source, chosen, 2)).toBe(problem);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ data: { order: source } })));
+    const envelope = buildRefundEnvelope(source, { ...draft, ...chosen }, till, 2, ids);
+    const wire = (await refundWire({ connectorId: 'vendure', baseUrl: 'https://shop.example.com', headers: {} }, envelope, { precision: 2, currency: 'JPY' }))!;
+    // The store's own check, in its units (the plugin's refund.service.ts).
+    const { moneyWithTax, shippingWithTax } = vendureRefundable(source);
+    expect(Number(wire.totalMinor) <= moneyWithTax && Number(wire.shippingMinor) <= shippingWithTax).toBe(problem === null);
+  });
+
+  it.each([[3, null], [4, 'too_much']] as const)('b2: with items the allowance is unchanged: %s yen more is %s', (adjustmentMinor, problem) => {
+    expect(refundDraftProblem(twoLeft, { quantities: { L1: 2 }, adjustmentMinor }, 2)).toBe(problem);
+  });
+
+  it.each<[string, TillOrder, { amountMinor: number; shippingMinor: number }]>([
+    ['c1: yen, no shipping', yen(66667), { amountMinor: 666, shippingMinor: 0 }],
+    ['c1: yen, two payments, their sum rounded down', split, { amountMinor: 667, shippingMinor: 0 }],
+    ['c2: euro, more shipping than money', sale('EUR', [300], 500), { amountMinor: 300, shippingMinor: 300 }],
+    ['c3: euro, all of the shipping', sale('EUR', [3404], 500), { amountMinor: 3404, shippingMinor: 500 }],
+    ['c4: yen, the shipping is all of the money', yen(66667, 66667), { amountMinor: 666, shippingMinor: 667 }],
+    ['c5: yen, 0.10 more shipping than money', yen(66700, 66710), { amountMinor: 667, shippingMinor: 666 }],
+    ['c6: dinar kept at 2 digits', sale('KWD', [33], 50), { amountMinor: 330, shippingMinor: 330 }],
+    ['c7: yen, the rest paid elsewhere', elsewhere, { amountMinor: 499, shippingMinor: 0 }],
+    ['c8: no money left', sale('EUR', [0], 500), { amountMinor: 0, shippingMinor: 0 }],
+    ['c9: no money left, and shipping that rounds to 0', yen(0, 33), { amountMinor: 0, shippingMinor: 0 }],
+  ])('%s', (_, source, payable) => {
+    expect(refundPayable(source, 2)).toEqual(payable);
+    if (source === elsewhere) expect(moneyElsewhereMinor(source, 2)).toBe(501);
   });
 });
