@@ -212,9 +212,13 @@ describe('order.create: a late copy of a refused command (#1370)', () => {
   ])('s12: invalid_payload from the payload\'s own %s is refused again and keeps no row', async (_what, spoil) => {
     const command = sale();
     spoil(command);
-    const first = await post(command);
-    expect(first).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload' } });
-    expect(await post(command)).toEqual(first);
+    // #1483: the refusal of the client time names the store's clock plus a day, to the second.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      const first = await post(command);
+      expect(first).toMatchObject({ status: 'rejected', error: { code: 'invalid_payload' } });
+      expect(await post(command)).toEqual(first);
+    } finally { clock.mockRestore(); }
     expect([await row(command), await orders(command)]).toEqual([null, 0]);
   });
 

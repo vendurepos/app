@@ -20,6 +20,7 @@
 
 - **Run the migration `TallyPosReceiptStore1793000000000` before you start the new version.** It adds three columns that may be empty to Vendure's `channel` table.
 - **Changed behaviour for your own API clients:** `modifyOrder`, `refundOrder` and `cancelOrder` can refuse a change when the order is still busy after the wait described under #1399 above. A refund can also be refused if a card payment of the order is busy. In either case nothing was paid back. Reload the order and try again. If `modifyOrder` refuses a refund without an amount, enter the amount of each refund.
+- **A store that declares one of the plugin's custom fields itself may not start after the upgrade (#1452).** This is only about a field on `Channel`, `Order` or `OrderLine` in your own Vendure config that has one of this plugin's `tally…` names, with another type or without `public: false`. Until now your definition was used, and the till's data could be readable on the Shop API. The error names the field and what is wrong with it. Remove your field or give it another name before you upgrade.
 
 ## 0.21.0 (2026-12-28)
 
