@@ -66,7 +66,7 @@ function openStore(currency: 'EUR' | 'JPY', savesLater: boolean) {
     results.set(id, { id, status: 'applied', refund: { totalMinor, byMethod: { cash: totalMinor }, refunds: [{ id: refundId, paymentId: 'p1', totalMinor, state: 'Settled' }] } });
     return { results: [results.get(id)] };
   }
-  return { asks, commands, unexpected, itemsRefunded, kinds: () => asks.map(ask => ask.kind),
+  return { asks, commands, unexpected, itemsRefunded, refund, kinds: () => asks.map(ask => ask.kind),
     async fetch(url: string, init: { body?: string } = {}): Promise<Response> {
       const body = JSON.parse(init.body ?? '{}');
       const ask = (kind: Ask['kind'], answer: () => object, now = true) => new Promise<Response>((resolve) => {
@@ -138,10 +138,10 @@ async function press(testID: string) {
   await act(async () => button.click());
   return true;
 }
-/** Tries to refund one item; says which button stopped it, and what the form said. */
-async function refundOne() {
+/** Tries to refund one item, or as many as asked; says which button stopped it, and what the form said. */
+async function refundOne(quantity = '1') {
   if (!await press('refund-start')) return { stoppedAt: 'refund-start', form: '' };
-  await act(async () => { fields['refund-qty-L1']('1'); fields['refund-reason']('Damaged'); });
+  await act(async () => { fields['refund-qty-L1'](quantity); fields['refund-reason']('Damaged'); });
   const form = find('refund-form')!.textContent!;
   return { stoppedAt: await press('refund-submit') ? null : 'refund-submit', form };
 }
@@ -259,6 +259,31 @@ it('r5: a send of the same order id at another address, or of another order, lea
     await act(async () => end(!off));
     expect([startButton()?.disabled, store.kinds()]).toEqual([false, ['order']]);
   }
+});
+
+it('r6: opened again while the refund is sent, which the store then refuses: Refund is off until the order is read once more, then sends a new refund', async () => {
+  await start('JPY', true);
+  await deliver(store.asks[0]);
+  expect(await refundOne('2')).toEqual(first);
+  await asked('order', 'order');
+  await reopen();
+  await asked('order', 'order', 'order');
+  await deliver(store.asks[2]);
+  expect(startButton()?.disabled).toBe(true);
+  await deliver(store.asks[1]);
+  await asked('order', 'order', 'order', 'refund');
+  // Another till refunds one of the two items first, so the store refuses this refund of both.
+  store.refund({ id: 'other', payload: { totalMinor: 95200, clientRefundId: 'other', lines: [{ orderLineId: 'L1', quantity: 1 }] } } as OrderRefundEnvelope);
+  expect(startButton()?.disabled).toBe(true);
+  await deliver(store.asks[3]);
+  expect(JSON.parse(store.asks[3].answer!).results[0]).toMatchObject({ status: 'rejected', error: { code: 'quantity_exceeds' } });
+  await asked('order', 'order', 'order', 'refund', 'order');
+  expect([startButton()?.disabled, await records()]).toEqual([true, ['rejected']]);
+  await deliver(store.asks[4]);
+  await settle();
+  expect([startButton()?.disabled, store.kinds().length, store.itemsRefunded()]).toEqual([false, 5, 1]);
+  await refundTheItemLeft();
+  expect(sent().map(row => row.quantity)).toEqual([2, 1]);
 });
 
 it('c1: an order opened again after its refund was saved can refund the item that is left', async () => {

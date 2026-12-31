@@ -41,6 +41,7 @@ const fake = vi.hoisted(() => {
       },
       useCallback: (callback: unknown, deps: Deps) => { fetchDeps.push(deps); return memo(() => callback, deps); },
       useEffect: (effect: () => unknown, deps: Deps) => { fetchDeps.push(deps); memo(() => pending.push(effect), deps); },
+      useSyncExternalStore: (_: unknown, read: () => unknown) => read(),
     },
   };
 });
