@@ -3837,7 +3837,7 @@ test('a demo cashier refunds the shipping and a custom amount, and keeps some ba
   await expect(adjustment).toHaveValue('');
   await reason.fill('Damaged');
   await adjustment.fill('11.00');
-  await expect(total).toHaveText('Only €10.52 is left to refund on this order.');
+  await expect(total).toHaveText('Only €10.52 is left to refund at the till.');
   await expect(submit).toBeDisabled();
   await adjustment.fill('');
   await quantity.fill('1');
