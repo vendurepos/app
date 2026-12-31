@@ -22,10 +22,10 @@ describe('a store that declares a custom field with one of our names (#1452)', (
     }
   });
 
-  it.each(lists)('f2: %s: a private field of our name, type, list, unique and readonly (false or left out) starts and stays the store\'s, next to its own public field', async (entity, own) => {
+  it.each(lists)('f2: %s: a private field of our name, type, list, unique and readonly (false or left out), whatever its length and nullable, starts and stays the store\'s, next to its own public field', async (entity, own) => {
     const giftNote = { name: 'giftNote', type: 'string', public: true };
     for (const ours of own) {
-      const theirs = { list: false, unique: false, readonly: false, ...ours, label: [{ languageCode: LanguageCode.en, value: 'Theirs' }] };
+      const theirs = { list: false, unique: false, readonly: false, ...ours, length: 99, nullable: false, label: [{ languageCode: LanguageCode.en, value: 'Theirs' }] };
       const fields = (await configure(storeConfig(entity, [theirs, giftNote]))).customFields[entity];
       expect(fields.filter(field => [ours.name, 'giftNote'].includes(field.name))).toEqual([theirs, giftNote]);
       expect(fields).toContain(theirs); // the same object
@@ -50,8 +50,10 @@ describe('a store that declares a custom field with one of our names (#1452)', (
     }
   });
 
-  it('f6: a private tallyClientOrderId that is not unique and not readonly stops the start, with both named (#1486)', () => {
+  it('f6: a private tallyClientOrderId that is not unique and not readonly stops the start, with both named, and one wrong in all five names them in order (#1486)', () => {
     expect(() => configure(storeConfig('Order', [{ name: 'tallyClientOrderId', type: 'string', public: false }])))
       .toThrow(refusal('Order.tallyClientOrderId', 'unique false instead of true and readonly false instead of true'));
+    expect(() => configure(storeConfig('Order', [{ name: 'tallyClientOrderId', type: 'text', list: true }])))
+      .toThrow(refusal('Order.tallyClientOrderId', "type 'text' instead of 'string' and public not set to false and list true instead of false and unique false instead of true and readonly false instead of true"));
   });
 });
