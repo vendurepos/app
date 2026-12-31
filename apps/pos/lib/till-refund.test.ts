@@ -1507,10 +1507,20 @@ describe("the till prices a refund with the store's own count of what is left (a
 
   const AS_AMOUNT = 'This item cannot be refunded by quantity: a refund failed or the order was changed after the sale. If it was not paid back, refund it under Other amount.';
   const CHECK_REFUNDS = 'An item may be missing here. This order was edited in the dashboard, or a refund failed. Check its refunds, then use Other amount.';
+  const CANCELLED = "Some of these items were cancelled in the store's dashboard or have already been refunded. Check the quantities and try again.";
   const over = (refundableQuantity: number, refundAsAmount?: true) => ({ orderLineId: 'L1', quantity: 3, refundableQuantity, ...(refundAsAmount && { refundAsAmount }) });
   it.each<[string, Record<string, unknown> | undefined, string]>([
     ['without data', undefined, REFUND_QUANTITY_EXCEEDS_TEXT],
-    ['a line without the mark', { lines: [{ ...over(0), cancelled: 1 }] }, REFUND_QUANTITY_EXCEEDS_TEXT],
+    ['data without lines', {}, REFUND_QUANTITY_EXCEEDS_TEXT],
+    ['a line without the mark', { lines: [{ ...over(0), cancelled: 1 }] }, CANCELLED],
+    ['nothing cancelled', { lines: [over(0)] }, REFUND_QUANTITY_EXCEEDS_TEXT],
+    ['one of two lines cancelled', { lines: [over(0), { ...over(1), cancelled: 1 }] }, CANCELLED],
+    ['0 cancelled', { lines: [{ ...over(0), cancelled: 0 }] }, REFUND_QUANTITY_EXCEEDS_TEXT],
+    ['cancelled that is no number', { lines: [{ ...over(0), cancelled: 'x' }] }, REFUND_QUANTITY_EXCEEDS_TEXT],
+    ['cancelled as text', { lines: [{ ...over(0), cancelled: '1' }] }, REFUND_QUANTITY_EXCEEDS_TEXT],
+    ['a marked line with some left, 1 cancelled', { lines: [{ ...over(1, true), cancelled: 1 }] }, CHECK_REFUNDS],
+    ['a marked line with 0 left, 1 cancelled', { lines: [{ ...over(0, true), cancelled: 1 }] }, AS_AMOUNT],
+    ['a marked line beside a cancelled one', { lines: [over(1, true), { ...over(0), cancelled: 1 }] }, CHECK_REFUNDS],
     ['a marked line with some left', { lines: [over(1, true)] }, CHECK_REFUNDS],
     ['a marked line with some left beside one with 0 left', { lines: [over(1, true), over(0)] }, CHECK_REFUNDS],
     ['a marked line with 0 left', { lines: [over(0, true)] }, AS_AMOUNT],

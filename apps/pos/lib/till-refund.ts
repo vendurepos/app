@@ -420,9 +420,12 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT,
         }
         case 'nothing_to_refund': return message(t('vendurepos.till_refund.nothing'));
         case 'quantity_exceeds': {
-          const rows: { refundableQuantity: number; refundAsAmount?: true }[] = Array.isArray(error.data?.lines) ? error.data.lines : [];
+          const rows: { refundableQuantity: number; cancelled?: unknown; refundAsAmount?: true }[] = Array.isArray(error.data?.lines) ? error.data.lines : [];
           const marked = rows.filter(row => row.refundAsAmount === true);
-          if (!marked.length) return message(t('vendurepos.till_refund.quantity_exceeds'));
+          if (!marked.length) {
+            const cancelled = rows.some(row => typeof row.cancelled === 'number' && row.cancelled > 0);
+            return message(cancelled ? t('vendurepos.till_refund.quantity_cancelled') : t('vendurepos.till_refund.quantity_exceeds'));
+          }
           return message(marked.some(row => row.refundableQuantity <= 0) ? t('vendurepos.till_refund.as_amount') : t('vendurepos.till_refund.check_refunds'));
         }
         case 'amount_mismatch': return message(t('vendurepos.till_refund.amount_mismatch'));
