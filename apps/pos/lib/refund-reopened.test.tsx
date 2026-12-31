@@ -261,6 +261,25 @@ it('r5: a send of the same order id at another address, or of another order, lea
   }
 });
 
+it('u1: the first of two overlapping sends changed the order and the last one did not: the order is read once more, after the last', async () => {
+  await start('EUR');
+  await settle();
+  const state = () => [startButton()?.disabled, store.kinds()];
+  expect(state()).toEqual([false, ['order']]);
+  let ends!: ReturnType<typeof beginRefundSend>[];
+  await act(async () => { ends = [beginRefundSend(session.url, 'order-1'), beginRefundSend(session.url, 'order-1')]; });
+  expect(state()).toEqual([true, ['order']]);
+  await act(async () => ends[0](true));
+  await settle();
+  expect(state()).toEqual([true, ['order']]);
+  await act(async () => ends[1](false));
+  await asked('order', 'order');
+  expect(startButton()?.disabled).toBe(true);
+  await deliver(store.asks[1]);
+  await settle();
+  expect(state()).toEqual([false, ['order', 'order']]);
+});
+
 it('r6: opened again while the refund is sent, which the store then refuses: Refund is off until the order is read once more, then sends a new refund', async () => {
   await start('JPY', true);
   await deliver(store.asks[0]);
