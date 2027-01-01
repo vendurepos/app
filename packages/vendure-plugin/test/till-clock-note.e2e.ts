@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Order, TransactionalConnection } from '@vendure/core';
+import { Order, OrderService, TransactionalConnection } from '@vendure/core';
 import { parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TallyCommand } from '../src/entities/tally-command.entity';
@@ -101,6 +101,21 @@ describe('Till clock at sale', () => {
     expect((await readOrder(refs.orderId)).notes).toMatchObject([privateNote()]);
   });
 
+  it.each([
+    { meta: [other] },
+    { meta: [{ ...entry, value: '<b>' }] },
+    { meta: [entry, other] },
+  ])('T13: a saved sale sent again with any other meta is a mismatch, not a duplicate (%#)', async ({ meta }) => {
+    const command = sale();
+    const refs = await applied(command);
+    const afterFirst = await orders();
+    expect(await run(withMeta(command, meta))).toMatchObject({
+      status: 'rejected', error: { code: 'idempotency_mismatch' },
+    });
+    expect(await orders()).toBe(afterFirst);
+    expect((await readOrder(refs.orderId)).notes).toEqual([]);
+  });
+
   const wrong = [
     { meta: { 'Till clock at sale': entry.value } }, { meta: [] }, { meta: [other] },
     { meta: [entry, entry] }, { meta: [entry, other] }, { meta: [other, entry] },
@@ -157,16 +172,25 @@ describe('Till clock at sale', () => {
     const before = await orders();
     const recipe = server.app.get(OrderCreateService);
     const failure = new Error('late failure');
-    recipe.testHooks.afterCaptures = async id => { if (id === command.id) throw failure; };
+    const addNote = vi.spyOn(server.app.get(OrderService), 'addNoteToOrder');
+    let notesBeforeFailure = 0;
+    recipe.testHooks.afterCaptures = async id => {
+      if (id === command.id) {
+        notesBeforeFailure = addNote.mock.calls.filter(([, input]) => input.note.startsWith('Till clock at sale')).length;
+        throw failure;
+      }
+    };
     vi.stubEnv(TEST_HOOKS_ENV, '1');
     try {
       const result = run(command);
       await expect(result).rejects.toBeInstanceOf(TransientCommandError);
       await expect(result).rejects.toHaveProperty('cause', failure);
+      expect(notesBeforeFailure).toBe(1);
       expect(await orders()).toBe(before);
       expect(await stored(command.id)).toBeNull();
     } finally {
       delete recipe.testHooks.afterCaptures;
+      addNote.mockRestore();
       vi.unstubAllEnvs();
     }
     const refs = await applied(command);
