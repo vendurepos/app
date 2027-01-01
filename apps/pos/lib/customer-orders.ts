@@ -6,15 +6,16 @@ import { orderHistoryNotice, ordersUnreadableNotice, toOrderHistoryRow, type Ord
 import { sessionContext, type Session } from './session';
 import { sessionMoneyPrecision } from './store-money';
 import type { AppT } from './app-strings';
+import { readWithTimeout } from './use-sale-settings';
 import { useStableT } from './use-stable-t';
 
 // Front desk ruling 2026-11-21: the 5 newest, no "Show all in Orders".
 export const CUSTOMER_ORDERS_TAKE = 5;
 
-/** The customer's newest orders (the connector sorts orderPlacedAt DESC, id DESC); never throws. */
-export async function loadCustomerOrders(session: Session, customerId: string, t: AppT): Promise<{ orders: VendureOrderSummary[] } | { notice: OrderHistoryNotice }> {
+/** The customer's newest orders (the connector sorts orderPlacedAt DESC, id DESC), or the notice after READ_TIMEOUT_MS or at `unmount`; never throws. */
+export async function loadCustomerOrders(session: Session, customerId: string, t: AppT, unmount = new AbortController().signal): Promise<{ orders: VendureOrderSummary[] } | { notice: OrderHistoryNotice }> {
   try {
-    const { items } = await listVendureOrders(sessionContext(session), { customerId, take: CUSTOMER_ORDERS_TAKE });
+    const { items } = await readWithTimeout(signal => listVendureOrders({ ...sessionContext(session), signal }, { customerId, take: CUSTOMER_ORDERS_TAKE }), unmount);
     const orders: VendureOrderSummary[] = [];
     for (const item of items) {
       const iso = isoOrder(item, sessionMoneyPrecision(session));
@@ -35,10 +36,11 @@ export function useCustomerOrders(session: Session, customerId: string | null, t
     setState({});
     if (customerId === null) return;
     let cancelled = false;
-    void loadCustomerOrders(session, customerId, stableT).then(result => {
+    const controller = new AbortController();
+    void loadCustomerOrders(session, customerId, stableT, controller.signal).then(result => {
       if (!cancelled) setState(result);
     });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [session, customerId, stableT]);
   const rows = useMemo(() => orders?.map(order => toOrderHistoryRow(order, t)), [orders, t]);
   return rows ? { orders: rows } : notice;

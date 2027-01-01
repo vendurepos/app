@@ -102,7 +102,8 @@ export function useCollections(session: Session): CollectionImage[] | null {
   useEffect(() => { setCollections(null); }, [session]);
   useEffect(() => {
     let cancelled = false;
-    listCollectionImages(sessionContext(session)).then(
+    const controller = new AbortController();
+    listCollectionImages({ ...sessionContext(session), signal: controller.signal }).then(
       items => {
         if (!cancelled) {
           saveStoredPrivateCollectionIds(storedPrivateCollectionsKey(session), privateCollectionIds(items)!);
@@ -111,7 +112,7 @@ export function useCollections(session: Session): CollectionImage[] | null {
       },
       // A failed re-read keeps the last collections; only a session change (above) clears them.
       () => {});
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [session, generation]);
   return collections;
 }

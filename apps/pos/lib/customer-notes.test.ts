@@ -1,10 +1,44 @@
+// @vitest-environment happy-dom
 import type { SyncContext } from '@tallyui/core';
+import { act, createElement, type ReactNode } from 'react';
+// @ts-expect-error The app has react-dom but not @types/react-dom.
+import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   ADD_CUSTOMER_NOTE_MUTATION, addCustomerNote, customerNoteErrorText, CUSTOMER_NOTE_OPTIONS,
-  CUSTOMER_NOTES_QUERY, listCustomerNotes,
+  CUSTOMER_NOTES_QUERY, listCustomerNotes, useCustomerNotes,
 } from './customer-notes';
 import { englishT } from './__fixtures__/app-t-en';
+import { CUSTOMER_ACCOUNT_QUERY } from './customer-account';
+import { CUSTOMER_FIELD_CONFIG_QUERY } from './customer-fields';
+import type { CustomerRow } from './customer-list';
+import { CustomerSheet } from './customer-sheet';
+import type { Session } from './session';
+
+// The customer sheet's parts, for the last test: what the note box and its button were last given.
+let typeNote: (text: string) => void;
+let pressAdd: () => void;
+vi.mock('react-native', () => ({
+  ScrollView: ({ children }: { children: ReactNode }) => children,
+  Pressable: ({ children }: { children: ReactNode }) => children,
+  TextInput: (props: { testID: string; onChangeText(text: string): void }) => {
+    if (props.testID === 'customer-sheet-note-input') typeNote = props.onChangeText;
+    return null;
+  },
+}));
+vi.mock('@tallyui/components', () => {
+  const Box = ({ children }: { children?: ReactNode }) => children;
+  return {
+    Dialog: ({ open, children }: { open: boolean; children: ReactNode }) => open ? children : null,
+    DialogContent: Box, DialogHeader: Box, DialogTitle: Box, HStack: Box, VStack: Box, Text: Box,
+    Button: (props: { testID: string; onPress(): void }) => {
+      if (props.testID === 'customer-sheet-note-add') pressAdd = props.onPress;
+      return null;
+    },
+    CustomerForm: () => null, CustomerOrderHistory: () => null, useT: () => englishT,
+  };
+});
+vi.mock('./language-setting', () => ({ useDateLocale: () => 'en-GB' }));
 
 const context: SyncContext = {
   connectorId: 'vendure', baseUrl: 'https://shop.example.com',
@@ -72,4 +106,70 @@ it('addCustomerNote maps FORBIDDEN and HTTP 403 to forbidden, and anything else 
 it('customerNoteErrorText words each code in the same English as before', () => {
   expect(customerNoteErrorText('forbidden', englishT)).toBe("This till's role can't add notes to the store's customers. Ask the store's admin to add the Update customer permission.");
   expect(customerNoteErrorText('failed', englishT)).toBe("The store didn't save this note. Try again.");
+});
+
+// app#1476: the hook rendered for real, against a store that answers only when told to.
+type Call = { url: string; query?: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void> };
+let calls: Call[];
+let root: { render(node: unknown): void; unmount(): void } | undefined;
+const step = (run: () => void, ms = 0) => act(async () => { run(); await vi.advanceTimersByTimeAsync(ms); });
+const leave = () => step(() => root!.unmount());
+/** The requests to that store that are neither answered nor ended. */
+const stillOpen = (store: { url: string }) => calls.filter(call => call.url.startsWith(store.url) && !call.answered && !call.signal?.aborted);
+function startSilentStore() {
+  calls = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', (url: string, { signal, body }: RequestInit) => new Promise((resolve, reject) => {
+    const stop = () => reject(signal?.reason);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop);
+    const call: Call = { url, query: typeof body === 'string' ? JSON.parse(body).query : undefined, signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }) };
+    calls.push(call);
+  }));
+  root = createRoot(document.createElement('div'));
+}
+afterEach(() => { if (root) act(() => root!.unmount()); root = undefined; vi.useRealTimers(); });
+const storeA = { url: 'https://a.test', token: 'a' } as Session, storeB = { url: 'https://b.test', token: 'b' } as Session;
+let shown: ReturnType<typeof useCustomerNotes>;
+function Probe({ session, id }: { session: Session; id: string | null }) { shown = useCustomerNotes(session, id); return null; }
+const show = (session: Session, id: string | null) => step(() => root!.render(createElement(Probe, { session, id })));
+
+it('the notes read ends with its customer, its session, a reload and the sheet', async () => {
+  startSilentStore();
+  await show(storeA, 'c1');
+  expect(stillOpen(storeA)).toHaveLength(1);
+  await show(storeA, 'c2');
+  expect(calls.map(call => call.signal?.aborted)).toEqual([true, false]);
+  await step(() => shown.reload());
+  expect(calls.map(call => call.signal?.aborted)).toEqual([true, true, false]);
+  await show(storeB, 'c2');
+  expect(stillOpen(storeA)).toHaveLength(0);
+  expect(stillOpen(storeB)).toHaveLength(1);
+  await show(storeB, null);
+  expect(stillOpen(storeB)).toHaveLength(0);
+  await show(storeB, 'c2');
+  expect(stillOpen(storeB)).toHaveLength(1);
+  await leave();
+  expect(stillOpen(storeB)).toHaveLength(0);
+});
+
+it('closing the sheet ends its reads but not the note being saved', async () => {
+  startSilentStore();
+  const row: CustomerRow = { id: 'c1', firstName: 'Ann', lastName: 'Lee', email: 'ann@example.com', phone: null,
+    billingAddress: [], groups: [], createdAt: '2026-12-01T00:00:00Z' };
+  const showSheet = (open: boolean) => step(() => root!.render(createElement(CustomerSheet, { session: storeA, row, open, onClose() {}, onSaved() {} })));
+  await showSheet(true);
+  await step(() => typeNote('Oat milk'));
+  await step(() => pressAdd());
+  const saves = calls.filter(call => call.query === ADD_CUSTOMER_NOTE_MUTATION);
+  const reads = calls.filter(call => [CUSTOMER_NOTES_QUERY, CUSTOMER_ACCOUNT_QUERY, CUSTOMER_FIELD_CONFIG_QUERY].includes(call.query!));
+  expect(saves).toHaveLength(1);
+  expect(reads.map(call => call.signal?.aborted)).toEqual([false, false, false]);
+  await showSheet(false);
+  expect(reads.map(call => call.signal?.aborted)).toEqual([true, true, true]);
+  expect(saves[0].signal?.aborted ?? false).toBe(false);
+  await leave();
+  expect(saves[0].signal?.aborted ?? false).toBe(false);
+  await saves[0].answer({ data: { addNoteToCustomer: { id: 'c1' } } });
 });

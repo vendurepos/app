@@ -54,8 +54,9 @@ export function useCustomerFields(session: Session, customerId: string | null, l
   useEffect(() => {
     setFields(null); if (customerId === null) return;
     let cancelled = false;
-    void readCustomerFields(sessionContext(session), customerId, locale, cashier).then(found => { if (!cancelled) setFields(found); }, () => {});
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    void readCustomerFields({ ...sessionContext(session), signal: controller.signal }, customerId, locale, cashier).then(found => { if (!cancelled) setFields(found); }, () => {});
+    return () => { cancelled = true; controller.abort(); };
   }, [session, customerId, locale, cashier]);
   return fields;
 }

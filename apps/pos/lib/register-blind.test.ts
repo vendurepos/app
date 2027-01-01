@@ -1,8 +1,13 @@
+// @vitest-environment happy-dom
+import { act, createElement } from 'react';
+// @ts-expect-error The app has react-dom but not @types/react-dom.
+import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { formatMoney } from '@tallyui/core';
 import type { SyncContext } from '@tallyui/core';
 import { englishT } from './__fixtures__/app-t-en';
-import { blindClosureText, blindFrom, closerBlindOn, registerBlind, tillBlind } from './register-blind';
+import { blindClosureText, blindFrom, closerBlindOn, registerBlind, tillBlind, useRegisterBlind } from './register-blind';
+import type { Session } from './session';
 
 afterEach(() => vi.unstubAllGlobals());
 const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
@@ -102,4 +107,55 @@ it.each([
   [11904, 'EUR'], [0, 'EUR'], [5, 'USD'], [100000, 'GBP'], [1234, 'JPY'], [987654321, 'USD'],
 ])('words the blind closure line byte-identically to before 9.3bt (%i %s)', (minor, currency) => {
   expect(blindClosureText(minor, currency, englishT)).toBe(`Cash counted ${formatMoney({ amount: minor, currency })} · sent for review`);
+});
+
+// app#1476: the hook rendered for real, against a store that answers only when told to.
+type Call = { url: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void> };
+let calls: Call[];
+let root: { render(node: unknown): void; unmount(): void } | undefined;
+const step = (run: () => void, ms = 0) => act(async () => { run(); await vi.advanceTimersByTimeAsync(ms); });
+const wait = (ms: number) => step(() => {}, ms);
+const leave = () => step(() => root!.unmount());
+/** The requests to that store that are neither answered nor ended. */
+const stillOpen = (store: { url: string }) => calls.filter(call => call.url.startsWith(store.url) && !call.answered && !call.signal?.aborted);
+function startSilentStore() {
+  calls = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', (url: string, { signal }: RequestInit) => new Promise((resolve, reject) => {
+    const stop = () => reject(signal?.reason);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop);
+    const call: Call = { url, signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }) };
+    calls.push(call);
+  }));
+  root = createRoot(document.createElement('div'));
+}
+afterEach(() => { if (root) act(() => root!.unmount()); root = undefined; vi.useRealTimers(); });
+const storeA = { url: 'https://a.test', token: 'a' } as Session, storeB = { url: 'https://b.test', token: 'b' } as Session;
+let blind: boolean;
+function Probe({ session }: { session: Session }) { blind = useRegisterBlind(session); return null; }
+const show = (session: Session) => step(() => root!.render(createElement(Probe, { session })));
+
+it('both blind reads end with their session and on unmount', async () => {
+  startSilentStore();
+  await show(storeA);
+  expect(stillOpen(storeA)).toHaveLength(1);
+  // An older plugin names no permissions, so the till asks Admin me.
+  await calls[0].answer({ contracts: {} });
+  expect(stillOpen(storeA)).toHaveLength(1);
+  await show(storeB);
+  expect(stillOpen(storeA)).toHaveLength(0);
+  expect(stillOpen(storeB)).toHaveLength(1);
+  await leave();
+  expect(stillOpen(storeB)).toHaveLength(0);
+});
+
+it('a slow store does not leave an approver blind: an answer after 11 seconds still counts', async () => {
+  startSilentStore();
+  await show(storeA);
+  await wait(11_000);
+  expect(blind).toBe(true);
+  await calls[0].answer({ permissions: ['ApproveTallyPosVariance'] });
+  expect(blind).toBe(false);
 });
