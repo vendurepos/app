@@ -12,6 +12,8 @@ export const CUSTOMER_NOTE_OPTIONS = { take: 100, sort: { createdAt: 'DESC' }, f
 export const ADD_CUSTOMER_NOTE_MUTATION = `mutation AddCustomerNote($input: AddNoteToCustomerInput!) {
   addNoteToCustomer(input: $input) { id }
 }`;
+// A hung request must end. The note may be saved by then, so it ends as 'unknown', never as a retry (#1513).
+export const CUSTOMER_NOTE_TIMEOUT_MS = 20_000;
 /** Why a note is not known to be saved: the till's role lacks the permission, the store refused it, or ('unknown') no clear answer came, so it may be saved (#1508). Worded at render by customerNoteErrorText (9.3by). */
 export type CustomerNoteFailure = 'forbidden' | 'failed' | 'unknown';
 
@@ -45,10 +47,13 @@ export async function listCustomerNotes(context: SyncContext, customerId: string
 export async function addCustomerNote(context: SyncContext, customerId: string, note: string): Promise<{ ok: true } | { error: CustomerNoteFailure }> {
   const trimmed = note.trim();
   if (!trimmed) return { error: 'failed' };
+  // One timer covers the request and the reading of the body.
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), CUSTOMER_NOTE_TIMEOUT_MS);
   try {
     const response = await fetch(`${context.baseUrl}/admin-api`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...context.headers },
-      signal: context.signal,
+      signal: abort.signal,
       // Vendure shows customer notes only in the Admin API, so every one is a private staff note.
       body: JSON.stringify({ query: ADD_CUSTOMER_NOTE_MUTATION, variables: { input: { id: customerId, note: trimmed, isPublic: false } } }),
     });
@@ -60,7 +65,7 @@ export async function addCustomerNote(context: SyncContext, customerId: string, 
     return { error: 'unknown' };
   } catch {
     return { error: 'unknown' };
-  }
+  } finally { clearTimeout(timer); }
 }
 
 /** The customer's notes: [] until the read answers, when customerId is null, and when the read fails or is refused; `read` tells an empty list from one not read yet or not readable; reload() reads again. */

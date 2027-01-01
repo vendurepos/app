@@ -80,7 +80,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
     try {
       const result = await addCustomerNote(sessionContext(session), row.id, note);
       if (request !== noteCounter.current) return;
-      if ('ok' in result) { unclearNotes.current.clear(); setNote(''); reload(); return; }
+      if ('ok' in result) { unclearNotes.current.delete(note.trim()); setNote(''); reload(); return; }
       if (result.error === 'unknown') unclearNotes.current.add(note.trim());
       setNoteError(customerNoteErrorText(unclearNotes.current.has(note.trim()) ? 'unknown' : result.error, t));
     } finally { if (request === noteCounter.current) setAdding(false); }
