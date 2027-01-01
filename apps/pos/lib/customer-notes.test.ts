@@ -176,9 +176,12 @@ it('the notes read ends with its customer, its session, a reload and the sheet',
   expect(stillOpen(storeA)).toHaveLength(1);
   await show(storeA, 'c2');
   expect(calls.map(call => call.signal?.aborted)).toEqual([true, false]);
+  expect(shown.read).toBe('reading');
   await step(() => shown.reload());
   expect(calls.map(call => call.signal?.aborted)).toEqual([true, true, false]);
+  expect(shown.read).toBe('reading');
   await show(storeB, 'c2');
+  expect(shown.read).toBe('reading');
   expect(stillOpen(storeA)).toHaveLength(0);
   expect(stillOpen(storeB)).toHaveLength(1);
   await show(storeB, null);
