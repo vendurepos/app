@@ -65,7 +65,29 @@ export async function addCustomerNote(context: SyncContext, customerId: string, 
     return { error: 'unknown' };
   } catch {
     return { error: 'unknown' };
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); abort.abort(); }
+}
+
+const noteSends = new WeakMap<Session, Map<string, number>>();
+
+/** Count each send until the store refuses it or confirms the note is saved. */
+export async function sendCustomerNote(session: Session, customerId: string, note: string): Promise<{ ok: true } | { error: CustomerNoteFailure }> {
+  const sends = noteSends.get(session) ?? new Map<string, number>();
+  noteSends.set(session, sends);
+  const key = JSON.stringify([customerId, note.trim()]);
+  sends.set(key, (sends.get(key) ?? 0) + 1);
+  const result = await addCustomerNote(sessionContext(session), customerId, note);
+  const count = sends.get(key) ?? 0;
+  if ('ok' in result) sends.delete(key);
+  else if (result.error === 'unknown') sends.set(key, Math.max(1, count));
+  else if (count > 1) sends.set(key, count - 1);
+  else sends.delete(key);
+  return result;
+}
+
+/** Check if the store may already have this note for this customer. */
+export function noteMayBeSaved(session: Session, customerId: string, note: string): boolean {
+  return !!note.trim() && (noteSends.get(session)?.get(JSON.stringify([customerId, note.trim()])) ?? 0) > 0;
 }
 
 /** The customer's notes: [] until the read answers, when customerId is null, and when the read fails or is refused; `read` tells an empty list from one not read yet or not readable; reload() reads again. */
