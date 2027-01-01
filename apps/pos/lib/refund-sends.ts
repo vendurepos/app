@@ -47,7 +47,7 @@ export function beginRefundSend(url: string, orderId: string, clientRefundId: st
   return track(sendsKey(url, orderId), JSON.stringify([url, orderId, clientRefundId]), refunds);
 }
 
-function track(key: string, refund: string, refunds?: Pick<PosRefundCollection, 'onClose'>, limit = SEND_END_AFTER_CLOSE_MS, name = OPEN_KEY + refund) {
+function track(key: string, refund: string, refunds?: Pick<PosRefundCollection, 'onClose'>, limit = SEND_END_AFTER_CLOSE_MS) {
   let ended = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   // The store may have paid a send cut off here, so it counts as changed.
@@ -67,7 +67,7 @@ function track(key: string, refund: string, refunds?: Pick<PosRefundCollection, 
     const left = openByRefund.get(refund)! - 1;
     if (left) openByRefund.set(refund, left);
     else openByRefund.delete(refund);
-    if (!left || name !== OPEN_KEY + refund) withStorage(store => store.removeItem(name));
+    if (!left) withStorage(store => store.removeItem(OPEN_KEY + refund));
     add(key, -1, changed);
   };
   if (!refunds) {
@@ -94,7 +94,8 @@ withStorage(store => Array.from({ length: store.length }, (_, index) => store.ke
   let parts: unknown;
   try { parts = JSON.parse(key); } catch { return withStorage(() => store.removeItem(name)); }
   if (!Array.isArray(parts) || ![2, 3].includes(parts.length) || !parts.every(part => typeof part === 'string')) return withStorage(() => store.removeItem(name));
-  track(sendsKey(parts[0], parts[1]), JSON.stringify(parts), undefined, left, name);
+  if (key !== JSON.stringify(parts)) return withStorage(() => store.removeItem(name));
+  track(sendsKey(parts[0], parts[1]), key, undefined, left);
 }));
 
 function subscribe(listener: () => void) {
