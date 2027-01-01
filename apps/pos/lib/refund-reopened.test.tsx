@@ -497,7 +497,8 @@ it('k2: signed out and in while the refund is sent, which the store then applies
 
 const heldAtStripe = (id: string): object => ({ code: 'needs_admin', id, reason: 'held_at_stripe', message: 'Check the payment' });
 const tooMuch = (id: string): object => ({ results: [{ id, status: 'rejected', error: { code: 'quantity_exceeds', message: 'Too much' } }] });
-it.each([['holds for a manager', 409, heldAtStripe], ['refuses', 200, tooMuch]])('k6: signed out and in while the refund is sent, which the store then %s: Refund is off until the limit has run out and the order is read once more', async (_, status, body) => {
+const empty = () => undefined;
+it.each([['holds for a manager', 409, heldAtStripe], ['refuses', 200, tooMuch], ['does not take (401)', 401, empty], ['does not take (403)', 403, empty]])('k6: signed out and in while the refund is sent, which the store then %s: Refund is off until the limit has run out and the order is read once more', async (_, status, body) => {
   const held = await signOutAndInBeforeTheAnswer(), refund = store.asks[1];
   await offUntilTheLimit(held, ask => ask.lose(status, body(store.commands[0].id)));
   expect([store.itemsRefunded(), store.commands.length]).toEqual([0, 1]);

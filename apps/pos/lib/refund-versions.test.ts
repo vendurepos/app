@@ -647,7 +647,8 @@ it('refundAtVersion leaves its input alone', () => {
 
 it('the sheet passes both readers', () => {
   const sheet = readFileSync(resolve(__dirname, 'refund-sheet.tsx'), 'utf8');
-  expect(sheet).toMatch(/sendTillRefund\(refunds!, storeRefundTransport\(session, units\), envelope, wire, \{\s*readVersion:/);
+  expect(sheet).toMatch(/const store = storeRefundTransport\(session, units\);[\s\S]*?const transport: typeof store = \{ send: \(batch\) => \{[^}]*return store\.send\(batch\);/);
+  expect(sheet).toMatch(/sendTillRefund\(refunds!, transport, envelope, wire, \{\s*readVersion:/);
   expect(sheet).toContain('(await readCapabilities(session, vendureConnector))?.orderRefund');
   expect(sheet).toContain('getVendureOrder({ ...sessionContext(session), signal }, payload.orderId)');
   expect(sheet).toContain('refundFromOrder(');

@@ -24,13 +24,13 @@ function add(key: string, open: number, changed: number) {
 }
 
 /** How long a send may stay open after its refunds collection closed: a write stuck in the till's storage never ends it (#1474).
- * Also how long it stays open after its answer was lost, because the store may still save the refund (#1482).
+ * Also how long it stays open when its answer was lost, did not settle the refund (it needs a manager) or could not be stored by the till: the store may have saved the refund, or may still save it (#1482, #1504).
  * Not zero: a request can still be out when the till signs out, and signing in to the same store with another channel opens another database,
  * without the pending record that would block a second refund. The longest send takes 170 s: 4 POSTs of 30 s, 3 version reads between them,
  * then an order read and a last version read, 10 s each. Another retry or a longer limit must raise this number. */
 export const SEND_END_AFTER_CLOSE_MS = 3 * 60_000;
 
-/** The refunds whose answer was lost, by address, order and refund; each ends its send, which is still open. */
+/** The refunds whose answer was lost, did not settle them (needs a manager) or could not be stored by the till, by address, order and refund; each ends its send, which is still open. */
 const holds = new Map<string, (changed: number) => void>();
 
 /** The refund has a definite end, from the store or a manager: a send of it that is held open ends at once. */
@@ -38,7 +38,7 @@ export function endRefundHold(url: string, orderId: string, clientRefundId: stri
   holds.get(JSON.stringify([url, orderId, clientRefundId]))?.(1);
 }
 
-/** `changed`: read the order again. `unchanged`: this send changed nothing. `unknown`: its answer was lost, so it stays open until the limit or `endRefundHold`. */
+/** `changed`: read the order again. `unchanged`: this send changed nothing. `unknown`: its answer was lost, did not settle the refund (it needs a manager) or could not be stored by the till, so it stays open until the limit or `endRefundHold`. */
 export type RefundSendEnding = 'changed' | 'unchanged' | 'unknown';
 
 /** Counts a refund send as open; the returned function says, once, how it ended. After `changed` the store's answer is known, so an earlier send of the same refund is not held any more. */
