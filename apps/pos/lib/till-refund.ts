@@ -355,7 +355,7 @@ export function refundDoubt(attempt: RefundAttempt): RefundDoubt | null {
   return { orderId: payload.orderId, totalMinor, givenUpMinor };
 }
 
-export type RefundMessage = { text: string; sendAgain: boolean; signInAgain: boolean; done: boolean; doubt?: RefundDoubt };
+export type RefundMessage = { text: string; sendAgain: boolean; signInAgain: boolean; done: boolean; doubt?: RefundDoubt; notSent?: boolean };
 
 /** The till refuses below 0 (#525) and the plugin refuses 0 (#469), so show the rounding-exceeds text straight away. */
 export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttempt, currency: string, t: AppT, precision = minorUnitDigits(currency)):

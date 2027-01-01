@@ -71,6 +71,9 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
   // The envelope Send again resends; while it is set the form and the start button stay hidden.
   const [resend, setResend] = useState<OrderRefundEnvelope | null>(null);
   const [correction, setCorrection] = useState<RefundCorrection | null>(null);
+  // The store's answer was not stored: its write can still end, or a press can wait behind it, so this sheet cannot know what a new refund
+  // would repeat. It shows only the message until the order is opened again (#1510).
+  const [gaveUp, setGaveUp] = useState(false);
   // One refund per opened form: every tap of Refund sends these ids, so a repeat is the same refund, never a second.
   const [ids, setIds] = useState<{ id: string; clientRefundId: string } | null>(null);
   const mintIds = () => setIds({ id: mintUuid(), clientRefundId: mintUuid() });
@@ -83,6 +86,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     setRecord(null);
     setResend(null);
     setCorrection(null);
+    setGaveUp(false);
     if (!refunds) return;
     let cancelled = false;
     void pendingRefund(refunds, order.id).then((record) => {
@@ -194,13 +198,13 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
       if (rejected) onReload();
       if (done) onRefunded();
     } catch {
+      const sent = ending !== 'unchanged';
+      // Nothing was sent again, so what the page says of the earlier send is still true.
+      if (!sent && !fresh) return setMessage(current => current && { ...current, notSent: true });
+      if (sent) { setResend(null); setGaveUp(true); }
       setRecord(null);
       setCorrection(null);
-      const sent = ending !== 'unchanged';
-      // A stuck write blocks every later send of this order until a reload, so Send again is not offered (#1510).
-      if (sent) setResend(null);
-      setMessage({ text: sent ? t('vendurepos.refund_sheet.answer_not_saved') : fresh ? t('vendurepos.refund_sheet.failed') : t('vendurepos.till_refund.pending'),
-        sendAgain: false, signInAgain: false, done: false });
+      setMessage({ text: sent ? t('vendurepos.refund_sheet.answer_not_saved') : t('vendurepos.refund_sheet.failed'), sendAgain: false, signInAgain: false, done: false });
       mintIds();
     } finally {
       inFlight.current = false;
@@ -257,6 +261,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
       {held && record ? <RefundNeedsAdminNotice reason={held.reason} message={stripe ? undefined : held.message}
         onCheckAgain={needsRegister ? undefined : () => void send(() => record.envelope, false)} release={release} /> : null}
       {message && (!held || stripe || message.signInAgain) ? <Text testID="refund-message">{message.text}</Text> : null}
+      {message?.notSent ? <Text testID="refund-not-sent">{t('vendurepos.refund_sheet.not_sent')}</Text> : null}
       {message?.doubt ? <Button testID="refund-ask-manager" disabled={sending} onPress={async () => {
         const approved = await approveDoubt(message.doubt!);
         if (approved) setMessage(current => current !== message ? current : {
@@ -280,7 +285,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
           <Button testID="refund-correction-cancel" variant="secondary" disabled={sending} onPress={() => { setCorrection(null); setMessage(null); }}><Text>{t('vendurepos.refund_sheet.cancel')}</Text></Button>
         </HStack>
       ) : null}
-      {!resend && !correction && !formOpen ? (
+      {!gaveUp && !resend && !correction && !formOpen ? (
         lines.length > 0 || payable.amountMinor > 0 || payable.shippingMinor > 0 ? needsRegister ?? (
           <>
             <Button testID="refund-start" disabled={sending || stale} onPress={() => { setMessage(null); mintIds(); setFormOpen(true); }}><Text>{t('vendurepos.refund_sheet.start')}</Text></Button>
@@ -288,7 +293,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
           </>
         ) : elsewhere
       ) : null}
-      {!resend && !correction && formOpen ? (
+      {!gaveUp && !resend && !correction && formOpen ? (
         <VStack testID="refund-form" className="gap-2">
           {elsewhere}
           {lines.map((line) => (

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { RefundNeedsAdminNoticeProps } from '@tallyui/components';
-import type { VendureOrder } from '@tallyui/connector-vendure';
+import { vendureRefundable, type VendureOrder } from '@tallyui/connector-vendure';
 import { formatMoney, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
 import { addPosRefundCollection, mintUuid, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
 import { Window } from 'happy-dom';
@@ -28,7 +28,7 @@ vi.mock('@tallyui/components', () => {
   const Box = ({ testID, children }: { testID?: string; children?: ReactNode }) => createElement('div', { 'data-testid': testID }, children);
   return {
     HStack: Box, VStack: Box, Input: Box, Label: Box, Text: Box, Switch: Box, OrderCustomer: Box,
-    RefundNeedsAdminNotice: (props: RefundNeedsAdminNoticeProps) => { notice.props = props; return null; },
+    RefundNeedsAdminNotice: (props: RefundNeedsAdminNoticeProps) => { notice.props = props; return createElement('div', { 'data-testid': 'needs-admin' }); },
     OrderDetail: ({ footerSlot }: { footerSlot: ReactNode }) => createElement('div', null, footerSlot),
     RecordTabs: ({ tabs }: { tabs: { content: ReactNode }[] }) => tabs[0].content,
     InputField: ({ testID, onChangeText }: { testID: string; onChangeText(text: string): void }) =>
@@ -38,10 +38,10 @@ vi.mock('@tallyui/components', () => {
   };
 });
 vi.mock('./refund-end-sheet', () => ({ useRefundEndSheet: () => ({ approve: vi.fn(), approveDoubt: vi.fn(), dialog: null }) }));
-vi.mock('./sign-in-again', () => ({ SignInAgain: () => null }));
+vi.mock('./sign-in-again', () => ({ SignInAgain: () => createElement('div', { 'data-testid': 'sign-in-again' }) }));
 vi.mock('./use-app-t', () => ({ useAppT: () => englishT }));
 /** e1 and n1: what the next call in till-refund.ts does instead of its own work. One call uses it up. */
-const next = vi.hoisted(() => ({ answerThrows: false, notSent: false }));
+const next = vi.hoisted(() => ({ answerThrows: false, notSent: false, refundedThrows: false }));
 vi.mock('./till-refund', async (importOriginal) => {
   const real = await importOriginal<typeof import('./till-refund')>();
   const once = (key: keyof typeof next) => { const on = next[key]; next[key] = false; return on; };
@@ -119,19 +119,22 @@ afterEach(async () => {
   act(() => root.unmount());
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  Object.assign(next, { answerThrows: false, notSent: false });
+  vi.useRealTimers();
+  Object.assign(next, { answerThrows: false, notSent: false, refundedThrows: false });
   await database?.close(); // k5 on its own has no database and no store.
   expect(store?.unexpected ?? []).toEqual([]);
 });
 const SHEETS = { OrderSheet, RefundSheet };
 /** `sheets`: those of a page loaded again. */
 type TillProps = { open: boolean; register?: RegisterSession; sheets?: typeof SHEETS };
+const page = { left: 0, stale: false }; // The order as the refund sheet last got it: how many items are left, and whether it is still to be read again.
 /** The till screen around the sheet, wired as till-screen.tsx: it stays when the order is closed. */
 function Till({ open, register = registerSession, sheets = SHEETS }: TillProps) {
   const openSessionId = useOpenSessionId(register);
   return open ? createElement(sheets.OrderSheet, { session, row: { id: 'order-1' } as never, timezone: 'UTC', onClose: () => {}, capabilities,
-    footer: (order, reload, stale) => createElement(sheets.RefundSheet, { key: order.id, order, stale, session, cashierRef: 'sam', refunds, registerSession: register,
-      deviceId: 'd1', openSessionId, capabilities, onRefunded: reload, onReload: reload }) }) : null;
+    footer: (order, reload, stale) => Object.assign(page, { left: vendureRefundable(order).lines[0]?.refundableQuantity, stale }) && createElement(sheets.RefundSheet, {
+      key: order.id, order, stale, session, cashierRef: 'sam', refunds, registerSession: register, deviceId: 'd1', openSessionId, capabilities, onReload: reload,
+      onRefunded: () => { if (next.refundedThrows) throw new Error('onRefunded'); reload(); } }) }) : null;
 }
 const show = (open: boolean, rest: Omit<TillProps, 'open'> = {}) => act(async () => root.render(createElement(Till, { open, ...rest })));
 const reopen = async () => { await show(false); await show(true); };
@@ -642,12 +645,14 @@ it('k1: the write of the answer never settles: signed out and in, Refund is off 
   await refundTheItemLeft();
 });
 
-// s1 to s14 (app#1510): the store has answered, and the till cannot store the answer. The numbers are the rows of the table in the issue's spec; row 9 is h2d, row 10 is h2e and r3.
+// s1 to s19 (app#1510): the store has answered, and the till cannot store the answer. The numbers to s17 are the rows of the tables in the issue's specs; row 9 is h2d and h2g, row 10 is h2e and r3.
 const NOT_SAVED = englishT('vendurepos.refund_sheet.answer_not_saved'), PENDING = englishT('vendurepos.till_refund.pending'), LOST = englishT('vendurepos.till_refund.unknown'), DISK_FULL = 'database or disk is full';
 const REFUNDED = englishT('vendurepos.till_refund.applied', { amount: formatMoney({ amount: 952, currency: 'EUR' })! });
 /** The text above the buttons, and whether Send again is off; undefined when it is not there. */
 const shown = () => [find('refund-message')?.textContent, find<HTMLButtonElement>('refund-send-again')?.disabled];
 const submitButton = () => find<HTMLButtonElement>('refund-submit');
+/** The line under the text when a second send did not go out, or null. */
+const notSent = () => find('refund-not-sent')?.textContent ?? null, NOT_SENT = englishT('vendurepos.refund_sheet.not_sent');
 
 /** What the till's storage does with an answer: `refuses` resolves with an error, as RxDB refuses a write; `waits` until `free` is called, which stores it or refuses it;
  * `throws` as SQLite does on a full disk. `seen` counts the writes; `restore` gives the storage back. */
@@ -695,20 +700,35 @@ async function waitForTheWrite({ refund, limit, held }: Awaited<ReturnType<typeo
   expect([shown(), submitButton()?.disabled, limit.size, held.size]).toEqual([[undefined, undefined], true, 1, 0]);
 }
 
-/** The form stays open and off, without Send again, until the limit of the hold has run out and the order is read once more; then it is on, with `left` items. */
-async function offUntilTheOrderIsRead({ refund, limit, held }: Awaited<ReturnType<typeof sendTheFirst>>, left: number) {
-  const state = () => [...shown(), submitButton()?.disabled, limit.size, held.size, entryNames()];
+/** All the text of the sheet, then what there is to press or fill in: only NOT_SAVED once the sheet gave up on the store's answer. */
+const sheet = () => [find('refund-sheet')?.textContent, ...['refund-start', 'refund-form', 'refund-submit', 'refund-send-again'].filter(testID => find(testID))];
+
+/** Only the message is there, also once the limit of the hold has run out and the order, with `left` items, is read once more. `kinds`: what the till has asked for so far. */
+async function onlyTheMessageFromNowOn({ refund, limit, held }: Awaited<ReturnType<typeof sendTheFirst>>, left: number, kinds: Ask['kind'][] = ['order', 'refund']) {
+  const state = () => [sheet(), limit.size, held.size, entryNames(), { ...page }], sends = store.commands.length;
   await settle(refund);
-  expect(state()).toEqual([NOT_SAVED, undefined, true, 0, 1, [entryName(session.url, 'order-1')]]);
-  expect(store.kinds()).toEqual(['order', 'refund']);
+  expect([state(), store.kinds()]).toEqual([[[NOT_SAVED], 0, 1, [entryName(session.url, 'order-1')], { left: 2, stale: true }], kinds]);
   await runTimers(held);
-  await asked('order', 'refund', 'order');
-  expect(state()).toEqual([NOT_SAVED, undefined, true, 0, 0, []]);
-  await deliver(store.asks[2]);
+  await asked(...kinds, 'order');
+  expect(state()).toEqual([[NOT_SAVED], 0, 0, [], { left: 2, stale: true }]);
+  await deliver(store.asks[kinds.length]);
   await settle(refund);
-  expect(state()).toEqual([NOT_SAVED, undefined, false, 0, 0, []]);
-  expect(find('refund-form')?.textContent).toContain(`${left} left to refund`);
-  expect([store.kinds(), store.commands.length]).toEqual([['order', 'refund', 'order'], 1]);
+  expect([state(), store.kinds(), store.commands.length]).toEqual([[[NOT_SAVED], 0, 0, [], { left, stale: false }], [...kinds, 'order'], sends]);
+}
+
+/** The order opened again in the same page, its first refund still pending: Send again and no Refund. `saved` refunds are at the store. */
+async function reopenedStillPending(refund: Ask, saved: number) {
+  await reopen();
+  await settle(refund);
+  expect([shown(), startButton(), submitButton(), store.itemsRefunded(), await records()]).toEqual([[PENDING, false], null, null, saved, ['pending']]);
+}
+
+/** The order opened again in the same page, its first refund stored after all: Refund is on, for the item that is left. */
+async function reopenedWithOneLeft(refund: Ask) {
+  await reopen();
+  await settle(refund);
+  expect([shown(), startButton()?.disabled, store.itemsRefunded(), await records()]).toEqual([[undefined, undefined], false, 1, ['applied']]);
+  await refundTheItemLeft();
 }
 
 /** Runs `work` and returns the messages of the promises it left rejected with nobody listening. */
@@ -724,26 +744,30 @@ async function unhandledIn(work: () => Promise<void>) {
   return unhandled.mock.calls.map(([error]) => error instanceof Error ? error.message : String(error));
 }
 
-it('s1: the store saves the refund and the till cannot store the answer: the page says so without Send again, and Refund is off until the limit has run out and the order is read once more', async () => {
-  const sending = await refuseTheFirst();
-  await offUntilTheOrderIsRead(sending, 1);
-  expect([store.itemsRefunded(), await records()]).toEqual([1, ['pending']]);
+it('s1: the store saves the refund and the till cannot store the answer: only the message is there from then on, and the order opened again offers Send again, which sends the same refund', async () => {
+  const sending = await refuseTheFirst(), { refund, write } = sending;
+  await onlyTheMessageFromNowOn(sending, 1);
+  await reopenedStillPending(refund, 1);
+  write.restore();
+  expect(await press('refund-send-again')).toBe(true);
+  await settle(refund);
+  expect([shown(), store.commands, store.itemsRefunded(), await records()]).toEqual([[REFUNDED, undefined], Array(2).fill(store.commands[0]), 1, ['applied']]);
 });
 
 it('s2: the store refuses the refund and the till cannot store that either: the same, with both items left', async () => {
   const sending = await sendTheFirst(), write = breakTheWrite('refuses');
   await act(async () => sending.refund.lose(200, tooMuch(store.commands[0].id)));
   await until(() => expect(write.seen).toHaveBeenCalledOnce());
-  await offUntilTheOrderIsRead(sending, 2);
-  expect([store.itemsRefunded(), await records()]).toEqual([0, ['pending']]);
+  await onlyTheMessageFromNowOn(sending, 2);
+  await reopenedStillPending(sending.refund, 0);
 });
 
-it('s3: the write of the answer never ends: once its limit has run out the page says so, and Refund is off as in s1', async () => {
+it('s3: the write of the answer never ends: once its limit has run out the page says so, and the rest is as in s1', async () => {
   const sending = await sendTheFirst(), write = breakTheWrite('waits');
   await waitForTheWrite(sending, write);
   await runTimers(sending.limit);
-  await offUntilTheOrderIsRead(sending, 1);
-  expect([store.itemsRefunded(), await records(), write.seen.mock.calls.length]).toEqual([1, ['pending'], 1]);
+  await onlyTheMessageFromNowOn(sending, 1);
+  await reopenedStillPending(sending.refund, 1);
   await act(async () => write.free(true));
   await until(async () => expect(await records()).toEqual(['applied']));
 });
@@ -774,7 +798,7 @@ it('s4: the write of the answer ends before its limit: the refund is shown, and 
   expect(limit.size).toBe(0);
 });
 
-it.each([['stored', true, 'applied'], ['refused', false, 'pending']] as const)('s5: the write of the answer ends after its limit, and is %s: the page does not change, and nothing is left unhandled', async (_, stores, status) => {
+it.each([['stored', true, 'applied'], ['refused', false, 'pending']] as const)('s5: the write of the answer ends after its limit, and is %s: the page does not change, nothing is left unhandled, and the order opened again goes by the record', async (_, stores, status) => {
   const sending = await sendTheFirst(), write = breakTheWrite('waits');
   expect(await unhandledIn(async () => {
     await waitForTheWrite(sending, write);
@@ -784,9 +808,10 @@ it.each([['stored', true, 'applied'], ['refused', false, 'pending']] as const)('
     await act(async () => write.free(stores));
     await settle(sending.refund);
     expect(await records()).toEqual([status]);
-    await offUntilTheOrderIsRead(sending, 1);
+    await onlyTheMessageFromNowOn(sending, 1);
   })).toEqual([]);
   expect([store.itemsRefunded(), await records()]).toEqual([1, [status]]);
+  await (stores ? reopenedWithOneLeft(sending.refund) : reopenedStillPending(sending.refund, 1));
 });
 
 it('s6: the limit of the write does not count while the store has not answered', async () => {
@@ -827,7 +852,7 @@ it.each([['saved', 1], ['did not save', 0]] as const)('s7: the answer is lost, a
   expect([store.itemsRefunded(), store.kinds(), await records()]).toEqual([saved, ['order', 'refund'], ['pending']]);
 });
 
-it('s8: Send again is answered and the till cannot store it: no Send again, and one hold, counted from that answer', async () => {
+it('s8: Send again is answered and the till cannot store it: only the message is there, with one hold, counted from that answer', async () => {
   const { refund, held } = await loseTheAnswer(), [before] = held.keys(), limit = holdReadTimeouts(REFUND_WRITE_TIMEOUT_MS);
   await reopen();
   await asked('order', 'refund', 'order');
@@ -841,18 +866,10 @@ it('s8: Send again is answered and the till cannot store it: no Send again, and 
   await deliver(store.asks[3]);
   await until(() => expect(write.seen).toHaveBeenCalledOnce());
   await settle(refund);
-  const state = () => [...shown(), startButton()?.disabled, waiting(), limit.size, held.size];
-  expect([state(), held.has(before), entryNames()]).toEqual([[NOT_SAVED, undefined, true, WAITING, 0, 1], false, [entryName(session.url, 'order-1')]]);
-  await runTimers(held);
-  await asked('order', 'refund', 'order', 'refund', 'order');
-  expect([state(), entryNames()]).toEqual([[NOT_SAVED, undefined, true, null, 0, 0], []]);
-  await deliver(store.asks[4]);
-  await settle(refund);
-  expect([state(), store.kinds().length]).toEqual([[NOT_SAVED, undefined, false, null, 0, 0], 5]);
+  expect([held.has(before), held.size]).toEqual([false, 1]);
+  await onlyTheMessageFromNowOn({ refund, limit, held }, 1, ['order', 'refund', 'order', 'refund']);
   expect(store.commands).toEqual(Array(2).fill(store.commands[0]));
-  expect([store.itemsRefunded(), await records()]).toEqual([1, ['pending']]);
-  expect(await press('refund-start')).toBe(true);
-  expect(find('refund-form')?.textContent).toContain('1 left to refund');
+  await reopenedStillPending(refund, 1);
 });
 
 it('s11: after s1 the page is loaded again: Send again is there, sends the same refund and shows it, and Refund is off until what is left of the limit has run out', async () => {
@@ -876,16 +893,13 @@ it('s11: after s1 the page is loaded again: Send again is there, sends the same 
   expect([startButton()?.disabled, waiting(), store.commands.length, store.itemsRefunded()]).toEqual([false, null, 2, 1]);
 });
 
-it('s12: after s1 and its limit Refund is pressed in the same database: the first refund still waits, so no second one reaches the store', async () => {
+it('s12: after s1 and its limit the order is opened again in the same database: the first refund still waits, so no second one can start', async () => {
   const sending = await refuseTheFirst(), { refund, held, write } = sending;
-  await offUntilTheOrderIsRead(sending, 1);
+  await onlyTheMessageFromNowOn(sending, 1);
   write.restore();
-  expect(await press('refund-submit')).toBe(true);
-  await until(() => expect(shown()).toEqual([PENDING, false]));
-  await settle(refund);
-  expect([shown(), submitButton(), startButton()]).toEqual([[PENDING, false], null, null]);
-  expect([store.commands.length, store.itemsRefunded(), await records()]).toEqual([1, 1, ['pending']]);
-  expect([store.kinds(), held.size, entryNames()]).toEqual([['order', 'refund', 'order'], 0, []]);
+  await reopenedStillPending(refund, 1);
+  expect([(await refundOne()).stoppedAt, await press('refund-submit')]).toEqual(['refund-start', false]);
+  expect([store.commands.length, store.itemsRefunded(), held.size, entryNames()]).toEqual([1, 1, 0, []]);
 });
 
 it('s13: the till cannot read whether a refund is pending as the order is opened: the page says so, and not to check the amounts', async () => {
@@ -908,9 +922,79 @@ it('s14: the storage throws on the write of the answer, so the write never ends:
   expect(await unhandledIn(async () => {
     await waitForTheWrite(sending, write);
     await runTimers(sending.limit);
-    await offUntilTheOrderIsRead(sending, 1);
+    await onlyTheMessageFromNowOn(sending, 1);
+    await reopenedStillPending(sending.refund, 1);
   })).toEqual([DISK_FULL]);
-  expect([store.itemsRefunded(), await records()]).toEqual([1, ['pending']]);
+});
+
+it('s15: the write of the answer ends only after the limit of the hold: no Refund that could wait behind it, so nothing goes out as it ends', async () => {
+  const sending = await sendTheFirst(), write = breakTheWrite('waits'), { refund } = sending;
+  await waitForTheWrite(sending, write);
+  await runTimers(sending.limit);
+  await onlyTheMessageFromNowOn(sending, 1);
+  expect([(await refundOne()).stoppedAt, await press('refund-submit'), await records()]).toEqual(['refund-start', false, ['pending']]);
+  await act(async () => write.free(true));
+  await until(async () => expect(await records()).toEqual(['applied']));
+  await settle(refund);
+  expect([sheet(), store.commands.length, store.itemsRefunded()]).toEqual([[NOT_SAVED], 1, 1]);
+  await reopenedWithOneLeft(refund);
+});
+
+it('s16: Check again on a refund held for a manager is answered and the till cannot store it: only the message is there, without Check again', async () => {
+  const { refund, held } = await loseTheAnswer(), limit = holdReadTimeouts(REFUND_WRITE_TIMEOUT_MS);
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'refund');
+  await act(async () => store.asks[2].lose(409, heldAtStripe(store.commands[1].id)));
+  await settle(refund, store.asks[2]);
+  expect([find('needs-admin') !== null, store.itemsRefunded()]).toEqual([true, 0]);
+  const write = breakTheWrite('refuses');
+  await act(async () => notice.props!.onCheckAgain!());
+  await until(() => store.asks[3].deliver());
+  await until(() => expect(write.seen).toHaveBeenCalledOnce());
+  await onlyTheMessageFromNowOn({ refund, limit, held }, 1, ['order', 'refund', 'refund', 'refund']);
+  expect([find('needs-admin'), store.itemsRefunded(), store.commands]).toEqual([null, 1, Array(3).fill(store.commands[0])]);
+});
+
+it('s17: the corrected refund is answered and its write never ends: only the message is there, without the correction', async () => {
+  const sending = await sendTheFirst(), { refund, limit } = sending;
+  await act(async () => refund.lose(200, { results: [{ id: store.commands[0].id, status: 'rejected',
+    error: { code: 'amount_mismatch', message: 'Other rounding', data: { expectedRoundingMinor: -2 } } }] }));
+  await asked('order', 'refund', 'order');
+  await settle(refund);
+  const write = breakTheWrite('waits');
+  expect([await press('refund-correction-confirm'), await records()]).toEqual([true, ['rejected']]);
+  await asked('order', 'refund', 'order', 'refund');
+  await deliver(store.asks[3]);
+  await until(() => expect(write.seen).toHaveBeenCalledOnce());
+  await runTimers(limit);
+  await onlyTheMessageFromNowOn(sending, 1, ['order', 'refund', 'order', 'refund']);
+  expect([find('refund-correction-confirm'), store.itemsRefunded(), (await records()).sort()]).toEqual([null, 1, ['pending', 'rejected']]);
+});
+
+it('s18: the answer is stored and the till fails after that: only the message is there, also after the new read of the order', async () => {
+  const { refund } = await sendTheFirst();
+  next.refundedThrows = true;
+  await deliver(refund);
+  await asked('order', 'refund', 'order');
+  await settle(refund);
+  expect([sheet(), page, store.commands.length, store.itemsRefunded(), await records()]).toEqual([[NOT_SAVED], { left: 1, stale: false }, 1, 1, ['applied']]);
+});
+
+it('s19: the write of the answer has 20 seconds: 19 seconds after the answer the page says nothing, and 1.1 seconds later it does', async () => {
+  await start('EUR', true);
+  await deliver(store.asks[0]);
+  expect(await refundOne()).toEqual(first);
+  await asked('order', 'refund');
+  const write = breakTheWrite('waits'), real = setTimeout;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  // The real wait lets the promises behind a timer end; vi.waitFor would move the fake time.
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); await new Promise(resolve => real(resolve, 20)); });
+  await deliver(store.asks[1]);
+  for (let tries = 0; tries < 50 && !write.seen.mock.calls.length; tries++) await pass(0);
+  await pass(19_000);
+  expect([write.seen.mock.calls.length, shown()]).toEqual([1, [undefined, undefined]]);
+  await pass(1_100);
+  expect(sheet()).toEqual([NOT_SAVED]);
 });
 
 // l1 and l2 (app#1482): the store saves the refund only after the till has lost its answer and the new sheet has read the order.
@@ -1089,18 +1173,47 @@ it("h2c: a refund stopped by another refund's pending record was not sent, so it
   expect([held.size, entryNames(), store.kinds().length, store.commands.length]).toEqual([0, [], 4, 1]);
 });
 
-it('h2d: Send again fails before it is sent: that says nothing of the first send, so the hold stays', async () => {
-  const { refund, held } = await loseTheAnswer();
-  const timers = [...held.keys()];
+/** `again` sends the refund a second time, and the till's storage fails before anything goes out. */
+async function failsBeforeItIsSent(refund: Ask, again: () => unknown) {
   const read = vi.spyOn(refunds, 'findOne').mockImplementationOnce(() => { throw new Error('The storage of the till fails'); });
-  expect(await press('refund-send-again')).toBe(true);
+  await act(async () => { await again(); });
   await until(() => expect(read).toHaveBeenCalled());
   await settle(refund);
-  expect(shown()).toEqual([PENDING, false]);
+}
+
+it('h2d: Send again fails before it is sent: that says nothing of the first send, so its text, Send again and the hold stay', async () => {
+  const { refund, held } = await loseTheAnswer();
+  const timers = [...held.keys()];
+  await failsBeforeItIsSent(refund, () => press('refund-send-again'));
+  expect([shown(), notSent(), startButton(), submitButton()]).toEqual([[LOST, false], NOT_SENT, null, null]);
   expect([store.commands.length, [...held.keys()]]).toEqual([1, timers]);
   await signOutAndIn();
   await settle(refund);
   expect([startButton()?.disabled, held.size]).toEqual([true, 1]);
+});
+
+it('h2g: Send again fails before it is sent, after a first send answered 401: signing in and Send again stay, and the refund still goes out', async () => {
+  const { refund } = await sendTheFirst(), ended = englishT('vendurepos.till_refund.unauthorized');
+  await act(async () => refund.lose(401));
+  await settle(refund);
+  const state = () => [shown(), notSent(), find('sign-in-again') !== null, startButton(), submitButton(), store.commands.length, store.itemsRefunded()];
+  expect(state()).toEqual([[ended, false], null, true, null, null, 1, 0]);
+  await failsBeforeItIsSent(refund, () => press('refund-send-again'));
+  expect(state()).toEqual([[ended, false], NOT_SENT, true, null, null, 1, 0]);
+  expect(await press('refund-send-again')).toBe(true);
+  await settle(refund);
+  expect([shown(), notSent(), store.itemsRefunded()]).toEqual([[REFUNDED, undefined], null, 1]);
+});
+
+it.each([['held_at_stripe', englishT('vendurepos.till_refund.held_at_stripe', { detail: 'Check the payment' })], ['session_closed', undefined]])('h2g: Check again fails before it is sent (%s): the notice stays as it was, with Check again', async (reason, text) => {
+  const { refund, held } = await sendTheFirst();
+  await act(async () => refund.lose(409, { ...heldAtStripe(store.commands[0].id), reason }));
+  await settle(refund);
+  const state = () => [shown(), find('needs-admin') !== null, notice.props?.reason, typeof notice.props?.onCheckAgain, startButton(), submitButton()];
+  const before = [[text, undefined], true, reason, 'function', null, null], timers = [...held.keys()];
+  expect([state(), notSent(), timers.length]).toEqual([before, null, 1]);
+  await failsBeforeItIsSent(refund, () => notice.props!.onCheckAgain!());
+  expect([state(), notSent(), [...held.keys()], store.commands.length, store.itemsRefunded(), await records()]).toEqual([before, NOT_SENT, timers, 1, 0, ['pending']]);
 });
 
 it('h2e: a first send fails before it is sent: it holds nothing, and Refund is on again without a new read of the order', async () => {
