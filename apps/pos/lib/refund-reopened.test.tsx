@@ -697,9 +697,9 @@ it('h2c: only a known answer to the same refund ends a hold, and no other send r
   const timers = [...held.keys()];
   expect(timers).toHaveLength(1);
   // B is stopped by A's pending record, then B is answered, then A is not sent, then A ends with an error.
-  for (const ending of [['B', 'unchanged'], ['B', 'changed'], ['A', 'unchanged'], ['A', 'changed', false]] as const) {
-    await send(...ending);
-    expect([ending, sends(), [...held.keys()]]).toEqual([ending, ['open 1, changed 0'], timers]);
+  for (const [id, ending, answered] of [['B', 'unchanged', true], ['B', 'changed', true], ['A', 'unchanged', true], ['A', 'changed', false]] as const) {
+    await send(id, ending, answered);
+    expect([[id, ending, answered], sends(), [...held.keys()]]).toEqual([[id, ending, answered], ['open 1, changed 0'], timers]);
   }
   await send('A', 'changed');
   expect([sends(), held.size]).toEqual([[expect.stringMatching(/^open 0, changed [1-9]/)], 0]);

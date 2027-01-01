@@ -12,7 +12,7 @@ const sendsKey = (url: string, orderId: string) => JSON.stringify([url, orderId]
 /** One entry per order with an open send, its value only the time in ms: a reload must not turn Refund on (#1482). */
 const OPEN_KEY = 'vendurepos.refund_open.';
 /** Without storage (the native app), or when a call throws, sends are in memory only. */
-const withStorage = (use: (store: Storage) => void) => { try { use(globalThis.localStorage); } catch { /* In memory only. */ } };
+const withStorage = (run: (store: Storage) => void) => { try { run(globalThis.localStorage); } catch { /* In memory only. */ } };
 const remember = (key: string) => withStorage(store => store.setItem(OPEN_KEY + key, String(Date.now())));
 
 function add(key: string, open: number, changed: number) {
