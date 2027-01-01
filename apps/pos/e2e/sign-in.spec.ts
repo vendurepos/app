@@ -1329,6 +1329,37 @@ test('a till update the store rejects shows in the header', async ({ page }) => 
   expect(cspConsole).toEqual([]);
 });
 
+test('with the till clock an hour ahead of the store, opening the register asks first, then opens (#1493)', async ({ page }) => {
+  await page.clock.install({ time: new Date(Date.now() + 3_600_000) });
+  const commands: SentCommand[] = [];
+  const results = new Map<string, CommandResult>();
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/tally/v1/commands')) commands.push(...request.postDataJSON().commands);
+  });
+  page.on('response', async (response) => {
+    if (response.request().method() !== 'POST' || !response.url().endsWith('/tally/v1/commands')) return;
+    for (const result of ((await response.json().catch(() => ({}))).results ?? []) as CommandResult[]) results.set(result.id, result);
+  });
+  const opening = () => commands.find(({ type }) => type === 'register.session.open');
+  await signIn(page);
+  await expect(page.getByTestId('signed-in-store')).toHaveText(`Signed in to ${STORE_URL}`);
+  const card = page.getByTestId('open-register-card');
+  const open = card.getByTestId('open-register-button');
+  await card.getByTestId('open-register-amount').fill('100.00');
+  await open.click();
+  await expect(card).toContainText(/This device's clock shows .* but the online store's shows /);
+  await expect(open).toHaveText('Open anyway');
+  expect(opening()).toBeUndefined();
+  // The card ignores a press within 500 ms of asking (TallyUI's CONFIRM_PRESS_GUARD_MS), read from the page's clock.
+  await page.clock.fastForward(1_000);
+  await open.click();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId('register-open-panel')).toBeVisible();
+  await expect.poll(() => results.get(opening()?.id ?? '')?.status, { timeout: 30_000 }).toBe('applied');
+  expect(await cspViolations(page)).toEqual([]);
+  expect(cspConsole).toEqual([]);
+});
+
 test('a manager drops a refused till update at the store, and the till sends what waited behind it (#1102)', async ({ page }) => {
   const milkResults: CommandResult[] = [];
   await page.route('**/tally/v1/commands', async (route) => {
