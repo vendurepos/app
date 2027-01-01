@@ -20,6 +20,11 @@ export function customerNoteErrorText(code: CustomerNoteFailure, t: AppT): strin
   return code === 'forbidden' ? t('vendurepos.customer_notes.forbidden') : t('vendurepos.customer_notes.failed');
 }
 
+/** What the sheet says above the note box while the notes are being read, and when they couldn't be. */
+export function customerNotesReadText(read: 'reading' | 'failed', t: AppT): string {
+  return read === 'failed' ? t('vendurepos.customer_notes.unread') : t('vendurepos.customer_notes.reading');
+}
+
 export type CustomerNote = { id: string; text: string };
 
 /** One Admin API read of the customer's notes; throws on HTTP or GraphQL errors; [] when the customer is not found (customer: null). */
@@ -51,27 +56,28 @@ export async function addCustomerNote(context: SyncContext, customerId: string, 
     const body = await response.json().catch(() => null);
     if (body?.errors?.some?.((error?: { extensions?: { code?: string } }) => error?.extensions?.code === 'FORBIDDEN')) return { error: 'forbidden' };
     if (response.ok && body?.data?.addNoteToCustomer) return { ok: true }; // Saved, even beside another error: a second try would save it twice.
-    if (body?.errors?.length || (response.status >= 400 && response.status < 500)) return { error: 'failed' }; // The store refused it: not saved.
+    if (body?.errors?.length || (response.status >= 400 && response.status < 500 && response.status !== 408)) return { error: 'failed' }; // The store answered with an error.
     return { error: 'unknown' };
   } catch {
     return { error: 'unknown' };
   }
 }
 
-/** The customer's notes: [] until the read answers, when customerId is null, and when the read fails or is refused; reload() reads again. */
-export function useCustomerNotes(session: Session, customerId: string | null): { notes: CustomerNote[]; reload(): void } {
+/** The customer's notes: [] until the read answers, when customerId is null, and when the read fails or is refused; `read` tells an empty list from one not read yet or not readable; reload() reads again. */
+export function useCustomerNotes(session: Session, customerId: string | null): { notes: CustomerNote[]; read: 'reading' | 'done' | 'failed'; reload(): void } {
   const [notes, setNotes] = useState<CustomerNote[]>([]);
+  const [read, setRead] = useState<'reading' | 'done' | 'failed'>('reading');
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
-    setNotes([]);
+    setNotes([]); setRead('reading');
     if (customerId === null) return;
     let cancelled = false;
     const controller = new AbortController();
     void listCustomerNotes({ ...sessionContext(session), signal: controller.signal }, customerId).then(found => {
-      if (!cancelled) setNotes(found);
-    }, () => {});
+      if (!cancelled) { setNotes(found); setRead('done'); }
+    }, () => { if (!cancelled) setRead('failed'); });
     return () => { cancelled = true; controller.abort(); };
   }, [session, customerId, generation]);
   const reload = useCallback(() => setGeneration(current => current + 1), []);
-  return { notes, reload };
+  return { notes, read, reload };
 }

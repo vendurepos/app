@@ -129,10 +129,15 @@ it('addCustomerNote maps no clear answer to unknown: a 5xx without a GraphQL err
   expect(await resultFor(new TypeError('Failed to fetch'))).toEqual({ error: 'unknown' });
 });
 
+it('addCustomerNote maps a 408, and a 500 that carries the note without an error, to unknown (#1508)', async () => {
+  expect(await resultFor(new Response('Request Timeout', { status: 408 }))).toEqual({ error: 'unknown' });
+  expect(await resultFor(Response.json({ data: { addNoteToCustomer: { id: 'c1' } } }, { status: 500 }))).toEqual({ error: 'unknown' });
+});
+
 it('customerNoteErrorText words each code in full', () => {
   expect(customerNoteErrorText('forbidden', englishT)).toBe("This till's role can't add notes to the store's customers. Ask the store's admin to add the Update customer permission.");
   expect(customerNoteErrorText('failed', englishT)).toBe("The store didn't save this note. Try again.");
-  expect(customerNoteErrorText('unknown', englishT)).toBe("The store didn't answer, so this note may already be saved. Open this customer again to check before you add it again.");
+  expect(customerNoteErrorText('unknown', englishT)).toBe("The store didn't answer, so this note may already be saved. Close this customer and open it again to check before you add the note again.");
 });
 
 // app#1476: the hook rendered for real, against a store that answers only when told to.
@@ -212,8 +217,9 @@ it('a note whose answer is lost may be saved: the sheet says so, keeps the text 
   await step(() => typeNote('Oat milk'));
   await step(() => pressAdd());
   await sent(ADD_CUSTOMER_NOTE_MUTATION)[0].lose();
-  expect(page.textContent).toContain("The store didn't answer, so this note may already be saved. Open this customer again to check before you add it again.");
+  expect(page.textContent).toContain("The store didn't answer, so this note may already be saved. Close this customer and open it again to check before you add the note again.");
   expect(typedNote).toBe('Oat milk');
+  await step(() => {}, 60_000);
   expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(1);
   expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(1);
   await step(() => pressAdd());
@@ -224,4 +230,127 @@ it('a note whose answer is lost may be saved: the sheet says so, keeps the text 
   expect(typedNote).toBe('');
   expect(page.textContent).not.toContain('may already be saved');
   expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(2);
+});
+
+const UNREAD = "This customer's notes couldn't be read, so there may be notes that aren't shown here. Check the connection. Then close this customer and open it again.";
+const READING = "Reading this customer's notes…";
+const UNKNOWN = "The store didn't answer, so this note may already be saved. Close this customer and open it again to check before you add the note again.";
+const FAILED = "The store didn't save this note. Try again.";
+const FORBIDDEN = "This till's role can't add notes to the store's customers. Ask the store's admin to add the Update customer permission.";
+const notesAnswer = (...texts: string[]) => ({ data: { customer: { id: 'c1', history: { items: texts.map((note, index) => ({ id: `h${index}`, isPublic: false, data: { note } })) } } } });
+const savedAnswer = { data: { addNoteToCustomer: { id: 'c1' } } };
+const failedAnswer = { errors: [{ message: 'Internal server error', extensions: { code: 'INTERNAL_SERVER_ERROR' } }], data: null };
+const forbiddenAnswer = { errors: [{ message: 'You are not currently authorized', extensions: { code: 'FORBIDDEN' } }], data: null };
+/** Types the note, presses Add note and gives back that one request. */
+async function sendNote(text: string): Promise<Call> {
+  const before = sent(ADD_CUSTOMER_NOTE_MUTATION).length;
+  await step(() => typeNote(text));
+  await step(() => pressAdd());
+  expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(before + 1);
+  return sent(ADD_CUSTOMER_NOTE_MUTATION)[before];
+}
+async function openSheetAndLoseNote() {
+  startSilentStore();
+  await showSheet(true);
+  await (await sendNote('Oat milk')).lose();
+  expect(page.textContent).toContain(UNKNOWN);
+}
+
+it('the sheet says it is reading the notes, and says nothing once the read answers, also with no notes (#1508)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  expect(page.textContent).toContain(READING);
+  expect(page.textContent).not.toContain(UNREAD);
+  await sent(CUSTOMER_NOTES_QUERY)[0].answer(notesAnswer());
+  expect(page.textContent).not.toContain(READING);
+  expect(page.textContent).not.toContain(UNREAD);
+});
+
+it('the sheet says the notes could not be read when the read is lost or refused (#1508)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  await sent(CUSTOMER_NOTES_QUERY)[0].lose();
+  expect(page.textContent).toContain(UNREAD);
+  expect(page.textContent).not.toContain(READING);
+  await showSheet(false);
+  await showSheet(true);
+  expect(page.textContent).not.toContain(UNREAD);
+  await sent(CUSTOMER_NOTES_QUERY)[1].answer(forbiddenAnswer);
+  expect(page.textContent).toContain(UNREAD);
+  expect(page.textContent).not.toContain(READING);
+});
+
+it('after a lost note, opening the customer again reads the notes again and says so when that read is lost too (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await showSheet(false);
+  await showSheet(true);
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(2);
+  await sent(CUSTOMER_NOTES_QUERY)[1].lose();
+  expect(page.textContent).toContain(UNREAD);
+});
+
+it('after a lost note, opening the customer again shows the note when the store saved it (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await showSheet(false);
+  await showSheet(true);
+  await sent(CUSTOMER_NOTES_QUERY)[1].answer(notesAnswer('Oat milk'));
+  expect(page.textContent).toContain('Oat milk');
+  expect(page.textContent).not.toContain(UNREAD);
+  expect(page.textContent).not.toContain(READING);
+});
+
+it('a refused second try of a lost note still says the note may be saved (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await step(() => pressAdd());
+  await sent(ADD_CUSTOMER_NOTE_MUTATION)[1].answer(failedAnswer);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
+  await step(() => pressAdd());
+  expect(page.textContent).not.toContain(UNKNOWN);
+  await sent(ADD_CUSTOMER_NOTE_MUTATION)[2].answer(forbiddenAnswer);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FORBIDDEN);
+});
+
+it('after a lost note, another text shows its own error, and the lost text typed again is still in doubt (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await (await sendNote('Soy milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(FAILED);
+  expect(page.textContent).not.toContain(UNKNOWN);
+  await (await sendNote('  Oat milk ')).answer(failedAnswer);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
+});
+
+it('a saved second try ends the doubt: the same text refused later is not saved (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await (await sendNote('Oat milk')).answer(savedAnswer);
+  await (await sendNote('Oat milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(FAILED);
+  expect(page.textContent).not.toContain(UNKNOWN);
+});
+
+it('closing the sheet ends the doubt: the same text refused after opening again is not saved (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await showSheet(false);
+  await showSheet(true);
+  await (await sendNote('Oat milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(FAILED);
+  expect(page.textContent).not.toContain(UNKNOWN);
+});
+
+it('the hook: a reload after a failed read is reading again, then gives what the new read gives (#1508)', async () => {
+  startSilentStore();
+  await show(storeA, 'c1');
+  await calls[0].lose();
+  expect(shown.read).toBe('failed');
+  await step(() => shown.reload());
+  expect(shown.read).toBe('reading');
+  await calls[1].answer(notesAnswer('Oat milk'));
+  expect(shown.read).toBe('done');
+  expect(shown.notes).toEqual([{ id: 'h0', text: 'Oat milk' }]);
+  await step(() => shown.reload());
+  await calls[2].lose();
+  expect(shown.read).toBe('failed');
+  expect(shown.notes).toEqual([]);
 });
