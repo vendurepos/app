@@ -235,6 +235,62 @@ const forbidden = JSON.stringify({ errors: [{ message: 'Forbidden', extensions: 
 const signedIn = JSON.stringify({ data: { activeAdministrator: { id: '1' } } });
 const saveForbidden = "This till's role can't add or change the store's customers. Ask the store's admin to add the Create customer and Update customer permissions.";
 const refusals = [[403, signedIn, saveForbidden], [401, JSON.stringify({ data: { activeAdministrator: null } }), SESSION_ENDED_TEXT]] as const;
+const sharedDefault = { ...billingRaw, defaultShippingAddress: true };
+const singleRefusal = { error: "The store didn't save this customer: Too busy." };
+async function refusingStore(addresses: typeof billingRaw[], mutation: string, probe?: string) {
+  const customer = { ...raw, createdAt: row.createdAt, addresses };
+  const requests: Parameters<typeof writes>[0] = [];
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (_url, init) => {
+    const request = JSON.parse(init!.body as string);
+    requests.push(request);
+    const query: string = request.query;
+    if (query.includes('activeAdministrator')) return new Response(probe);
+    if (query.includes(`${mutation}(`)) return new Response(probe ? forbidden : JSON.stringify({ errors: [{ message: 'Too busy' }] }));
+    const data = query.includes('query List') ? { customers: { totalItems: 1, items: [customer] } }
+      : query.includes('query Addresses') ? { customer } : { createCustomerAddress: { id: 'n1' } };
+    return new Response(JSON.stringify({ data }));
+  }));
+  const stored = (await readCustomerAddresses(context, row.id))!;
+  return { stored, mutations: () => writes(requests).map(request => request.query) };
+}
+it.each(['billing', 'shipping'] as const)('reports a partial save when removing the shared %s flag is refused', async kind => {
+  const { stored, mutations } = await refusingStore([sharedDefault], 'updateCustomerAddress');
+  const edited = { ...stored, [kind]: { ...stored[kind], city: 'Bath' } };
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited })).resolves.toStrictEqual({
+    error: 'The store refused a part of this change: Too busy. Another part may be saved. Close this customer and open it again to check.',
+    unclear: true,
+  });
+  expect(mutations()).toStrictEqual([expect.stringContaining('createCustomerAddress('), expect.stringContaining('updateCustomerAddress(')]);
+});
+it.each(refusals)('marks a shared shipping change as unclear on %i after creating the address', async (_, probe, error) => {
+  const { stored, mutations } = await refusingStore([sharedDefault], 'updateCustomerAddress', probe);
+  const edited = { ...stored, shipping: { ...stored.shipping, city: 'Bath' } };
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited })).resolves.toStrictEqual({ error, unclear: true });
+  expect(mutations()).toStrictEqual([expect.stringContaining('createCustomerAddress('), expect.stringContaining('updateCustomerAddress(')]);
+});
+it('reports a clear refusal when changing a separate shipping address', async () => {
+  const { stored, mutations } = await refusingStore([billingRaw, shippingRaw], 'updateCustomerAddress');
+  const edited = { ...stored, shipping: { ...stored.shipping, city: 'Bath' } };
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited })).resolves.toStrictEqual(singleRefusal);
+  expect(mutations()).toStrictEqual([expect.stringContaining('updateCustomerAddress(')]);
+});
+it('reports a clear refusal when adding the first billing address to a customer with no addresses', async () => {
+  const { stored, mutations } = await refusingStore([], 'createCustomerAddress');
+  const edited = { billing: { address1: '5 Mill Lane', country: 'GB' } };
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited })).resolves.toStrictEqual(singleRefusal);
+  expect(mutations()).toStrictEqual([expect.stringContaining('createCustomerAddress(')]);
+});
+it('reports a clear refusal when changing the only stored billing address', async () => {
+  const { stored, mutations } = await refusingStore([billingRaw], 'updateCustomerAddress');
+  const edited = { billing: { ...stored.billing, city: 'Bath' } };
+  await expect(saveCustomer(context, row, values, englishT, { stored, edited })).resolves.toStrictEqual(singleRefusal);
+  expect(mutations()).toStrictEqual([expect.stringContaining('updateCustomerAddress(')]);
+});
+it('reports a clear refusal when only the last name changes and the shared address stays the same', async () => {
+  const { stored, mutations } = await refusingStore([sharedDefault], 'updateCustomer');
+  await expect(saveCustomer(context, row, { ...values, lastName: 'King' }, englishT, { stored, edited: stored })).resolves.toStrictEqual(singleRefusal);
+  expect(mutations()).toStrictEqual([expect.stringContaining('updateCustomer(')]);
+});
 it.each(refusals)('marks a change as unclear on %i when the fields precede the refused address', async (_, probe, error) => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customers: { totalItems: 1, items: [raw] } } })))
