@@ -12,10 +12,11 @@ export const CUSTOMER_NOTE_OPTIONS = { take: 100, sort: { createdAt: 'DESC' }, f
 export const ADD_CUSTOMER_NOTE_MUTATION = `mutation AddCustomerNote($input: AddNoteToCustomerInput!) {
   addNoteToCustomer(input: $input) { id }
 }`;
-/** Why a note did not save: the till's role lacks the permission, or anything else. Worded at render by customerNoteErrorText (9.3by). */
-export type CustomerNoteFailure = 'forbidden' | 'failed';
+/** Why a note is not known to be saved: the till's role lacks the permission, the store refused it, or ('unknown') no clear answer came, so it may be saved (#1508). Worded at render by customerNoteErrorText (9.3by). */
+export type CustomerNoteFailure = 'forbidden' | 'failed' | 'unknown';
 
 export function customerNoteErrorText(code: CustomerNoteFailure, t: AppT): string {
+  if (code === 'unknown') return t('vendurepos.customer_notes.unknown');
   return code === 'forbidden' ? t('vendurepos.customer_notes.forbidden') : t('vendurepos.customer_notes.failed');
 }
 
@@ -47,11 +48,12 @@ export async function addCustomerNote(context: SyncContext, customerId: string, 
       body: JSON.stringify({ query: ADD_CUSTOMER_NOTE_MUTATION, variables: { input: { id: customerId, note: trimmed, isPublic: false } } }),
     });
     if (response.status === 403) return { error: 'forbidden' };
-    const body = await response.json();
-    if (body.errors?.some((error: { extensions?: { code?: string } }) => error.extensions?.code === 'FORBIDDEN')) return { error: 'forbidden' };
-    return response.ok && body.data?.addNoteToCustomer ? { ok: true } : { error: 'failed' };
+    const body = await response.json().catch(() => null);
+    if (body?.errors?.some?.((error?: { extensions?: { code?: string } }) => error?.extensions?.code === 'FORBIDDEN')) return { error: 'forbidden' };
+    if (body?.errors?.length || (response.status >= 400 && response.status < 500)) return { error: 'failed' }; // The store refused it: not saved.
+    return response.ok && body?.data?.addNoteToCustomer ? { ok: true } : { error: 'unknown' };
   } catch {
-    return { error: 'failed' };
+    return { error: 'unknown' };
   }
 }
 

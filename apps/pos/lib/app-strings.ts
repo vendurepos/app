@@ -552,6 +552,7 @@ export const APP_EN = {
   'vendurepos.customer_sheet.add_note': 'Add note',
   'vendurepos.customer_notes.forbidden': "This till's role can't add notes to the store's customers. Ask the store's admin to add the Update customer permission.",
   'vendurepos.customer_notes.failed': "The store didn't save this note. Try again.",
+  'vendurepos.customer_notes.unknown': "The store didn't answer, so this note may already be saved. Open this customer again to check before you add it again.",
   'vendurepos.customer_sheet.no_orders': 'No orders yet',
   'vendurepos.customer_sheet.order': 'Order {reference}',
   'vendurepos.customer_sheet.save': 'Save',
