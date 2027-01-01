@@ -247,6 +247,7 @@ async function refusingStore(addresses: typeof billingRaw[], mutation: string, p
     if (query.includes('activeAdministrator')) return new Response(probe);
     if (query.includes(`${mutation}(`)) return new Response(probe ? forbidden : JSON.stringify({ errors: [{ message: 'Too busy' }] }));
     const data = query.includes('query List') ? { customers: { totalItems: 1, items: [customer] } }
+      : query.includes('createCustomer(') ? { createCustomer: raw }
       : query.includes('query Addresses') ? { customer } : { createCustomerAddress: { id: 'n1' } };
     return new Response(JSON.stringify({ data }));
   }));
@@ -309,9 +310,42 @@ it('reports a 403 without uncertainty for a fields-only change', async () => {
     .mockResolvedValueOnce(new Response(signedIn)));
   await expect(saveCustomer(context, row, { ...values, lastName: 'King' }, englishT)).resolves.toStrictEqual({ error: saveForbidden });
 });
+it.each(['billing', 'shipping'])('reports uncertainty when clearing the shared %s flag is refused after creating the customer', async kind => {
+  const { mutations } = await refusingStore([sharedDefault], 'updateCustomerAddress');
+  const edited = { [kind]: { address1: '5 Mill Lane', country: 'GB' } };
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited })).resolves.toStrictEqual({ error: addressUnknown, unclear: true });
+  expect(mutations()).toStrictEqual([expect.stringContaining('createCustomer('), expect.stringContaining('createCustomerAddress('),
+    expect.stringContaining('updateCustomerAddress(')]);
+});
+it.each(refusals)('reports uncertainty on %i when clearing the shared billing flag after creating the customer', async (_, probe) => {
+  const { mutations } = await refusingStore([sharedDefault], 'updateCustomerAddress', probe);
+  const edited = { billing: { address1: '5 Mill Lane', country: 'GB' } };
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited })).resolves.toStrictEqual({ error: addressUnknown, unclear: true });
+  expect(mutations()).toStrictEqual([expect.stringContaining('createCustomer('), expect.stringContaining('createCustomerAddress('),
+    expect.stringContaining('updateCustomerAddress(')]);
+});
+const addedWithoutAddress = "The customer was added without the address. Edit the customer to add it. The store didn't save this customer: Too busy.";
+it('explains a refused billing change after creating a customer with separate defaults', async () => {
+  const { mutations } = await refusingStore([billingRaw, shippingRaw], 'updateCustomerAddress');
+  const edited = { billing: { address1: '5 Mill Lane', country: 'GB' } };
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited })).resolves.toStrictEqual({ error: addedWithoutAddress, unclear: true });
+  expect(mutations()).toStrictEqual([expect.stringContaining('createCustomer('), expect.stringContaining('updateCustomerAddress(')]);
+});
+it('explains a refused list read after creating the customer and sends no address mutation', async () => {
+  const stub = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ errors: [{ message: 'Too busy' }] })));
+  vi.stubGlobal('fetch', stub);
+  const edited = { billing: { address1: '5 Mill Lane', country: 'GB' } };
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited })).resolves.toStrictEqual({ error: addedWithoutAddress, unclear: true });
+  expect(stub).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(stub.mock.calls[0][1]!.body as string).query).toContain('createCustomer(');
+  expect(JSON.parse(stub.mock.calls[1][1]!.body as string).query).toContain('query List');
+});
 it.each(refusals)('explains a %i on the only address after creating the customer', async (_, probe, reason) => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customers: { totalItems: 1, items: [raw] } } })))
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
     .mockResolvedValueOnce(new Response(forbidden))
     .mockResolvedValueOnce(new Response(probe)));
@@ -322,6 +356,7 @@ it.each(refusals)('explains a %i on the only address after creating the customer
 it('reports only address uncertainty on a 403 on the second address after creating the customer', async () => {
   const stub = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customers: { totalItems: 1, items: [raw] } } })))
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomerAddress: { id: 'a1' } } })))
     .mockResolvedValueOnce(new Response(forbidden))
@@ -329,11 +364,12 @@ it('reports only address uncertainty on a 403 on the second address after creati
   vi.stubGlobal('fetch', stub);
   const edited = { billing: { address1: '5 Mill Lane', country: 'GB' }, shipping: { address1: '6 Mill Lane', country: 'GB' } };
   await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited })).resolves.toStrictEqual({ error: addressUnknown, unclear: true });
-  expect(stub).toHaveBeenCalledTimes(5);
+  expect(stub).toHaveBeenCalledTimes(6);
 });
 it('reports the create and an unclear address when the store stops answering', async () => {
   const stub = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customers: { totalItems: 1, items: [raw] } } })))
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
     .mockRejectedValue(new TypeError('Failed to fetch'));
   vi.stubGlobal('fetch', stub);
@@ -351,6 +387,7 @@ it('reports the create and an unclear address when the store stops answering', a
 it.each([1, 2])('reports a refusal on the last of %i addresses after creating the customer', async count => {
   const stub = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customers: { totalItems: 1, items: [raw] } } })))
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })));
   if (count === 2) stub.mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomerAddress: { id: 'a1' } } })));
   vi.stubGlobal('fetch', stub.mockResolvedValueOnce(new Response(JSON.stringify({ errors: [{ message: 'Bad postcode' }] }))));
@@ -358,7 +395,7 @@ it.each([1, 2])('reports a refusal on the last of %i addresses after creating th
   const edited = count === 1 ? { billing } : { billing, shipping: { ...billing, address1: '6 Mill Lane' } };
   const error = count === 1 ? "The customer was added without the address. Edit the customer to add it. The store didn't save this customer: Bad postcode." : addressUnknown;
   await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited })).resolves.toStrictEqual({ error, unclear: true });
-  expect(stub).toHaveBeenCalledTimes(2 + count);
+  expect(stub).toHaveBeenCalledTimes(3 + count);
 });
 it('follows billing for a shipping address shown as Same as billing, and refuses an incomplete or removed address before any request', async () => {
   const shared = { billing: { address1: '12 Engine Row', city: 'London', country: 'GB' }, shipping: { address1: '12 Engine Row', city: 'London', country: 'GB' } };
