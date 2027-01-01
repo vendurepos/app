@@ -255,6 +255,7 @@ it('a later page the store never answers ends in the notice at 10 seconds, keeps
   expect(list).toMatchObject({ loading: true, notice: null });
   await wait(1);
   expect(list).toMatchObject({ loading: false, notice: failed });
+  expect(list.hasMore).toBe(true);
   expect(ids()).toEqual(['c1']);
   await step(() => list.loadMore());
   expect(calls).toHaveLength(3);
@@ -263,6 +264,26 @@ it('a later page the store never answers ends in the notice at 10 seconds, keeps
   expect(list).toMatchObject({ loading: false, notice: null });
   await step(() => list.reload());
   expect(stillOpen(storeA)).toHaveLength(1);
+});
+
+it('after a search whose first page fails, Load more is not offered and asks for nothing; Retry reads the first page (#1496)', async () => {
+  startSilentStore();
+  await show(storeA);
+  await calls[0].answer(page(['c1'], 100));
+  expect(list.hasMore).toBe(true);
+  await show(storeA, 'ann');
+  await wait(300);
+  await wait(10_000);
+  expect(list).toMatchObject({ loading: false, notice: failed, hasMore: false });
+  expect(ids()).toEqual(['c1']);
+  expect(calls).toHaveLength(2);
+  await step(() => list.loadMore());
+  expect(calls).toHaveLength(2);
+  await step(() => list.reload());
+  expect(calls).toHaveLength(3);
+  await calls[2].answer(page(['a1', 'a2'], 3));
+  expect(ids()).toEqual(['a1', 'a2']);
+  expect(list).toMatchObject({ loading: false, notice: null, hasMore: true });
 });
 
 it('a new search ends the older request, and only the newer answer shows', async () => {
