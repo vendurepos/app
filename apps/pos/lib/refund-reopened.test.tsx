@@ -962,7 +962,8 @@ it('s17: the corrected refund is answered and its write never ends: only the mes
   await asked('order', 'refund', 'order');
   await settle(refund);
   const write = breakTheWrite('waits');
-  expect([await press('refund-correction-confirm'), await records()]).toEqual([true, ['rejected']]);
+  expect(await records()).toEqual(['rejected']);
+  expect(await press('refund-correction-confirm')).toBe(true);
   await asked('order', 'refund', 'order', 'refund');
   await deliver(store.asks[3]);
   await until(() => expect(write.seen).toHaveBeenCalledOnce());
