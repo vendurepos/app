@@ -894,6 +894,8 @@ it('s13: the till cannot read whether a refund is pending as the order is opened
   await show(false);
   const read = vi.spyOn(refunds, 'findOne').mockImplementationOnce(() => { throw new Error('The storage of the till fails'); });
   await show(true);
+  await asked('order', 'order');
+  await deliver(store.asks[1]);
   await until(() => expect(read).toHaveBeenCalled());
   await settle();
   expect([shown(), startButton()?.disabled]).toEqual([[englishT('vendurepos.refund_sheet.pending_unread'), undefined], false]);
