@@ -296,6 +296,45 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
     for (const orderRefund of [2, 3, 4]) expect(refundVersion({ orderCreate: 1, orderRefund })).toBe(orderRefund === 4 ? 4 : 2);
   });
 
+  it.each([undefined, 'check-1'])('#1495 T1: version 5 sends an empty list with cashier check %s', (cashierCheckId) => {
+    const version = refundVersion({ orderCreate: 1, orderRefund: 5 }, cashierCheckId);
+    expect(buildRefundEnvelope(sale, draft, { ...till, cashierCheckId }, 2, ids, version))
+      .toMatchObject({ version: 5, payload: { seenRefundIds: [] } });
+  });
+
+  it('#1495 T2: version 5 includes every refund in payment order, even a failed one', () => {
+    const source = order([{ ...refundOf('L2', 1), id: 'z' }, { ...refundOf('L2', 1), id: 'b', state: 'Failed' }]);
+    source.payments!.push({ ...source.payments![0], id: 'p2', refunds: [{ ...refundOf('L1', 1), id: 'a' }] });
+    const version = refundVersion({ orderCreate: 1, orderRefund: 5 });
+    const envelope = buildRefundEnvelope(source, draft, till, 2, ids, version);
+    expect(envelope).toMatchObject({ version: 5, payload: { seenRefundIds: ['z', 'b', 'a'] } });
+  });
+
+  it.each([[undefined, 1], [1, 1], [2, 2], [3, 3], [4, 4]] as const)(
+    '#1495 T3: store at %s keeps its earlier payload even with a refund on the order', (orderRefund, version) => {
+      const source = order([refundOf('L2', 1)]);
+      const from = { ...till, cashierCheckId: 'check-1' };
+      const negotiated = refundVersion(orderRefund === undefined ? undefined : { orderCreate: 1, orderRefund }, from.cashierCheckId);
+      const envelope = buildRefundEnvelope(source, draft, from, 2, ids, negotiated);
+      expect(envelope.version).toBe(version);
+      expect(envelope.payload).not.toHaveProperty('seenRefundIds');
+      expect(envelope.payload).toStrictEqual({ ...buildRefundEnvelope(order(), draft, till, 2, ids).payload,
+        ...(version >= 3 ? { cashierCheckId: 'check-1' } : {}) });
+    });
+
+  it('#1495 T4: a store at 6 gets version 5', () => {
+    expect(refundVersion({ orderCreate: 1, orderRefund: 6 })).toBe(5);
+  });
+
+  it.each(['T7', 'T8'])('#1495 %s: correcting rounding or confirming Stripe keeps the original list with new ids', row => {
+    const sent = buildRefundEnvelope(order([refundOf('L2', 1)]), draft, till, 2, ids, 5);
+    const { envelope } = row === 'T7' ? correctedRefund(sent, mismatch(-2, 0))!
+      : confirmedRefund(sent, refusal(sent, 'found_refunds_unconfirmed', { foundRefundsMinor: 1000 }).outcome)!;
+    expect(envelope.id).not.toBe(sent.id);
+    expect(envelope.payload.clientRefundId).not.toBe(sent.payload.clientRefundId);
+    expect(envelope).toMatchObject({ version: 5, payload: { seenRefundIds: ['rf-L2'] } });
+  });
+
   it('C1: a refused partial gets a corrected amount, fresh ids and timestamps, but keeps the cashier’s choices', () => {
     const sent = { ...v2(sale, draft), attempt: 3 };
     const fresh = { id: 'command-2', clientRefundId: 'refund-2', now: '2026-11-30T09:01:00.000Z' };
@@ -395,7 +434,7 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
     const flags = { sendAgain: false, signInAgain: false, done: false };
     const sent = { ...buildRefundEnvelope(sale, { ...draft, restock: false, shippingMinor: 100, adjustmentMinor: -52 }, checkedTill, 2, ids, 4), attempt: 3 };
 
-    it.each([[undefined, 1, 1], [1, 1, 1], [2, 2, 2], [3, 2, 3], [4, 4, 4], [5, 4, 4]] as const)(
+    it.each([[undefined, 1, 1], [1, 1, 1], [2, 2, 2], [3, 2, 3], [4, 4, 4], [5, 5, 5]] as const)(
       'f1: store at %s gets exactly the negotiated envelope with and without a cashier check', (orderRefund, unchecked, checked) => {
         const capabilities = orderRefund === undefined ? undefined : { orderCreate: 1, orderRefund };
         for (const [from, version] of [[till, unchecked], [checkedTill, checked]] as const) {
@@ -405,7 +444,7 @@ describe('order.refund v2 cash rounding and cashier-confirmed corrections', () =
             lines: [{ orderLineId: 'L1', quantity: 2, restock: true }, { orderLineId: 'L2', quantity: 3, restock: true }],
             shippingMinor: 0, adjustmentMinor: 0, ...(version >= 2 ? { cashRoundingMinor: -2 } : {}),
             totalMinor: 2902, destination: 'original_method', reason: 'Damaged', registerId: 'r1', sessionId: 's1', cashierRef: 'sam',
-            ...(version >= 3 && from === checkedTill ? { cashierCheckId } : {}), createdAt: NOW,
+            ...(version >= 3 && from === checkedTill ? { cashierCheckId } : {}), ...(version >= 5 ? { seenRefundIds: [] } : {}), createdAt: NOW,
           }, createdAt: NOW, deviceId: 'd1', attempt: 1 };
           expect(envelope).toStrictEqual(expected);
           expect(JSON.stringify(envelope)).toBe(JSON.stringify(expected));
@@ -798,6 +837,20 @@ describe('refund money at store and ISO precision', () => {
   const base = order();
   const yen = { ...base, currencyCode: 'JPY', lines: [line('L1', 2, 190400), line('L2', 3, 100000)],
     total: 290400, totalWithTax: 290400, payments: base.payments!.map(payment => ({ ...payment, amount: 290400 })) };
+
+  it.each([{ source: yen, iso: 952, raw: 95200 }, { source: { ...base, currencyCode: 'KWD' }, iso: 9520, raw: 952 }])(
+    '#1495 T9: $source.currencyCode at two decimals keeps the sheet ids through a newer wire read', async ({ source, iso, raw }) => {
+      const sale = structuredClone(source);
+      sale.payments![0].refunds.push(refundOf('L2', 1));
+      const envelope = buildRefundEnvelope(sale, draft, till, 2, ids, 5);
+      expect(envelope.payload.totalMinor).toBe(iso);
+      sale.payments![0].refunds.push({ ...refundOf('L2', 1), id: 'later' });
+      const fetch = vi.fn().mockResolvedValue(Response.json({ data: { order: sale } }));
+      vi.stubGlobal('fetch', fetch);
+      const wire = await refundWire(context, envelope, { precision: 2, currency: sale.currencyCode });
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(wire).toMatchObject({ totalMinor: raw, seenRefundIds: ['rf-L2'] });
+    });
 
   it('f6: the question shows yen while the wire keeps the raw Stripe amount', async () => {
     const envelope = buildRefundEnvelope(yen, draft, till, 2, ids, 4);

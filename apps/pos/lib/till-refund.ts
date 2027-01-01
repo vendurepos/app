@@ -121,6 +121,7 @@ export function saleCashRoundingMinor(order: TillOrder, precision: number): numb
 
 /** Version 4 confirms refunds found in Stripe with or without a cashier's check id. Version 3 only adds that id. */
 export function refundVersion(capabilities: ServerCapabilities | undefined, cashierCheckId?: string): RefundVersion {
+  if ((capabilities?.orderRefund ?? 0) >= 5) return 5;
   if ((capabilities?.orderRefund ?? 0) >= 4) return 4;
   if (cashierCheckId && (capabilities?.orderRefund ?? 0) >= 3) return 3;
   return (capabilities?.orderRefund ?? 0) >= 2 ? 2 : 1;
@@ -205,7 +206,7 @@ export function refundDraftProblem(order: TillOrder, draft: RefundAmounts, preci
   return total > limits.moneyMinor + slack ? 'too_much' : null;
 }
 
-/** The order.refund envelope: v1, v2 with the sale's cash rounding, or v3 and v4 with the cashier's check id when present. The plugin is authoritative. */
+/** Take refund ids from the sheet because the wire's later order read may include another till's refund (#1495). */
 export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: RefundTill, precision: number,
   ids?: { id?: string; clientRefundId?: string; now?: string }, version: RefundVersion = 1): OrderRefundEnvelope {
   const id = ids?.id ?? mintUuid();
@@ -227,6 +228,7 @@ export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: 
     reason: draft.reason.trim(),
     registerId: till.registerId, sessionId: till.sessionId, cashierRef: till.cashierRef,
     ...(version >= 3 && till.cashierCheckId ? { cashierCheckId: till.cashierCheckId } : {}),
+    ...(version >= 5 ? { seenRefundIds: (order.payments ?? []).flatMap(payment => payment.refunds.map(refund => refund.id)) } : {}),
     createdAt: now,
   };
   return { id, type: 'order.refund', version: version as OrderRefundEnvelope['version'], payload, createdAt: now, deviceId: till.deviceId, attempt: 1 };
@@ -451,6 +453,7 @@ export function refundMessage(attempt: RefundAttempt, currency: string, t: AppT,
           }), { done: true });
         }
         case 'nothing_to_refund': return message(t('vendurepos.till_refund.nothing'));
+        case 'refunds_changed': return message(t('vendurepos.till_refund.refunds_changed'));
         case 'quantity_exceeds': {
           const rows: { refundableQuantity: number; cancelled?: unknown; refundAsAmount?: true }[] = Array.isArray(error.data?.lines) ? error.data.lines : [];
           const marked = rows.filter(row => row.refundAsAmount === true);

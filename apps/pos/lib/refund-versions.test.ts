@@ -71,7 +71,8 @@ class FakeStore {
     const waits: TransportOutcome = { kind: 'retry', reason: 'needs_admin:session_closed', needsAdmin: { id, reason: 'session_closed', message: 'Ask' } };
     if (!this.max) return refuse('invalid_payload');
     if (version > this.max) return refuse('unsupported_version', this.namesVersion ? { orderRefund: this.max } : undefined);
-    const { foundRefundsMinor, ...rest } = payload as FoundRefundsPayload;
+    const { foundRefundsMinor, seenRefundIds, ...rest } = payload as FoundRefundsPayload;
+    if (version >= 5 ? !Array.isArray(seenRefundIds) : 'seenRefundIds' in payload) return refuse('invalid_payload');
     if (refundPayloadErrors(version >= 4 ? rest : payload, version).length) return refuse('invalid_payload');
     if (version >= 4 && foundRefundsMinor !== undefined && (!Number.isSafeInteger(foundRefundsMinor) || foundRefundsMinor <= 0)) return refuse('invalid_payload');
     const fingerprint = commandFingerprint(command);
@@ -171,6 +172,51 @@ describe('order.refund v4 and refunds found in Stripe', () => {
     expect(attempt.record).toMatchObject({ commandId: envelope.id, id: envelope.payload.clientRefundId, envelope });
     return { outcome: attempt.outcome, ...refundMessage(attempt, 'EUR', englishT), status: attempt.record.status };
   }
+
+  it.each([false, true])('#1495 T5: rollback to 4 drops only the list and keeps the first envelope (resent %s)', async resent => {
+    const store = storeAt(5);
+    const envelope = build(5);
+    expect(envelope.payload).toHaveProperty('seenRefundIds', []);
+    expect(refundAtVersion(envelope, 5)).toStrictEqual(envelope);
+    if (resent) await lost(store, envelope, { reachable: false });
+    store.max = 4;
+    const send = resent ? (await pendingRefund(refunds, 'order-1'))!.envelope : envelope;
+    expect(await press(store, send)).toMatchObject({ ...APPLIED, versions: [5, 4] });
+    expect(store.sent).toStrictEqual([build(5), build(4)]);
+    expect((await refunds.findOne(ids.clientRefundId).exec())!.toJSON().envelope).toStrictEqual(build(5));
+  });
+
+  it.each([3, 2, 1] as const)('#1495 T6: rollback from 5 to %s sends only that version’s keys', async lower => {
+    const store = storeAt(lower);
+    expect(await press(store, build(5))).toMatchObject({ ...APPLIED, versions: [5, lower] });
+    expect(store.sent).toStrictEqual([build(5), build(lower)]);
+  });
+
+  it('#1495 T6b: rollback to 4 keeps the Stripe confirmation and both ids', async () => {
+    const store = storeAt(5, { found: 1000 });
+    const yes = await ask(store, build(5));
+    store.max = 4;
+    store.sent = [];
+    const attempt = await sendTillRefund(refunds, store.transport, yes, undefined, store.readers);
+    expect(attempt).toMatchObject({ kind: 'answered', outcome: APPLIED.outcome, record: { envelope: yes } });
+    const { seenRefundIds, ...payload } = yes.payload as FoundRefundsPayload;
+    expect(seenRefundIds).toEqual([]);
+    expect(payload.foundRefundsMinor).toBe(1000);
+    expect(store.sent).toStrictEqual([yes, { ...yes, version: 4, payload }]);
+  });
+
+  it.each([3, 2, 1])('#1495 T6c: a confirmation at 5 cannot go down to %s', async lower => {
+    const store = storeAt(5, { found: 1000 });
+    const yes = await ask(store, build(5));
+    store.max = lower;
+    for (const resent of [false, true]) {
+      store.sent = [];
+      const answer = await recoveringRefundTransport(store.transport, { ...store.readers, resent }).send([yes]);
+      expect(answer).toMatchObject(resent ? { kind: 'retry', reason: 'unsupported_version' }
+        : { kind: 'results', results: [{ status: 'rejected', error: { code: 'unsupported_version' } }] });
+      expect(store.sent).toStrictEqual([yes]);
+    }
+  });
 
   it('g1: an ordinary refund at 4 is applied in one command', async () => {
     const store = storeAt(4);
@@ -615,7 +661,7 @@ describe('recoveringRefundTransport', () => {
     expect(refusal).toStrictEqual(before);
   });
 
-  it.each(['forbidden', 'quantity_exceeds', 'payment_method_unavailable', 'found_refunds_unconfirmed'])('k2: passes a resend refusal of %s through unchanged', async (code) => {
+  it.each(['forbidden', 'quantity_exceeds', 'refunds_changed', 'payment_method_unavailable', 'found_refunds_unconfirmed'])('k2: passes a resend refusal of %s through unchanged', async (code) => {
     expect(await through([rejected(code)], true).run()).toStrictEqual(rejected(code));
   });
 
