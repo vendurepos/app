@@ -4,6 +4,7 @@ import { addEntryToCart, catalogueEntries, createOrderBuilder, finalizeOrder, to
 import { afterEach, expect, it, vi } from 'vitest';
 import { orderTransport } from './order-transport';
 import type { Session } from './session';
+import { READ_TIMEOUT_MS } from './use-sale-settings';
 
 const session: Session = {
   url: 'http://127.0.0.1:3200/', email: 'cashier@example.com', token: 'test-token',
@@ -14,13 +15,20 @@ const command = { id: 'command-1', type: 'order.create', version: 4 } as never;
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-/** Sends one command through the session's transport and returns the request the fake fetch saw. */
-async function sentRequest(signedIn: Session, sent: CommandEnvelope = command) {
+const infoUrl = 'http://127.0.0.1:3200/tally/v1/info';
+const commandsUrl = 'http://127.0.0.1:3200/tally/v1/commands';
+const listed = { tillClockAtSale: { v: 1 } };
+
+/** Returns the one command request, optionally answering a preceding /info read. */
+async function sentRequest(signedIn: Session, sent: CommandEnvelope | CommandEnvelope[] = command, info?: () => Promise<Response>) {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ results: [] }), { status: 200 }));
+  if (info) fetch.mockImplementationOnce(info);
   vi.stubGlobal('fetch', fetch);
-  await orderTransport(signedIn).send([sent]);
-  expect(fetch).toHaveBeenCalledTimes(1);
-  const [url, init] = fetch.mock.calls[0];
+  await orderTransport(signedIn).send(Array.isArray(sent) ? sent : [sent]);
+  expect(fetch).toHaveBeenCalledTimes(info ? 2 : 1);
+  if (info) expect(fetch.mock.calls[0][0]).toBe(infoUrl);
+  const [url, init] = fetch.mock.calls[info ? 1 : 0];
+  expect(url).toBe(commandsUrl);
   return { url, method: init.method, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) };
 }
 
@@ -93,13 +101,13 @@ function retriedSale() {
   return { createdAt: order.createdAt, sendAt, envelope: toOrderCreateEnvelope({ ...order, sendAt }, 'device-1', 1, { maxVersion: 17 }) };
 }
 
-it('m1: a sale sent with Retry after a time refusal goes without the first-time meta entry', async () => {
+it('m1: Retry after a time refusal omits the first time for a store that does not list it', async () => {
   const { createdAt, sendAt, envelope } = retriedSale();
   const firstTime = [{ key: 'Till clock at sale', value: createdAt }];
   expect(envelope.version).toBe(12);
   expect(envelope.payload.meta).toEqual(firstTime);
 
-  const [sent] = (await sentRequest(session, envelope)).body.commands;
+  const [sent] = (await sentRequest(session, envelope, async () => Response.json({}))).body.commands;
   const { meta: _meta, ...payload } = envelope.payload;
   expect(sent.payload).not.toHaveProperty('meta');
   expect(sent).toEqual({ ...envelope, payload });
@@ -107,10 +115,11 @@ it('m1: a sale sent with Retry after a time refusal goes without the first-time 
   expect(envelope.payload.meta).toEqual(firstTime);
 });
 
-it('m2: another meta entry beside the first time stays in the request', async () => {
+it('m2: another meta entry beside the first time stays in the request to a store that does not list it', async () => {
   const { envelope } = retriedSale();
   const other = { key: 'reference', value: 'ABC' };
-  const [sent] = (await sentRequest(session, { ...envelope, payload: { ...envelope.payload, meta: [other, ...envelope.payload.meta!] } })).body.commands;
+  const sale = { ...envelope, payload: { ...envelope.payload, meta: [other, ...envelope.payload.meta!] } };
+  const [sent] = (await sentRequest(session, sale, async () => Response.json({}))).body.commands;
   expect(sent.payload.meta).toEqual([other]);
 });
 
@@ -120,4 +129,72 @@ it.each([
 ] as const)('m3: %s goes out unchanged', async (_name, type, key) => {
   const sent = { ...retriedSale().envelope, type, payload: { note: 'Gift', meta: [{ key, value: 'ABC' }] } } as CommandEnvelope;
   expect((await sentRequest(session, sent)).body.commands).toEqual([sent]);
+});
+
+it("A1: reads /info with the session's bearer token and keeps the first time for version 1", async () => {
+  const { envelope } = retriedSale();
+  const info = vi.fn(async () => Response.json(listed));
+  const request = await sentRequest(session, envelope, info);
+  expect(info).toHaveBeenCalledWith(infoUrl, expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-token' }) }));
+  expect(request.body.commands).toEqual([envelope]);
+});
+
+it.each([
+  ['missing field', {}], ['null field', { tillClockAtSale: null }], ['boolean field', { tillClockAtSale: true }],
+  ['array field', { tillClockAtSale: [] }], ['version 2', { tillClockAtSale: { v: 2 } }],
+  ['string version', { tillClockAtSale: { v: '1' } }], ['null body', null], ['array body', []],
+] as const)('A2: sends without the first time for a %s', async (_name, body) => {
+  const { envelope } = retriedSale();
+  const { meta: _meta, ...payload } = envelope.payload;
+  const request = await sentRequest(session, envelope, async () => Response.json(body));
+  expect(request.body.commands).toEqual([{ ...envelope, payload }]);
+});
+
+it.each([
+  ['returns 404', async () => Response.json(listed, { status: 404 })],
+  ['returns 500', async () => Response.json(listed, { status: 500 })],
+  ['returns invalid JSON', async () => new Response('not JSON')],
+  ['rejects', async () => { throw new Error('Offline'); }],
+] as const)('A3: sends without the first time when /info %s', async (_name, info) => {
+  const { envelope } = retriedSale();
+  const { meta: _meta, ...payload } = envelope.payload;
+  const request = await sentRequest(session, envelope, info);
+  expect(request.body.commands).toEqual([{ ...envelope, payload }]);
+});
+
+it('A4: sends without the first time when the /info deadline expires', async () => {
+  const { envelope } = retriedSale();
+  const { meta: _meta, ...payload } = envelope.payload;
+  vi.useFakeTimers();
+  try {
+    const request = sentRequest(session, envelope, () => new Promise<Response>(() => {}));
+    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS - 1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(infoUrl, expect.anything());
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await request).body.commands).toEqual([{ ...envelope, payload }]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('A5: keeps the first time then removes it after a plugin rollback', async () => {
+  const { envelope } = retriedSale();
+  const { meta: _meta, ...payload } = envelope.payload;
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ results: [] }))
+    .mockResolvedValueOnce(Response.json(listed)).mockResolvedValueOnce(Response.json({ results: [] }))
+    .mockResolvedValueOnce(Response.json({}));
+  vi.stubGlobal('fetch', fetch);
+  const transport = orderTransport(session);
+  await transport.send([envelope]);
+  await transport.send([envelope]);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([infoUrl, commandsUrl, infoUrl, commandsUrl]);
+  expect(JSON.parse(String(fetch.mock.calls[1][1].body)).commands).toEqual([envelope]);
+  expect(JSON.parse(String(fetch.mock.calls[3][1].body)).commands).toEqual([{ ...envelope, payload }]);
+});
+
+it('A7: reads /info once and sends both retried sales unchanged', async () => {
+  const batch = [retriedSale().envelope, retriedSale().envelope];
+  const request = await sentRequest(session, batch, async () => Response.json(listed));
+  expect(request.body.commands).toEqual(batch);
 });
