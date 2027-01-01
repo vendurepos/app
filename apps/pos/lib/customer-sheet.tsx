@@ -37,7 +37,6 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const [saving, setSaving] = useState(false);
   const counter = useRef(0);
   const noteCounter = useRef(0); // Bumped when the sheet closes or reopens, so a late add answer lands nowhere.
-  const [, setLateNoteAnswer] = useState(0); // A late answer can change the warning on the open sheet.
   const online = useOnline();
   const groupsText = customerGroupsText(row);
   const { notes, read, reload } = useCustomerNotes(session, open && row ? row.id : null);
@@ -80,7 +79,8 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
     setAdding(true); setNoteError(null);
     try {
       const result = await sendCustomerNote(session, row.id, note);
-      if (request !== noteCounter.current) { setLateNoteAnswer(request); return; }
+      // A late answer can change both the list and the warning.
+      if (request !== noteCounter.current) { reload(); return; }
       if ('ok' in result) { setNote(''); reload(); return; }
       if (result.error !== 'unknown') setNoteError(customerNoteErrorText(result.error, t));
     } finally { if (request === noteCounter.current) setAdding(false); }

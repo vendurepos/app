@@ -504,11 +504,27 @@ it('a late success clears the warning after reopening and leaves the typed text 
   const late = await sendNote('Oat milk');
   await showSheet(false);
   await showSheet(true);
+  await sent(CUSTOMER_NOTES_QUERY)[1].answer(notesAnswer());
   await step(() => typeNote('Oat milk'));
   expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain('Oat milk');
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(2);
   await late.answer(savedAnswer);
   expect(typedNote).toBe('Oat milk');
   expect(page.textContent).not.toContain(UNKNOWN);
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(3);
+  await sent(CUSTOMER_NOTES_QUERY)[2].answer(notesAnswer('Oat milk'));
+  expect(page.textContent).toContain('Oat milk');
+});
+
+it('a late answer while the sheet is closed sends no notes query (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  const late = await sendNote('Oat milk');
+  await showSheet(false);
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(1);
+  await late.answer(savedAnswer);
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(1);
 });
 
 it('when two sends overlap, a refusal of the first leaves the lost second send in doubt (#1513)', async () => {
