@@ -179,10 +179,11 @@ const question = '€10.00 of this sale was already refunded in Stripe. Refund a
 
 async function refuse(foundRefundsMinor: number) {
   const last = sent().at(-1)!;
-  const record: PosRefund = { ...pending, status: 'rejected', commandId: last.id, id: last.payload.clientRefundId, envelope: last };
-  await act(async () => answer({ kind: 'answered', record, outcome: { kind: 'rejected', error: {
-    code: 'found_refunds_unconfirmed', message: 'Confirm', data: { foundRefundsMinor },
-  } } }));
+  const error = { code: 'found_refunds_unconfirmed', message: 'Confirm', data: { foundRefundsMinor } };
+  const record: PosRefund = { ...pending, status: 'rejected', commandId: last.id, id: last.payload.clientRefundId, envelope: last, error };
+  // The till stores the refusal before the sheet gets it.
+  await refunds.incrementalUpsert(record);
+  await act(async () => answer({ kind: 'answered', record, outcome: { kind: 'rejected', error } }));
 }
 
 async function ask(foundRefundsMinor = 1000) {
