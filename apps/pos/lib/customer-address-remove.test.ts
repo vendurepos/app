@@ -1,9 +1,14 @@
+// @vitest-environment happy-dom
+import { act, createElement } from 'react';
+// @ts-expect-error The app has react-dom but not @types/react-dom.
+import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SyncContext } from '@tallyui/core';
 import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { addressEditorChange, DELETE_ADDRESS_MUTATION, readSavedAddresses, removableAddresses, removeConfirmText, removeCustomerAddress,
-  SAVED_ADDRESSES_QUERY, savedAddressRole, type SavedAddress } from './customer-address-remove';
+  SAVED_ADDRESSES_QUERY, savedAddressRole, useSavedAddresses, type SavedAddress } from './customer-address-remove';
+import type { Session } from './session';
 
 const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -129,4 +134,29 @@ it.each([
   ['a Remove during a remove', [address('a1', true, true)], { billing: A }, { billing: A }, {}, true, 'ignore'],
 ] as const)('routes %s', (_, removable, stored, current, next, removing, expected) => {
   expect(addressEditorChange(removable ? [...removable] : null, stored, current, next, removing)).toStrictEqual(expected);
+});
+
+it('the saved addresses read ends with its customer, with its sheet, and after 10 seconds', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const signals: AbortSignal[] = [];
+  vi.stubGlobal('fetch', (_url: string, init: RequestInit) => { signals.push(init.signal!); return new Promise(() => {}); });
+  const session = { url: 'https://store.test', token: 't' } as Session;
+  const Probe = ({ id }: { id: string }) => { useSavedAddresses(session, id, 0); return null; };
+  const root = createRoot(document.createElement('div'));
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const show = async (id: string) => { await act(async () => root.render(createElement(Probe, { id }))); await wait(0); };
+  const ended = () => signals.map(signal => signal.aborted);
+  try {
+    await show('c1');
+    expect(ended()).toEqual([false]);
+    await show('c2');
+    expect(ended()).toEqual([true, false]);
+    await wait(10_000);
+    expect(ended()).toEqual([true, true]);
+    await show('c3');
+    expect(ended()).toEqual([true, true, false]);
+    await act(async () => root.unmount());
+    expect(ended()).toEqual([true, true, true]);
+  } finally { await act(async () => root.unmount()); vi.useRealTimers(); }
 });

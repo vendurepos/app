@@ -19,6 +19,7 @@ import { fetchRegisters, registerFilterOptions, type ListedRegister } from './re
 import { sessionContext, type Session } from './session';
 import { useTakenOverSessions, type TakeOverCollections } from './taken-over';
 import { useAppT } from './use-app-t';
+import { readWithTimeout } from './use-sale-settings';
 
 export type OrdersScope = 'store' | 'till';
 export function OrdersPanel({ session, timezone, scope, onScopeChange, till, paymentMethods, registerId, cashier, onOpen }: {
@@ -66,13 +67,16 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, pay
     .filter((value): value is string => !!value))].sort().map(value => ({ value, label: value })), [cashier, till.orders]);
   const customerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const customerRequest = useRef(0);
-  useEffect(() => () => { clearTimeout(customerTimer.current); customerRequest.current++; }, []);
+  const customerRead = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => { clearTimeout(customerTimer.current); customerRequest.current++; customerRead.current?.abort(); }, []);
   const onCustomerSearch = (text: string) => {
     clearTimeout(customerTimer.current);
+    customerRead.current?.abort();
     const request = ++customerRequest.current;
     if (!text.trim()) return;
     customerTimer.current = setTimeout(() => {
-      void searchVendureCustomers(sessionContext(session), text, { limit: 10 }).then(results => {
+      const controller = customerRead.current = new AbortController();
+      void readWithTimeout(signal => searchVendureCustomers({ ...sessionContext(session), signal }, text, { limit: 10 }), controller.signal).then(results => {
         if (request === customerRequest.current) setCustomers(results.filter(c => !isWalkIn(c)).map(({ id, name }) => ({ value: id, label: name })));
       }).catch(() => { /* Keep the last options when the search fails. */ });
     }, ORDER_SEARCH_DEBOUNCE_MS);

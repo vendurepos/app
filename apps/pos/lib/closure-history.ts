@@ -63,13 +63,13 @@ export function useClosureRegisterNames(registers: readonly Pick<ListedRegister,
 }
 
 /** Every listed register's closures (one page of 100 each: the 92-day window at one a day) and its live session's float. */
-export async function fetchChannelClosures(session: Session, storeKey: string, units: VendureMoneyUnits | null): Promise<{
+export async function fetchChannelClosures(session: Session, storeKey: string, units: VendureMoneyUnits | null, signal?: AbortSignal): Promise<{
   closures: Closure[]; registers: ListedRegister[]; floats: Record<string, number>; printable: string[];
 }> {
   if (!units) throw new Error('The store money has not been read');
-  const listed = await fetchRegisters(session);
+  const listed = await fetchRegisters(session, signal);
   const pages = await Promise.all(listed.map(async ({ id }) => {
-    const response = await fetch(`${session.url}/tally/v1/registers/${encodeURIComponent(id)}?take=100`, { headers: sessionContext(session).headers });
+    const response = await fetch(`${session.url}/tally/v1/registers/${encodeURIComponent(id)}?take=100`, { headers: sessionContext(session).headers, signal });
     if (!response.ok) throw new Error(`GET /tally/v1/registers/${id} answered ${response.status}`);
     const body: { session: { countedFloatMinor?: unknown; status?: unknown; movements?: unknown } | null; closures: { items: TallyClosureRead[] } } = vendureRegisterReadToIso(await response.json(), units);
     const float = body.session?.countedFloatMinor;

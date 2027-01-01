@@ -68,3 +68,14 @@ it('does not read or prefill addresses without a tax zone', async () => {
   expect(read).not.toHaveBeenCalled();
   expect(setAddresses).not.toHaveBeenCalled();
 });
+
+it('a read under way outlives its screen and still fills the sale', async () => {
+  let answer!: (found: { billing: typeof billing }) => void;
+  read.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+  const setAddresses = await renderPrefill('screen-closed', zone);
+  act(() => root.unmount());
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls[0][0].signal?.aborted ?? false).toBe(false);
+  await act(async () => answer({ billing }));
+  expect(setAddresses).toHaveBeenCalledWith(billing, undefined);
+});

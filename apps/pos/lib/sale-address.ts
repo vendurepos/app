@@ -7,6 +7,7 @@ import type { AppT } from './app-strings';
 import { ADDRESS_PARTS, readCountries, readCustomerAddresses } from './customer-edit';
 import { defaultStore, sessionContext, sessionKey, type Session } from './session';
 import { adminRejected, canSendWithoutAddress } from './store-health';
+import { readWithTimeout } from './use-sale-settings';
 
 /** /info's taxZone: whether tax follows the address and the default zone's countries. Plugin #743 adds strategy and, for the stock address strategy, shippingOutside. */
 export type TaxZone = { byAddress: boolean; countries: string[]; strategy?: 'default' | 'address' | 'custom'; shippingOutside?: string[] };
@@ -107,6 +108,7 @@ export function useSaleAddressPrefill(sale: Sale, session: Session, taxZone: Tax
   useEffect(() => {
     const key = customerId === null ? null : `${orderId}|${customerId}`;
     if (!claimPrefill(prefillSeen, { key, cart, hasAddress: pinned, orderCreate, taxZone })) return;
+    // Never ended with the screen: it is claimed once per sale and customer, and the address it pins decides the sale's tax.
     void readCustomerAddresses(sessionContext(session), customerId!).then(read => {
       const now = saleRef.current;
       if (!read || !lateReadApplies({ settled: prefillSettled, key: key!, now, orderId, customerId: customerId! })) return;
@@ -123,7 +125,11 @@ export function useSaleCountries(session: Session, wanted: boolean, retryKey: st
   useEffect(() => {
     if (!wanted) return;
     let read = countryReads.get(session), live = true;
-    if (!read) { countryReads.set(session, read = readCountries(sessionContext(session))); read.catch(() => countryReads.delete(session)); }
+    if (!read) {
+      // Shared by the session's screens, so only the time limit ends it, never one screen closing.
+      countryReads.set(session, read = readWithTimeout(signal => readCountries({ ...sessionContext(session), signal }), new AbortController().signal));
+      read.catch(() => countryReads.delete(session));
+    }
     read.then(list => { if (live) setCountries(list); }, () => { if (live) setCountries(undefined); });
     return () => { live = false; };
   }, [session, wanted, retryKey]);

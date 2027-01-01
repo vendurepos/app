@@ -72,8 +72,10 @@ export function ClosureList({ closures, session, units, registerId, storeKey, st
     setRemote(NO_REMOTE); setRemoteError(false);
     if (!open || !session) return;
     let cancelled = false;
-    fetchChannelClosures(session, storeKey, unitsRef.current).then((answer) => { if (!cancelled) setRemote(answer); }, () => { if (!cancelled) setRemoteError(true); });
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    // No time limit: one read covers every register of the store and may rightly take longer.
+    fetchChannelClosures(session, storeKey, unitsRef.current, controller.signal).then((answer) => { if (!cancelled) setRemote(answer); }, () => { if (!cancelled) setRemoteError(true); });
+    return () => { cancelled = true; controller.abort(); };
   }, [open, session, storeKey, reload, units?.precision, units?.currency, units?.capabilities?.moneyUnits]);
   useEffect(() => {
     setFound([]);
