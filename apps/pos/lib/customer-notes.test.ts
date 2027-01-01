@@ -114,7 +114,11 @@ it('addCustomerNote maps any other GraphQL error to failed, whatever the status'
   const notFound = { errors: [{ message: 'No Customer with the id "9"', extensions: { code: 'ENTITY_NOT_FOUND' } }], data: null };
   expect(await resultFor(Response.json(notFound))).toEqual({ error: 'failed' });
   expect(await resultFor(Response.json(notFound, { status: 500 }))).toEqual({ error: 'failed' });
-  expect(await resultFor(Response.json({ ...notFound, data: { addNoteToCustomer: { id: 'c1' } } }))).toEqual({ error: 'failed' });
+});
+
+it('addCustomerNote answers ok when the store saved the note, even beside a GraphQL error', async () => {
+  const savedWithError = { errors: [{ message: 'Internal server error', extensions: { code: 'INTERNAL_SERVER_ERROR' } }], data: { addNoteToCustomer: { id: 'c1' } } };
+  expect(await resultFor(Response.json(savedWithError))).toEqual({ ok: true });
 });
 
 it('addCustomerNote maps no clear answer to unknown: a 5xx without a GraphQL error, an unreadable 200, a 200 without data, a lost request', async () => {
@@ -214,8 +218,10 @@ it('a note whose answer is lost may be saved: the sheet says so, keeps the text 
   expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(1);
   await step(() => pressAdd());
   expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(2);
+  expect(page.textContent).not.toContain('may already be saved');
   // A clear answer does empty the box and read the notes again, so the two checks above can fail.
   await sent(ADD_CUSTOMER_NOTE_MUTATION)[1].answer({ data: { addNoteToCustomer: { id: 'c1' } } });
   expect(typedNote).toBe('');
+  expect(page.textContent).not.toContain('may already be saved');
   expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(2);
 });

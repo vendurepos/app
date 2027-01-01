@@ -75,7 +75,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const addNote = async () => {
     if (!row) return;
     const request = ++noteCounter.current;
-    setAdding(true);
+    setAdding(true); setNoteError(null);
     try {
       const result = await addCustomerNote(sessionContext(session), row.id, note);
       if (request !== noteCounter.current) return;

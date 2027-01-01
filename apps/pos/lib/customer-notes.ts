@@ -50,8 +50,9 @@ export async function addCustomerNote(context: SyncContext, customerId: string, 
     if (response.status === 403) return { error: 'forbidden' };
     const body = await response.json().catch(() => null);
     if (body?.errors?.some?.((error?: { extensions?: { code?: string } }) => error?.extensions?.code === 'FORBIDDEN')) return { error: 'forbidden' };
+    if (response.ok && body?.data?.addNoteToCustomer) return { ok: true }; // Saved, even beside another error: a second try would save it twice.
     if (body?.errors?.length || (response.status >= 400 && response.status < 500)) return { error: 'failed' }; // The store refused it: not saved.
-    return response.ok && body?.data?.addNoteToCustomer ? { ok: true } : { error: 'unknown' };
+    return { error: 'unknown' };
   } catch {
     return { error: 'unknown' };
   }
