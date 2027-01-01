@@ -726,6 +726,52 @@ describe('order.refund v1', () => {
     expect(refunded).toBe(paid);
   });
 
+  async function refundedItemsAndTotal(orderId: string) {
+    const refunds = (await readOrder(orderId)).payments.flatMap(payment => payment.refunds)
+      .filter(refund => refund.state !== 'Failed');
+    const items = refunds.flatMap(refund => refund.lines).reduce((sum, line) => sum + line.quantity, 0);
+    const total = refunds.reduce((sum, refund) => sum + refund.total, 0);
+    return { items, total };
+  }
+
+  it('#1495: two tills read the order, one refunds an item, then the other refunds the same item from its old view: the store pays once', async () => {
+    const a = await openSession();
+    const b = await openSession();
+    const { order } = await sell(3);
+    const line = order.lines[0];
+    const one = { lines: [{ orderLineId: line.id, quantity: 1, restock: true }], shippingMinor: 0 };
+    const first = await post({ ...refundFor(order, a, one), version: 4 });
+    const second = await post({ ...refundFor(order, b, one), version: 4 });
+    const { items, total } = await refundedItemsAndTotal(order.id);
+    const statuses = [first.status, second.status];
+    expect({ items, total, statuses }).toEqual({ items: 1, total: line.proratedUnitPriceWithTax, statuses: ['applied', 'rejected'] });
+  });
+
+  it('#1495: the same with both refunds sent at once: the store pays once', async () => {
+    const sessions = [await openSession(), await openSession()];
+    const { order } = await sell(3);
+    const line = order.lines[0];
+    const one = { lines: [{ orderLineId: line.id, quantity: 1, restock: true }], shippingMinor: 0 };
+    const results = await Promise.all(sessions.map(session => post({ ...refundFor(order, session, one), version: 4 })));
+    const { items, total } = await refundedItemsAndTotal(order.id);
+    const statuses = results.map(result => result.status).sort();
+    expect({ items, total, statuses }).toEqual({ items: 1, total: line.proratedUnitPriceWithTax, statuses: ['applied', 'rejected'] });
+  });
+
+  it('#1495: a till that read the order after the first refund refunds the next item', async () => {
+    const a = await openSession();
+    const b = await openSession();
+    const { order } = await sell(3);
+    const line = order.lines[0];
+    const one = { lines: [{ orderLineId: line.id, quantity: 1, restock: true }], shippingMinor: 0 };
+    const first = await post({ ...refundFor(order, a, one), version: 4 });
+    const fresh = await readOrder(order.id);
+    const second = await post({ ...refundFor(fresh, b, one, { [line.id]: 1 }), version: 4 });
+    const { items, total } = await refundedItemsAndTotal(order.id);
+    const statuses = [first.status, second.status];
+    expect({ items, total, statuses }).toEqual({ items: 2, total: 2 * line.proratedUnitPriceWithTax, statuses: ['applied', 'applied'] });
+  });
+
   it('/info advertises order.refund 1, 2, 3 and 4', async () => {
     const response = await fetch(`${base}/tally/v1/info`, { headers: headers(refunder) });
     expect(response.status).toBe(200);
