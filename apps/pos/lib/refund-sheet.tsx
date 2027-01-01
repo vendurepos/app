@@ -325,8 +325,10 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
             accessibilityLabel={t('vendurepos.refund_sheet.reason')} accessibilityLabelledBy="refund-reason-label" /></Input>
           <Text testID="refund-total">{valid ? t('vendurepos.refund_sheet.total', { amount: money(draftTotalMinor(order, draft, units.precision)) })
             : problem === 'amount_invalid' ? t('vendurepos.refund_sheet.amount_invalid')
-            // With less money than shipping left at the till, the money is what is short: name the figure the form then accepts (#1489).
+            // With less money than shipping left at the till, and short even for this draft (a negative other amount can make all of the
+            // shipping fit), the money is what is short: name it, not a shipping figure the form then refuses (#1489).
             : problem === 'shipping' ? payable.shippingMinor < limits.shippingMinor
+              && refundDraftProblem(order, { ...draft, shippingMinor: limits.shippingMinor }, units.precision) === 'too_much'
               ? t('vendurepos.refund_sheet.too_much', { amount: money(payable.shippingMinor) })
               : t('vendurepos.refund_sheet.shipping_exceeds', { amount: money(limits.shippingMinor) })
             : problem === 'too_little' ? t('vendurepos.refund_sheet.too_little')
